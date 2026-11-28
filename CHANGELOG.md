@@ -4,6 +4,41 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## 0.1.0 (2026-11-28)
+
+The event envelope: every plugin captures its reads, acts, refusals and account changes in one CloudEvents 1.0 envelope,
+into a local and durable JSON Lines log, and the conformance kit proves the catalogue (rule 1.4, decision 0005, decision
+0017). The library captures; it never exports, so each deployment chooses where the events go.
+
+- **The `telemetry` module (contract §19):** `TELEMETRY_CATALOGUE` declares every plugin event type and the class of each
+  field (`metadata`, `personal` or `content`): `plugin.read`, `plugin.plan`, `plugin.commit`, `plugin.refused`,
+  `account.signed_in`, `account.signed_out` and `account.needs_sign_in`, each at version 1 and all marked as audit events.
+  An event carries the CloudEvents envelope (`id`, `time`, `type`, `source`, `subject`, `traceparent`, `data`); `subject`
+  holds pseudonymous `person_…`, `agent_…`, `session_…` and trace ids, never a raw id. `TELEMETRY_EVENT_SCHEMA` and
+  `validateEvent` refuse an unknown type, a missing or unclassed field, a malformed `traceparent`, a subject trace that
+  disagrees with it, and any value the secret screen flags. `createEventLog({ path })` appends and fsyncs one JSON line
+  per event, screens every event before it writes, and never throws into the caller.
+- **`register` emits a call event (#97):** one event per call through doors 1 and 3, before the door answers:
+  `plugin.read`, `plugin.plan`, `plugin.commit` or `plugin.refused`, with the method, its class and effect, the resolved
+  account, the consumer, `allowed_by` (`grant`, `ask`, `rule` or `none`), the outcome and the duration, and a read's
+  `count` and, when the provider reports it, `cost_usd`. A tool's input, its answer, provider text, a credential and a
+  grant are never captured. The log is `telemetry.path` on `register`'s fourth argument, or the plugin's data directory;
+  a log that cannot be written leaves the call's answer unchanged.
+- **`accounts` emits state changes (#98):** `createAccountTelemetry(manifest, { path, version, deployment })` records
+  `account.signed_in` when an account becomes ready, `account.signed_out` when a ready account reports `needs_sign_in`,
+  and `account.needs_sign_in` when one that was not ready does. The event carries the alias, the new state and a redacted,
+  one-line reason as metadata, and the owner only as a pseudonymous subject. A state that has not changed writes nothing,
+  and all fields are metadata.
+- **`T1.telemetry` (#99):** the conformance kit collects every event the run wrote and refuses an event that does not
+  validate against the catalogue, a method the run exercised that left no read, plan, commit or refusal event, a ready
+  account that left no sign-in event, and any event carrying a secret or content where the catalogue allows only
+  metadata. `docs/conformance.md`, `docs/kit.md`, contract §16 and `docs/plugin-standard.md` list the check, and the
+  self-test runs it on all three examples.
+- **The audit report (#94, #95):** `audit` exports `auditReport`, `AUDIT_SCHEMA` and `renderAuditReport`, which answer an
+  auditor's first question for one person: what may each installed plugin read and do, and who granted it. The report
+  carries declarations and grant bindings, never provider content, a credential or a token.
+- **`SUPPORTED.md` (#102, #111):** all 27 plugins carry the company MCP server they are built on.
+
 ## 0.0.0 (2026-11-25)
 
 The first release in `we-the-rebel-alliance`: the contract at wire version 1, greenfield, with no compatibility path to

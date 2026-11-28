@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,27 +6,27 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-QUQS4ZGG.js";
+} from "./chunks/chunk-JCW527ZA.js";
 import {
   verifyGrant
-} from "./chunks/chunk-EGSVFMLE.js";
-import "./chunks/chunk-UP4MI2EO.js";
+} from "./chunks/chunk-F477XV7Q.js";
+import "./chunks/chunk-EHCUUZDC.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-I5URSPBU.js";
+} from "./chunks/chunk-5YTRSFZQ.js";
 import {
   manifestHash
-} from "./chunks/chunk-DMNBEJUN.js";
-import "./chunks/chunk-2QOFPDDC.js";
+} from "./chunks/chunk-OUTZCFER.js";
+import "./chunks/chunk-Q3FODQWT.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
   hostInRange
-} from "./chunks/chunk-RUQH3YH7.js";
-import "./chunks/chunk-7KJXMIQH.js";
+} from "./chunks/chunk-SH5LAJHX.js";
+import "./chunks/chunk-TA2POAUE.js";
 import {
   DEFAULT_ALIAS,
   accountsOf,
@@ -34,11 +34,11 @@ import {
   pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-DMFDD3TK.js";
+} from "./chunks/chunk-3WAX3ZGP.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-7XOURCHP.js";
+} from "./chunks/chunk-BUAWATSU.js";
 import {
   array,
   fromJSONSchema,
@@ -48,11 +48,11 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-C3NPIYIS.js";
+} from "./chunks/chunk-TOTSOREL.js";
 import {
   secretKinds
-} from "./chunks/chunk-M7EFVHR5.js";
-import "./chunks/chunk-WLRWVIVP.js";
+} from "./chunks/chunk-CZOLMSPT.js";
+import "./chunks/chunk-EI7FZBUR.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";

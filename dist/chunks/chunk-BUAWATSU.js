@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
 import {
   _enum,
   json,
@@ -7,10 +7,10 @@ import {
   strictObject,
   string,
   validator
-} from "./chunk-C3NPIYIS.js";
+} from "./chunk-TOTSOREL.js";
 import {
   secretKinds
-} from "./chunk-M7EFVHR5.js";
+} from "./chunk-CZOLMSPT.js";
 
 // src/telemetry/definition.ts
 var TELEMETRY_FIELD_CLASSES = ["metadata", "personal", "content"];

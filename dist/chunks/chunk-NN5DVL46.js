@@ -1,26 +1,26 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-EGSVFMLE.js";
+} from "./chunk-F477XV7Q.js";
 import {
   acceptAnswer
-} from "./chunk-WTWNJTVX.js";
+} from "./chunk-2VMXN5HS.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-I5URSPBU.js";
+} from "./chunk-5YTRSFZQ.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-DMNBEJUN.js";
+} from "./chunk-OUTZCFER.js";
 import {
   checkOutput
-} from "./chunk-2QOFPDDC.js";
+} from "./chunk-Q3FODQWT.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -36,23 +36,23 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-RUQH3YH7.js";
+} from "./chunk-SH5LAJHX.js";
 import {
   ACCOUNT_STATES,
   REASON_MAX,
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-DMFDD3TK.js";
+} from "./chunk-3WAX3ZGP.js";
 import {
   validateEvent
-} from "./chunk-7XOURCHP.js";
+} from "./chunk-BUAWATSU.js";
 import {
   fromJSONSchema
-} from "./chunk-C3NPIYIS.js";
+} from "./chunk-TOTSOREL.js";
 import {
   secretKinds
-} from "./chunk-M7EFVHR5.js";
+} from "./chunk-CZOLMSPT.js";
 
 // src/conformance.ts
 import { resolve } from "node:path";
