@@ -41,8 +41,12 @@ import {
   ACCOUNT_STATES,
   REASON_MAX,
   aliasProblem,
+  defaultEventLogPath,
   isAlias
 } from "./chunk-DMFDD3TK.js";
+import {
+  validateEvent
+} from "./chunk-7XOURCHP.js";
 import {
   fromJSONSchema
 } from "./chunk-C3NPIYIS.js";
@@ -11323,6 +11327,7 @@ async function createHost(options) {
   let rpc;
   let assertAction;
   const asks = [];
+  const calls = [];
   let setupError;
   let setupDone = false;
   const pluginOptions = options.options ?? {};
@@ -11465,6 +11470,7 @@ async function createHost(options) {
     ...rpc === void 0 ? {} : { rpc },
     agents,
     asks,
+    calls,
     ...refusal === void 0 ? {} : { refusal },
     ...failure === void 0 ? {} : { failure },
     ...sessionID === void 0 ? {} : { sessionID },
@@ -11472,10 +11478,13 @@ async function createHost(options) {
       const id = callOptions.sessionID ?? (await host.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: callOptions.rules ?? [] })).id;
       try {
         const answer = await host.rpc.call({ rpcID: definition.id, method, input: { sessionID: id, input }, location: { directory: options.directory } });
+        calls.push({ method, ok: true });
         return { ok: true, output: answer?.output };
       } catch (cause) {
         const error2 = cause;
-        return { ok: false, code: error2.data?.code ?? error2.type ?? "UNAVAILABLE", message: error2.message ?? String(cause) };
+        const code = error2.data?.code ?? error2.type ?? "UNAVAILABLE";
+        calls.push({ method, ok: false, code });
+        return { ok: false, code, message: error2.message ?? String(cause) };
       }
     },
     async session(rules) {
@@ -11506,6 +11515,7 @@ function emptyRun(options, entry, failure) {
     tools: [],
     agents: [],
     asks: [],
+    calls: [],
     failure,
     async call() {
       return { ok: false, code: "UNAVAILABLE", message: failure };
@@ -11519,6 +11529,139 @@ function emptyRun(options, entry, failure) {
     async close() {
     }
   };
+}
+
+// src/internal/conformance/telemetry.ts
+import { readFileSync as readFileSync2 } from "node:fs";
+function completeBytes(text) {
+  const last = text.lastIndexOf("\n");
+  return last + 1;
+}
+function telemetryStart(manifest) {
+  const path = defaultEventLogPath(manifest.plugin.name);
+  try {
+    return { path, from: completeBytes(readFileSync2(path, "utf8")) };
+  } catch {
+    return { path, from: 0 };
+  }
+}
+function appended(path, from) {
+  let text;
+  try {
+    text = readFileSync2(path, "utf8");
+  } catch {
+    return [];
+  }
+  return text.slice(from <= text.length ? from : 0).split("\n").filter((line) => line.trim() !== "");
+}
+function expectedType(manifest, method, ok) {
+  const item = manifest.methods[method];
+  if (item === void 0) return void 0;
+  if (!ok) return "plugin.refused";
+  if (item.plans === true) return "plugin.plan";
+  return item.class === "read" ? "plugin.read" : "plugin.commit";
+}
+function methodOf(event) {
+  const method = event.data["method"]?.value;
+  return typeof method === "string" ? method : void 0;
+}
+function accountOf(event) {
+  const account = event.data["account"]?.value;
+  return typeof account === "string" ? account : void 0;
+}
+function statusAccounts(answer) {
+  if (typeof answer !== "object" || answer === null) return [];
+  const accounts = answer.accounts;
+  if (!Array.isArray(accounts)) return [];
+  return accounts.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const alias = entry.alias;
+    const state = entry.state;
+    if (typeof alias !== "string" || !isAlias(alias)) return [];
+    return state === "ready" || state === "needs_sign_in" ? [{ alias, state }] : [];
+  });
+}
+function coverageFindings(manifest, run, events) {
+  const found = /* @__PURE__ */ new Set();
+  for (const event of events) {
+    const method = methodOf(event);
+    if (method !== void 0) found.add(`${method}:${event.type}`);
+  }
+  const findings = [];
+  const judged = /* @__PURE__ */ new Set();
+  for (const call of run.calls) {
+    const type = expectedType(manifest, call.method, call.ok);
+    if (type === void 0) continue;
+    const key = `${call.method}:${type}`;
+    if (judged.has(key)) continue;
+    judged.add(key);
+    if (found.has(`${call.method}:${type}.v1`)) continue;
+    const outcome = call.ok ? "returned" : `was refused (${call.code ?? "unknown"})`;
+    findings.push(
+      error("T1.telemetry", `the run called ${call.method}, which ${outcome}, and the log holds no ${type}.v1 event for it`, {
+        path: `capabilities.methods.${call.method}`,
+        fix: "Let register write every call's event, and give the plugin a writable event log."
+      })
+    );
+  }
+  return findings;
+}
+function accountFindings2(manifest, status, events) {
+  if (manifest.accounts === void 0) return [];
+  const findings = [];
+  for (const account of statusAccounts(status)) {
+    const types = new Set(events.filter((event) => accountOf(event) === account.alias).map((event) => event.type));
+    if (account.state === "ready" && !types.has("account.signed_in.v1")) {
+      findings.push(
+        error("T1.telemetry", `the status says ${account.alias} is ready, and the run wrote no account.signed_in event for it`, {
+          path: "capabilities.accounts",
+          fix: "Give the status list to createAccountTelemetry(...).record, so an account that becomes ready writes its sign-in event."
+        })
+      );
+    }
+    if (account.state === "needs_sign_in" && !types.has("account.signed_out.v1") && !types.has("account.needs_sign_in.v1")) {
+      findings.push(
+        error("T1.telemetry", `the status says ${account.alias} needs sign-in, and the run wrote no account.signed_out or account.needs_sign_in event for it`, {
+          path: "capabilities.accounts",
+          fix: "Give the status list to createAccountTelemetry(...).record, so a changed account writes its event."
+        })
+      );
+    }
+  }
+  return findings;
+}
+async function telemetryFindings(manifest, run, start) {
+  const status = await run.call("status", {});
+  const findings = [];
+  const events = [];
+  for (const line of appended(start.path, start.from)) {
+    let value;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      findings.push(
+        error("T1.telemetry", "the event log holds a line written during the run that is not JSON", {
+          path: start.path,
+          fix: "Write events through createEventLog, which validates and screens each event before it appends."
+        })
+      );
+      continue;
+    }
+    const checked = validateEvent(value);
+    if (!checked.ok) {
+      findings.push(
+        error("T1.telemetry", `the log holds an event written during the run that does not validate: ${checked.problems.join("; ")}`, {
+          path: start.path,
+          fix: "Emit every event through createEvent, which takes its fields and classes from the contract's catalogue, and write it through createEventLog."
+        })
+      );
+      continue;
+    }
+    events.push(checked.value);
+  }
+  findings.push(...coverageFindings(manifest, run, events));
+  findings.push(...accountFindings2(manifest, status.ok ? status.output : void 0, events));
+  return findings;
 }
 
 // src/internal/conformance/host.ts
@@ -11558,6 +11701,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
       await refused.close();
     }
   }
+  const telemetry = telemetryStart(manifest);
   const run = await createHost({ directory, version: host, pluginId: manifest.plugin.name, options: pluginOptions });
   try {
     if (run.refusal !== void 0) {
@@ -11588,9 +11732,10 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...await permissionFindings(directory, manifest, host, run, pluginOptions, options.accounts ?? []));
     findings.push(...await rpcFindings(manifest, run, options.inputs ?? {}, options.accounts ?? []));
     findings.push(...await grantAliasFindings(manifest, run, options.accounts ?? []));
-    if (options.realAccounts === true) findings.push(...await accountFindings2(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor));
+    if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor));
+    if (run.rpc !== void 0) findings.push(...await telemetryFindings(manifest, run, telemetry));
     const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions"];
-    if (run.rpc !== void 0) checks.push("T1.rpc-confirmation");
+    if (run.rpc !== void 0) checks.push("T1.rpc-confirmation", "T1.telemetry");
     if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias");
     if (options.realAccounts === true && manifest.accounts !== void 0 && (options.accounts ?? []).length >= 2) checks.push("T1.accounts");
     return { run, findings, checks };
@@ -11817,7 +11962,7 @@ async function grantAliasFindings(manifest, run, aliases) {
   }
   return findings;
 }
-async function accountFindings2(manifest, run, aliases, inputs, preferred, cursor) {
+async function accountFindings3(manifest, run, aliases, inputs, preferred, cursor) {
   if (manifest.accounts === void 0 || aliases.length < 2) return [];
   const method = preferred !== void 0 && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"));
   if (method === void 0) return [];
@@ -11842,11 +11987,11 @@ async function accountFindings2(manifest, run, aliases, inputs, preferred, curso
 }
 
 // src/internal/conformance/static.ts
-import { existsSync, readFileSync as readFileSync3, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync as readFileSync4, readdirSync, statSync } from "node:fs";
 import { join as join3, relative } from "node:path";
 
 // src/internal/conformance/docs.ts
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync3 } from "node:fs";
 import { join as join2 } from "node:path";
 var DOC_FILES = [
   { file: "README.md", sections: ["capabilities", "errors"] },
@@ -11995,7 +12140,7 @@ function docsFindings(directory, manifest) {
     const path = join2(directory, doc.file);
     let text;
     try {
-      text = readFileSync2(path, "utf8");
+      text = readFileSync3(path, "utf8");
     } catch {
       continue;
     }
@@ -12069,7 +12214,7 @@ function skillsOf(directory) {
         continue;
       }
       if (entry !== "SKILL.md") continue;
-      const text = readFileSync3(path, "utf8");
+      const text = readFileSync4(path, "utf8");
       const matter = frontMatter(text) ?? "";
       const name = field(matter, "name");
       const description = field(matter, "description");
@@ -12110,7 +12255,7 @@ function namedTools(text, plugin, underscored) {
 }
 function pinnedEvidence(directory) {
   try {
-    const value = JSON.parse(readFileSync3(join3(directory, "fixtures", "conformance.json"), "utf8"));
+    const value = JSON.parse(readFileSync4(join3(directory, "fixtures", "conformance.json"), "utf8"));
     return value.pinned !== null && typeof value.pinned === "object" && !Array.isArray(value.pinned) ? value.pinned : {};
   } catch {
     return {};
@@ -12161,7 +12306,7 @@ function staticFindings(directory, manifest, options = {}) {
   const known = (method) => declared.has(method) || mcpTools.has(method) || mcpWildcard || guestTools.has(method);
   const seen = /* @__PURE__ */ new Set();
   for (const file of proseFiles(directory)) {
-    const text = readFileSync3(join3(directory, file), "utf8");
+    const text = readFileSync4(join3(directory, file), "utf8");
     for (const method of namedTools(text, name, file.startsWith("skills/"))) {
       if (known(method)) continue;
       if (seen.has(`${file}\0${method}`)) continue;

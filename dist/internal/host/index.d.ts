@@ -56,6 +56,13 @@ export interface RecordedAgent {
     readonly id: string;
     readonly permissions: readonly PermissionRule[];
 }
+/** One RPC call the run made, and whether it returned or was refused. */
+export interface HostCall {
+    readonly method: string;
+    readonly ok: boolean;
+    /** The contract code when the call was refused. */
+    readonly code?: string | undefined;
+}
 /** What one real-host run recorded. */
 export interface HostRun {
     readonly host: "embedded-sdk";
@@ -73,6 +80,8 @@ export interface HostRun {
         readonly action: string;
         readonly resources: readonly string[];
     }[];
+    /** Every RPC call the run made, in order. */
+    readonly calls: readonly HostCall[];
     /** A clean `HOST_UNTESTED` refusal, when the host is outside the plugin's range. */
     readonly refusal?: string | undefined;
     /** Any other error `setup` threw, or the host failed with. */

@@ -35,7 +35,8 @@ release (`2.5.0`) is run as well, for the clean refusal.
 
 `t0` is static: it reads the namespace text recorded in `fixtures/conformance.json`. `runConformance` measures it live
 from T1 instead, so the CI gate always uses the registered text. `t1` loads the plugin on one OpenCode release. `runConformance` runs T0, the declaration and its recordings, and
-T1.
+T1. `T1.telemetry` reads the plugin's default event log, `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or
+under `~/.local/share`), and judges only the lines the run appended, so an earlier run does not affect the report.
 
 ## T0, the static gate
 
@@ -68,6 +69,7 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | `T1.rpc-confirmation` | a non-`read` method over RPC with an allow rule and no grant is refused (LD-5); a commit is planned first, and an unplannable commit is a warning |
 | `T1.grant-alias` | a grant for one account alias allows that alias's MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that asks is a finding and never a hang; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a bare tool operation |
 | `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, and a cursor does not cross accounts |
+| `T1.telemetry` | every event the run wrote validates against the contract's catalogue (§19), every call the run made left its read, plan, commit or refusal event, a ready account left its sign-in event, and no line carries a secret or content |
 | `T1.unsupported-host` | a release outside `>=2.4.1 <2.5.0` is refused with `HOST_UNTESTED` and a next step |
 
 T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
@@ -200,6 +202,6 @@ and fails when a block is missing or differs from the manifest.
 |---|---|
 | `runConformance` | everything `plugin-kit conformance` runs: T0, the declaration and options, every recording, T1, and the unsupported host |
 | `t0` | the static gate over the installed package on disk |
-| `t1` | one host: load, doors, permissions, Code Mode, events, the RPC confirmation and the unsupported-host refusal |
+| `t1` | one host: load, doors, permissions, Code Mode, events, the RPC confirmation, the catalogue test and the unsupported-host refusal |
 | `renderGeneratedDocs` | the generated sections `plugin-kit docs` writes and T0 compares |
 | `ConformanceOptions`, `ConformanceReport`, `Finding` | the options, the report and one finding |

@@ -60,6 +60,14 @@ export interface RecordedAgent {
   readonly permissions: readonly PermissionRule[]
 }
 
+/** One RPC call the run made, and whether it returned or was refused. */
+export interface HostCall {
+  readonly method: string
+  readonly ok: boolean
+  /** The contract code when the call was refused. */
+  readonly code?: string | undefined
+}
+
 /** What one real-host run recorded. */
 export interface HostRun {
   readonly host: "embedded-sdk"
@@ -71,6 +79,8 @@ export interface HostRun {
   readonly rpc?: RecordedRpc | undefined
   readonly agents: readonly RecordedAgent[]
   readonly asks: readonly { readonly action: string; readonly resources: readonly string[] }[]
+  /** Every RPC call the run made, in order. */
+  readonly calls: readonly HostCall[]
   /** A clean `HOST_UNTESTED` refusal, when the host is outside the plugin's range. */
   readonly refusal?: string | undefined
   /** Any other error `setup` threw, or the host failed with. */
@@ -238,6 +248,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   let rpc: RecordedRpc | undefined
   let assertAction: ((input: { sessionID: string; action: string; resources: readonly string[] }) => Promise<void>) | undefined
   const asks: { action: string; resources: readonly string[] }[] = []
+  const calls: HostCall[] = []
   let setupError: string | undefined
   let setupDone = false
   const pluginOptions = options.options ?? {}
@@ -387,6 +398,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
     ...(rpc === undefined ? {} : { rpc }),
     agents,
     asks,
+    calls,
     ...(refusal === undefined ? {} : { refusal }),
     ...(failure === undefined ? {} : { failure }),
     ...(sessionID === undefined ? {} : { sessionID }),
@@ -394,10 +406,13 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
       const id = callOptions.sessionID ?? (await host.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: callOptions.rules ?? [] })).id
       try {
         const answer = await host.rpc.call({ rpcID: definition.id, method, input: { sessionID: id, input }, location: { directory: options.directory } })
+        calls.push({ method, ok: true })
         return { ok: true, output: answer?.output }
       } catch (cause) {
         const error = cause as { type?: string; message?: string; data?: { code?: string } }
-        return { ok: false, code: error.data?.code ?? error.type ?? "UNAVAILABLE", message: error.message ?? String(cause) }
+        const code = error.data?.code ?? error.type ?? "UNAVAILABLE"
+        calls.push({ method, ok: false, code })
+        return { ok: false, code, message: error.message ?? String(cause) }
       }
     },
     async session(rules) {
@@ -429,6 +444,7 @@ function emptyRun(options: HostOptions, entry: string | undefined, failure: stri
     tools: [],
     agents: [],
     asks: [],
+    calls: [],
     failure,
     async call() {
       return { ok: false, code: "UNAVAILABLE", message: failure }
