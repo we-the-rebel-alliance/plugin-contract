@@ -1,16 +1,12 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
 import {
-  createEvent,
-  createEventLog
-} from "./chunks/chunk-7N4SESH3.js";
-import {
   BUS_EVENTS,
   assertPluginName,
   busEvents,
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-ZTHCSHA4.js";
+} from "./chunks/chunk-QUQS4ZGG.js";
 import {
   verifyGrant
 } from "./chunks/chunk-EGSVFMLE.js";
@@ -20,11 +16,11 @@ import {
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-AMT4OSAU.js";
+} from "./chunks/chunk-I5URSPBU.js";
 import {
   manifestHash
-} from "./chunks/chunk-YOSR7DZV.js";
-import "./chunks/chunk-UY2FWVSQ.js";
+} from "./chunks/chunk-DMNBEJUN.js";
+import "./chunks/chunk-2QOFPDDC.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
@@ -32,26 +28,30 @@ import {
 } from "./chunks/chunk-RUQH3YH7.js";
 import "./chunks/chunk-7KJXMIQH.js";
 import {
-  problemsOf
-} from "./chunks/chunk-P2QQJNQB.js";
-import {
-  secretKinds
-} from "./chunks/chunk-M7EFVHR5.js";
-import {
   DEFAULT_ALIAS,
   accountsOf,
+  defaultEventLogPath,
+  pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-CCSPDV3H.js";
+} from "./chunks/chunk-DMFDD3TK.js";
+import {
+  createEvent,
+  createEventLog
+} from "./chunks/chunk-7XOURCHP.js";
 import {
   array,
   fromJSONSchema,
   literal,
   looseObject,
+  problemsOf,
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-AYJEC7Y2.js";
+} from "./chunks/chunk-C3NPIYIS.js";
+import {
+  secretKinds
+} from "./chunks/chunk-M7EFVHR5.js";
 import "./chunks/chunk-WLRWVIVP.js";
 
 // src/register/rpc.ts
@@ -752,18 +752,7 @@ async function installTools(context, environment, bus) {
 }
 
 // src/register/telemetry.ts
-import { createHash } from "node:crypto";
-import { homedir } from "node:os";
-import { join } from "node:path";
-function defaultEventLogPath(name) {
-  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share");
-  return join(data, "opencode", "plugin-data", name, "events.jsonl");
-}
 var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function pseudonym(kind, value) {
-  const text = value.trim() === "" ? "unknown" : value;
-  return `${kind}_${createHash("sha256").update(`${kind}\0${text}`).digest("hex").slice(0, 32)}`;
-}
 var SAFE_TEXT_MAX = 128;
 function safeText(value, fallback) {
   const text = value.trim() === "" ? fallback : value;

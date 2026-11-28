@@ -54,7 +54,7 @@ bundles only what it imports.
 |---|---|---|---|
 | `.` (root) | both | the contract wire version and the plain validator types | [plugin-contract](docs/plugin-contract.md) |
 | `manifest` | both | `capabilities`: schema, validation, lookups and hashing | [manifest](docs/manifest.md) |
-| `accounts` | plugin | profiles, names, registration, `account` resolution, status | [accounts](docs/accounts.md) |
+| `accounts` | plugin | profiles, names, registration, `account` resolution, status and account events | [accounts](docs/accounts.md) |
 | `access` | plugin | the three access levels as permission rules, and the fences a grant compiles to | [access](docs/access.md) |
 | `register` | plugin | doors 1–3 from one handler table, with input, account, permission and output checks | [register](docs/register.md) |
 | `events` | plugin | the event and page model, normaliser, hash, secret screening and the error table | [events](docs/events.md) |

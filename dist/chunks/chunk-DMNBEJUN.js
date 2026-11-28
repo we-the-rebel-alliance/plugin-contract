@@ -2,7 +2,7 @@
 import {
   isExtensionOutput,
   isOutputName
-} from "./chunk-UY2FWVSQ.js";
+} from "./chunk-2QOFPDDC.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -41,7 +41,7 @@ import {
   string,
   toJSONSchema,
   unknown
-} from "./chunk-AYJEC7Y2.js";
+} from "./chunk-C3NPIYIS.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";

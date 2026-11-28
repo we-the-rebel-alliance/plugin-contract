@@ -1,5 +1,19 @@
+/**
+ * The events every `register` call writes (principles rule 1.4, decision 0005; contract §19).
+ *
+ * One call through a door writes one event, before the door answers: `plugin.read` for a read, `plugin.plan` for a
+ * planning call, `plugin.commit` for an act that ran, and `plugin.refused` for a call that did not return. The event
+ * carries the method, its class and effect, the account, the consumer, how the call was allowed, its outcome and its
+ * duration; a read also carries the events it returned and the provider's cost. It never carries a tool's input, its
+ * answer, provider text or a credential.
+ *
+ * The log is local, append-only JSON Lines. The host may give its path as `register`'s `telemetry.path`; otherwise it is
+ * under the plugin's data directory. A log that cannot be written is skipped, and the call's answer is unchanged.
+ */
+import { defaultEventLogPath } from "../internal/data-path.js";
 import type { Manifest } from "../manifest.js";
 import type { Door, MethodEntry } from "./handlers.js";
+export { defaultEventLogPath };
 /**
  * How a call was allowed. `grant` is a host-signed action grant, `ask` is a permission ask that was answered, `rule` is
  * an access rule that needed no ask, and `none` is a call that no confirmation allowed (it was refused).
@@ -37,11 +51,6 @@ export interface CallEvent {
 export interface RegisterTelemetry {
     record(event: CallEvent): void;
 }
-/**
- * The log a plugin writes when the host gives no path: under the host's data root, in the plugin's own directory.
- * `XDG_DATA_HOME` is respected, as OpenCode respects it; otherwise the root is `~/.local/share`.
- */
-export declare function defaultEventLogPath(name: string): string;
 /**
  * Build the recorder for one registration. It creates the log once; a path it cannot use leaves telemetry off, and no
  * call fails because of it.

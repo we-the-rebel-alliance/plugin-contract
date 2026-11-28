@@ -215,6 +215,36 @@ An agent list that cannot be read is unknown, never zero: `call.unguardedAgents(
 of throwing, and `statusAnswer` appends the error to `problems`, writes `unguardedAgents: []` and says `error`. A status
 handler writes no try/catch.
 
+## Events
+
+`accounts` captures each account's sign-in, sign-out and needs-sign-in in the contract's event envelope (contract §19),
+into the plugin's local event log. Create one recorder in setup, and give it every status list the plugin reads. The bus
+`account` nudge stays separate: emit it with the same alias and state at the same point.
+
+```ts
+import { accountStatuses, createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
+
+const events = createAccountTelemetry(manifest, { path: "/var/lib/example-plugin/events.jsonl", version, deployment: "work" })
+
+events.record(accountStatuses(profiles, signals))
+```
+
+- `account.signed_in` when an account becomes `ready`.
+- `account.signed_out` when an account that was `ready` reports `needs_sign_in`.
+- `account.needs_sign_in` when an account that was not `ready` reports `needs_sign_in`.
+- An `error` state has no account event in the catalogue: the failure is the call's `plugin.refused` event, or the
+  status answer.
+- A state that has not changed since the last `record` writes nothing, so reading status often adds no noise. Each alias
+  is tracked on its own.
+- `data.account` is the alias, `data.state` the new state, and `data.reason` the status answer's reason, cut to one line
+  and redacted. A reason that still holds a secret becomes `redacted`; no token, code or profile text reaches the log.
+- `subject.person` is a pseudonym derived from the owner id when the status names an owner. The owner's label, the
+  profile and every credential stay out of the event.
+- The log defaults to `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or
+  `~/.local/share/opencode/plugin-data/<name>/events.jsonl`), the same path `register` uses. Pass the same `path` as
+  `register`'s `telemetry` wiring to keep one log. A log that cannot be written leaves `record` silent and the status
+  answer unchanged.
+
 ## Two accounts, end to end
 
 The two aliases keep independent names, profiles, statuses, resolutions and cursors.
@@ -263,3 +293,4 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `resolveAccount`, `aliasesSentence`, `AccountCode`, `ResolvedAccount` | resolve the `account` of a call, and write its next step |
 | `ACCOUNT_STATES`, `accountStatus`, `accountStatuses`, `NO_ACCOUNTS`, `REASON_MAX`, `redactReason`, `STATUS_SCHEMA`, `AccountSignal`, `AccountState`, `AccountStatus` | status per alias, with its redacted reason and owner, and the JSON Schema of the `status` answer |
 | `statusAnswer`, `StatusInput`, `StatusAnswer` | the whole `status` answer from the manifest, the versions, the account states, the problems and the unguarded agents |
+| `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |

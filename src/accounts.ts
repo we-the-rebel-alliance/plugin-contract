@@ -6,6 +6,7 @@
  *   const named = resolveAccount(plan.value.accounts, { account }) // the alias, or ACCOUNT_REQUIRED/UNKNOWN
  *   accountStatuses(plan.value.accounts, signals)        // one entry per alias
  *   statusAnswer({ manifest, version, hostVersion, accounts, unguardedAgents }) // the whole status answer
+ *   createAccountTelemetry(manifest, { path }).record(statuses) // sign-in, sign-out and needs-sign-in events
  *
  * OpenCode holds the credentials; this module only declares and names them. The mechanism is `integration` (the
  * plugin holds them), `mcp` (the vendor's MCP server holds them, with its own OAuth) or `local` (the machine's
@@ -30,3 +31,5 @@ export { aliasesSentence, resolveAccount } from "./accounts/resolve.ts"
 export type { AccountCode, ResolvedAccount } from "./accounts/resolve.ts"
 export { ACCOUNT_STATES, accountStatus, accountStatuses, NO_ACCOUNTS, REASON_MAX, redactReason, STATUS_SCHEMA, statusAnswer } from "./accounts/status.ts"
 export type { AccountSignal, AccountState, AccountStatus, StatusAnswer, StatusInput } from "./accounts/status.ts"
+export { createAccountTelemetry } from "./accounts/telemetry.ts"
+export type { AccountEventType, AccountTelemetry, AccountTelemetryWiring } from "./accounts/telemetry.ts"
