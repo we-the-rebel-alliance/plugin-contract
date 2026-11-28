@@ -2,7 +2,7 @@
 //
 // `index.js` passes this table to `register` once. Every method is written here as a schema pair and a `run`; the
 // register owns the tool, Code Mode, RPC and permission doors, and the provider module owns the fake Harbour API.
-import { accountStatuses, accountsOf, STATUS_SCHEMA, statusAnswer } from "../../dist/accounts.js"
+import { accountStatuses, accountsOf, createAccountTelemetry, STATUS_SCHEMA, statusAnswer } from "../../dist/accounts.js"
 import { decodeBoundCursor, encodeBoundCursor } from "../../dist/cursor.js"
 import { eventsListResult, EVENTS_LIST_INPUT_SCHEMA, fitPage, LIST_OPTIONS_SCHEMA, makeEvent, MAX_PAGE_BYTES, PAGE_SCHEMA, parseEventsListInput, PROBE_SCHEMA, probeResult } from "../../dist/events.js"
 import { findSource, maxBytesOf } from "../../dist/manifest.js"
@@ -67,6 +67,7 @@ function noteEvent(note, account) {
 export function createHandlers({ provider, manifest, options = {}, version, hostVersion, accountProblems = [] }) {
   const source = findSource(manifest, SOURCE_ID)
   const maxBytes = source === undefined ? MAX_PAGE_BYTES : maxBytesOf(source)
+  const accountEvents = createAccountTelemetry(manifest, { version })
 
   async function ownersByAlias() {
     const plan = accountsOf(manifest, options)
@@ -91,11 +92,13 @@ export function createHandlers({ provider, manifest, options = {}, version, host
       output: STATUS_SCHEMA,
       async run(_input, call) {
         const { profiles, signals } = await ownersByAlias()
+        const statuses = profiles.length === 0 ? [] : accountStatuses(profiles, signals)
+        accountEvents.record(statuses)
         return statusAnswer({
           manifest,
           version,
           hostVersion,
-          accounts: profiles.length === 0 ? [] : accountStatuses(profiles, signals),
+          accounts: statuses,
           problems: [...accountProblems],
           unguardedAgents: await call.unguardedAgents(),
         })

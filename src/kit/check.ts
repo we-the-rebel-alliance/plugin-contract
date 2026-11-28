@@ -3,7 +3,8 @@
  *
  * The conformance gate is one `runConformance` call: T0, the declaration and options, the recorded sources and
  * accounts, the bus and status, actions, grants, the RPC confirmation, and T1 on every tested host plus the first
- * unsupported one (contract §16). Calling `t0` and `t1` separately would prove only part of it. The kit adds the
+ * unsupported one, the catalogue test included (contract §16). Calling `t0` and `t1` separately would prove only part
+ * of it. The kit adds the
  * repository concerns: the required doc files exist, no committed file carries an app name, a `main` link or a secret,
  * and the kit is not in a runtime build.
  */

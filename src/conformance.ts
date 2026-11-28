@@ -57,8 +57,9 @@ export async function t0(pluginDir: string): Promise<Finding[]> {
 
 /**
  * T1, the host gate: the plugin loads on `host`, every method is a tool and an RPC method with permission
- * `<name>.<method>`, the access levels hold, and a non-read method over RPC without an answered ask is refused. An
- * unsupported `host` is expected to refuse cleanly with `HOST_UNTESTED`.
+ * `<name>.<method>`, the access levels hold, a non-read method over RPC without an answered ask is refused, and the
+ * events the run wrote pass the catalogue test. An unsupported `host` is expected to refuse cleanly with
+ * `HOST_UNTESTED`.
  */
 export async function t1(pluginDir: string, host: string): Promise<Finding[]> {
   const directory = resolve(pluginDir)

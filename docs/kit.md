@@ -21,7 +21,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 
 | Command | What it does | Options |
 |---|---|---|
-| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, unsupported host), the doc file set, forbidden patterns, no bundled kit | `--host <release>` (repeatable), `--json` |
+| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, unsupported host), the doc file set, forbidden patterns, no bundled kit | `--host <release>` (repeatable), `--json` |
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
@@ -39,9 +39,15 @@ contains the kit: the kit is a devDependency, never part of a plugin's server bu
 
 `check` makes one `runConformance(pluginDir, { hosts? })` call. It covers T0, the declaration and options, the recorded
 sources and accounts, the bus and status, actions, grants, the RPC confirmation, T1 on every release in
-`capabilities.plugin.host.tested`, and the first unsupported host's clean `HOST_UNTESTED` refusal. `--host` replaces the
-tested list. `conformance` prints the same report with `--host` and `--record` passed through. The kit adds only the
-required doc-file set, the forbidden scan and `KIT_BUNDLED` around it.
+`capabilities.plugin.host.tested`, the catalogue test `T1.telemetry`, and the first unsupported host's clean
+`HOST_UNTESTED` refusal. `--host` replaces the tested list. `conformance` prints the same report with `--host` and
+`--record` passed through. The kit adds only the required doc-file set, the forbidden scan and `KIT_BUNDLED` around it.
+
+`T1.telemetry` reads the plugin's default event log,
+`$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or under `~/.local/share` when `XDG_DATA_HOME` is unset),
+from the position the run started at. It refuses an event that does not validate against the contract's catalogue, a
+call with no event of its type, a ready account with no sign-in event, a secret and a content field. A plugin that sends
+`register` another `telemetry.path` is not checked, so keep the host's default path.
 
 The finding ids are the conformance module's, such as `T0.namespace-length` and `T1.host`. The kit's own ids are stable
 and start with `KIT.`, `DOCS.`, `FORBIDDEN.` or `RECORD.`.

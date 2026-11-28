@@ -52,7 +52,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
    - **T0 (static):** namespace line ≤400 characters; each skill description ≤300; no text names a tool that doesn't
      exist; no pinned tool without evidence.
    - **T1 (host):** the plugin loads on every supported host; its permissions hold; an unsupported host gets a clean
-     refusal.
+     refusal; and its events pass the catalogue test (`T1.telemetry`).
 
    The live cross-plugin routing pack is **not a gate yet**. `opencode-evals` is out of scope for this programme, and
    its preventive HALT of 21 November (a live eval made a real paid call without asking) stays until its containment
@@ -239,7 +239,8 @@ From `AGENTS.template.md`, kept current with the code. The kit checks that its r
 - [ ] `changed` emitted after writes; status and probe validate.
 - [ ] No dead code, compatibility paths or app-specific code.
 - [ ] Docs, skills and AGENTS.md written fresh; generated sections match.
-- [ ] T0 and T1 pass: within the fixed-context budget, no pinned method without evidence, no per-request hook.
+- [ ] T0 and T1 pass, including the catalogue test `T1.telemetry`: within the fixed-context budget, no pinned method
+  without evidence, no per-request hook.
 - [ ] `plugin-kit check` green; v0.0.0 released with SHA256SUMS and the conformance report.
 - [ ] Listed in plugin-contract's `SUPPORTED.md` at the matching version.
 

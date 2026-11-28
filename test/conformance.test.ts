@@ -75,6 +75,43 @@ export default {
   )
 }
 
+/** A copy of the fixture whose status handler appends one raw line to the default event log. */
+function writeTelemetryLine(directory: string, event: unknown): void {
+  const entry = join(directory, "index.js")
+  let text = readFileSync(entry, "utf8")
+  text = text.replace(
+    'import { readFileSync } from "node:fs"',
+    'import { appendFileSync, mkdirSync, readFileSync } from "node:fs"\nimport { dirname, join } from "node:path"',
+  )
+  text = text.replace(
+    'const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).capabilities',
+    'const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).capabilities\nconst logPath = join(process.env["XDG_DATA_HOME"] || join(process.env["HOME"] || ".", ".local", "share"), "opencode", "plugin-data", manifest.plugin.name, "events.jsonl")',
+  )
+  const line = JSON.stringify(event)
+  text = text.replace(
+    '  status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },',
+    `  status: { description: "Read the fixture's status.", input: EMPTY, output: OK, run: async () => {\n    mkdirSync(dirname(logPath), { recursive: true })\n    appendFileSync(logPath, ${JSON.stringify(line)} + "\\n")\n    return { ok: true }\n  } },`,
+  )
+  writeFileSync(entry, text)
+}
+
+/** One envelope with a call's fields, or one field replaced, for a raw line a plugin should never write. */
+function telemetryLine(type: string, data: Record<string, unknown>, id: string): unknown {
+  return { specversion: "1.0", id, time: new Date().toISOString(), type, source: "plugin://fixture/1.0.0/local", datacontenttype: "application/json", data }
+}
+
+const CALL_DATA = {
+  method: { class: "metadata", value: "status" },
+  method_class: { class: "metadata", value: "read" },
+  effect: { class: "metadata", value: "none" },
+  account: { class: "metadata", value: "default" },
+  consumer: { class: "metadata", value: "build" },
+  allowed_by: { class: "metadata", value: "rule" },
+  outcome: { class: "metadata", value: "ok" },
+  duration_ms: { class: "metadata", value: 1 },
+  count: { class: "metadata", value: 0 },
+} as const
+
 describe("the fixture plugin, and the real host", () => {
   test("runConformance accepts the fixture", { timeout: 30_000 }, async () => {
     const report = await runConformance(fixtureDirectory)
@@ -232,6 +269,43 @@ describe("the fixture plugin, and the real host", () => {
     const report = await runConformance(fixtureDirectory, { hosts: [] })
     assert.equal(report.ok, true)
     assert.ok(ids(report.findings).includes("T1.unchecked"))
+  })
+})
+
+describe("T1.telemetry: the catalogue test", () => {
+  test("the fixture passes it, and the report names it", { timeout: 30_000 }, async () => {
+    const report = await runConformance(fixtureDirectory)
+    if (hostRuntimeProblem() !== undefined) return
+    const telemetry = report.findings.filter((finding) => finding.id === "T1.telemetry")
+    assert.deepEqual(telemetry, [])
+    assert.ok(report.checks?.includes("T1.telemetry"))
+  })
+
+  test("an unknown type written during the run is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+    const directory = copy()
+    writeTelemetryLine(directory, telemetryLine("plugin.unknown.v1", {}, `unknown-${++sequence}`))
+    const found = await t1(directory, "2.4.1")
+    const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
+    assert.ok(messages.some((message) => message.includes("not in the catalogue")), messages.join("\n"))
+  })
+
+  test("a secret written during the run is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+    const directory = copy()
+    writeTelemetryLine(
+      directory,
+      telemetryLine("plugin.read.v1", { ...CALL_DATA, account: { class: "metadata", value: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" } }, `secret-${++sequence}`),
+    )
+    const found = await t1(directory, "2.4.1")
+    const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
+    assert.ok(messages.some((message) => /secret/.test(message)), messages.join("\n"))
+  })
+
+  test("a read with no event is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, {})
+    const found = await t1(directory, "2.4.1")
+    const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
+    assert.ok(messages.some((message) => message.includes("no plugin.read.v1 event")), messages.join("\n"))
   })
 })
 
@@ -530,6 +604,7 @@ describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never 
       tools: [],
       agents: [],
       asks: [],
+      calls: [],
       call: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no RPC" }),
       session: async () => "ses_grant_alias",
       assert,

@@ -359,6 +359,9 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
   without evidence.
 - **T1 (host), a hard gate on every pull request:** the plugin loads on every supported host; its permissions hold; an
   unsupported host gets a clean refusal (`HOST_UNTESTED`).
+- **T1.telemetry, part of T1:** every event written during the run validates against §19's catalogue; every method the
+  run called leaves its read, plan, commit or refusal event; a ready account leaves its sign-in event; and no event
+  carries a secret or content where the catalogue allows only metadata.
 
 ## 17. Versions
 

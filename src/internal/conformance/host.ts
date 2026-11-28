@@ -14,7 +14,9 @@
  * - a grant for one alias allows its own MCP tool, and the host denies another alias's with `PERMISSION_DENIED`, each
  *   assert bounded so a rule that asks is a finding and not a hang (`T1.grant-alias`);
  * - a pinned tool matches the manifest and its signature stays within the Code Mode budget (`T1.pinned`);
- * - two aliases ask for a missing account and refuse an unknown one against the running plugin (`T1.accounts`).
+ * - two aliases ask for a missing account and refuse an unknown one against the running plugin (`T1.accounts`);
+ * - every event the run wrote validates against the contract's catalogue, every call left its event, and a ready account
+ *   left its sign-in (`T1.telemetry`).
  *
  * An unsupported release must refuse with `HOST_UNTESTED` and a next step, unless `allowUntestedHost` is true.
  */
@@ -22,6 +24,7 @@ import { effectFor, evaluate, serverOf, sessionRules, toolAction, type AccessLev
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
 import { error, warning, type Finding } from "./report.ts"
+import { telemetryFindings, telemetryStart } from "./telemetry.ts"
 
 /** The release the contract is built and tested against. */
 export const SUPPORTED_HOST = "2.4.1"
@@ -78,6 +81,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     }
   }
 
+  const telemetry = telemetryStart(manifest)
   const run = await createHost({ directory, version: host, pluginId: manifest.plugin.name, options: pluginOptions })
   try {
     if (run.refusal !== undefined) {
@@ -112,8 +116,9 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...(await rpcFindings(manifest, run, options.inputs ?? {}, options.accounts ?? [])))
     findings.push(...(await grantAliasFindings(manifest, run, options.accounts ?? [])))
     if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor)))
+    if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry)))
     const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions"]
-    if (run.rpc !== undefined) checks.push("T1.rpc-confirmation")
+    if (run.rpc !== undefined) checks.push("T1.rpc-confirmation", "T1.telemetry")
     if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias")
     if (options.realAccounts === true && manifest.accounts !== undefined && (options.accounts ?? []).length >= 2) checks.push("T1.accounts")
     return { run, findings, checks }
