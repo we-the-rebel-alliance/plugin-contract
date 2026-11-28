@@ -34,16 +34,13 @@ into a local and durable JSON Lines log, and the conformance kit proves the cata
   account that left no sign-in event, and any event carrying a secret or content where the catalogue allows only
   metadata. `docs/conformance.md`, `docs/kit.md`, contract §16 and `docs/plugin-standard.md` list the check, and the
   self-test runs it on all three examples.
+
+### Also in this release
+
 - **The audit report (#94, #95):** `audit` exports `auditReport`, `AUDIT_SCHEMA` and `renderAuditReport`, which answer an
   auditor's first question for one person: what may each installed plugin read and do, and who granted it. The report
   carries declarations and grant bindings, never provider content, a credential or a token.
 - **`SUPPORTED.md` (#102, #111):** all 27 plugins carry the company MCP server they are built on.
-
-## 0.0.0 (2026-11-25)
-
-The first release in `we-the-rebel-alliance`: the contract at wire version 1, greenfield, with no compatibility path to
-`source-contract` v0.x.
-
 - **`capabilities.methods` descriptions and inputs (#80):** each method may carry its `description` and `input` schema;
   on a register method the input is the live tool's, including `account` and a commit's `{ planId }`. A plugin fills them
   from its tool definitions at build time, so an app can show how to call a method before the provider is connected.
@@ -65,6 +62,20 @@ The first release in `we-the-rebel-alliance`: the contract at wire version 1, gr
   in a code span. It judges where a value sits (a declaration, a signature, a code span) and sets aside only what the
   syntax proves is no literal, so a quoted value, a config or environment line and every known token shape stay findings.
   The 44-row true-positive corpus is the regression test; `secretKinds`, and so event screening, is unchanged (#71).
+- **Tools-only plugins over a vendor's MCP server (#74):** `PROBE_SCHEMA` makes `source` optional, as contract §11's probe
+  has none, so a plugin with no source reuses it. `methods.mcp-wildcard` warns only about an `mcp:<tool>` row that repeats
+  `mcp:*` exactly (class, `effect` and `operations`); a row with its own class or `effect` is kept without a warning. The
+  contract and the manifest page say that such a plugin declares no `sources` or `actions` and shows a billed or sending tool
+  by its class and `effect: "ask"`.
+- **`read.probe`:** a probe is fenced only by the plugin's declared `methods.probe` action and operations, and a caller
+  can no longer pass `identityOperations` to widen it (#8). The contract states the tool path `<name>.probe`, the
+  `{ source?, account }` input and the owner id at `owner.id`.
+
+## 0.0.0 (2026-11-25)
+
+The first release in `we-the-rebel-alliance`: the contract at wire version 1, greenfield, with no compatibility path to
+`source-contract` v0.x.
+
 - **Examples' `since` paging:** the integration and mcp examples carry the read's `since` window in the cursor, so a
   `since` read paged one event at a time returns every matching event exactly once (#70).
 - **`FORBIDDEN.main-branch`:** only a `main` link under the plugin's own GitHub owner is a finding, read from
@@ -72,11 +83,6 @@ The first release in `we-the-rebel-alliance`: the contract at wire version 1, gr
   has no owner to flag.
 - **`plugin-kit release` outside a plugin:** it reads the package before the check and refuses a `package.json` with no
   `capabilities` with one `KIT_NOT_A_PLUGIN` error naming `scripts/release.mjs`; no conformance or check runs.
-- **Tools-only plugins over a vendor's MCP server (#74):** `PROBE_SCHEMA` makes `source` optional, as contract §11's probe
-  has none, so a plugin with no source reuses it. `methods.mcp-wildcard` warns only about an `mcp:<tool>` row that repeats
-  `mcp:*` exactly (class, `effect` and `operations`); a row with its own class or `effect` is kept without a warning. The
-  contract and the manifest page say that such a plugin declares no `sources` or `actions` and shows a billed or sending tool
-  by its class and `effect: "ask"`.
 - **`accounts` conformance:** a recorded cross-account cursor is required only when the plugin declares an events source
   (#77); a snapshot-only or no-source plugin no longer has to invent one. The contract and the missing-fixture hint say
   the same.
@@ -117,9 +123,6 @@ The first release in `we-the-rebel-alliance`: the contract at wire version 1, gr
 - **`read`, `act`, `params` and `pick`:** fenced reads with cursors, detail reads and `probe`; preview then commit of the
   register-minted `{ planId }` under the host-signed action grant; relative times, windows and `$me`; and field
   selection checked against the output schema.
-- **`read.probe`:** a probe is fenced only by the plugin's declared `methods.probe` action and operations, and a caller
-  can no longer pass `identityOperations` to widen it (#8). The contract states the tool path `<name>.probe`, the
-  `{ source?, account }` input and the owner id at `owner.id`.
 - **`catalog`:** installed manifests from the OpenCode 2.4.1 npm cache, including its generations, rejected siblings,
   Git keys and hosted Git URLs; a manifest read once, validated and hashed; the broker request keyed on `consumer`; and
   `sourceReader`, which asks a broker first and reads embedded otherwise. A registry target with no version and no own
