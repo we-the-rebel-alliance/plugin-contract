@@ -10,13 +10,14 @@
  * The log is local, append-only JSON Lines. The host may give its path as `register`'s `telemetry.path`; otherwise it is
  * under the plugin's data directory. A log that cannot be written is skipped, and the call's answer is unchanged.
  */
-import { createHash } from "node:crypto"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { defaultEventLogPath } from "../internal/data-path.ts"
+import { pseudonym } from "../internal/pseudonym.ts"
 import { secretKinds } from "../internal/secrets.ts"
 import type { Manifest } from "../manifest.ts"
 import { createEvent, createEventLog, type EventLog, type TelemetrySource } from "../telemetry.ts"
 import type { Door, MethodEntry } from "./handlers.ts"
+
+export { defaultEventLogPath }
 
 /**
  * How a call was allowed. `grant` is a host-signed action grant, `ask` is a permission ask that was answered, `rule` is
@@ -60,22 +61,7 @@ export interface RegisterTelemetry {
   record(event: CallEvent): void
 }
 
-/**
- * The log a plugin writes when the host gives no path: under the host's data root, in the plugin's own directory.
- * `XDG_DATA_HOME` is respected, as OpenCode respects it; otherwise the root is `~/.local/share`.
- */
-export function defaultEventLogPath(name: string): string {
-  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share")
-  return join(data, "opencode", "plugin-data", name, "events.jsonl")
-}
-
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
-
-/** A stable pseudonym for a session or an agent, so a raw id never reaches the log. */
-function pseudonym(kind: "agent" | "session", value: string): string {
-  const text = value.trim() === "" ? "unknown" : value
-  return `${kind}_${createHash("sha256").update(`${kind}\u0000${text}`).digest("hex").slice(0, 32)}`
-}
 
 /** The most characters a caller-supplied name may take in an event. */
 const SAFE_TEXT_MAX = 128

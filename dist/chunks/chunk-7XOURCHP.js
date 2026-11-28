@@ -1,18 +1,16 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
 import {
-  validator
-} from "./chunk-P2QQJNQB.js";
-import {
-  secretKinds
-} from "./chunk-M7EFVHR5.js";
-import {
   _enum,
   json,
   literal,
   record,
   strictObject,
-  string
-} from "./chunk-AYJEC7Y2.js";
+  string,
+  validator
+} from "./chunk-C3NPIYIS.js";
+import {
+  secretKinds
+} from "./chunk-M7EFVHR5.js";
 
 // src/telemetry/definition.ts
 var TELEMETRY_FIELD_CLASSES = ["metadata", "personal", "content"];

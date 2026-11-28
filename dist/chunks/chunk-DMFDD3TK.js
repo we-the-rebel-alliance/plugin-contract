@@ -1,7 +1,14 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
 import {
+  createEvent,
+  createEventLog
+} from "./chunk-7XOURCHP.js";
+import {
   fromJSONSchema
-} from "./chunk-AYJEC7Y2.js";
+} from "./chunk-C3NPIYIS.js";
+import {
+  secretKinds
+} from "./chunk-M7EFVHR5.js";
 
 // src/accounts/alias.ts
 var DEFAULT_ALIAS = "default";
@@ -280,6 +287,88 @@ var STATUS_SCHEMA = {
   additionalProperties: false
 };
 
+// src/internal/data-path.ts
+import { homedir } from "node:os";
+import { join } from "node:path";
+function defaultEventLogPath(name) {
+  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share");
+  return join(data, "opencode", "plugin-data", name, "events.jsonl");
+}
+
+// src/internal/pseudonym.ts
+import { createHash } from "node:crypto";
+function pseudonym(kind, value) {
+  const text = value.trim() === "" ? "unknown" : value;
+  return `${kind}_${createHash("sha256").update(`${kind}\0${text}`).digest("hex").slice(0, 32)}`;
+}
+
+// src/accounts/telemetry.ts
+var SAFE_TEXT_MAX = 128;
+function safeText(value, fallback) {
+  const text = value.trim() === "" ? fallback : value;
+  if (secretKinds(text).length > 0) return "redacted";
+  const plain2 = text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (plain2 === "") return fallback;
+  return plain2.length > SAFE_TEXT_MAX ? plain2.slice(0, SAFE_TEXT_MAX) : plain2;
+}
+function reasonOf(status) {
+  if (status.state === "ready") return void 0;
+  const reason = redactReason(status.reason);
+  if (reason === "No reason was given.") return void 0;
+  return secretKinds(reason).length > 0 ? "redacted" : reason;
+}
+function eventType(previous, state) {
+  if (state === "ready") return previous === "ready" ? void 0 : "account.signed_in";
+  if (state === "needs_sign_in") {
+    if (previous === "needs_sign_in") return void 0;
+    return previous === "ready" ? "account.signed_out" : "account.needs_sign_in";
+  }
+  return void 0;
+}
+function createAccountTelemetry(manifest, wiring) {
+  const source = {
+    component: manifest.plugin.name,
+    version: safeText(wiring?.version ?? "", "unknown"),
+    deployment: safeText(wiring?.deployment ?? "", "local")
+  };
+  let log;
+  try {
+    log = createEventLog({ path: wiring?.path ?? defaultEventLogPath(manifest.plugin.name) });
+  } catch {
+    log = void 0;
+  }
+  const seen = /* @__PURE__ */ new Map();
+  return {
+    record(statuses) {
+      if (log === void 0) return;
+      for (const status of statuses) {
+        if (!isAlias(status.alias)) continue;
+        const previous = seen.get(status.alias);
+        if (previous === status.state) continue;
+        seen.set(status.alias, status.state);
+        const type = eventType(previous, status.state);
+        if (type === void 0) continue;
+        try {
+          const reason = reasonOf(status);
+          const owner = status.owner?.id;
+          const event = createEvent({
+            type,
+            source,
+            ...typeof owner === "string" && owner.trim() !== "" ? { subject: { person: pseudonym("person", owner) } } : {},
+            fields: {
+              account: status.alias,
+              state: status.state,
+              ...reason === void 0 ? {} : { reason }
+            }
+          });
+          log.append(event);
+        } catch {
+        }
+      }
+    }
+  };
+}
+
 export {
   DEFAULT_ALIAS,
   ALIAS_PATTERN,
@@ -300,5 +389,8 @@ export {
   accountStatuses,
   NO_ACCOUNTS,
   statusAnswer,
-  STATUS_SCHEMA
+  STATUS_SCHEMA,
+  defaultEventLogPath,
+  pseudonym,
+  createAccountTelemetry
 };

@@ -12,29 +12,29 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-FLCJ7Y6A.js";
+} from "./chunks/chunk-THJPUAOR.js";
 import "./chunks/chunk-EGSVFMLE.js";
 import "./chunks/chunk-UP4MI2EO.js";
-import "./chunks/chunk-FDKHDNC2.js";
-import "./chunks/chunk-L2IBWQV5.js";
+import "./chunks/chunk-WTWNJTVX.js";
+import "./chunks/chunk-XFFEO3T4.js";
 import "./chunks/chunk-6WEY3U6L.js";
-import "./chunks/chunk-AMT4OSAU.js";
+import "./chunks/chunk-I5URSPBU.js";
 import {
   checkManifest
-} from "./chunks/chunk-YOSR7DZV.js";
-import "./chunks/chunk-UY2FWVSQ.js";
+} from "./chunks/chunk-DMNBEJUN.js";
+import "./chunks/chunk-2QOFPDDC.js";
 import {
   TESTED_OPENCODE,
   eventHash
 } from "./chunks/chunk-RUQH3YH7.js";
 import "./chunks/chunk-7KJXMIQH.js";
-import "./chunks/chunk-P2QQJNQB.js";
+import "./chunks/chunk-DMFDD3TK.js";
+import "./chunks/chunk-7XOURCHP.js";
+import "./chunks/chunk-C3NPIYIS.js";
 import {
   secretFindings,
   secretKinds
 } from "./chunks/chunk-M7EFVHR5.js";
-import "./chunks/chunk-CCSPDV3H.js";
-import "./chunks/chunk-AYJEC7Y2.js";
 import "./chunks/chunk-WLRWVIVP.js";
 
 // src/kit/cli.ts

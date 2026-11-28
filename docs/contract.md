@@ -432,3 +432,10 @@ the method, its class and effect, the account, the consumer, `allowed_by` (`gran
 outcome and the duration, with the read's `count` and, when reported, `cost_usd`. The host may give the log's path on
 `register`'s fourth argument as `telemetry.path`; otherwise it is under the plugin's data directory. A log that cannot
 be written never changes the call's answer.
+
+`accounts` writes an account's event when the plugin gives its status list to `createAccountTelemetry(...).record`.
+A `ready` state writes `account.signed_in`; a `needs_sign_in` state after a ready one writes `account.signed_out`, and
+otherwise `account.needs_sign_in`. The alias, the new state and the redacted reason are `metadata`, and an owner id is
+only a pseudonymous `subject.person`. A state that has not changed since the last record writes nothing, and an `error`
+state has no account event. Its log is the same local log as `register`'s, with the same default path, and a log that
+cannot be written leaves the status answer unchanged.
