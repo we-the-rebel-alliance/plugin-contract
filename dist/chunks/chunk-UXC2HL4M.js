@@ -11483,7 +11483,7 @@ async function createHost(options) {
       } catch (cause) {
         const error2 = cause;
         const code = error2.data?.code ?? error2.type ?? "UNAVAILABLE";
-        calls.push({ method, ok: false, code });
+        calls.push({ method, ok: false });
         return { ok: false, code, message: error2.message ?? String(cause) };
       }
     },
@@ -11596,7 +11596,7 @@ function coverageFindings(manifest, run, events) {
     if (judged.has(key)) continue;
     judged.add(key);
     if (found.has(`${call.method}:${type}.v1`)) continue;
-    const outcome = call.ok ? "returned" : `was refused (${call.code ?? "unknown"})`;
+    const outcome = call.ok ? "returned" : "was refused";
     findings.push(
       error("T1.telemetry", `the run called ${call.method}, which ${outcome}, and the log holds no ${type}.v1 event for it`, {
         path: `capabilities.methods.${call.method}`,

@@ -64,8 +64,6 @@ export interface RecordedAgent {
 export interface HostCall {
   readonly method: string
   readonly ok: boolean
-  /** The contract code when the call was refused. */
-  readonly code?: string | undefined
 }
 
 /** What one real-host run recorded. */
@@ -411,7 +409,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
       } catch (cause) {
         const error = cause as { type?: string; message?: string; data?: { code?: string } }
         const code = error.data?.code ?? error.type ?? "UNAVAILABLE"
-        calls.push({ method, ok: false, code })
+        calls.push({ method, ok: false })
         return { ok: false, code, message: error.message ?? String(cause) }
       }
     },

@@ -60,8 +60,6 @@ export interface RecordedAgent {
 export interface HostCall {
     readonly method: string;
     readonly ok: boolean;
-    /** The contract code when the call was refused. */
-    readonly code?: string | undefined;
 }
 /** What one real-host run recorded. */
 export interface HostRun {
