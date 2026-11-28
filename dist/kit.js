@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-2EGRD2TX.js";
+// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-5DUXLXDD.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -12,30 +12,30 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-UXC2HL4M.js";
-import "./chunks/chunk-EGSVFMLE.js";
-import "./chunks/chunk-UP4MI2EO.js";
-import "./chunks/chunk-WTWNJTVX.js";
-import "./chunks/chunk-XFFEO3T4.js";
-import "./chunks/chunk-6WEY3U6L.js";
-import "./chunks/chunk-I5URSPBU.js";
+} from "./chunks/chunk-NN5DVL46.js";
+import "./chunks/chunk-F477XV7Q.js";
+import "./chunks/chunk-EHCUUZDC.js";
+import "./chunks/chunk-2VMXN5HS.js";
+import "./chunks/chunk-WPTVJ4XJ.js";
+import "./chunks/chunk-IQU5MJMI.js";
+import "./chunks/chunk-5YTRSFZQ.js";
 import {
   checkManifest
-} from "./chunks/chunk-DMNBEJUN.js";
-import "./chunks/chunk-2QOFPDDC.js";
+} from "./chunks/chunk-OUTZCFER.js";
+import "./chunks/chunk-Q3FODQWT.js";
 import {
   TESTED_OPENCODE,
   eventHash
-} from "./chunks/chunk-RUQH3YH7.js";
-import "./chunks/chunk-7KJXMIQH.js";
-import "./chunks/chunk-DMFDD3TK.js";
-import "./chunks/chunk-7XOURCHP.js";
-import "./chunks/chunk-C3NPIYIS.js";
+} from "./chunks/chunk-SH5LAJHX.js";
+import "./chunks/chunk-TA2POAUE.js";
+import "./chunks/chunk-3WAX3ZGP.js";
+import "./chunks/chunk-BUAWATSU.js";
+import "./chunks/chunk-TOTSOREL.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-M7EFVHR5.js";
-import "./chunks/chunk-WLRWVIVP.js";
+} from "./chunks/chunk-CZOLMSPT.js";
+import "./chunks/chunk-EI7FZBUR.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";

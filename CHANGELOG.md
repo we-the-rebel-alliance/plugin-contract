@@ -4,11 +4,43 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
-## 0.0.0 (2026-11-25)
+## 0.1.0 (2026-11-28)
 
-The first release in `we-the-rebel-alliance`: the contract at wire version 1, greenfield, with no compatibility path to
-`source-contract` v0.x.
+The event envelope: every plugin captures its reads, acts, refusals and account changes in one CloudEvents 1.0 envelope,
+into a local and durable JSON Lines log, and the conformance kit proves the catalogue (rule 1.4, decision 0005, decision
+0017). The library captures; it never exports, so each deployment chooses where the events go.
 
+- **The `telemetry` module (contract §19):** `TELEMETRY_CATALOGUE` declares every plugin event type and the class of each
+  field (`metadata`, `personal` or `content`): `plugin.read`, `plugin.plan`, `plugin.commit`, `plugin.refused`,
+  `account.signed_in`, `account.signed_out` and `account.needs_sign_in`, each at version 1 and all marked as audit events.
+  An event carries the CloudEvents envelope (`id`, `time`, `type`, `source`, `subject`, `traceparent`, `data`); `subject`
+  holds pseudonymous `person_…`, `agent_…`, `session_…` and trace ids, never a raw id. `TELEMETRY_EVENT_SCHEMA` and
+  `validateEvent` refuse an unknown type, a missing or unclassed field, a malformed `traceparent`, a subject trace that
+  disagrees with it, and any value the secret screen flags. `createEventLog({ path })` appends and fsyncs one JSON line
+  per event, screens every event before it writes, and never throws into the caller.
+- **`register` emits a call event (#97):** one event per call through doors 1 and 3, before the door answers:
+  `plugin.read`, `plugin.plan`, `plugin.commit` or `plugin.refused`, with the method, its class and effect, the resolved
+  account, the consumer, `allowed_by` (`grant`, `ask`, `rule` or `none`), the outcome and the duration, and a read's
+  `count` and, when the provider reports it, `cost_usd`. A tool's input, its answer, provider text, a credential and a
+  grant are never captured. The log is `telemetry.path` on `register`'s fourth argument, or the plugin's data directory;
+  a log that cannot be written leaves the call's answer unchanged.
+- **`accounts` emits state changes (#98):** `createAccountTelemetry(manifest, { path, version, deployment })` records
+  `account.signed_in` when an account becomes ready, `account.signed_out` when a ready account reports `needs_sign_in`,
+  and `account.needs_sign_in` when one that was not ready does. The event carries the alias, the new state and a redacted,
+  one-line reason as metadata, and the owner only as a pseudonymous subject. A state that has not changed writes nothing,
+  and all fields are metadata.
+- **`T1.telemetry` (#99):** the conformance kit collects every event the run wrote and refuses an event that does not
+  validate against the catalogue, a method the run exercised that left no read, plan, commit or refusal event, a ready
+  account that left no sign-in event, and any event carrying a secret or content where the catalogue allows only
+  metadata. `docs/conformance.md`, `docs/kit.md`, contract §16 and `docs/plugin-standard.md` list the check, and the
+  self-test runs it on all three examples.
+
+### Also in this release
+
+- **The audit report (#94, #95):** `audit` exports `auditReport`, `AUDIT_SCHEMA` and `renderAuditReport`, which answer an
+  auditor's first question for one person: what may each installed plugin read and do, and who granted it. The report
+  carries declarations and grant bindings, never provider content, a credential or a token.
+- **`SUPPORTED.md` (#102, #111):** all 27 plugins carry the company MCP server they are built on.
 - **`capabilities.methods` descriptions and inputs (#80):** each method may carry its `description` and `input` schema;
   on a register method the input is the live tool's, including `account` and a commit's `{ planId }`. A plugin fills them
   from its tool definitions at build time, so an app can show how to call a method before the provider is connected.
@@ -30,6 +62,20 @@ The first release in `we-the-rebel-alliance`: the contract at wire version 1, gr
   in a code span. It judges where a value sits (a declaration, a signature, a code span) and sets aside only what the
   syntax proves is no literal, so a quoted value, a config or environment line and every known token shape stay findings.
   The 44-row true-positive corpus is the regression test; `secretKinds`, and so event screening, is unchanged (#71).
+- **Tools-only plugins over a vendor's MCP server (#74):** `PROBE_SCHEMA` makes `source` optional, as contract §11's probe
+  has none, so a plugin with no source reuses it. `methods.mcp-wildcard` warns only about an `mcp:<tool>` row that repeats
+  `mcp:*` exactly (class, `effect` and `operations`); a row with its own class or `effect` is kept without a warning. The
+  contract and the manifest page say that such a plugin declares no `sources` or `actions` and shows a billed or sending tool
+  by its class and `effect: "ask"`.
+- **`read.probe`:** a probe is fenced only by the plugin's declared `methods.probe` action and operations, and a caller
+  can no longer pass `identityOperations` to widen it (#8). The contract states the tool path `<name>.probe`, the
+  `{ source?, account }` input and the owner id at `owner.id`.
+
+## 0.0.0 (2026-11-25)
+
+The first release in `we-the-rebel-alliance`: the contract at wire version 1, greenfield, with no compatibility path to
+`source-contract` v0.x.
+
 - **Examples' `since` paging:** the integration and mcp examples carry the read's `since` window in the cursor, so a
   `since` read paged one event at a time returns every matching event exactly once (#70).
 - **`FORBIDDEN.main-branch`:** only a `main` link under the plugin's own GitHub owner is a finding, read from
@@ -37,11 +83,6 @@ The first release in `we-the-rebel-alliance`: the contract at wire version 1, gr
   has no owner to flag.
 - **`plugin-kit release` outside a plugin:** it reads the package before the check and refuses a `package.json` with no
   `capabilities` with one `KIT_NOT_A_PLUGIN` error naming `scripts/release.mjs`; no conformance or check runs.
-- **Tools-only plugins over a vendor's MCP server (#74):** `PROBE_SCHEMA` makes `source` optional, as contract §11's probe
-  has none, so a plugin with no source reuses it. `methods.mcp-wildcard` warns only about an `mcp:<tool>` row that repeats
-  `mcp:*` exactly (class, `effect` and `operations`); a row with its own class or `effect` is kept without a warning. The
-  contract and the manifest page say that such a plugin declares no `sources` or `actions` and shows a billed or sending tool
-  by its class and `effect: "ask"`.
 - **`accounts` conformance:** a recorded cross-account cursor is required only when the plugin declares an events source
   (#77); a snapshot-only or no-source plugin no longer has to invent one. The contract and the missing-fixture hint say
   the same.
@@ -82,9 +123,6 @@ The first release in `we-the-rebel-alliance`: the contract at wire version 1, gr
 - **`read`, `act`, `params` and `pick`:** fenced reads with cursors, detail reads and `probe`; preview then commit of the
   register-minted `{ planId }` under the host-signed action grant; relative times, windows and `$me`; and field
   selection checked against the output schema.
-- **`read.probe`:** a probe is fenced only by the plugin's declared `methods.probe` action and operations, and a caller
-  can no longer pass `identityOperations` to widen it (#8). The contract states the tool path `<name>.probe`, the
-  `{ source?, account }` input and the owner id at `owner.id`.
 - **`catalog`:** installed manifests from the OpenCode 2.4.1 npm cache, including its generations, rejected siblings,
   Git keys and hosted Git URLs; a manifest read once, validated and hashed; the broker request keyed on `consumer`; and
   `sourceReader`, which asks a broker first and reads embedded otherwise. A registry target with no version and no own

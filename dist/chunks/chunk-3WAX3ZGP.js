@@ -1,14 +1,14 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
 import {
   createEvent,
   createEventLog
-} from "./chunk-7XOURCHP.js";
+} from "./chunk-BUAWATSU.js";
 import {
   fromJSONSchema
-} from "./chunk-C3NPIYIS.js";
+} from "./chunk-TOTSOREL.js";
 import {
   secretKinds
-} from "./chunk-M7EFVHR5.js";
+} from "./chunk-CZOLMSPT.js";
 
 // src/accounts/alias.ts
 var DEFAULT_ALIAS = "default";
