@@ -41,11 +41,10 @@ const MCP_PLUGINS = [
   "openrouter", "plaud", "slack", "specter", "tavily", "utilities", "voice", "wisprflow", "x",
 ]
 const BUILT_ON = [
-  "affinity", "ashby", "docusign", "elevenlabs", "github", "granola", "jira", "linear", "metaview",
-  "notion", "openrouter", "plaud", "slack", "specter", "tavily", "wisprflow", "x",
+  "affinity", "ashby", "colab", "docusign", "elevenlabs", "github", "granola", "gws", "jira", "linear",
+  "metaview", "notion", "openrouter", "plaud", "slack", "specter", "tavily", "wisprflow", "x",
 ]
-const NO_SERVER = ["boxd", "browse", "charts", "inference", "utilities", "voice"]
-const NOT_YET = ["bigquery", "colab", "databricks", "gws"]
+const NO_SERVER = ["bigquery", "boxd", "browse", "charts", "databricks", "inference", "utilities", "voice"]
 
 const STATUSES = ["planned", "in progress", "supported", "failing"]
 
@@ -75,6 +74,33 @@ describe("the SUPPORTED.md matrix", () => {
     const rows = pluginRows(matrix).filter((cells) => cells[0] === "inference")
     assert.equal(rows.length, 1, "inference is listed once")
     assert.deepEqual(rows[0], ["inference", "`inference-plugin`", "integration (profile per alias)", "—", "send", "—", "—", "C", "supported"])
+  })
+
+  test("gws and colab carry the row plugin-kit supported prints from their new master", () => {
+    const rows = pluginRows(matrix)
+    const expected: [string, string[]][] = [
+      [
+        "gws",
+        [
+          "gws", "`gws-plugin`", "mcp (profile per alias)",
+          "`gws.gmail` (events: message), `gws.calendar` (events: meeting), `gws.calendar.today` (snapshot: agenda), `gws.image` (snapshot: image)",
+          "write, send, share, delete, export, admin", "bus", "2 min", "pilot", "planned",
+        ],
+      ],
+      [
+        "colab",
+        [
+          "colab", "`colab-plugin`", "mcp (profile per alias)",
+          "`colab.runs` (events: x-colab/run), `colab.runtimes` (snapshot: table)",
+          "write, delete, export", "bus", "—", "B", "planned",
+        ],
+      ],
+    ]
+    for (const [name, cells] of expected) {
+      const found = rows.filter((row) => row[0] === name)
+      assert.equal(found.length, 1, `${name} is listed once`)
+      assert.deepEqual(found[0], cells)
+    }
   })
 })
 
@@ -110,17 +136,15 @@ describe("the MCP server marks", () => {
     }
   })
 
-  test("every not-yet plugin links the task that will settle it", () => {
-    for (const name of NOT_YET) {
-      const cells = byPlugin.get(name)
-      assert.ok(cells, `${name} has a mark`)
-      assert.match(cells[3] ?? "", /^\*\*not yet\*\*: .*\/issues\/103\)/)
-    }
+  test("no plugin is left marked not yet", () => {
+    const left = rows.filter((cells) => (cells[3] ?? "").startsWith("**not yet**"))
+    assert.deepEqual(left.map((cells) => cells[0]), [])
   })
 
-  test("the three marks are exactly the three sets, with no plugin left out", () => {
-    const marked = ["built on it", "no server to build on", "not yet"]
+  test("the two marks are exactly the two sets, with no plugin left out", () => {
+    const marked = ["built on it", "no server to build on"]
     const counts = marked.map((mark) => rows.filter((cells) => (cells[3] ?? "").startsWith(`**${mark}**`)).length)
-    assert.deepEqual(counts, [BUILT_ON.length, NO_SERVER.length, NOT_YET.length])
+    assert.deepEqual(counts, [BUILT_ON.length, NO_SERVER.length])
+    assert.equal(counts.reduce((sum, count) => sum + count, 0), MCP_PLUGINS.length)
   })
 })

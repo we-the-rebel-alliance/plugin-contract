@@ -26,15 +26,15 @@ Legend:
 - **Status:** `planned`, `in progress`, `supported`, `failing`.
 - **Built on the company's MCP server:** `built on it` when the manifest has `accounts.via: "mcp"` and the plugin passes
   the server's tools through (`mcp:*` or `mcp:<tool>` rows) or calls them from `src/provider/`; `no server to build on`
-  when there is no outside company, or the company has no MCP server, with one clause of evidence (a link to the
-  company's docs, or "our own code"); `not yet` when a company server exists or may exist and the plugin does not use
-  it, with a link to the task that will settle it.
+  when there is no outside company, the company has no MCP server, or its servers cover none of the plugin's job, with
+  one clause of evidence (a link to the company's docs, or "our own code"); `not yet` when a company server exists or may
+  exist and the plugin does not use it, with a link to the task that will settle it.
 
 ## Data sources
 
 | Plugin | Repository | Accounts (today → target) | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|
-| gws | `gws-plugin` | integration (multi → multi) | `gws.gmail` (events: message), `gws.calendar` (events: meeting), `gws.calendar.today` (snapshot: agenda), `gws.image` (snapshot: image), `gws.sheets` (snapshot: x-gws/sheet) | write, send, share, delete, export | bus | 2 min | pilot | planned |
+| gws | `gws-plugin` | mcp (profile per alias) | `gws.gmail` (events: message), `gws.calendar` (events: meeting), `gws.calendar.today` (snapshot: agenda), `gws.image` (snapshot: image) | write, send, share, delete, export, admin | bus | 2 min | pilot | planned |
 | slack | `slack-plugin` | mcp (single → multi) | `slack.workspace` (to declare), `slack.mentions` (events: message), `slack.dms` (snapshot: inbox) | write, send | bus | 1 min | pilot | planned |
 | x | `x-plugin` | mcp (single → multi) | `x.mentions` (to declare), `x.timeline` (events: message), `x.bookmarks` (events: bookmark), `x.bookmarks.list` (to declare), `x.posts` (snapshot: list) | write, send | bus | 5 min | pilot | planned |
 | github | `github-plugin` | mcp (single → multi; `host` per profile) | `github.activity` (events: event), `github.notifications` (snapshot: list) | write, delete | bus | 2 min | A | planned |
@@ -52,7 +52,7 @@ Legend:
 | docusign | `docusign-plugin` | mcp (profile per alias) | `docusign.messages` (events: message) | — | — | 1 min | A | planned |
 | bigquery | `bigquery-plugin` | integration (multi → multi) | `bigquery.jobs` (events: x-bigquery/job), `bigquery.saved` (snapshot: table) | write, admin | bus | — | B | planned |
 | databricks | `databricks-plugin` | integration (multi → multi) | `databricks.queries` (to declare), `databricks.runs` (events: to declare), `databricks.saved` (snapshot: table) | write, admin | bus | — | B | planned |
-| colab | `colab-plugin` | integration (multi → multi) | `colab.runs` (events: x-colab/run) (to declare) | write | bus | — | B | planned |
+| colab | `colab-plugin` | mcp (profile per alias) | `colab.runs` (events: x-colab/run), `colab.runtimes` (snapshot: table) | write, delete, export | bus | — | B | planned |
 
 ## Local sources
 
@@ -76,7 +76,7 @@ Legend:
 
 | Plugin | Company | Company's MCP server | Mark |
 |---|---|---|---|
-| gws | Google Workspace | none found yet | **not yet**: [plugin-contract#103](https://github.com/we-the-rebel-alliance/plugin-contract/issues/103) |
+| gws | Google Workspace | https://gmailmcp.googleapis.com/mcp/v1 | **built on it** |
 | slack | Slack | https://mcp.slack.com/mcp | **built on it** |
 | x | X | https://api.x.com/mcp | **built on it** |
 | github | GitHub | https://api.githubcopilot.com/mcp/ | **built on it** |
@@ -92,9 +92,9 @@ Legend:
 | elevenlabs | ElevenLabs | https://api.elevenlabs.io/v1/mcp (region per profile) | **built on it** |
 | specter | Specter | https://mcp.tryspecter.com/mcp | **built on it** |
 | docusign | Docusign | https://mcp.docusign.com/mcp | **built on it** |
-| bigquery | Google Cloud | none found yet | **not yet**: [plugin-contract#103](https://github.com/we-the-rebel-alliance/plugin-contract/issues/103) |
-| databricks | Databricks | none found yet | **not yet**: [plugin-contract#103](https://github.com/we-the-rebel-alliance/plugin-contract/issues/103) |
-| colab | Google Colab | none found yet | **not yet**: [plugin-contract#103](https://github.com/we-the-rebel-alliance/plugin-contract/issues/103) |
+| bigquery | Google Cloud | none that covers the job | **no server to build on**: [Google's BigQuery MCP server](https://cloud.google.com/bigquery/docs/reference/mcp) takes no byte cap and has no jobs feed, saved-query snapshot, export or plan-then-commit |
+| databricks | Databricks | none that covers the job | **no server to build on**: [Databricks' managed MCP servers](https://docs.databricks.com/aws/en/agents/mcp-tools/built-in-mcp-services) run raw SQL, answer Genie questions and call one Unity Catalog function, not this plugin's job |
+| colab | Google Colab | https://aiplatform.googleapis.com/mcp/notebook (Agent Platform) | **built on it** |
 | boxd | — (ours) | none | **no server to build on**: our own code |
 | tavily | Tavily | https://mcp.tavily.com/mcp/ | **built on it** |
 | openrouter | OpenRouter | https://mcp.openrouter.ai/mcp | **built on it** |
