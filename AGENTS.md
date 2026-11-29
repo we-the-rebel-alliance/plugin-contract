@@ -16,7 +16,7 @@ The default branch is `master`. Never push to it, never merge, and never force-p
 | Command | Does |
 |---|---|
 | `npm ci` | installs the dev tooling; there are no runtime dependencies |
-| `npm run check` | everything CI runs: typecheck, build, `check:dist`, the Node tests and the conformance self-test |
+| `npm run check` | the repository's gate: typecheck, build, `check:dist`, the Node tests and the conformance self-test; CI adds Bun, the kit on each example, actionlint, the release dry run and the docs build |
 | `npm run test:node` | the tests on Node |
 | `npm run test:bun` | the same tests on Bun, where Bun is installed; `check` does not need it |
 | `npm run conformance:self-test` | the kit against every example under `examples/`, from `dist/` as it ships |
@@ -34,9 +34,10 @@ src/internal/          the implementation behind the entries
 bin/plugin-kit.js      the executable shim; the command implementation is src/kit/**
 test/<name>.test.ts    the module's tests, with its negative cases
 test/docs.test.ts      every module page's Exports table against the module's real exports
-docs/                  the contract, the standard, and one page per module and concern
-docs/index.md          every page, one line each
-docs/consumers.md      how an app uses the contract, end to end
+docs/                  getting started, guides, reference and development, as the MkDocs site
+docs/reference/        the contract, the standard, and one page per module
+docs/guides/           how an app uses the contract, and how to build a plugin
+docs/decisions/        the settled decisions behind contract v0
 examples/integration/  the integration example: accounts held by the integration mechanism, with a fake provider
 examples/mcp/          the MCP example: two aliases, accounts.real: true
 examples/tools/        the tools-only example: no accounts, no sources
@@ -45,13 +46,14 @@ dist/                  built and committed: a tag installs with no build
 ```
 
 Every module is `src/<name>.ts` and an export `"./<name>"` in `package.json`, `{ "types": "./dist/<name>.d.ts",
-"default": "./dist/<name>.js" }`. A new module gets tests, including the negative cases, a page under `docs/` with an
-`## Exports` table that `test/docs.test.ts` checks, and a link from `README.md` and `docs/index.md`.
+"default": "./dist/<name>.js" }`. A new module gets tests, including the negative cases, a page under `docs/reference/`
+with an `## Exports` table that `test/docs.test.ts` checks, and a link from `README.md`, `docs/index.md` and
+`mkdocs.yml`.
 
 ## Rules
 
-1. **The contract wins.** `docs/contract.md` is the authority; where code and contract disagree, fix the code or open a
-   decision. `docs/plugin-standard.md` is the bar every plugin repository meets.
+1. **The contract wins.** `docs/reference/contract.md` is the authority; where code and contract disagree, fix the code or open a
+   decision. `docs/reference/plugin-standard.md` is the bar every plugin repository meets.
 2. **Greenfield.** Delete rather than deprecate. No compatibility paths, legacy aliases or dead exports.
 3. **No runtime dependencies.** `package.json` has `devDependencies` only. `dist/` imports Node built-ins and nothing
    else, and a published declaration names nothing outside the package (`npm run check:dist`). zod stays inside: a
@@ -75,5 +77,6 @@ Every module is `src/<name>.ts` and an export `"./<name>"` in `package.json`, `{
 
 1. Add `src/<name>.ts` and its `"./<name>"` export.
 2. Write the tests under `test/`, including what the module refuses.
-3. Add a page under `docs/` with its `## Exports` table, and link it from `README.md` and `docs/index.md`.
+3. Add a page under `docs/reference/` with its `## Exports` table, and link it from `README.md`, `docs/index.md` and
+   `mkdocs.yml`.
 4. Run `npm run check` and commit `dist/`. `test/docs.test.ts` fails when the page and the module disagree.

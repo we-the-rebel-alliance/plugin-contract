@@ -5,7 +5,7 @@
  * verifies that grant and spends it once through a durable store. No I/O, no clock, no throwing for a bad grant: the
  * verifier answers the claims, or a published code. Every refusal maps to the contract's `GRANT_INVALID`.
  *
- * The token format, the canonical input rules, the key rules and every code are in `docs/grant.md`.
+ * The token format, the canonical input rules, the key rules and every code are in `docs/reference/grant.md`.
  */
 export {
   DEFAULT_CLOCK_SKEW_SEC,

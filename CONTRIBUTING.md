@@ -1,8 +1,8 @@
 # Contributing
 
 `plugin-contract` is the language between OpenCode plugins and the apps that use them. The contract is
-[docs/contract.md](docs/contract.md), the bar for every plugin repository is [docs/plugin-standard.md](docs/plugin-standard.md),
-and [AGENTS.md](AGENTS.md) is the working guide.
+[docs/reference/contract.md](docs/reference/contract.md), the bar for every plugin repository is
+[docs/reference/plugin-standard.md](docs/reference/plugin-standard.md), and [AGENTS.md](AGENTS.md) is the working guide.
 
 ## Set up and check
 
@@ -23,8 +23,9 @@ npm run check
 | `npm test` | the tests pass on Node (`node --test`) |
 | `npm run conformance:self-test` | the conformance kit accepts every example under `examples/`, from `dist/` as it ships |
 
-CI runs these steps in one job named `ci`, and four more: actionlint, `npm run test:bun`, `git diff --exit-code -- dist`
-(the committed `dist/` must be what a fresh build makes), `node scripts/release.mjs --dry-run`, and the Node 22 tests.
+CI runs these steps in the `check` job, with actionlint, `npm run test:bun`, `git diff --exit-code -- dist` (the
+committed `dist/` must be what a fresh build makes), `node scripts/release.mjs --dry-run`, and the Node 22 tests. A
+`docs` job runs `mkdocs build --strict`, and the required `ci` check is an aggregate that needs both jobs.
 
 ## The rules
 

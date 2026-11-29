@@ -106,19 +106,40 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { ex
 /** The page and the source file for one export entry; the root `"."` is the package's own guide. */
 const moduleOf = (entry: string): { readonly page: string; readonly source: string } =>
   entry === "."
-    ? { page: "plugin-contract", source: join("src", "index.ts") }
-    : { page: entry.slice(2), source: join("src", `${entry.slice(2)}.ts`) }
+    ? { page: "reference/plugin-contract", source: join("src", "index.ts") }
+    : { page: `reference/${entry.slice(2)}`, source: join("src", `${entry.slice(2)}.ts`) }
 const modules = Object.keys(pkg.exports)
   .filter((entry) => entry === "." || (entry.startsWith("./") && entry !== "./package.json"))
   .map(moduleOf)
   .sort((a, b) => a.page.localeCompare(b.page))
-const pages = readdirSync(join(root, "docs"))
-  .filter((entry) => entry.endsWith(".md"))
-  .map((entry) => entry.slice(0, -3))
-  .sort()
 
-/** Pages that are not a module's page: the contract, the standard, the decisions, and the two guides. */
-const rootPages = ["consumers", "contract", "decisions", "index", "plugin-standard"]
+/** Every markdown page under docs/, relative to docs/ and without its extension. */
+function docPages(dir = "docs"): string[] {
+  const pages: string[] = []
+  for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+    const path = `${dir}/${entry.name}`
+    if (entry.isDirectory()) pages.push(...docPages(path))
+    else if (entry.name.endsWith(".md")) pages.push(path.slice("docs/".length, -".md".length))
+  }
+  return pages.sort()
+}
+const pages = docPages()
+
+/** Pages that are not a module's page: the guide, the standard, the decisions, and the development pages. */
+const rootPages = [
+  "decisions/index",
+  "development/architecture",
+  "development/ci",
+  "development/release",
+  "development/testing",
+  "getting-started/installation",
+  "getting-started/quickstart",
+  "guides/build-a-plugin",
+  "guides/consumers",
+  "index",
+  "reference/contract",
+  "reference/plugin-standard",
+]
 
 describe("the documentation", () => {
   test("every module has a page whose Exports table is exactly the module's exports", () => {
@@ -154,7 +175,7 @@ describe("the documentation", () => {
   })
 
   test("the check fails when a listed name is missing or does not exist", () => {
-    const text = readFileSync(join(root, "docs", "read.md"), "utf8")
+    const text = readFileSync(join(root, "docs", "reference", "read.md"), "utf8")
     const exported = exportsOf(join("src", "read.ts"))
     const listed = listedExports(text, "read.md")
     assert.deepEqual(exportProblems("read", exported, listed), [])

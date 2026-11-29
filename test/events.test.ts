@@ -134,7 +134,7 @@ describe("probe (plugin-contract#8, #4)", () => {
     expect(probeResultProblems({ ...answer, events: [] })).toEqual([expect.stringContaining('the field "events": a probe reads no content')])
     expect(probeResultProblems({ ...answer, owner: { id: OWNER.id } })).toEqual(["the probe answer's owner.label must be one non-empty line of at most 200 characters"])
     expect(probeResultProblems({ ...answer, owner: null })).toHaveLength(1)
-    // docs/contract.md: an owner's id is scheme-qualified. gws once answered the bare address (Wave 1 review).
+    // docs/reference/contract.md: an owner's id is scheme-qualified. gws once answered the bare address (Wave 1 review).
     expect(probeResultProblems({ ...answer, owner: { id: "sam@example.com", label: "sam@example.com" } })).toEqual([
       "the probe answer's owner.id must be a scheme-qualified id such as mailto:someone@example.com or slack:U0123",
     ])

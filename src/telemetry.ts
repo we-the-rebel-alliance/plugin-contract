@@ -9,7 +9,7 @@
  *
  * The envelope is CloudEvents 1.0: `id`, `time`, `type`, `source`, `subject`, the distributed-tracing extension
  * `traceparent`, and `data` as fields, each carrying the class the catalogue declares. Audit events are marked in the
- * catalogue. The module captures; it exports nothing. `docs/telemetry.md` is the guide.
+ * catalogue. The module captures; it exports nothing. `docs/reference/telemetry.md` is the guide.
  */
 export {
   catalogueEvent,

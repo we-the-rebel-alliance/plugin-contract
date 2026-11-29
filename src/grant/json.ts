@@ -2,7 +2,7 @@
  * A strict JSON reader for a grant's header and claims.
  *
  * `JSON.parse` keeps the last of two duplicate keys, so two readers can see one signed document differently. A grant
- * therefore refuses duplicate keys at any depth before anything reads them, exactly as `docs/grant.md` promises. This
+ * therefore refuses duplicate keys at any depth before anything reads them, exactly as `docs/reference/grant.md` promises. This
  * reader is small and does no I/O; it is not a general-purpose JSON library.
  */
 

@@ -1,0 +1,137 @@
+site_name: plugin-contract
+site_description: "The contract between OpenCode plugins and the apps that use them"
+site_url: https://we-the-rebel-alliance.github.io/plugin-contract/
+repo_url: https://github.com/we-the-rebel-alliance/plugin-contract
+repo_name: we-the-rebel-alliance/plugin-contract
+edit_uri: edit/master/docs/
+strict: true
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - toc.follow
+  icon:
+    repo: fontawesome/brands/github
+  font:
+    text: Inter
+    code: JetBrains Mono
+
+plugins:
+  - search
+  - minify:
+      minify_html: true
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.betterem
+  - pymdownx.caret
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.smartsymbols
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tilde
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/we-the-rebel-alliance/plugin-contract
+  generator: false
+
+extra_css:
+  - stylesheets/extra.css
+
+extra_javascript:
+  - https://unpkg.com/mermaid@10.9.0/dist/mermaid.min.js
+  - javascripts/mermaid-init.js
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Quick start: getting-started/quickstart.md
+  - Guides:
+      - Build a plugin: guides/build-a-plugin.md
+      - How an app uses the contract: guides/consumers.md
+  - Reference:
+      - Contract: reference/contract.md
+      - Plugin standard: reference/plugin-standard.md
+      - Modules:
+          - plugin-contract: reference/plugin-contract.md
+          - manifest: reference/manifest.md
+          - accounts: reference/accounts.md
+          - access: reference/access.md
+          - register: reference/register.md
+          - events: reference/events.md
+          - telemetry: reference/telemetry.md
+          - cursor: reference/cursor.md
+          - bus: reference/bus.md
+          - grant: reference/grant.md
+          - outputs: reference/outputs.md
+          - read: reference/read.md
+          - act: reference/act.md
+          - audit: reference/audit.md
+          - params: reference/params.md
+          - pick: reference/pick.md
+          - catalog: reference/catalog.md
+          - hints: reference/hints.md
+          - schemas: reference/schemas.md
+          - conformance: reference/conformance.md
+          - kit: reference/kit.md
+      - Decisions: decisions/index.md
+  - Development:
+      - Architecture: development/architecture.md
+      - Testing: development/testing.md
+      - CI: development/ci.md
+      - Release: development/release.md

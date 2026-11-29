@@ -4,7 +4,7 @@
  * checks (`eventProblems`, `resultProblems`). The conformance kit's recorded-source checks are reached through the
  * `conformance` entry.
  *
- * The cursor codec is `./cursor`. `docs/events.md` describes the page and the event, and lists this entry's exports.
+ * The cursor codec is `./cursor`. `docs/reference/events.md` describes the page and the event, and lists this entry's exports.
  * The page's small internal helpers (`cut`, `PAGE` and `PROBE`) stay in `./internal/events.ts`.
  */
 export {

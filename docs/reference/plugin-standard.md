@@ -20,7 +20,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
 | Scheduled, recurring or event-triggered work | OpenCode automations | boxd `run` (not the default) |
 | Parallel work in OpenCode sessions on other boxd machines | `boxd-plugin` | — |
 | A helper on the same machine | the `subagent` tool | the `drive-sessions` skill draft, only if an eval shows it helps |
-| Messaging people and their agents | `opencode-messaging` | — |
+| Messaging people and their agents | `messaging-plugin` | — |
 | A third-party service | that service's connector plugin | boxd `run` |
 | Stopgaps for missing OpenCode features | `utilities-plugin` | — |
 
@@ -142,7 +142,7 @@ fetch, and the kit checks that none of it duplicates the kit.
 13. **Code Mode pin budget:** no method is pinned by default. At most one may be (`pinned: true` in `methods`), only when
     session data shows most of the plugin's sessions call it, and its signature with the namespace guidance stays within
     about 1,000 tokens; every other method is found with `search({ namespace })`. Pinned signatures are sent on every
-    turn (joe-broadhead/opencode-charts#33, joe-broadhead/opencode-history#33). The kit measures it.
+    turn. The kit measures it.
 14. **No per-request hooks** (§0.2 rule 4). Cost and fleet state are read through `status`.
 
 ## 5. Options

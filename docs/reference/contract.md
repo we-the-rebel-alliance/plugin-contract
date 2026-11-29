@@ -1,9 +1,9 @@
 # The contract, v0
 
-The contract between OpenCode plugins and the apps that use them. It replaces `source-contract` v0.3 and is greenfield:
-no compatibility with v0.x of `source-contract`, no legacy aliases, nothing deprecated.
+The contract between OpenCode plugins and the apps that use them. It is greenfield at v0: no compatibility shims, no
+legacy aliases, nothing deprecated.
 
-- **Repository:** `we-the-rebel-alliance/plugin-contract` (renamed from `source-contract`; history kept; default branch `master`).
+- **Repository:** `we-the-rebel-alliance/plugin-contract`, with `master` as its default branch.
 - **Package:** `@we-the-rebel-alliance/plugin-contract`, released as GitHub tags from `v0.0.0`, each with `dist/`, `SHA256SUMS`,
   the conformance kit and the JSON Schema bundle. Plugins pin an exact tag and bundle the runtime modules they import.
 - **Runtime:** OpenCode `>=2.4.1`. The contract builds only what OpenCode lacks (§2).
