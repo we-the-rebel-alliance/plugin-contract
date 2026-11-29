@@ -8,7 +8,7 @@
  *   const markdown = renderAuditReport(report) // deterministic Markdown for an auditor
  *
  * A grant for a plugin, source or action that is not installed is kept in `problems` with its binding, never dropped
- * and never thrown. `docs/audit.md` is the guide.
+ * and never thrown. `docs/reference/audit.md` is the guide.
  */
 export { AUDIT_SCHEMA, auditReport } from "./audit/report.js";
 export { renderAuditReport } from "./audit/render.js";

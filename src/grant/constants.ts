@@ -1,6 +1,6 @@
 /**
  * The action grant's published vocabulary: the token type, the one signature algorithm, the contract-facing code and
- * the limits. See `docs/grant.md`.
+ * the limits. See `docs/reference/grant.md`.
  */
 
 /** The `typ` header of an action grant. A token that says anything else is malformed. */

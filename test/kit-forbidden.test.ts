@@ -105,9 +105,9 @@ describe("plugin-kit forbidden", () => {
     }
   })
 
-  test("this repository's docs/catalog.md third-party main link is not a finding", () => {
+  test("this repository's docs/reference/catalog.md third-party main link is not a finding", () => {
     const findings = forbiddenFindings(process.cwd()).filter((finding) => finding.id === "FORBIDDEN.main-branch")
-    assert.equal(findings.some((finding) => finding.path === "docs/catalog.md"), false)
+    assert.equal(findings.some((finding) => finding.path === "docs/reference/catalog.md"), false)
   })
 
   test("ordinary words are not app identifiers, and the real identifiers are", () => {

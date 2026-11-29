@@ -5,7 +5,7 @@
  * writer, which it returns as `registration.bus` and gives every handler call as `call.bus`. A plugin emits `changed`,
  * `status` or `account` there. An app passes an `/api/event` payload to `readBusEvent(payload, { name })` and re-reads
  * through the plugin's RPC methods. The host publishes each event as `rpc.<name>.<event>` on `/api/event`. A nudge
- * carries no content. `docs/bus.md` has the full guide.
+ * carries no content. `docs/reference/bus.md` has the full guide.
  */
 export { assertPluginName, BUS_EVENTS, BUS_STATES, capabilityPattern, isPluginName, REASON_MAX } from "./bus/definition.js";
 export type { AccountData, BusEventData, BusEventName, BusEvents, BusSchema, BusState, ChangedData, StatusData } from "./bus/definition.js";

@@ -1,54 +1,69 @@
-# Documentation
+# plugin-contract
 
-Every page in this repository, one line each. The contract and the plugin standard are the authority; a module page
-describes the entry point a plugin or an app imports.
+The contract between OpenCode plugins and the apps that use them: one manifest, one data model, one error table, and
+the library that reads all three. A plugin declares once what it reads, what it does and how risky each call is; any app
+can then use it, and no app is named.
 
-## Start here
+## For whom
 
-- [The contract, v0](contract.md): the whole agreement — manifest, accounts, methods and access, sources, actions, doors,
-  bus events, status, errors, trust, catalog, modules, conformance and versions.
-- [The plugin standard](plugin-standard.md): what every `<name>-plugin` repository must be, and the definition of done.
-- [How an app uses the contract](consumers.md): discover, read with cursors, subscribe, act, the grant flow from an app
-  UI, the access levels, the audit report and the error table.
-- [Decisions](decisions.md): the settled decisions behind v0, and the two questions still with the lead.
+Plugin authors who declare a capability once and reach every door OpenCode offers. App authors who discover the
+installed plugins, read a source and commit an action under a person's grant. People who run the conformance kit in CI.
 
-## Plugin modules
+## Where to start
 
-- [plugin-contract](plugin-contract.md): the root entry — the contract wire version and the plain validator types.
-- [manifest](manifest.md): the `capabilities` key, its schema, validation, lookups and canonical hash.
-- [accounts](accounts.md): profiles, names, registration through integrations or MCP, `account` resolution, status and account events.
-- [access](access.md): the three access levels as permission rules, and the fenced sessions a grant compiles to.
-- [register](register.md): doors 1–3 from one handler table, with input, account, permission and output checks.
-- [events](events.md): the event and page model, the normaliser, hash, secret screening and the error table.
-- [telemetry](telemetry.md): the CloudEvents event envelope, the plugin event catalogue and the local event log.
-- [cursor](cursor.md): the opaque cursor codec, bound to plugin, source, account and scope.
-- [bus](bus.md): typed `changed`, `status` and `account` nudges a handler emits on `call.bus`, and the reader.
-- [grant](grant.md): the host-signed, single-use action grant — format, signer, verifier and every code.
-- [grant fences](access.md#grant-fences): the session rules a grant compiles to, on the same page as `access`.
-- [hints](hints.md): the generic hint file a source may ship for a model-based consumer.
-- [schemas](schemas.md): every JSON Schema the package publishes, by name.
+| I want to | Read |
+|---|---|
+| Install the package in a plugin or an app | [Installation](getting-started/installation.md), [Quick start](getting-started/quickstart.md) |
+| Build a plugin on the contract | [Build a plugin](guides/build-a-plugin.md), [The plugin standard](reference/plugin-standard.md) |
+| Build an app that reads and acts | [How an app uses the contract](guides/consumers.md) |
+| Look up a module, an error or a schema | [The contract](reference/contract.md), the modules below |
+| Build, test, release or follow CI | [Architecture](development/architecture.md), [Testing](development/testing.md), [CI](development/ci.md), [Release](development/release.md) |
 
-## App modules
+## Reference
 
-- [read](read.md): fenced reads, detail reads and `probe`, through the catalog or embedded.
-- [act](act.md): preview then commit of a register-minted plan under a host-signed action grant.
-- [audit](audit.md): what each installed plugin may read and do for a person, with the grant behind it, as a report and
-  deterministic Markdown.
-- [params](params.md): relative times, windows and `$me`, resolved at read time.
-- [pick](pick.md): field selection, checked against the output's schema.
-- [catalog](catalog.md): installed manifests, the broker request and the consumer's reader.
-- [outputs](outputs.md): the snapshot shape registry and its JSON Schemas.
+### The contract and the standard
 
-## Conformance and the kit
+- [The contract](reference/contract.md): the whole agreement, from the manifest and accounts to sources, actions,
+  doors, bus events, status, errors, trust, catalog, conformance and versions.
+- [The plugin standard](reference/plugin-standard.md): what every `<name>-plugin` repository must be, and its definition
+  of done.
+- [Decisions](decisions/index.md): the settled decisions behind contract v0.
 
-- [conformance](conformance.md): T0, T1 and every recorded check, as one report.
-- [kit](kit.md): the `plugin-kit` binary, its commands, the host harness and the release guards.
+### Plugin modules
 
-## Repository guides
+- [plugin-contract](reference/plugin-contract.md): the root entry, with the contract wire version and the plain
+  validator types.
+- [manifest](reference/manifest.md): the `capabilities` key, its schema, validation, lookups and canonical hash.
+- [accounts](reference/accounts.md): profiles, names, registration, `account` resolution, status and account events.
+- [access](reference/access.md): the three access levels as permission rules, and the fences a grant compiles to.
+- [register](reference/register.md): doors 1 to 3 from one handler table, with input, account, permission and output
+  checks.
+- [events](reference/events.md): the event and page model, the normaliser, hash, secret screening and the error table.
+- [telemetry](reference/telemetry.md): the CloudEvents envelope, the plugin event catalogue and the local event log.
+- [cursor](reference/cursor.md): the opaque cursor, bound to plugin, source, account and scope.
+- [bus](reference/bus.md): typed `changed`, `status` and `account` nudges, and the reader that decodes them.
+- [grant](reference/grant.md): the host-signed, single-use action grant, its signer, verifier and codes.
+- [hints](reference/hints.md): the generic hint file a source may ship for a model-based consumer.
+- [schemas](reference/schemas.md): every JSON Schema the package publishes, by name.
 
-- [README](../README.md): what the package is, the five doors, every module and the install line.
-- [AGENTS.md](../AGENTS.md): the working guide for an agent in this repository.
-- [AGENTS.template.md](../AGENTS.template.md): the agent guide every plugin starts from.
-- [SUPPORTED.md](../SUPPORTED.md): the plugins and their state at this contract version.
-- [CHANGELOG.md](../CHANGELOG.md): what each release contains; v0.0.0 is the first.
-- [CONTRIBUTING.md](../CONTRIBUTING.md): how to build, check and release this package.
+### App modules
+
+- [read](reference/read.md): fenced reads, detail reads and `probe`, through the catalog or embedded.
+- [act](reference/act.md): preview then commit of a register-minted plan under a host-signed action grant.
+- [audit](reference/audit.md): what each installed plugin may read and do for a person, with the grant behind it.
+- [params](reference/params.md): relative times, windows and `$me`, resolved at read time.
+- [pick](reference/pick.md): field selection, checked against the output's schema.
+- [catalog](reference/catalog.md): installed manifests, the broker request and the consumer's reader.
+- [outputs](reference/outputs.md): the snapshot shape registry and its JSON Schemas.
+
+### Conformance and the kit
+
+- [conformance](reference/conformance.md): T0, T1 and every recorded check, as one report.
+- [kit](reference/kit.md): the `plugin-kit` binary, its commands, the host harness and the release guards.
+
+## Development
+
+The repository's own guide and commands are in [AGENTS.md](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/AGENTS.md)
+and [CONTRIBUTING.md](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/CONTRIBUTING.md). The site
+also covers [architecture](development/architecture.md), [testing](development/testing.md), [CI](development/ci.md) and
+[release](development/release.md).

@@ -6,7 +6,7 @@
  * come from their own entries (`./manifest`, `./events`, `./register`, …).
  *
  * The host harness lives in `src/internal/host/`, beside the conformance host that uses it. The kit re-exports it with
- * the same public names and keeps no second implementation. The binary's commands are documented in `docs/kit.md`.
+ * the same public names and keeps no second implementation. The binary's commands are documented in `docs/reference/kit.md`.
  */
 export { COMMANDS, HELP, main } from "./kit/cli.js";
 export { KIT_BUNDLE_MARKER } from "./kit/bundled.js";

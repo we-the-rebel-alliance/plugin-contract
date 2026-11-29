@@ -11,7 +11,7 @@
  * `<alias>:<operation>`, applies the `access` rules through `ctx.agent.transform`, and maps every failure to contract
  * §12. A non-read method over RPC needs a permission ask or a valid `grant`; without either it is refused (LD-5).
  *
- * `docs/register.md` is the guide.
+ * `docs/reference/register.md` is the guide.
  */
 export { register } from "./register/register.js";
 export type { RegisterContext, RegisterWiring, Registration } from "./register/register.js";

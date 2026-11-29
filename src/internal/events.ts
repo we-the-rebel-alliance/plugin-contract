@@ -983,7 +983,7 @@ export function probeResultProblems(result: unknown, expected: { readonly source
   if (ownerShape.length > 0) {
     problems.push(...ownerShape)
   } else if (!SCHEMED.test((owner as Record<string, string>)["id"]!)) {
-    // docs/contract.md: an owner's id is scheme-qualified (mailto:, slack:), as an actor's id is.
+    // docs/reference/contract.md: an owner's id is scheme-qualified (mailto:, slack:), as an actor's id is.
     problems.push("the probe answer's owner.id must be a scheme-qualified id such as mailto:someone@example.com or slack:U0123")
   }
   const scopes = result["scopes"]

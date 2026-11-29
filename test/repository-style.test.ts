@@ -1,0 +1,171 @@
+/**
+ * The repository reads clean: the README's sections, the MkDocs site's files and nav, the two workflows that build and
+ * publish it, and the standard's legacy words. A regression here fails before a push, not in the org's checker.
+ */
+import assert from "node:assert/strict"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { describe, test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const read = (path: string): string => readFileSync(join(root, path), "utf8")
+
+/** The text outside fenced code blocks, inline code and HTML comments, where headings and links count. */
+function prose(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/~~~[\s\S]*?~~~/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/`[^`\n]*`/g, "")
+}
+
+/** Every markdown file under docs/, relative to the repository root. */
+function docPages(dir = "docs"): string[] {
+  const pages: string[] = []
+  for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+    const path = `${dir}/${entry.name}`
+    if (entry.isDirectory()) pages.push(...docPages(path))
+    else if (entry.name.endsWith(".md")) pages.push(path)
+  }
+  return pages.sort()
+}
+
+/** The lines of one job in a workflow, from its name at two spaces to the next job. */
+function job(workflow: string, name: string): string | undefined {
+  const lines = workflow.split("\n")
+  const start = lines.findIndex((line) => line === `  ${name}:`)
+  if (start === -1) return undefined
+  const end = lines.findIndex((line, index) => index > start && /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line))
+  return lines.slice(start, end === -1 ? lines.length : end).join("\n")
+}
+
+describe("the repository style", () => {
+  test("the README has the standard's title and sections, in order", () => {
+    const readme = prose(read("README.md"))
+    assert.equal(/^# (.+)$/m.exec(readme)?.[1], "plugin-contract")
+    const heads = [...readme.matchAll(/^## (.+)$/gm)].map((match) => (match[1] ?? "").trim().toLowerCase())
+    assert.equal(heads.filter((head) => head === "license").length, 0, "the heading is Licence")
+    let previous = -1
+    for (const section of [
+      "what it does",
+      "highlights",
+      "30-second start",
+      "documentation",
+      "development",
+      "release",
+      "licence",
+    ]) {
+      const at = heads.indexOf(section)
+      assert.notEqual(at, -1, `the README has a ## ${section} section`)
+      assert.ok(at > previous, `## ${section} comes after the section before it`)
+      previous = at
+    }
+  })
+
+  test("every relative link in the README and docs resolves", () => {
+    const missing: string[] = []
+    for (const page of ["README.md", ...docPages()]) {
+      for (const match of prose(read(page)).matchAll(/\]\(([^)\s]+)\)/g)) {
+        const target = match[1]
+        if (target === undefined || /^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#")) continue
+        const path = target.split("#", 1)[0]
+        if (path !== undefined && path.length > 0 && !existsSync(resolve(root, dirname(page), path))) {
+          missing.push(`${page}: ${target}`)
+        }
+      }
+    }
+    assert.deepEqual(missing, [])
+  })
+
+  test("the docs site is Material, pinned and complete", () => {
+    const config = read("mkdocs.yml")
+    assert.match(config, /^site_name: plugin-contract$/m)
+    assert.match(config, /^site_description: ".+"$/m)
+    assert.match(config, /^site_url: https:\/\/we-the-rebel-alliance\.github\.io\/plugin-contract\/$/m)
+    assert.match(config, /^ {2}name: material$/m)
+
+    const requirements = read("docs/requirements.txt")
+      .split("\n")
+      .filter((line) => line.trim() !== "" && !line.startsWith("#"))
+    assert.deepEqual(requirements, [
+      "mkdocs==1.6.1",
+      "mkdocs-material==9.7.7",
+      "mkdocs-minify-plugin==0.8.0",
+      "pymdown-extensions==11.0",
+    ])
+
+    const nav = [...config.matchAll(/^\s*-\s+[^:\n]+:\s+([^\s#]+\.md)\s*$/gm)].map((match) => match[1]!)
+    assert.ok(nav.includes("index.md"), "the nav opens on the home page")
+    for (const page of nav) assert.ok(existsSync(join(root, "docs", page)), `the nav names an existing ${page}`)
+    const listed = new Set(nav.map((page) => `docs/${page}`))
+    assert.deepEqual(docPages().filter((page) => !listed.has(page)), [], "every docs page is in the nav")
+  })
+
+  test("the gate and the docs build sit beside each other, and ci fails unless every job passed", () => {
+    const workflow = read(".github/workflows/ci.yml")
+    const check = job(workflow, "check")
+    assert.ok(check, "the ci workflow has the gate job")
+    assert.match(check, /^ {4}runs-on: boxd-public$/m)
+    for (const command of ["npm run check", "npm run test:bun", "node scripts/release.mjs --dry-run"]) {
+      assert.ok(check.includes(command), `the gate runs ${command}`)
+    }
+
+    const docs = job(workflow, "docs")
+    assert.ok(docs, "the ci workflow has a docs job")
+    assert.match(docs, /^ {4}runs-on: boxd-public$/m)
+    assert.ok(docs.includes("mkdocs build --strict"), "the docs job builds with --strict")
+
+    const ci = job(workflow, "ci")
+    assert.ok(ci, "the ci workflow has the required aggregate")
+    assert.match(ci, /^ {4}if: always\(\)$/m)
+    assert.match(ci, /^ {4}needs: \[check, docs\]$/m)
+    assert.match(ci, /needs\.check\.result/, "ci reads the gate's result")
+    assert.match(ci, /needs\.docs\.result/, "ci reads the docs job's result")
+    assert.equal(ci.match(/= "success"/g)?.length, 2, "ci requires success from both jobs")
+  })
+
+  test("a push to master publishes the site from our runner", () => {
+    const workflow = read(".github/workflows/docs.yml")
+    const build = job(workflow, "build")
+    const deploy = job(workflow, "deploy")
+    assert.ok(build, "the docs workflow builds the site")
+    assert.ok(deploy, "the docs workflow deploys the site")
+    assert.match(build, /^ {4}runs-on: boxd-public$/m)
+    assert.match(deploy, /^ {4}runs-on: boxd-public$/m)
+    assert.ok(build.includes("mkdocs build --strict"), "the site builds with --strict")
+    assert.match(deploy, /^ {4}if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/master'$/m)
+  })
+
+  test("no legacy word appears in the README, docs, mkdocs.yml or the metadata files", () => {
+    const legacy: readonly (readonly [RegExp, string])[] = [
+      [/(?<!@)\bjoe-broadhead\/(?:opencode-[a-z0-9-]+|messaging|heyjelly-deploy|[a-z0-9-]+-plugin)\b/, "an old repository path"],
+      [/(?<![\w/@])opencode-mem(?:ory)?\b/, "opencode-mem"],
+      [/@joe-broadhead\/[a-z0-9-]+/, "a package name outside code"],
+      [/\bhey[- ]?jelly\b/i, "HeyJelly"],
+      [/\bJelly\b/, "Jelly, capitalised"],
+      [/\bParley\b/, "Parley"],
+      [/\bMneme\b/, "Mneme"],
+      [/\btoqan artifacts\b/i, "toqan artifacts"],
+      [/\b(?:split from|formerly|moved from|renamed from)\b/i, "history"],
+    ]
+    const files = [
+      "README.md",
+      "mkdocs.yml",
+      "AGENTS.md",
+      "CONTRIBUTING.md",
+      "package.json",
+      ...(existsSync(join(root, "SECURITY.md")) ? ["SECURITY.md"] : []),
+      ...docPages().filter((page) => !page.startsWith("docs/decisions/")),
+    ]
+    const findings: string[] = []
+    for (const file of files) {
+      const text = prose(read(file))
+      for (const [pattern, what] of legacy) {
+        const match = pattern.exec(text)
+        if (match !== null) findings.push(`${file}: ${what} (${match[0]})`)
+      }
+    }
+    assert.deepEqual(findings, [])
+  })
+})

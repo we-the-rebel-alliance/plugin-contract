@@ -10,7 +10,7 @@
  * allow. An agent that appears later lacks them; `unguardedAgents` names it for status, and nothing patches it.
  *
  * The grant side (`sessionRules`, `actSessionRules`, `detailRules`, `probeRules`) is here because it is the same rules
- * language: a fenced session denies everything, then allows exactly one grant. `docs/access.md` is the guide.
+ * language: a fenced session denies everything, then allows exactly one grant. `docs/reference/access.md` is the guide.
  */
 export { ACCESS_LEVELS, DEFAULT_ACCESS, accessLevel, aliasesFrom, effectFor, isMcpMethod, methodAction, rulesFor, serverOf, toolAction, normalizeToolName, } from "./access/rules.js";
 export type { AccessLevel } from "./access/rules.js";
