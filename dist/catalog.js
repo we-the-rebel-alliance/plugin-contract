@@ -4,22 +4,24 @@ import {
   checkReadRequest,
   failureFromError,
   read
-} from "./chunks/chunk-2VMXN5HS.js";
-import "./chunks/chunk-WPTVJ4XJ.js";
-import "./chunks/chunk-IQU5MJMI.js";
-import "./chunks/chunk-5YTRSFZQ.js";
+} from "./chunks/chunk-WQ35GV7N.js";
+import "./chunks/chunk-4Q7ZLT4X.js";
+import "./chunks/chunk-ELB5A462.js";
+import "./chunks/chunk-NV5323IN.js";
 import {
   readInstalledManifest
-} from "./chunks/chunk-OUTZCFER.js";
-import "./chunks/chunk-Q3FODQWT.js";
+} from "./chunks/chunk-WMWMYUFD.js";
+import "./chunks/chunk-OC2LXKE3.js";
 import "./chunks/chunk-SH5LAJHX.js";
 import {
   canonicalScope
 } from "./chunks/chunk-TA2POAUE.js";
-import "./chunks/chunk-3WAX3ZGP.js";
-import "./chunks/chunk-BUAWATSU.js";
-import "./chunks/chunk-TOTSOREL.js";
+import "./chunks/chunk-KN4GNWKA.js";
+import "./chunks/chunk-L2LJLRQA.js";
+import "./chunks/chunk-NWPOFRTY.js";
+import "./chunks/chunk-VPCWRL2G.js";
 import "./chunks/chunk-CZOLMSPT.js";
+import "./chunks/chunk-6ROTEZ2U.js";
 import "./chunks/chunk-EI7FZBUR.js";
 
 // src/catalog/broker.ts
@@ -37,11 +39,12 @@ function brokerRequest(request) {
     ...request.cursor === void 0 ? {} : { cursor: request.cursor },
     ...request.since === void 0 ? {} : { since: request.since },
     ...request.limit === void 0 ? {} : { limit: request.limit },
+    ...request.params === void 0 ? {} : { params: request.params },
     ...request.pick === void 0 ? {} : { pick: request.pick }
   };
 }
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var REQUEST_KEYS = /* @__PURE__ */ new Set(["package", "version", "manifestHash", "consumer", "source", "account", "scope", "cursor", "since", "limit", "pick"]);
+var REQUEST_KEYS = /* @__PURE__ */ new Set(["package", "version", "manifestHash", "consumer", "source", "account", "scope", "cursor", "since", "limit", "params", "pick"]);
 function isBrokerAnswer(answer) {
   if (!plain(answer)) return false;
   if (answer["offered"] === false) return true;
@@ -64,6 +67,7 @@ function isBrokerRequest(request) {
   if (request["limit"] !== void 0 && !(typeof request["limit"] === "number" && Number.isInteger(request["limit"]) && request["limit"] > 0)) return false;
   const scope = request["scope"];
   if (scope !== void 0 && !(plain(scope) && Object.values(scope).every((values) => Array.isArray(values) && values.every((value) => typeof value === "string")))) return false;
+  if (request["params"] !== void 0 && !plain(request["params"])) return false;
   const pick = request["pick"];
   if (pick !== void 0 && !(Array.isArray(pick) && pick.every((value) => typeof value === "string"))) return false;
   return true;

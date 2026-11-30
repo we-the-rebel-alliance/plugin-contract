@@ -13,6 +13,7 @@ import { dirname, join } from "node:path"
 import { ERROR_CODES, EVENT_KINDS, FACT_TYPES, isEventKindIn } from "../internal/events.ts"
 import { isExtensionOutput, isOutputName } from "../outputs.ts"
 import type { Checked, Validator } from "../internal/checked.ts"
+import { paramSchemaProblems } from "../internal/param-schema.ts"
 import { canonicalJson, manifestHash } from "./canonical.ts"
 import {
   ACTION_EFFECTS,
@@ -228,11 +229,24 @@ const eventsSource = z
   })
   .describe("An events source: append-only items read with a cursor.")
 
+const paramSpec = z
+  .looseObject({
+    relative: z.boolean().optional().describe("The param resolves a relative time or a window at read time."),
+    me: z.boolean().optional().describe("The param may be $me, the signed-in account."),
+    required: z.union([z.boolean(), z.array(z.string())]).optional().describe("True when every read must supply it; a JSON Schema required list is part of the schema."),
+    describe: z.string().min(1).max(200).optional().describe("The sentence a person reads for this param."),
+  })
+  .describe("One param: a JSON Schema 2020-12 with optional annotations beside it.")
+
 const snapshotSource = z
   .strictObject({
     ...sourceBase,
     kind: z.literal("snapshot"),
     output: z.string().describe("A registry output name such as agenda, or x-<namespace>/<name>."),
+    params: z
+      .record(z.string().min(1), paramSpec)
+      .optional()
+      .describe("The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none."),
   })
   .superRefine((value, context) => {
     const output = value.output
@@ -489,6 +503,9 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
       if (typeof output === "string") {
         if (!isOutputName(output) && !isExtensionOutput(output)) issue(["sources", index, "output"], `"${output}" is not a registered output and not an x-<namespace>/<name>`)
         else if (isExtensionOutput(output) && name !== undefined && !output.startsWith(`x-${name}/`)) issue(["sources", index, "output"], `an extension output must be in the plugin's namespace, x-${name}/<name>`)
+      }
+      for (const [param, spec] of Object.entries(objectRecord(item["params"]))) {
+        for (const problem of paramSchemaProblems(spec, "param")) issue(["sources", index, "params", param], problem.replace(/^param: /, ""))
       }
     }
     const service = asObject(item["service"])

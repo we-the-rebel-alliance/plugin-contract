@@ -11,8 +11,22 @@ resolves them itself.
   midnight to midnight; or `{ since, until }` with each a relative or absolute time.
 - **`$me`**: the signed-in account, as `probe` names its owner (`owner.id`).
 
-Which params a snapshot source takes, and which may be relative or `$me`, its manifest says
-(`"params": { "window": { "relative": true } }`). An events source's `since` may always be relative.
+Which params a snapshot source takes, its manifest says: each is a JSON Schema 2020-12 for the value the plugin
+receives, with `relative`, `me`, `required` and `describe` as annotations beside it.
+
+```json
+"params": {
+  "window": { "relative": true },
+  "owner": { "type": "string", "me": true },
+  "sql": { "type": "string", "maxLength": 10000, "required": true, "describe": "The SELECT to run." },
+  "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+}
+```
+
+A relative time resolves to an ISO date-time and a named window to `{ since, until }`, so a schema for a resolved
+window describes that object. `$me` resolves to the account's owner id, a string. The schema checks the value after
+resolution; the params a read does not supply are left out. An events source declares no params: its `since` may
+always be relative.
 
 ## Exports
 
@@ -23,7 +37,7 @@ Which params a snapshot source takes, and which may be relative or `$me`, its ma
 | `resolveRelativeTime` | one relative time, as a UTC ISO date-time |
 | `resolveWindow` | a named window, midnight to midnight |
 | `ParamsContext` | `{ now, timeZone, me? }` |
-| `ParamSpec` | `{ relative?, me? }`, as a manifest declares one param |
+| `ParamSpec` | one manifest param: its JSON Schema, with `relative?`, `me?`, `required?` and `describe?` |
 | `ME`, `WINDOWS`, `WindowName`, `ResolvedWindow` | the marker, the windows and their shapes |
 | `MAX_RELATIVE_DAYS`, `isTimeZone` | the bound, and whether the runtime knows a zone |
 
@@ -39,6 +53,9 @@ resolveParams({ window: { relative: true } }, { window: "today" }, context)
 // { ok: true, value: { window: { since: "2026-11-23T23:00:00.000Z", until: "2026-11-24T23:00:00.000Z" } } }
 resolveParams({ owner: { me: true } }, { owner: "$me" }, context)
 // { ok: true, value: { owner: "mailto:sam@example.com" } }
+resolveParams({ limit: { type: "integer", minimum: 1, maximum: 10 } }, { limit: 5 }, context)
+// { ok: true, value: { limit: 5 } }
 ```
 
-A param the source does not declare is refused, and so is `$me` where the param does not allow it.
+A param the source does not declare is refused, and so is `$me` where the param does not allow it, one that fails its
+JSON Schema, and a required one the read leaves out.

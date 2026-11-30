@@ -12,9 +12,13 @@
  * - **`$me`**: the signed-in account, as the source's `probe` names its owner (`owner.id`).
  *
  * Which params a snapshot source takes, and which may be relative or `$me`, its manifest says
- * (`"params": { "window": { "relative": true } }`); an events source's `since` may always be relative.
+ * (`"params": { "window": { "relative": true } }`); an events source's `since` may always be relative. Each param is a
+ * JSON Schema 2020-12 for the value the plugin receives, with `relative`, `me`, `required` and `describe` as
+ * annotations beside it.
  */
 import type { Checked } from "./internal/checked.js";
+import type { ParamSpec } from "./manifest/types.js";
+export type { ParamSpec } from "./manifest/types.js";
 /** How far a relative time reaches, either way. */
 export declare const MAX_RELATIVE_DAYS = 366;
 /** The windows a param may name. */
@@ -22,14 +26,6 @@ export declare const WINDOWS: readonly ["today", "yesterday", "tomorrow"];
 export type WindowName = (typeof WINDOWS)[number];
 /** The whole-value marker for the signed-in account. */
 export declare const ME = "$me";
-/** What a manifest says about one param. Keys this module does not know are left for the plugin. */
-export interface ParamSpec {
-    /** The param takes a relative time or a window, which the library resolves. */
-    readonly relative?: boolean;
-    /** The param may be `$me`. */
-    readonly me?: boolean;
-    readonly [key: string]: unknown;
-}
 /** What a read resolves against: when it runs, the person's time zone, and the signed-in account when known. */
 export interface ParamsContext {
     /** Now, as a Date or epoch milliseconds. */
@@ -51,9 +47,10 @@ export declare function resolveRelativeTime(value: string, context: Pick<ParamsC
 /** A named window resolved, midnight to midnight in the person's time zone. */
 export declare function resolveWindow(name: WindowName, context: Pick<ParamsContext, "now" | "timeZone">): ResolvedWindow;
 /**
- * A snapshot read's params, resolved against what the source declares. A param the source does not declare is refused;
- * `$me` only where the param allows it and the signed-in account is known; a relative param is resolved; anything else
- * goes to the plugin as it is, for the plugin's own input check.
+ * A snapshot read's params, resolved against what the source declares and checked against each param's JSON Schema.
+ * A param the source does not declare, or one a required declaration is missing, is refused; `$me` only where the
+ * param allows it and the signed-in account is known; a relative param is resolved. The schema checks the value the
+ * plugin receives, after resolution.
  */
 export declare function resolveParams(declared: Readonly<Record<string, ParamSpec>> | undefined, given: unknown, context: ParamsContext): Checked<Record<string, unknown>>;
 /** An events read's `since`, resolved: a relative time, or an absolute one unchanged. */

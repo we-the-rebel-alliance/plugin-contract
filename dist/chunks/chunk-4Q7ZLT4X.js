@@ -2,7 +2,7 @@
 import {
   isExtensionOutput,
   outputValidator
-} from "./chunk-Q3FODQWT.js";
+} from "./chunk-OC2LXKE3.js";
 
 // src/pick.ts
 var MAX_PICK_PATHS = 50;

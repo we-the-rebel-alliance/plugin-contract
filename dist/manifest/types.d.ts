@@ -184,6 +184,21 @@ export interface Detail {
     /** The event fields its input comes from. */
     readonly from: readonly DetailField[];
 }
+/**
+ * One param a snapshot source accepts at read time (§7): its JSON Schema 2020-12, with the annotations this package
+ * reads beside it. Every key outside `relative`, `me`, `required` and `describe` is part of the schema.
+ */
+export interface ParamSpec {
+    /** The param takes a relative time or a window, which the library resolves before the plugin sees it. */
+    readonly relative?: boolean | undefined;
+    /** The param may be `$me`, the signed-in account. */
+    readonly me?: boolean | undefined;
+    /** True when every read must supply it. A JSON Schema `required` list is passed through to the schema. */
+    readonly required?: boolean | readonly string[] | undefined;
+    /** The sentence a person reads for this param. */
+    readonly describe?: string | undefined;
+    readonly [keyword: string]: unknown;
+}
 /** A source item's fields, whichever kind it is (§7). */
 export interface SourceCommon {
     /** `<name>.<capability>`, such as `gws.gmail`. */
@@ -226,12 +241,16 @@ export interface SourceEvents extends SourceCommon {
     readonly thumbnails?: true | undefined;
     /** Not allowed on an events source. */
     readonly output?: undefined;
+    /** Not allowed on an events source: `events_list` takes `since`, `cursor` and `limit`. */
+    readonly params?: undefined;
 }
 /** A snapshot source: the latest state, read on demand. */
 export interface SourceSnapshot extends SourceCommon {
     readonly kind: "snapshot";
     /** A registry output name such as `agenda`, or `x-<namespace>/<name>`. */
     readonly output: string;
+    /** The params a consumer supplies at read time, each a JSON Schema 2020-12 with optional annotations. */
+    readonly params?: Readonly<Record<string, ParamSpec>> | undefined;
     /** Not allowed on a snapshot. */
     readonly reads?: undefined;
     /** Not allowed on a snapshot. */

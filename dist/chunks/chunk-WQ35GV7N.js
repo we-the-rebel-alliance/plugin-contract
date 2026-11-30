@@ -2,26 +2,27 @@
 import {
   pick,
   pickProblemsForOutput
-} from "./chunk-WPTVJ4XJ.js";
+} from "./chunk-4Q7ZLT4X.js";
 import {
+  resolveParams,
   resolveSince
-} from "./chunk-IQU5MJMI.js";
+} from "./chunk-ELB5A462.js";
 import {
   detailRules,
   grantCovers,
   methodAction,
   probeRules,
   sessionRules
-} from "./chunk-5YTRSFZQ.js";
+} from "./chunk-NV5323IN.js";
 import {
   findMethod,
   findSource,
   maxBytesOf
-} from "./chunk-OUTZCFER.js";
+} from "./chunk-WMWMYUFD.js";
 import {
   checkOutput,
   isOutputName
-} from "./chunk-Q3FODQWT.js";
+} from "./chunk-OC2LXKE3.js";
 import {
   ERROR_CODES,
   PAGE,
@@ -34,7 +35,7 @@ import {
 } from "./chunk-TA2POAUE.js";
 import {
   DEFAULT_ALIAS
-} from "./chunk-3WAX3ZGP.js";
+} from "./chunk-L2LJLRQA.js";
 
 // src/internal/failure.ts
 var FAILURE_CODES = ERROR_CODES;
@@ -81,13 +82,13 @@ function checkReadRequest(request) {
   }
   const scope = asked === void 0 ? void 0 : canonicalScope(asked);
   if (source.kind === "events") {
-    if (request.pick !== void 0) return refused("SCHEMA_VIOLATION", "pick is for a snapshot source", "Pass cursor, since and limit to an events source.");
+    if (request.params !== void 0 || request.pick !== void 0) return refused("SCHEMA_VIOLATION", "params and pick are for a snapshot source", "Pass cursor, since, limit and thumbnails to an events source.");
     if (request.thumbnails === true && source.thumbnails !== true) {
       return refused("SCHEMA_VIOLATION", `${source.id} does not declare thumbnails`, "Ask for thumbnails only from a source that declares them.");
     }
   } else {
     if (request.cursor !== void 0 || request.since !== void 0 || request.limit !== void 0 || request.thumbnails !== void 0) {
-      return refused("SCHEMA_VIOLATION", "cursor, since, limit and thumbnails are for an events source", "Pass pick to a snapshot source.");
+      return refused("SCHEMA_VIOLATION", "cursor, since, limit and thumbnails are for an events source", "Pass params and pick to a snapshot source.");
     }
     if (request.pick !== void 0) {
       const problems = isOutputName(source.output) ? pickProblemsForOutput(source.output, request.pick) : [];
@@ -113,7 +114,9 @@ function prepare(request) {
     if (request.thumbnails === true) input["thumbnails"] = true;
     return { source, input };
   }
-  return { source, input };
+  const params = resolveParams(source.params, request.params, request.context);
+  if (!params.ok) return refused("SCHEMA_VIOLATION", params.problems.join("; "), "Pass only the params the source declares, each matching its schema.");
+  return { source, input: { ...params.value, ...input } };
 }
 function checkAnswer(source, account, answer) {
   const size = bytes(answer);

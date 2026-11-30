@@ -93,6 +93,42 @@ describe("resolveParams", () => {
   test("does not treat an inherited key as declared", () => {
     assert.equal(resolveParams(declared, { constructor: 1 }, AMSTERDAM).ok, false)
   })
+
+  test("checks every value against its param's JSON Schema, after resolution", () => {
+    const schemas = {
+      window: { type: "object", properties: { since: { type: "string" }, until: { type: "string" } }, required: ["since", "until"], additionalProperties: false, relative: true },
+      user: { type: "string", pattern: "^mailto:", me: true },
+      limit: { type: "integer", minimum: 1, maximum: 10 },
+      query: { type: "object", properties: { q: { type: "string", maxLength: 5 } }, required: ["q"], additionalProperties: false },
+    }
+    assert.deepEqual(resolveParams(schemas, { window: "today", user: "$me", limit: 5, query: { q: "x" } }, { ...AMSTERDAM, me: "mailto:sam@example.com" }), {
+      ok: true,
+      value: { window: { since: "2026-11-12T23:00:00.000Z", until: "2026-11-13T23:00:00.000Z" }, user: "mailto:sam@example.com", limit: 5, query: { q: "x" } },
+    })
+    const refused = (given: Record<string, unknown>) => {
+      const checked = resolveParams(schemas, given, { ...AMSTERDAM, me: "mailto:sam@example.com" })
+      assert.equal(checked.ok, false)
+      return checked.ok ? [] : checked.problems
+    }
+    assert.match(refused({ limit: "five" }).join("\n"), /params\.limit/)
+    assert.match(refused({ limit: 11 }).join("\n"), /params\.limit/)
+    assert.match(refused({ query: { q: "toolong" } }).join("\n"), /params\.query\.q/)
+    assert.match(refused({ query: { q: "x", extra: true } }).join("\n"), /params\.query/)
+    assert.match(refused({ user: "someone" }).join("\n"), /params\.user/)
+    assert.match(refused({ window: { since: "now", until: "-1d", extra: true } }).join("\n"), /params\.window/)
+  })
+
+  test("refuses a required param the read does not supply, and leaves an optional one out", () => {
+    const required = { sql: { type: "string", required: true }, location: { type: "string", required: false } }
+    const missing = resolveParams(required, {}, AMSTERDAM)
+    assert.equal(missing.ok, false)
+    assert.match(missing.ok ? "" : missing.problems.join("\n"), /params\.sql is required/)
+    assert.deepEqual(resolveParams(required, { sql: "select 1" }, AMSTERDAM), { ok: true, value: { sql: "select 1" } })
+    assert.deepEqual(resolveParams(required, { sql: "select 1", location: "EU" }, AMSTERDAM), { ok: true, value: { sql: "select 1", location: "EU" } })
+    const objectRequired = { query: { type: "object", properties: { q: { type: "string" } }, required: true } }
+    assert.equal(resolveParams(objectRequired, {}, AMSTERDAM).ok, false)
+    assert.deepEqual(resolveParams(objectRequired, { query: {} }, AMSTERDAM), { ok: true, value: { query: {} } })
+  })
 })
 
 describe("resolveSince", () => {

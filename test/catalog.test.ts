@@ -405,7 +405,7 @@ describe("the broker request", () => {
   }
 
   test("is keyed on the consumer, and describes the source's manifest, never the grant", () => {
-    const request = brokerRequest(todayRequest({ pick: ["items[].text"] }))
+    const request = brokerRequest(todayRequest({ params: { sql: "select 1" }, pick: ["items[].text"] }))
     assert.equal(request.consumer, "notes.home")
     assert.equal(request.package, "@example/demo")
     assert.equal(request.version, "1.0.0")
@@ -413,6 +413,7 @@ describe("the broker request", () => {
     assert.match(request.manifestHash, /^sha256:/)
     assert.equal(request.source, "demo.channels")
     assert.equal(request.account, ana)
+    assert.deepEqual(request.params, { sql: "select 1" })
     assert.deepEqual(request.pick, ["items[].text"])
     assert.equal("grant" in request, false)
     assert.equal("manifest" in request, false)
@@ -431,6 +432,8 @@ describe("the broker request", () => {
     assert.equal(isBrokerRequest({ ...request, manifestHash: `SHA256:${"a".repeat(64)}` }), false)
     assert.equal(isBrokerRequest({ ...request, unknown: true }), false)
     assert.equal(isBrokerRequest({ ...request, limit: 0 }), false)
+    assert.equal(isBrokerRequest({ ...request, params: { sql: "select 1" } }), true)
+    assert.equal(isBrokerRequest({ ...request, params: [] }), false)
     assert.equal(isBrokerRequest({ ...request, pick: ["ok", 2] }), false)
     assert.equal(isBrokerRequest({ ...request, scope: { channels: ["C1"] } }), true)
     assert.equal(isBrokerRequest({ ...request, scope: { channels: "C1" } }), false)

@@ -140,6 +140,7 @@ grant never cross the wire.
 | `account` | the account alias, or the default account |
 | `scope` | the confirmed scope, in canonical form |
 | `cursor`, `since`, `limit` | an events read; `since` may be relative |
+| `params` | a snapshot read's declared params, resolved and checked by the read that serves it |
 | `pick` | a snapshot's selected paths; a broker may apply it to send less, and the client applies it again |
 
 `package`, `version` and `manifestHash` describe the **source**. They are not the consumer's: a broker looks up the
@@ -185,7 +186,8 @@ person's time zone. It then:
    not a broker answer;
 2. passes a refusal through the error table, with no embedded read behind the broker's back;
 3. checks an `ok: true` value as an embedded read does: the account, `trust: "untrusted"`, the size against `maxBytes`,
-   the events page or the output schema, then `pick`.
+   the events page or the output schema, then `pick`. A snapshot's `params` are resolved and checked by the serving
+   read, as they are embedded.
 
 A brokered read does not ask for thumbnails (#42): the #8 request shape predates them. A broker therefore never needs to
 be trusted for shape, and a refused read is never retried elsewhere.

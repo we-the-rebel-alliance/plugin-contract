@@ -84,7 +84,8 @@ turn's first tool step arriving before the start. A plugin repository carries `@
 ## The declaration
 
 The manifest schema already refuses a stray top-level key, a name outside §3, a host range other than the contract's,
-and a `delete_*`/`send_*`/`share_*` method whose class disagrees. These findings carry the rest:
+a `delete_*`/`send_*`/`share_*` method whose class disagrees, an unreadable JSON Schema, and `params` on an events
+source. These findings carry the rest:
 
 | Check | Proves |
 |---|---|
@@ -93,6 +94,7 @@ and a `delete_*`/`send_*`/`share_*` method whose class disagrees. These findings
 | `methods.plans`, `methods.commits` | a plan is a read, and the method it names as its commit is a read plan too |
 | `sources.method`, `sources.operations` | a source is read by a read, and its operations are among its method's |
 | `sources.details`, `sources.suggest` | a detail and a bind-time read are reads, in the source's namespace, and a suggest's operations stay out of the running grant |
+| `sources.params` | a snapshot's params are JSON Schemas this package can read, and none replaces the fixed input, the account or the scope |
 | `sources.thumbnails` | a source that declares thumbnails declares `urlHosts` (#42) |
 | `actions.preview`, `actions.commit` | a preview is a read, a commit is not, and they are different methods |
 | `options.*` | `access` is the three levels and defaults to `all`; `allowUntestedHost` defaults to false; a wrong default is an error; an account-taking plugin declares `accounts` |
