@@ -10,6 +10,17 @@ import { fileURLToPath } from "node:url"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const read = (path: string): string => readFileSync(join(root, path), "utf8")
+const CONTRACT = ["For", "Not for", "Publishes", "Consumes", "Run by"] as const
+
+/** The five labelled lines of one `## <title>` section, in the standard's order, with their text. */
+function contract(text: string, title: string): { label: string; text: string }[] {
+  const section = new RegExp(`^##\\s+${title}\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, "mi").exec(text)
+  if (section === null) return []
+  return CONTRACT.map((label) => {
+    const line = new RegExp(`^\\s*[-*]\\s+\\*\\*${label}:\\*\\*(.*)$`, "mi").exec(section[1] ?? "")
+    return { label, text: line?.[1]?.trim() ?? "" }
+  })
+}
 
 /** The text outside fenced code blocks, inline code and HTML comments, where headings and links count. */
 function prose(text: string): string {
@@ -49,6 +60,7 @@ describe("the repository style", () => {
     let previous = -1
     for (const section of [
       "what it does",
+      "contract",
       "highlights",
       "30-second start",
       "documentation",
@@ -61,6 +73,22 @@ describe("the repository style", () => {
       assert.ok(at > previous, `## ${section} comes after the section before it`)
       previous = at
     }
+  })
+
+  test("the README and the contract page state the contract's five lines, in order", () => {
+    for (const [file, title] of [
+      ["README.md", "Contract"],
+      ["docs/reference/contract.md", "This repository's contract"],
+    ] as const) {
+      const lines = contract(read(file), title)
+      assert.deepEqual(
+        lines.map((line) => line.label),
+        [...CONTRACT],
+        `${file} has the five contract lines in the standard's order`,
+      )
+      for (const line of lines) assert.notEqual(line.text, "", `${file}: ${line.label} says something`)
+    }
+    assert.match(read("mkdocs.yml"), /^\s*-\s+Contract:\s+reference\/contract\.md\s*$/m)
   })
 
   test("a public repository has its contributing, security and licence files", () => {
