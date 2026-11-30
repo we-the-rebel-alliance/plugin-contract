@@ -21,6 +21,30 @@ on it under a person's grant.
 - Reports what each installed plugin may read and do for a person, with the grant behind it.
 - Runs the conformance kit, including the recorded host checks and the telemetry catalogue, as one report.
 
+## Contract
+
+- **For:** plugin authors, who declare a provider's capability once and reach every door OpenCode offers, and app
+  authors, who discover the installed plugins and read or act under a person's grant; also the people who run the
+  conformance kit in a plugin's CI.
+- **Not for:** a plugin's own provider calls, which live in its `we-the-rebel-alliance/<name>-plugin` repository, with
+  a new plugin starting from [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template); the OpenCode
+  host, whose own repository holds sign-in, permissions, sessions, scheduling and transport; or an app's placement,
+  rendering, consent screens, cadence and caches, which each app holds in its own repository.
+- **Publishes:** a GitHub Release for each `v<version>` tag, holding `plugin-contract-<version>.tgz` (the package at that
+  version, implementing contract v0 and manifest wire version 1), `plugin-contract-conformance-<version>.mjs` (the
+  conformance kit at the same package version, implementing contract v0), `plugin-contract-schemas-<version>.json`
+  (every JSON Schema, with `manifestVersion` 1) and `SHA256SUMS` (the SHA-256 of each file). Nothing is published to
+  npm; a consumer pins the tag, and the committed `dist/` means that install runs no build.
+- **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
+  (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
+  from publicsuffix.org with no version pin. Its build and tests use OpenCode's `@opencode/plugin` and `@opencode/sdk`
+  2.4.1, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
+  pinned the same way. Its workflows pin every action by commit and actionlint 1.7.12 by version, checked against its
+  release's SHA-256 checksums.
+- **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
+  imports; [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) pins `v0.0.0` as the starting
+  point. `deploy` runs the plugins, not this package.
+
 ## Highlights
 
 - **Five doors, one implementation.** A method is written once and reached as an agent tool, in Code Mode, over RPC, on

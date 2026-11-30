@@ -1,12 +1,57 @@
 # The contract, v0
 
-The contract between OpenCode plugins and the apps that use them. It is greenfield at v0: no compatibility shims, no
-legacy aliases, nothing deprecated.
+## This repository's contract
 
-- **Repository:** `we-the-rebel-alliance/plugin-contract`, with `master` as its default branch.
-- **Package:** `@we-the-rebel-alliance/plugin-contract`, released as GitHub tags from `v0.0.0`, each with `dist/`, `SHA256SUMS`,
-  the conformance kit and the JSON Schema bundle. Plugins pin an exact tag and bundle the runtime modules they import.
-- **Runtime:** OpenCode `>=2.4.1`. The contract builds only what OpenCode lacks (§2).
+What this repository is for, what it is not for, what it publishes, what it consumes and who runs it. The
+[repository style](https://github.com/we-the-rebel-alliance/principles/blob/master/how-we-work/repository-style.md#the-contract)
+asks every repository to state the same five lines; this page states them in full before the contract the package
+publishes.
+
+- **For:** plugin authors, who declare a provider's capability once and reach every door OpenCode offers, and app
+  authors, who discover the installed plugins and read or act under a person's grant. It is also for the people who run
+  the conformance kit in a plugin's CI.
+
+- **Not for:** a plugin's own provider calls, which live in its `we-the-rebel-alliance/<name>-plugin` repository, with
+  a new plugin starting from [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template); the OpenCode
+  host, whose own repository holds sign-in, permissions, sessions, scheduling and transport; or an app's placement,
+  rendering, consent screens, cadence and caches, which each app holds in its own repository. This repository is the
+  language between a plugin and an app, not either side of it.
+
+- **Publishes:** a GitHub Release for each `v<version>` tag, holding:
+
+  - `plugin-contract-<version>.tgz`, the package as `npm pack` makes it, implementing contract v0 and manifest wire
+    version 1;
+  - `plugin-contract-conformance-<version>.mjs`, the conformance kit as one ES module, at the same package version and
+    implementing contract v0;
+  - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
+  - `SHA256SUMS`, the SHA-256 digest of each file.
+
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.0.0` does,
+  and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
+  from `master`, not as a release artefact.
+
+- **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
+  (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
+  from <https://publicsuffix.org/list/public_suffix_list.dat> on 2026-11-13 with no version pin. Its build and tests use
+  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.4.1, the host API it targets, pinned exactly in `devDependencies`
+  and `package-lock.json` with their integrity digests, and the rest of its toolchain from npm, pinned the same way. Its
+  workflows pin every action by commit and actionlint 1.7.12 by version, checked against its release's SHA-256
+  checksums.
+
+- **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
+  imports; [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) pins `v0.0.0` as the starting
+  point. `deploy` runs the plugins, not this package.
+
+### The line in code
+
+From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.4.1 host API, and the conformance kit
+loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin or
+app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
+Node built-ins.
+
+The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
+use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
+`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.4.1`.
 
 ## 1. Principles
 
