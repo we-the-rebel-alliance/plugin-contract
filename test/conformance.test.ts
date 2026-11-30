@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { REASON_MAX } from "../src/accounts.ts"
+import { IDENTITY_MAX, REASON_MAX } from "../src/accounts.ts"
 import { serverOf, toolAction } from "../src/access.ts"
 import { runConformance, t0, t1 } from "../src/conformance.ts"
 import { checkManifest, readInstalledManifest, type Manifest } from "../src/manifest.ts"
@@ -572,6 +572,33 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     const unknown = clone(status)
     unknown.accounts.find((entry: { alias: string }) => entry.alias === "work").extra = "x"
     assert.ok(ids(statusFindings(manifest, "1.0.0", unknown, ["work", "personal"])).includes("status.accounts"))
+  })
+
+  test("an account may name the credential and provider identity a host renames and shows", () => {
+    const { manifest, recorded } = fixture()
+    const status = clone(recorded.events.status)
+    assert.deepEqual(statusFindings(manifest, "1.0.0", status, ["work", "personal"]), [])
+
+    const byServer = clone(status)
+    const server = byServer.accounts.find((entry: { alias: string }) => entry.alias === "work")
+    delete server.integrationID
+    server.server = "fixture-work"
+    assert.deepEqual(statusFindings(manifest, "1.0.0", byServer, ["work", "personal"]), [])
+
+    for (const change of [
+      { credentialID: "" },
+      { credentialID: 42 },
+      { integrationID: "x".repeat(IDENTITY_MAX + 1) },
+      { server: "two\nlines" },
+      { email: false },
+      { workspace: "" },
+      { user: "x".repeat(IDENTITY_MAX + 1) },
+      { active: "yes" },
+    ]) {
+      const broken = clone(status)
+      Object.assign(broken.accounts.find((entry: { alias: string }) => entry.alias === "work"), change)
+      assert.ok(ids(statusFindings(manifest, "1.0.0", broken, ["work", "personal"])).includes("status.accounts"), JSON.stringify(change))
+    }
   })
 
   test("the grant recording verifies, and a missing negative case is refused", async () => {

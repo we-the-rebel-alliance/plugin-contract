@@ -3,6 +3,7 @@ import {
   ACCOUNT_STATES,
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
+  IDENTITY_MAX,
   NO_ACCOUNTS,
   REASON_MAX,
   STATUS_SCHEMA,
@@ -21,7 +22,7 @@ import {
   registerAccounts,
   resolveAccount,
   statusAnswer
-} from "./chunks/chunk-L2LJLRQA.js";
+} from "./chunks/chunk-HX2D22NJ.js";
 import "./chunks/chunk-NWPOFRTY.js";
 import "./chunks/chunk-VPCWRL2G.js";
 import "./chunks/chunk-CZOLMSPT.js";
@@ -31,6 +32,7 @@ export {
   ACCOUNT_STATES,
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
+  IDENTITY_MAX,
   NO_ACCOUNTS,
   REASON_MAX,
   STATUS_SCHEMA,

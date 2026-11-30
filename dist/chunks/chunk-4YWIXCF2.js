@@ -4,14 +4,14 @@ import {
 } from "./chunk-F477XV7Q.js";
 import {
   acceptAnswer
-} from "./chunk-WQ35GV7N.js";
+} from "./chunk-LX3TLOEI.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-NV5323IN.js";
+} from "./chunk-DEX52J45.js";
 import {
   canonicalJson,
   maxBytesOf,
@@ -42,11 +42,12 @@ import {
 } from "./chunk-KN4GNWKA.js";
 import {
   ACCOUNT_STATES,
+  IDENTITY_MAX,
   REASON_MAX,
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-L2LJLRQA.js";
+} from "./chunk-HX2D22NJ.js";
 import {
   validateEvent
 } from "./chunk-NWPOFRTY.js";
@@ -12389,7 +12390,8 @@ function busFindings(manifest, recorded, options = {}) {
   return findings;
 }
 var STATUS_KEYS = ["name", "version", "host", "state", "accounts", "unguardedAgents", "nextStep"];
-var ACCOUNT_KEYS = ["alias", "state", "owner", "reason"];
+var ACCOUNT_KEYS = ["alias", "state", "credentialID", "integrationID", "server", "email", "workspace", "user", "active", "owner", "reason"];
+var ACCOUNT_IDENTITY_KEYS = ["credentialID", "integrationID", "server", "email", "workspace", "user"];
 var HOST_KEYS = ["version", "range", "tested"];
 function statusFindings(manifest, version, answer, aliases) {
   if (!plain2(answer)) return [error("status.shape", "the fixture records no status answer", { path: "fixtures/conformance.json" })];
@@ -12422,7 +12424,7 @@ function statusFindings(manifest, version, answer, aliases) {
     const seen = /* @__PURE__ */ new Set();
     for (const [index, entry] of accounts.entries()) {
       if (!plain2(entry)) {
-        findings.push(error("status.accounts", `status.accounts[${index}] must be { alias, state, owner?, reason? }`, { path: "fixtures/conformance.json" }));
+        findings.push(error("status.accounts", `status.accounts[${index}] must be an object with an alias and a state`, { path: "fixtures/conformance.json" }));
         continue;
       }
       for (const key of Object.keys(entry)) if (!ACCOUNT_KEYS.includes(key)) findings.push(error("status.accounts", `status.accounts[${index}] carries ${key}, which contract \xA711 does not define`, { path: "fixtures/conformance.json" }));
@@ -12431,6 +12433,13 @@ function statusFindings(manifest, version, answer, aliases) {
       else if (seen.has(alias)) findings.push(error("status.accounts", `status lists ${alias} twice`, { path: "fixtures/conformance.json" }));
       else seen.add(alias);
       if (!ACCOUNT_STATES.includes(entry["state"])) findings.push(error("status.accounts", `status.accounts[${index}].state is ${JSON.stringify(entry["state"])}, not ${ACCOUNT_STATES.join(", ")}`, { path: "fixtures/conformance.json" }));
+      for (const key of ACCOUNT_IDENTITY_KEYS) {
+        const value = entry[key];
+        if (value !== void 0 && (typeof value !== "string" || value.length === 0 || value.length > IDENTITY_MAX || /[\u0000-\u001f\u007f]/.test(value))) {
+          findings.push(error("status.accounts", `status.accounts[${index}].${key} must be one non-empty line of at most ${IDENTITY_MAX} characters`, { path: "fixtures/conformance.json" }));
+        }
+      }
+      if (entry["active"] !== void 0 && typeof entry["active"] !== "boolean") findings.push(error("status.accounts", `status.accounts[${index}].active must be true or false`, { path: "fixtures/conformance.json" }));
       if (entry["reason"] !== void 0 && (typeof entry["reason"] !== "string" || entry["reason"].length > REASON_MAX)) {
         findings.push(error("status.accounts", `status.accounts[${index}].reason must be one string of at most ${REASON_MAX} characters`, { path: "fixtures/conformance.json" }));
       }

@@ -102,6 +102,11 @@ status that lists no accounts for a plugin that declares them, is `UNAVAILABLE`;
 needs the grant's account in that list, or the fence refuses the read with `PERMISSION_DENIED` rather than inventing a
 server name.
 
+Each entry may also carry the account's identity, when the plugin can read it: `credentialID`, `integrationID` or
+`server`, `email`, `workspace`, `user` and `active` (contract §5 and §11). A host reads the same status answer once and
+passes `credentialID` to OpenCode's `credential.update`, so the engine, `opencode auth list` and the app all say who
+the account is. A field the plugin leaves out is unknown: show the alias, and leave the credential's label alone.
+
 ### Cursors
 
 An events page carries `cursor` and `more`. The app keeps the cursor; `read` stores nothing. Save it in the same

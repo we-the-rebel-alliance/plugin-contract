@@ -3,10 +3,10 @@
  *
  * A manifest declares the bus events the plugin emits; the fixture records which ones it emitted, so a declared event
  * nothing emits and an emitted event nothing declares are both findings. The status answer is checked for its shape,
- * its host range against the manifest, one entry per alias, and no secret in any reason. A probe is checked per source
- * by the source checks; status is one answer per plugin.
+ * its host range against the manifest, one entry per alias, each entry's optional identity, and no secret in any reason.
+ * A probe is checked per source by the source checks; status is one answer per plugin.
  */
-import { ACCOUNT_STATES, REASON_MAX } from "../../accounts.ts"
+import { ACCOUNT_STATES, IDENTITY_MAX, REASON_MAX } from "../../accounts.ts"
 import { BUS_EVENTS, OPENCODE_RANGE, ownerProblems, type Manifest } from "../../manifest.ts"
 import { ERROR_CODES, secretKinds } from "../events.ts"
 import { error, warning, type Finding } from "./report.ts"
@@ -49,7 +49,8 @@ export function busFindings(manifest: Manifest, recorded: RecordedEvents | undef
 
 /** The status answer's keys. */
 const STATUS_KEYS: readonly string[] = ["name", "version", "host", "state", "accounts", "unguardedAgents", "nextStep"]
-const ACCOUNT_KEYS: readonly string[] = ["alias", "state", "owner", "reason"]
+const ACCOUNT_KEYS: readonly string[] = ["alias", "state", "credentialID", "integrationID", "server", "email", "workspace", "user", "active", "owner", "reason"]
+const ACCOUNT_IDENTITY_KEYS: readonly string[] = ["credentialID", "integrationID", "server", "email", "workspace", "user"]
 const HOST_KEYS: readonly string[] = ["version", "range", "tested"]
 
 /** The status answer: its shape, its host and aliases, and no secret. */
@@ -84,7 +85,7 @@ export function statusFindings(manifest: Manifest, version: string, answer: unkn
     const seen = new Set<string>()
     for (const [index, entry] of accounts.entries()) {
       if (!plain(entry)) {
-        findings.push(error("status.accounts", `status.accounts[${index}] must be { alias, state, owner?, reason? }`, { path: "fixtures/conformance.json" }))
+        findings.push(error("status.accounts", `status.accounts[${index}] must be an object with an alias and a state`, { path: "fixtures/conformance.json" }))
         continue
       }
       for (const key of Object.keys(entry)) if (!ACCOUNT_KEYS.includes(key)) findings.push(error("status.accounts", `status.accounts[${index}] carries ${key}, which contract §11 does not define`, { path: "fixtures/conformance.json" }))
@@ -93,6 +94,13 @@ export function statusFindings(manifest: Manifest, version: string, answer: unkn
       else if (seen.has(alias)) findings.push(error("status.accounts", `status lists ${alias} twice`, { path: "fixtures/conformance.json" }))
       else seen.add(alias)
       if (!(ACCOUNT_STATES as readonly unknown[]).includes(entry["state"])) findings.push(error("status.accounts", `status.accounts[${index}].state is ${JSON.stringify(entry["state"])}, not ${ACCOUNT_STATES.join(", ")}`, { path: "fixtures/conformance.json" }))
+      for (const key of ACCOUNT_IDENTITY_KEYS) {
+        const value = entry[key]
+        if (value !== undefined && (typeof value !== "string" || value.length === 0 || value.length > IDENTITY_MAX || /[\u0000-\u001f\u007f]/.test(value))) {
+          findings.push(error("status.accounts", `status.accounts[${index}].${key} must be one non-empty line of at most ${IDENTITY_MAX} characters`, { path: "fixtures/conformance.json" }))
+        }
+      }
+      if (entry["active"] !== undefined && typeof entry["active"] !== "boolean") findings.push(error("status.accounts", `status.accounts[${index}].active must be true or false`, { path: "fixtures/conformance.json" }))
       if (entry["reason"] !== undefined && (typeof entry["reason"] !== "string" || entry["reason"].length > REASON_MAX)) {
         findings.push(error("status.accounts", `status.accounts[${index}].reason must be one string of at most ${REASON_MAX} characters`, { path: "fixtures/conformance.json" }))
       }

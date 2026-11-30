@@ -34,7 +34,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 - [plugin-contract](reference/plugin-contract.md): the root entry, with the contract wire version and the plain
   validator types.
 - [manifest](reference/manifest.md): the `capabilities` key, its schema, validation, lookups and canonical hash.
-- [accounts](reference/accounts.md): profiles, names, registration, `account` resolution, status and account events.
+- [accounts](reference/accounts.md): profiles, names, registration, `account` resolution, status, identity and account events.
 - [access](reference/access.md): the three access levels as permission rules, and the fences a grant compiles to.
 - [register](reference/register.md): doors 1 to 3 from one handler table, with input, account, permission and output
   checks.

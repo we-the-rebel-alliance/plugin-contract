@@ -10,6 +10,7 @@ import {
   aliasesSentence,
   DEFAULT_ALIAS,
   hasAccount,
+  IDENTITY_MAX,
   isAlias,
   localIdentity,
   redactReason,
@@ -320,6 +321,36 @@ describe("status per alias", () => {
     assert.deepEqual(accountStatuses([]), [])
   })
 
+  test("carries the credential and provider identity a host renames and shows, when the signal has it", () => {
+    const statuses = accountStatuses(accounts, {
+      work: {
+        state: "ready",
+        owner: { id: "mailto:ana@example.com", label: "Ana" },
+        credentialID: "cred_01",
+        integrationID: "demo-work",
+        email: "ana@example.com",
+        workspace: "Harbour",
+        user: "Ana Silva",
+        active: true,
+      },
+      personal: { state: "needs_sign_in", credentialID: "cred_02", server: "demo-personal", active: false },
+    })
+    assert.deepEqual(statuses, [
+      {
+        alias: "work",
+        state: "ready",
+        credentialID: "cred_01",
+        integrationID: "demo-work",
+        email: "ana@example.com",
+        workspace: "Harbour",
+        user: "Ana Silva",
+        active: true,
+        owner: { id: "mailto:ana@example.com", label: "Ana" },
+      },
+      { alias: "personal", state: "needs_sign_in", credentialID: "cred_02", server: "demo-personal", active: false },
+    ])
+  })
+
   test("an unchecked alias is needs_sign_in; an error carries one redacted line of at most 160 characters", () => {
     assert.deepEqual(accountStatus("work", undefined), { alias: "work", state: "needs_sign_in", reason: "Not signed in yet." })
     assert.deepEqual(accountStatus("work", { state: "ready", reason: "should not show" }), { alias: "work", state: "ready" })
@@ -353,6 +384,34 @@ describe("statusAnswer", () => {
     })
     const checked = validate(STATUS_SCHEMA, answer)
     assert.deepEqual(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  })
+
+  test("the schema accepts every identity field and refuses a malformed one", () => {
+    const identity = {
+      alias: "work",
+      state: "ready" as const,
+      credentialID: "cred_01",
+      integrationID: "demo-work",
+      server: "demo-work",
+      email: "ana@example.com",
+      workspace: "Harbour",
+      user: "Ana Silva",
+      active: true,
+    }
+    const answer = statusAnswer({ ...base, accounts: [identity], unguardedAgents: { ok: true, agents: [] } })
+    const checked = validate(STATUS_SCHEMA, answer)
+    assert.deepEqual(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+    for (const change of [
+      { credentialID: 42 },
+      { integrationID: "" },
+      { server: "x".repeat(IDENTITY_MAX + 1) },
+      { email: false },
+      { workspace: "" },
+      { user: 7 },
+      { active: "yes" },
+    ]) {
+      assert.equal(validate(STATUS_SCHEMA, { ...answer, accounts: [{ ...identity, ...change }] }).ok, false, JSON.stringify(change))
+    }
   })
 
   test("state is error over needs_sign_in over ready; a problem is the redacted next step", () => {

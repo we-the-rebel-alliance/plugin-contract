@@ -211,7 +211,13 @@
           "owner": {
             "id": "mailto:work@example.test",
             "label": "Work"
-          }
+          },
+          "credentialID": "cred_fixture_work",
+          "integrationID": "fixture-work",
+          "email": "work@example.test",
+          "workspace": "Example",
+          "user": "Work",
+          "active": true
         },
         {
           "alias": "personal",
@@ -219,7 +225,12 @@
           "owner": {
             "id": "mailto:personal@example.test",
             "label": "Personal"
-          }
+          },
+          "credentialID": "cred_fixture_personal",
+          "integrationID": "fixture-personal",
+          "email": "personal@example.test",
+          "user": "Personal",
+          "active": false
         }
       ],
       "unguardedAgents": [],

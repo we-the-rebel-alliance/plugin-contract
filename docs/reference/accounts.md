@@ -169,21 +169,53 @@ them to the family's `CODE: What happened. Next step: What to do.` form.
 
 ```ts
 accountStatuses(accounts, {
-  work: { state: "ready", owner: { id: "mailto:ana@example.com", label: "Ana" } },
+  work: {
+    state: "ready",
+    owner: { id: "mailto:ana@example.com", label: "Ana" },
+    credentialID: "cred_01",
+    integrationID: "example-work",
+    email: "ana@example.com",
+    active: true,
+  },
   personal: { state: "error", reason: "the provider refused the refresh token" },
 })
 // [
-//   { alias: "work", state: "ready", owner: { … } },
+//   { alias: "work", state: "ready", credentialID: "cred_01", integrationID: "example-work", email: "ana@example.com", active: true, owner: { … } },
 //   { alias: "personal", state: "error", reason: "the provider refused the refresh token" }
 // ]
 ```
 
 - `state`: `ready`, `needs_sign_in` or `error`.
 - `owner` is present once a probe has answered (`owner.orgs` included).
+- `credentialID`, `integrationID`, `server`, `email`, `workspace`, `user` and `active` are the account's identity when
+  the plugin can read it. Every one is optional, and each string is one line of at most 320 characters. `active` is a
+  boolean.
+- `integrationID` names an `integration` account's integration and `server` an `mcp` account's server: `<plugin>` or
+  `<plugin>-<alias>`. `credentialID` is the id OpenCode's `credential.update` takes, so a host renames the credential a
+  person sees.
 - A reason is one line of at most 160 characters and is **redacted** by `redactReason`: URL query values,
   `Bearer`/`Basic` credentials, JWTs and token-shaped words are replaced, and control characters become spaces.
 - A signal for an alias the plugin does not have is ignored: status never invents an account.
 - `NO_ACCOUNTS` is the empty list for a plugin that signs in to nothing.
+
+### How a host reads the identity
+
+A host calls the plugin's `status` once and reads every alias's identity from `status.accounts`. It can then rename
+each OpenCode credential with `credential.update`, so the engine, `opencode auth list` and the app all say who the
+account is:
+
+```ts
+const status = await host.status({ package: packageName })
+for (const account of status.accounts) {
+  const label = account.email ?? account.user ?? account.workspace
+  if (account.credentialID !== undefined && label !== undefined) {
+    await host.credentialUpdate({ credentialID: account.credentialID, label })
+  }
+}
+```
+
+A plugin reports only the identity it can read from OpenCode and its provider. Without `credentialID` the host leaves
+the credential's label alone; without an email, workspace or user it shows the alias.
 
 ## The whole status answer
 
@@ -291,6 +323,6 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `accountsOf`, `hasAccount`, `localIdentity`, `AccountProfile`, `AccountsPlan` | read the profiles, build the plan, and name the machine's identity |
 | `registerAccounts`, `AccountsContext`, `AccountsRegistration`, `IntegrationEditor`, `IntegrationMethodRegistration`, `MCPEditor`, `MCPServerConfig`, `RegisterAccountsRequest`, `RegisteredAccount` | register one integration or MCP server per alias |
 | `resolveAccount`, `aliasesSentence`, `AccountCode`, `ResolvedAccount` | resolve the `account` of a call, and write its next step |
-| `ACCOUNT_STATES`, `accountStatus`, `accountStatuses`, `NO_ACCOUNTS`, `REASON_MAX`, `redactReason`, `STATUS_SCHEMA`, `AccountSignal`, `AccountState`, `AccountStatus` | status per alias, with its redacted reason and owner, and the JSON Schema of the `status` answer |
+| `ACCOUNT_STATES`, `accountStatus`, `accountStatuses`, `IDENTITY_MAX`, `NO_ACCOUNTS`, `REASON_MAX`, `redactReason`, `STATUS_SCHEMA`, `AccountIdentity`, `AccountSignal`, `AccountState`, `AccountStatus` | status per alias, with its identity, redacted reason and owner, and the JSON Schema of the `status` answer |
 | `statusAnswer`, `StatusInput`, `StatusAnswer` | the whole `status` answer from the manifest, the versions, the account states, the problems and the unguarded agents |
 | `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |
