@@ -138,6 +138,13 @@ export function redactValue(value: unknown, path: readonly string[] = [], contex
       result[key] = item
       continue
     }
+    // `status.accounts[].credentials` is the contract's list of credential ids and provider names, not a secret:
+    // `credentialID` is the id `credential.update` takes, and each email is redacted in place below.
+    const keepsStatusCredentials = key === "credentials" && path.length === 3 && path[0] === "events" && path[1] === "status" && path[2] === "accounts"
+    if (keepsStatusCredentials) {
+      result[key] = redactValue(item, [...path, key], context)
+      continue
+    }
     if (SECRET_KEY.test(key)) {
       result[key] = PLACEHOLDER.secret
       continue

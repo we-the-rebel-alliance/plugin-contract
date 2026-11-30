@@ -126,7 +126,7 @@ fetch, and the kit checks that none of it duplicates the kit.
    range the plugin refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set.
 3. **One `register` call** wires every method through doors 1–3. Handlers never touch tools, RPC or permissions directly.
 4. **Accounts** through the contract's `accounts` module: profiles in `options.accounts`, names per contract §3, `account` on
-   every method that takes one, and `status` names each account's credential and provider identity when it can read them
+   every method that takes one, and `status` names every credential and the provider identity it can read for each alias
    (contract §5).
 5. **Access** through the contract's `access` module: default rules after each agent's base allow; agents that lack them
    are named in status, never patched.

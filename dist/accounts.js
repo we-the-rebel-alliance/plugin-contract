@@ -22,7 +22,7 @@ import {
   registerAccounts,
   resolveAccount,
   statusAnswer
-} from "./chunks/chunk-HX2D22NJ.js";
+} from "./chunks/chunk-GFKGLFKC.js";
 import "./chunks/chunk-NWPOFRTY.js";
 import "./chunks/chunk-VPCWRL2G.js";
 import "./chunks/chunk-CZOLMSPT.js";

@@ -107,6 +107,13 @@ describe("redaction", () => {
     assert.equal(value.phone, "<redacted:personal>")
     assert.equal(value.profile.name, "<redacted:personal>")
   })
+
+  test("keeps the contract's status credential list, and redacts each provider email", () => {
+    const value = redactValue({
+      events: { status: { accounts: [{ alias: "work", state: "ready", credentials: [{ credentialID: "cred_01", active: true, email: "ana@example.com" }] }] } },
+    }) as Record<string, any>
+    assert.deepEqual(value.events.status.accounts[0].credentials, [{ credentialID: "cred_01", active: true, email: "<redacted:personal>" }])
+  })
 })
 
 describe("plugin-kit record", () => {

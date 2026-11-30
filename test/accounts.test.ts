@@ -321,34 +321,33 @@ describe("status per alias", () => {
     assert.deepEqual(accountStatuses([]), [])
   })
 
-  test("carries the credential and provider identity a host renames and shows, when the signal has it", () => {
+  test("carries every credential an alias holds and the provider identity a host renames and shows", () => {
     const statuses = accountStatuses(accounts, {
       work: {
         state: "ready",
         owner: { id: "mailto:ana@example.com", label: "Ana" },
-        credentialID: "cred_01",
         integrationID: "demo-work",
-        email: "ana@example.com",
-        workspace: "Harbour",
-        user: "Ana Silva",
-        active: true,
+        credentials: [
+          { credentialID: "cred_01", active: true, email: "ana@example.com", workspace: "Harbour", user: "Ana Silva" },
+          { credentialID: "cred_02", active: false, email: "ana.personal@example.com", user: "Ana Silva (personal)" },
+        ],
       },
-      personal: { state: "needs_sign_in", credentialID: "cred_02", server: "demo-personal", active: false },
+      personal: { state: "needs_sign_in", server: "demo-personal", credentials: [{ credentialID: "cred_03", active: true }] },
     })
     assert.deepEqual(statuses, [
       {
         alias: "work",
         state: "ready",
-        credentialID: "cred_01",
         integrationID: "demo-work",
-        email: "ana@example.com",
-        workspace: "Harbour",
-        user: "Ana Silva",
-        active: true,
+        credentials: [
+          { credentialID: "cred_01", active: true, email: "ana@example.com", workspace: "Harbour", user: "Ana Silva" },
+          { credentialID: "cred_02", active: false, email: "ana.personal@example.com", user: "Ana Silva (personal)" },
+        ],
         owner: { id: "mailto:ana@example.com", label: "Ana" },
       },
-      { alias: "personal", state: "needs_sign_in", credentialID: "cred_02", server: "demo-personal", active: false },
+      { alias: "personal", state: "needs_sign_in", server: "demo-personal", credentials: [{ credentialID: "cred_03", active: true }] },
     ])
+    assert.deepEqual(accountStatus("work", { state: "ready", credentials: [] }), { alias: "work", state: "ready" })
   })
 
   test("an unchecked alias is needs_sign_in; an error carries one redacted line of at most 160 characters", () => {
@@ -386,29 +385,32 @@ describe("statusAnswer", () => {
     assert.deepEqual(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
   })
 
-  test("the schema accepts every identity field and refuses a malformed one", () => {
+  test("the schema accepts every credential field and refuses a malformed one", () => {
     const identity = {
       alias: "work",
       state: "ready" as const,
-      credentialID: "cred_01",
       integrationID: "demo-work",
       server: "demo-work",
-      email: "ana@example.com",
-      workspace: "Harbour",
-      user: "Ana Silva",
-      active: true,
+      credentials: [
+        { credentialID: "cred_01", active: true, email: "ana@example.com", workspace: "Harbour", user: "Ana Silva" },
+        { credentialID: "cred_02", active: false, email: "ana.personal@example.com" },
+      ],
     }
     const answer = statusAnswer({ ...base, accounts: [identity], unguardedAgents: { ok: true, agents: [] } })
     const checked = validate(STATUS_SCHEMA, answer)
     assert.deepEqual(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
     for (const change of [
-      { credentialID: 42 },
       { integrationID: "" },
       { server: "x".repeat(IDENTITY_MAX + 1) },
-      { email: false },
-      { workspace: "" },
-      { user: 7 },
-      { active: "yes" },
+      { credentials: [] },
+      { credentials: "cred_01" },
+      { credentials: [{ credentialID: "cred_01" }] },
+      { credentials: [{ credentialID: "", active: true }] },
+      { credentials: [{ credentialID: "cred_01", active: "yes" }] },
+      { credentials: [{ credentialID: "cred_01", active: true, email: false }] },
+      { credentials: [{ credentialID: "cred_01", active: true, workspace: "" }] },
+      { credentials: [{ credentialID: "cred_01", active: true, user: "x".repeat(IDENTITY_MAX + 1) }] },
+      { credentials: [{ credentialID: "cred_01", active: true, extra: "x" }] },
     ]) {
       assert.equal(validate(STATUS_SCHEMA, { ...answer, accounts: [{ ...identity, ...change }] }).ok, false, JSON.stringify(change))
     }

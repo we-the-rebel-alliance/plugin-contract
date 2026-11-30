@@ -30,6 +30,6 @@ export type {
 export { aliasesSentence, resolveAccount } from "./accounts/resolve.ts"
 export type { AccountCode, ResolvedAccount } from "./accounts/resolve.ts"
 export { ACCOUNT_STATES, accountStatus, accountStatuses, IDENTITY_MAX, NO_ACCOUNTS, REASON_MAX, redactReason, STATUS_SCHEMA, statusAnswer } from "./accounts/status.ts"
-export type { AccountIdentity, AccountSignal, AccountState, AccountStatus, StatusAnswer, StatusInput } from "./accounts/status.ts"
+export type { AccountCredential, AccountIdentity, AccountSignal, AccountState, AccountStatus, StatusAnswer, StatusInput } from "./accounts/status.ts"
 export { createAccountTelemetry } from "./accounts/telemetry.ts"
 export type { AccountEventType, AccountTelemetry, AccountTelemetryWiring } from "./accounts/telemetry.ts"

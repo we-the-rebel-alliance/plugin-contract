@@ -4,14 +4,14 @@ import {
 } from "./chunk-F477XV7Q.js";
 import {
   acceptAnswer
-} from "./chunk-LX3TLOEI.js";
+} from "./chunk-3HZXMQQG.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-DEX52J45.js";
+} from "./chunk-65K5CPGO.js";
 import {
   canonicalJson,
   maxBytesOf,
@@ -47,7 +47,7 @@ import {
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-HX2D22NJ.js";
+} from "./chunk-GFKGLFKC.js";
 import {
   validateEvent
 } from "./chunk-NWPOFRTY.js";
@@ -12390,8 +12390,10 @@ function busFindings(manifest, recorded, options = {}) {
   return findings;
 }
 var STATUS_KEYS = ["name", "version", "host", "state", "accounts", "unguardedAgents", "nextStep"];
-var ACCOUNT_KEYS = ["alias", "state", "credentialID", "integrationID", "server", "email", "workspace", "user", "active", "owner", "reason"];
-var ACCOUNT_IDENTITY_KEYS = ["credentialID", "integrationID", "server", "email", "workspace", "user"];
+var ACCOUNT_KEYS = ["alias", "state", "integrationID", "server", "credentials", "owner", "reason"];
+var ACCOUNT_IDENTITY_KEYS = ["integrationID", "server"];
+var CREDENTIAL_KEYS = ["credentialID", "active", "email", "workspace", "user"];
+var CREDENTIAL_STRING_KEYS = ["credentialID", "email", "workspace", "user"];
 var HOST_KEYS = ["version", "range", "tested"];
 function statusFindings(manifest, version, answer, aliases) {
   if (!plain2(answer)) return [error("status.shape", "the fixture records no status answer", { path: "fixtures/conformance.json" })];
@@ -12439,7 +12441,41 @@ function statusFindings(manifest, version, answer, aliases) {
           findings.push(error("status.accounts", `status.accounts[${index}].${key} must be one non-empty line of at most ${IDENTITY_MAX} characters`, { path: "fixtures/conformance.json" }));
         }
       }
-      if (entry["active"] !== void 0 && typeof entry["active"] !== "boolean") findings.push(error("status.accounts", `status.accounts[${index}].active must be true or false`, { path: "fixtures/conformance.json" }));
+      const credentials = entry["credentials"];
+      if (credentials !== void 0) {
+        if (!Array.isArray(credentials) || credentials.length === 0) {
+          findings.push(error("status.accounts", `status.accounts[${index}].credentials must be a non-empty list of the alias's credentials`, { path: "fixtures/conformance.json" }));
+        } else {
+          const ids = /* @__PURE__ */ new Set();
+          let active = 0;
+          for (const [position, credential] of credentials.entries()) {
+            const at = `status.accounts[${index}].credentials[${position}]`;
+            if (!plain2(credential)) {
+              findings.push(error("status.accounts", `${at} must be an object with a credentialID and active`, { path: "fixtures/conformance.json" }));
+              continue;
+            }
+            for (const key of Object.keys(credential)) {
+              if (!CREDENTIAL_KEYS.includes(key)) findings.push(error("status.accounts", `${at} carries ${key}, which contract \xA711 does not define`, { path: "fixtures/conformance.json" }));
+            }
+            for (const key of CREDENTIAL_STRING_KEYS) {
+              const value = credential[key];
+              if (value === void 0) {
+                if (key === "credentialID") findings.push(error("status.accounts", `${at}.credentialID is required`, { path: "fixtures/conformance.json" }));
+                continue;
+              }
+              if (typeof value !== "string" || value.length === 0 || value.length > IDENTITY_MAX || /[\u0000-\u001f\u007f]/.test(value)) {
+                findings.push(error("status.accounts", `${at}.${key} must be one non-empty line of at most ${IDENTITY_MAX} characters`, { path: "fixtures/conformance.json" }));
+              } else if (key === "credentialID") {
+                if (ids.has(value)) findings.push(error("status.accounts", `${at}.credentialID repeats ${value}`, { path: "fixtures/conformance.json" }));
+                else ids.add(value);
+              }
+            }
+            if (typeof credential["active"] !== "boolean") findings.push(error("status.accounts", `${at}.active must be true or false`, { path: "fixtures/conformance.json" }));
+            else if (credential["active"]) active++;
+          }
+          if (active > 1) findings.push(error("status.accounts", `status.accounts[${index}] has ${active} active credentials, and at most one may be active`, { path: "fixtures/conformance.json" }));
+        }
+      }
       if (entry["reason"] !== void 0 && (typeof entry["reason"] !== "string" || entry["reason"].length > REASON_MAX)) {
         findings.push(error("status.accounts", `status.accounts[${index}].reason must be one string of at most ${REASON_MAX} characters`, { path: "fixtures/conformance.json" }));
       }

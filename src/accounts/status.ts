@@ -1,10 +1,10 @@
 /**
  * Status per account (contract §5 and §11).
  *
- * `status` lists every alias with a `state` of `ready`, `needs_sign_in` or `error`, the account's OpenCode credential
- * and provider identity when the plugin can read it, and the owner once a probe has answered. A failure reason is one
- * line of at most 160 characters, redacted: no URL query string, no bearer token, no token-shaped text, no control
- * character. The library never echoes what a provider said.
+ * `status` lists every alias with a `state` of `ready`, `needs_sign_in` or `error`, the alias's OpenCode integration
+ * or MCP server, every credential the plugin can read for it, and the owner once a probe has answered. A failure reason
+ * is one line of at most 160 characters, redacted: no URL query string, no bearer token, no token-shaped text, no
+ * control character. The library never echoes what a provider said.
  *
  * `statusAnswer` assembles the whole answer, so a plugin's `status` handler is a short call to it with the versions,
  * the account states and the problems it already knows: no state kept between `register` and the handler, no shape
@@ -22,25 +22,33 @@ export type AccountState = (typeof ACCOUNT_STATES)[number]
 export const IDENTITY_MAX = 320
 
 /**
- * The OpenCode credential and provider identity of a signed-in account (contract §5 and §11). Every field is
- * optional: a plugin reports the ones it can read, and a host renames the credential by `credentialID` with
- * OpenCode's `credential.update`.
+ * One credential OpenCode holds for an alias (contract §5 and §11). A host renames it with
+ * `credential.update`; `active` says whether OpenCode uses it for that alias.
+ */
+export interface AccountCredential {
+  /** The credential id OpenCode's `credential.update` takes. */
+  readonly credentialID: string
+  /** True when OpenCode uses this credential for the alias. At most one credential per alias is active. */
+  readonly active: boolean
+  /** The address the provider reports for this credential, when it reports one. */
+  readonly email?: string | undefined
+  /** The workspace the provider reports for this credential, when it reports one. */
+  readonly workspace?: string | undefined
+  /** The person's name at the provider for this credential, when it reports one. */
+  readonly user?: string | undefined
+}
+
+/**
+ * The OpenCode and provider identity of an alias (contract §5 and §11). Every field is optional: a plugin reports
+ * what it can read, and a host renames every credential it lists with OpenCode's `credential.update`.
  */
 export interface AccountIdentity {
-  /** The credential id OpenCode's `credential.update` takes. */
-  readonly credentialID?: string | undefined
   /** The OpenCode integration id, for an `integration` plugin: `<name>` or `<name>-<alias>`. */
   readonly integrationID?: string | undefined
   /** The MCP server name, for an `mcp` plugin: `<name>` or `<name>-<alias>`. */
   readonly server?: string | undefined
-  /** The address the provider reports, when it reports one. */
-  readonly email?: string | undefined
-  /** The workspace the provider reports, when it reports one. */
-  readonly workspace?: string | undefined
-  /** The person's name at the provider, when it reports one. */
-  readonly user?: string | undefined
-  /** True when OpenCode holds this credential as the integration or server's active one. */
-  readonly active?: boolean | undefined
+  /** Every credential OpenCode holds for the alias that the plugin can read; at most one is active. */
+  readonly credentials?: readonly AccountCredential[] | undefined
 }
 
 /** One alias's state, as `probe` or the sign-in reports it. */
@@ -93,13 +101,19 @@ export function accountStatus(alias: string, signal: AccountSignal | undefined):
   return {
     alias,
     state: signal.state,
-    ...(signal.credentialID === undefined ? {} : { credentialID: signal.credentialID }),
     ...(signal.integrationID === undefined ? {} : { integrationID: signal.integrationID }),
     ...(signal.server === undefined ? {} : { server: signal.server }),
-    ...(signal.email === undefined ? {} : { email: signal.email }),
-    ...(signal.workspace === undefined ? {} : { workspace: signal.workspace }),
-    ...(signal.user === undefined ? {} : { user: signal.user }),
-    ...(signal.active === undefined ? {} : { active: signal.active }),
+    ...(signal.credentials === undefined || signal.credentials.length === 0
+      ? {}
+      : {
+          credentials: signal.credentials.map((credential) => ({
+            credentialID: credential.credentialID,
+            active: credential.active,
+            ...(credential.email === undefined ? {} : { email: credential.email }),
+            ...(credential.workspace === undefined ? {} : { workspace: credential.workspace }),
+            ...(credential.user === undefined ? {} : { user: credential.user }),
+          })),
+        }),
     ...(signal.owner === undefined ? {} : { owner: signal.owner }),
     ...(signal.state === "ready" || signal.reason === undefined ? {} : { reason: redactReason(signal.reason) }),
   }
@@ -198,13 +212,24 @@ export const STATUS_SCHEMA: JsonSchema = {
         properties: {
           alias: { type: "string", minLength: 1 },
           state: { type: "string", enum: [...ACCOUNT_STATES] },
-          credentialID: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
           integrationID: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
           server: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
-          email: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
-          workspace: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
-          user: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
-          active: { type: "boolean" },
+          credentials: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                credentialID: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                active: { type: "boolean" },
+                email: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                workspace: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                user: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+              },
+              required: ["credentialID", "active"],
+              additionalProperties: false,
+            },
+          },
           owner: { type: "object", additionalProperties: true },
           reason: { type: "string", maxLength: REASON_MAX },
         },

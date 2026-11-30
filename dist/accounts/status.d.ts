@@ -1,10 +1,10 @@
 /**
  * Status per account (contract §5 and §11).
  *
- * `status` lists every alias with a `state` of `ready`, `needs_sign_in` or `error`, the account's OpenCode credential
- * and provider identity when the plugin can read it, and the owner once a probe has answered. A failure reason is one
- * line of at most 160 characters, redacted: no URL query string, no bearer token, no token-shaped text, no control
- * character. The library never echoes what a provider said.
+ * `status` lists every alias with a `state` of `ready`, `needs_sign_in` or `error`, the alias's OpenCode integration
+ * or MCP server, every credential the plugin can read for it, and the owner once a probe has answered. A failure reason
+ * is one line of at most 160 characters, redacted: no URL query string, no bearer token, no token-shaped text, no
+ * control character. The library never echoes what a provider said.
  *
  * `statusAnswer` assembles the whole answer, so a plugin's `status` handler is a short call to it with the versions,
  * the account states and the problems it already knows: no state kept between `register` and the handler, no shape
@@ -19,25 +19,32 @@ export type AccountState = (typeof ACCOUNT_STATES)[number];
 /** The most characters an identity value takes (contract §11). */
 export declare const IDENTITY_MAX = 320;
 /**
- * The OpenCode credential and provider identity of a signed-in account (contract §5 and §11). Every field is
- * optional: a plugin reports the ones it can read, and a host renames the credential by `credentialID` with
- * OpenCode's `credential.update`.
+ * One credential OpenCode holds for an alias (contract §5 and §11). A host renames it with
+ * `credential.update`; `active` says whether OpenCode uses it for that alias.
+ */
+export interface AccountCredential {
+    /** The credential id OpenCode's `credential.update` takes. */
+    readonly credentialID: string;
+    /** True when OpenCode uses this credential for the alias. At most one credential per alias is active. */
+    readonly active: boolean;
+    /** The address the provider reports for this credential, when it reports one. */
+    readonly email?: string | undefined;
+    /** The workspace the provider reports for this credential, when it reports one. */
+    readonly workspace?: string | undefined;
+    /** The person's name at the provider for this credential, when it reports one. */
+    readonly user?: string | undefined;
+}
+/**
+ * The OpenCode and provider identity of an alias (contract §5 and §11). Every field is optional: a plugin reports
+ * what it can read, and a host renames every credential it lists with OpenCode's `credential.update`.
  */
 export interface AccountIdentity {
-    /** The credential id OpenCode's `credential.update` takes. */
-    readonly credentialID?: string | undefined;
     /** The OpenCode integration id, for an `integration` plugin: `<name>` or `<name>-<alias>`. */
     readonly integrationID?: string | undefined;
     /** The MCP server name, for an `mcp` plugin: `<name>` or `<name>-<alias>`. */
     readonly server?: string | undefined;
-    /** The address the provider reports, when it reports one. */
-    readonly email?: string | undefined;
-    /** The workspace the provider reports, when it reports one. */
-    readonly workspace?: string | undefined;
-    /** The person's name at the provider, when it reports one. */
-    readonly user?: string | undefined;
-    /** True when OpenCode holds this credential as the integration or server's active one. */
-    readonly active?: boolean | undefined;
+    /** Every credential OpenCode holds for the alias that the plugin can read; at most one is active. */
+    readonly credentials?: readonly AccountCredential[] | undefined;
 }
 /** One alias's state, as `probe` or the sign-in reports it. */
 export interface AccountSignal extends AccountIdentity {

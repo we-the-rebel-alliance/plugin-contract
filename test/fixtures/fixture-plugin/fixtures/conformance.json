@@ -212,12 +212,22 @@
             "id": "mailto:work@example.test",
             "label": "Work"
           },
-          "credentialID": "cred_fixture_work",
           "integrationID": "fixture-work",
-          "email": "work@example.test",
-          "workspace": "Example",
-          "user": "Work",
-          "active": true
+          "credentials": [
+            {
+              "credentialID": "cred_fixture_work",
+              "active": true,
+              "email": "work@example.test",
+              "workspace": "Example",
+              "user": "Work"
+            },
+            {
+              "credentialID": "cred_fixture_work_second",
+              "active": false,
+              "email": "work.second@example.test",
+              "user": "Work (second)"
+            }
+          ]
         },
         {
           "alias": "personal",
@@ -226,11 +236,15 @@
             "id": "mailto:personal@example.test",
             "label": "Personal"
           },
-          "credentialID": "cred_fixture_personal",
           "integrationID": "fixture-personal",
-          "email": "personal@example.test",
-          "user": "Personal",
-          "active": false
+          "credentials": [
+            {
+              "credentialID": "cred_fixture_personal",
+              "active": true,
+              "email": "personal@example.test",
+              "user": "Personal"
+            }
+          ]
         }
       ],
       "unguardedAgents": [],

@@ -21,6 +21,6 @@ export type { AccountsContext, AccountsRegistration, IntegrationEditor, Integrat
 export { aliasesSentence, resolveAccount } from "./accounts/resolve.js";
 export type { AccountCode, ResolvedAccount } from "./accounts/resolve.js";
 export { ACCOUNT_STATES, accountStatus, accountStatuses, IDENTITY_MAX, NO_ACCOUNTS, REASON_MAX, redactReason, STATUS_SCHEMA, statusAnswer } from "./accounts/status.js";
-export type { AccountIdentity, AccountSignal, AccountState, AccountStatus, StatusAnswer, StatusInput } from "./accounts/status.js";
+export type { AccountCredential, AccountIdentity, AccountSignal, AccountState, AccountStatus, StatusAnswer, StatusInput } from "./accounts/status.js";
 export { createAccountTelemetry } from "./accounts/telemetry.js";
 export type { AccountEventType, AccountTelemetry, AccountTelemetryWiring } from "./accounts/telemetry.js";
