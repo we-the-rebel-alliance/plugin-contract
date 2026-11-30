@@ -43,9 +43,9 @@ publishes.
 
 ### The line in code
 
-From OpenCode it takes only the published `@opencode/plugin` and `@opencode/sdk` 2.4.1 host API, and the conformance
-kit loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin
-or app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
+From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.4.1 host API, and the conformance kit
+loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin or
+app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
 Node built-ins.
 
 The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
