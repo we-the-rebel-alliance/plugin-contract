@@ -1,9 +1,10 @@
 /**
  * Status per account (contract §5 and §11).
  *
- * `status` lists every alias with a `state` of `ready`, `needs_sign_in` or `error`, and the owner once a probe has
- * answered. A failure reason is one line of at most 160 characters, redacted: no URL query string, no bearer token, no
- * token-shaped text, no control character. The library never echoes what a provider said.
+ * `status` lists every alias with a `state` of `ready`, `needs_sign_in` or `error`, the alias's OpenCode integration
+ * or MCP server, every credential the plugin can read for it, and the owner once a probe has answered. A failure reason
+ * is one line of at most 160 characters, redacted: no URL query string, no bearer token, no token-shaped text, no
+ * control character. The library never echoes what a provider said.
  *
  * `statusAnswer` assembles the whole answer, so a plugin's `status` handler is a short call to it with the versions,
  * the account states and the problems it already knows: no state kept between `register` and the handler, no shape
@@ -15,15 +16,45 @@ import type { AccountProfile } from "./profiles.js";
 /** What an account can be. */
 export declare const ACCOUNT_STATES: readonly ["ready", "needs_sign_in", "error"];
 export type AccountState = (typeof ACCOUNT_STATES)[number];
+/** The most characters an identity value takes (contract §11). */
+export declare const IDENTITY_MAX = 320;
+/**
+ * One credential OpenCode holds for an alias (contract §5 and §11). A host renames it with
+ * `credential.update`; `active` says whether OpenCode uses it for that alias.
+ */
+export interface AccountCredential {
+    /** The credential id OpenCode's `credential.update` takes. */
+    readonly credentialID: string;
+    /** True when OpenCode uses this credential for the alias. At most one credential per alias is active. */
+    readonly active: boolean;
+    /** The address the provider reports for this credential, when it reports one. */
+    readonly email?: string | undefined;
+    /** The workspace the provider reports for this credential, when it reports one. */
+    readonly workspace?: string | undefined;
+    /** The person's name at the provider for this credential, when it reports one. */
+    readonly user?: string | undefined;
+}
+/**
+ * The OpenCode and provider identity of an alias (contract §5 and §11). Every field is optional: a plugin reports
+ * what it can read, and a host renames every credential it lists with OpenCode's `credential.update`.
+ */
+export interface AccountIdentity {
+    /** The OpenCode integration id, for an `integration` plugin: `<name>` or `<name>-<alias>`. */
+    readonly integrationID?: string | undefined;
+    /** The MCP server name, for an `mcp` plugin: `<name>` or `<name>-<alias>`. */
+    readonly server?: string | undefined;
+    /** Every credential OpenCode holds for the alias that the plugin can read; at most one is active. */
+    readonly credentials?: readonly AccountCredential[] | undefined;
+}
 /** One alias's state, as `probe` or the sign-in reports it. */
-export interface AccountSignal {
+export interface AccountSignal extends AccountIdentity {
     readonly state: AccountState;
     readonly owner?: Owner | undefined;
     /** Why it is not ready. Cut to one line of 160 characters, and redacted. */
     readonly reason?: string | undefined;
 }
 /** One alias as status reports it. */
-export interface AccountStatus {
+export interface AccountStatus extends AccountIdentity {
     readonly alias: string;
     readonly state: AccountState;
     readonly owner?: Owner | undefined;
@@ -33,7 +64,7 @@ export interface AccountStatus {
 export declare const REASON_MAX = 160;
 /** A value redacted: URL query values, authorization credentials, token-shaped words, and control characters. */
 export declare function redactReason(reason: unknown): string;
-/** One alias's status: its state, its owner when known, and a redacted one-line reason when it is not ready. */
+/** One alias's status: its state, its identity when known, its owner, and a redacted one-line reason when it is not ready. */
 export declare function accountStatus(alias: string, signal: AccountSignal | undefined): AccountStatus;
 /**
  * Status for every alias the plugin has, in the order the options name them. A signal for an alias the plugin does not
@@ -81,7 +112,7 @@ export interface StatusAnswer {
 export declare function statusAnswer(input: StatusInput): StatusAnswer;
 /**
  * The JSON Schema of `status` (contract §11): the plugin's identity, the host range it runs on, its state, every alias's
- * state and owner, the agents that lack the generated access rules, and a redacted next step. A plugin reuses this
- * constant for its `status` handler's output instead of copying the shape; `status` is required on every plugin.
+ * state, identity and owner, the agents that lack the generated access rules, and a redacted next step. A plugin reuses
+ * this constant for its `status` handler's output instead of copying the shape; `status` is required on every plugin.
  */
 export declare const STATUS_SCHEMA: JsonSchema;

@@ -6,7 +6,7 @@ import {
   DEFAULT_ALIAS,
   accountsOf,
   isAlias
-} from "./chunk-L2LJLRQA.js";
+} from "./chunk-GFKGLFKC.js";
 
 // src/access/rules.ts
 var ACCESS_LEVELS = ["all", "ask-changes", "read-only"];

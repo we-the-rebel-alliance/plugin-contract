@@ -211,7 +211,23 @@
           "owner": {
             "id": "mailto:work@example.test",
             "label": "Work"
-          }
+          },
+          "integrationID": "fixture-work",
+          "credentials": [
+            {
+              "credentialID": "cred_fixture_work",
+              "active": true,
+              "email": "work@example.test",
+              "workspace": "Example",
+              "user": "Work"
+            },
+            {
+              "credentialID": "cred_fixture_work_second",
+              "active": false,
+              "email": "work.second@example.test",
+              "user": "Work (second)"
+            }
+          ]
         },
         {
           "alias": "personal",
@@ -219,7 +235,16 @@
           "owner": {
             "id": "mailto:personal@example.test",
             "label": "Personal"
-          }
+          },
+          "integrationID": "fixture-personal",
+          "credentials": [
+            {
+              "credentialID": "cred_fixture_personal",
+              "active": true,
+              "email": "personal@example.test",
+              "user": "Personal"
+            }
+          ]
         }
       ],
       "unguardedAgents": [],

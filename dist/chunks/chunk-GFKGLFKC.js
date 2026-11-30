@@ -207,6 +207,7 @@ function aliasesSentence(accounts) {
 
 // src/accounts/status.ts
 var ACCOUNT_STATES = ["ready", "needs_sign_in", "error"];
+var IDENTITY_MAX = 320;
 var REASON_MAX = 160;
 function redactReason(reason) {
   if (typeof reason !== "string" || reason.length === 0) return "No reason was given.";
@@ -225,6 +226,17 @@ function accountStatus(alias, signal) {
   return {
     alias,
     state: signal.state,
+    ...signal.integrationID === void 0 ? {} : { integrationID: signal.integrationID },
+    ...signal.server === void 0 ? {} : { server: signal.server },
+    ...signal.credentials === void 0 || signal.credentials.length === 0 ? {} : {
+      credentials: signal.credentials.map((credential) => ({
+        credentialID: credential.credentialID,
+        active: credential.active,
+        ...credential.email === void 0 ? {} : { email: credential.email },
+        ...credential.workspace === void 0 ? {} : { workspace: credential.workspace },
+        ...credential.user === void 0 ? {} : { user: credential.user }
+      }))
+    },
     ...signal.owner === void 0 ? {} : { owner: signal.owner },
     ...signal.state === "ready" || signal.reason === void 0 ? {} : { reason: redactReason(signal.reason) }
   };
@@ -273,6 +285,24 @@ var STATUS_SCHEMA = {
         properties: {
           alias: { type: "string", minLength: 1 },
           state: { type: "string", enum: [...ACCOUNT_STATES] },
+          integrationID: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+          server: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+          credentials: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                credentialID: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                active: { type: "boolean" },
+                email: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                workspace: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                user: { type: "string", minLength: 1, maxLength: IDENTITY_MAX }
+              },
+              required: ["credentialID", "active"],
+              additionalProperties: false
+            }
+          },
           owner: { type: "object", additionalProperties: true },
           reason: { type: "string", maxLength: REASON_MAX }
         },
@@ -383,6 +413,7 @@ export {
   resolveAccount,
   aliasesSentence,
   ACCOUNT_STATES,
+  IDENTITY_MAX,
   REASON_MAX,
   redactReason,
   accountStatus,

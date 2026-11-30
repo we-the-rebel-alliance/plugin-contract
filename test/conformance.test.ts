@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { REASON_MAX } from "../src/accounts.ts"
+import { IDENTITY_MAX, REASON_MAX } from "../src/accounts.ts"
 import { serverOf, toolAction } from "../src/access.ts"
 import { runConformance, t0, t1 } from "../src/conformance.ts"
 import { checkManifest, readInstalledManifest, type Manifest } from "../src/manifest.ts"
@@ -572,6 +572,45 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     const unknown = clone(status)
     unknown.accounts.find((entry: { alias: string }) => entry.alias === "work").extra = "x"
     assert.ok(ids(statusFindings(manifest, "1.0.0", unknown, ["work", "personal"])).includes("status.accounts"))
+  })
+
+  test("an alias may name every credential it holds, with at most one active", () => {
+    const { manifest, recorded } = fixture()
+    const status = clone(recorded.events.status)
+    const accountOf = (value: any): any => value.accounts.find((entry: { alias: string }) => entry.alias === "work")
+    assert.deepEqual(statusFindings(manifest, "1.0.0", status, ["work", "personal"]), [])
+
+    const byServer = clone(status)
+    const server = accountOf(byServer)
+    delete server.integrationID
+    server.server = "fixture-work"
+    assert.deepEqual(statusFindings(manifest, "1.0.0", byServer, ["work", "personal"]), [])
+
+    const breaks: readonly (readonly [string, (entry: any) => void])[] = [
+      ["an empty credential list", (entry) => (entry.credentials = [])],
+      ["a credential list that is not a list", (entry) => (entry.credentials = "cred_01")],
+      ["two active credentials", (entry) => (entry.credentials[1].active = true)],
+      ["a repeated credential id", (entry) => (entry.credentials[1].credentialID = entry.credentials[0].credentialID)],
+      ["a missing credential id", (entry) => delete entry.credentials[0].credentialID],
+      ["an empty credential id", (entry) => (entry.credentials[0].credentialID = "")],
+      ["a non-string credential id", (entry) => (entry.credentials[0].credentialID = 42)],
+      ["a missing active", (entry) => delete entry.credentials[0].active],
+      ["a non-boolean active", (entry) => (entry.credentials[0].active = "yes")],
+      ["a non-string email", (entry) => (entry.credentials[0].email = false)],
+      ["an empty workspace", (entry) => (entry.credentials[0].workspace = "")],
+      ["an overlong user", (entry) => (entry.credentials[0].user = "x".repeat(IDENTITY_MAX + 1))],
+      ["an unknown credential field", (entry) => (entry.credentials[0].extra = "x")],
+      ["an overlong integration id", (entry) => (entry.integrationID = "x".repeat(IDENTITY_MAX + 1))],
+      ["a multi-line server", (entry) => {
+        delete entry.integrationID
+        entry.server = "two\nlines"
+      }],
+    ]
+    for (const [what, change] of breaks) {
+      const broken = clone(status)
+      change(accountOf(broken))
+      assert.ok(ids(statusFindings(manifest, "1.0.0", broken, ["work", "personal"])).includes("status.accounts"), what)
+    }
   })
 
   test("the grant recording verifies, and a missing negative case is refused", async () => {

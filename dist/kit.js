@@ -12,13 +12,13 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-DX423L3J.js";
+} from "./chunks/chunk-G5TAKQVW.js";
 import "./chunks/chunk-F477XV7Q.js";
 import "./chunks/chunk-EHCUUZDC.js";
-import "./chunks/chunk-WQ35GV7N.js";
+import "./chunks/chunk-3HZXMQQG.js";
 import "./chunks/chunk-4Q7ZLT4X.js";
 import "./chunks/chunk-ELB5A462.js";
-import "./chunks/chunk-NV5323IN.js";
+import "./chunks/chunk-65K5CPGO.js";
 import {
   checkManifest
 } from "./chunks/chunk-WMWMYUFD.js";
@@ -29,7 +29,7 @@ import {
 } from "./chunks/chunk-SH5LAJHX.js";
 import "./chunks/chunk-TA2POAUE.js";
 import "./chunks/chunk-KN4GNWKA.js";
-import "./chunks/chunk-L2LJLRQA.js";
+import "./chunks/chunk-GFKGLFKC.js";
 import "./chunks/chunk-NWPOFRTY.js";
 import "./chunks/chunk-VPCWRL2G.js";
 import {
@@ -899,6 +899,11 @@ function redactValue(value, path = [], context = {}) {
     const keepsVerifiedToken = key === "token" && path.length === 2 && path[0] === "grants" && path[1] === "cases" && typeof item === "string" && context.verifiedTokens?.has(item) === true;
     if (keepsPublicKey || keepsVerifiedToken) {
       result[key] = item;
+      continue;
+    }
+    const keepsStatusCredentials = key === "credentials" && path.length === 3 && path[0] === "events" && path[1] === "status" && path[2] === "accounts";
+    if (keepsStatusCredentials) {
+      result[key] = redactValue(item, [...path, key], context);
       continue;
     }
     if (SECRET_KEY.test(key)) {

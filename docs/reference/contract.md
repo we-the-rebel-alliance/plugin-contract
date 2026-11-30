@@ -193,6 +193,13 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   than one, leaving it out is `ACCOUNT_REQUIRED`, whose next step lists the aliases. An unknown alias is `ACCOUNT_UNKNOWN`.
 - **Identity:** `probe({ account })` returns the account's `owner { id, label, verified?, orgs? }`. `orgs` lists at most 5
   scheme-qualified organizations (`domain:prosus.com`, `slack-team:T0123`).
+- **Credential identity:** `status.accounts[]` names each alias's OpenCode integration or MCP server, and every
+  credential the plugin can read for it: `integrationID?` or `server?`, and
+  `credentials?: [{ credentialID, active, email?, workspace?, user? }]`. Every string is one line of at most 320
+  characters. `integrationID` names an `integration` account's integration and `server` an `mcp` account's server,
+  `<name>` or `<name>-<alias>`. At most one credential per alias is `active: true`; an `active: false` entry is held
+  but not used, and when no entry is active OpenCode uses none. A host reads this once per plugin and renames every
+  credential with OpenCode's `credential.update`.
 - **Permissions:** resources are `<alias>:<operation>`; MCP tools are `<name>-<alias>_<tool>`. Default rules from
   `access` cover every alias with `<name>-*`.
 - **Cursors** are bound to plugin, capability, account and scope.
@@ -327,8 +334,10 @@ Nudges carry no content. An app re-reads through door 3.
 
 ## 11. Status and probe
 
-- **`status`** (every plugin): `{ name, version, host: { version, range, tested }, state, accounts: [{ alias, state, owner?, reason? }],
-  unguardedAgents, nextStep }`. Failure reasons are cut to one line of 160 characters and redacted.
+- **`status`** (every plugin): `{ name, version, host: { version, range, tested }, state,
+  accounts: [{ alias, state, integrationID?, server?, credentials?: [{ credentialID, active, email?, workspace?, user? }], owner?, reason? }],
+  unguardedAgents, nextStep }`. Failure reasons are cut to one line of 160 characters and redacted; identity values are
+  each one line of at most 320 characters. At most one credential per alias is `active: true`.
 - **`probe`** (plugins with accounts): `{ account, owner, scopes?, cost?, trust }`. It reads no content. A source's probe
   also names its `source`; a plugin with no source leaves it out. `PROBE_SCHEMA` accepts both.
 - The host calls the plugin's `probe` method (`<name>.probe`) once per source with `{ source?, account }`; the method's
@@ -375,7 +384,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 | Module | Side | Does |
 |---|---|---|
 | `manifest` | both | schema, validation, hashing of `capabilities` |
-| `accounts` | plugin | profiles, names, registration, `account` resolution, status |
+| `accounts` | plugin | profiles, names, registration, `account` resolution, status and identity |
 | `access` | plugin | default rules from `access` and `methods` |
 | `register` | plugin | doors 1–3 from one handler table |
 | `events` | plugin | event normaliser, hash, screening, page building |

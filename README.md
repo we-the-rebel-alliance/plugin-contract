@@ -93,7 +93,7 @@ bundles only what it imports.
 |---|---|---|---|
 | `.` (root) | both | the contract wire version and the plain validator types | [plugin-contract](docs/reference/plugin-contract.md) |
 | `manifest` | both | `capabilities`: schema, validation, lookups and hashing | [manifest](docs/reference/manifest.md) |
-| `accounts` | plugin | profiles, names, registration, `account` resolution, status and account events | [accounts](docs/reference/accounts.md) |
+| `accounts` | plugin | profiles, names, registration, `account` resolution, status, identity and account events | [accounts](docs/reference/accounts.md) |
 | `access` | plugin | the three access levels as permission rules, and the fences a grant compiles to | [access](docs/reference/access.md) |
 | `register` | plugin | doors 1 to 3 from one handler table, with input, account, permission and output checks | [register](docs/reference/register.md) |
 | `events` | plugin | the event and page model, normaliser, hash, secret screening and the error table | [events](docs/reference/events.md) |
