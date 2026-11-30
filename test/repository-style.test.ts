@@ -63,6 +63,12 @@ describe("the repository style", () => {
     }
   })
 
+  test("a public repository has its contributing, security and licence files", () => {
+    for (const file of ["CONTRIBUTING.md", "SECURITY.md", "LICENSE"]) {
+      assert.ok(existsSync(join(root, file)), `${file} exists in a public repository`)
+    }
+  })
+
   test("every relative link in the README and docs resolves", () => {
     const missing: string[] = []
     for (const page of ["README.md", ...docPages()]) {
@@ -154,8 +160,8 @@ describe("the repository style", () => {
       "mkdocs.yml",
       "AGENTS.md",
       "CONTRIBUTING.md",
+      "SECURITY.md",
       "package.json",
-      ...(existsSync(join(root, "SECURITY.md")) ? ["SECURITY.md"] : []),
       ...docPages().filter((page) => !page.startsWith("docs/decisions/")),
     ]
     const findings: string[] = []
