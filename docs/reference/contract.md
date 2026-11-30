@@ -258,6 +258,7 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 | `signals` | how it can nudge: `bus`, `mcp-events`, `webhook` |
 | `private`, `cost`, `maxBytes` | shown at consent; billed sources state their units |
 | `details`, `facts`, `hints` | follow-up reads, structured facts, reading hints for model-based consumers |
+| `params` | snapshot only: a map of name to JSON Schema 2020-12 for a value the consumer supplies at read time |
 
 **Event:** `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (role, id, name, kind,
 identities, self), `title` (300), `text` (4,096), `url`, `labels`, `thumbnail?` (#42), `reply_to`, `audience`, `domains`,
@@ -269,6 +270,12 @@ cursor), `gap`, `removals[]`, `cost`, `asOf`, `trust: "untrusted"`.
 
 **Snapshot:** `{ data, asOf, cost?, trust }`, with `data` valid against a registry shape: `agenda`, `inbox`, `metric`,
 `list`, `progress`, `note`, `links`, `countdown`, `image`, `thread`, `table`, `record`. Apps render shapes, never plugins.
+
+**Params:** a snapshot source may declare `params`, a map of name to JSON Schema 2020-12 with optional `relative`, `me`,
+`required` and `describe` annotations. `read` refuses a param the source does not declare, one that fails its schema,
+and a read that misses a required one; it resolves relative times, windows and `$me`, then merges the params into the
+method's input beside the source's fixed `input`, the account and the scope. An events source declares no params: its
+`since` may always be relative, and it takes `cursor` and `limit`.
 
 ## 8. Actions (writes)
 
@@ -360,7 +367,8 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
   grants through sessions, and emits `rpc.catalog.changed` when plugins are installed or updated. Apps trust one pinned
   RPC id.
 - **Broker request:** `consumer` is the grant key. `package`, `version` and `manifestHash` describe the source's
-  manifest. This settles #8, and an app's host broker adopts the same shape.
+  manifest. The events fields, a snapshot's `params` and its `pick` travel with the read. This settles #8, and an app's
+  host broker adopts the same shape.
 
 ## 15. Library modules
 
@@ -377,7 +385,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 | `grant` | plugin | action-grant verifier (#40) |
 | `read`, `act` | app | fenced reads and actions, through the catalog or embedded |
 | `audit` | app | what each installed plugin may read and do for a person, with the grant behind it, and its Markdown report |
-| `params`, `pick` | app | relative times, `$me`, field selection |
+| `params`, `pick` | app | a source's param schemas, relative times, `$me`, field selection |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas |
 | `catalog` | app, catalog | installed manifests |
 | `conformance` | CI | the kit (§16) |

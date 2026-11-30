@@ -14,6 +14,7 @@
  */
 import { METHOD_CLASSES, type ActionItem, type Manifest, type MethodClass, type MethodItem, type SourceItem } from "../../manifest.ts"
 import * as z from "zod"
+import { paramSchemaProblems } from "../param-schema.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { urlHostProblem } from "./url-hosts.ts"
 
@@ -165,6 +166,26 @@ export function declarationFindings(installed: { readonly package: string; reado
           findings.push(
             error("sources.suggest", `${source.id}'s suggest lists ${operation}, which the source's own operations also list: a bind-time read stays out of the running grant`, {
               path: `capabilities.sources.${source.id}.scope.suggest.operations`,
+            }),
+          )
+        }
+      }
+    }
+    if (source.kind === "snapshot" && source.params !== undefined) {
+      for (const [param, spec] of Object.entries(source.params)) {
+        if (param === "account" || param === "scope" || Object.hasOwn(source.input ?? {}, param)) {
+          findings.push(
+            error("sources.params", `${source.id} declares the param ${param}, which a read already supplies: a param cannot replace the source's fixed input, its account or its scope`, {
+              path: `capabilities.sources.${source.id}.params.${param}`,
+              fix: `Rename the param, or move its fixed value into the source's input.`,
+            }),
+          )
+        }
+        for (const problem of paramSchemaProblems(spec, `param ${param}`)) {
+          findings.push(
+            error("sources.params", `${source.id}'s ${problem}`, {
+              path: `capabilities.sources.${source.id}.params.${param}`,
+              fix: "Write the param as JSON Schema 2020-12.",
             }),
           )
         }

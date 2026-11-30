@@ -44,6 +44,8 @@ export interface BrokerRequest {
   readonly cursor?: string
   readonly since?: string
   readonly limit?: number
+  /** A snapshot read: the params the source declares, resolved and checked by the read that serves it. */
+  readonly params?: Readonly<Record<string, unknown>>
   /** A broker may apply it to send less; the client applies it again. */
   readonly pick?: readonly string[]
 }
@@ -85,6 +87,7 @@ export function brokerRequest(request: ReadRequest): BrokerRequest {
     ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
     ...(request.since === undefined ? {} : { since: request.since }),
     ...(request.limit === undefined ? {} : { limit: request.limit }),
+    ...(request.params === undefined ? {} : { params: request.params }),
     ...(request.pick === undefined ? {} : { pick: request.pick }),
   }
 }
@@ -92,7 +95,7 @@ export function brokerRequest(request: ReadRequest): BrokerRequest {
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
 /** Every key a broker request may carry; any other is refused. */
-const REQUEST_KEYS = new Set(["package", "version", "manifestHash", "consumer", "source", "account", "scope", "cursor", "since", "limit", "pick"])
+const REQUEST_KEYS = new Set(["package", "version", "manifestHash", "consumer", "source", "account", "scope", "cursor", "since", "limit", "params", "pick"])
 
 /** True when `answer` has a broker answer's shape. */
 export function isBrokerAnswer(answer: unknown): answer is BrokerAnswer {
@@ -123,6 +126,7 @@ export function isBrokerRequest(request: unknown): request is BrokerRequest {
   if (request["limit"] !== undefined && !(typeof request["limit"] === "number" && Number.isInteger(request["limit"]) && request["limit"] > 0)) return false
   const scope = request["scope"]
   if (scope !== undefined && !(plain(scope) && Object.values(scope).every((values) => Array.isArray(values) && values.every((value) => typeof value === "string")))) return false
+  if (request["params"] !== undefined && !plain(request["params"])) return false
   const pick = request["pick"]
   if (pick !== undefined && !(Array.isArray(pick) && pick.every((value) => typeof value === "string"))) return false
   return true

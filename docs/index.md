@@ -51,7 +51,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 - [read](reference/read.md): fenced reads, detail reads and `probe`, through the catalog or embedded.
 - [act](reference/act.md): preview then commit of a register-minted plan under a host-signed action grant.
 - [audit](reference/audit.md): what each installed plugin may read and do for a person, with the grant behind it.
-- [params](reference/params.md): relative times, windows and `$me`, resolved at read time.
+- [params](reference/params.md): a snapshot's param schemas, relative times, windows and `$me`, resolved at read time.
 - [pick](reference/pick.md): field selection, checked against the output's schema.
 - [catalog](reference/catalog.md): installed manifests, the broker request and the consumer's reader.
 - [outputs](reference/outputs.md): the snapshot shape registry and its JSON Schemas.

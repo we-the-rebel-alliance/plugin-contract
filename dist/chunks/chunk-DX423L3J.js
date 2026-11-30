@@ -4,23 +4,23 @@ import {
 } from "./chunk-F477XV7Q.js";
 import {
   acceptAnswer
-} from "./chunk-2VMXN5HS.js";
+} from "./chunk-WQ35GV7N.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-5YTRSFZQ.js";
+} from "./chunk-NV5323IN.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-OUTZCFER.js";
+} from "./chunk-WMWMYUFD.js";
 import {
   checkOutput
-} from "./chunk-Q3FODQWT.js";
+} from "./chunk-OC2LXKE3.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -38,21 +38,24 @@ import {
   thumbnailUrlProblems
 } from "./chunk-SH5LAJHX.js";
 import {
+  paramSchemaProblems
+} from "./chunk-KN4GNWKA.js";
+import {
   ACCOUNT_STATES,
   REASON_MAX,
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-3WAX3ZGP.js";
+} from "./chunk-L2LJLRQA.js";
 import {
   validateEvent
-} from "./chunk-BUAWATSU.js";
-import {
-  fromJSONSchema
-} from "./chunk-TOTSOREL.js";
+} from "./chunk-NWPOFRTY.js";
 import {
   secretKinds
 } from "./chunk-CZOLMSPT.js";
+import {
+  fromJSONSchema
+} from "./chunk-6ROTEZ2U.js";
 
 // src/conformance.ts
 import { resolve } from "node:path";
@@ -10858,6 +10861,26 @@ function declarationFindings(installed) {
           findings.push(
             error("sources.suggest", `${source.id}'s suggest lists ${operation}, which the source's own operations also list: a bind-time read stays out of the running grant`, {
               path: `capabilities.sources.${source.id}.scope.suggest.operations`
+            })
+          );
+        }
+      }
+    }
+    if (source.kind === "snapshot" && source.params !== void 0) {
+      for (const [param, spec] of Object.entries(source.params)) {
+        if (param === "account" || param === "scope" || Object.hasOwn(source.input ?? {}, param)) {
+          findings.push(
+            error("sources.params", `${source.id} declares the param ${param}, which a read already supplies: a param cannot replace the source's fixed input, its account or its scope`, {
+              path: `capabilities.sources.${source.id}.params.${param}`,
+              fix: `Rename the param, or move its fixed value into the source's input.`
+            })
+          );
+        }
+        for (const problem of paramSchemaProblems(spec, `param ${param}`)) {
+          findings.push(
+            error("sources.params", `${source.id}'s ${problem}`, {
+              path: `capabilities.sources.${source.id}.params.${param}`,
+              fix: "Write the param as JSON Schema 2020-12."
             })
           );
         }

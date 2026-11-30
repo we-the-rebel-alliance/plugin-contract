@@ -1,0 +1,38 @@
+// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
+import {
+  fromJSONSchema
+} from "./chunk-6ROTEZ2U.js";
+
+// src/internal/param-schema.ts
+var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function paramSchemaOf(spec) {
+  if (!plain(spec)) return void 0;
+  if (typeof spec["required"] !== "boolean") return spec;
+  const { required: _required, ...schema } = spec;
+  return schema;
+}
+function compileParamSchema(spec) {
+  const schema = paramSchemaOf(spec);
+  if (schema === void 0) return void 0;
+  try {
+    return fromJSONSchema(schema);
+  } catch {
+    return void 0;
+  }
+}
+function paramSchemaProblems(spec, what) {
+  const schema = paramSchemaOf(spec);
+  if (schema === void 0) return [`${what} must be a JSON Schema object`];
+  try {
+    fromJSONSchema(schema);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
+    return [`${what} must be a JSON Schema 2020-12 object: ${reason}`];
+  }
+  return [];
+}
+
+export {
+  compileParamSchema,
+  paramSchemaProblems
+};

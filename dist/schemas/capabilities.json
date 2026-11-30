@@ -764,6 +764,49 @@
               "output": {
                 "type": "string",
                 "description": "A registry output name such as agenda, or x-<namespace>/<name>."
+              },
+              "params": {
+                "description": "The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "relative": {
+                      "description": "The param resolves a relative time or a window at read time.",
+                      "type": "boolean"
+                    },
+                    "me": {
+                      "description": "The param may be $me, the signed-in account.",
+                      "type": "boolean"
+                    },
+                    "required": {
+                      "description": "True when every read must supply it; a JSON Schema required list is part of the schema.",
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "describe": {
+                      "description": "The sentence a person reads for this param.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "additionalProperties": {},
+                  "description": "One param: a JSON Schema 2020-12 with optional annotations beside it."
+                }
               }
             },
             "required": [

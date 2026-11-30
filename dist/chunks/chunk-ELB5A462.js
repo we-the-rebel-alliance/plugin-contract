@@ -1,4 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
+import {
+  compileParamSchema
+} from "./chunk-KN4GNWKA.js";
 
 // src/params.ts
 var MAX_RELATIVE_DAYS = 366;
@@ -118,32 +121,69 @@ function contextProblems(context) {
   if (!Number.isFinite(epoch(context.now))) problems.push("now is not a time");
   return problems;
 }
+var schemas = /* @__PURE__ */ new WeakMap();
+function schemaOf(spec) {
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) return void 0;
+  const found = schemas.get(spec);
+  if (found !== void 0) return found;
+  const schema = compileParamSchema(spec);
+  if (schema !== void 0) schemas.set(spec, schema);
+  return schema;
+}
+function schemaProblems(spec, value, where) {
+  const schema = schemaOf(spec);
+  if (schema === void 0) return [`${where} is not a JSON Schema this runtime can read`];
+  const checked = schema.safeParse(value);
+  if (checked.success) return [];
+  return checked.error.issues.map((issue) => `${where}${issue.path.length === 0 ? "" : `.${issue.path.join(".")}`}: ${issue.message}`);
+}
+function missingRequired(declared, given) {
+  const problems = [];
+  for (const [key, spec] of Object.entries(declared ?? {})) {
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) continue;
+    if (spec.required === true && !Object.hasOwn(given, key)) problems.push(`params.${key} is required by this source`);
+  }
+  return problems;
+}
 function resolveParams(declared, given, context) {
-  if (given === void 0) return { ok: true, value: {} };
-  if (!plain(given)) return { ok: false, problems: ["params must be an object"] };
-  const problems = contextProblems(context);
-  if (problems.length > 0) return { ok: false, problems };
+  if (given !== void 0 && !plain(given)) return { ok: false, problems: ["params must be an object"] };
+  const values = given ?? {};
+  const problems = missingRequired(declared, values);
+  if (given === void 0 && problems.length === 0) return { ok: true, value: {} };
+  const contextIssue = contextProblems(context);
+  if (contextIssue.length > 0) return { ok: false, problems: [...problems, ...contextIssue] };
   const resolved = {};
-  for (const [key, value] of Object.entries(given)) {
+  for (const [key, value] of Object.entries(values)) {
     const spec = declared && Object.hasOwn(declared, key) ? declared[key] : void 0;
     const where = `params.${key}`;
-    if (spec === void 0) {
+    if (spec === void 0 || spec === null || typeof spec !== "object" || Array.isArray(spec)) {
       problems.push(`${where} is not a param this source declares`);
       continue;
     }
     if (value === ME) {
       if (spec.me !== true) problems.push(`${where} may not be ${ME}: the source does not declare it`);
       else if (typeof context.me !== "string" || context.me.length === 0) problems.push(`${where} is ${ME}, and the signed-in account is not known: probe the source first`);
-      else resolved[key] = context.me;
+      else {
+        const found2 = schemaProblems(spec, context.me, where);
+        if (found2.length > 0) problems.push(...found2);
+        else resolved[key] = context.me;
+      }
       continue;
     }
     if (spec.relative === true) {
       const checked = relative(value, where, context);
-      if (checked.ok) resolved[key] = checked.value;
-      else problems.push(...checked.problems);
+      if (!checked.ok) {
+        problems.push(...checked.problems);
+        continue;
+      }
+      const found2 = schemaProblems(spec, checked.value, where);
+      if (found2.length > 0) problems.push(...found2);
+      else resolved[key] = checked.value;
       continue;
     }
-    resolved[key] = value;
+    const found = schemaProblems(spec, value, where);
+    if (found.length > 0) problems.push(...found);
+    else resolved[key] = value;
   }
   return problems.length === 0 ? { ok: true, value: resolved } : { ok: false, problems };
 }

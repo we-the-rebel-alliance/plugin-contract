@@ -73,7 +73,7 @@ describe("read a snapshot", () => {
     assert.equal(fake.closed(), 1)
   })
 
-  test("refuses before any call: a turned-off source, another consumer, a changed manifest, a bad pick", async () => {
+  test("refuses before any call: a turned-off source, another consumer, a changed manifest, a bad pick or param", async () => {
     const fake = fakeHost(() => snapshot)
     const code = async (request: ReadRequest) => {
       const outcome = await read(fake.host, request)
@@ -83,9 +83,44 @@ describe("read a snapshot", () => {
     assert.equal(await code(todayRequest({ consumer: "notes" })), "PERMISSION_DENIED")
     assert.equal(await code(todayRequest({ grant: grantFor("demo.channels", { manifestHash: "sha256:old" }) })), "PERMISSION_DENIED")
     assert.equal(await code(todayRequest({ pick: ["items[].titel"] })), "SCHEMA_VIOLATION")
+    assert.equal(await code(todayRequest({ params: { colour: "red" } })), "SCHEMA_VIOLATION")
     assert.equal(await code(todayRequest({ cursor: "abc" })), "SCHEMA_VIOLATION")
     assert.equal(await code(todayRequest({ thumbnails: true })), "SCHEMA_VIOLATION")
     assert.equal(await code(todayRequest({ source: "demo.weather" })), "UNAVAILABLE")
+    assert.equal(fake.calls.length, 0)
+  })
+
+  test("resolves valid params, merges them beside the fixed input and account, and checks each against its schema", async () => {
+    const checked = checkManifest(manifest((m) => {
+      m.sources[1].input = { source: "channels" }
+      m.sources[1].params = {
+        sql: { type: "string", maxLength: 20, required: true },
+        project: { type: "string" },
+        query: { type: "object", properties: { q: { type: "string" } }, required: ["q"], additionalProperties: false },
+      }
+    }))
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    const plugin = installed(checked.value)
+    const grant = { consumer: "notes.home", source: "demo.channels", account: ana, manifestHash: plugin.hash }
+    const request = (params: Readonly<Record<string, unknown>>): ReadRequest => ({ installed: plugin, source: "demo.channels", consumer: "notes.home", grant, params, context })
+    const fake = fakeHost(() => snapshot)
+    const valid = await read(fake.host, request({ sql: "select 1", project: "p", query: { q: "x" } }))
+    assert.equal(valid.ok, true, valid.ok ? "" : valid.failure.message)
+    assert.deepEqual(fake.calls[0]!.input, { source: "channels", sql: "select 1", project: "p", query: { q: "x" }, account: ana })
+    assert.equal(fake.calls.length, 1)
+    fake.calls.length = 0
+    for (const [params, expected] of [
+      [{ project: "p" }, /params\.sql is required/],
+      [{ sql: 42, project: "p" }, /params\.sql/],
+      [{ sql: "x".repeat(21), project: "p" }, /params\.sql/],
+      [{ sql: "select 1", project: "p", colour: "red" }, /params\.colour is not a param/],
+      [{ sql: "select 1", project: "p", query: { q: "x", extra: true } }, /params\.query/],
+    ] as const) {
+      const outcome = await read(fake.host, request(params))
+      assert.equal(outcome.ok ? "ok" : outcome.failure.code, "SCHEMA_VIOLATION", JSON.stringify(params))
+      if (!outcome.ok) assert.match(outcome.failure.message, expected)
+    }
     assert.equal(fake.calls.length, 0)
   })
 
@@ -172,13 +207,15 @@ describe("read events", () => {
     assert.equal(JSON.stringify(fake.calls[0]!.input["scope"]), JSON.stringify({ channels: ["C01", "C02"], labels: ["a", "b"] }))
   })
 
-  test("refuses a scope wider than the grant, and pick on an events source", async () => {
+  test("refuses a scope wider than the grant, and params or pick on an events source", async () => {
     const fake = fakeHost(() => page)
     const grant = { ...grantFor("demo.messages"), consumer: "notes", scope: { channels: ["C01"] } }
     const wider = await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant, scope: { channels: ["C01", "C02"] }, context })
     assert.equal(wider.ok ? "ok" : wider.failure.code, "PERMISSION_DENIED")
     const pick = await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant, pick: ["x"], context })
     assert.equal(pick.ok ? "ok" : pick.failure.code, "SCHEMA_VIOLATION")
+    const params = await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant, params: {}, context })
+    assert.equal(params.ok ? "ok" : params.failure.code, "SCHEMA_VIOLATION")
     assert.equal(fake.calls.length, 0)
   })
 

@@ -16,6 +16,12 @@ that list, and status that is unavailable is refused rather than defaulted.
 4. The answer is checked: the account, `trust: "untrusted"`, the size against the source's `maxBytes`, and an events
    page's shape or a snapshot's output schema. `pick` keeps only the selected paths.
 
+A snapshot read may carry `params`: the inputs the source declares at read time. `read` refuses a param the source does
+not declare, a param that fails its JSON Schema, and a read that misses a required one. It resolves a relative time,
+window or `$me` in the person's context, then merges the params into the method's input beside the source's fixed
+`input`, the account and the scope; those three win over a param of the same name. An events read carries none of
+`params` or `pick`, only its cursor, `since`, `limit` and `thumbnails`.
+
 A probe is not a read of content. It runs under the plugin's declared `methods.probe` action, `<name>.probe`, and the
 provider operations that method declares in `methods.probe.operations`; a caller cannot supply or widen them. The
 answer's `owner.id` is the signed-in id, the one `$me` resolves to and a broker keys its cache on.
@@ -52,6 +58,20 @@ const outcome = await read(host, {
 
 if (!outcome.ok) console.log(outcome.failure.message) // CODE: what happened. Next step: …
 else if (outcome.kind === "events") console.log(outcome.page.events.length)
+```
+
+A snapshot read passes the params its source declares, and the fields to keep:
+
+```js
+const snapshot = await read(host, {
+  installed,
+  source: "acme.sheet",
+  grant,
+  consumer: "notes",
+  params: { spreadsheetId: "sheet-1", range: "Sheet1!A1:D50" },
+  pick: ["rows"],
+  context: { now: Date.now(), timeZone: "Europe/Amsterdam" },
+})
 ```
 
 `host` supplies three calls: `openSession({ rules, title })`, `status({ package })`, and

@@ -90,9 +90,10 @@ if (!outcome.ok) {
 
 What `read` checks before it calls anything: the source is declared, the grant is this consumer's for the installed
 manifest hash, the person has not turned the source off, the requested scope is inside the grant, and the inputs suit
-the source — an events read may carry `cursor`, `since`, `limit` and `thumbnails`; a snapshot read may carry `pick`,
-whose paths must be in its output schema. The answer is checked for its account, `trust: "untrusted"`, its size against
-the source's `maxBytes`, and its page or output shape. A refused or failed read is a value, never a throw.
+the source — an events read may carry `cursor`, `since`, `limit` and `thumbnails`; a snapshot read may carry `params`,
+each checked against the source's declaration and JSON Schema, and `pick`, whose paths must be in its output schema.
+The answer is checked for its account, `trust: "untrusted"`, its size against the source's `maxBytes`, and its page or
+output shape. A refused or failed read is a value, never a throw.
 
 The aliases are the account names the person configured for the plugin, and they come from the plugin's own
 `status.accounts` (contract §11), never from the caller: `read`, `readDetail`, `probe` and `act` call
@@ -171,8 +172,8 @@ if (!outcome.ok) show(outcome.failure) // a broker refusal is final: no embedded
 ```
 
 `brokerRequest(read)` is the wire shape, if the app sends it itself. It carries `consumer`, the source's `package`,
-`version` and `manifestHash`, the `source`, `account`, `scope`, and the events fields or `pick`. It never carries the
-manifest or the grant. The consumer is the grant key and the broker's audit line. A broker that says
+`version` and `manifestHash`, the `source`, `account`, `scope`, and the events fields or a snapshot's `params` and
+`pick`. It never carries the manifest or the grant. The consumer is the grant key and the broker's audit line. A broker that says
 `{ offered: false }`, throws or answers something that is not a broker answer makes the client read embedded; a refusal
 from a broker is passed through the error table and is not retried elsewhere.
 

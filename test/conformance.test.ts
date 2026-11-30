@@ -430,6 +430,19 @@ describe("the declaration", () => {
     assert.ok(ids(declarationFindings({ ...installed, manifest: value })).includes("sources.urlHosts"))
   })
 
+  test("a snapshot's params are JSON Schemas and do not replace what a read already supplies", () => {
+    const { installed } = fixture()
+    const value = clone(installed.manifest) as any
+    value.sources.push({ id: "fixture.channels", kind: "snapshot", output: "list", method: "list_channels", input: { source: "channels" }, cost: { class: "free" }, params: { sql: { type: "string" } } })
+    assert.equal(ids(declarationFindings({ ...installed, manifest: value })).includes("sources.params"), false)
+    value.sources.at(-1).params = { source: { type: "string" }, account: { type: "string" } }
+    assert.equal(declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "sources.params").length, 2)
+    value.sources.at(-1).params = { sql: "not a schema" }
+    const found = declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "sources.params")
+    assert.equal(found.length, 1)
+    assert.match(found[0]!.message, /JSON Schema/)
+  })
+
   test("the package name derives from the plugin's name", () => {
     const { installed } = fixture()
     assert.ok(ids(declarationFindings({ ...installed, package: "@example/other-plugin" })).includes("names.package"))

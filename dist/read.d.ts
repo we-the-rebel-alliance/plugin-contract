@@ -68,6 +68,8 @@ export interface ReadRequest {
     readonly limit?: number;
     /** Ask for each event's `thumbnail` (#42). Only a source that declares `thumbnails` accepts it. */
     readonly thumbnails?: true;
+    /** A snapshot read: the params the source declares, checked against each param's JSON Schema. */
+    readonly params?: Readonly<Record<string, unknown>>;
     /** A snapshot read. */
     readonly pick?: readonly string[];
     readonly context: ParamsContext;

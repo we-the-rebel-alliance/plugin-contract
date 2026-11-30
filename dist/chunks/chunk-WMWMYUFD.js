@@ -2,7 +2,7 @@
 import {
   isExtensionOutput,
   isOutputName
-} from "./chunk-Q3FODQWT.js";
+} from "./chunk-OC2LXKE3.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -28,6 +28,9 @@ import {
   isEventKindIn
 } from "./chunk-SH5LAJHX.js";
 import {
+  paramSchemaProblems
+} from "./chunk-KN4GNWKA.js";
+import {
   _enum,
   array,
   boolean,
@@ -40,8 +43,9 @@ import {
   strictObject,
   string,
   toJSONSchema,
+  union,
   unknown
-} from "./chunk-TOTSOREL.js";
+} from "./chunk-6ROTEZ2U.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -214,10 +218,17 @@ var eventsSource = strictObject({
   if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
   if (value.details !== void 0 && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" });
 }).describe("An events source: append-only items read with a cursor.");
+var paramSpec = looseObject({
+  relative: boolean().optional().describe("The param resolves a relative time or a window at read time."),
+  me: boolean().optional().describe("The param may be $me, the signed-in account."),
+  required: union([boolean(), array(string())]).optional().describe("True when every read must supply it; a JSON Schema required list is part of the schema."),
+  describe: string().min(1).max(200).optional().describe("The sentence a person reads for this param.")
+}).describe("One param: a JSON Schema 2020-12 with optional annotations beside it.");
 var snapshotSource = strictObject({
   ...sourceBase,
   kind: literal("snapshot"),
-  output: string().describe("A registry output name such as agenda, or x-<namespace>/<name>.")
+  output: string().describe("A registry output name such as agenda, or x-<namespace>/<name>."),
+  params: record(string().min(1), paramSpec).optional().describe("The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none.")
 }).superRefine((value, context) => {
   const output = value.output;
   if (!isOutputName(output) && !isExtensionOutput(output)) context.addIssue({ code: "custom", path: ["output"], message: `"${output}" is not a registered output and not an x-<namespace>/<name>` });
@@ -415,6 +426,9 @@ function crossProblems(value, parsed) {
       if (typeof output === "string") {
         if (!isOutputName(output) && !isExtensionOutput(output)) issue(["sources", index, "output"], `"${output}" is not a registered output and not an x-<namespace>/<name>`);
         else if (isExtensionOutput(output) && name !== void 0 && !output.startsWith(`x-${name}/`)) issue(["sources", index, "output"], `an extension output must be in the plugin's namespace, x-${name}/<name>`);
+      }
+      for (const [param, spec] of Object.entries(objectRecord(item["params"]))) {
+        for (const problem of paramSchemaProblems(spec, "param")) issue(["sources", index, "params", param], problem.replace(/^param: /, ""));
       }
     }
     const service2 = asObject(item["service"]);

@@ -18,7 +18,7 @@ import { canonicalScope } from "./cursor.ts"
 import type { Checked } from "./internal/checked.ts"
 import { PAGE, probeResultProblems, resultProblems } from "./internal/events.ts"
 import { failure, failureFromError, type ReadFailure } from "./internal/failure.ts"
-import { resolveSince, type ParamsContext } from "./params.ts"
+import { resolveParams, resolveSince, type ParamsContext } from "./params.ts"
 import { detailRules, grantCovers, methodAction, probeRules, sessionRules, type Grant, type PermissionRule } from "./access.ts"
 import { pick, pickProblemsForOutput } from "./pick.ts"
 import { checkOutput, isOutputName } from "./outputs.ts"
@@ -68,6 +68,8 @@ export interface ReadRequest {
   readonly limit?: number
   /** Ask for each event's `thumbnail` (#42). Only a source that declares `thumbnails` accepts it. */
   readonly thumbnails?: true
+  /** A snapshot read: the params the source declares, checked against each param's JSON Schema. */
+  readonly params?: Readonly<Record<string, unknown>>
   /** A snapshot read. */
   readonly pick?: readonly string[]
   readonly context: ParamsContext
@@ -128,13 +130,13 @@ export function checkReadRequest(request: ReadRequest): { readonly source: Sourc
   // One canonical form (keys and values sorted, no repeats), so a cursor's binding and a cache key agree (#7, Q12).
   const scope = asked === undefined ? undefined : (canonicalScope(asked) as Record<string, string[]>)
   if (source.kind === "events") {
-    if (request.pick !== undefined) return refused("SCHEMA_VIOLATION", "pick is for a snapshot source", "Pass cursor, since and limit to an events source.")
+    if (request.params !== undefined || request.pick !== undefined) return refused("SCHEMA_VIOLATION", "params and pick are for a snapshot source", "Pass cursor, since, limit and thumbnails to an events source.")
     if (request.thumbnails === true && source.thumbnails !== true) {
       return refused("SCHEMA_VIOLATION", `${source.id} does not declare thumbnails`, "Ask for thumbnails only from a source that declares them.")
     }
   } else {
     if (request.cursor !== undefined || request.since !== undefined || request.limit !== undefined || request.thumbnails !== undefined) {
-      return refused("SCHEMA_VIOLATION", "cursor, since, limit and thumbnails are for an events source", "Pass pick to a snapshot source.")
+      return refused("SCHEMA_VIOLATION", "cursor, since, limit and thumbnails are for an events source", "Pass params and pick to a snapshot source.")
     }
     if (request.pick !== undefined) {
       const problems = isOutputName(source.output) ? pickProblemsForOutput(source.output, request.pick) : []
@@ -144,7 +146,7 @@ export function checkReadRequest(request: ReadRequest): { readonly source: Sourc
   return { source, ...(scope === undefined ? {} : { scope }) }
 }
 
-/** `checkReadRequest`, then the method's input: `since` resolved, and the account and scope the grant names. */
+/** `checkReadRequest`, then the method's input: params and `since` resolved, and the account and scope the grant names. */
 function prepare(request: ReadRequest): { source: SourceItem; input: Record<string, unknown> } | ReadOutcome {
   const checked = checkReadRequest(request)
   if ("ok" in checked) return checked
@@ -162,7 +164,10 @@ function prepare(request: ReadRequest): { source: SourceItem; input: Record<stri
     if (request.thumbnails === true) input["thumbnails"] = true
     return { source, input }
   }
-  return { source, input }
+  const params = resolveParams(source.params, request.params, request.context)
+  if (!params.ok) return refused("SCHEMA_VIOLATION", params.problems.join("; "), "Pass only the params the source declares, each matching its schema.")
+  // The source's fixed input, the account and the scope win over a param of the same name.
+  return { source, input: { ...params.value, ...input } }
 }
 
 /** The answer's problems against the contract, as a failure; undefined when it keeps it. */

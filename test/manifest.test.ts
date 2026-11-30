@@ -217,6 +217,30 @@ describe("the manifest", () => {
     assert.deepEqual(problems(manifest((m) => (m.sources[0].maxBytes = 1_048_576))), [])
   })
 
+  test("sources: a snapshot declares params as JSON Schemas, and an events source declares none", () => {
+    const value = manifest((m) => {
+      m.sources[1].params = {
+        sql: { type: "string", maxLength: 10_000, required: true, describe: "The SELECT to run." },
+        project: { type: "string" },
+        location: { type: "string", required: false },
+      }
+    })
+    assert.deepEqual(problems(value), [])
+    const checked = checkManifest(value)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (checked.ok) {
+      const source = findSource(checked.value, "demo.channels")
+      assert.deepEqual(source?.kind === "snapshot" ? source.params : undefined, value.sources[1].params)
+    }
+    has(manifest((m) => (m.sources[0].params = { sql: { type: "string" } })), "capabilities.sources[0].params")
+    has(manifest((m) => (m.sources[1].params = { sql: "not a schema" })), "capabilities.sources[1].params.sql")
+    has(manifest((m) => (m.sources[1].params = { sql: { type: "nonsense" } })), "capabilities.sources[1].params.sql")
+    has(manifest((m) => (m.sources[1].params = { sql: { relative: "yes" } })), "capabilities.sources[1].params.sql.relative")
+    has(manifest((m) => (m.sources[1].params = { sql: [] })), "capabilities.sources[1].params.sql")
+    assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: ["q"], additionalProperties: false } }))), [])
+    assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: true } }))), [])
+  })
+
   test("sources: services agree on one label, and ids and detail ids are unique", () => {
     has(manifest((m) => (m.sources[1].service = { id: "demo.chat", label: "Conversation" })), "capabilities.sources[1].service.label")
     has(manifest((m) => (m.sources[1].id = "demo.messages")), '"demo.messages" is declared twice')
@@ -313,6 +337,13 @@ describe("canonical JSON and the manifest hash", () => {
 
   test("a complete manifest's hash is pinned, so a change to the fixture is a change to the test", () => {
     assert.equal(manifestHash(manifest()), "sha256:6286185b6159f232427c199ca151ae96195c25d5f7c5f586f5b27dffe41ec4b8")
+  })
+
+  test("hashes a snapshot's params, so a read-time input is part of what the person consents to", () => {
+    const plain = manifestHash(manifest())
+    const withParams = manifestHash(manifest((m) => (m.sources[1].params = { sql: { type: "string" } })))
+    const changed = manifestHash(manifest((m) => (m.sources[1].params = { sql: { type: "string", maxLength: 20 } })))
+    assert.equal(new Set([plain, withParams, changed]).size, 3)
   })
 
   test("hashes a source's service, so moving one is a change for consent (D11)", () => {

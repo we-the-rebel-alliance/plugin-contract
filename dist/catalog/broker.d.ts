@@ -16,6 +16,8 @@ export interface BrokerRequest {
     readonly cursor?: string;
     readonly since?: string;
     readonly limit?: number;
+    /** A snapshot read: the params the source declares, resolved and checked by the read that serves it. */
+    readonly params?: Readonly<Record<string, unknown>>;
     /** A broker may apply it to send less; the client applies it again. */
     readonly pick?: readonly string[];
 }

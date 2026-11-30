@@ -12,9 +12,15 @@
  * - **`$me`**: the signed-in account, as the source's `probe` names its owner (`owner.id`).
  *
  * Which params a snapshot source takes, and which may be relative or `$me`, its manifest says
- * (`"params": { "window": { "relative": true } }`); an events source's `since` may always be relative.
+ * (`"params": { "window": { "relative": true } }`); an events source's `since` may always be relative. Each param is a
+ * JSON Schema 2020-12 for the value the plugin receives, with `relative`, `me`, `required` and `describe` as
+ * annotations beside it.
  */
 import type { Checked } from "./internal/checked.ts"
+import { compileParamSchema } from "./internal/param-schema.ts"
+import type { ParamSpec } from "./manifest/types.ts"
+
+export type { ParamSpec } from "./manifest/types.ts"
 
 /** How far a relative time reaches, either way. */
 export const MAX_RELATIVE_DAYS = 366
@@ -25,15 +31,6 @@ export type WindowName = (typeof WINDOWS)[number]
 
 /** The whole-value marker for the signed-in account. */
 export const ME = "$me"
-
-/** What a manifest says about one param. Keys this module does not know are left for the plugin. */
-export interface ParamSpec {
-  /** The param takes a relative time or a window, which the library resolves. */
-  readonly relative?: boolean
-  /** The param may be `$me`. */
-  readonly me?: boolean
-  readonly [key: string]: unknown
-}
 
 /** What a read resolves against: when it runs, the person's time zone, and the signed-in account when known. */
 export interface ParamsContext {
@@ -194,37 +191,83 @@ function contextProblems(context: ParamsContext): string[] {
   return problems
 }
 
+/** Compiled param schemas, by the declaration object, so one read does not recompile them. */
+const schemas = new WeakMap<object, NonNullable<ReturnType<typeof compileParamSchema>>>()
+
+/** The JSON Schema a param declaration carries, compiled, or undefined when it cannot be read. */
+function schemaOf(spec: ParamSpec): ReturnType<typeof compileParamSchema> {
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) return undefined
+  const found = schemas.get(spec)
+  if (found !== undefined) return found
+  const schema = compileParamSchema(spec)
+  if (schema !== undefined) schemas.set(spec, schema)
+  return schema
+}
+
+/** Every problem with one value against its param's JSON Schema, paths rooted at the param. */
+function schemaProblems(spec: ParamSpec, value: unknown, where: string): string[] {
+  const schema = schemaOf(spec)
+  if (schema === undefined) return [`${where} is not a JSON Schema this runtime can read`]
+  const checked = schema.safeParse(value)
+  if (checked.success) return []
+  return checked.error.issues.map((issue) => `${where}${issue.path.length === 0 ? "" : `.${issue.path.join(".")}`}: ${issue.message}`)
+}
+
+/** The params a source declares as required that the read does not supply. */
+function missingRequired(declared: Readonly<Record<string, ParamSpec>> | undefined, given: Readonly<Record<string, unknown>>): string[] {
+  const problems: string[] = []
+  for (const [key, spec] of Object.entries(declared ?? {})) {
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) continue
+    if (spec.required === true && !Object.hasOwn(given, key)) problems.push(`params.${key} is required by this source`)
+  }
+  return problems
+}
+
 /**
- * A snapshot read's params, resolved against what the source declares. A param the source does not declare is refused;
- * `$me` only where the param allows it and the signed-in account is known; a relative param is resolved; anything else
- * goes to the plugin as it is, for the plugin's own input check.
+ * A snapshot read's params, resolved against what the source declares and checked against each param's JSON Schema.
+ * A param the source does not declare, or one a required declaration is missing, is refused; `$me` only where the
+ * param allows it and the signed-in account is known; a relative param is resolved. The schema checks the value the
+ * plugin receives, after resolution.
  */
 export function resolveParams(declared: Readonly<Record<string, ParamSpec>> | undefined, given: unknown, context: ParamsContext): Checked<Record<string, unknown>> {
-  if (given === undefined) return { ok: true, value: {} }
-  if (!plain(given)) return { ok: false, problems: ["params must be an object"] }
-  const problems = contextProblems(context)
-  if (problems.length > 0) return { ok: false, problems }
+  if (given !== undefined && !plain(given)) return { ok: false, problems: ["params must be an object"] }
+  const values = given ?? {}
+  const problems = missingRequired(declared, values)
+  if (given === undefined && problems.length === 0) return { ok: true, value: {} }
+  const contextIssue = contextProblems(context)
+  if (contextIssue.length > 0) return { ok: false, problems: [...problems, ...contextIssue] }
   const resolved: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(given)) {
+  for (const [key, value] of Object.entries(values)) {
     const spec = declared && Object.hasOwn(declared, key) ? declared[key] : undefined
     const where = `params.${key}`
-    if (spec === undefined) {
+    if (spec === undefined || spec === null || typeof spec !== "object" || Array.isArray(spec)) {
       problems.push(`${where} is not a param this source declares`)
       continue
     }
     if (value === ME) {
       if (spec.me !== true) problems.push(`${where} may not be ${ME}: the source does not declare it`)
       else if (typeof context.me !== "string" || context.me.length === 0) problems.push(`${where} is ${ME}, and the signed-in account is not known: probe the source first`)
-      else resolved[key] = context.me
+      else {
+        const found = schemaProblems(spec, context.me, where)
+        if (found.length > 0) problems.push(...found)
+        else resolved[key] = context.me
+      }
       continue
     }
     if (spec.relative === true) {
       const checked = relative(value, where, context)
-      if (checked.ok) resolved[key] = checked.value
-      else problems.push(...checked.problems)
+      if (!checked.ok) {
+        problems.push(...checked.problems)
+        continue
+      }
+      const found = schemaProblems(spec, checked.value, where)
+      if (found.length > 0) problems.push(...found)
+      else resolved[key] = checked.value
       continue
     }
-    resolved[key] = value
+    const found = schemaProblems(spec, value, where)
+    if (found.length > 0) problems.push(...found)
+    else resolved[key] = value
   }
   return problems.length === 0 ? { ok: true, value: resolved } : { ok: false, problems }
 }
