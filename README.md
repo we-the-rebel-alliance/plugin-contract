@@ -39,7 +39,8 @@ on it under a person's grant.
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from publicsuffix.org with no version pin. Its build and tests use OpenCode's `@opencode/plugin` and `@opencode/sdk`
   2.4.1, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
-  pinned the same way. Its workflows pin every action by commit and actionlint 1.7.12 by SHA-256.
+  pinned the same way. Its workflows pin every action by commit and actionlint 1.7.12 by version, checked against its
+  release's SHA-256 checksums.
 - **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
   imports; [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) pins `v0.0.0` as the starting
   point. `deploy` runs the plugins, not this package.
