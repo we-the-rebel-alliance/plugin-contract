@@ -1,0 +1,1 @@
+src/accounts/brand.ts:app-name The shared sign-in page's default brand is the deployment's own; a host replaces it whole.

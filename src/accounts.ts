@@ -7,11 +7,16 @@
  *   accountStatuses(plan.value.accounts, signals)        // one entry per alias
  *   statusAnswer({ manifest, version, hostVersion, accounts, unguardedAgents }) // the whole status answer
  *   createAccountTelemetry(manifest, { path }).record(statuses) // sign-in, sign-out and needs-sign-in events
+ *   signInPage({ title, body })                          // the one callback page, in the deployment's brand
  *
  * OpenCode holds the credentials; this module only declares and names them. The mechanism is `integration` (the
  * plugin holds them), `mcp` (the vendor's MCP server holds them, with its own OAuth) or `local` (the machine's
  * identity).
  */
+export { TOQAN_BRAND } from "./accounts/brand.ts"
+export type { SignInBrand } from "./accounts/brand.ts"
+export { signInPage } from "./accounts/sign-in-page.ts"
+export type { SignInPageInput } from "./accounts/sign-in-page.ts"
 export { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, isAlias } from "./accounts/alias.ts"
 export { accountLabel, accountName } from "./accounts/names.ts"
 export { accountsOf, hasAccount, localIdentity } from "./accounts/profiles.ts"

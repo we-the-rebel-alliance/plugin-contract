@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,28 +6,28 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-2YT5YKNA.js";
+} from "./chunks/chunk-VFC5EDVC.js";
 import {
   verifyGrant
-} from "./chunks/chunk-F477XV7Q.js";
-import "./chunks/chunk-EHCUUZDC.js";
+} from "./chunks/chunk-ZC7YQTK7.js";
+import "./chunks/chunk-7RMNBDBG.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-65K5CPGO.js";
+} from "./chunks/chunk-UW3DX6DL.js";
 import {
   manifestHash
-} from "./chunks/chunk-WMWMYUFD.js";
-import "./chunks/chunk-OC2LXKE3.js";
+} from "./chunks/chunk-AWBKLLW6.js";
+import "./chunks/chunk-ZYFH5Y74.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
   hostInRange
-} from "./chunks/chunk-SH5LAJHX.js";
-import "./chunks/chunk-TA2POAUE.js";
-import "./chunks/chunk-KN4GNWKA.js";
+} from "./chunks/chunk-44LATTWD.js";
+import "./chunks/chunk-FFNTFMPE.js";
+import "./chunks/chunk-SVXEWNLO.js";
 import {
   DEFAULT_ALIAS,
   accountsOf,
@@ -35,17 +35,17 @@ import {
   pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-GFKGLFKC.js";
+} from "./chunks/chunk-XQXN2DMO.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-NWPOFRTY.js";
+} from "./chunks/chunk-KCJCSVUC.js";
 import {
   problemsOf
-} from "./chunks/chunk-VPCWRL2G.js";
+} from "./chunks/chunk-LZMWZMTJ.js";
 import {
   secretKinds
-} from "./chunks/chunk-CZOLMSPT.js";
+} from "./chunks/chunk-277ZEV32.js";
 import {
   array,
   fromJSONSchema,
@@ -54,8 +54,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-6ROTEZ2U.js";
-import "./chunks/chunk-EI7FZBUR.js";
+} from "./chunks/chunk-3AAQSBQM.js";
+import "./chunks/chunk-R7H6FIK6.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
