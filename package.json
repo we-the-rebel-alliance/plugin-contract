@@ -127,5 +127,8 @@
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "zod": "4.6.7"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   }
 }
