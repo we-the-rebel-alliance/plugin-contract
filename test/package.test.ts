@@ -29,6 +29,20 @@ describe("the package", () => {
     assert.equal(pkg.peerDependencies, undefined)
     assert.equal(pkg.optionalDependencies, undefined)
   })
+
+  test("resolves no cross-spawn below 7.1.0, past GHSA-ghv9-86vm-4v8m", () => {
+    const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8")) as {
+      packages?: Record<string, { version?: string }>
+    }
+    const versions = Object.entries(lock.packages ?? {})
+      .filter(([path]) => path === "node_modules/cross-spawn" || path.endsWith("/node_modules/cross-spawn"))
+      .map(([, entry]) => entry.version)
+    assert.ok(versions.length > 0, "the lockfile still resolves cross-spawn")
+    for (const version of versions) {
+      const [major = 0, minor = 0] = (version ?? "").split(".").map(Number)
+      assert.ok(major > 7 || (major === 7 && minor >= 1), `cross-spawn ${version ?? ""} is below the fixed 7.1.0`)
+    }
+  })
 })
 
 describe("a validator", () => {
