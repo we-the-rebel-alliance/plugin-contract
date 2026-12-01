@@ -42,12 +42,31 @@ describe("plugin-kit's command line", () => {
     try {
       const answer = await run(["supported", "--dir", plugin.dir])
       assert.equal(answer.code, 0)
-      assert.equal(answer.out, "| acme | `acme-plugin` | — | acme.feed (events: message) | send | bus | 5 min | — | supported |\n")
+      assert.equal(answer.out, "| acme | `acme-plugin` | v0.0.0 | — | acme.feed (events: message) | send | bus | 5 min | — | supported |\n")
       const json = await run(["supported", "--dir", plugin.dir, "--wave", "pilot", "--status", "planned", "--json"])
       assert.equal(json.code, 0)
       const parsed = JSON.parse(json.out) as { cells: string[]; row: string }
-      assert.deepEqual(parsed.cells.slice(7), ["pilot", "planned"])
+      assert.deepEqual(parsed.cells.slice(8), ["pilot", "planned"])
       assert.match(parsed.row, /\| pilot \| planned \|$/)
+    } finally {
+      plugin.cleanup()
+    }
+  })
+
+  test("supported names the tag from package.json, and — when it has no version", async () => {
+    const plugin = fullPlugin()
+    try {
+      const file = join(plugin.dir, "package.json")
+      const pkg = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>
+      write(file, `${JSON.stringify({ ...pkg, version: "1.2.3" }, null, 2)}\n`)
+      const tagged = await run(["supported", "--dir", plugin.dir, "--json"])
+      assert.equal(tagged.code, 0)
+      assert.equal((JSON.parse(tagged.out) as { cells: string[] }).cells[2], "v1.2.3")
+      const { version: _version, ...untagged } = pkg
+      write(file, `${JSON.stringify(untagged, null, 2)}\n`)
+      const missing = await run(["supported", "--dir", plugin.dir, "--json"])
+      assert.equal(missing.code, 0)
+      assert.equal((JSON.parse(missing.out) as { cells: string[] }).cells[2], "—")
     } finally {
       plugin.cleanup()
     }
@@ -82,11 +101,12 @@ describe("plugin-kit's command line", () => {
       const answer = await run(["supported", "--dir", plugin.dir, "--json"])
       assert.equal(answer.code, 0)
       const parsed = JSON.parse(answer.out) as { cells: string[] }
-      assert.equal(parsed.cells[2], "mcp")
-      assert.equal(parsed.cells[3], "acme.feed (events: message), acme.inbox (snapshot: x-acme/inbox)")
-      assert.equal(parsed.cells[4], "send, share, delete")
-      assert.equal(parsed.cells[5], "bus, webhook")
-      assert.equal(parsed.cells[6], "10 min")
+      assert.equal(parsed.cells[2], "v0.0.0")
+      assert.equal(parsed.cells[3], "mcp")
+      assert.equal(parsed.cells[4], "acme.feed (events: message), acme.inbox (snapshot: x-acme/inbox)")
+      assert.equal(parsed.cells[5], "send, share, delete")
+      assert.equal(parsed.cells[6], "bus, webhook")
+      assert.equal(parsed.cells[7], "10 min")
     } finally {
       plugin.cleanup()
     }

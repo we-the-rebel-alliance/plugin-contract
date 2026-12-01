@@ -137,9 +137,10 @@ It never edits a release file, pushes or publishes. Pushing the tag is the owner
 on that tag (plugin standard §9). `--dry-run` runs the checks and guards and prints the plan without writing a tag. The
 command refuses a tag that already exists instead of moving it.
 
-`supported` prints one row for the data-source table in `SUPPORTED.md`, with the repository, account mechanism, sources,
-write classes, signals, suggested cadence, wave and status. `Wave` and `Status` are decisions rather than manifest data,
-so they are flags; the defaults are `—` and `supported`.
+`supported` prints one row for the data-source table in `SUPPORTED.md`, with the repository, tag, account mechanism,
+sources, write classes, signals, suggested cadence, wave and status. The tag is `v<version>` from the plugin's
+`package.json`, and `—` when it has no version. `Wave` and `Status` are decisions rather than manifest data, so they are
+flags; the defaults are `—` and `supported`.
 
 ## The host harness
 

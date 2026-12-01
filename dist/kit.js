@@ -1151,32 +1151,35 @@ function writeClasses(manifest) {
   const found = new Set(Object.values(manifest.methods).map((method) => method.class));
   return order.filter((value) => found.has(value));
 }
-var SUPPORTED_HEADERS = ["Plugin", "Repository", "Accounts (today \u2192 target)", "Sources (kind: reads/output)", "Write classes", "Signals", "Suggested cadence", "Wave", "Status"];
-function supportedCells(manifest, repository, options = {}) {
+var SUPPORTED_HEADERS = ["Plugin", "Repository", "Tag", "Accounts", "Sources (kind: reads/output)", "Write classes", "Signals", "Suggested cadence", "Wave", "Status"];
+function tagCell(version) {
+  return version === void 0 ? "\u2014" : tagOf(version);
+}
+function supportedCells(manifest, repository, version, options = {}) {
   const accounts = accountsCell(manifest);
   const sources = manifest.sources.length === 0 ? "\u2014" : manifest.sources.map((source) => `${source.id} (${source.kind}: ${source.kind === "events" ? source.reads : source.output})`).join(", ");
   const signals = [...new Set(manifest.sources.flatMap((source) => source.signals ?? []))].sort();
   const minutes = manifest.sources.map((source) => source.cadence?.suggestMinutes).filter((value) => value !== void 0);
   const cadenceCell = minutes.length === 0 ? "\u2014" : cadence(Math.min(...minutes));
-  return [manifest.plugin.name, `\`${repository}\``, accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "\u2014", options.status ?? "supported"];
+  return [manifest.plugin.name, `\`${repository}\``, tagCell(version), accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "\u2014", options.status ?? "supported"];
 }
 function accountsCell(manifest) {
   const info = manifest.accounts;
   if (info === void 0) return "\u2014";
   return info.profile === void 0 ? info.via : `${info.via} (profile per alias)`;
 }
-function supportedRow(manifest, repository, options = {}) {
-  return `| ${supportedCells(manifest, repository, options).join(" | ")} |`;
+function supportedRow(manifest, repository, version, options = {}) {
+  return `| ${supportedCells(manifest, repository, version, options).join(" | ")} |`;
 }
 async function runSupported(context, options = {}) {
   const plugin = readPlugin(context.dir);
   const manifest = requireManifest(plugin);
-  const cells = supportedCells(manifest, plugin.repository, options);
+  const version = typeof plugin.package.version === "string" ? plugin.package.version : void 0;
   if (context.json) {
-    context.io.stdout(`${JSON.stringify({ headers: SUPPORTED_HEADERS, cells, row: supportedRow(manifest, plugin.repository, options) }, null, 2)}
+    context.io.stdout(`${JSON.stringify({ headers: SUPPORTED_HEADERS, cells: supportedCells(manifest, plugin.repository, version, options), row: supportedRow(manifest, plugin.repository, version, options) }, null, 2)}
 `);
   } else {
-    context.io.stdout(`${supportedRow(manifest, plugin.repository, options)}
+    context.io.stdout(`${supportedRow(manifest, plugin.repository, version, options)}
 `);
   }
   return 0;
