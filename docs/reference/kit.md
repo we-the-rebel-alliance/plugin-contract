@@ -21,7 +21,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 
 | Command | What it does | Options |
 |---|---|---|
-| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, unsupported host), the doc file set, forbidden patterns, no bundled kit | `--host <release>` (repeatable), `--json` |
+| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, unsupported host), the doc file set, the contract links in `AGENTS.md`, forbidden patterns, no bundled kit | `--host <release>` (repeatable), `--json` |
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
@@ -41,7 +41,14 @@ contains the kit: the kit is a devDependency, never part of a plugin's server bu
 sources and accounts, the bus and status, actions, grants, the RPC confirmation, T1 on every release in
 `capabilities.plugin.host.tested`, the catalogue test `T1.telemetry`, and the first unsupported host's clean
 `HOST_UNTESTED` refusal. `--host` replaces the tested list. `conformance` prints the same report with `--host` and
-`--record` passed through. The kit adds only the required doc-file set, the forbidden scan and `KIT_BUNDLED` around it.
+`--record` passed through. The kit adds only the required doc-file set, the contract links in `AGENTS.md`, the forbidden
+scan and `KIT_BUNDLED` around it.
+
+A link in `AGENTS.md` to `https://github.com/we-the-rebel-alliance/plugin-contract/blob/<branch>/<path>` must name a file
+the contract ships under `docs/`. The kit compares it with the list `scripts/build.mjs` writes into
+`dist/contract-pages.json`, so the check never calls the network. A link to a file that no longer exists is
+`DOCS.contract-link`; its next step names the right path when the file name exists elsewhere under `docs/`, such as
+`docs/reference/plugin-standard.md`.
 
 `T1.telemetry` reads the plugin's default event log,
 `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or under `~/.local/share` when `XDG_DATA_HOME` is unset),
