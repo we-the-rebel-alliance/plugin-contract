@@ -29,9 +29,16 @@ export interface RecordedGrants {
   readonly cases?: readonly RecordedGrantCase[] | undefined
 }
 
+/** One replay value a fixture declares to be an identifier, not personal data. */
+export interface RecordedIdentifier {
+  readonly method?: unknown
+  readonly path?: unknown
+}
+
 /** What a plugin records about the RPC door. */
 export interface RecordedRpc {
   readonly inputs?: Readonly<Record<string, unknown>> | undefined
+  readonly identifiers?: readonly RecordedIdentifier[] | undefined
   readonly calls?: readonly { readonly method?: unknown; readonly ask?: unknown; readonly grant?: unknown; readonly expect?: unknown }[] | undefined
 }
 

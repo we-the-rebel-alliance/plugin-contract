@@ -3,7 +3,10 @@
  *
  * The recording itself belongs to the plugin's conformance calls: `runConformance(pluginDir, { record: true })` writes
  * the provider answers. This module does the second half, the half CI must prove: every JSON fixture is read, every
- * credential and every personal value is replaced, and a fixture that still needs a redaction fails a check.
+ * credential and every personal value is replaced, and a fixture that still needs a redaction fails a check. A replay
+ * input under `rpc.inputs` is kept when the fixture declares it an identifier in `rpc.identifiers`, or when the method's
+ * declared schema names it in a `const` or `enum`, because T1 calls the method with that input and a redacted value
+ * could not pass the schema it was recorded for. A `pattern` never proves an identifier on its own.
  *
  * Redaction is deterministic and idempotent: a placeholder contains no pattern, so a second run changes nothing. It never
  * reorders keys, so a diff shows only the values that were replaced.
@@ -11,6 +14,7 @@
 import { join } from "node:path"
 import { eventHash } from "../events.ts"
 import { secretKinds } from "../internal/secrets.ts"
+import { readInstalledManifest, type JsonSchema, type Manifest } from "../manifest.ts"
 import { fixturePublicKey, verifiedGrantTokens } from "./grant-token.ts"
 import { readText, relativePath, writeJsonIfChanged } from "./files.ts"
 import type { CommandContext, Finding } from "./types.ts"
@@ -63,6 +67,16 @@ function isEvent(value: unknown): value is Record<string, unknown> {
   )
 }
 
+/** Whether a replay value under a personal key is an identifier: its method, its path inside that method's input, and the value. */
+type IdentifierCheck = (method: string, path: readonly string[], value: string) => boolean
+
+/** The context a redaction needs to recognise a fixture's signed test grants. */
+export interface RedactionContext {
+  readonly publicKey?: string | undefined
+  readonly verifiedTokens?: ReadonlySet<string> | undefined
+  readonly isIdentifier?: IdentifierCheck | undefined
+}
+
 const withoutHash = (event: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(event).filter(([key]) => key !== "hash"))
 
 /** What a redaction found: the value to write, and any event whose recorded hash did not match its content. */
@@ -75,8 +89,8 @@ export interface FixtureRedaction {
  * Redact a fixture and repair only the events that redaction changed. An unchanged event keeps its recorded hash; an
  * event whose recorded hash was already wrong is named as a finding instead of being silently corrected.
  */
-export function redactFixture(value: unknown, options: { readonly display: string; readonly publicKey?: string | undefined; readonly verifiedTokens?: ReadonlySet<string> | undefined }): FixtureRedaction {
-  const redacted = redactValue(value, [], { publicKey: options.publicKey, verifiedTokens: options.verifiedTokens })
+export function redactFixture(value: unknown, options: { readonly display: string; readonly publicKey?: string | undefined; readonly verifiedTokens?: ReadonlySet<string> | undefined; readonly isIdentifier?: IdentifierCheck | undefined }): FixtureRedaction {
+  const redacted = redactValue(value, [], { publicKey: options.publicKey, verifiedTokens: options.verifiedTokens, isIdentifier: options.isIdentifier })
   const findings: Finding[] = []
   const walk = (before: unknown, after: unknown, path: readonly string[]): unknown => {
     if (Array.isArray(before) && Array.isArray(after)) return after.map((item, index) => walk(before[index], item, path))
@@ -114,10 +128,66 @@ export function redactFixture(value: unknown, options: { readonly display: strin
   return { value: walk(value, redacted, []), findings }
 }
 
-/** The context a redaction needs to recognise a fixture's signed test grants. */
-export interface RedactionContext {
-  readonly publicKey?: string | undefined
-  readonly verifiedTokens?: ReadonlySet<string> | undefined
+/**
+ * The declared input schema at one path inside a method's input, or undefined when the path leaves it. A schema is
+ * followed through `properties` only: the fixture value must sit where the method's own tool takes it.
+ */
+function declaredInput(schema: JsonSchema | undefined, path: readonly string[]): JsonSchema | undefined {
+  let current: unknown = schema
+  for (const key of path) {
+    if (typeof current !== "object" || current === null || Array.isArray(current)) return undefined
+    const properties = (current as Record<string, unknown>)["properties"]
+    if (typeof properties !== "object" || properties === null || Array.isArray(properties)) return undefined
+    current = (properties as Record<string, unknown>)[key]
+  }
+  return typeof current === "object" && current !== null && !Array.isArray(current) ? (current as JsonSchema) : undefined
+}
+
+/**
+ * Whether the method's declared input schema names a replay value: the property at the value's path carries a `const`
+ * or `enum` with that value. The schema names the exact values the method accepts, so it proves an identifier without the
+ * fixture saying so. A `pattern` proves nothing on its own: a first name or a handle has no whitespace and matches a
+ * broad one.
+ */
+function namedBySchema(manifest: Manifest, method: string, path: readonly string[], value: string): boolean {
+  const schema = declaredInput(manifest.methods[method]?.input, path)
+  if (schema === undefined) return false
+  if (schema["const"] === value) return true
+  const values = schema["enum"]
+  return Array.isArray(values) && values.includes(value)
+}
+
+/** The key one declared identifier is held under: its method and the path inside that method's input. */
+const identifierKey = (method: string, path: readonly string[]): string => JSON.stringify([method, ...path])
+
+/**
+ * The identifier paths a fixture declares beside `rpc.inputs`. Each entry names a method and the path inside its input
+ * whose value is an identifier, such as a theme name, so the plugin states it for review rather than leaving it to a
+ * pattern that could fit a person's name.
+ */
+function fixtureIdentifiers(value: Record<string, unknown>): ReadonlySet<string> {
+  const identifiers = new Set<string>()
+  const rpc = value["rpc"]
+  if (typeof rpc !== "object" || rpc === null || Array.isArray(rpc)) return identifiers
+  const declared = (rpc as Record<string, unknown>)["identifiers"]
+  if (!Array.isArray(declared)) return identifiers
+  for (const entry of declared) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue
+    const method = (entry as Record<string, unknown>)["method"]
+    const path = (entry as Record<string, unknown>)["path"]
+    if (typeof method !== "string" || !Array.isArray(path) || !path.every((part) => typeof part === "string")) continue
+    identifiers.add(identifierKey(method, path as string[]))
+  }
+  return identifiers
+}
+
+/** The identifier check a fixture declares and its plugin's manifest names, or undefined when neither does. */
+function identifiersOf(directory: string, fixture: Record<string, unknown>): IdentifierCheck | undefined {
+  const declared = fixtureIdentifiers(fixture)
+  const installed = readInstalledManifest(directory)
+  const manifest = installed.ok ? installed.value.manifest : undefined
+  if (manifest === undefined && declared.size === 0) return undefined
+  return (method, path, value) => declared.has(identifierKey(method, path)) || (manifest !== undefined && namedBySchema(manifest, method, path, value))
 }
 
 /** Replace credentials and personal data in a JSON value, preserving its keys and their order. */
@@ -150,9 +220,19 @@ export function redactValue(value: unknown, path: readonly string[] = [], contex
       continue
     }
     // `events.status.name` is the plugin's name, which status is checked against; every other name in a fixture is a
-    // person's or an account's and is personal data.
+    // person's or an account's and is personal data. A replay input under `rpc.inputs` is the exception: T1 calls the
+    // method with it, so a value the fixture declares an identifier, or the method's schema names in a `const` or `enum`,
+    // is not personal data. A `pattern` never proves an identifier, and neither does a value that still looks like a
+    // secret, an email, a phone number or a home path, whatever its schema says.
     const keepsStatusName = key === "name" && path.length === 2 && path[0] === "events" && path[1] === "status"
     if (PERSONAL_KEY.test(key) && !keepsStatusName) {
+      const replayMethod = path.length >= 3 && path[0] === "rpc" && path[1] === "inputs" ? path[2] : undefined
+      const isReplayIdentifier =
+        replayMethod !== undefined && typeof item === "string" && redactText(item) === item && context.isIdentifier?.(replayMethod, [...path.slice(3), key], item) === true
+      if (isReplayIdentifier) {
+        result[key] = item
+        continue
+      }
       result[key] = PLACEHOLDER.personal
       continue
     }
@@ -223,7 +303,7 @@ export async function runRecord(
   if (options.account !== undefined && !aliases.includes(options.account)) {
     throw new KitError("KIT_ACCOUNT_UNKNOWN", `the fixture records no account alias ${JSON.stringify(options.account)}`, `record one of ${aliases.length === 0 ? "the fixture's aliases" : aliases.join(", ")}, or pass --account with one of them`)
   }
-  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value) })
+  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value), isIdentifier: identifiersOf(context.dir, read.value) })
   const redacted = redaction.value
   const output = `${JSON.stringify(redacted, null, 2)}\n`
   const changed = output !== read.text

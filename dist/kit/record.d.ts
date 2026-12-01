@@ -4,6 +4,14 @@ import type { CommandContext, Finding } from "./types.js";
  * revealing as the token; an email, a phone number, a home path and a sensitive query value are replaced in place.
  */
 export declare function redactText(text: string): string;
+/** Whether a replay value under a personal key is an identifier: its method, its path inside that method's input, and the value. */
+type IdentifierCheck = (method: string, path: readonly string[], value: string) => boolean;
+/** The context a redaction needs to recognise a fixture's signed test grants. */
+export interface RedactionContext {
+    readonly publicKey?: string | undefined;
+    readonly verifiedTokens?: ReadonlySet<string> | undefined;
+    readonly isIdentifier?: IdentifierCheck | undefined;
+}
 /** What a redaction found: the value to write, and any event whose recorded hash did not match its content. */
 export interface FixtureRedaction {
     readonly value: unknown;
@@ -17,12 +25,8 @@ export declare function redactFixture(value: unknown, options: {
     readonly display: string;
     readonly publicKey?: string | undefined;
     readonly verifiedTokens?: ReadonlySet<string> | undefined;
+    readonly isIdentifier?: IdentifierCheck | undefined;
 }): FixtureRedaction;
-/** The context a redaction needs to recognise a fixture's signed test grants. */
-export interface RedactionContext {
-    readonly publicKey?: string | undefined;
-    readonly verifiedTokens?: ReadonlySet<string> | undefined;
-}
 /** Replace credentials and personal data in a JSON value, preserving its keys and their order. */
 export declare function redactValue(value: unknown, path?: readonly string[], context?: RedactionContext): unknown;
 /** The fixture file a plugin records, beside its package. */
@@ -34,3 +38,4 @@ export declare function runRecord(context: CommandContext, options: {
     readonly account?: string | undefined;
     readonly check: boolean;
 }): Promise<number>;
+export {};
