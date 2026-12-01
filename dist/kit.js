@@ -896,14 +896,19 @@ function declaredInput(schema, path) {
   }
   return typeof current === "object" && current !== null && !Array.isArray(current) ? current : void 0;
 }
+function anchoredPattern(pattern) {
+  if (!pattern.startsWith("^") || !pattern.endsWith("$")) return false;
+  const escapes = /\\+$/.exec(pattern.slice(0, -1))?.[0].length ?? 0;
+  return escapes % 2 === 0;
+}
 function declaredIdentifier(manifest, method, path, value) {
   const schema = declaredInput(manifest.methods[method]?.input, path);
   if (schema === void 0) return false;
-  const pattern = schema["pattern"];
-  if (typeof pattern === "string" && new RegExp(pattern).test(value)) return true;
   if (schema["const"] === value) return true;
   const values = schema["enum"];
-  return Array.isArray(values) && values.includes(value);
+  if (Array.isArray(values) && values.includes(value)) return true;
+  const pattern = schema["pattern"];
+  return typeof pattern === "string" && anchoredPattern(pattern) && !/\s/.test(value) && new RegExp(pattern).test(value);
 }
 function identifiersOf(directory) {
   const installed = readInstalledManifest(directory);

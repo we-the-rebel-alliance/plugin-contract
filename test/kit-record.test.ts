@@ -172,6 +172,21 @@ describe("plugin-kit record", () => {
           accounts: "none",
           input: { type: "object", properties: { name: { type: "string", enum: ["light", "dark"] } }, required: ["name"], additionalProperties: false },
         },
+        plan_contact_save: {
+          class: "read",
+          plans: true,
+          accounts: "none",
+          input: {
+            type: "object",
+            properties: {
+              name: { type: "string", pattern: "^.+$" },
+              displayName: { type: "string", pattern: "[a-z]" },
+              fullName: { type: "string", pattern: "^[A-Za-z ]+$" },
+            },
+            required: ["name", "displayName", "fullName"],
+            additionalProperties: false,
+          },
+        },
         plan_note_save: { class: "read", plans: true, accounts: "none" },
         note_save: { class: "write", commits: "plan_note_save", accounts: "none" },
       },
@@ -189,6 +204,7 @@ describe("plugin-kit record", () => {
         plan_theme_save: { name: "dark", theme: { extends: "light", name: "brand" }, email: redacted ? "<redacted:personal>" : "ana@example.com" },
         plan_theme_rename: { name: redacted ? "<redacted:personal>" : "Acme Brand" },
         plan_theme_apply: { name: "light" },
+        plan_contact_save: { name: redacted ? "<redacted:personal>" : "Ana Silva", displayName: redacted ? "<redacted:personal>" : "Ana Silva", fullName: redacted ? "<redacted:personal>" : "Ana Silva" },
         plan_note_save: { name: redacted ? "<redacted:personal>" : "dark" },
       },
     },
@@ -209,8 +225,12 @@ describe("plugin-kit record", () => {
       assert.equal(value.rpc.inputs.plan_theme_save.theme.name, "brand")
       assert.equal(value.rpc.inputs.plan_theme_apply.name, "light")
       assert.equal(value.rpc.inputs.plan_theme_save.email, "<redacted:personal>")
-      // A value the pattern refuses, and a method with no declared input, stay personal data.
+      // A value the pattern refuses, a loose or unanchored pattern, a value with whitespace, and a method with no
+      // declared input all stay personal data.
       assert.equal(value.rpc.inputs.plan_theme_rename.name, "<redacted:personal>")
+      assert.equal(value.rpc.inputs.plan_contact_save.name, "<redacted:personal>")
+      assert.equal(value.rpc.inputs.plan_contact_save.displayName, "<redacted:personal>")
+      assert.equal(value.rpc.inputs.plan_contact_save.fullName, "<redacted:personal>")
       assert.equal(value.rpc.inputs.plan_note_save.name, "<redacted:personal>")
       assert.equal(await runRecord(context(local.dir, okRunner()), { check: true }), 0)
     } finally {

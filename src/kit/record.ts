@@ -4,8 +4,9 @@
  * The recording itself belongs to the plugin's conformance calls: `runConformance(pluginDir, { record: true })` writes
  * the provider answers. This module does the second half, the half CI must prove: every JSON fixture is read, every
  * credential and every personal value is replaced, and a fixture that still needs a redaction fails a check. A replay
- * input under `rpc.inputs` is kept when the method's own declared schema fixes it by `pattern`, `enum` or `const`,
- * because T1 calls the method with that input and a redacted value could not pass the schema it was recorded for.
+ * input under `rpc.inputs` is kept when the method's own declared schema names it (an `enum` or `const`) or fixes it (a
+ * `pattern` anchored at both ends that matches a whitespace-free value), because T1 calls the method with that input and
+ * a redacted value could not pass the schema it was recorded for.
  *
  * Redaction is deterministic and idempotent: a placeholder contains no pattern, so a second run changes nothing. It never
  * reorders keys, so a diff shows only the values that were replaced.
@@ -143,19 +144,29 @@ function declaredInput(schema: JsonSchema | undefined, path: readonly string[]):
 }
 
 /**
+ * Whether a JSON Schema `pattern` is anchored at both ends, so it must match the whole value. A pattern that is not
+ * anchored can match one letter of a person's name and proves nothing.
+ */
+function anchoredPattern(pattern: string): boolean {
+  if (!pattern.startsWith("^") || !pattern.endsWith("$")) return false
+  const escapes = /\\+$/.exec(pattern.slice(0, -1))?.[0].length ?? 0
+  return escapes % 2 === 0
+}
+
+/**
  * Whether the method's declared input schema proves a replay value is an identifier: the property at the value's path
- * carries a `pattern` the value matches, or a `const` or `enum` that names it. A plugin generates that schema from its
- * live tool's input, and T1 checks it, so the schema is the plugin's own statement that the input is an identifier such
- * as a theme name, not a person's text.
+ * carries a `const` or `enum` that names it, or a `pattern` anchored at both ends that the value matches with no
+ * whitespace in it. A plugin generates that schema from its live tool's input, and T1 checks it, so the schema is the
+ * plugin's own statement that the input is an identifier such as a theme name, not a person's text.
  */
 function declaredIdentifier(manifest: Manifest, method: string, path: readonly string[], value: string): boolean {
   const schema = declaredInput(manifest.methods[method]?.input, path)
   if (schema === undefined) return false
-  const pattern = schema["pattern"]
-  if (typeof pattern === "string" && new RegExp(pattern).test(value)) return true
   if (schema["const"] === value) return true
   const values = schema["enum"]
-  return Array.isArray(values) && values.includes(value)
+  if (Array.isArray(values) && values.includes(value)) return true
+  const pattern = schema["pattern"]
+  return typeof pattern === "string" && anchoredPattern(pattern) && !/\s/.test(value) && new RegExp(pattern).test(value)
 }
 
 /** The identifier check a plugin's manifest makes, or undefined when its manifest cannot be read. */
@@ -197,9 +208,9 @@ export function redactValue(value: unknown, path: readonly string[] = [], contex
     }
     // `events.status.name` is the plugin's name, which status is checked against; every other name in a fixture is a
     // person's or an account's and is personal data. A replay input under `rpc.inputs` is the exception: T1 calls the
-    // method with it, so a value the method's declared input schema fixes by pattern, enum or const is an identifier,
-    // not personal data. A value that still looks like a secret, an email, a phone number or a home path is not an
-    // identifier, whatever its schema says.
+    // method with it, so a value the method's declared input schema names or fixes as an identifier is not personal
+    // data. A loose or unanchored pattern, a value with whitespace, and a value that still looks like a secret, an email,
+    // a phone number or a home path prove nothing, whatever the schema says.
     const keepsStatusName = key === "name" && path.length === 2 && path[0] === "events" && path[1] === "status"
     if (PERSONAL_KEY.test(key) && !keepsStatusName) {
       const replayMethod = path.length >= 3 && path[0] === "rpc" && path[1] === "inputs" ? path[2] : undefined
