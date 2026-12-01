@@ -4,9 +4,9 @@
  * The recording itself belongs to the plugin's conformance calls: `runConformance(pluginDir, { record: true })` writes
  * the provider answers. This module does the second half, the half CI must prove: every JSON fixture is read, every
  * credential and every personal value is replaced, and a fixture that still needs a redaction fails a check. A replay
- * input under `rpc.inputs` is kept when the method's own declared schema names it (an `enum` or `const`) or fixes it (a
- * `pattern` anchored at both ends that matches a whitespace-free value), because T1 calls the method with that input and
- * a redacted value could not pass the schema it was recorded for.
+ * input under `rpc.inputs` is kept when the fixture declares it an identifier in `rpc.identifiers`, or when the method's
+ * declared schema names it in a `const` or `enum`, because T1 calls the method with that input and a redacted value
+ * could not pass the schema it was recorded for. A `pattern` never proves an identifier on its own.
  *
  * Redaction is deterministic and idempotent: a placeholder contains no pattern, so a second run changes nothing. It never
  * reorders keys, so a diff shows only the values that were replaced.
@@ -144,37 +144,50 @@ function declaredInput(schema: JsonSchema | undefined, path: readonly string[]):
 }
 
 /**
- * Whether a JSON Schema `pattern` is anchored at both ends, so it must match the whole value. A pattern that is not
- * anchored can match one letter of a person's name and proves nothing.
+ * Whether the method's declared input schema names a replay value: the property at the value's path carries a `const`
+ * or `enum` with that value. The schema names the exact values the method accepts, so it proves an identifier without the
+ * fixture saying so. A `pattern` proves nothing on its own: a first name or a handle has no whitespace and matches a
+ * broad one.
  */
-function anchoredPattern(pattern: string): boolean {
-  if (!pattern.startsWith("^") || !pattern.endsWith("$")) return false
-  const escapes = /\\+$/.exec(pattern.slice(0, -1))?.[0].length ?? 0
-  return escapes % 2 === 0
-}
-
-/**
- * Whether the method's declared input schema proves a replay value is an identifier: the property at the value's path
- * carries a `const` or `enum` that names it, or a `pattern` anchored at both ends that the value matches with no
- * whitespace in it. A plugin generates that schema from its live tool's input, and T1 checks it, so the schema is the
- * plugin's own statement that the input is an identifier such as a theme name, not a person's text.
- */
-function declaredIdentifier(manifest: Manifest, method: string, path: readonly string[], value: string): boolean {
+function namedBySchema(manifest: Manifest, method: string, path: readonly string[], value: string): boolean {
   const schema = declaredInput(manifest.methods[method]?.input, path)
   if (schema === undefined) return false
   if (schema["const"] === value) return true
   const values = schema["enum"]
-  if (Array.isArray(values) && values.includes(value)) return true
-  const pattern = schema["pattern"]
-  return typeof pattern === "string" && anchoredPattern(pattern) && !/\s/.test(value) && new RegExp(pattern).test(value)
+  return Array.isArray(values) && values.includes(value)
 }
 
-/** The identifier check a plugin's manifest makes, or undefined when its manifest cannot be read. */
-function identifiersOf(directory: string): IdentifierCheck | undefined {
+/** The key one declared identifier is held under: its method and the path inside that method's input. */
+const identifierKey = (method: string, path: readonly string[]): string => JSON.stringify([method, ...path])
+
+/**
+ * The identifier paths a fixture declares beside `rpc.inputs`. Each entry names a method and the path inside its input
+ * whose value is an identifier, such as a theme name, so the plugin states it for review rather than leaving it to a
+ * pattern that could fit a person's name.
+ */
+function fixtureIdentifiers(value: Record<string, unknown>): ReadonlySet<string> {
+  const identifiers = new Set<string>()
+  const rpc = value["rpc"]
+  if (typeof rpc !== "object" || rpc === null || Array.isArray(rpc)) return identifiers
+  const declared = (rpc as Record<string, unknown>)["identifiers"]
+  if (!Array.isArray(declared)) return identifiers
+  for (const entry of declared) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue
+    const method = (entry as Record<string, unknown>)["method"]
+    const path = (entry as Record<string, unknown>)["path"]
+    if (typeof method !== "string" || !Array.isArray(path) || !path.every((part) => typeof part === "string")) continue
+    identifiers.add(identifierKey(method, path as string[]))
+  }
+  return identifiers
+}
+
+/** The identifier check a fixture declares and its plugin's manifest names, or undefined when neither does. */
+function identifiersOf(directory: string, fixture: Record<string, unknown>): IdentifierCheck | undefined {
+  const declared = fixtureIdentifiers(fixture)
   const installed = readInstalledManifest(directory)
-  if (!installed.ok) return undefined
-  const manifest = installed.value.manifest
-  return (method, path, value) => declaredIdentifier(manifest, method, path, value)
+  const manifest = installed.ok ? installed.value.manifest : undefined
+  if (manifest === undefined && declared.size === 0) return undefined
+  return (method, path, value) => declared.has(identifierKey(method, path)) || (manifest !== undefined && namedBySchema(manifest, method, path, value))
 }
 
 /** Replace credentials and personal data in a JSON value, preserving its keys and their order. */
@@ -208,9 +221,9 @@ export function redactValue(value: unknown, path: readonly string[] = [], contex
     }
     // `events.status.name` is the plugin's name, which status is checked against; every other name in a fixture is a
     // person's or an account's and is personal data. A replay input under `rpc.inputs` is the exception: T1 calls the
-    // method with it, so a value the method's declared input schema names or fixes as an identifier is not personal
-    // data. A loose or unanchored pattern, a value with whitespace, and a value that still looks like a secret, an email,
-    // a phone number or a home path prove nothing, whatever the schema says.
+    // method with it, so a value the fixture declares an identifier, or the method's schema names in a `const` or `enum`,
+    // is not personal data. A `pattern` never proves an identifier, and neither does a value that still looks like a
+    // secret, an email, a phone number or a home path, whatever its schema says.
     const keepsStatusName = key === "name" && path.length === 2 && path[0] === "events" && path[1] === "status"
     if (PERSONAL_KEY.test(key) && !keepsStatusName) {
       const replayMethod = path.length >= 3 && path[0] === "rpc" && path[1] === "inputs" ? path[2] : undefined
@@ -290,7 +303,7 @@ export async function runRecord(
   if (options.account !== undefined && !aliases.includes(options.account)) {
     throw new KitError("KIT_ACCOUNT_UNKNOWN", `the fixture records no account alias ${JSON.stringify(options.account)}`, `record one of ${aliases.length === 0 ? "the fixture's aliases" : aliases.join(", ")}, or pass --account with one of them`)
   }
-  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value), isIdentifier: identifiersOf(context.dir) })
+  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value), isIdentifier: identifiersOf(context.dir, read.value) })
   const redacted = redaction.value
   const output = `${JSON.stringify(redacted, null, 2)}\n`
   const changed = output !== read.text

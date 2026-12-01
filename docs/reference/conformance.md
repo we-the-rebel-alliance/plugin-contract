@@ -173,7 +173,8 @@ needs one says so:
   "actions": [{ "id": "acme.feed.post", "preview": { "answer": {} }, "commit": { "answer": {} } }],
   "grants": { "publicKey": "-----BEGIN PUBLIC KEY-----…", "cases": [] },
   "rpc": {
-    "inputs": { "post": { "text": "hello" } },
+    "inputs": { "post": { "name": "weekly-report", "text": "hello" } },
+    "identifiers": [{ "method": "post", "path": ["name"] }],
     "calls": [{ "method": "post", "ask": "denied", "expect": { "code": "PERMISSION_DENIED" } }]
   },
   "pinned": { "events_list": "41 of 44 sessions call it" }
@@ -181,9 +182,10 @@ needs one says so:
 ```
 
 `rpc.inputs` is the input T1 replays for each method. `plugin-kit record` redacts it like the rest of the fixture, with
-one exception: a value under a personal key is kept when the method's declared input schema names it by `enum` or
-`const`, or fixes it by a `pattern` anchored at both ends that the whitespace-free value matches, so a non-personal name
-such as a theme name can be recorded and replayed (see [`record`](kit.md#record)).
+one exception: a value under a personal key is kept when `rpc.identifiers` declares it an identifier, or when the
+method's declared input schema names it by `enum` or `const`. A `pattern` never proves an identifier on its own, because
+a first name or a handle has no whitespace and can match a broad one; a patterned identifier such as a theme name is
+declared beside the inputs (see [`record`](kit.md#record)).
 
 `plugin-kit record` writes and redacts the file; `record: true` lets a plugin run the kit while it is still being
 written. `test/fixtures/fixture-plugin/` is the kit's own real plugin: it has write, send and delete methods, a plan and

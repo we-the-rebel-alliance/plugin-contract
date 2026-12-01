@@ -896,25 +896,35 @@ function declaredInput(schema, path) {
   }
   return typeof current === "object" && current !== null && !Array.isArray(current) ? current : void 0;
 }
-function anchoredPattern(pattern) {
-  if (!pattern.startsWith("^") || !pattern.endsWith("$")) return false;
-  const escapes = /\\+$/.exec(pattern.slice(0, -1))?.[0].length ?? 0;
-  return escapes % 2 === 0;
-}
-function declaredIdentifier(manifest, method, path, value) {
+function namedBySchema(manifest, method, path, value) {
   const schema = declaredInput(manifest.methods[method]?.input, path);
   if (schema === void 0) return false;
   if (schema["const"] === value) return true;
   const values = schema["enum"];
-  if (Array.isArray(values) && values.includes(value)) return true;
-  const pattern = schema["pattern"];
-  return typeof pattern === "string" && anchoredPattern(pattern) && !/\s/.test(value) && new RegExp(pattern).test(value);
+  return Array.isArray(values) && values.includes(value);
 }
-function identifiersOf(directory) {
+var identifierKey = (method, path) => JSON.stringify([method, ...path]);
+function fixtureIdentifiers(value) {
+  const identifiers = /* @__PURE__ */ new Set();
+  const rpc = value["rpc"];
+  if (typeof rpc !== "object" || rpc === null || Array.isArray(rpc)) return identifiers;
+  const declared = rpc["identifiers"];
+  if (!Array.isArray(declared)) return identifiers;
+  for (const entry of declared) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const method = entry["method"];
+    const path = entry["path"];
+    if (typeof method !== "string" || !Array.isArray(path) || !path.every((part) => typeof part === "string")) continue;
+    identifiers.add(identifierKey(method, path));
+  }
+  return identifiers;
+}
+function identifiersOf(directory, fixture) {
+  const declared = fixtureIdentifiers(fixture);
   const installed = readInstalledManifest(directory);
-  if (!installed.ok) return void 0;
-  const manifest = installed.value.manifest;
-  return (method, path, value) => declaredIdentifier(manifest, method, path, value);
+  const manifest = installed.ok ? installed.value.manifest : void 0;
+  if (manifest === void 0 && declared.size === 0) return void 0;
+  return (method, path, value) => declared.has(identifierKey(method, path)) || manifest !== void 0 && namedBySchema(manifest, method, path, value);
 }
 function redactValue(value, path = [], context = {}) {
   if (path.length === 2 && path[0] === "grants" && path[1] === "cases" && typeof value === "object" && value !== null && !Array.isArray(value)) {
@@ -1003,7 +1013,7 @@ async function runRecord(context, options) {
   if (options.account !== void 0 && !aliases.includes(options.account)) {
     throw new KitError("KIT_ACCOUNT_UNKNOWN", `the fixture records no account alias ${JSON.stringify(options.account)}`, `record one of ${aliases.length === 0 ? "the fixture's aliases" : aliases.join(", ")}, or pass --account with one of them`);
   }
-  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value), isIdentifier: identifiersOf(context.dir) });
+  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value), isIdentifier: identifiersOf(context.dir, read.value) });
   const redacted = redaction.value;
   const output = `${JSON.stringify(redacted, null, 2)}
 `;

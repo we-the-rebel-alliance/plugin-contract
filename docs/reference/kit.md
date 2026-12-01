@@ -90,11 +90,12 @@ Redaction replaces:
 - a sensitive URL query value (`token`, `key`, `signature`, `password`, `email`, `code`) with `<redacted>`.
 
 One exception keeps a replay input honest. `rpc.inputs` holds the input T1 calls each method with, so a value under a
-personal key there is kept when the method's declared input schema fixes it: the schema property at the value's path
-carries a `const` or `enum` that names the value, or a `pattern` that is anchored at both ends (`^…$`) and matches a
-value with no whitespace. A pattern that could match only part of the value, or a value with whitespace in it, does not
-prove an identifier. A value that still looks like a secret, an email, a phone number or a home path is redacted as
-above.
+personal key there is kept when the fixture declares it an identifier in `rpc.identifiers`: one entry names the method
+and the path inside its input, such as `{ "method": "plan_theme_save", "path": ["name"] }`. The declaration is the
+plugin's stated choice, visible in review, rather than an inference from a pattern. A `const` or `enum` in the method's
+declared input schema needs no entry, because it names the exact values the method accepts. A `pattern` never proves an
+identifier on its own: a first name or a handle has no whitespace and can match a broad one. A value that still looks
+like a secret, an email, a phone number or a home path is redacted whatever it declares.
 
 A conformance fixture's `grants.publicKey` and a whole grant case whose `token` that key verifies are signed test data; `record` leaves the case unchanged, and redacts an unverified case and every other grant field. An event whose recorded hash was already wrong is `RECORD.hash-mismatch`; redaction does not repair an unchanged event, and a redacted event is rehashed after the finding. The pass is deterministic
 and idempotent: keys keep their order, a placeholder carries no pattern, and a second run changes nothing. `record --check` records nothing and fails (`RECORD.unredacted`) when a committed fixture still needs a

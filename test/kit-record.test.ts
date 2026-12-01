@@ -124,7 +124,7 @@ describe("plugin-kit record", () => {
     events: { status: { name: "fixture", version: "1.0.0", accounts: aliases.map((alias) => ({ alias, state: "ready" })) } },
   })
 
-  /** A manifest whose planning input fixes a theme name by pattern, and whose note method declares no input at all. */
+  /** A manifest whose planning inputs carry a theme name pattern, an enum and personal names, and a method with no input. */
   const themeManifest = (): Record<string, unknown> => ({
     name: "@we-the-rebel-alliance/theme-fixture",
     version: "1.0.0",
@@ -135,7 +135,7 @@ describe("plugin-kit record", () => {
       plugin: {
         name: "theme",
         title: "Theme fixture",
-        summary: "A fixture whose planning input fixes a theme name by pattern.",
+        summary: "A fixture whose planning inputs carry a theme name pattern, an enum and personal names.",
         vendor: { id: "theme", name: "Theme", domain: "theme.example" },
         icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
         host: { opencode: ">=2.4.1 <2.5.0", tested: ["2.4.1"] },
@@ -182,13 +182,15 @@ describe("plugin-kit record", () => {
               name: { type: "string", pattern: "^.+$" },
               displayName: { type: "string", pattern: "[a-z]" },
               fullName: { type: "string", pattern: "^[A-Za-z ]+$" },
+              firstName: { type: "string", pattern: "^[A-Za-z]+$" },
             },
-            required: ["name", "displayName", "fullName"],
+            required: ["name", "displayName", "fullName", "firstName"],
             additionalProperties: false,
           },
         },
         plan_note_save: { class: "read", plans: true, accounts: "none" },
         note_save: { class: "write", commits: "plan_note_save", accounts: "none" },
+        plan_draft_save: { class: "read", plans: true, accounts: "none" },
       },
       sources: [],
       actions: [],
@@ -196,49 +198,62 @@ describe("plugin-kit record", () => {
     },
   })
 
-  /** The inputs T1 replays, including a personal key the method's own schema does not fix. */
+  /** The inputs T1 replays, with the two theme names declared as identifiers beside them. */
   const themeFixture = (redacted = false): Record<string, unknown> => ({
     plugin: "@we-the-rebel-alliance/theme-fixture",
     rpc: {
       inputs: {
-        plan_theme_save: { name: "dark", theme: { extends: "light", name: "brand" }, email: redacted ? "<redacted:personal>" : "ana@example.com" },
+        plan_theme_save: { name: "ocean-dark", theme: { extends: "light", name: "brand" }, email: redacted ? "<redacted:personal>" : "ana@example.com" },
         plan_theme_rename: { name: redacted ? "<redacted:personal>" : "Acme Brand" },
         plan_theme_apply: { name: "light" },
-        plan_contact_save: { name: redacted ? "<redacted:personal>" : "Ana Silva", displayName: redacted ? "<redacted:personal>" : "Ana Silva", fullName: redacted ? "<redacted:personal>" : "Ana Silva" },
-        plan_note_save: { name: redacted ? "<redacted:personal>" : "dark" },
+        plan_contact_save: {
+          name: redacted ? "<redacted:personal>" : "Ana Silva",
+          displayName: redacted ? "<redacted:personal>" : "Ana Silva",
+          fullName: redacted ? "<redacted:personal>" : "Ana Silva",
+          firstName: redacted ? "<redacted:personal>" : "Ana",
+        },
+        plan_note_save: { name: "dark" },
+        plan_draft_save: { name: redacted ? "<redacted:personal>" : "draft" },
       },
+      identifiers: [
+        { method: "plan_theme_save", path: ["name"] },
+        { method: "plan_theme_save", path: ["theme", "name"] },
+        { method: "plan_note_save", path: ["name"] },
+      ],
     },
   })
 
-  test("keeps a replay input the method's declared schema fixes by pattern", async () => {
+  test("keeps a declared replay identifier and one the schema names", async () => {
     const local = temp()
     try {
       write(join(local.dir, "package.json"), `${JSON.stringify(themeManifest(), null, 2)}\n`)
       // A committed fixture passes --check: a hand-written valid name is not redacted again.
       write(join(local.dir, FIXTURE_FILE), `${JSON.stringify(themeFixture(true), null, 2)}\n`)
       assert.equal(await runRecord(context(local.dir, okRunner()), { check: true }), 0)
-      // A raw fixture is written as the manifest reads it: identifiers kept, personal values replaced.
+      // A raw fixture is written as the fixture and manifest declare it: identifiers kept, personal values replaced.
       write(join(local.dir, FIXTURE_FILE), `${JSON.stringify(themeFixture(), null, 2)}\n`)
       assert.equal(await runRecord(context(local.dir, okRunner()), { check: false }), 0)
       const value = JSON.parse(readFileSync(join(local.dir, FIXTURE_FILE), "utf8")) as Record<string, any>
-      assert.equal(value.rpc.inputs.plan_theme_save.name, "dark")
+      assert.equal(value.rpc.inputs.plan_theme_save.name, "ocean-dark")
       assert.equal(value.rpc.inputs.plan_theme_save.theme.name, "brand")
       assert.equal(value.rpc.inputs.plan_theme_apply.name, "light")
       assert.equal(value.rpc.inputs.plan_theme_save.email, "<redacted:personal>")
-      // A value the pattern refuses, a loose or unanchored pattern, a value with whitespace, and a method with no
-      // declared input all stay personal data.
+      // The declaration keeps a name even when the method declares no input at all, as a theme name does.
+      assert.equal(value.rpc.inputs.plan_note_save.name, "dark")
+      // A pattern alone proves nothing, and a method with no declared input and no declaration stays personal data.
       assert.equal(value.rpc.inputs.plan_theme_rename.name, "<redacted:personal>")
       assert.equal(value.rpc.inputs.plan_contact_save.name, "<redacted:personal>")
       assert.equal(value.rpc.inputs.plan_contact_save.displayName, "<redacted:personal>")
       assert.equal(value.rpc.inputs.plan_contact_save.fullName, "<redacted:personal>")
-      assert.equal(value.rpc.inputs.plan_note_save.name, "<redacted:personal>")
+      assert.equal(value.rpc.inputs.plan_contact_save.firstName, "<redacted:personal>")
+      assert.equal(value.rpc.inputs.plan_draft_save.name, "<redacted:personal>")
       assert.equal(await runRecord(context(local.dir, okRunner()), { check: true }), 0)
     } finally {
       local.cleanup()
     }
   })
 
-  test("an identifier's pattern does not keep a value that still looks personal", () => {
+  test("a declared identifier does not keep a value that still looks personal", () => {
     const redacted = redactFixture(
       { rpc: { inputs: { plan_theme_save: { name: "dark", email: "ana@example.com" } } } },
       { display: FIXTURE_FILE, isIdentifier: () => true },
