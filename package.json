@@ -103,6 +103,10 @@
       "types": "./dist/schemas.d.ts",
       "default": "./dist/schemas.js"
     },
+    "./sign-in": {
+      "types": "./dist/sign-in.d.ts",
+      "default": "./dist/sign-in.js"
+    },
     "./telemetry": {
       "types": "./dist/telemetry.d.ts",
       "default": "./dist/telemetry.js"
@@ -122,6 +126,7 @@
   "devDependencies": {
     "@opencode/plugin": "2.4.1",
     "@opencode/sdk": "2.4.1",
+    "@opencode/server": "2.4.1",
     "@types/node": "24.19.2",
     "effect": "4.1.0",
     "esbuild": "0.28.2",

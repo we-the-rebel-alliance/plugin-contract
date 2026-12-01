@@ -50,6 +50,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 
 - [read](reference/read.md): fenced reads, detail reads and `probe`, through the catalog or embedded.
 - [act](reference/act.md): preview then commit of a register-minted plan under a host-signed action grant.
+- [sign-in](reference/sign-in.md): the five-call client over OpenCode's own sign-in routes, with its device code and fake OpenCode.
 - [audit](reference/audit.md): what each installed plugin may read and do for a person, with the grant behind it.
 - [params](reference/params.md): a snapshot's param schemas, relative times, windows and `$me`, resolved at read time.
 - [pick](reference/pick.md): field selection, checked against the output's schema.
