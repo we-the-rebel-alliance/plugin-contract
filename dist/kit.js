@@ -243,11 +243,92 @@ function bundledFindings(directory) {
   return findings;
 }
 
+// src/kit/contract-links.ts
+import { existsSync as existsSync2, readFileSync as readFileSync3, readdirSync as readdirSync2 } from "node:fs";
+import { dirname, join as join3, relative as relative2, sep as sep2 } from "node:path";
+import { fileURLToPath } from "node:url";
+var PAGES_FILE = "contract-pages.json";
+var CONTRACT_LINK = /\b(?:https?:\/\/)?(?:www\.)?github\.com\/we-the-rebel-alliance\/plugin-contract\/blob\/[^\s)"'<>\]]+/gi;
+function walkPages(root) {
+  const found = [];
+  const visit = (at) => {
+    for (const entry of readdirSync2(at, { withFileTypes: true })) {
+      const path = join3(at, entry.name);
+      if (entry.isDirectory()) {
+        visit(path);
+        continue;
+      }
+      if (entry.isFile()) found.push(relative2(root, path).split(sep2).join("/"));
+    }
+  };
+  visit(join3(root, "docs"));
+  return found.sort();
+}
+function readPages(file) {
+  try {
+    const value = JSON.parse(readFileSync3(file, "utf8"));
+    return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function contractPages() {
+  let at = dirname(fileURLToPath(import.meta.url));
+  for (let level = 0; level < 5; level++) {
+    if (existsSync2(join3(at, "src", "kit", "contract-links.ts")) && existsSync2(join3(at, "docs", "reference", "contract.md"))) return walkPages(at);
+    for (const file of [join3(at, PAGES_FILE), join3(at, "dist", PAGES_FILE)]) {
+      const pages = readPages(file);
+      if (pages !== void 0) return pages;
+    }
+    const parent = dirname(at);
+    if (parent === at) break;
+    at = parent;
+  }
+  return [];
+}
+function linkedPath(link) {
+  const marker = link.toLowerCase().indexOf("/blob/");
+  if (marker === -1) return void 0;
+  const rest = link.slice(marker + "/blob/".length);
+  const match = /(?:^|\/)docs\//i.exec(rest);
+  if (match === null) return void 0;
+  const start = match.index + (match[0].startsWith("/") ? 1 : 0);
+  const path = rest.slice(start).split(/[?#]/, 1)[0]?.replace(/[.,;:]+$/, "");
+  return path === void 0 || path === "" ? void 0 : path;
+}
+function nextStep(path, pages) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const elsewhere = pages.filter((page) => page.slice(page.lastIndexOf("/") + 1) === name);
+  if (elsewhere.length === 1) return `Next step: change the link to ${elsewhere[0]}, where the page lives now.`;
+  if (elsewhere.length > 1) return `Next step: change the link to one of ${elsewhere.join(", ")}.`;
+  return "Next step: remove the link, or point it at a page the contract ships under docs/.";
+}
+function contractLinkFindings(dir, pages = contractPages()) {
+  const text = readText(join3(dir, "AGENTS.md"));
+  if (text === void 0 || pages.length === 0) return [];
+  const known = new Set(pages);
+  const findings = [];
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    for (const match of line.matchAll(CONTRACT_LINK)) {
+      const path = linkedPath(match[0]);
+      if (path === void 0 || known.has(path)) continue;
+      findings.push({
+        id: "DOCS.contract-link",
+        level: "error",
+        path: "AGENTS.md",
+        message: `line ${index + 1} links to ${path}, which plugin-contract does not ship.`,
+        fix: nextStep(path, pages)
+      });
+    }
+  }
+  return findings;
+}
+
 // src/kit/docs.ts
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // src/kit/plugin.ts
-import { basename, join as join3 } from "node:path";
+import { basename, join as join4 } from "node:path";
 
 // src/kit/types.ts
 var KitError = class extends Error {
@@ -274,7 +355,7 @@ function sortFindings(findings) {
 
 // src/kit/plugin.ts
 function readPlugin(dir) {
-  const packageFile = join3(dir, "package.json");
+  const packageFile = join4(dir, "package.json");
   const raw = readJson(packageFile);
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new KitError("KIT_NOT_A_PLUGIN", `${dir} has no readable package.json`, "run plugin-kit from a plugin's root directory, or pass --dir <plugin>");
@@ -364,7 +445,7 @@ ${body.trim()}
 ${text.slice(endAt)}`, missing: void 0 };
 }
 function missingDocFiles(dir) {
-  return DOC_FILES.filter((doc) => readText(join4(dir, doc.file)) === void 0).map((doc) => ({
+  return DOC_FILES.filter((doc) => readText(join5(dir, doc.file)) === void 0).map((doc) => ({
     id: "DOCS.missing-file",
     level: "error",
     path: doc.file,
@@ -380,7 +461,7 @@ function rendered(dir, manifest) {
   const files = /* @__PURE__ */ new Map();
   const findings = [];
   for (const doc of DOC_FILES) {
-    const text = readText(join4(dir, doc.file));
+    const text = readText(join5(dir, doc.file));
     if (text === void 0) {
       findings.push({ id: "DOCS.missing-file", level: "error", path: doc.file, message: `${doc.file} is missing, so its generated sections cannot be written`, fix: `create ${doc.file} with the generated blocks docs/kit.md lists` });
       continue;
@@ -421,7 +502,7 @@ async function runDocs(context, options) {
   const result = rendered(context.dir, plugin.manifest);
   const changed = [];
   if (!hasError(result.findings)) {
-    for (const [file, text] of result.files) if (writeTextIfChanged(join4(context.dir, file), text)) changed.push(file);
+    for (const [file, text] of result.files) if (writeTextIfChanged(join5(context.dir, file), text)) changed.push(file);
   }
   if (context.json) {
     context.io.stdout(`${JSON.stringify({ command: "docs", ok: !hasError(result.findings), changed, findings: result.findings }, null, 2)}
@@ -436,7 +517,7 @@ async function runDocs(context, options) {
 }
 
 // src/kit/forbidden.ts
-import { basename as basename2, join as join5 } from "node:path";
+import { basename as basename2, join as join6 } from "node:path";
 
 // src/kit/forbidden-apps.ts
 var FORBIDDEN_APPS = Object.freeze([
@@ -549,7 +630,7 @@ var SHORT_MAIN_LINK = /\bgithub\.com\/([^/\s)"'<>]+)\/[^\s)"'<>]*\/(?:blob|tree|
 var ALLOW_FILE = ".plugin-kit/forbidden-allow";
 var PATTERNS = ["app-name", "main-branch", "secret", "grant-email"];
 function allowances(dir) {
-  const text = readText(join5(dir, ALLOW_FILE));
+  const text = readText(join6(dir, ALLOW_FILE));
   if (text === void 0) return [];
   const found = [];
   for (const line of text.split(/\r?\n/)) {
@@ -597,7 +678,7 @@ function grantClaimText(token) {
     return void 0;
   }
 }
-function grantClaimFindings(relative2, text) {
+function grantClaimFindings(relative3, text) {
   let value;
   try {
     value = JSON.parse(text);
@@ -619,7 +700,7 @@ function grantClaimFindings(relative2, text) {
         findings.push({
           id: "FORBIDDEN.secret",
           level: "error",
-          path: relative2,
+          path: relative3,
           message: `the signed grant claim in ${where} holds a credential (${kind}); a committed fixture never carries one`,
           fix: "remove it, rotate it with the provider, and record the fixture again through plugin-kit record"
         });
@@ -636,7 +717,7 @@ function grantClaimFindings(relative2, text) {
       findings.push({
         id: "FORBIDDEN.grant-email",
         level: "error",
-        path: relative2,
+        path: relative3,
         // The address is personal data: name the case, never the mailbox or its domain.
         message: `verified grant case ${where} carries an address outside example.test and example.com; a fixture uses invented addresses only`,
         fix: "replace the address with one on example.test or example.com, and record the fixture again"
@@ -646,7 +727,7 @@ function grantClaimFindings(relative2, text) {
   return findings;
 }
 function packageOwner(dir) {
-  const raw = readJson(join5(dir, "package.json"));
+  const raw = readJson(join6(dir, "package.json"));
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return void 0;
   return repositoryOwner(raw.repository);
 }
@@ -659,13 +740,13 @@ function forbiddenFindings(dir, options = {}) {
   for (const path of walkFiles(dir, options.skip === void 0 ? {} : { skip: options.skip })) {
     const name = basename2(path);
     if (SKIPPED_FILES.has(name) || !isTextFile(path)) continue;
-    const relative2 = relativePath(dir, path);
-    if (relative2 === ALLOW_FILE) continue;
+    const relative3 = relativePath(dir, path);
+    if (relative3 === ALLOW_FILE) continue;
     const text = readText(path);
     if (text === void 0) continue;
-    const exempt = relative2.endsWith("fixtures/conformance.json") ? grantTokens(text) : [];
+    const exempt = relative3.endsWith("fixtures/conformance.json") ? grantTokens(text) : [];
     const withoutGrants = exempt.reduce((value, token) => value.split(token).join("<grant-token>"), text);
-    if (relative2.endsWith("fixtures/conformance.json")) for (const finding of grantClaimFindings(relative2, text)) add(findings, used, allowed, finding);
+    if (relative3.endsWith("fixtures/conformance.json")) for (const finding of grantClaimFindings(relative3, text)) add(findings, used, allowed, finding);
     const lines = text.split(/\r?\n/);
     const scanLines = withoutGrants.split(/\r?\n/);
     const seen = /* @__PURE__ */ new Set();
@@ -682,7 +763,7 @@ function forbiddenFindings(dir, options = {}) {
           add(findings, used, allowed, {
             id: "FORBIDDEN.app-name",
             level: "error",
-            path: relative2,
+            path: relative3,
             message: `line ${lineNumber} names the ${app.name} app; a plugin is host-neutral, and an app-only hint belongs in an x-<app> key`,
             fix: "remove the app name, or move the hint under an x-<app> key in capabilities"
           });
@@ -698,7 +779,7 @@ function forbiddenFindings(dir, options = {}) {
           add(findings, used, allowed, {
             id: "FORBIDDEN.main-branch",
             level: "error",
-            path: relative2,
+            path: relative3,
             message: `line ${lineNumber} links to the main branch of a repository under this plugin's owner; every repository in the org uses master`,
             fix: "point the link at master, not main"
           });
@@ -713,7 +794,7 @@ function forbiddenFindings(dir, options = {}) {
         findings.push({
           id: "FORBIDDEN.secret",
           level: "error",
-          path: relative2,
+          path: relative3,
           message: `line ${lineNumber} holds what looks like a ${kind}; a committed file never carries one`,
           fix: "remove it, rotate it with the provider, and record the fixture again through plugin-kit record"
         });
@@ -726,7 +807,7 @@ function forbiddenFindings(dir, options = {}) {
       add(findings, used, allowed, {
         id: "FORBIDDEN.secret",
         level: "error",
-        path: relative2,
+        path: relative3,
         message: `the file holds what looks like a ${kind}; a committed file never carries one`,
         fix: "remove it, rotate it with the provider, and record the fixture again through plugin-kit record"
       });
@@ -766,6 +847,7 @@ async function checkPlugin(context, options = {}) {
     });
   }
   if (plugin.manifest !== void 0) findings.push(...missingDocFiles(context.dir));
+  findings.push(...contractLinkFindings(context.dir));
   findings.push(...forbiddenFindings(context.dir));
   findings.push(...bundledFindings(context.dir));
   return sortFindings(findings);
@@ -826,7 +908,7 @@ async function runHosts(context) {
 }
 
 // src/kit/record.ts
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 var PLACEHOLDER = {
   secret: "<redacted:secret>",
   email: "<redacted:email>",
@@ -1000,7 +1082,7 @@ function fixtureAliases(value) {
   return Array.isArray(aliases) ? aliases.filter((alias) => typeof alias === "string") : [];
 }
 async function runRecord(context, options) {
-  const file = join6(context.dir, FIXTURE_FILE);
+  const file = join7(context.dir, FIXTURE_FILE);
   const report = recordReport(options.check ? { ok: true, findings: [] } : await (await context.conformance()).runConformance(context.dir, { record: true }));
   const display = relativePath(context.dir, file);
   const read = fixtureAt(file, display);
@@ -1035,7 +1117,7 @@ function printResult(context, findings, options, file, changed, report, state) {
 }
 
 // src/kit/release.ts
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 var VERSION = /^0\.0\.\d+$/;
 var tagOf = (version) => `v${version}`;
 function isReleaseVersion(version) {
@@ -1055,7 +1137,7 @@ function prepared(plugin, version) {
       fix: `Prepare the release in its pull request: set package.json and package-lock.json to ${version}, then run release again.`
     });
   }
-  const changelog = readText(join7(plugin.dir, "CHANGELOG.md"));
+  const changelog = readText(join8(plugin.dir, "CHANGELOG.md"));
   if (changelog === void 0) {
     findings.push({ id: "KIT_RELEASE.changelog", level: "error", path: "CHANGELOG.md", message: "CHANGELOG.md is missing", fix: `Add a "## [${version}]" section in the release pull request.` });
   } else if (!hasChangelogSection(changelog, version)) {
