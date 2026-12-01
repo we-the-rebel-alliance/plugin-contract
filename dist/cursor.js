@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.1.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
 import {
   CURSOR_VERSION,
   MAX_CURSOR_LENGTH,
@@ -7,8 +7,8 @@ import {
   canonicalScope,
   decodeBoundCursor,
   encodeBoundCursor
-} from "./chunks/chunk-TA2POAUE.js";
-import "./chunks/chunk-EI7FZBUR.js";
+} from "./chunks/chunk-FFNTFMPE.js";
+import "./chunks/chunk-R7H6FIK6.js";
 export {
   CURSOR_VERSION,
   MAX_CURSOR_LENGTH,

@@ -4,6 +4,16 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## 0.1.1 (2026-12-01)
+
+One sign-in page for every plugin, in the deployment's brand (D996).
+
+- **`accounts.signInPage`:** one self-contained HTML document for a plugin's OAuth callback page. It carries the
+  plugin's own title and body, escaped as text, and the brand's mark inline, with the light and dark lockups chosen by
+  `prefers-color-scheme`. It makes no external request and carries no script. `TOQAN_BRAND` is the default brand: the
+  name and the two horizontal lockups as inline SVG. A deployment replaces the brand whole through `brand`, so no page
+  names a product of ours beyond the brand it is given (#124).
+
 ## 0.1.0 (2026-11-28)
 
 The event envelope: every plugin captures its reads, acts, refusals and account changes in one CloudEvents 1.0 envelope,

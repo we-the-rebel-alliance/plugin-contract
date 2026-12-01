@@ -282,6 +282,32 @@ events.record(accountStatuses(profiles, signals))
   `register`'s `telemetry` wiring to keep one log. A log that cannot be written leaves `record` silent and the status
   answer unchanged.
 
+## Sign-in page
+
+A plugin that serves its own OAuth callback page uses `signInPage` for it: one self-contained HTML document with the
+brand's mark, the plugin's own title and body, and nothing else. The page makes no external request and carries no
+script. The title and body are escaped as text.
+
+```ts
+import { signInPage } from "@we-the-rebel-alliance/plugin-contract/accounts"
+
+const html = signInPage({
+  title: "Waiting for Google sign-in",
+  body: "Finish the sign-in in the tab that opened, then come back here.",
+})
+```
+
+`TOQAN_BRAND` is the default brand: the brand's name and its two horizontal lockups as inline SVG, one for a light
+ground and one for a dark one, chosen by `prefers-color-scheme`. Each mark carries the brand's name as its `alt` and
+`aria-label`. A deployment replaces the brand whole with its own product profile:
+
+```ts
+signInPage({ title, body, brand: { name, markLight, markDark } })
+```
+
+A brand's marks are markup from the deployment's own profile, so they are drawn as given; they are not provider text.
+The page names no product of ours beyond the brand it is given.
+
 ## Two accounts, end to end
 
 The two aliases keep independent names, profiles, statuses, resolutions and cursors.
@@ -330,4 +356,5 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `resolveAccount`, `aliasesSentence`, `AccountCode`, `ResolvedAccount` | resolve the `account` of a call, and write its next step |
 | `ACCOUNT_STATES`, `accountStatus`, `accountStatuses`, `IDENTITY_MAX`, `NO_ACCOUNTS`, `REASON_MAX`, `redactReason`, `STATUS_SCHEMA`, `AccountCredential`, `AccountIdentity`, `AccountSignal`, `AccountState`, `AccountStatus` | status per alias, with every credential it names, a redacted reason and its owner, and the JSON Schema of the `status` answer |
 | `statusAnswer`, `StatusInput`, `StatusAnswer` | the whole `status` answer from the manifest, the versions, the account states, the problems and the unguarded agents |
+| `signInPage`, `SignInPageInput`, `TOQAN_BRAND`, `SignInBrand` | one self-contained callback page in the deployment's brand, its input, and the default brand |
 | `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |
