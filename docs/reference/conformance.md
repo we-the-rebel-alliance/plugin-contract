@@ -172,10 +172,17 @@ needs one says so:
   "events": { "emitted": ["changed"], "status": {} },
   "actions": [{ "id": "acme.feed.post", "preview": { "answer": {} }, "commit": { "answer": {} } }],
   "grants": { "publicKey": "-----BEGIN PUBLIC KEY-----…", "cases": [] },
-  "rpc": { "calls": [{ "method": "post", "ask": "denied", "expect": { "code": "PERMISSION_DENIED" } }] },
+  "rpc": {
+    "inputs": { "post": { "text": "hello" } },
+    "calls": [{ "method": "post", "ask": "denied", "expect": { "code": "PERMISSION_DENIED" } }]
+  },
   "pinned": { "events_list": "41 of 44 sessions call it" }
 }
 ```
+
+`rpc.inputs` is the input T1 replays for each method. `plugin-kit record` redacts it like the rest of the fixture, with
+one exception: a value under a personal key is kept when the method's declared input schema fixes it by `pattern`,
+`enum` or `const`, so a non-personal name such as a theme name can be recorded and replayed (see [`record`](kit.md#record)).
 
 `plugin-kit record` writes and redacts the file; `record: true` lets a plugin run the kit while it is still being
 written. `test/fixtures/fixture-plugin/` is the kit's own real plugin: it has write, send and delete methods, a plan and

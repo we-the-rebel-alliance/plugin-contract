@@ -9,7 +9,7 @@
  *   sources    per source id: events cases, probe, details, suggest, snapshot and the reasons a page check does not apply
  *   events     the bus events a recorded test emitted, and the status answer
  *   grants     a host public key and the recorded grant cases (#40)
- *   rpc        the inputs whose non-read calls were refused without an ask (LD-5)
+ *   rpc        the inputs T1 replays, and the calls whose non-read call was refused without an ask (LD-5)
  *   pinned     the session evidence for a pinned method (standard §0.2)
  *
  * A section a fixture omits is not silently passed: the check that needs it says so, or `record: true` turns it into a

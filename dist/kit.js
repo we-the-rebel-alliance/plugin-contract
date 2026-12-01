@@ -20,7 +20,8 @@ import "./chunks/chunk-LQVFGS55.js";
 import "./chunks/chunk-TGGVTLET.js";
 import "./chunks/chunk-WNIJKUHB.js";
 import {
-  checkManifest
+  checkManifest,
+  readInstalledManifest
 } from "./chunks/chunk-AWBKLLW6.js";
 import "./chunks/chunk-ZYFH5Y74.js";
 import {
@@ -850,7 +851,7 @@ function isEvent(value) {
 }
 var withoutHash = (event) => Object.fromEntries(Object.entries(event).filter(([key]) => key !== "hash"));
 function redactFixture(value, options) {
-  const redacted = redactValue(value, [], { publicKey: options.publicKey, verifiedTokens: options.verifiedTokens });
+  const redacted = redactValue(value, [], { publicKey: options.publicKey, verifiedTokens: options.verifiedTokens, isIdentifier: options.isIdentifier });
   const findings = [];
   const walk = (before, after, path) => {
     if (Array.isArray(before) && Array.isArray(after)) return after.map((item, index) => walk(before[index], item, path));
@@ -885,6 +886,31 @@ function redactFixture(value, options) {
   };
   return { value: walk(value, redacted, []), findings };
 }
+function declaredInput(schema, path) {
+  let current = schema;
+  for (const key of path) {
+    if (typeof current !== "object" || current === null || Array.isArray(current)) return void 0;
+    const properties = current["properties"];
+    if (typeof properties !== "object" || properties === null || Array.isArray(properties)) return void 0;
+    current = properties[key];
+  }
+  return typeof current === "object" && current !== null && !Array.isArray(current) ? current : void 0;
+}
+function declaredIdentifier(manifest, method, path, value) {
+  const schema = declaredInput(manifest.methods[method]?.input, path);
+  if (schema === void 0) return false;
+  const pattern = schema["pattern"];
+  if (typeof pattern === "string" && new RegExp(pattern).test(value)) return true;
+  if (schema["const"] === value) return true;
+  const values = schema["enum"];
+  return Array.isArray(values) && values.includes(value);
+}
+function identifiersOf(directory) {
+  const installed = readInstalledManifest(directory);
+  if (!installed.ok) return void 0;
+  const manifest = installed.value.manifest;
+  return (method, path, value) => declaredIdentifier(manifest, method, path, value);
+}
 function redactValue(value, path = [], context = {}) {
   if (path.length === 2 && path[0] === "grants" && path[1] === "cases" && typeof value === "object" && value !== null && !Array.isArray(value)) {
     const token = value["token"];
@@ -912,6 +938,12 @@ function redactValue(value, path = [], context = {}) {
     }
     const keepsStatusName = key === "name" && path.length === 2 && path[0] === "events" && path[1] === "status";
     if (PERSONAL_KEY.test(key) && !keepsStatusName) {
+      const replayMethod = path.length >= 3 && path[0] === "rpc" && path[1] === "inputs" ? path[2] : void 0;
+      const isReplayIdentifier = replayMethod !== void 0 && typeof item === "string" && redactText(item) === item && context.isIdentifier?.(replayMethod, [...path.slice(3), key], item) === true;
+      if (isReplayIdentifier) {
+        result[key] = item;
+        continue;
+      }
       result[key] = PLACEHOLDER.personal;
       continue;
     }
@@ -966,7 +998,7 @@ async function runRecord(context, options) {
   if (options.account !== void 0 && !aliases.includes(options.account)) {
     throw new KitError("KIT_ACCOUNT_UNKNOWN", `the fixture records no account alias ${JSON.stringify(options.account)}`, `record one of ${aliases.length === 0 ? "the fixture's aliases" : aliases.join(", ")}, or pass --account with one of them`);
   }
-  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value) });
+  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value), isIdentifier: identifiersOf(context.dir) });
   const redacted = redaction.value;
   const output = `${JSON.stringify(redacted, null, 2)}
 `;
