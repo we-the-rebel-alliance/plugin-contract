@@ -142,7 +142,7 @@ export interface StatusInput {
   readonly accounts: readonly AccountStatus[]
   /** Why the plugin is not ready before any account is asked: a failed registration, an unreadable agent list. */
   readonly problems?: readonly string[] | undefined
-  /** The agents whose rules no longer give every generated rule its effect: `await call.unguardedAgents()`. */
+  /** The agents whose own rules are wider than a generated rule: `await call.unguardedAgents()`. */
   readonly unguardedAgents: UnguardedAgentsResult
 }
 

@@ -44,10 +44,11 @@ first `*` on `*` with effect `allow`. The base allow therefore cannot override a
 the person or an app adds later still wins for one method.
 
 The transform runs when the plugin loads. An agent registered later does not receive the rules: OpenCode gives a
-transform no event for it. `unguardedAgents(agents, rules)` evaluates each generated rule with the same last-match-wins order, so it names every
-agent that lacks a rule or whose later rule widens a generated `ask` or `deny` (for example a config `"*": "allow"`
-appended after them). Status reports the ids as `unguardedAgents` (contract §11). Nothing patches a later agent behind
-the person's back.
+transform no event for it. `unguardedAgents(agents, rules)` evaluates each generated rule with the same last-match-wins
+order, so it names every agent whose own rules are wider than a generated `ask` or `deny`, whether the agent lacks the
+rule (an agent that appears later) or a later rule widens it (for example a config `"*": "allow"` appended after them).
+An agent whose rules deny the plugin's tools is not named. Status reports the ids as `unguardedAgents` (contract §11). Nothing
+patches a later agent behind the person's back.
 
 ## Per-alias names
 

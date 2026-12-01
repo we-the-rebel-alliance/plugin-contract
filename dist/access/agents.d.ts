@@ -43,9 +43,9 @@ export interface AccessRequest {
  */
 export declare function withRules(permissions: readonly PermissionRule[], additions: readonly PermissionRule[]): PermissionRule[];
 /**
- * The agent ids whose rules no longer give every generated rule its effect. An agent registered after the plugin
- * loaded, or one whose later rule widens a generated `ask` or `deny`, is named here; status reports it and the plugin
- * never patches it.
+ * The agent ids whose rules give a generated rule a wider effect than it asked for. An agent whose later rule widens a
+ * generated `ask` or `deny` is named here, and so is an agent registered after the plugin loaded whose own rules are
+ * wider; one that denies everything is not. Status reports the ids and the plugin never patches the agent.
  */
 export declare function unguardedAgents(agents: readonly AgentLike[], rules: readonly PermissionRule[]): readonly string[];
 /**

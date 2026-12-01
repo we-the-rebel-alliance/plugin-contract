@@ -7,7 +7,8 @@
  *
  * `rulesFor` derives one rule per method from the level and each method's `class` and `effect`: `<name>.<method>` on
  * `*`, and `<server>_<tool>` for a pass-through MCP method. `applyAccess` inserts them into every agent after its base
- * allow. An agent that appears later lacks them; `unguardedAgents` names it for status, and nothing patches it.
+ * allow. An agent that appears later lacks them; `unguardedAgents` names it for status when its own rules are wider,
+ * and nothing patches it.
  *
  * The grant side (`sessionRules`, `actSessionRules`, `detailRules`, `probeRules`) is here because it is the same rules
  * language: a fenced session denies everything, then allows exactly one grant. `docs/reference/access.md` is the guide.

@@ -185,10 +185,10 @@ var rank = (effect) => effect === "allow" ? 2 : effect === "ask" ? 1 : 0;
 var concrete = (action) => action.replaceAll("*", "x").replaceAll("?", "x");
 function overridden(agent, rule) {
   const index = agent.permissions.findIndex((held) => sameRule(held, rule));
-  if (index === -1) return true;
   const action = concrete(rule.action);
   if (rank(evaluate(agent.permissions, action, rule.resource)) > rank(rule.effect)) return true;
-  for (const later of agent.permissions.slice(index + 1)) {
+  const own = index === -1 ? agent.permissions : agent.permissions.slice(index + 1);
+  for (const later of own) {
     if (rank(later.effect) <= rank(rule.effect)) continue;
     if (later.resource === "*") continue;
     if (matches(later.action, action) || matches(rule.action, concrete(later.action))) return true;
