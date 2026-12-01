@@ -45,7 +45,9 @@ describe("plugin-kit's command line", () => {
       assert.equal(answer.out, "| acme | `acme-plugin` | v0.0.0 | — | acme.feed (events: message) | send | bus | 5 min | — | supported |\n")
       const json = await run(["supported", "--dir", plugin.dir, "--wave", "pilot", "--status", "planned", "--json"])
       assert.equal(json.code, 0)
-      const parsed = JSON.parse(json.out) as { cells: string[]; row: string }
+      const parsed = JSON.parse(json.out) as { headers: string[]; cells: string[]; row: string }
+      assert.equal(parsed.headers[2], "Tag")
+      assert.equal(parsed.headers.length, 10)
       assert.deepEqual(parsed.cells.slice(8), ["pilot", "planned"])
       assert.match(parsed.row, /\| pilot \| planned \|$/)
     } finally {

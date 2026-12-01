@@ -102,6 +102,10 @@ describe("the SUPPORTED.md matrix", () => {
     for (const name of ["docusign", "catalog"]) assert.equal(names.filter((found) => found === name).length, 1)
   })
 
+  test("names the contract version every row was read at", () => {
+    assert.match(matrix, /^Contract: `plugin-contract` \*\*v0\.1\.1\*\*\./m)
+  })
+
   test("every row names a released tag", () => {
     for (const cells of pluginRows(matrix)) assert.match(cells[2] ?? "", /^v\d+\.\d+\.\d+$/, `the ${cells[0]} row names its tag`)
   })
