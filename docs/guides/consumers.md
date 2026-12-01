@@ -344,7 +344,7 @@ class is a change.
 
 A method's `effect` may ask or deny where the level would allow; there is no `allow`, so a method can never widen the
 level. A person's choice for one tool wins. The plugin installs the rules into every agent; an agent that appears later
-is reported as unguarded and is never patched behind the person's back.
+is reported as unguarded when its own rules are wider, and is never patched behind the person's back.
 
 A read or act also needs the grant's fence to allow it: `read` compiles the grant to a session that denies everything,
 then allows that source's method and its operations for the granted account. `act` does the same for one phase at a

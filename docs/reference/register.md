@@ -66,10 +66,10 @@ vendor's server owns its tool, so this module does not register or proxy it. Its
 so the action is `<server>_getJiraIssue`, not a lowercased rewrite.
 
 A handler needs no state of its own. `call.bus` is the writer from the one RPC registration, and
-`call.unguardedAgents()` asks the host for the agents whose rules no longer give every generated rule its effect; it
-answers `{ ok: true, agents }` or `{ ok: false, error }` and never throws, so a status handler passes the result
-straight to `statusAnswer`. A handler gets no access registration: nothing on the call can change the rules. Status
-reads its agent answer from the call, so nothing is written after `register` returns.
+`call.unguardedAgents()` asks the host for the agents whose own rules are wider than a generated rule; it answers
+`{ ok: true, agents }` or `{ ok: false, error }` and never throws, so a status handler passes the result straight to
+`statusAnswer`. A handler gets no access registration: nothing on the call can change the rules. Status reads its agent
+answer from the call, so nothing is written after `register` returns.
 
 ## Doors 1–3
 

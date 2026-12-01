@@ -9,10 +9,10 @@
  * still decides one method, and the base allow does not override a generated `ask` or `deny`.
  *
  * `applyAccess` patches the agents that exist when the plugin loads. An agent registered later does not receive the
- * rules, because OpenCode gives a transform no event for a later agent; `unguardedAgents` names it for status, and the
- * plugin never patches it behind the person's back. Agent rules are appended after global rules
- * (`core/src/config/plugin/agent.ts:63-72`), so a later config `"*": "allow"` is exactly the widening
- * `unguardedAgents` reports.
+ * rules, because OpenCode gives a transform no event for a later agent; `unguardedAgents` names it for status when its
+ * own rules are wider than the generated ones, and the plugin never patches it behind the person's back. Agent rules
+ * are appended after global rules (`core/src/config/plugin/agent.ts:63-72`), so a later config `"*": "allow"` is
+ * exactly the widening `unguardedAgents` reports.
  */
 import type { Plugin } from "@opencode/plugin"
 import { accountsOf } from "../accounts.ts"
@@ -87,18 +87,22 @@ const rank = (effect: PermissionRule["effect"]): number => (effect === "allow" ?
 const concrete = (action: string): string => action.replaceAll("*", "x").replaceAll("?", "x")
 
 /**
- * True when the agent's rules no longer give `rule` the effect it generated. OpenCode's last matching rule wins, so a
- * later `{ action: "*", resource: "*", effect: "allow" }` appended by configuration widens a generated `ask` or `deny`;
- * a later narrower rule is the person's choice and does not unguard the agent.
+ * True when the agent's rules give `rule` a wider effect than it generated. OpenCode's last matching rule wins, so a
+ * later `{ action: "*", resource: "*", effect: "allow" }` appended by configuration widens a generated `ask` or `deny`,
+ * and a narrower rule is the person's choice and does not unguard the agent.
+ *
+ * An agent that holds no generated rule is judged the same way: its own rules decide from the start. An agent that
+ * denies everything is narrower than the generated effect and is not named; one that allows everything is wider and is.
  */
 function overridden(agent: AgentLike, rule: PermissionRule): boolean {
   const index = agent.permissions.findIndex((held) => sameRule(held, rule))
-  if (index === -1) return true
   const action = concrete(rule.action)
   if (rank(evaluate(agent.permissions, action, rule.resource)) > rank(rule.effect)) return true
   // A later rule on a specific resource can widen the generated rule for that resource even though `*` still reads the
-  // generated effect. Name the agent too; a narrower later rule is the person's choice.
-  for (const later of agent.permissions.slice(index + 1)) {
+  // generated effect. Name the agent too; a narrower later rule is the person's choice. With no generated rule, every
+  // rule the agent holds is its own, so the whole list is scanned.
+  const own = index === -1 ? agent.permissions : agent.permissions.slice(index + 1)
+  for (const later of own) {
     if (rank(later.effect) <= rank(rule.effect)) continue
     if (later.resource === "*") continue
     if (matches(later.action, action) || matches(rule.action, concrete(later.action))) return true
@@ -107,9 +111,9 @@ function overridden(agent: AgentLike, rule: PermissionRule): boolean {
 }
 
 /**
- * The agent ids whose rules no longer give every generated rule its effect. An agent registered after the plugin
- * loaded, or one whose later rule widens a generated `ask` or `deny`, is named here; status reports it and the plugin
- * never patches it.
+ * The agent ids whose rules give a generated rule a wider effect than it asked for. An agent whose later rule widens a
+ * generated `ask` or `deny` is named here, and so is an agent registered after the plugin loaded whose own rules are
+ * wider; one that denies everything is not. Status reports the ids and the plugin never patches the agent.
  */
 export function unguardedAgents(agents: readonly AgentLike[], rules: readonly PermissionRule[]): readonly string[] {
   return agents

@@ -206,28 +206,52 @@ describe("generating access into agents", () => {
     assert.equal(evaluate(narrowed, "demo.send_message"), "allow")
   })
 
-  test("applying twice adds nothing twice, and an agent that appears later is named, never patched", async () => {
+  test("applying twice adds nothing twice, and an agent that appears later with wider rules is named, never patched", async () => {
     const list = agents()
     const { ctx } = context(list)
-    const first = await applyAccess(ctx, { manifest: demo, options: {} })
-    const second = await applyAccess(ctx, { manifest: demo, options: {} })
+    const first = await applyAccess(ctx, { manifest: demo, options: { access: "ask-changes" } })
+    const second = await applyAccess(ctx, { manifest: demo, options: { access: "ask-changes" } })
     assert.equal(list[0]!.permissions.filter((rule) => rule.action === "demo.events_list").length, 1)
     assert.deepEqual(second.rules, first.rules)
     const later: AgentLike = { id: "reviewer", permissions: [{ action: "*", resource: "*", effect: "allow" }] }
-    assert.deepEqual(unguardedAgents([...list, later], first.rules), ["reviewer"])
+    assert.deepEqual(unguardedAgents([...list, later], first.rules), ["reviewer"], "the later agent allows what the generated rules ask")
     assert.deepEqual(unguardedAgents(list, first.rules), [])
+    const laterNarrow: AgentLike = { id: "reviewer-narrow", permissions: [{ action: "*", resource: "*", effect: "deny" }] }
+    assert.deepEqual(unguardedAgents([...list, laterNarrow], first.rules), [], "a later agent that denies the writes is not named")
   })
 
-  test("unguardedAgents names an agent whose later rule widens a generated ask or deny, not one that narrows", async () => {
+  test("unguardedAgents names an agent whose rules are wider than a generated ask or deny, not one that narrows", async () => {
     const list = agents()
     const { ctx } = context(list)
     const access = await applyAccess(ctx, { manifest: demo, options: { access: "read-only" } })
     const widened: AgentLike = { id: "widened", permissions: [...list[0]!.permissions, { action: "*", resource: "*", effect: "allow" }] }
     const narrowed: AgentLike = { id: "narrowed", permissions: [...list[0]!.permissions, { action: "*", resource: "*", effect: "deny" }] }
     const missing: AgentLike = { id: "missing", permissions: [{ action: "*", resource: "*", effect: "allow" }] }
+    // An agent registered after the plugin loaded holds no generated rule: its own rules decide, as a later one does.
+    const missingDenyAll: AgentLike = { id: "missing-deny-all", permissions: [{ action: "*", resource: "*", effect: "deny" }] }
+    const missingOtherTools: AgentLike = {
+      id: "missing-other-tools",
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "read", resource: "*", effect: "allow" },
+        { action: "edit", resource: "*.env", effect: "allow" },
+      ],
+    }
+    const missingSpecific: AgentLike = { id: "missing-specific", permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "demo.send_message", resource: "work:*", effect: "allow" }] }
+    const missingSpecificNarrow: AgentLike = {
+      id: "missing-specific-narrow",
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "demo.events_list", resource: "*", effect: "allow" },
+        { action: "demo.events_list", resource: "work:*", effect: "deny" },
+      ],
+    }
     const specific: AgentLike = { id: "specific", permissions: [...list[0]!.permissions, { action: "demo.send_message", resource: "work:*", effect: "allow" }] }
     const specificNarrow: AgentLike = { id: "specific-narrow", permissions: [...list[0]!.permissions, { action: "demo.send_message", resource: "work:*", effect: "deny" }] }
-    assert.deepEqual(unguardedAgents([widened, narrowed, missing, specific, specificNarrow], access.rules), ["missing", "specific", "widened"])
+    assert.deepEqual(
+      unguardedAgents([widened, narrowed, missing, missingDenyAll, missingOtherTools, missingSpecific, missingSpecificNarrow, specific, specificNarrow], access.rules),
+      ["missing", "missing-specific", "specific", "widened"],
+    )
   })
 
   test("an invalid access option is a problem, not a wider default", async () => {

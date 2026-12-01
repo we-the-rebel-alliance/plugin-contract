@@ -12,13 +12,13 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-7PVD3LDV.js";
+} from "./chunks/chunk-NX5TYLMV.js";
 import "./chunks/chunk-ZC7YQTK7.js";
 import "./chunks/chunk-7RMNBDBG.js";
-import "./chunks/chunk-65H4N2X7.js";
+import "./chunks/chunk-DZWRPRJL.js";
 import "./chunks/chunk-LQVFGS55.js";
 import "./chunks/chunk-TGGVTLET.js";
-import "./chunks/chunk-UW3DX6DL.js";
+import "./chunks/chunk-WNIJKUHB.js";
 import {
   checkManifest
 } from "./chunks/chunk-AWBKLLW6.js";

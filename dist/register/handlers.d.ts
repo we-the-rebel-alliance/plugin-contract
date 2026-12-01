@@ -29,7 +29,7 @@ export interface MethodCall {
     readonly plan?: unknown;
     /** The typed bus writer, always present: `register` builds it from its one RPC registration (contract §10). */
     readonly bus: Bus;
-    /** The agents whose rules no longer give every generated rule its effect, asked when the call needs them. */
+    /** The agents whose own rules are wider than a generated rule, asked when the call needs them. */
     unguardedAgents(): Promise<UnguardedAgentsResult>;
     readonly door: Door;
 }
