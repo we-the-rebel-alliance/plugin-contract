@@ -212,6 +212,28 @@ The plugin side is `busEvents(name)`: `register` places it on its one RPC regist
 it, which is `registration.bus` and every handler's `call.bus`. An app never calls `busEvents`; it filters with
 `busEventType` and decodes with `readBusEvent`.
 
+### Tool listings
+
+An app lists each plugin's tools once and keeps the listing until an event may have changed it. `manifest.toolList`
+says what it may skip, so a fleet of plugins does not re-list all of them on one sign-in (#142):
+
+| `toolList` | What the host does |
+|---|---|
+| absent | today's behaviour: list again on any credential or server event |
+| `{ "stable": true }` | keep the listing for the plugin's whole life; no event changes it |
+| `{ "changesOn": ["sign_in", …] }` | list again only on one of those events; every other event leaves the listing alone |
+
+The events are `TOOL_LIST_EVENTS`: `sign_in`, `sign_out`, `account_change` and `credential_refresh` (contract §4). They
+belong to the plugin that declares them: a sign-in on another plugin never clears this plugin's listing, and an event
+outside the declared list never clears it.
+
+A credential event may carry an integration id and a credential id, and no server. Tie it to the one server it belongs
+to with the plugin's own status (contract §5 and §11): the event's `integrationID` matches an alias's `integrationID`
+or `server`, and its `credentialID` matches an entry in that alias's `credentials`. The alias found names the one
+server, and only that server's listing is cleared. An event that matches no alias cannot be tied to a server, so the
+host keeps the default: it clears every listing for that plugin and lists them again, as it does for a plugin that
+declares nothing. Only an event the host can tie to a server is narrowed to that one server's listing.
+
 ## 4. Act: preview, then commit
 
 A write is an action with a `preview` and a `commit`. The preview calls the action's `plans: true` method and writes

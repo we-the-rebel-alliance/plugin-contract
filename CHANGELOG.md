@@ -13,6 +13,15 @@ A shortfall says what an account cannot do yet, and what allows it (contract §1
   `provider_admin` or `none`. `read` and `act` carry them on `ReadFailure`, and conformance refuses a recorded
   `SCOPE_MISSING` without one, or a `fix` outside the four (#139).
 
+A plugin can say whether its tool list is stable, and which events change it (#142).
+
+- **`capabilities.toolList`:** `{ "stable": true }` fixes the list for the plugin's whole life;
+  `{ "changesOn": ["sign_in", "sign_out", "account_change", "credential_refresh"] }` names the closed list of events
+  that change it. An event outside the list never clears the listing, and an event on another plugin never clears this
+  one's. Absent, a host keeps today's behaviour and may list again on any event. Contract §5 now says how a host ties a
+  credential event, which names an integration and a credential, to the one server it belongs to: one the host can tie
+  clears only that server's listing, and one it cannot tie clears every listing for that plugin.
+
 ## 0.1.1 (2026-12-01)
 
 One sign-in page for every plugin, in the deployment's brand (D996).

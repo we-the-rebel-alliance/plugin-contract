@@ -45,6 +45,7 @@ app ignores and no app may require.
 | `accounts` | no | How accounts work (§5). Absent: the plugin signs in to nothing. |
 | `options` | yes | JSON Schema 2020-12 of the plugin's options. Must include `access`. |
 | `methods` | yes | Every callable, including pass-through MCP tools. |
+| `toolList` | no | Whether the tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event. |
 | `guestTools` | no | Tools a plugin's helper adds on another machine, such as the guest's `done` tool. Names for T0, not methods this plugin registers. |
 | `sources` | yes | The reads an app can bind to. May be empty for a tools-only plugin. |
 | `actions` | yes | The writes an app can offer a person. May be empty. |
@@ -161,6 +162,43 @@ Rules:
 - `mcp:*` is a wildcard and carries no `description` or `input`; an `mcp:<tool>` row may carry them as the plugin's own claim from the vendor's tool definition, which T1 does not check because the vendor's server owns the tool.
 - A tools-only plugin over a vendor's MCP server declares `mcp:*` and `mcp:<tool>` rows, with `sources` and `actions` empty (contract §6). It marks a tool that reaches someone or costs money with its class and `effect: "ask"`. `methods.mcp-wildcard` warns only about a row that has the same class, `effect` and `operations` as `mcp:*`; a row that differs is kept, in either direction, so a plugin's reviewer is the check on a row that lowers a tool's class below `mcp:*`.
 - `guestTools` names the tools a plugin's helper adds on another machine, such as the guest's `done` tool. They are not methods this plugin registers: T0 accepts `<plugin>_<guestTool>` in a skill, and the name must not collide with a declared method.
+
+### `toolList`
+
+A host lists a plugin's tools and keeps the listing. When it cannot tell what a credential or server event changed, it
+clears the listing and lists again. A plugin that knows declares it once, so the host can skip what cannot have changed
+(#142):
+
+```json
+"toolList": { "stable": true }
+```
+
+```json
+"toolList": { "changesOn": ["sign_in", "sign_out"] }
+```
+
+| Field | Meaning |
+|---|---|
+| `stable` | `true`: the list is fixed for the plugin's whole life, and no event changes it. |
+| `changesOn` | The closed list of events that change the list: at least one, no repeat. An event outside it never clears the listing. |
+
+The events are:
+
+| Event | When it happens |
+|---|---|
+| `sign_in` | An account became ready. |
+| `sign_out` | An account stopped being ready. |
+| `account_change` | An account was added or removed, or an alias's active account changed. |
+| `credential_refresh` | The credential behind an account was renewed or replaced. |
+
+- A declaration names `stable` or `changesOn`, never both, and neither is empty.
+- An event outside `TOOL_LIST_EVENTS` is refused.
+- Absent: a host keeps today's behaviour and may list again on any event.
+- A host clears only the listing of the plugin the event belongs to, and, for a credential event the host can tie to
+  one server, only that server's listing (contract §5). An event that matches no alias cannot be tied to a server, so
+  the host keeps the default: it clears every listing for that plugin and lists them again, as it does for a plugin
+  that declares nothing. An event on another plugin never clears this one's listing.
+- The declaration is part of the manifest hash, so a change from stable to changing asks the person again.
 
 ### `sources`
 
@@ -363,6 +401,7 @@ that a URL is:
     "send_message": { "class": "send", "commits": "plan_send", "accounts": "optional", "operations": ["example.messages.create"] },
     "mcp:*": { "class": "read" }
   },
+  "toolList": { "changesOn": ["sign_in", "sign_out"] },
   "sources": [
     {
       "id": "example.messages",
@@ -415,5 +454,5 @@ that a URL is:
 |---|---|
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
 | `findAction`, `findMethod`, `findSource`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the host-range predicate and the published limits |
-| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
-| `ActionEffect`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `Vendor` | the manifest's types |
+| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
+| `ActionEffect`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
