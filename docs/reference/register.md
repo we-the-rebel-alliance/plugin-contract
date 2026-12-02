@@ -202,11 +202,28 @@ Every failure reads `CODE: What happened. Next step: What to do.` (contract §12
 | `PERMISSION_DENIED` | A rule denies the call, an ask is rejected, or a non-read RPC call has no ask or grant. |
 | `GRANT_INVALID` | A grant did not verify, for any reason the verifier publishes. |
 | `NEEDS_SIGN_IN` | A handler reports a sign-in failure with the contract's own code. |
+| `SCOPE_MISSING` | A handler reports a scope the account has not confirmed, with `account` and `shortfall`. |
 | `UNAVAILABLE` | Any other handler failure, cut to one line and redacted. |
 
 `register` maps a handler's own refusal (an error with `code`, `next` and `what`, or a `RegisterError`) to itself. A
 code the table does not hold is `UNAVAILABLE`. A sign-in failure must use `NEEDS_SIGN_IN`; an older transport's
 `AUTH_REQUIRED` is not a contract code and is reported as `UNAVAILABLE`.
+
+A `SCOPE_MISSING` refusal carries the alias and its shortfall, and `refusalOf` reads both from a thrown error's `data`
+(contract §12). The RPC failure's `data` carries them too, so a host acts on the `fix` with no code for the plugin:
+
+```ts
+import { refusal, RegisterError } from "@we-the-rebel-alliance/plugin-contract/register"
+
+throw new RegisterError(
+  refusal("SCOPE_MISSING", "the work account cannot change calendar events", "Sign in again with write access.", {
+    account: "work",
+    shortfall: { what: "Google Calendar: change your events", fix: "sign_in", signIn: { access: "write" } },
+  }),
+)
+```
+
+A shortfall's `what` is redacted and cut to one line of 160 characters, and a `fix` outside the four values is dropped.
 
 ## Telemetry
 

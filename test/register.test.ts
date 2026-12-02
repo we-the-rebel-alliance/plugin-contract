@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { sessionRules } from "../src/access.ts"
 import { signGrant } from "../src/grant.ts"
 import { manifestHash, checkManifest, type Manifest } from "../src/manifest.ts"
-import { assertHost, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
+import { assertHost, refusal, RegisterError, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { PLAN_MAX_BYTES } from "../src/register/plans.ts"
 import { makeRpcHost, RpcDeclaredFailure, RpcFailure } from "./support/rpc-host.ts"
 import { agentRules, makeHarness } from "./support/register-context.ts"
@@ -300,6 +300,28 @@ describe("register: error mapping", () => {
       return true
     })
     await assert.rejects(h.tools.get("demo_fail_plain")!.tool.execute({}, context()), /^Error: UNAVAILABLE: fail_plain failed: the provider fell over\. Next step: /)
+  })
+
+  test("a SCOPE_MISSING refusal over RPC carries the account and its shortfall", async () => {
+    const h = makeHarness({ options: { accounts: { work: {}, personal: {} } } })
+    const shortfall = { what: "Demo: change a channel", fix: "sign_in" as const, signIn: { access: "write" } }
+    await register(
+      h.ctx,
+      demo,
+      handlers({
+        events_list: handler({
+          description: "List events.",
+          input: { type: "object", properties: { cursor: { type: "string" } }, additionalProperties: false },
+          run: async () =>
+            Promise.reject(new RegisterError(refusal("SCOPE_MISSING", "work cannot change a channel", "Sign in again with write access.", { account: "work", shortfall }))),
+        }),
+      }),
+    )
+    await assert.rejects(h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
+      assert.ok(error instanceof RpcDeclaredFailure)
+      assert.deepEqual(error.data, { code: "SCOPE_MISSING", next: "Sign in again with write access.", account: "work", shortfall })
+      return true
+    })
   })
 })
 

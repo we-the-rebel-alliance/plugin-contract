@@ -2,9 +2,9 @@
  * Status per account (contract §5 and §11).
  *
  * `status` lists every alias with a `state` of `ready`, `needs_sign_in` or `error`, the alias's OpenCode integration
- * or MCP server, every credential the plugin can read for it, and the owner once a probe has answered. A failure reason
- * is one line of at most 160 characters, redacted: no URL query string, no bearer token, no token-shaped text, no
- * control character. The library never echoes what a provider said.
+ * or MCP server, every credential the plugin can read for it, the owner once a probe has answered, and what the account
+ * cannot do yet. A failure reason and a shortfall's words are one line of at most 160 characters, redacted: no URL query
+ * string, no bearer token, no token-shaped text, no control character. The library never echoes what a provider said.
  *
  * `statusAnswer` assembles the whole answer, so a plugin's `status` handler is a short call to it with the versions,
  * the account states and the problems it already knows: no state kept between `register` and the handler, no shape
@@ -17,6 +17,23 @@ import type { AccountProfile } from "./profiles.ts"
 /** What an account can be. */
 export const ACCOUNT_STATES = ["ready", "needs_sign_in", "error"] as const
 export type AccountState = (typeof ACCOUNT_STATES)[number]
+
+/** Who can allow what an account lacks (contract §12). */
+export const SHORTFALL_FIXES = ["sign_in", "settings", "provider_admin", "none"] as const
+export type ShortfallFix = (typeof SHORTFALL_FIXES)[number]
+
+/**
+ * What an account lacks for one act, and what would allow it (contract §12). `what` is in the person's words, one line
+ * of at most 160 characters; `signIn` carries the answers to the plugin's own sign-in that would allow it.
+ */
+export interface Shortfall {
+  /** In the person's words: "Google Calendar: change your events". */
+  readonly what: string
+  /** Who can allow it. A host offers a sign-in only for `sign_in`. */
+  readonly fix: ShortfallFix
+  /** Answers to the plugin's own sign-in that would allow it, such as `{ access: "write" }`. */
+  readonly signIn?: Readonly<Record<string, unknown>> | undefined
+}
 
 /** The most characters an identity value takes (contract §11). */
 export const IDENTITY_MAX = 320
@@ -57,6 +74,8 @@ export interface AccountSignal extends AccountIdentity {
   readonly owner?: Owner | undefined
   /** Why it is not ready. Cut to one line of 160 characters, and redacted. */
   readonly reason?: string | undefined
+  /** What the account cannot do yet, and what would allow each. */
+  readonly shortfalls?: readonly Shortfall[] | undefined
 }
 
 /** One alias as status reports it. */
@@ -65,6 +84,8 @@ export interface AccountStatus extends AccountIdentity {
   readonly state: AccountState
   readonly owner?: Owner | undefined
   readonly reason?: string | undefined
+  /** What the account cannot do yet, and what would allow each. */
+  readonly shortfalls?: readonly Shortfall[] | undefined
 }
 
 /** The most characters a reason takes (contract §11). */
@@ -95,6 +116,15 @@ export function redactReason(reason: unknown): string {
   return text
 }
 
+/** One shortfall as status carries it: the person's words redacted and cut to one line. */
+function statusShortfall(shortfall: Shortfall): Shortfall {
+  return {
+    what: redactReason(shortfall.what),
+    fix: shortfall.fix,
+    ...(shortfall.signIn === undefined ? {} : { signIn: { ...shortfall.signIn } }),
+  }
+}
+
 /** One alias's status: its state, its identity when known, its owner, and a redacted one-line reason when it is not ready. */
 export function accountStatus(alias: string, signal: AccountSignal | undefined): AccountStatus {
   if (signal === undefined) return { alias, state: "needs_sign_in", reason: "Not signed in yet." }
@@ -116,6 +146,7 @@ export function accountStatus(alias: string, signal: AccountSignal | undefined):
         }),
     ...(signal.owner === undefined ? {} : { owner: signal.owner }),
     ...(signal.state === "ready" || signal.reason === undefined ? {} : { reason: redactReason(signal.reason) }),
+    ...(signal.shortfalls === undefined || signal.shortfalls.length === 0 ? {} : { shortfalls: signal.shortfalls.map(statusShortfall) }),
   }
 }
 
@@ -232,6 +263,20 @@ export const STATUS_SCHEMA: JsonSchema = {
           },
           owner: { type: "object", additionalProperties: true },
           reason: { type: "string", maxLength: REASON_MAX },
+          shortfalls: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                what: { type: "string", minLength: 1, maxLength: REASON_MAX },
+                fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+                signIn: { type: "object", additionalProperties: true },
+              },
+              required: ["what", "fix"],
+              additionalProperties: false,
+            },
+          },
         },
         required: ["alias", "state"],
         additionalProperties: false,

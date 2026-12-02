@@ -8,6 +8,7 @@
  *   accounts   the aliases, ACCOUNT_REQUIRED, ACCOUNT_UNKNOWN and a cursor another account may not use
  *   sources    per source id: events cases, probe, details, suggest, snapshot and the reasons a page check does not apply
  *   events     the bus events a recorded test emitted, and the status answer
+ *   refusals   the refusals a recorded test saw, each SCOPE_MISSING with its account and shortfall
  *   grants     a host public key and the recorded grant cases (#40)
  *   rpc        the inputs T1 replays, the identifiers among them, and the calls whose non-read call was refused
  *              without an ask (LD-5)
@@ -21,6 +22,7 @@ import { join } from "node:path"
 import type { RecordedAccounts } from "./accounts.ts"
 import type { RecordedSource } from "../events-conformance.ts"
 import type { RecordedEvents } from "./status.ts"
+import type { RecordedRefusal } from "./shortfalls.ts"
 import type { RecordedGrants, RecordedRpc } from "./grants.ts"
 
 /** One recorded action: the preview it answered and the commit it ran. */
@@ -38,6 +40,7 @@ export interface Fixture {
   readonly accounts?: RecordedAccounts | undefined
   readonly sources?: Readonly<Record<string, RecordedSource>> | undefined
   readonly events?: RecordedEvents | undefined
+  readonly refusals?: readonly RecordedRefusal[] | undefined
   readonly actions?: readonly RecordedAction[] | undefined
   readonly grants?: RecordedGrants | undefined
   readonly rpc?: RecordedRpc | undefined

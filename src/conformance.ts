@@ -30,6 +30,7 @@ import { hostFindings, inspectHost, UNSUPPORTED_HOST } from "./internal/conforma
 import { error, isOk, warning, type ConformanceReport, type Finding } from "./internal/conformance/report.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
+import { refusalFindings } from "./internal/conformance/shortfalls.ts"
 import { detailFindings, eventsFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
 
 export type { ConformanceReport, Finding } from "./internal/conformance/report.ts"
@@ -158,6 +159,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   }
 
   findings.push(...accountFindings(manifest, fixture?.accounts, { record }))
+  findings.push(...refusalFindings(manifest, fixture?.refusals, aliases))
   findings.push(...busFindings(manifest, fixture?.events, { record }))
   if (fixture?.events?.status === undefined) {
     findings.push(record ? warning("status.recorded", `${packageName} records no status answer`, { path: "fixtures/conformance.json" }) : error("status.recorded", `${packageName} records no status answer`, { path: "fixtures/conformance.json", fix: "Record status from one account." }))

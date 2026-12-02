@@ -4,10 +4,12 @@
  * A handler may throw a `RegisterError`, or any error carrying `code`, `next` and `what` (or a message that starts with
  * a code). The register maps it to the table: a code the table does not hold is `UNAVAILABLE`, and a sign-in failure
  * uses the contract's own `NEEDS_SIGN_IN`. There is no alias for an older transport's code. An unknown error is
- * `UNAVAILABLE`; both its what and its next step are cut to one line and redacted, so nothing echoes a credential.
+ * `UNAVAILABLE`; both its what and its next step are cut to one line and redacted, so nothing echoes a credential. A
+ * `SCOPE_MISSING` refusal also carries the account alias and its shortfall (contract §12).
  */
-import { redactReason } from "../accounts.ts"
+import { redactReason, type Shortfall } from "../accounts.ts"
 import { errorCodeOf, type ErrorCode } from "../internal/events.ts"
+import { shortfallOf } from "../internal/shortfall.ts"
 
 /** A call that did not run, or whose answer was refused. */
 export interface Refusal {
@@ -18,6 +20,10 @@ export interface Refusal {
   readonly next: string
   /** `CODE: what happened. Next step: what to do.` */
   readonly message: string
+  /** On `SCOPE_MISSING`: the alias whose account lacks it. */
+  readonly account?: string | undefined
+  /** On `SCOPE_MISSING`: what the account lacks, and what allows it. */
+  readonly shortfall?: Shortfall | undefined
 }
 
 /** A refusal a handler may throw; the register reads its `refusal`. */
@@ -31,15 +37,23 @@ export class RegisterError extends Error {
   }
 }
 
-/** Build a refusal, keeping exactly one full stop between its parts. */
-export function refusal(code: ErrorCode, what: string, next: string): Refusal {
-  const clean = what.replace(/[.\s]+$/, "")
-  return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}` }
+/** What a refusal carries beside its sentence: an account and a shortfall only on `SCOPE_MISSING` (contract §12). */
+function carried(code: ErrorCode, details: Pick<Refusal, "account" | "shortfall">): Pick<Refusal, "account" | "shortfall"> {
+  if (code !== "SCOPE_MISSING") return {}
+  const account = typeof details.account === "string" && details.account !== "" ? details.account : undefined
+  const shortfall = shortfallOf(details.shortfall)
+  return { ...(account === undefined ? {} : { account }), ...(shortfall === undefined ? {} : { shortfall }) }
 }
 
-/** Throw a refusal. */
-export function refuse(code: ErrorCode, what: string, next: string): never {
-  throw new RegisterError(refusal(code, what, next))
+/** Build a refusal, keeping exactly one full stop between its parts. */
+export function refusal(code: ErrorCode, what: string, next: string, details: Pick<Refusal, "account" | "shortfall"> = {}): Refusal {
+  const clean = what.replace(/[.\s]+$/, "")
+  return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) }
+}
+
+/** Throw a refusal. A `SCOPE_MISSING` refusal carries the account and its shortfall. */
+export function refuse(code: ErrorCode, what: string, next: string, details: Pick<Refusal, "account" | "shortfall"> = {}): never {
+  throw new RegisterError(refusal(code, what, next, details))
 }
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
@@ -63,7 +77,10 @@ export function refusalOf(error: unknown): Refusal | undefined {
   const what = typeof record["what"] === "string" ? record["what"] : (fromMessage?.[1] ?? message.replace(/^[A-Z][A-Z0-9_]*:\s*/, ""))
   const step = next ?? fromMessage?.[2]
   if (step === undefined || step.trim() === "") return undefined
-  return refusal(code, redactReason(what), redactReason(step))
+  // A SCOPE_MISSING refusal carries its account and shortfall beside the sentence, in the thrown error's data.
+  const account = typeof data["account"] === "string" ? data["account"] : typeof record["account"] === "string" ? record["account"] : undefined
+  const shortfall = shortfallOf(data["shortfall"] ?? record["shortfall"])
+  return refusal(code, redactReason(what), redactReason(step), { ...(account === undefined ? {} : { account }), ...(shortfall === undefined ? {} : { shortfall }) })
 }
 
 /** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */

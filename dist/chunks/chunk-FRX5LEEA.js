@@ -300,6 +300,7 @@ function aliasesSentence(accounts) {
 
 // src/accounts/status.ts
 var ACCOUNT_STATES = ["ready", "needs_sign_in", "error"];
+var SHORTFALL_FIXES = ["sign_in", "settings", "provider_admin", "none"];
 var IDENTITY_MAX = 320;
 var REASON_MAX = 160;
 function redactReason(reason) {
@@ -313,6 +314,13 @@ function redactReason(reason) {
     text = `${text.slice(0, end)}\u2026`;
   }
   return text;
+}
+function statusShortfall(shortfall) {
+  return {
+    what: redactReason(shortfall.what),
+    fix: shortfall.fix,
+    ...shortfall.signIn === void 0 ? {} : { signIn: { ...shortfall.signIn } }
+  };
 }
 function accountStatus(alias, signal) {
   if (signal === void 0) return { alias, state: "needs_sign_in", reason: "Not signed in yet." };
@@ -331,7 +339,8 @@ function accountStatus(alias, signal) {
       }))
     },
     ...signal.owner === void 0 ? {} : { owner: signal.owner },
-    ...signal.state === "ready" || signal.reason === void 0 ? {} : { reason: redactReason(signal.reason) }
+    ...signal.state === "ready" || signal.reason === void 0 ? {} : { reason: redactReason(signal.reason) },
+    ...signal.shortfalls === void 0 || signal.shortfalls.length === 0 ? {} : { shortfalls: signal.shortfalls.map(statusShortfall) }
   };
 }
 function accountStatuses(accounts, signals = {}) {
@@ -397,7 +406,21 @@ var STATUS_SCHEMA = {
             }
           },
           owner: { type: "object", additionalProperties: true },
-          reason: { type: "string", maxLength: REASON_MAX }
+          reason: { type: "string", maxLength: REASON_MAX },
+          shortfalls: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                what: { type: "string", minLength: 1, maxLength: REASON_MAX },
+                fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+                signIn: { type: "object", additionalProperties: true }
+              },
+              required: ["what", "fix"],
+              additionalProperties: false
+            }
+          }
         },
         required: ["alias", "state"],
         additionalProperties: false
@@ -508,6 +531,7 @@ export {
   resolveAccount,
   aliasesSentence,
   ACCOUNT_STATES,
+  SHORTFALL_FIXES,
   IDENTITY_MAX,
   REASON_MAX,
   redactReason,

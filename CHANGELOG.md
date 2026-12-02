@@ -4,6 +4,15 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## Unreleased
+
+A shortfall says what an account cannot do yet, and what allows it (contract §12).
+
+- **Shortfalls (`SCOPE_MISSING`, status):** a `SCOPE_MISSING` refusal carries `account` and `shortfall`, and an account
+  in `status` may carry `shortfalls`, each `{ what, fix, signIn? }` with `fix` one of `sign_in`, `settings`,
+  `provider_admin` or `none`. `read` and `act` carry them on `ReadFailure`, and conformance refuses a recorded
+  `SCOPE_MISSING` without one, or a `fix` outside the four (#139).
+
 ## 0.1.1 (2026-12-01)
 
 One sign-in page for every plugin, in the deployment's brand (D996).
