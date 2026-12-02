@@ -73,6 +73,13 @@ export type ErrorSurface = (typeof ERROR_SURFACES)[number]
 export const BUS_EVENTS = ["changed", "status", "account"] as const
 export type BusEvent = (typeof BUS_EVENTS)[number]
 
+/**
+ * The events that may change a plugin's tool list (§4). A plugin declares a closed subset in `toolList.changesOn`, or
+ * says the list is stable; an event outside the subset never changes the list, so a host keeps the listing it has.
+ */
+export const TOOL_LIST_EVENTS = ["sign_in", "sign_out", "account_change", "credential_refresh"] as const
+export type ToolListEvent = (typeof TOOL_LIST_EVENTS)[number]
+
 /** The most bytes a source may declare for one answer (1 MB), and the default when it declares none (64 KB). */
 export const MAX_BYTES_LIMIT = 1_048_576
 export const MAX_BYTES_DEFAULT = 65_536
@@ -139,6 +146,16 @@ export interface AccountsInfo {
   /** The scheme a probe's owner id uses, such as `mailto`. */
   readonly owner: string
 }
+
+/**
+ * A plugin's declaration about its tool list (§4): the list never changes, or it changes only on the closed list of
+ * events named. Absent from a manifest, a host may list again on any event.
+ */
+export type ToolList =
+  /** The list is fixed for the plugin's whole life. */
+  | { readonly stable: true }
+  /** The closed list of events that change the list. At least one; an event outside it does not. */
+  | { readonly changesOn: readonly ToolListEvent[] }
 
 /** One callable: a contract method, a plugin tool, or a pass-through MCP tool (§6). */
 export interface MethodItem {
@@ -343,6 +360,8 @@ export interface Manifest {
   readonly options: JsonSchema
   /** Every callable, including pass-through MCP tools (`mcp:<tool>` or `mcp:*`). */
   readonly methods: Readonly<Record<string, MethodItem>>
+  /** Whether the tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event. */
+  readonly toolList?: ToolList | undefined
   /** Tools a plugin's helper adds on another machine, such as the guest's `done` tool. Names for T0, not host methods. */
   readonly guestTools?: readonly string[] | undefined
   readonly sources: readonly SourceItem[]

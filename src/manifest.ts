@@ -47,6 +47,7 @@ export {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   THUMBNAIL_URL_MAX,
+  TOOL_LIST_EVENTS,
 } from "./manifest/types.ts"
 export type {
   ActionEffect,
@@ -83,5 +84,7 @@ export type {
   SourceSignal,
   SourceSnapshot,
   Suggest,
+  ToolList,
+  ToolListEvent,
   Vendor,
 } from "./manifest/types.ts"

@@ -12,8 +12,8 @@ import {
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunks/chunk-AWBKLLW6.js";
-import "./chunks/chunk-ZYFH5Y74.js";
+} from "./chunks/chunk-334NOZVH.js";
+import "./chunks/chunk-7GGHT5K5.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -38,12 +38,13 @@ import {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   THUMBNAIL_URL_MAX,
+  TOOL_LIST_EVENTS,
   hostInRange,
   hostMatches,
   ownerOrgProblems,
   ownerProblems,
   thumbnailUrlProblems
-} from "./chunks/chunk-44LATTWD.js";
+} from "./chunks/chunk-RNZ3EFUF.js";
 import "./chunks/chunk-FFNTFMPE.js";
 import "./chunks/chunk-SVXEWNLO.js";
 import "./chunks/chunk-LZMWZMTJ.js";
@@ -75,6 +76,7 @@ export {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   THUMBNAIL_URL_MAX,
+  TOOL_LIST_EVENTS,
   canonicalJson,
   checkManifest,
   findAction,

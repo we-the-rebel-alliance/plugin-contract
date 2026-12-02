@@ -2,7 +2,7 @@
 import {
   isExtensionOutput,
   isOutputName
-} from "./chunk-ZYFH5Y74.js";
+} from "./chunk-7GGHT5K5.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -25,8 +25,9 @@ import {
   SERVICE_LABEL_MAX,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
+  TOOL_LIST_EVENTS,
   isEventKindIn
-} from "./chunk-44LATTWD.js";
+} from "./chunk-RNZ3EFUF.js";
 import {
   paramSchemaProblems
 } from "./chunk-SVXEWNLO.js";
@@ -327,12 +328,27 @@ var methodsField = record(methodName, methodItem).superRefine((methods, context)
 var sourcesField = array(source);
 var actionsField = array(action);
 var eventsField = events;
+var toolListField = strictObject({
+  stable: literal(true).optional().describe("The tool list never changes after the plugin starts."),
+  changesOn: array(_enum(TOOL_LIST_EVENTS)).min(1).optional().describe("The closed list of events that change the tool list.")
+}).superRefine((value, context) => {
+  if (value.stable !== true && value.changesOn === void 0) {
+    context.addIssue({ code: "custom", path: [], message: "must declare stable: true, or changesOn with at least one event" });
+  }
+  if (value.stable === true && value.changesOn !== void 0) {
+    context.addIssue({ code: "custom", path: ["changesOn"], message: "a stable tool list names no event" });
+  }
+  if (value.changesOn !== void 0 && new Set(value.changesOn).size !== value.changesOn.length) {
+    context.addIssue({ code: "custom", path: ["changesOn"], message: "must not repeat an event" });
+  }
+}).describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.");
 var FIELDS = {
   version: { schema: versionField, required: true },
   plugin: { schema: plugin, required: true },
   accounts: { schema: accountsInfo, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
+  toolList: { schema: toolListField, required: false },
   guestTools: { schema: guestToolsField, required: false },
   sources: { schema: sourcesField, required: true },
   actions: { schema: actionsField, required: true },
@@ -345,6 +361,7 @@ var top = looseObject({
   accounts: accountsInfo.optional(),
   options: optionsField,
   methods: methodsField,
+  toolList: toolListField.optional(),
   guestTools: guestToolsField.optional(),
   sources: sourcesField,
   actions: actionsField,

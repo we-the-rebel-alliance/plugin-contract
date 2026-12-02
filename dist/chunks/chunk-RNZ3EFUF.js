@@ -29,6 +29,7 @@ var COST_CLASSES = ["free", "metered", "billed"];
 var ACTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
 var ERROR_SURFACES = ["status"];
 var BUS_EVENTS = ["changed", "status", "account"];
+var TOOL_LIST_EVENTS = ["sign_in", "sign_out", "account_change", "credential_refresh"];
 var MAX_BYTES_LIMIT = 1048576;
 var MAX_BYTES_DEFAULT = 65536;
 var SERVICE_ID_MAX = 128;
@@ -938,6 +939,7 @@ export {
   ACTION_EFFECTS,
   ERROR_SURFACES,
   BUS_EVENTS,
+  TOOL_LIST_EVENTS,
   MAX_BYTES_LIMIT,
   MAX_BYTES_DEFAULT,
   SERVICE_ID_MAX,
