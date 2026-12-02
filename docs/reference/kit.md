@@ -21,7 +21,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 
 | Command | What it does | Options |
 |---|---|---|
-| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, unsupported host), the doc file set, forbidden patterns, no bundled kit | `--host <release>` (repeatable), `--json` |
+| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, unsupported host), the doc file set, the contract links in `AGENTS.md`, forbidden patterns, no bundled kit | `--host <release>` (repeatable), `--json` |
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
@@ -41,7 +41,14 @@ contains the kit: the kit is a devDependency, never part of a plugin's server bu
 sources and accounts, the bus and status, actions, grants, the RPC confirmation, T1 on every release in
 `capabilities.plugin.host.tested`, the catalogue test `T1.telemetry`, and the first unsupported host's clean
 `HOST_UNTESTED` refusal. `--host` replaces the tested list. `conformance` prints the same report with `--host` and
-`--record` passed through. The kit adds only the required doc-file set, the forbidden scan and `KIT_BUNDLED` around it.
+`--record` passed through. The kit adds only the required doc-file set, the contract links in `AGENTS.md`, the forbidden
+scan and `KIT_BUNDLED` around it.
+
+A link in `AGENTS.md` to `https://github.com/we-the-rebel-alliance/plugin-contract/blob/<branch>/<path>` must name a file
+the contract ships under `docs/`. The kit compares it with the list `scripts/build.mjs` writes into
+`dist/contract-pages.json`, so the check never calls the network. A link to a file that no longer exists is
+`DOCS.contract-link`; its next step names the right path when the file name exists elsewhere under `docs/`, such as
+`docs/reference/plugin-standard.md`.
 
 `T1.telemetry` reads the plugin's default event log,
 `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or under `~/.local/share` when `XDG_DATA_HOME` is unset),
@@ -89,6 +96,14 @@ Redaction replaces:
   `full_name` with `<redacted:personal>`;
 - a sensitive URL query value (`token`, `key`, `signature`, `password`, `email`, `code`) with `<redacted>`.
 
+One exception keeps a replay input honest. `rpc.inputs` holds the input T1 calls each method with, so a value under a
+personal key there is kept when the fixture declares it an identifier in `rpc.identifiers`: one entry names the method
+and the path inside its input, such as `{ "method": "plan_theme_save", "path": ["name"] }`. The declaration is the
+plugin's stated choice, visible in review, rather than an inference from a pattern. A `const` or `enum` in the method's
+declared input schema needs no entry, because it names the exact values the method accepts. A `pattern` never proves an
+identifier on its own: a first name or a handle has no whitespace and can match a broad one. A value that still looks
+like a secret, an email, a phone number or a home path is redacted whatever it declares.
+
 A conformance fixture's `grants.publicKey` and a whole grant case whose `token` that key verifies are signed test data; `record` leaves the case unchanged, and redacts an unverified case and every other grant field. An event whose recorded hash was already wrong is `RECORD.hash-mismatch`; redaction does not repair an unchanged event, and a redacted event is rehashed after the finding. The pass is deterministic
 and idempotent: keys keep their order, a placeholder carries no pattern, and a second run changes nothing. `record --check` records nothing and fails (`RECORD.unredacted`) when a committed fixture still needs a
 redaction, so CI can run it on every pull request.
@@ -129,9 +144,10 @@ It never edits a release file, pushes or publishes. Pushing the tag is the owner
 on that tag (plugin standard §9). `--dry-run` runs the checks and guards and prints the plan without writing a tag. The
 command refuses a tag that already exists instead of moving it.
 
-`supported` prints one row for the data-source table in `SUPPORTED.md`, with the repository, account mechanism, sources,
-write classes, signals, suggested cadence, wave and status. `Wave` and `Status` are decisions rather than manifest data,
-so they are flags; the defaults are `—` and `supported`.
+`supported` prints one row for the data-source table in `SUPPORTED.md`, with the repository, tag, account mechanism,
+sources, write classes, signals, suggested cadence, wave and status. The tag is `v<version>` from the plugin's
+`package.json`, and `—` when it has no version. `Wave` and `Status` are decisions rather than manifest data, so they are
+flags; the defaults are `—` and `supported`.
 
 ## The host harness
 

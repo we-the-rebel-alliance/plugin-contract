@@ -1,22 +1,22 @@
 # Supported plugins
 
 The plugins in the programme, and whether each meets the plugin standard at this contract version. `plugin-kit
-supported` prints a row from the plugin's manifest at the listed tag — repository, account mechanism, sources, write
-classes, signals and suggested cadence — and a maintainer pastes it here; the accounts cell adds the programme's
-`today → target` note in parentheses. `Wave` and `Status` are programme decisions rather than manifest data, passed as
-`--wave` and `--status`.
+supported` prints a row from the plugin's manifest at the listed tag — repository, tag, account mechanism, sources,
+write classes, signals and suggested cadence — and a maintainer pastes it here. `Wave` and `Status` are programme
+decisions rather than manifest data, passed as `--wave` and `--status`.
 
-`Status: supported` is the only claim that the listed tag passes `plugin-kit check` with a conformance report.
-`planned` and `in progress` are not a conformance claim; `failing` means a tag that passed before no longer does. A
-plugin that does not reach `supported` is not listed as supported under this contract version.
+`Status: supported` is the only claim that the listed tag passes `plugin-kit check` with a conformance report, pins this
+contract version in its `package.json`, and ships `conformance.json` and `SHA256SUMS` with its Release. `planned` and
+`in progress` are not a conformance claim; `failing` means a tag that passed before no longer does. A plugin that does
+not reach `supported` is not listed as supported under this contract version.
 
-Contract: `plugin-contract` **v0.0.0**. OpenCode: **2.4.1** (`>=2.4.1 <2.5.0`; `tested: [2.4.1]`).
+Contract: `plugin-contract` **v0.1.1**. OpenCode: **2.4.1** (`>=2.4.1 <2.5.0`; `tested: [2.4.1]`).
 
 Legend:
+- **Tag:** the plugin's released tag the row was read at: `v<version>` from its `package.json`.
 - **Accounts:** the manifest's `accounts.via`: `integration` (the plugin holds the credentials: one OpenCode integration
   per alias), `mcp` (the vendor's MCP server holds them: one server per alias), `local` (machine or OS user), `—` (signs
-  in to nothing). `(profile per alias)` when the manifest profiles each alias. The `(today → target)` part of the column
-  is the programme plan, not manifest data.
+  in to nothing). `(profile per alias)` when the manifest profiles each alias.
 - **Sources:** `<id> (events: <reads>)` or `<id> (snapshot: <output>)`, exactly the kit's cell; `—` for a tools-only
   plugin.
 - **Write classes:** the method classes, in the contract's order: `write`, `send`, `share`, `delete`, `export`, `admin`.
@@ -32,45 +32,46 @@ Legend:
 
 ## Data sources
 
-| Plugin | Repository | Accounts (today → target) | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
-|---|---|---|---|---|---|---|---|---|
-| gws | `gws-plugin` | mcp (profile per alias) | `gws.gmail` (events: message), `gws.calendar` (events: meeting), `gws.calendar.today` (snapshot: agenda), `gws.image` (snapshot: image) | write, send, share, delete, export, admin | bus | 2 min | pilot | planned |
-| slack | `slack-plugin` | mcp (single → multi) | `slack.workspace` (to declare), `slack.mentions` (events: message), `slack.dms` (snapshot: inbox) | write, send | bus | 1 min | pilot | planned |
-| x | `x-plugin` | mcp (single → multi) | `x.mentions` (to declare), `x.timeline` (events: message), `x.bookmarks` (events: bookmark), `x.bookmarks.list` (to declare), `x.posts` (snapshot: list) | write, send | bus | 5 min | pilot | planned |
-| github | `github-plugin` | mcp (single → multi; `host` per profile) | `github.activity` (events: event), `github.notifications` (snapshot: list) | write, delete | bus | 2 min | A | planned |
-| linear | `linear-plugin` | mcp (single → multi) | `linear.activity` (events: issue), `linear.issues` (snapshot: list) | write, delete | bus | 2 min | A | planned |
-| jira | `jira-plugin` | mcp (single → multi; site per profile) | `jira.activity` (events: issue), `jira.issues` (snapshot: list) | write | bus | 5 min | A | planned |
-| notion | `notion-plugin` | mcp (single → multi) | `notion.pages` (events: doc) | write, delete | bus | 10 min | A | planned |
-| granola | `granola-plugin` | mcp (single server → multi) | `granola.meetings` (events: meeting), `granola.meetings.list` (snapshot: list) | write | bus | 5 min | A | planned |
-| wisprflow | `wisprflow-plugin` | mcp (single → multi) | `wisprflow.meetings` (events: meeting), `wisprflow.meetings.list` (snapshot: list) | — | bus | 5 min | A | planned |
-| plaud | `plaud-plugin` | mcp (multi → multi) | `plaud.recordings` (events: meeting), `plaud.recordings.list` (snapshot: list) | export | bus | 10 min | A | planned |
-| metaview | `metaview-plugin` | mcp (single → multi) | `metaview.conversations` (events: meeting) (to declare) | write, send | bus | 10 min | A | planned |
-| ashby | `ashby-plugin` | mcp (single → multi) | `ashby.interviews` (events: meeting) | write, send | bus | 15 min | A | planned |
-| affinity | `affinity-plugin` | mcp (single server → multi) | `affinity.meetings` (events: meeting), `affinity.companies` (snapshot: list) | write, delete | bus | 15 min | A | planned |
-| elevenlabs | `elevenlabs-plugin` | mcp (single → multi; `region` per profile) | `elevenlabs.conversations` (events: session), `elevenlabs.conversations.list` (snapshot: list) | write, send, delete | bus | 2 min | A | planned |
-| specter | `specter-plugin` | mcp (single → multi) | `specter.saved` (events: x-specter/company) | — | bus | 1 day | A | planned |
-| docusign | `docusign-plugin` | mcp (profile per alias) | `docusign.messages` (events: message) | — | — | 1 min | A | planned |
-| bigquery | `bigquery-plugin` | integration (multi → multi) | `bigquery.jobs` (events: x-bigquery/job), `bigquery.saved` (snapshot: table) | write, admin | bus | — | B | planned |
-| databricks | `databricks-plugin` | integration (multi → multi) | `databricks.queries` (to declare), `databricks.runs` (events: to declare), `databricks.saved` (snapshot: table) | write, admin | bus | — | B | planned |
-| colab | `colab-plugin` | mcp (profile per alias) | `colab.runs` (events: x-colab/run), `colab.runtimes` (snapshot: table) | write, delete, export | bus | — | B | planned |
+| Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| gws | `gws-plugin` | v0.0.2 | mcp (profile per alias) | gws.gmail (events: message), gws.calendar (events: meeting), gws.calendar.today (snapshot: agenda), gws.image (snapshot: image) | write, send, share, delete, export, admin | bus | 2 min | pilot | supported |
+| slack | `slack-plugin` | v0.0.2 | mcp (profile per alias) | slack.workspace (events: message), slack.mentions (events: message) | write, send, share | bus | 2 min | pilot | supported |
+| x | `x-plugin` | v0.0.2 | mcp (profile per alias) | x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message) | write, send, delete, export, admin | — | 5 min | pilot | supported |
+| github | `github-plugin` | v0.0.2 | mcp (profile per alias) | github.activity (events: event) | write, send, delete, admin | bus | 2 min | A | supported |
+| linear | `linear-plugin` | v0.0.2 | mcp (profile per alias) | linear.activity (events: issue), linear.issues (snapshot: list) | write, send, share, delete | bus | 5 min | A | supported |
+| jira | `jira-plugin` | v0.0.2 | mcp (profile per alias) | jira.activity (events: issue) | write, send, delete, export, admin | — | 5 min | A | supported |
+| notion | `notion-plugin` | v0.0.2 | mcp | notion.pages (events: doc) | write, send, share, delete, export, admin | — | 10 min | A | supported |
+| granola | `granola-plugin` | v0.0.2 | mcp (profile per alias) | granola.meetings (events: meeting), granola.meetings.list (snapshot: list) | write, send, share, delete, export | — | 5 min | A | supported |
+| wisprflow | `wisprflow-plugin` | v0.0.2 | mcp (profile per alias) | wisprflow.meetings (events: meeting), wisprflow.meetings.list (snapshot: list) | — | — | 5 min | A | supported |
+| plaud | `plaud-plugin` | v0.0.2 | mcp (profile per alias) | plaud.recordings (events: meeting), plaud.recent (snapshot: list) | export | — | 15 min | A | supported |
+| metaview | `metaview-plugin` | v0.0.2 | mcp (profile per alias) | metaview.conversations (events: meeting) | write, send, share, delete | — | 15 min | A | supported |
+| ashby | `ashby-plugin` | v0.0.2 | mcp (profile per alias) | ashby.interviews (events: meeting) | write, send | — | 2 min | A | supported |
+| affinity | `affinity-plugin` | v0.0.2 | mcp (profile per alias) | affinity.meetings (events: meeting), affinity.companies (snapshot: list) | write, send, share, delete, export | — | 2 min | A | supported |
+| elevenlabs | `elevenlabs-plugin` | v0.0.2 | mcp (profile per alias) | elevenlabs.conversations (events: session), elevenlabs.conversations.list (snapshot: list) | write, send, delete, export | — | 2 min | A | supported |
+| specter | `specter-plugin` | v0.0.2 | mcp (profile per alias) | specter.saved (events: x-specter/company) | write | — | 10 min | A | supported |
+| docusign | `docusign-plugin` | v0.0.1 | mcp (profile per alias) | docusign.envelopes (events: x-docusign/envelope) | write, send | bus | 15 min | A | supported |
+| bigquery | `bigquery-plugin` | v0.0.2 | integration (profile per alias) | bigquery.jobs (events: x-bigquery/job), bigquery.saved (snapshot: table) | write, share, delete, export, admin | bus | 5 min | B | supported |
+| databricks | `databricks-plugin` | v0.0.2 | integration (profile per alias) | databricks.queries (events: x-databricks/query), databricks.runs (events: x-databricks/run), databricks.saved (snapshot: table) | write, share, delete, export, admin | bus | 2 min | B | supported |
+| colab | `colab-plugin` | v0.0.2 | mcp (profile per alias) | colab.runs (events: x-colab/run), colab.runtimes (snapshot: table) | write, delete, export | bus | — | B | supported |
 
 ## Local sources
 
-| Plugin | Repository | Accounts (today → target) | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
-|---|---|---|---|---|---|---|---|---|
-| boxd | `boxd-plugin` | local | `boxd.works` (events: x-boxd/work), `boxd.works.list` (snapshot: list) | write | bus | — | C | planned |
+| Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| boxd | `boxd-plugin` | v0.1.2 | — | boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list) | write, delete, export, admin | bus | 1 min | C | supported |
+| charts | `charts-plugin` | v0.0.2 | — | charts.state (snapshot: list) | write | bus | — | C | in progress |
 
 ## Tools only (no sources)
 
-| Plugin | Repository | Accounts (today → target) | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
-|---|---|---|---|---|---|---|---|---|
-| tavily | `tavily-plugin` | mcp (single → multi) | — | — | — | — | C | planned |
-| openrouter | `openrouter-plugin` | mcp (single → multi) | — | — | — | — | C | planned |
-| inference | `inference-plugin` | integration (profile per alias) | — | send | — | — | C | supported |
-| charts | `charts-plugin` | — | — | write | — | — | C | planned |
-| browse | `browse-plugin` | local (the person's browser) | — | write, send | — | — | C | planned |
-| utilities | `utilities-plugin` | — | — | write | — | — | C | planned |
-| voice | `voice-plugin` | — | — | write | — | — | C | planned |
+| Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| tavily | `tavily-plugin` | v0.0.2 | mcp (profile per alias) | — | write | — | — | C | supported |
+| openrouter | `openrouter-plugin` | v0.0.2 | mcp (profile per alias) | — | write, send | — | — | C | supported |
+| inference | `inference-plugin` | v0.0.2 | integration (profile per alias) | — | send | — | — | C | supported |
+| browse | `browse-plugin` | v0.0.2 | — | — | write, share, delete, export, admin | — | — | C | supported |
+| utilities | `utilities-plugin` | v0.0.2 | — | — | write, delete, export, admin | — | — | C | supported |
+| voice | `voice-plugin` | v0.0.2 | — | — | write | — | — | C | supported |
+| catalog | `catalog-plugin` | v0.0.2 | — | — | write | — | — | 6 | supported |
 
 ## Built on the company's MCP server
 
@@ -96,13 +97,14 @@ Legend:
 | databricks | Databricks | none that covers the job | **no server to build on**: [Databricks' managed MCP servers](https://docs.databricks.com/aws/en/agents/mcp-tools/built-in-mcp-services) run raw SQL, answer Genie questions and call one Unity Catalog function, not this plugin's job |
 | colab | Google Colab | https://aiplatform.googleapis.com/mcp/notebook (Agent Platform) | **built on it** |
 | boxd | — (ours) | none | **no server to build on**: our own code |
+| charts | — (ours) | none | **no server to build on**: our own code |
 | tavily | Tavily | https://mcp.tavily.com/mcp/ | **built on it** |
 | openrouter | OpenRouter | https://mcp.openrouter.ai/mcp | **built on it** |
 | inference | OpenRouter | none for typed extraction | **no server to build on**: [OpenRouter's MCP server](https://openrouter.ai/docs/guides/overview/mcp-server) tests prompts and live data, not typed extraction |
-| charts | — (ours) | none | **no server to build on**: our own code |
 | browse | — (ours) | none | **no server to build on**: our own code, the browse extension |
 | utilities | — (ours) | none | **no server to build on**: our own code |
 | voice | — (ours) | none | **no server to build on**: our own code |
+| catalog | — (ours) | none | **no server to build on**: our own code |
 
 ## Not on the contract
 
@@ -117,4 +119,3 @@ Legend:
 | `opencode-hindsight`, `opencode-web-runtime`, `opencode-vps` | not plugins on this standard |
 | `opencode-release-rehearsal` | replaced by `plugin-kit release --dry-run` |
 | every `*-archive` and archived repository | archived; not migrated |
-

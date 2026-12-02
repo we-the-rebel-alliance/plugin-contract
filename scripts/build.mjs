@@ -6,8 +6,8 @@
 // Every "./<name>" export is built from src/<name>.ts, and "." from src/index.ts. dist/ is committed, so a tag installs
 // with no build; CI fails when it is not what this script makes.
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join, relative } from "node:path"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { build } from "esbuild"
 import { entryPoints, pruneDeclarations } from "./entries.mjs"
@@ -55,6 +55,19 @@ writeFileSync(
   join(dist, "THIRD-PARTY-NOTICES.md"),
   `# Bundled packages\n\ndist/ bundles these packages and this data, so an install needs none of them.\n\n${notices.join("\n")}${ownNotice === "" ? "" : `\n${ownNotice}`}`,
 )
+
+// The files under docs/, so the kit can refuse an AGENTS.md link to a contract page that no longer exists. The package
+// does not ship docs/, and the check never calls the network, so the list travels beside dist/kit.js.
+const pages = []
+const visitDocs = (at) => {
+  for (const entry of readdirSync(at, { withFileTypes: true })) {
+    const path = join(at, entry.name)
+    if (entry.isDirectory()) visitDocs(path)
+    else if (entry.isFile()) pages.push(relative(root, path).split(sep).join("/"))
+  }
+}
+visitDocs(join(root, "docs"))
+writeFileSync(join(dist, "contract-pages.json"), `${JSON.stringify(pages.sort(), null, 2)}\n`)
 
 // The type declarations, then only those an export reaches.
 execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", join(root, "tsconfig.build.json")], { stdio: "inherit" })

@@ -159,6 +159,26 @@ describe("the repository style", () => {
     assert.equal(ci.match(/= "success"/g)?.length, 2, "ci requires success from both jobs")
   })
 
+  // One failed request for the actionlint release failed the whole check, with no code at fault, so every workflow
+  // downloads it with a retry. The checksum check that follows and the pinned version stay as they are.
+  test("every actionlint download retries, so one failed request does not fail the check", () => {
+    const retry = ["--retry 5", "--retry-delay 5", "--retry-all-errors", "--connect-timeout 20"] as const
+    const found: string[] = []
+    let downloads = 0
+    for (const name of readdirSync(join(root, ".github/workflows"))) {
+      if (!name.endsWith(".yml") && !name.endsWith(".yaml")) continue
+      const path = `.github/workflows/${name}`
+      for (const line of read(path).split("\n")) {
+        const text = line.trim()
+        if (!/^curl\b/.test(text) || !text.includes("actionlint_")) continue
+        downloads += 1
+        for (const flag of retry) if (!text.includes(flag)) found.push(`${path}: ${text} has no ${flag}`)
+      }
+    }
+    assert.equal(downloads, 2, "the CI workflow downloads the actionlint tarball and its checksums with curl")
+    assert.deepEqual(found, [])
+  })
+
   test("a push to master publishes the site from our runner", () => {
     const workflow = read(".github/workflows/docs.yml")
     const build = job(workflow, "build")

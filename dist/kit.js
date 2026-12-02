@@ -20,7 +20,8 @@ import "./chunks/chunk-LQVFGS55.js";
 import "./chunks/chunk-TGGVTLET.js";
 import "./chunks/chunk-WNIJKUHB.js";
 import {
-  checkManifest
+  checkManifest,
+  readInstalledManifest
 } from "./chunks/chunk-AWBKLLW6.js";
 import "./chunks/chunk-ZYFH5Y74.js";
 import {
@@ -242,11 +243,92 @@ function bundledFindings(directory) {
   return findings;
 }
 
+// src/kit/contract-links.ts
+import { existsSync as existsSync2, readFileSync as readFileSync3, readdirSync as readdirSync2 } from "node:fs";
+import { dirname, join as join3, relative as relative2, sep as sep2 } from "node:path";
+import { fileURLToPath } from "node:url";
+var PAGES_FILE = "contract-pages.json";
+var CONTRACT_LINK = /\b(?:https?:\/\/)?(?:www\.)?github\.com\/we-the-rebel-alliance\/plugin-contract\/blob\/[^\s)"'<>\]]+/gi;
+function walkPages(root) {
+  const found = [];
+  const visit = (at) => {
+    for (const entry of readdirSync2(at, { withFileTypes: true })) {
+      const path = join3(at, entry.name);
+      if (entry.isDirectory()) {
+        visit(path);
+        continue;
+      }
+      if (entry.isFile()) found.push(relative2(root, path).split(sep2).join("/"));
+    }
+  };
+  visit(join3(root, "docs"));
+  return found.sort();
+}
+function readPages(file) {
+  try {
+    const value = JSON.parse(readFileSync3(file, "utf8"));
+    return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function contractPages() {
+  let at = dirname(fileURLToPath(import.meta.url));
+  for (let level = 0; level < 5; level++) {
+    if (existsSync2(join3(at, "src", "kit", "contract-links.ts")) && existsSync2(join3(at, "docs", "reference", "contract.md"))) return walkPages(at);
+    for (const file of [join3(at, PAGES_FILE), join3(at, "dist", PAGES_FILE)]) {
+      const pages = readPages(file);
+      if (pages !== void 0) return pages;
+    }
+    const parent = dirname(at);
+    if (parent === at) break;
+    at = parent;
+  }
+  return [];
+}
+function linkedPath(link) {
+  const marker = link.toLowerCase().indexOf("/blob/");
+  if (marker === -1) return void 0;
+  const rest = link.slice(marker + "/blob/".length);
+  const match = /(?:^|\/)docs\//i.exec(rest);
+  if (match === null) return void 0;
+  const start = match.index + (match[0].startsWith("/") ? 1 : 0);
+  const path = rest.slice(start).split(/[?#]/, 1)[0]?.replace(/[.,;:]+$/, "");
+  return path === void 0 || path === "" ? void 0 : path;
+}
+function nextStep(path, pages) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const elsewhere = pages.filter((page) => page.slice(page.lastIndexOf("/") + 1) === name);
+  if (elsewhere.length === 1) return `Next step: change the link to ${elsewhere[0]}, where the page lives now.`;
+  if (elsewhere.length > 1) return `Next step: change the link to one of ${elsewhere.join(", ")}.`;
+  return "Next step: remove the link, or point it at a page the contract ships under docs/.";
+}
+function contractLinkFindings(dir, pages = contractPages()) {
+  const text = readText(join3(dir, "AGENTS.md"));
+  if (text === void 0 || pages.length === 0) return [];
+  const known = new Set(pages);
+  const findings = [];
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    for (const match of line.matchAll(CONTRACT_LINK)) {
+      const path = linkedPath(match[0]);
+      if (path === void 0 || known.has(path)) continue;
+      findings.push({
+        id: "DOCS.contract-link",
+        level: "error",
+        path: "AGENTS.md",
+        message: `line ${index + 1} links to ${path}, which plugin-contract does not ship.`,
+        fix: nextStep(path, pages)
+      });
+    }
+  }
+  return findings;
+}
+
 // src/kit/docs.ts
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // src/kit/plugin.ts
-import { basename, join as join3 } from "node:path";
+import { basename, join as join4 } from "node:path";
 
 // src/kit/types.ts
 var KitError = class extends Error {
@@ -273,7 +355,7 @@ function sortFindings(findings) {
 
 // src/kit/plugin.ts
 function readPlugin(dir) {
-  const packageFile = join3(dir, "package.json");
+  const packageFile = join4(dir, "package.json");
   const raw = readJson(packageFile);
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new KitError("KIT_NOT_A_PLUGIN", `${dir} has no readable package.json`, "run plugin-kit from a plugin's root directory, or pass --dir <plugin>");
@@ -363,7 +445,7 @@ ${body.trim()}
 ${text.slice(endAt)}`, missing: void 0 };
 }
 function missingDocFiles(dir) {
-  return DOC_FILES.filter((doc) => readText(join4(dir, doc.file)) === void 0).map((doc) => ({
+  return DOC_FILES.filter((doc) => readText(join5(dir, doc.file)) === void 0).map((doc) => ({
     id: "DOCS.missing-file",
     level: "error",
     path: doc.file,
@@ -379,7 +461,7 @@ function rendered(dir, manifest) {
   const files = /* @__PURE__ */ new Map();
   const findings = [];
   for (const doc of DOC_FILES) {
-    const text = readText(join4(dir, doc.file));
+    const text = readText(join5(dir, doc.file));
     if (text === void 0) {
       findings.push({ id: "DOCS.missing-file", level: "error", path: doc.file, message: `${doc.file} is missing, so its generated sections cannot be written`, fix: `create ${doc.file} with the generated blocks docs/kit.md lists` });
       continue;
@@ -420,7 +502,7 @@ async function runDocs(context, options) {
   const result = rendered(context.dir, plugin.manifest);
   const changed = [];
   if (!hasError(result.findings)) {
-    for (const [file, text] of result.files) if (writeTextIfChanged(join4(context.dir, file), text)) changed.push(file);
+    for (const [file, text] of result.files) if (writeTextIfChanged(join5(context.dir, file), text)) changed.push(file);
   }
   if (context.json) {
     context.io.stdout(`${JSON.stringify({ command: "docs", ok: !hasError(result.findings), changed, findings: result.findings }, null, 2)}
@@ -435,7 +517,7 @@ async function runDocs(context, options) {
 }
 
 // src/kit/forbidden.ts
-import { basename as basename2, join as join5 } from "node:path";
+import { basename as basename2, join as join6 } from "node:path";
 
 // src/kit/forbidden-apps.ts
 var FORBIDDEN_APPS = Object.freeze([
@@ -548,7 +630,7 @@ var SHORT_MAIN_LINK = /\bgithub\.com\/([^/\s)"'<>]+)\/[^\s)"'<>]*\/(?:blob|tree|
 var ALLOW_FILE = ".plugin-kit/forbidden-allow";
 var PATTERNS = ["app-name", "main-branch", "secret", "grant-email"];
 function allowances(dir) {
-  const text = readText(join5(dir, ALLOW_FILE));
+  const text = readText(join6(dir, ALLOW_FILE));
   if (text === void 0) return [];
   const found = [];
   for (const line of text.split(/\r?\n/)) {
@@ -596,7 +678,7 @@ function grantClaimText(token) {
     return void 0;
   }
 }
-function grantClaimFindings(relative2, text) {
+function grantClaimFindings(relative3, text) {
   let value;
   try {
     value = JSON.parse(text);
@@ -618,7 +700,7 @@ function grantClaimFindings(relative2, text) {
         findings.push({
           id: "FORBIDDEN.secret",
           level: "error",
-          path: relative2,
+          path: relative3,
           message: `the signed grant claim in ${where} holds a credential (${kind}); a committed fixture never carries one`,
           fix: "remove it, rotate it with the provider, and record the fixture again through plugin-kit record"
         });
@@ -635,7 +717,7 @@ function grantClaimFindings(relative2, text) {
       findings.push({
         id: "FORBIDDEN.grant-email",
         level: "error",
-        path: relative2,
+        path: relative3,
         // The address is personal data: name the case, never the mailbox or its domain.
         message: `verified grant case ${where} carries an address outside example.test and example.com; a fixture uses invented addresses only`,
         fix: "replace the address with one on example.test or example.com, and record the fixture again"
@@ -645,7 +727,7 @@ function grantClaimFindings(relative2, text) {
   return findings;
 }
 function packageOwner(dir) {
-  const raw = readJson(join5(dir, "package.json"));
+  const raw = readJson(join6(dir, "package.json"));
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return void 0;
   return repositoryOwner(raw.repository);
 }
@@ -658,13 +740,13 @@ function forbiddenFindings(dir, options = {}) {
   for (const path of walkFiles(dir, options.skip === void 0 ? {} : { skip: options.skip })) {
     const name = basename2(path);
     if (SKIPPED_FILES.has(name) || !isTextFile(path)) continue;
-    const relative2 = relativePath(dir, path);
-    if (relative2 === ALLOW_FILE) continue;
+    const relative3 = relativePath(dir, path);
+    if (relative3 === ALLOW_FILE) continue;
     const text = readText(path);
     if (text === void 0) continue;
-    const exempt = relative2.endsWith("fixtures/conformance.json") ? grantTokens(text) : [];
+    const exempt = relative3.endsWith("fixtures/conformance.json") ? grantTokens(text) : [];
     const withoutGrants = exempt.reduce((value, token) => value.split(token).join("<grant-token>"), text);
-    if (relative2.endsWith("fixtures/conformance.json")) for (const finding of grantClaimFindings(relative2, text)) add(findings, used, allowed, finding);
+    if (relative3.endsWith("fixtures/conformance.json")) for (const finding of grantClaimFindings(relative3, text)) add(findings, used, allowed, finding);
     const lines = text.split(/\r?\n/);
     const scanLines = withoutGrants.split(/\r?\n/);
     const seen = /* @__PURE__ */ new Set();
@@ -681,7 +763,7 @@ function forbiddenFindings(dir, options = {}) {
           add(findings, used, allowed, {
             id: "FORBIDDEN.app-name",
             level: "error",
-            path: relative2,
+            path: relative3,
             message: `line ${lineNumber} names the ${app.name} app; a plugin is host-neutral, and an app-only hint belongs in an x-<app> key`,
             fix: "remove the app name, or move the hint under an x-<app> key in capabilities"
           });
@@ -697,7 +779,7 @@ function forbiddenFindings(dir, options = {}) {
           add(findings, used, allowed, {
             id: "FORBIDDEN.main-branch",
             level: "error",
-            path: relative2,
+            path: relative3,
             message: `line ${lineNumber} links to the main branch of a repository under this plugin's owner; every repository in the org uses master`,
             fix: "point the link at master, not main"
           });
@@ -712,7 +794,7 @@ function forbiddenFindings(dir, options = {}) {
         findings.push({
           id: "FORBIDDEN.secret",
           level: "error",
-          path: relative2,
+          path: relative3,
           message: `line ${lineNumber} holds what looks like a ${kind}; a committed file never carries one`,
           fix: "remove it, rotate it with the provider, and record the fixture again through plugin-kit record"
         });
@@ -725,7 +807,7 @@ function forbiddenFindings(dir, options = {}) {
       add(findings, used, allowed, {
         id: "FORBIDDEN.secret",
         level: "error",
-        path: relative2,
+        path: relative3,
         message: `the file holds what looks like a ${kind}; a committed file never carries one`,
         fix: "remove it, rotate it with the provider, and record the fixture again through plugin-kit record"
       });
@@ -765,6 +847,7 @@ async function checkPlugin(context, options = {}) {
     });
   }
   if (plugin.manifest !== void 0) findings.push(...missingDocFiles(context.dir));
+  findings.push(...contractLinkFindings(context.dir));
   findings.push(...forbiddenFindings(context.dir));
   findings.push(...bundledFindings(context.dir));
   return sortFindings(findings);
@@ -825,7 +908,7 @@ async function runHosts(context) {
 }
 
 // src/kit/record.ts
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 var PLACEHOLDER = {
   secret: "<redacted:secret>",
   email: "<redacted:email>",
@@ -850,7 +933,7 @@ function isEvent(value) {
 }
 var withoutHash = (event) => Object.fromEntries(Object.entries(event).filter(([key]) => key !== "hash"));
 function redactFixture(value, options) {
-  const redacted = redactValue(value, [], { publicKey: options.publicKey, verifiedTokens: options.verifiedTokens });
+  const redacted = redactValue(value, [], { publicKey: options.publicKey, verifiedTokens: options.verifiedTokens, isIdentifier: options.isIdentifier });
   const findings = [];
   const walk = (before, after, path) => {
     if (Array.isArray(before) && Array.isArray(after)) return after.map((item, index) => walk(before[index], item, path));
@@ -885,6 +968,46 @@ function redactFixture(value, options) {
   };
   return { value: walk(value, redacted, []), findings };
 }
+function declaredInput(schema, path) {
+  let current = schema;
+  for (const key of path) {
+    if (typeof current !== "object" || current === null || Array.isArray(current)) return void 0;
+    const properties = current["properties"];
+    if (typeof properties !== "object" || properties === null || Array.isArray(properties)) return void 0;
+    current = properties[key];
+  }
+  return typeof current === "object" && current !== null && !Array.isArray(current) ? current : void 0;
+}
+function namedBySchema(manifest, method, path, value) {
+  const schema = declaredInput(manifest.methods[method]?.input, path);
+  if (schema === void 0) return false;
+  if (schema["const"] === value) return true;
+  const values = schema["enum"];
+  return Array.isArray(values) && values.includes(value);
+}
+var identifierKey = (method, path) => JSON.stringify([method, ...path]);
+function fixtureIdentifiers(value) {
+  const identifiers = /* @__PURE__ */ new Set();
+  const rpc = value["rpc"];
+  if (typeof rpc !== "object" || rpc === null || Array.isArray(rpc)) return identifiers;
+  const declared = rpc["identifiers"];
+  if (!Array.isArray(declared)) return identifiers;
+  for (const entry of declared) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const method = entry["method"];
+    const path = entry["path"];
+    if (typeof method !== "string" || !Array.isArray(path) || !path.every((part) => typeof part === "string")) continue;
+    identifiers.add(identifierKey(method, path));
+  }
+  return identifiers;
+}
+function identifiersOf(directory, fixture) {
+  const declared = fixtureIdentifiers(fixture);
+  const installed = readInstalledManifest(directory);
+  const manifest = installed.ok ? installed.value.manifest : void 0;
+  if (manifest === void 0 && declared.size === 0) return void 0;
+  return (method, path, value) => declared.has(identifierKey(method, path)) || manifest !== void 0 && namedBySchema(manifest, method, path, value);
+}
 function redactValue(value, path = [], context = {}) {
   if (path.length === 2 && path[0] === "grants" && path[1] === "cases" && typeof value === "object" && value !== null && !Array.isArray(value)) {
     const token = value["token"];
@@ -912,6 +1035,12 @@ function redactValue(value, path = [], context = {}) {
     }
     const keepsStatusName = key === "name" && path.length === 2 && path[0] === "events" && path[1] === "status";
     if (PERSONAL_KEY.test(key) && !keepsStatusName) {
+      const replayMethod = path.length >= 3 && path[0] === "rpc" && path[1] === "inputs" ? path[2] : void 0;
+      const isReplayIdentifier = replayMethod !== void 0 && typeof item === "string" && redactText(item) === item && context.isIdentifier?.(replayMethod, [...path.slice(3), key], item) === true;
+      if (isReplayIdentifier) {
+        result[key] = item;
+        continue;
+      }
       result[key] = PLACEHOLDER.personal;
       continue;
     }
@@ -953,7 +1082,7 @@ function fixtureAliases(value) {
   return Array.isArray(aliases) ? aliases.filter((alias) => typeof alias === "string") : [];
 }
 async function runRecord(context, options) {
-  const file = join6(context.dir, FIXTURE_FILE);
+  const file = join7(context.dir, FIXTURE_FILE);
   const report = recordReport(options.check ? { ok: true, findings: [] } : await (await context.conformance()).runConformance(context.dir, { record: true }));
   const display = relativePath(context.dir, file);
   const read = fixtureAt(file, display);
@@ -966,7 +1095,7 @@ async function runRecord(context, options) {
   if (options.account !== void 0 && !aliases.includes(options.account)) {
     throw new KitError("KIT_ACCOUNT_UNKNOWN", `the fixture records no account alias ${JSON.stringify(options.account)}`, `record one of ${aliases.length === 0 ? "the fixture's aliases" : aliases.join(", ")}, or pass --account with one of them`);
   }
-  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value) });
+  const redaction = redactFixture(read.value, { display, publicKey: fixturePublicKey(read.value), verifiedTokens: verifiedGrantTokens(read.value), isIdentifier: identifiersOf(context.dir, read.value) });
   const redacted = redaction.value;
   const output = `${JSON.stringify(redacted, null, 2)}
 `;
@@ -988,7 +1117,7 @@ function printResult(context, findings, options, file, changed, report, state) {
 }
 
 // src/kit/release.ts
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 var VERSION = /^0\.0\.\d+$/;
 var tagOf = (version) => `v${version}`;
 function isReleaseVersion(version) {
@@ -1008,7 +1137,7 @@ function prepared(plugin, version) {
       fix: `Prepare the release in its pull request: set package.json and package-lock.json to ${version}, then run release again.`
     });
   }
-  const changelog = readText(join7(plugin.dir, "CHANGELOG.md"));
+  const changelog = readText(join8(plugin.dir, "CHANGELOG.md"));
   if (changelog === void 0) {
     findings.push({ id: "KIT_RELEASE.changelog", level: "error", path: "CHANGELOG.md", message: "CHANGELOG.md is missing", fix: `Add a "## [${version}]" section in the release pull request.` });
   } else if (!hasChangelogSection(changelog, version)) {
@@ -1104,32 +1233,35 @@ function writeClasses(manifest) {
   const found = new Set(Object.values(manifest.methods).map((method) => method.class));
   return order.filter((value) => found.has(value));
 }
-var SUPPORTED_HEADERS = ["Plugin", "Repository", "Accounts (today \u2192 target)", "Sources (kind: reads/output)", "Write classes", "Signals", "Suggested cadence", "Wave", "Status"];
-function supportedCells(manifest, repository, options = {}) {
+var SUPPORTED_HEADERS = ["Plugin", "Repository", "Tag", "Accounts", "Sources (kind: reads/output)", "Write classes", "Signals", "Suggested cadence", "Wave", "Status"];
+function tagCell(version) {
+  return version === void 0 ? "\u2014" : tagOf(version);
+}
+function supportedCells(manifest, repository, version, options = {}) {
   const accounts = accountsCell(manifest);
   const sources = manifest.sources.length === 0 ? "\u2014" : manifest.sources.map((source) => `${source.id} (${source.kind}: ${source.kind === "events" ? source.reads : source.output})`).join(", ");
   const signals = [...new Set(manifest.sources.flatMap((source) => source.signals ?? []))].sort();
   const minutes = manifest.sources.map((source) => source.cadence?.suggestMinutes).filter((value) => value !== void 0);
   const cadenceCell = minutes.length === 0 ? "\u2014" : cadence(Math.min(...minutes));
-  return [manifest.plugin.name, `\`${repository}\``, accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "\u2014", options.status ?? "supported"];
+  return [manifest.plugin.name, `\`${repository}\``, tagCell(version), accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "\u2014", options.status ?? "supported"];
 }
 function accountsCell(manifest) {
   const info = manifest.accounts;
   if (info === void 0) return "\u2014";
   return info.profile === void 0 ? info.via : `${info.via} (profile per alias)`;
 }
-function supportedRow(manifest, repository, options = {}) {
-  return `| ${supportedCells(manifest, repository, options).join(" | ")} |`;
+function supportedRow(manifest, repository, version, options = {}) {
+  return `| ${supportedCells(manifest, repository, version, options).join(" | ")} |`;
 }
 async function runSupported(context, options = {}) {
   const plugin = readPlugin(context.dir);
   const manifest = requireManifest(plugin);
-  const cells = supportedCells(manifest, plugin.repository, options);
+  const version = typeof plugin.package.version === "string" ? plugin.package.version : void 0;
   if (context.json) {
-    context.io.stdout(`${JSON.stringify({ headers: SUPPORTED_HEADERS, cells, row: supportedRow(manifest, plugin.repository, options) }, null, 2)}
+    context.io.stdout(`${JSON.stringify({ headers: SUPPORTED_HEADERS, cells: supportedCells(manifest, plugin.repository, version, options), row: supportedRow(manifest, plugin.repository, version, options) }, null, 2)}
 `);
   } else {
-    context.io.stdout(`${supportedRow(manifest, plugin.repository, options)}
+    context.io.stdout(`${supportedRow(manifest, plugin.repository, version, options)}
 `);
   }
   return 0;
