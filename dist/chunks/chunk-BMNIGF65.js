@@ -4,14 +4,14 @@ import {
 } from "./chunk-ZC7YQTK7.js";
 import {
   acceptAnswer
-} from "./chunk-DZWRPRJL.js";
+} from "./chunk-IIXMGY5P.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-WNIJKUHB.js";
+} from "./chunk-GI42IWYJ.js";
 import {
   canonicalJson,
   maxBytesOf,
@@ -44,10 +44,11 @@ import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
+  SHORTFALL_FIXES,
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-XQXN2DMO.js";
+} from "./chunk-FRX5LEEA.js";
 import {
   validateEvent
 } from "./chunk-KCJCSVUC.js";
@@ -12363,8 +12364,66 @@ function staticFindings(directory, manifest, options = {}) {
   return findings;
 }
 
-// src/internal/conformance/status.ts
+// src/internal/conformance/shortfalls.ts
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var SHORTFALL_KEYS = ["what", "fix", "signIn"];
+function shortfallProblems(value, where) {
+  if (!plain2(value)) return [`${where} must be an object with what and fix`];
+  const problems = [];
+  for (const key of Object.keys(value)) if (!SHORTFALL_KEYS.includes(key)) problems.push(`${where} carries ${key}, which contract \xA712 does not define`);
+  const what = value["what"];
+  if (typeof what !== "string" || what.trim() === "" || what.length > REASON_MAX || /[\u0000-\u001f\u007f]/.test(what)) {
+    problems.push(`${where}.what must be one non-empty line of at most ${REASON_MAX} characters`);
+  }
+  if (!SHORTFALL_FIXES.includes(value["fix"])) {
+    problems.push(`${where}.fix is ${JSON.stringify(value["fix"])}, not one of ${SHORTFALL_FIXES.join(", ")}`);
+  }
+  const signIn = value["signIn"];
+  if (signIn !== void 0 && !plain2(signIn)) problems.push(`${where}.signIn must be an object of the plugin's own sign-in answers`);
+  return problems;
+}
+function refusalFindings(manifest, recorded, aliases) {
+  const findings = [];
+  for (const [index, item] of (recorded ?? []).entries()) {
+    const where = `refusals[${index}]`;
+    const code = item.code;
+    if (typeof code !== "string" || !ERROR_CODES.includes(code)) {
+      findings.push(error("refusals.code", `${where} answers ${String(code)}, which is not in the contract's error table`, { path: "fixtures/conformance.json" }));
+      continue;
+    }
+    if (code !== "SCOPE_MISSING") {
+      if (item.shortfall !== void 0) {
+        findings.push(error("refusals.code", `${where} carries a shortfall and answers ${code}: a shortfall belongs to SCOPE_MISSING`, { path: "fixtures/conformance.json" }));
+      }
+      continue;
+    }
+    const method = typeof item.method === "string" ? item.method : "";
+    if (manifest.methods[method] === void 0) findings.push(error("refusals.method", `${where} names ${String(item.method)}, which is not a declared method`, { path: "fixtures/conformance.json" }));
+    else if (methodAccounts(manifest.methods[method]) !== "optional") findings.push(error("refusals.method", `${where} names ${method}, which takes no account, so no account's scope can be missing`, { path: `capabilities.methods.${method}.accounts` }));
+    if (typeof item.account !== "string" || !aliases.includes(item.account)) {
+      findings.push(error("refusals.account", `${where} names ${String(item.account)}, which is not an alias the fixture records`, { path: "fixtures/conformance.json" }));
+    }
+    if (item.shortfall === void 0) {
+      findings.push(
+        error("refusals.shortfall", `${where} records SCOPE_MISSING without a shortfall: a host cannot say what the account lacks or what allows it`, {
+          path: "fixtures/conformance.json",
+          fix: "Record the account and its shortfall { what, fix } beside the refusal."
+        })
+      );
+      continue;
+    }
+    const problems = shortfallProblems(item.shortfall, `${where}.shortfall`);
+    for (const problem of problems) findings.push(error("refusals.shortfall", problem, { path: "fixtures/conformance.json" }));
+    if (problems.length === 0) {
+      const secrets = secretKinds(JSON.stringify(item.shortfall));
+      if (secrets.length > 0) findings.push(error("refusals.secret", `${where}.shortfall carries a secret (${secrets.join(", ")}): a host shows it to a person`, { path: "fixtures/conformance.json" }));
+    }
+  }
+  return findings;
+}
+
+// src/internal/conformance/status.ts
+var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function busFindings(manifest, recorded, options = {}) {
   const findings = [];
   const declared = Object.keys(manifest.events);
@@ -12390,13 +12449,13 @@ function busFindings(manifest, recorded, options = {}) {
   return findings;
 }
 var STATUS_KEYS = ["name", "version", "host", "state", "accounts", "unguardedAgents", "nextStep"];
-var ACCOUNT_KEYS = ["alias", "state", "integrationID", "server", "credentials", "owner", "reason"];
+var ACCOUNT_KEYS = ["alias", "state", "integrationID", "server", "credentials", "owner", "reason", "shortfalls"];
 var ACCOUNT_IDENTITY_KEYS = ["integrationID", "server"];
 var CREDENTIAL_KEYS = ["credentialID", "active", "email", "workspace", "user"];
 var CREDENTIAL_STRING_KEYS = ["credentialID", "email", "workspace", "user"];
 var HOST_KEYS = ["version", "range", "tested"];
 function statusFindings(manifest, version, answer, aliases) {
-  if (!plain2(answer)) return [error("status.shape", "the fixture records no status answer", { path: "fixtures/conformance.json" })];
+  if (!plain3(answer)) return [error("status.shape", "the fixture records no status answer", { path: "fixtures/conformance.json" })];
   const findings = [];
   for (const key of Object.keys(answer)) if (!STATUS_KEYS.includes(key)) findings.push(error("status.shape", `status carries ${key}, which contract \xA711 does not define`, { path: "fixtures/conformance.json" }));
   if (answer["name"] !== manifest.plugin.name) findings.push(error("status.name", `status names ${JSON.stringify(answer["name"])}, not ${manifest.plugin.name}`, { path: "fixtures/conformance.json" }));
@@ -12413,7 +12472,7 @@ function statusFindings(manifest, version, answer, aliases) {
     findings.push(error("status.code", `status.nextStep starts with ${leading}, which is neither in the contract's error table nor declared in capabilities.errors`, { path: "capabilities.errors", fix: `Declare ${leading} in capabilities.errors with surface "status" and its meaning, or use a code from the contract's table.` }));
   }
   const host = answer["host"];
-  if (!plain2(host)) findings.push(error("status.host", "status.host must be { version, range, tested }", { path: "fixtures/conformance.json" }));
+  if (!plain3(host)) findings.push(error("status.host", "status.host must be { version, range, tested }", { path: "fixtures/conformance.json" }));
   else {
     for (const key of Object.keys(host)) if (!HOST_KEYS.includes(key)) findings.push(error("status.host", `status.host carries ${key}, which contract \xA711 does not define`, { path: "fixtures/conformance.json" }));
     if (typeof host["version"] !== "string" || host["version"].length === 0) findings.push(error("status.host", "status.host.version must name the OpenCode release it ran on", { path: "fixtures/conformance.json" }));
@@ -12425,7 +12484,7 @@ function statusFindings(manifest, version, answer, aliases) {
   else {
     const seen = /* @__PURE__ */ new Set();
     for (const [index, entry] of accounts.entries()) {
-      if (!plain2(entry)) {
+      if (!plain3(entry)) {
         findings.push(error("status.accounts", `status.accounts[${index}] must be an object with an alias and a state`, { path: "fixtures/conformance.json" }));
         continue;
       }
@@ -12450,7 +12509,7 @@ function statusFindings(manifest, version, answer, aliases) {
           let active = 0;
           for (const [position, credential] of credentials.entries()) {
             const at = `status.accounts[${index}].credentials[${position}]`;
-            if (!plain2(credential)) {
+            if (!plain3(credential)) {
               findings.push(error("status.accounts", `${at} must be an object with a credentialID and active`, { path: "fixtures/conformance.json" }));
               continue;
             }
@@ -12479,6 +12538,18 @@ function statusFindings(manifest, version, answer, aliases) {
       if (entry["reason"] !== void 0 && (typeof entry["reason"] !== "string" || entry["reason"].length > REASON_MAX)) {
         findings.push(error("status.accounts", `status.accounts[${index}].reason must be one string of at most ${REASON_MAX} characters`, { path: "fixtures/conformance.json" }));
       }
+      const shortfalls = entry["shortfalls"];
+      if (shortfalls !== void 0) {
+        if (!Array.isArray(shortfalls) || shortfalls.length === 0) {
+          findings.push(error("status.shortfalls", `status.accounts[${index}].shortfalls must be a non-empty list of what the account cannot do yet`, { path: "fixtures/conformance.json" }));
+        } else {
+          for (const [position, shortfall] of shortfalls.entries()) {
+            for (const problem of shortfallProblems(shortfall, `status.accounts[${index}].shortfalls[${position}]`)) {
+              findings.push(error("status.shortfalls", problem, { path: "fixtures/conformance.json" }));
+            }
+          }
+        }
+      }
       if (entry["owner"] !== void 0) findings.push(...ownerProblems(entry["owner"], `status.accounts[${index}].owner`).map((problem) => error("status.accounts", problem, { path: "fixtures/conformance.json" })));
     }
     for (const alias of aliases) if (!seen.has(alias)) findings.push(error("status.accounts", `status lists no account ${alias}, and the fixture records it`, { path: "fixtures/conformance.json" }));
@@ -12493,13 +12564,13 @@ function pageSourceName(source) {
   const named = source.input?.["source"];
   return typeof named === "string" ? named : source.id;
 }
-var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var codesOf = (expect) => {
   if (typeof expect === "string" && !["page", "empty", "expired"].includes(expect)) return expect;
-  if (plain3(expect) && typeof expect["refuses"] === "string") return expect["refuses"].split(":", 1)[0] ?? void 0;
+  if (plain4(expect) && typeof expect["refuses"] === "string") return expect["refuses"].split(":", 1)[0] ?? void 0;
   return void 0;
 };
-function refusalFindings(item, where) {
+function refusalFindings2(item, where) {
   const findings = [];
   const message = item.refuses;
   if (typeof message !== "string") return findings;
@@ -12526,7 +12597,7 @@ function eventsFindings(options) {
   for (const [index, item] of cases.entries()) {
     const where = `events_list(${item.name ?? `case ${index + 1}`})`;
     const refusal = codesOf(item.expect);
-    findings.push(...refusalFindings(item, where));
+    findings.push(...refusalFindings2(item, where));
     if (item.answer === void 0) {
       if (refusal === void 0 && item.expect !== "expired") findings.push(error("pages.answer", `${where} records no answer and no refusal code`, { path: "fixtures/conformance.json" }));
       if (item.expect === "expired" && item.refuses === void 0) findings.push(error("pages.answer", `${where} is an expired-cursor case with neither a gap nor a CURSOR_EXPIRED refusal`, { path: "fixtures/conformance.json" }));
@@ -12547,14 +12618,14 @@ function eventsFindings(options) {
         if (event["thumbnail"] !== void 0) findings.push(error("pages.thumbnail", `${where} answers a thumbnail although the read did not ask for one`, { path: "fixtures/conformance.json" }));
       }
     }
-    const account = plain3(answer) && typeof answer["account"] === "string" ? answer["account"] : "default";
+    const account = plain4(answer) && typeof answer["account"] === "string" ? answer["account"] : "default";
     const limit = typeof input["limit"] === "number" && Number.isInteger(input["limit"]) ? input["limit"] : PAGE.max;
     const accepted = acceptAnswer(source, account, answer, { limit, ...asked ? { thumbnails: true } : {} });
     if (!accepted.ok) {
       findings.push(error("pages.shape", `${where}: ${accepted.failure.message}`, { path: "fixtures/conformance.json", fix: "Fix the page the method answers, then record it again." }));
       continue;
     }
-    if (!plain3(answer)) continue;
+    if (!plain4(answer)) continue;
     const page = answer;
     const requestedAccount = typeof input["account"] === "string" ? input["account"] : void 0;
     if (requestedAccount !== void 0 && page.account !== requestedAccount) findings.push(error("pages.account", `${where} was read for ${requestedAccount} and names ${page.account}`, { path: "fixtures/conformance.json" }));
@@ -12571,7 +12642,7 @@ function eventsFindings(options) {
     }
     if (Array.isArray(page.refused)) {
       for (const [at, entry] of page.refused.entries()) {
-        if (plain3(entry) && !REFUSAL_REASONS.includes(entry["reason"])) findings.push(error("pages.refused", `${where} refused[${at}] names no reason of ${REFUSAL_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }));
+        if (plain4(entry) && !REFUSAL_REASONS.includes(entry["reason"])) findings.push(error("pages.refused", `${where} refused[${at}] names no reason of ${REFUSAL_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }));
       }
     }
     findings.push(...removalProblems(page).map((problem) => error("pages.removals", `${where}: ${problem}`, { path: "fixtures/conformance.json" })));
@@ -12602,12 +12673,12 @@ function gapFindings(source, item, page, cases) {
     findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) carries a gap reason outside ${GAP_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }));
   }
   if (page.gap === void 0 || page.more !== true) return findings;
-  const next = cases.find((entry) => plain3(entry.input) && entry.input["cursor"] === page.cursor);
+  const next = cases.find((entry) => plain4(entry.input) && entry.input["cursor"] === page.cursor);
   if (next === void 0) {
     findings.push(warning("pages.gap", `events_list(${item.name ?? "a case"}) carries a gap and more: true, and the page its cursor names is not recorded, so the gap is not shown answered once`, { path: "fixtures/conformance.json" }));
     return findings;
   }
-  if (plain3(next.answer) && next.answer["gap"] !== void 0) findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) answers a gap, and the page its cursor names answers another`, { path: "fixtures/conformance.json", fix: "A consumer counts one resync per gap." }));
+  if (plain4(next.answer) && next.answer["gap"] !== void 0) findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) answers a gap, and the page its cursor names answers another`, { path: "fixtures/conformance.json", fix: "A consumer counts one resync per gap." }));
   return findings;
 }
 function thumbnailFindings(where, event, source) {
@@ -12625,9 +12696,9 @@ function thumbnailFindings(where, event, source) {
   }
   return findings;
 }
-var eventsOf = (answer) => plain3(answer) && Array.isArray(answer["events"]) ? answer["events"].filter(plain3) : [];
+var eventsOf = (answer) => plain4(answer) && Array.isArray(answer["events"]) ? answer["events"].filter(plain4) : [];
 function probeFindings(source, answer, account) {
-  if (!plain3(answer)) return [error("probe.shape", `probe(${source.id}) records no answer`, { path: "fixtures/conformance.json" })];
+  if (!plain4(answer)) return [error("probe.shape", `probe(${source.id}) records no answer`, { path: "fixtures/conformance.json" })];
   const findings = [];
   const keys = ["source", "account", "owner", "scopes", "cost", "trust"];
   for (const key of Object.keys(answer)) if (!keys.includes(key)) findings.push(error("probe.shape", `probe(${source.id}) carries ${key}: a probe reads the account, never content`, { path: "fixtures/conformance.json" }));
@@ -12635,7 +12706,7 @@ function probeFindings(source, answer, account) {
   if (typeof answer["account"] !== "string" || answer["account"].length === 0) findings.push(error("probe.shape", `probe(${source.id}) names no account`, { path: "fixtures/conformance.json" }));
   else if (account !== void 0 && answer["account"] !== account) findings.push(error("probe.shape", `probe(${source.id}) names ${answer["account"]}, not the account it was asked about`, { path: "fixtures/conformance.json" }));
   findings.push(...ownerProblems(answer["owner"], `probe(${source.id}).owner`).map((problem) => error("probe.shape", problem, { path: "fixtures/conformance.json" })));
-  if (plain3(answer["owner"]) && typeof answer["owner"]["id"] === "string" && !/^[a-z][a-z0-9+.-]*:/.test(answer["owner"]["id"])) {
+  if (plain4(answer["owner"]) && typeof answer["owner"]["id"] === "string" && !/^[a-z][a-z0-9+.-]*:/.test(answer["owner"]["id"])) {
     findings.push(error("probe.shape", `probe(${source.id}).owner.id must be scheme-qualified, such as mailto:someone@example.com or slack:U0123`, { path: "fixtures/conformance.json" }));
   }
   if (answer["owner"] === null) findings.push(error("probe.shape", `probe(${source.id}) answers owner: null: an account that is not signed in refuses with NEEDS_SIGN_IN`, { path: "fixtures/conformance.json" }));
@@ -12666,7 +12737,7 @@ function detailFindings(source, recorded, account) {
       continue;
     }
     findings.push(...detailInputFindings(detail, item));
-    const answerAccount = plain3(item.answer) && typeof item.answer["account"] === "string" ? item.answer["account"] : account;
+    const answerAccount = plain4(item.answer) && typeof item.answer["account"] === "string" ? item.answer["account"] : account;
     const accepted = acceptAnswer(source, answerAccount, item.answer);
     if (!accepted.ok) findings.push(error("details.shape", `details(${item.id}): ${accepted.failure.message}`, { path: "fixtures/conformance.json" }));
   }
@@ -12687,14 +12758,14 @@ function detailInputFindings(detail, item) {
 }
 function suggestFindings(source, answer) {
   const where = `scope.suggest(${source.scope?.suggest?.method ?? "\u2014"})`;
-  if (!plain3(answer)) return [error("suggest.answer", `${where} records no answer`, { path: "fixtures/conformance.json" })];
+  if (!plain4(answer)) return [error("suggest.answer", `${where} records no answer`, { path: "fixtures/conformance.json" })];
   const options = answer["options"];
   if (!Array.isArray(options)) return [error("suggest.answer", `${where} options must be a list, empty when there is nothing to offer`, { path: "fixtures/conformance.json" })];
   const findings = [];
   if (options.length > 64) findings.push(error("suggest.answer", `${where} offers ${options.length} options, over 64`, { path: "fixtures/conformance.json" }));
   const ids = /* @__PURE__ */ new Set();
   for (const [index, option] of options.entries()) {
-    if (!plain3(option) || typeof option["id"] !== "string" || option["id"].length === 0 || option["id"].length > 200) {
+    if (!plain4(option) || typeof option["id"] !== "string" || option["id"].length === 0 || option["id"].length > 200) {
       findings.push(error("suggest.answer", `${where} options[${index}] must be { id, label? }`, { path: "fixtures/conformance.json" }));
       continue;
     }
@@ -12708,7 +12779,7 @@ function snapshotFindings(source, answer, account) {
   const findings = [];
   const accepted = acceptAnswer(source, account, answer);
   if (!accepted.ok) findings.push(error("snapshot.shape", `snapshot(${source.id}): ${accepted.failure.message}`, { path: "fixtures/conformance.json" }));
-  if (plain3(answer)) {
+  if (plain4(answer)) {
     if (typeof answer["asOf"] !== "string" || !Number.isFinite(Date.parse(answer["asOf"]))) findings.push(error("snapshot.shape", `snapshot(${source.id}) has no asOf time`, { path: "fixtures/conformance.json" }));
     const checked = checkOutput(source.output, answer["data"]);
     if (!checked.ok) findings.push(...checked.problems.map((problem) => error("snapshot.shape", `snapshot(${source.id}) data: ${problem}`, { path: "fixtures/conformance.json" })));
@@ -12810,6 +12881,7 @@ async function runConformance(pluginDir, options = {}) {
     }
   }
   findings.push(...accountFindings(manifest, fixture?.accounts, { record }));
+  findings.push(...refusalFindings(manifest, fixture?.refusals, aliases));
   findings.push(...busFindings(manifest, fixture?.events, { record }));
   if (fixture?.events?.status === void 0) {
     findings.push(record ? warning("status.recorded", `${packageName} records no status answer`, { path: "fixtures/conformance.json" }) : error("status.recorded", `${packageName} records no status answer`, { path: "fixtures/conformance.json", fix: "Record status from one account." }));

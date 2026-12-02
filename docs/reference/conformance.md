@@ -121,6 +121,7 @@ the fields its `from` names; a suggest answer lists `{ id, label? }` at most 64 
 | `accounts.aliases` | at least two aliases, each a valid alias; `local` has one |
 | `accounts.required`, `accounts.unknown` | `ACCOUNT_REQUIRED` and `ACCOUNT_UNKNOWN` are recorded, on a method that takes an account |
 | `accounts.cursors` | a cursor issued for one account is refused for another; required only when the plugin declares an events source, the only read that pages with a cursor |
+| `refusals.*` | a recorded `SCOPE_MISSING` names a declared method and a recorded alias, carries its shortfall, and every shortfall's `fix` is one of `sign_in`, `settings`, `provider_admin` or `none` |
 
 With `accounts.real: true` in the fixture, T1 runs the same cases against the real host; the fixture plugin below sets
 it, so the account behaviour is proven by execution, not only by a recording.
@@ -131,6 +132,7 @@ it, so the account behaviour is proven by execution, not only by a recording.
 |---|---|
 | `events.emitted`, `events.declared` | every emitted bus event is declared, and every declared one is emitted |
 | `status.*` | the status answer's shape, its host range, one entry per alias, no secret, and a leading code that is in the contract's table or `capabilities.errors` |
+| `status.shortfalls` | every shortfall on an account has one line of at most 160 characters and a `fix` of the four |
 | `actions.preview` | a recorded preview is `{ output, …, trust: "untrusted" }` |
 | `actions.recorded` | every non-local action records a preview and a commit |
 | `grants.*` | the recorded grants verify, and #40's wrong audience, replay, expiry and digest mismatch are refused |
@@ -169,7 +171,8 @@ needs one says so:
       "atomicPages": { "reason": "one provider call answers the page" }
     }
   },
-  "events": { "emitted": ["changed"], "status": {} },
+  "events": { "emitted": ["changed"], "status": { "accounts": [{ "alias": "work", "state": "ready", "shortfalls": [{ "what": "Acme: change a report", "fix": "sign_in", "signIn": { "access": "write" } }] }] } },
+  "refusals": [{ "method": "post", "account": "work", "code": "SCOPE_MISSING", "shortfall": { "what": "Acme: change a report", "fix": "sign_in", "signIn": { "access": "write" } } }],
   "actions": [{ "id": "acme.feed.post", "preview": { "answer": {} }, "commit": { "answer": {} } }],
   "grants": { "publicKey": "-----BEGIN PUBLIC KEY-----…", "cases": [] },
   "rpc": {

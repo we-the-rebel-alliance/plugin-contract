@@ -15,6 +15,7 @@ import { declarationFindings, optionsFindings } from "../src/internal/conformanc
 import { accountFindings } from "../src/internal/conformance/accounts.ts"
 import { actionFindings } from "../src/internal/conformance/actions.ts"
 import { busFindings, statusFindings } from "../src/internal/conformance/status.ts"
+import { refusalFindings } from "../src/internal/conformance/shortfalls.ts"
 import { grantFindings, rpcConfirmationFindings } from "../src/internal/conformance/grants.ts"
 import { detailFindings, eventsFindings, probeFindings, suggestFindings } from "../src/internal/events-conformance.ts"
 
@@ -572,6 +573,42 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     const unknown = clone(status)
     unknown.accounts.find((entry: { alias: string }) => entry.alias === "work").extra = "x"
     assert.ok(ids(statusFindings(manifest, "1.0.0", unknown, ["work", "personal"])).includes("status.accounts"))
+  })
+
+  test("a recorded SCOPE_MISSING carries its account and a shortfall whose fix is one of the four", () => {
+    const { manifest, recorded } = fixture()
+    const aliases = recorded.accounts.aliases as string[]
+    const shortfall = { what: "Fixture: change a message", fix: "sign_in", signIn: { access: "write" } }
+    const valid = [{ method: "send_message", account: "work", code: "SCOPE_MISSING", shortfall }]
+    assert.deepEqual(refusalFindings(manifest, valid, aliases), [])
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], shortfall: undefined }], aliases)).includes("refusals.shortfall"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], shortfall: { ...shortfall, fix: "retry" } }], aliases)).includes("refusals.shortfall"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], shortfall: { what: "x".repeat(REASON_MAX + 1), fix: "none" } }], aliases)).includes("refusals.shortfall"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], account: "nobodyhere" }], aliases)).includes("refusals.account"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], method: "status" }], aliases)).includes("refusals.method"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], code: "NOT_A_CODE" }], aliases)).includes("refusals.code"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], code: "PERMISSION_DENIED" }], aliases)).includes("refusals.code"))
+  })
+
+  test("an account may list what it cannot do yet; an empty list or a fix outside the four is refused", () => {
+    const { manifest, recorded } = fixture()
+    const valid = clone(recorded.events.status)
+    const account = valid.accounts.find((entry: { alias: string }) => entry.alias === "work")
+    assert.ok(account, "the fixture records the work account")
+    account.shortfalls = [{ what: "Fixture: change a message", fix: "sign_in", signIn: { access: "write" } }]
+    assert.deepEqual(statusFindings(manifest, "1.0.0", valid, ["work", "personal"]), [])
+
+    const empty = clone(valid)
+    empty.accounts.find((entry: { alias: string }) => entry.alias === "work").shortfalls = []
+    assert.ok(ids(statusFindings(manifest, "1.0.0", empty, ["work", "personal"])).includes("status.shortfalls"))
+
+    const retry = clone(valid)
+    retry.accounts.find((entry: { alias: string }) => entry.alias === "work").shortfalls[0].fix = "retry"
+    assert.ok(ids(statusFindings(manifest, "1.0.0", retry, ["work", "personal"])).includes("status.shortfalls"))
+
+    const long = clone(valid)
+    long.accounts.find((entry: { alias: string }) => entry.alias === "work").shortfalls[0].what = "x".repeat(REASON_MAX + 1)
+    assert.ok(ids(statusFindings(manifest, "1.0.0", long, ["work", "personal"])).includes("status.shortfalls"))
   })
 
   test("an alias may name every credential it holds, with at most one active", () => {

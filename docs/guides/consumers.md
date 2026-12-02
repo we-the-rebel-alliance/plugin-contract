@@ -405,7 +405,7 @@ Every failure reads `CODE: What happened. Next step: What to do.` The one table 
 | Code | What the app does |
 |---|---|
 | `NEEDS_SIGN_IN` | show the account to sign in; do not retry until it is signed in |
-| `SCOPE_MISSING` | the call needs a scope the person has not confirmed; ask for that scope and retry, never widen the grant yourself |
+| `SCOPE_MISSING` | the call needs a scope the account has not confirmed; read the shortfall's `fix` below and retry only after the person allows it, never widen the grant yourself |
 | `ACCOUNT_REQUIRED` | ask which alias, from the next step's list |
 | `ACCOUNT_UNKNOWN` | ask again; the alias is not one the plugin has |
 | `ACCOUNT_MISMATCH` | the answer or event is another account's; show the granted account |
@@ -424,13 +424,42 @@ Every failure reads `CODE: What happened. Next step: What to do.` The one table 
 | `OPTIONS_INVALID` | the plugin's options cannot be read; fix the configuration |
 | `UNAVAILABLE` | the installed manifest declares no such source, act or method, the host cannot read the plugin's status, or the table does not hold the plugin's own code; read the message and next step |
 
+### A shortfall
+
+A `SCOPE_MISSING` refusal carries the account alias and a shortfall beside its sentence. An account in `status` may
+carry them too, for what it cannot do yet while it is otherwise ready:
+
+```ts
+type Shortfall = {
+  what: string                      // in the person's words: "Google Calendar: change your events"
+  fix: "sign_in" | "settings" | "provider_admin" | "none"
+  signIn?: Record<string, unknown>  // answers to the plugin's own sign-in, such as { access: "write" }
+}
+```
+
+The app reads `fix` and acts on it, with no code for any plugin:
+
+| `fix` | What the app does |
+|---|---|
+| `sign_in` | offer that sign-in, with `signIn` preselected and shown |
+| `settings` | say that this app's settings for the plugin do not allow it; never send the person to sign in |
+| `provider_admin` | say who at the provider can allow it |
+| `none` | say that nothing allows it for this account |
+
+An app shows a person's sign-in choice and may preselect it. It never answers it for them; its own settings answer only
+what identifies the deployment, such as an OAuth client id or a redirect. An app that narrows says so: a call it refuses
+because of its own options is a `settings` shortfall, never "sign in again".
+
 A plugin may show a code of its own in `status.nextStep`. Its manifest declares each one in `errors`, with the `status`
 surface and a meaning, so an app reads the installed manifest to explain it. It is never a failure of a read or an act.
 
-A `ReadFailure` carries `{ code, message, next, retryAfterSec? }`. A plugin's own refusal, as a `SourceError` or an error
-in the table's form, is read with `parseSourceError`; a code the table does not hold is `UNAVAILABLE`. An undeclared
-source or act is `UNAVAILABLE` from `read` and `act`; a plugin's own `SOURCE_UNKNOWN` passes through as itself. Treat an
-unknown code as `UNAVAILABLE`, never as success.
+A `ReadFailure` carries `{ code, message, next, account?, shortfall?, retryAfterSec? }`. A plugin's own refusal, as a
+`SourceError` or an error in the table's form, is read with `parseSourceError`; a code the table does not hold is
+`UNAVAILABLE`. An undeclared source or act is `UNAVAILABLE` from `read` and `act`; a plugin's own `SOURCE_UNKNOWN`
+passes through as itself. Treat an unknown code as `UNAVAILABLE`, never as success.
+
+Over RPC, a failure's `data` carries `{ code, next, account?, shortfall? }`; the last two are present on `SCOPE_MISSING`.
+A host that calls the plugin directly reads them there, and the `read` and `act` modules carry them into `ReadFailure`.
 
 ## What the app owns
 

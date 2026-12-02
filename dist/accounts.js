@@ -6,6 +6,7 @@ import {
   IDENTITY_MAX,
   NO_ACCOUNTS,
   REASON_MAX,
+  SHORTFALL_FIXES,
   STATUS_SCHEMA,
   TOQAN_BRAND,
   accountLabel,
@@ -24,7 +25,7 @@ import {
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-XQXN2DMO.js";
+} from "./chunks/chunk-FRX5LEEA.js";
 import "./chunks/chunk-KCJCSVUC.js";
 import "./chunks/chunk-LZMWZMTJ.js";
 import "./chunks/chunk-277ZEV32.js";
@@ -37,6 +38,7 @@ export {
   IDENTITY_MAX,
   NO_ACCOUNTS,
   REASON_MAX,
+  SHORTFALL_FIXES,
   STATUS_SCHEMA,
   TOQAN_BRAND,
   accountLabel,

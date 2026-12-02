@@ -4,6 +4,9 @@ import {
   pickProblemsForOutput
 } from "./chunk-LQVFGS55.js";
 import {
+  shortfallOf
+} from "./chunk-66CRAKPW.js";
+import {
   resolveParams,
   resolveSince
 } from "./chunk-TGGVTLET.js";
@@ -13,7 +16,7 @@ import {
   methodAction,
   probeRules,
   sessionRules
-} from "./chunk-WNIJKUHB.js";
+} from "./chunk-GI42IWYJ.js";
 import {
   findMethod,
   findSource,
@@ -35,7 +38,7 @@ import {
 } from "./chunk-FFNTFMPE.js";
 import {
   DEFAULT_ALIAS
-} from "./chunk-XQXN2DMO.js";
+} from "./chunk-FRX5LEEA.js";
 
 // src/internal/failure.ts
 var FAILURE_CODES = ERROR_CODES;
@@ -60,7 +63,11 @@ function failureFromError(error) {
   const next = typeof data["next"] === "string" ? data["next"] : /Next step: (.*)$/.exec(first)?.[1] ?? fallback;
   const what = first.replace(/^[A-Z][A-Z_]+:\s*/, "").replace(/\s*Next step:.*$/, "");
   const retry = typeof record["retryAfterSec"] === "number" ? record["retryAfterSec"] : typeof data["retryAfterSec"] === "number" ? data["retryAfterSec"] : void 0;
-  return failure(code ?? "UNAVAILABLE", what || "the read failed", next, retry);
+  const built = failure(code ?? "UNAVAILABLE", what || "the read failed", next, retry);
+  if (built.code !== "SCOPE_MISSING") return built;
+  const account = typeof data["account"] === "string" && data["account"] !== "" ? data["account"] : typeof record["account"] === "string" && record["account"] !== "" ? record["account"] : void 0;
+  const shortfall = shortfallOf(data["shortfall"] ?? record["shortfall"]);
+  return { ...built, ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
 }
 
 // src/read.ts

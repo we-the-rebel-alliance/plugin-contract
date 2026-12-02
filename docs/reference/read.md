@@ -39,7 +39,7 @@ answer's `owner.id` is the signed-in id, the one `$me` resolves to and a broker 
 | `detailFields` | the event fields a detail may take, and nothing else |
 | `ReadHost`, `ReadRequest`, `ReadOutcome` | the host the app supplies, one read, and its result |
 | `EventsPage`, `Snapshot`, `DetailRequest`, `ProbeAnswer` | the checked shapes |
-| `FailureCode`, `ReadFailure` | the contract's error table, as a failure |
+| `FailureCode`, `ReadFailure` | the contract's error table, as a failure; a `SCOPE_MISSING` one carries `account` and `shortfall` |
 
 ## Example
 

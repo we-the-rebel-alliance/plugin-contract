@@ -41,7 +41,7 @@ does not touch the plan store; the register spends the plan once, and a `planId`
 | `ActOutcome` | a preview, a commit, or a failure |
 | `ActParty` | who a commit reaches: `{ id, label? }` |
 | `ActGrant`, `ActPhase` | the grant and `"preview" \| "commit"`; the grant's `action` names the write |
-| `ReadFailure` | the error table's failure, re-exported from `read` |
+| `ReadFailure` | the error table's failure, re-exported from `read`; a `SCOPE_MISSING` one carries `account` and `shortfall` |
 
 ## Example
 

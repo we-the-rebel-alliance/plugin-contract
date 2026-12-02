@@ -19,6 +19,7 @@
 import { randomUUID } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
 import { methodAction, type AccessLevel } from "../access.ts"
+import { SHORTFALL_FIXES } from "../accounts.ts"
 import { busEvents } from "../bus.ts"
 import { verifyGrant, type GrantKeys, type GrantScope, type GrantStore } from "../grant.ts"
 import type { JsonSchema } from "../manifest.ts"
@@ -29,10 +30,24 @@ import { execute, prepareCall, type BusReader, type CallEnvironment } from "./in
 import type { CallTrace } from "./telemetry.ts"
 import { validate } from "./validate.ts"
 
-/** The envelope's failure, as the RPC declares it: the code and the next step beside the message. */
+/** The envelope's failure, as the RPC declares it: the code, the next step, and a SCOPE_MISSING's account and shortfall. */
 const FAILED = {
   type: "object",
-  properties: { code: { type: "string" }, next: { type: "string" } },
+  properties: {
+    code: { type: "string" },
+    next: { type: "string" },
+    account: { type: "string", minLength: 1 },
+    shortfall: {
+      type: "object",
+      properties: {
+        what: { type: "string", minLength: 1 },
+        fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+        signIn: { type: "object", additionalProperties: true },
+      },
+      required: ["what", "fix"],
+      additionalProperties: false,
+    },
+  },
   required: ["code", "next"],
   additionalProperties: false,
 } as const
@@ -322,7 +337,12 @@ async function invoke(
     const own = refusalOf(error)
     const failure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.")
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure.code, durationMs: performance.now() - started })
-    return rpc.error("failed", failure.message, { code: failure.code, next: failure.next })
+    return rpc.error("failed", failure.message, {
+      code: failure.code,
+      next: failure.next,
+      ...(failure.account === undefined ? {} : { account: failure.account }),
+      ...(failure.shortfall === undefined ? {} : { shortfall: failure.shortfall }),
+    })
   }
 }
 

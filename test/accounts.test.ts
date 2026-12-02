@@ -13,6 +13,7 @@ import {
   IDENTITY_MAX,
   isAlias,
   localIdentity,
+  REASON_MAX,
   redactReason,
   registerAccounts,
   resolveAccount,
@@ -350,6 +351,22 @@ describe("status per alias", () => {
     assert.deepEqual(accountStatus("work", { state: "ready", credentials: [] }), { alias: "work", state: "ready" })
   })
 
+  test("carries what an account cannot do yet, with its words redacted and cut to one line", () => {
+    const status = accountStatus("work", {
+      state: "ready",
+      shortfalls: [
+        { what: "Harbour: read the Research space", fix: "sign_in", signIn: { spaces: ["space-research"] } },
+        { what: `Harbour: see https://api.example/x?token=secret ${"z".repeat(200)}`, fix: "settings" },
+      ],
+    })
+    assert.equal(status.state, "ready")
+    assert.deepEqual(status.shortfalls?.[0], { what: "Harbour: read the Research space", fix: "sign_in", signIn: { spaces: ["space-research"] } })
+    assert.equal(status.shortfalls?.[1]?.fix, "settings")
+    assert.equal(status.shortfalls?.[1]?.what.includes("secret"), false)
+    assert.ok((status.shortfalls?.[1]?.what.length ?? 0) <= REASON_MAX)
+    assert.deepEqual(accountStatus("work", { state: "ready", shortfalls: [] }), { alias: "work", state: "ready" })
+  })
+
   test("an unchecked alias is needs_sign_in; an error carries one redacted line of at most 160 characters", () => {
     assert.deepEqual(accountStatus("work", undefined), { alias: "work", state: "needs_sign_in", reason: "Not signed in yet." })
     assert.deepEqual(accountStatus("work", { state: "ready", reason: "should not show" }), { alias: "work", state: "ready" })
@@ -411,6 +428,29 @@ describe("statusAnswer", () => {
       { credentials: [{ credentialID: "cred_01", active: true, workspace: "" }] },
       { credentials: [{ credentialID: "cred_01", active: true, user: "x".repeat(IDENTITY_MAX + 1) }] },
       { credentials: [{ credentialID: "cred_01", active: true, extra: "x" }] },
+    ]) {
+      assert.equal(validate(STATUS_SCHEMA, { ...answer, accounts: [{ ...identity, ...change }] }).ok, false, JSON.stringify(change))
+    }
+  })
+
+  test("the schema accepts a shortfall and refuses one outside the four fixes", () => {
+    const identity = {
+      alias: "work",
+      state: "ready" as const,
+      shortfalls: [{ what: "Harbour: change the notes", fix: "sign_in" as const, signIn: { access: "write" } }],
+    }
+    const answer = statusAnswer({ ...base, accounts: [identity], unguardedAgents: { ok: true, agents: [] } })
+    const checked = validate(STATUS_SCHEMA, answer)
+    assert.deepEqual(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+    for (const change of [
+      { shortfalls: [] },
+      { shortfalls: "sign_in" },
+      { shortfalls: [{}] },
+      { shortfalls: [{ what: "", fix: "sign_in" }] },
+      { shortfalls: [{ what: "x".repeat(REASON_MAX + 1), fix: "sign_in" }] },
+      { shortfalls: [{ what: "Harbour: change the notes", fix: "retry" }] },
+      { shortfalls: [{ what: "Harbour: change the notes", fix: "sign_in", signIn: "write" }] },
+      { shortfalls: [{ what: "Harbour: change the notes", fix: "sign_in", extra: true }] },
     ]) {
       assert.equal(validate(STATUS_SCHEMA, { ...answer, accounts: [{ ...identity, ...change }] }).ok, false, JSON.stringify(change))
     }
