@@ -17,7 +17,12 @@ import { createSignIn, type SignInClient, type SignInMethod, type SignInResult }
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "sign-in-host")
 const nodeMajor = Number(process.versions.node.split(".")[0])
-const skipHost = nodeMajor < 24 ? "the embedded OpenCode server needs Node 24's explicit resource management" : false
+const skipHost =
+  process.env["SIGN_IN_HOST"] !== "1"
+    ? "run by `npm run test:sign-in-host`, after the unit tests, so one real OpenCode host does not compete with them"
+    : nodeMajor < 24
+      ? "the embedded OpenCode server needs Node 24's explicit resource management"
+      : false
 
 function must<T>(result: SignInResult<T>): T {
   if (!result.ok) throw new Error(result.message)
@@ -27,7 +32,8 @@ function must<T>(result: SignInResult<T>): T {
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function waitFor(client: SignInClient): Promise<readonly SignInMethod[]> {
-  for (let attempt = 0; attempt < 200; attempt++) {
+  // The full suite runs many files at once; a cold OpenCode location can take longer than its first five seconds.
+  for (let attempt = 0; attempt < 1_200; attempt++) {
     const ways = await client.methods("demo")
     if (ways.ok) return ways.value
     await pause(25)

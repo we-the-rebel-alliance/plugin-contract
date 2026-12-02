@@ -113,8 +113,9 @@ if (started.value.status === "pending") fake.settle({ integration: "demo", attem
 The module's tests run against the fake, including malformed answers, a failed attempt, an expired or forgotten
 attempt, an aborted wait, a wrong code and a key. A second test runs the same five calls against the real OpenCode 2.4.1
 HTTP routes, served in memory by `@opencode/server/fetch` with a fixture plugin loaded through OpenCode's own resolver.
-It proves the method order, the device code, an automatic attempt settling by its status, a code attempt, a pasted
-redirect, and a cancel.
+It runs as `npm run test:sign-in-host`, after the unit tests, so one real host does not compete with them. It proves the
+method order, the device code, an automatic attempt settling by its status, a code attempt, a pasted redirect, and a
+cancel.
 
 ## Exports
 
