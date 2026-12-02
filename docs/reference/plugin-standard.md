@@ -87,7 +87,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
     host/                 the built bundle in OpenCode, for each tested release
   docs/                   §6
   assets/                 icon.svg, icon-128.png, icon-256.png
-  AGENTS.md  README.md  CHANGELOG.md  CONTRIBUTING.md  SECURITY.md  LICENSE
+  AGENTS.md  README.md  CHANGELOG.md  CONTRIBUTING.md  LICENSE
   .github/workflows/ci.yml, release.yml   thin wrappers around plugin-kit
 ```
 
@@ -107,7 +107,7 @@ fetch, and the kit checks that none of it duplicates the kit.
   "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
     "@opencode/plugin": "2.4.1", "@opencode/sdk": "2.4.1", "@opencode/client": "2.4.1",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.0.0",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.1.1",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -177,8 +177,9 @@ and CI fails when they drift.
 | `docs/security.md` | what leaves the machine, scopes requested, redaction, the plan/commit flow |
 | `CHANGELOG.md` | starts at `0.0.0`; one section per release, written by `plugin-kit release` |
 | `CONTRIBUTING.md` | short; points at the plugin standard and the kit commands |
-| `SECURITY.md` | how to report, the org's standard text |
 
+The org's default `SECURITY.md`, issue forms and pull request template come from
+[`we-the-rebel-alliance/.github`](https://github.com/we-the-rebel-alliance/.github); a plugin does not copy them.
 There is no doc about any one app. App guides live in each app's own repository.
 
 ## 7. Skills

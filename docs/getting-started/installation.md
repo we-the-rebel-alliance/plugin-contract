@@ -11,7 +11,7 @@ A plugin adds the package as a `devDependency` and bundles the modules it import
 starts from [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template).
 
 ```sh
-npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.0.0
+npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.1.1
 ```
 
 Then import the entry points the plugin uses. Each module is its own entry point, so the plugin bundles only what it
@@ -33,7 +33,7 @@ npx plugin-kit check
 An app installs the package the same way, without `--save-dev`, and imports the consumer modules:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0
+npm install github:we-the-rebel-alliance/plugin-contract#v0.1.1
 ```
 
 `dist/` imports only Node built-ins, so the install runs no build and needs no compiler.

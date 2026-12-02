@@ -10,7 +10,7 @@ handlers, the tests and the CI the [plugin standard](../reference/plugin-standar
 `devDependency` and pin the release tag you test:
 
 ```sh
-npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.0.0
+npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.1.1
 ```
 
 ## 2. Declare the manifest
