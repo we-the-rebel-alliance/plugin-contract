@@ -236,6 +236,32 @@
       },
       "description": "Every callable, including pass-through MCP tools."
     },
+    "toolList": {
+      "type": "object",
+      "properties": {
+        "stable": {
+          "description": "The tool list never changes after the plugin starts.",
+          "type": "boolean",
+          "const": true
+        },
+        "changesOn": {
+          "description": "The closed list of events that change the tool list.",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "sign_in",
+              "sign_out",
+              "account_change",
+              "credential_refresh"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event."
+    },
     "guestTools": {
       "maxItems": 64,
       "type": "array",

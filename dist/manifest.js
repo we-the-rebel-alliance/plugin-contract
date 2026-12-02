@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
 import {
   MANIFEST_SCHEMA,
   canonicalJson,
@@ -12,8 +12,8 @@ import {
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunks/chunk-AWBKLLW6.js";
-import "./chunks/chunk-ZYFH5Y74.js";
+} from "./chunks/chunk-V6VCGCQB.js";
+import "./chunks/chunk-FJKRACFR.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -38,18 +38,19 @@ import {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   THUMBNAIL_URL_MAX,
+  TOOL_LIST_EVENTS,
   hostInRange,
   hostMatches,
   ownerOrgProblems,
   ownerProblems,
   thumbnailUrlProblems
-} from "./chunks/chunk-44LATTWD.js";
-import "./chunks/chunk-FFNTFMPE.js";
-import "./chunks/chunk-SVXEWNLO.js";
-import "./chunks/chunk-LZMWZMTJ.js";
-import "./chunks/chunk-277ZEV32.js";
-import "./chunks/chunk-3AAQSBQM.js";
-import "./chunks/chunk-R7H6FIK6.js";
+} from "./chunks/chunk-YOJMX7DP.js";
+import "./chunks/chunk-BCIR6GMS.js";
+import "./chunks/chunk-4WGSOZDS.js";
+import "./chunks/chunk-JLH55LBI.js";
+import "./chunks/chunk-MTDRMRCR.js";
+import "./chunks/chunk-ZT5TO7LK.js";
+import "./chunks/chunk-JFLYOFNF.js";
 export {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -75,6 +76,7 @@ export {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   THUMBNAIL_URL_MAX,
+  TOOL_LIST_EVENTS,
   canonicalJson,
   checkManifest,
   findAction,

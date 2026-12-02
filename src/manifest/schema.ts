@@ -34,6 +34,7 @@ import {
   SERVICE_LABEL_MAX,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
+  TOOL_LIST_EVENTS,
   type ActionItem,
   type InstalledManifest,
   type Manifest,
@@ -387,6 +388,29 @@ const sourcesField = z.array(source)
 const actionsField = z.array(action)
 const eventsField = events
 
+/**
+ * Whether the plugin's tool list is stable, or the closed list of events that change it (§4). A host keeps its listing
+ * unless one of these events arrives; an event outside `changesOn` never clears it. The two shapes are exclusive:
+ * `stable: true` names no event, and a list that changes names at least one.
+ */
+const toolListField = z
+  .strictObject({
+    stable: z.literal(true).optional().describe("The tool list never changes after the plugin starts."),
+    changesOn: z.array(z.enum(TOOL_LIST_EVENTS)).min(1).optional().describe("The closed list of events that change the tool list."),
+  })
+  .superRefine((value, context) => {
+    if (value.stable !== true && value.changesOn === undefined) {
+      context.addIssue({ code: "custom", path: [], message: "must declare stable: true, or changesOn with at least one event" })
+    }
+    if (value.stable === true && value.changesOn !== undefined) {
+      context.addIssue({ code: "custom", path: ["changesOn"], message: "a stable tool list names no event" })
+    }
+    if (value.changesOn !== undefined && new Set(value.changesOn).size !== value.changesOn.length) {
+      context.addIssue({ code: "custom", path: ["changesOn"], message: "must not repeat an event" })
+    }
+  })
+  .describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.")
+
 /** The manifest's own keys, each with its schema and whether it is required. */
 const FIELDS = {
   version: { schema: versionField, required: true },
@@ -394,6 +418,7 @@ const FIELDS = {
   accounts: { schema: accountsInfo, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
+  toolList: { schema: toolListField, required: false },
   guestTools: { schema: guestToolsField, required: false },
   sources: { schema: sourcesField, required: true },
   actions: { schema: actionsField, required: true },
@@ -408,6 +433,7 @@ const top = z.looseObject({
   accounts: accountsInfo.optional(),
   options: optionsField,
   methods: methodsField,
+  toolList: toolListField.optional(),
   guestTools: guestToolsField.optional(),
   sources: sourcesField,
   actions: actionsField,

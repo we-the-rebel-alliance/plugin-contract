@@ -507,13 +507,62 @@ describe("capabilities.errors", () => {
   })
 })
 
+describe("capabilities.toolList (#142)", () => {
+  test("is optional: absent, a host keeps today's behaviour and may list again on any event", () => {
+    assert.deepEqual(problems(manifest()), [])
+    const checked = checkManifest(manifest())
+    assert.equal(checked.ok, true)
+    if (checked.ok) assert.equal(checked.value.toolList, undefined)
+  })
+
+  test("accepts a stable list, and the closed list of events that change a list", () => {
+    const stable = checkManifest(manifest((m) => (m.toolList = { stable: true })))
+    assert.equal(stable.ok, true, stable.ok ? "" : stable.problems.join("\n"))
+    if (stable.ok) assert.deepEqual(stable.value.toolList, { stable: true })
+    const changing = checkManifest(manifest((m) => (m.toolList = { changesOn: ["sign_in", "sign_out", "account_change", "credential_refresh"] })))
+    assert.equal(changing.ok, true, changing.ok ? "" : changing.problems.join("\n"))
+    if (changing.ok) assert.deepEqual(changing.value.toolList, { changesOn: ["sign_in", "sign_out", "account_change", "credential_refresh"] })
+    assert.deepEqual(problems(manifest((m) => (m.toolList = { changesOn: ["credential_refresh"] }))), [])
+  })
+
+  test("refuses a declaration that says neither or both, and an event outside the closed list", () => {
+    has(manifest((m) => (m.toolList = {})), "capabilities.toolList: must declare stable: true, or changesOn with at least one event")
+    has(manifest((m) => (m.toolList = { stable: false })), "capabilities.toolList.stable")
+    has(manifest((m) => (m.toolList = { stable: true, changesOn: ["sign_in"] })), "a stable tool list names no event")
+    has(manifest((m) => (m.toolList = { changesOn: [] })), "capabilities.toolList.changesOn")
+    has(manifest((m) => (m.toolList = { changesOn: ["sign_in", "sign_in"] })), "must not repeat an event")
+    has(manifest((m) => (m.toolList = { changesOn: ["sign_in", "sign_off"] })), "capabilities.toolList.changesOn[1]")
+    has(manifest((m) => (m.toolList = { changesOn: "sign_in" })), "capabilities.toolList.changesOn")
+    has(manifest((m) => (m.toolList = { stable: "yes" })), "capabilities.toolList.stable")
+    has(manifest((m) => (m.toolList = { changesOn: ["sign_in"], extra: true })), "capabilities.toolList.extra")
+    has(manifest((m) => (m.toolList = [])), "capabilities.toolList")
+  })
+
+  test("is part of the hash, so a change from stable to changing is a change for consent", () => {
+    const absent = manifestHash(manifest())
+    const stable = manifestHash(manifest((m) => (m.toolList = { stable: true })))
+    const changing = manifestHash(manifest((m) => (m.toolList = { changesOn: ["sign_in"] })))
+    assert.equal(new Set([absent, stable, changing]).size, 3)
+  })
+
+  test("the published JSON Schema carries the field and refuses a stray key", () => {
+    const schema = MANIFEST_SCHEMA.jsonSchema()
+    const properties = schema["properties"] as Record<string, unknown>
+    assert.ok(properties["toolList"])
+    const published = z.fromJSONSchema(schema as never)
+    assert.equal(published.safeParse(manifest((m) => (m.toolList = { stable: true }))).success, true)
+    assert.equal(published.safeParse(manifest((m) => (m.toolList = { changesOn: ["sign_in"] }))).success, true)
+    assert.equal(published.safeParse(manifest((m) => (m.toolList = { changesOn: ["sign_in"], extra: true }))).success, false)
+  })
+})
+
 describe("MANIFEST_SCHEMA", () => {
   test("is named capabilities and generates a JSON Schema with every top-level key", () => {
     assert.equal(MANIFEST_SCHEMA.name, "capabilities")
     const schema = MANIFEST_SCHEMA.jsonSchema()
     assert.equal(schema["type"], "object")
     const properties = schema["properties"] as Record<string, unknown>
-    for (const key of ["version", "plugin", "accounts", "options", "methods", "sources", "actions", "events"]) assert.ok(properties[key], key)
+    for (const key of ["version", "plugin", "accounts", "options", "methods", "toolList", "sources", "actions", "events"]) assert.ok(properties[key], key)
   })
 
   test("publishes only the manifest's keys and x-<app>, and the JSON Schema itself refuses a stray key", () => {
