@@ -22,6 +22,25 @@ A plugin can say whether its tool list is stable, and which events change it (#1
   credential event, which names an integration and a credential, to the one server it belongs to: one the host can tie
   clears only that server's listing, and one it cannot tie clears every listing for that plugin.
 
+The release also carries the `sign-in` client and four fixes:
+
+- **The new `sign-in` module (#129):** `createSignIn({ url, directory })` carries the app's side of OpenCode's sign-in
+  with five calls: `methods`, `start`, `wait`, `submit` and `cancel`. It drops `env`, `command` and `external` methods,
+  puts a key last, reads the device code, and answers `NEEDS_SIGN_IN`, `expired`, `refused` or `cancelled` without
+  throwing. A fake serves the same routes for an app's tests, and a conformance test runs the five calls against
+  OpenCode 2.4.1.
+- **An agent's own rules (#126):** a generated rule an agent does not hold is judged by that agent's own rules, so
+  `status` no longer names one whose rules deny every one of the plugin's tools while the generated `ask` is wider than
+  its `deny`.
+- **`plugin-kit record` keeps a declared identifier (#133):** a replay input under a personal key stays when a `const`
+  or `enum` in the method's input fixes it, or when `rpc.identifiers` declares the method and the path. A `pattern`
+  alone never counts, so a first name or a handle stays `<redacted:personal>`.
+- **`plugin-kit check` refuses a dead contract link (#140):** a link in `AGENTS.md` to a contract page must name a file
+  under `docs/`, or it is `DOCS.contract-link`, whose next step names the right path when the file name exists
+  elsewhere.
+- **`cross-spawn` 7.1.2 (#128):** an override brings every copy past GHSA-ghv9-86vm-4v8m, and the package test fails if
+  the lockfile resolves one below the fixed 7.1.0.
+
 ## 0.1.1 (2026-12-01)
 
 One sign-in page for every plugin, in the deployment's brand (D996).
