@@ -1434,6 +1434,7 @@ export {
   HELP,
   KIT_BUNDLE_MARKER,
   KitError,
+  SUPPORTED_HEADERS,
   TurnLog,
   automationApi,
   checkPlugin,
@@ -1447,5 +1448,7 @@ export {
   mcpAddress,
   redactText,
   redactValue,
+  supportedCells,
+  supportedRow,
   waitForActivation
 };

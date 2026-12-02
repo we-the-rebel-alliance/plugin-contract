@@ -147,7 +147,8 @@ command refuses a tag that already exists instead of moving it.
 `supported` prints one row for the data-source table in `SUPPORTED.md`, with the repository, tag, account mechanism,
 sources, write classes, signals, suggested cadence, wave and status. The tag is `v<version>` from the plugin's
 `package.json`, and `—` when it has no version. `Wave` and `Status` are decisions rather than manifest data, so they are
-flags; the defaults are `—` and `supported`.
+flags; the defaults are `—` and `supported`. `supportedCells` and `supportedRow` build the same row for a program, such
+as the check that compares every matrix row with its plugin's manifest.
 
 ## The host harness
 
@@ -212,6 +213,7 @@ is how this package's tests run every command without a network or a repository.
 |---|---|
 | `COMMANDS`, `HELP`, `main`, `Command`, `MainOptions`, `KitError` | the binary's command table, its help, and the programmatic entry |
 | `checkPlugin`, `forbiddenFindings`, `ForbiddenOptions`, `loadConformance`, `ConformanceOptions`, `ConformanceReport`, `ConformanceRunner`, `Finding` | the checks the kit runs without spawning a process |
+| `SUPPORTED_HEADERS`, `supportedCells`, `supportedRow` | the `SUPPORTED.md` columns and the row `supported` prints, as a program builds it |
 | `redactText`, `redactValue` | the fixture redaction `record` applies |
 | `KIT_BUNDLE_MARKER` | the marker that catches the kit bundled into a plugin |
 | `createHost`, `createAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.4 host harness |

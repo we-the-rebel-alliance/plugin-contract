@@ -15,6 +15,7 @@ export type { ConformanceOptions, ConformanceReport, ConformanceRunner, Finding,
 export { KitError } from "./kit/types.ts"
 export { checkPlugin } from "./kit/check.ts"
 export { forbiddenFindings } from "./kit/forbidden.ts"
+export { SUPPORTED_HEADERS, supportedCells, supportedRow } from "./kit/supported.ts"
 export type { ForbiddenOptions } from "./kit/forbidden.ts"
 export { redactText, redactValue } from "./kit/record.ts"
 export { loadConformance } from "./kit/conformance.ts"
