@@ -194,8 +194,10 @@ The events are:
 - A declaration names `stable` or `changesOn`, never both, and neither is empty.
 - An event outside `TOOL_LIST_EVENTS` is refused.
 - Absent: a host keeps today's behaviour and may list again on any event.
-- A host clears only the declaring plugin's listing, and, for a credential event, only the one server that credential
-  belongs to (contract §5). An event on another plugin never clears this one's listing.
+- A host clears only the listing of the plugin the event belongs to, and, for a credential event the host can tie to
+  one server, only that server's listing (contract §5). An event that matches no alias cannot be tied to a server, so
+  the host keeps the default: it clears every listing for that plugin and lists them again, as it does for a plugin
+  that declares nothing. An event on another plugin never clears this one's listing.
 - The declaration is part of the manifest hash, so a change from stable to changing asks the person again.
 
 ### `sources`

@@ -206,11 +206,13 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   but not used, and when no entry is active OpenCode uses none. A host reads this once per plugin and renames every
   credential with OpenCode's `credential.update`.
 - **Tool listings:** a host lists a plugin's tools once and keeps the listing until a declared event may change it
-  (`toolList`, §4). A credential event names an integration and a credential, not a server. The host ties it to the one
-  server it belongs to through this status answer: the event's `integrationID` matches an alias's `integrationID` or
-  `server`, and its `credentialID` matches an entry in that alias's `credentials`. The alias found names the one server,
-  and only that server's listing is cleared; an event that matches no alias clears no listing. An event on another
-  plugin clears no listing here.
+  (`toolList`, §4): `stable` never clears it, and neither does an event outside `changesOn`. A credential event names
+  an integration and a credential, not a server. The host ties it to the one server it belongs to through this status
+  answer: the event's `integrationID` matches an alias's `integrationID` or `server`, and its `credentialID` matches an
+  entry in that alias's `credentials`. An event the host ties to a server clears only that server's listing. An event
+  that matches no alias cannot be tied to a server, so the host keeps the default: it clears every listing for that
+  plugin and lists them again, as it does for a plugin that declares nothing. An event on another plugin clears no
+  listing here.
 - **Permissions:** resources are `<alias>:<operation>`; MCP tools are `<name>-<alias>_<tool>`. Default rules from
   `access` cover every alias with `<name>-*`.
 - **Cursors** are bound to plugin, capability, account and scope.

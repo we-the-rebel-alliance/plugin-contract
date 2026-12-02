@@ -230,7 +230,9 @@ outside the declared list never clears it.
 A credential event may carry an integration id and a credential id, and no server. Tie it to the one server it belongs
 to with the plugin's own status (contract §5 and §11): the event's `integrationID` matches an alias's `integrationID`
 or `server`, and its `credentialID` matches an entry in that alias's `credentials`. The alias found names the one
-server, and only that server's listing is cleared; an event that matches no alias clears no listing.
+server, and only that server's listing is cleared. An event that matches no alias cannot be tied to a server, so the
+host keeps the default: it clears every listing for that plugin and lists them again, as it does for a plugin that
+declares nothing. Only an event the host can tie to a server is narrowed to that one server's listing.
 
 ## 4. Act: preview, then commit
 
