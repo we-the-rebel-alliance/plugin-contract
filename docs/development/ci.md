@@ -9,10 +9,29 @@ Every job runs on the organisation's public runner, `boxd-public`. The workflow 
 |---|---|
 | `check` | installs the tooling, runs actionlint, `npm run check`, the committed `dist/` check, the kit on every example, the Bun tests, the release dry run and the Node 22 tests |
 | `docs` | installs the pinned requirements and runs `mkdocs build --strict` |
-| `ci` | the required check: it runs even when a job it needs failed and fails unless both succeeded |
+| `supported` | checks every `SUPPORTED.md` row against the plugin's manifest and Release at its tag |
+| `ci` | the required check: it runs even when a job it needs failed and fails unless all three succeeded |
 
-The org ruleset requires the check named exactly `ci`. The aggregate reads `needs.check.result` and `needs.docs.result`,
-so a failed or skipped job cannot pass it.
+The org ruleset requires the check named exactly `ci`. The aggregate reads `needs.check.result`, `needs.docs.result` and
+`needs.supported.result`, so a failed or skipped job cannot pass it.
+
+## The supported matrix
+
+[`scripts/supported-check.mjs`](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/scripts/supported-check.mjs)
+reads the ten-cell plugin rows of `SUPPORTED.md`. For each row it fetches the repository at the row's tag, validates the
+`capabilities` manifest in that tag's `package.json`, rebuilds the row with the kit's `supportedCells`, and compares all
+ten cells. A row whose `Status` is `supported` must also have a Release at that tag with `conformance.json` carrying
+`"ok": true` and `SHA256SUMS`. A mismatch fails with `SUPPORTED.row` and the plugin and cell, and a missing Release file
+fails with `SUPPORTED.release`. The requests are public and read only; `GITHUB_TOKEN` raises GitHub's rate limit.
+
+A private repository cannot be read with that token. A row whose repository is named in
+`.github/supported-private.json`, with a reason, is skipped with a `SUPPORTED.private` warning. The file currently names
+`docusign-plugin`; remove the entry when its repository becomes public. An entry with no row fails, so the list cannot
+go stale.
+
+The job runs on a pull request that touches `SUPPORTED.md`, `src/kit/supported.ts`, `scripts/supported-check.mjs` or the
+workflow itself, on a master push that touches one of them, and every day at 05:17 UTC. The daily run catches a deleted
+tag, a moved Release asset or a repository that has become private.
 
 ## Publishing the site
 
@@ -39,6 +58,7 @@ npm ci --ignore-scripts
 npm run check
 npm run test:bun
 node scripts/release.mjs --dry-run
+GITHUB_TOKEN=... node scripts/supported-check.mjs
 ```
 
 The docs commands are in [Testing](testing.md).

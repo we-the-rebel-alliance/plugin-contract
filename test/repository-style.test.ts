@@ -150,13 +150,21 @@ describe("the repository style", () => {
     assert.match(docs, /^ {4}runs-on: boxd-public$/m)
     assert.ok(docs.includes("mkdocs build --strict"), "the docs job builds with --strict")
 
+    const supported = job(workflow, "supported")
+    assert.ok(supported, "the ci workflow has a supported-matrix job")
+    assert.match(supported, /^ {4}runs-on: boxd-public$/m)
+    assert.ok(supported.includes("node scripts/supported-check.mjs"), "the supported job runs the matrix check")
+    assert.ok(supported.includes("SUPPORTED\\.md|src/kit/supported\\.ts|scripts/supported-check\\.mjs"), "the supported job runs when the matrix, its row builder or the check changes")
+    assert.match(workflow, /^ {2}schedule:$/m, "the ci workflow has a daily schedule")
+
     const ci = job(workflow, "ci")
     assert.ok(ci, "the ci workflow has the required aggregate")
     assert.match(ci, /^ {4}if: always\(\)$/m)
-    assert.match(ci, /^ {4}needs: \[check, docs\]$/m)
+    assert.match(ci, /^ {4}needs: \[check, docs, supported\]$/m)
     assert.match(ci, /needs\.check\.result/, "ci reads the gate's result")
     assert.match(ci, /needs\.docs\.result/, "ci reads the docs job's result")
-    assert.equal(ci.match(/= "success"/g)?.length, 2, "ci requires success from both jobs")
+    assert.match(ci, /needs\.supported\.result/, "ci reads the supported job's result")
+    assert.equal(ci.match(/= "success"/g)?.length, 3, "ci requires success from all three jobs")
   })
 
   // One failed request for the actionlint release failed the whole check, with no code at fault, so every workflow
