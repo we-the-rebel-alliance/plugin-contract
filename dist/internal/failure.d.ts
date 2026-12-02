@@ -4,6 +4,7 @@
  * The codes are the one error table in `events` (`ERROR_CODES`). A plugin's own code is read through `errorCodeOf`; a
  * code the table does not hold is `UNAVAILABLE`.
  */
+import type { Shortfall } from "../accounts.js";
 import { type ErrorCode } from "./events.js";
 /** The codes a read answers: the events table. */
 export declare const FAILURE_CODES: readonly ["NEEDS_SIGN_IN", "SCOPE_MISSING", "ACCOUNT_REQUIRED", "ACCOUNT_UNKNOWN", "ACCOUNT_MISMATCH", "CURSOR_INVALID", "CURSOR_EXPIRED", "RATE_LIMITED", "BUDGET_EXCEEDED", "SOURCE_DISABLED", "TOO_LARGE", "INPUT_INVALID", "SOURCE_UNKNOWN", "SCHEMA_VIOLATION", "PERMISSION_DENIED", "PLAN_INVALID", "PLAN_USED", "GRANT_INVALID", "HOST_UNTESTED", "OPTIONS_INVALID", "UNAVAILABLE"];
@@ -16,6 +17,10 @@ export interface ReadFailure {
     readonly next: string;
     /** With RATE_LIMITED: when to try again. */
     readonly retryAfterSec?: number;
+    /** On SCOPE_MISSING: the alias whose account lacks it. */
+    readonly account?: string | undefined;
+    /** On SCOPE_MISSING: what the account lacks, and what allows it. */
+    readonly shortfall?: Shortfall | undefined;
 }
 export declare function failure(code: FailureCode, what: string, next: string, retryAfterSec?: number): ReadFailure;
 /**

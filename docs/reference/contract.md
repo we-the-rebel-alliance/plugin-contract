@@ -64,6 +64,10 @@ use them. It is greenfield at v0: no compatibility shims, no legacy aliases, not
 3. **One implementation, five doors.** Every method is written once and is reachable through every door (§9).
 4. **Consent is the unit of trust; OpenCode enforces it.** A grant compiles to OpenCode session rules. The plugin's
    `access` option is the ceiling. Hosts and brokers may only narrow.
+   - A host shows a person's sign-in choice and may preselect it. It never answers it for them; its own settings answer
+     only what identifies the deployment, such as an OAuth client id or a redirect.
+   - A host that narrows says so. A call refused because of the host's own options is a `settings` shortfall, never
+     "sign in again".
 5. **Pull is the truth; push is a nudge.** Cursors and snapshots carry correctness. Bus events, MCP Events and webhooks only
    make things faster.
 6. **Many accounts, always.** Every plugin that signs in to a provider supports several named accounts at once (§5).
@@ -203,7 +207,8 @@ Every plugin that signs in supports several named accounts at once, such as `wor
 - **Permissions:** resources are `<alias>:<operation>`; MCP tools are `<name>-<alias>_<tool>`. Default rules from
   `access` cover every alias with `<name>-*`.
 - **Cursors** are bound to plugin, capability, account and scope.
-- **Status** lists each alias with `state` (`ready`, `needs_sign_in`, `error`) and, once probed, its owner.
+- **Status** lists each alias with `state` (`ready`, `needs_sign_in`, `error`) and, once probed, its owner. An account
+  may also carry `shortfalls`: what it cannot do yet, and what would allow each (§12).
 - **Library:** the `accounts` module parses and validates profiles, derives integration and server names, registers them
   (`ctx.integration` or `ctx.mcp.transform`), resolves `account` on each call, and reports status.
 
@@ -335,9 +340,11 @@ Nudges carry no content. An app re-reads through door 3.
 ## 11. Status and probe
 
 - **`status`** (every plugin): `{ name, version, host: { version, range, tested }, state,
-  accounts: [{ alias, state, integrationID?, server?, credentials?: [{ credentialID, active, email?, workspace?, user? }], owner?, reason? }],
-  unguardedAgents, nextStep }`. Failure reasons are cut to one line of 160 characters and redacted; identity values are
-  each one line of at most 320 characters. At most one credential per alias is `active: true`.
+  accounts: [{ alias, state, integrationID?, server?, credentials?: [{ credentialID, active, email?, workspace?, user? }],
+  owner?, reason?, shortfalls?: [{ what, fix, signIn? }] }], unguardedAgents, nextStep }`. Failure reasons and a
+  shortfall's `what` are cut to one line of 160 characters and redacted; identity values are each one line of at most
+  320 characters. At most one credential per alias is `active: true`. A shortfall's `fix` is one of the four values in
+  §12.
 - **`probe`** (plugins with accounts): `{ account, owner, scopes?, cost?, trust }`. It reads no content. A source's probe
   also names its `source`; a plugin with no source leaves it out. `PROBE_SCHEMA` accepts both.
 - The host calls the plugin's `probe` method (`<name>.probe`) once per source with `{ source?, account }`; the method's
@@ -351,6 +358,30 @@ Every failure reads `CODE: What happened. Next step: What to do.` One table:
 `NEEDS_SIGN_IN`, `SCOPE_MISSING`, `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`, `ACCOUNT_MISMATCH`, `CURSOR_INVALID`,
 `CURSOR_EXPIRED`, `RATE_LIMITED`, `BUDGET_EXCEEDED`, `SOURCE_DISABLED`, `TOO_LARGE`, `INPUT_INVALID`, `SOURCE_UNKNOWN`,
 `SCHEMA_VIOLATION`, `PERMISSION_DENIED`, `PLAN_INVALID`, `PLAN_USED`, `GRANT_INVALID`, `HOST_UNTESTED`, `OPTIONS_INVALID`, `UNAVAILABLE`.
+
+A `SCOPE_MISSING` refusal also carries `account` and `shortfall`, beside the sentence it has today:
+
+```ts
+type Shortfall = {
+  what: string                      // in the person's words: "Google Calendar: change your events"
+  fix: "sign_in" | "settings" | "provider_admin" | "none"
+  signIn?: Record<string, unknown>  // answers to the plugin's own sign-in that would allow it
+}
+```
+
+`what` is one line of at most 160 characters, redacted like a reason. `signIn` carries the answers to the plugin's own
+sign-in that would allow it, such as `{ access: "write" }`. The four `fix` values and what a host does with each:
+
+| `fix` | Meaning | What a host does |
+|---|---|---|
+| `sign_in` | The person can allow it by signing in to this account again. | Offer that sign-in, with `signIn` preselected and shown. |
+| `settings` | The options the host set for this plugin do not allow it. | Say so. Never send the person to sign in for it. |
+| `provider_admin` | An administrator at the provider must allow it, such as a scope the provider's app does not offer. | Say who can allow it. |
+| `none` | Nothing allows it for this account. | Say so. |
+
+A host shows a person's sign-in choice and may preselect it; it never answers it for them. A host's settings answer
+only what identifies the deployment, such as an OAuth client id or a redirect. A host that narrows says so: a call it
+refuses because of its own options is a `settings` shortfall, never "sign in again".
 
 A plugin uses these codes. A failure a handler throws is always one of them. A plugin may also show a code of its own
 in `status.nextStep`, such as `SKILLS_INVALID` for a bundled skill that is missing while the plugin still starts, and
@@ -414,6 +445,8 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 - Events pages: the existing checks (sizes, kinds, hash, one author, gap once, removals, failed holds the cursor, secrets refused).
 - Snapshots validate against their output shape; previews write nothing (recorded); actions' preview and commit differ.
 - A non-`read` method called over RPC (door 3) without a permission ask or a valid action grant is refused (§8).
+- A recorded `SCOPE_MISSING` refusal carries its account and shortfall, and every shortfall's `fix` is one of the four
+  values in §12.
 - Every emitted bus event is declared; status and probe shapes validate.
 - Generated docs (§ plugin standard) match the manifest.
 - No top-level key other than the manifest's own, and no app-specific key outside `x-<app>`.

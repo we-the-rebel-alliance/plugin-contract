@@ -177,11 +177,12 @@ accountStatuses(accounts, {
       { credentialID: "cred_01", active: true, email: "ana@example.com", workspace: "Harbour", user: "Ana Silva" },
       { credentialID: "cred_02", active: false, email: "ana.personal@example.com", user: "Ana Silva (personal)" },
     ],
+    shortfalls: [{ what: "Harbour: change a note", fix: "sign_in", signIn: { access: "write" } }],
   },
   personal: { state: "error", reason: "the provider refused the refresh token" },
 })
 // [
-//   { alias: "work", state: "ready", integrationID: "example-work", credentials: [{ credentialID: "cred_01", active: true, … }, { credentialID: "cred_02", active: false, … }], owner: { … } },
+//   { alias: "work", state: "ready", integrationID: "example-work", credentials: [{ credentialID: "cred_01", active: true, … }, { credentialID: "cred_02", active: false, … }], owner: { … }, shortfalls: [{ what: "Harbour: change a note", fix: "sign_in", signIn: { access: "write" } }] },
 //   { alias: "personal", state: "error", reason: "the provider refused the refresh token" }
 // ]
 ```
@@ -196,6 +197,10 @@ accountStatuses(accounts, {
 - At most one credential per alias is `active: true`: that is the one OpenCode uses. An `active: false` entry is still
   held, and a host renames it too. If no entry is active, OpenCode uses none. If `credentials` is absent, the plugin
   cannot name any.
+- `shortfalls` lists what the account cannot do yet, each as `{ what, fix, signIn? }`. `what` is one line of at most
+  160 characters, in the person's words and **redacted** like a reason. `fix` is `sign_in`, `settings`,
+  `provider_admin` or `none` (contract §12), and `signIn` carries the answers to the plugin's own sign-in that would
+  allow it. An empty list is left out.
 - A reason is one line of at most 160 characters and is **redacted** by `redactReason`: URL query values,
   `Bearer`/`Basic` credentials, JWTs and token-shaped words are replaced, and control characters become spaces.
 - A signal for an alias the plugin does not have is ignored: status never invents an account.
@@ -355,6 +360,7 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `registerAccounts`, `AccountsContext`, `AccountsRegistration`, `IntegrationEditor`, `IntegrationMethodRegistration`, `MCPEditor`, `MCPServerConfig`, `RegisterAccountsRequest`, `RegisteredAccount` | register one integration or MCP server per alias |
 | `resolveAccount`, `aliasesSentence`, `AccountCode`, `ResolvedAccount` | resolve the `account` of a call, and write its next step |
 | `ACCOUNT_STATES`, `accountStatus`, `accountStatuses`, `IDENTITY_MAX`, `NO_ACCOUNTS`, `REASON_MAX`, `redactReason`, `STATUS_SCHEMA`, `AccountCredential`, `AccountIdentity`, `AccountSignal`, `AccountState`, `AccountStatus` | status per alias, with every credential it names, a redacted reason and its owner, and the JSON Schema of the `status` answer |
+| `SHORTFALL_FIXES`, `Shortfall`, `ShortfallFix` | what an account cannot do yet, what would allow it, and the four `fix` values (`sign_in`, `settings`, `provider_admin`, `none`) |
 | `statusAnswer`, `StatusInput`, `StatusAnswer` | the whole `status` answer from the manifest, the versions, the account states, the problems and the unguarded agents |
 | `signInPage`, `SignInPageInput`, `TOQAN_BRAND`, `SignInBrand` | one self-contained callback page in the deployment's brand, its input, and the default brand |
 | `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |

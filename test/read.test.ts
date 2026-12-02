@@ -151,6 +151,21 @@ describe("read a snapshot", () => {
     assert.equal(fake.closed(), 1)
   })
 
+  test("a SCOPE_MISSING failure carries the account and its shortfall beside the sentence", async () => {
+    const shortfall = { what: "Demo: change a channel", fix: "sign_in" as const, signIn: { access: "write" } }
+    const fake = fakeHost(() => {
+      throw Object.assign(new Error("SCOPE_MISSING: the account cannot change a channel. Next step: Sign in again with write access."), {
+        data: { code: "SCOPE_MISSING", next: "Sign in again with write access.", account: ana, shortfall },
+      })
+    })
+    const outcome = await read(fake.host, todayRequest())
+    assert.equal(outcome.ok, false)
+    if (outcome.ok) return
+    assert.equal(outcome.failure.code, "SCOPE_MISSING")
+    assert.equal(outcome.failure.account, ana)
+    assert.deepEqual(outcome.failure.shortfall, shortfall)
+  })
+
   test("passes a plugin's INPUT_INVALID or SOURCE_UNKNOWN through as itself, never as a reason to try again", async () => {
     for (const [message, expected] of [
       ["INPUT_INVALID: the input is invalid", "INPUT_INVALID"],

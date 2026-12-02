@@ -6,17 +6,20 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-VFC5EDVC.js";
+} from "./chunks/chunk-Q6OCFYTE.js";
 import {
   verifyGrant
 } from "./chunks/chunk-ZC7YQTK7.js";
 import "./chunks/chunk-7RMNBDBG.js";
 import {
+  shortfallOf
+} from "./chunks/chunk-66CRAKPW.js";
+import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-WNIJKUHB.js";
+} from "./chunks/chunk-GI42IWYJ.js";
 import {
   manifestHash
 } from "./chunks/chunk-AWBKLLW6.js";
@@ -30,12 +33,13 @@ import "./chunks/chunk-FFNTFMPE.js";
 import "./chunks/chunk-SVXEWNLO.js";
 import {
   DEFAULT_ALIAS,
+  SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
   pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-XQXN2DMO.js";
+} from "./chunks/chunk-FRX5LEEA.js";
 import {
   createEvent,
   createEventLog
@@ -69,12 +73,18 @@ var RegisterError = class extends Error {
     this.refusal = refusal2;
   }
 };
-function refusal(code, what, next) {
-  const clean = what.replace(/[.\s]+$/, "");
-  return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}` };
+function carried(code, details) {
+  if (code !== "SCOPE_MISSING") return {};
+  const account = typeof details.account === "string" && details.account !== "" ? details.account : void 0;
+  const shortfall = shortfallOf(details.shortfall);
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
 }
-function refuse(code, what, next) {
-  throw new RegisterError(refusal(code, what, next));
+function refusal(code, what, next, details = {}) {
+  const clean = what.replace(/[.\s]+$/, "");
+  return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) };
+}
+function refuse(code, what, next, details = {}) {
+  throw new RegisterError(refusal(code, what, next, details));
 }
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function refusalOf(error) {
@@ -92,7 +102,9 @@ function refusalOf(error) {
   const what = typeof record["what"] === "string" ? record["what"] : fromMessage?.[1] ?? message.replace(/^[A-Z][A-Z0-9_]*:\s*/, "");
   const step = next ?? fromMessage?.[2];
   if (step === void 0 || step.trim() === "") return void 0;
-  return refusal(code, redactReason(what), redactReason(step));
+  const account = typeof data["account"] === "string" ? data["account"] : typeof record["account"] === "string" ? record["account"] : void 0;
+  const shortfall = shortfallOf(data["shortfall"] ?? record["shortfall"]);
+  return refusal(code, redactReason(what), redactReason(step), { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } });
 }
 function permissionRefusal(error, what) {
   const own = refusalOf(error);
@@ -492,7 +504,21 @@ function toolCall(context, door) {
 // src/register/rpc.ts
 var FAILED = {
   type: "object",
-  properties: { code: { type: "string" }, next: { type: "string" } },
+  properties: {
+    code: { type: "string" },
+    next: { type: "string" },
+    account: { type: "string", minLength: 1 },
+    shortfall: {
+      type: "object",
+      properties: {
+        what: { type: "string", minLength: 1 },
+        fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+        signIn: { type: "object", additionalProperties: true }
+      },
+      required: ["what", "fix"],
+      additionalProperties: false
+    }
+  },
   required: ["code", "next"],
   additionalProperties: false
 };
@@ -657,7 +683,12 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     const own = refusalOf(error);
     const failure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure.code, durationMs: performance.now() - started });
-    return rpc.error("failed", failure.message, { code: failure.code, next: failure.next });
+    return rpc.error("failed", failure.message, {
+      code: failure.code,
+      next: failure.next,
+      ...failure.account === void 0 ? {} : { account: failure.account },
+      ...failure.shortfall === void 0 ? {} : { shortfall: failure.shortfall }
+    });
   }
 }
 async function installRpc(context, environment, level, wiring, bus) {

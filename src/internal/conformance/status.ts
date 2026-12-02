@@ -3,14 +3,15 @@
  *
  * A manifest declares the bus events the plugin emits; the fixture records which ones it emitted, so a declared event
  * nothing emits and an emitted event nothing declares are both findings. The status answer is checked for its shape,
- * its host range against the manifest, one entry per alias, each alias's optional integration or server and every
- * credential it names, and no secret in any reason. A probe is checked per source by the source checks; status is one
+ * its host range against the manifest, one entry per alias, each alias's optional integration or server, every
+ * credential it names, and what it cannot do yet. A probe is checked per source by the source checks; status is one
  * answer per plugin.
  */
 import { ACCOUNT_STATES, IDENTITY_MAX, REASON_MAX } from "../../accounts.ts"
 import { BUS_EVENTS, OPENCODE_RANGE, ownerProblems, type Manifest } from "../../manifest.ts"
 import { ERROR_CODES, secretKinds } from "../events.ts"
 import { error, warning, type Finding } from "./report.ts"
+import { shortfallProblems } from "./shortfalls.ts"
 
 /** What a plugin records about its bus and status. */
 export interface RecordedEvents {
@@ -50,7 +51,7 @@ export function busFindings(manifest: Manifest, recorded: RecordedEvents | undef
 
 /** The status answer's keys. */
 const STATUS_KEYS: readonly string[] = ["name", "version", "host", "state", "accounts", "unguardedAgents", "nextStep"]
-const ACCOUNT_KEYS: readonly string[] = ["alias", "state", "integrationID", "server", "credentials", "owner", "reason"]
+const ACCOUNT_KEYS: readonly string[] = ["alias", "state", "integrationID", "server", "credentials", "owner", "reason", "shortfalls"]
 const ACCOUNT_IDENTITY_KEYS: readonly string[] = ["integrationID", "server"]
 const CREDENTIAL_KEYS: readonly string[] = ["credentialID", "active", "email", "workspace", "user"]
 const CREDENTIAL_STRING_KEYS: readonly string[] = ["credentialID", "email", "workspace", "user"]
@@ -140,6 +141,18 @@ export function statusFindings(manifest: Manifest, version: string, answer: unkn
       }
       if (entry["reason"] !== undefined && (typeof entry["reason"] !== "string" || entry["reason"].length > REASON_MAX)) {
         findings.push(error("status.accounts", `status.accounts[${index}].reason must be one string of at most ${REASON_MAX} characters`, { path: "fixtures/conformance.json" }))
+      }
+      const shortfalls = entry["shortfalls"]
+      if (shortfalls !== undefined) {
+        if (!Array.isArray(shortfalls) || shortfalls.length === 0) {
+          findings.push(error("status.shortfalls", `status.accounts[${index}].shortfalls must be a non-empty list of what the account cannot do yet`, { path: "fixtures/conformance.json" }))
+        } else {
+          for (const [position, shortfall] of shortfalls.entries()) {
+            for (const problem of shortfallProblems(shortfall, `status.accounts[${index}].shortfalls[${position}]`)) {
+              findings.push(error("status.shortfalls", problem, { path: "fixtures/conformance.json" }))
+            }
+          }
+        }
       }
       if (entry["owner"] !== undefined) findings.push(...ownerProblems(entry["owner"], `status.accounts[${index}].owner`).map((problem) => error("status.accounts", problem, { path: "fixtures/conformance.json" })))
     }
