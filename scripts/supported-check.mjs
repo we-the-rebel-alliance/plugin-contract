@@ -6,9 +6,11 @@
 // For each row the script fetches we-the-rebel-alliance/<repository> at the row's tag, rebuilds the row with the kit's
 // `supportedCells`, and compares all ten cells. A `supported` row must also have a Release at that tag carrying
 // `conformance.json` with `"ok": true` and `SHA256SUMS`. The requests are public and read only; `GITHUB_TOKEN` only
-// raises the rate limit. `--matrix` and `--api` point the same check at a copy of the matrix and a fake GitHub answer,
-// which is how the tests run without a network.
-import { readFileSync } from "node:fs"
+// raises the rate limit. A repository listed in `.github/supported-private.json` is private, so the workflow token
+// cannot read it; its row is skipped with a `SUPPORTED.private` warning and the reason from that file.
+// `--matrix`, `--api` and `--private` point the same check at a copy of the matrix, a fake GitHub answer and a private
+// list, which is how the tests run without a network.
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -20,25 +22,50 @@ const { checkManifest } = manifestModule
 
 const OWNER = "we-the-rebel-alliance"
 const STATUSES = ["planned", "in progress", "supported", "failing"]
-const USAGE = "run node scripts/supported-check.mjs, or --matrix <copy of SUPPORTED.md> with the tests"
+const USAGE = "run node scripts/supported-check.mjs, or --matrix <copy of SUPPORTED.md> and --private <private list> with the tests"
 
-/** The two options the tests need; everything else is fixed by the matrix. */
+/** The three options the tests need; everything else is fixed by the matrix. */
 function options(argv) {
-  const parsed = { matrix: join(root, "SUPPORTED.md"), api: "https://api.github.com" }
+  const parsed = {
+    matrix: join(root, "SUPPORTED.md"),
+    api: "https://api.github.com",
+    private: join(root, ".github", "supported-private.json"),
+  }
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]
-    const pair = /^--(matrix|api)=(.*)$/.exec(arg)
+    const pair = /^--(matrix|api|private)=(.*)$/.exec(arg)
     if (pair !== null) {
       parsed[pair[1]] = pair[2]
       continue
     }
-    const match = /^--(matrix|api)$/.exec(arg)
+    const match = /^--(matrix|api|private)$/.exec(arg)
     if (match === null) throw new KitError("SUPPORTED.usage", `"${arg}" is not an option`, USAGE)
     const value = argv[++index]
     if (value === undefined || value.startsWith("--")) throw new KitError("SUPPORTED.usage", `--${match[1]} needs a value`, USAGE)
     parsed[match[1]] = value
   }
   return parsed
+}
+
+/** The private repositories and the reason each row is exempt, from a JSON object, or none when the file is absent. */
+function privateRows(file) {
+  const path = resolve(file)
+  if (!existsSync(path)) return {}
+  let value
+  try {
+    value = JSON.parse(readFileSync(path, "utf8"))
+  } catch (error) {
+    throw new KitError("SUPPORTED.private", `${file} is not readable JSON: ${error instanceof Error ? error.message : String(error)}`, "Fix the private list, then run the check again")
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new KitError("SUPPORTED.private", `${file} is not a JSON object of repository to reason`, "Fix the private list, then run the check again")
+  }
+  for (const [repository, reason] of Object.entries(value)) {
+    if (typeof reason !== "string" || reason.trim() === "") {
+      throw new KitError("SUPPORTED.private", `${file} gives ${JSON.stringify(repository)} no reason`, "Give every private repository a reason, then run the check again")
+    }
+  }
+  return value
 }
 
 /** Every ten-cell plugin row in the matrix, as cells. The other tables under `##` headings have another shape. */
@@ -137,7 +164,10 @@ async function releaseProblems(plugin, repository, tag) {
 }
 
 const parsed = options(process.argv.slice(2))
+const privateRepositories = privateRows(parsed.private)
 const problems = []
+const warnings = []
+const seenPrivate = new Set()
 let checked = 0
 let supported = 0
 
@@ -160,6 +190,11 @@ for (const cells of rows) {
   const status = cells[9]
   if (!STATUSES.includes(status)) {
     problems.push(new KitError("SUPPORTED.matrix", `${plugin}'s Status cell is ${JSON.stringify(status)}, not one the legend defines`, `Correct the Status cell in SUPPORTED.md, then run the check again`).message)
+    continue
+  }
+  if (Object.hasOwn(privateRepositories, repository)) {
+    seenPrivate.add(repository)
+    warnings.push(new KitError("SUPPORTED.private", `${plugin}'s repository ${repository} is exempt: ${privateRepositories[repository]}`, `Make ${repository} public and remove it from ${parsed.private} to have its row checked`).message)
     continue
   }
   try {
@@ -186,8 +221,15 @@ for (const cells of rows) {
   }
 }
 
+for (const repository of Object.keys(privateRepositories)) {
+  if (seenPrivate.has(repository)) continue
+  problems.push(new KitError("SUPPORTED.private", `${repository} is exempt in ${parsed.private}, but SUPPORTED.md has no row for it`, `Remove the stale exemption, then run the check again`).message)
+}
+
 if (problems.length > 0) {
   console.error(`supported-check failed:\n${problems.map((problem) => `- ${problem}`).join("\n")}`)
   process.exit(1)
 }
-console.log(`supported-check: ${checked} rows match their manifests at their tags; ${supported} supported Releases carry conformance.json with "ok": true and SHA256SUMS`)
+if (warnings.length > 0) console.warn(`supported-check warnings:\n${warnings.map((warning) => `- ${warning}`).join("\n")}`)
+const exempt = warnings.length === 0 ? "" : `; ${warnings.length} private ${warnings.length === 1 ? "row is" : "rows are"} exempt`
+console.log(`supported-check: ${checked} rows match their manifests at their tags; ${supported} supported Releases carry conformance.json with "ok": true and SHA256SUMS${exempt}`)

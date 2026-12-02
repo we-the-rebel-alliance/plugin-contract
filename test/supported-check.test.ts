@@ -75,10 +75,11 @@ async function withFakeGitHub(release: Release | undefined, run: (api: string) =
   }
 }
 
-/** A copy of the matrix with one data-source row, as SUPPORTED.md writes it. */
-function matrix(cells: readonly string[]): { readonly file: string; cleanup: () => void } {
+/** A copy of the matrix with one data-source row, as SUPPORTED.md writes it, and an empty private list. */
+function matrix(cells: readonly string[]): { readonly file: string; readonly privateFile: string; cleanup: () => void } {
   const directory = mkdtempSync(join(tmpdir(), "supported-check-"))
   const file = join(directory, "SUPPORTED.md")
+  const privateFile = join(directory, "supported-private.json")
   writeFileSync(
     file,
     [
@@ -92,13 +93,24 @@ function matrix(cells: readonly string[]): { readonly file: string; cleanup: () 
       "",
     ].join("\n"),
   )
+  writeFileSync(privateFile, "{}\n")
+  return { file, privateFile, cleanup: () => rmSync(directory, { recursive: true, force: true }) }
+}
+
+/** A private-repository list, as the workflow's exemption file holds it. */
+function privateList(entries: Readonly<Record<string, string>>): { readonly file: string; cleanup: () => void } {
+  const directory = mkdtempSync(join(tmpdir(), "supported-private-"))
+  const file = join(directory, "supported-private.json")
+  writeFileSync(file, `${JSON.stringify(entries, null, 2)}\n`)
   return { file, cleanup: () => rmSync(directory, { recursive: true, force: true }) }
 }
 
 /** The script as CI runs it, with the fake answer in place of api.github.com. */
-function run(file: string, api: string): Promise<Run> {
+function run(file: string, api: string, privateFile?: string): Promise<Run> {
+  const args = [script, "--matrix", file, "--api", api]
+  if (privateFile !== undefined) args.push("--private", privateFile)
   return new Promise((done) => {
-    execFile(process.execPath, [script, "--matrix", file, "--api", api], { env: { ...process.env, GITHUB_TOKEN: "test-token" } }, (error, stdout, stderr) => {
+    execFile(process.execPath, args, { env: { ...process.env, GITHUB_TOKEN: "test-token" } }, (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1
       done({ code, stdout, stderr })
     })
@@ -112,7 +124,7 @@ describe("the SUPPORTED.md check", () => {
     const copy = matrix(cells)
     try {
       await withFakeGitHub({ conformance: JSON.stringify({ command: "check", ok: true, findings: [] }) }, async (api) => {
-        const answer = await run(copy.file, api)
+        const answer = await run(copy.file, api, copy.privateFile)
         assert.equal(answer.code, 0, answer.stderr)
         assert.equal(answer.stderr, "")
         assert.match(answer.stdout, /supported-check: 1 rows match their manifests at their tags; 1 supported Releases carry conformance\.json with "ok": true and SHA256SUMS/)
@@ -128,7 +140,7 @@ describe("the SUPPORTED.md check", () => {
     const copy = matrix(changed)
     try {
       await withFakeGitHub({ conformance: JSON.stringify({ ok: true }) }, async (api) => {
-        const answer = await run(copy.file, api)
+        const answer = await run(copy.file, api, copy.privateFile)
         assert.equal(answer.code, 1)
         assert.match(answer.stderr, /SUPPORTED\.row: acme's Suggested cadence is "2 min", but its manifest at v0\.0\.1 makes "5 min"/)
       })
@@ -141,7 +153,7 @@ describe("the SUPPORTED.md check", () => {
     const copy = matrix(cells)
     try {
       await withFakeGitHub({ sums: true }, async (api) => {
-        const answer = await run(copy.file, api)
+        const answer = await run(copy.file, api, copy.privateFile)
         assert.equal(answer.code, 1)
         assert.match(answer.stderr, /SUPPORTED\.release: acme's Release at v0\.0\.1 has no conformance\.json/)
       })
@@ -154,7 +166,7 @@ describe("the SUPPORTED.md check", () => {
     const copy = matrix(cells)
     try {
       await withFakeGitHub({ conformance: JSON.stringify({ ok: true }), sums: false }, async (api) => {
-        const answer = await run(copy.file, api)
+        const answer = await run(copy.file, api, copy.privateFile)
         assert.equal(answer.code, 1)
         assert.match(answer.stderr, /SUPPORTED\.release: acme's Release at v0\.0\.1 has no SHA256SUMS/)
       })
@@ -167,12 +179,43 @@ describe("the SUPPORTED.md check", () => {
     const copy = matrix(cells)
     try {
       await withFakeGitHub({ conformance: JSON.stringify({ command: "check", ok: false, findings: [] }) }, async (api) => {
-        const answer = await run(copy.file, api)
+        const answer = await run(copy.file, api, copy.privateFile)
         assert.equal(answer.code, 1)
         assert.match(answer.stderr, /SUPPORTED\.release: acme's conformance\.json at v0\.0\.1 has "ok": false/)
       })
     } finally {
       copy.cleanup()
+    }
+  })
+
+  test("skips a private repository with its reason, and passes on the public rows", async () => {
+    const copy = matrix(cells)
+    const exempt = privateList({ "acme-plugin": "the test repository is private" })
+    try {
+      await withFakeGitHub({ conformance: JSON.stringify({ ok: true }) }, async (api) => {
+        const answer = await run(copy.file, api, exempt.file)
+        assert.equal(answer.code, 0, answer.stderr)
+        assert.match(answer.stderr, /SUPPORTED\.private: acme's repository acme-plugin is exempt: the test repository is private/)
+        assert.match(answer.stdout, /supported-check: 0 rows match their manifests at their tags; 0 supported Releases carry conformance\.json with "ok": true and SHA256SUMS; 1 private row is exempt/)
+      })
+    } finally {
+      copy.cleanup()
+      exempt.cleanup()
+    }
+  })
+
+  test("fails when an exemption names a repository with no row", async () => {
+    const copy = matrix(cells)
+    const exempt = privateList({ "gone-plugin": "the test repository is private" })
+    try {
+      await withFakeGitHub({ conformance: JSON.stringify({ ok: true }) }, async (api) => {
+        const answer = await run(copy.file, api, exempt.file)
+        assert.equal(answer.code, 1)
+        assert.match(answer.stderr, /SUPPORTED\.private: gone-plugin is exempt in .*supported-private\.json, but SUPPORTED\.md has no row for it/)
+      })
+    } finally {
+      copy.cleanup()
+      exempt.cleanup()
     }
   })
 })

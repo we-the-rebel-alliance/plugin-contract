@@ -24,6 +24,11 @@ ten cells. A row whose `Status` is `supported` must also have a Release at that 
 `"ok": true` and `SHA256SUMS`. A mismatch fails with `SUPPORTED.row` and the plugin and cell, and a missing Release file
 fails with `SUPPORTED.release`. The requests are public and read only; `GITHUB_TOKEN` raises GitHub's rate limit.
 
+A private repository cannot be read with that token. A row whose repository is named in
+`.github/supported-private.json`, with a reason, is skipped with a `SUPPORTED.private` warning. The file currently names
+`docusign-plugin`; remove the entry when its repository becomes public. An entry with no row fails, so the list cannot
+go stale.
+
 The job runs on a pull request that touches `SUPPORTED.md`, `src/kit/supported.ts`, `scripts/supported-check.mjs` or the
 workflow itself, on a master push that touches one of them, and every day at 05:17 UTC. The daily run catches a deleted
 tag, a moved Release asset or a repository that has become private.
