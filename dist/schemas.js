@@ -1,41 +1,41 @@
-// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
 import {
   HINT_SCHEMA
-} from "./chunks/chunk-SLMVFS72.js";
+} from "./chunks/chunk-XN4LETS2.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-IY4JW7X3.js";
-import "./chunks/chunk-7RMNBDBG.js";
-import "./chunks/chunk-MBDQJKEV.js";
+} from "./chunks/chunk-ATP3DR4A.js";
+import "./chunks/chunk-KXOTXD63.js";
+import "./chunks/chunk-OFFPX7SW.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-334NOZVH.js";
+} from "./chunks/chunk-V6VCGCQB.js";
 import {
   OUTPUTS
-} from "./chunks/chunk-7GGHT5K5.js";
+} from "./chunks/chunk-FJKRACFR.js";
 import {
   ATTENDANCE_RESPONSES,
   COMMITMENT_STATES,
   EVENT_LIMITS
-} from "./chunks/chunk-RNZ3EFUF.js";
-import "./chunks/chunk-FFNTFMPE.js";
-import "./chunks/chunk-SVXEWNLO.js";
-import "./chunks/chunk-FRX5LEEA.js";
+} from "./chunks/chunk-YOJMX7DP.js";
+import "./chunks/chunk-BCIR6GMS.js";
+import "./chunks/chunk-4WGSOZDS.js";
+import "./chunks/chunk-MKILQYKO.js";
 import {
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-KCJCSVUC.js";
+} from "./chunks/chunk-ERA7FBZT.js";
 import {
   validator
-} from "./chunks/chunk-LZMWZMTJ.js";
-import "./chunks/chunk-277ZEV32.js";
+} from "./chunks/chunk-JLH55LBI.js";
+import "./chunks/chunk-MTDRMRCR.js";
 import {
   _enum,
   boolean,
   literal,
   object,
   string
-} from "./chunks/chunk-3AAQSBQM.js";
-import "./chunks/chunk-R7H6FIK6.js";
+} from "./chunks/chunk-ZT5TO7LK.js";
+import "./chunks/chunk-JFLYOFNF.js";
 
 // src/internal/schema/facts.ts
 var actorId = string().min(1).max(EVENT_LIMITS.actorId).describe("An actor id on the same event.");
