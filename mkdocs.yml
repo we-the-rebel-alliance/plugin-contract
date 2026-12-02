@@ -118,6 +118,7 @@ nav:
           - cursor: reference/cursor.md
           - bus: reference/bus.md
           - grant: reference/grant.md
+          - sign-in: reference/sign-in.md
           - outputs: reference/outputs.md
           - read: reference/read.md
           - act: reference/act.md

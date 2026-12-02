@@ -392,6 +392,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 | `cursor` | plugin | bound cursor codec |
 | `bus` | plugin | typed `changed`, `status`, `account` emitters |
 | `grant` | plugin | action-grant verifier (#40) |
+| `sign-in` | app | the five-call client over OpenCode's `/api/integration`: methods, attempts, device code and the fake OpenCode |
 | `read`, `act` | app | fenced reads and actions, through the catalog or embedded |
 | `audit` | app | what each installed plugin may read and do for a person, with the grant behind it, and its Markdown report |
 | `params`, `pick` | app | a source's param schemas, relative times, `$me`, field selection |

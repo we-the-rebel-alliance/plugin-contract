@@ -101,6 +101,7 @@ bundles only what it imports.
 | `cursor` | plugin | the opaque cursor, bound to plugin, source, account and scope | [cursor](docs/reference/cursor.md) |
 | `bus` | plugin | typed `changed`, `status` and `account` nudges, and the reader that decodes them | [bus](docs/reference/bus.md) |
 | `grant` | plugin | the host-signed, single-use action grant: signer, verifier and codes | [grant](docs/reference/grant.md) |
+| `sign-in` | app | the five-call client over OpenCode's sign-in routes, its device code and its fake OpenCode | [sign-in](docs/reference/sign-in.md) |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas | [outputs](docs/reference/outputs.md) |
 | `read` | app | fenced reads, detail reads and `probe`, through the catalog or embedded | [read](docs/reference/read.md) |
 | `act` | app | preview then commit of a register-minted plan under a host-signed action grant | [act](docs/reference/act.md) |

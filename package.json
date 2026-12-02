@@ -103,6 +103,10 @@
       "types": "./dist/schemas.d.ts",
       "default": "./dist/schemas.js"
     },
+    "./sign-in": {
+      "types": "./dist/sign-in.d.ts",
+      "default": "./dist/sign-in.js"
+    },
     "./telemetry": {
       "types": "./dist/telemetry.d.ts",
       "default": "./dist/telemetry.js"
@@ -114,14 +118,16 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "npm run test:node",
     "test:node": "node --import ./test/support/setup.mjs --test \"test/**/*.test.ts\"",
+    "test:sign-in-host": "SIGN_IN_HOST=1 node --import ./test/support/setup.mjs --test test/sign-in-host.test.ts",
     "test:bun": "bun test --preload ./test/support/setup.mjs ./test",
     "check:dist": "node scripts/check-dist.mjs",
     "conformance:self-test": "node scripts/conformance-self-test.mjs",
-    "check": "npm run typecheck && npm run build && npm run check:dist && npm test && npm run conformance:self-test"
+    "check": "npm run typecheck && npm run build && npm run check:dist && npm test && npm run test:sign-in-host && npm run conformance:self-test"
   },
   "devDependencies": {
     "@opencode/plugin": "2.4.1",
     "@opencode/sdk": "2.4.1",
+    "@opencode/server": "2.4.1",
     "@types/node": "24.19.2",
     "effect": "4.1.0",
     "esbuild": "0.28.2",
