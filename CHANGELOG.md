@@ -4,21 +4,23 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
-## 0.2.0 (2026-12-02)
+## Unreleased
 
-A plugin can say whether its tool list is stable, and which events change it. A shortfall says what an account cannot
-do yet, and what allows it (#142, #139).
+A shortfall says what an account cannot do yet, and what allows it (contract §12).
+
+- **Shortfalls (`SCOPE_MISSING`, status):** a `SCOPE_MISSING` refusal carries `account` and `shortfall`, and an account
+  in `status` may carry `shortfalls`, each `{ what, fix, signIn? }` with `fix` one of `sign_in`, `settings`,
+  `provider_admin` or `none`. `read` and `act` carry them on `ReadFailure`, and conformance refuses a recorded
+  `SCOPE_MISSING` without one, or a `fix` outside the four (#139).
+
+A plugin can say whether its tool list is stable, and which events change it (#142).
 
 - **`capabilities.toolList`:** `{ "stable": true }` fixes the list for the plugin's whole life;
   `{ "changesOn": ["sign_in", "sign_out", "account_change", "credential_refresh"] }` names the closed list of events
   that change it. An event outside the list never clears the listing, and an event on another plugin never clears this
   one's. Absent, a host keeps today's behaviour and may list again on any event. Contract §5 now says how a host ties a
   credential event, which names an integration and a credential, to the one server it belongs to: one the host can tie
-  clears only that server's listing, and one it cannot tie clears every listing in the scope.
-- **Shortfalls (`SCOPE_MISSING`, status):** a `SCOPE_MISSING` refusal carries `account` and `shortfall`, and an account
-  in `status` may carry `shortfalls`, each `{ what, fix, signIn? }` with `fix` one of `sign_in`, `settings`,
-  `provider_admin` or `none`. `read` and `act` carry them on `ReadFailure`, and conformance refuses a recorded
-  `SCOPE_MISSING` without one, or a `fix` outside the four (#139).
+  clears only that server's listing, and one it cannot tie clears every listing for that plugin.
 
 ## 0.1.1 (2026-12-01)
 

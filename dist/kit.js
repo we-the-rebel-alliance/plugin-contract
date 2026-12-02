@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-A3SEA2RG.js";
+// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-3VTXYUL3.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -12,34 +12,34 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-ZQHBLP6J.js";
-import "./chunks/chunk-AIGPBTAN.js";
-import "./chunks/chunk-KXOTXD63.js";
-import "./chunks/chunk-ETEUYWO7.js";
-import "./chunks/chunk-62SJPU5A.js";
-import "./chunks/chunk-DCYRHX4E.js";
-import "./chunks/chunk-7HGDQOEP.js";
-import "./chunks/chunk-OFFPX7SW.js";
+} from "./chunks/chunk-PFG7BVCS.js";
+import "./chunks/chunk-ZC7YQTK7.js";
+import "./chunks/chunk-7RMNBDBG.js";
+import "./chunks/chunk-T6AU7SQ4.js";
+import "./chunks/chunk-MRWB4V6Y.js";
+import "./chunks/chunk-66CRAKPW.js";
+import "./chunks/chunk-TGGVTLET.js";
+import "./chunks/chunk-MBDQJKEV.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-V6VCGCQB.js";
-import "./chunks/chunk-FJKRACFR.js";
+} from "./chunks/chunk-334NOZVH.js";
+import "./chunks/chunk-7GGHT5K5.js";
 import {
   TESTED_OPENCODE,
   eventHash
-} from "./chunks/chunk-YOJMX7DP.js";
-import "./chunks/chunk-BCIR6GMS.js";
-import "./chunks/chunk-4WGSOZDS.js";
-import "./chunks/chunk-MKILQYKO.js";
-import "./chunks/chunk-ERA7FBZT.js";
-import "./chunks/chunk-JLH55LBI.js";
+} from "./chunks/chunk-RNZ3EFUF.js";
+import "./chunks/chunk-FFNTFMPE.js";
+import "./chunks/chunk-SVXEWNLO.js";
+import "./chunks/chunk-FRX5LEEA.js";
+import "./chunks/chunk-KCJCSVUC.js";
+import "./chunks/chunk-LZMWZMTJ.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-MTDRMRCR.js";
-import "./chunks/chunk-ZT5TO7LK.js";
-import "./chunks/chunk-JFLYOFNF.js";
+} from "./chunks/chunk-277ZEV32.js";
+import "./chunks/chunk-3AAQSBQM.js";
+import "./chunks/chunk-R7H6FIK6.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";

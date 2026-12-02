@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
 import {
   PLUGIN_EVENT_TYPES,
   TELEMETRY_CATALOGUE,
@@ -11,11 +11,11 @@ import {
   createEventLog,
   eventType,
   validateEvent
-} from "./chunks/chunk-ERA7FBZT.js";
-import "./chunks/chunk-JLH55LBI.js";
-import "./chunks/chunk-MTDRMRCR.js";
-import "./chunks/chunk-ZT5TO7LK.js";
-import "./chunks/chunk-JFLYOFNF.js";
+} from "./chunks/chunk-KCJCSVUC.js";
+import "./chunks/chunk-LZMWZMTJ.js";
+import "./chunks/chunk-277ZEV32.js";
+import "./chunks/chunk-3AAQSBQM.js";
+import "./chunks/chunk-R7H6FIK6.js";
 export {
   PLUGIN_EVENT_TYPES,
   TELEMETRY_CATALOGUE,

@@ -1,44 +1,44 @@
-// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
 import {
   pick,
   pickProblemsForOutput
-} from "./chunk-62SJPU5A.js";
+} from "./chunk-MRWB4V6Y.js";
 import {
   shortfallOf
-} from "./chunk-DCYRHX4E.js";
+} from "./chunk-66CRAKPW.js";
 import {
   resolveParams,
   resolveSince
-} from "./chunk-7HGDQOEP.js";
+} from "./chunk-TGGVTLET.js";
 import {
   detailRules,
   grantCovers,
   methodAction,
   probeRules,
   sessionRules
-} from "./chunk-OFFPX7SW.js";
+} from "./chunk-MBDQJKEV.js";
 import {
   findMethod,
   findSource,
   maxBytesOf
-} from "./chunk-V6VCGCQB.js";
+} from "./chunk-334NOZVH.js";
 import {
   checkOutput,
   isOutputName
-} from "./chunk-FJKRACFR.js";
+} from "./chunk-7GGHT5K5.js";
 import {
   ERROR_CODES,
   PAGE,
   errorCodeOf,
   probeResultProblems,
   resultProblems
-} from "./chunk-YOJMX7DP.js";
+} from "./chunk-RNZ3EFUF.js";
 import {
   canonicalScope
-} from "./chunk-BCIR6GMS.js";
+} from "./chunk-FFNTFMPE.js";
 import {
   DEFAULT_ALIAS
-} from "./chunk-MKILQYKO.js";
+} from "./chunk-FRX5LEEA.js";
 
 // src/internal/failure.ts
 var FAILURE_CODES = ERROR_CODES;

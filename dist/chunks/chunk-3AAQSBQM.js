@@ -1,7 +1,7 @@
-// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.1.1. Built by scripts/build.mjs; do not edit.
 import {
   __export
-} from "./chunk-JFLYOFNF.js";
+} from "./chunk-R7H6FIK6.js";
 
 // node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
