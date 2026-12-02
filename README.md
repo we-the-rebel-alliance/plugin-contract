@@ -42,7 +42,7 @@ on it under a person's grant.
   pinned the same way. Its workflows pin every action by commit and actionlint 1.7.12 by version, checked against its
   release's SHA-256 checksums.
 - **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
-  imports; [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) pins `v0.0.0` as the starting
+  imports; [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) pins `v0.1.1` as the starting
   point. `deploy` runs the plugins, not this package.
 
 ## Highlights
@@ -65,13 +65,13 @@ on it under a person's grant.
 Node 22 or later. Install the latest published tag and ask the kit for its tested hosts:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0
+npm install github:we-the-rebel-alliance/plugin-contract#v0.1.1
 npx plugin-kit hosts
 ```
 
 It prints `[2.4.1]`. A plugin adds the package as a `devDependency`, starts from
 [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. The latest
-published release is `v0.0.0`; pin the exact tag you test.
+published release is `v0.1.1`; pin the exact tag you test.
 
 ## Documentation
 

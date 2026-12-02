@@ -91,9 +91,35 @@ describe("the repository style", () => {
     assert.match(read("mkdocs.yml"), /^\s*-\s+Contract:\s+reference\/contract\.md\s*$/m)
   })
 
-  test("a public repository has its contributing, security and licence files", () => {
-    for (const file of ["CONTRIBUTING.md", "SECURITY.md", "LICENSE"]) {
+  test("a public repository has its contributing and licence files, and no copy of the org's security policy", () => {
+    for (const file of ["CONTRIBUTING.md", "LICENSE"]) {
       assert.ok(existsSync(join(root, file)), `${file} exists in a public repository`)
+    }
+    assert.ok(!existsSync(join(root, "SECURITY.md")), "SECURITY.md is owned by .github, not copied here")
+  })
+
+  test("the CODEOWNERS file names teams, never a person", () => {
+    const owners = read(".github/CODEOWNERS")
+      .split("\n")
+      .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
+    assert.ok(owners.length > 0, "the CODEOWNERS file names an owner")
+    for (const line of owners) {
+      for (const handle of line.match(/@\S+/g) ?? []) {
+        assert.match(handle, /^@we-the-rebel-alliance\/[a-z-]+$/, `CODEOWNERS names the personal handle ${handle}`)
+      }
+    }
+  })
+
+  test("every install pin names the current published release", () => {
+    const files = [
+      "README.md",
+      "docs/reference/contract.md",
+      "docs/reference/plugin-standard.md",
+      "docs/guides/build-a-plugin.md",
+      "docs/getting-started/installation.md",
+    ]
+    for (const file of files) {
+      assert.doesNotMatch(read(file), /plugin-contract#v0\.0\.0/, `${file} still pins v0.0.0`)
     }
   })
 
@@ -138,6 +164,7 @@ describe("the repository style", () => {
 
   test("the gate and the docs build sit beside each other, and ci fails unless every job passed", () => {
     const workflow = read(".github/workflows/ci.yml")
+    assert.match(workflow, /^ {2}merge_group:$/m, "the ci workflow runs in the merge queue")
     const check = job(workflow, "check")
     assert.ok(check, "the ci workflow has the gate job")
     assert.match(check, /^ {4}runs-on: boxd-public$/m)
@@ -216,7 +243,6 @@ describe("the repository style", () => {
       "mkdocs.yml",
       "AGENTS.md",
       "CONTRIBUTING.md",
-      "SECURITY.md",
       "package.json",
       ...docPages().filter((page) => !page.startsWith("docs/decisions/")),
     ]
