@@ -508,6 +508,15 @@ describe("capabilities.errors", () => {
 })
 
 describe("capabilities.egress (#148)", () => {
+  /**
+   * A manifest whose egress block carries `value` in one list and a valid host in the other, so a case can be run
+   * against `hosts` and `authorization` alike: both fields take the same entries.
+   */
+  const egressWith = (field: "hosts" | "authorization", value: unknown): any =>
+    manifest((m) =>
+      (m.egress = field === "hosts" ? { hosts: [value], authorization: ["accounts.example.com"] } : { hosts: ["api.example.com"], authorization: [value] }),
+    )
+
   test("is optional: absent, a plugin declares no hosts and still conforms", () => {
     assert.deepEqual(problems(manifest()), [])
     const checked = checkManifest(manifest())
@@ -535,8 +544,9 @@ describe("capabilities.egress (#148)", () => {
   })
 
   test("refuses a host with a scheme, a path, a port, a capital or a wildcard outside a leading label", () => {
-    for (const host of [
+    const malformed = [
       "https://api.example.com",
+      "https://accounts.example.com/o/oauth2/token",
       "api.example.com/path",
       "api.example.com:443",
       "API.example.com",
@@ -550,19 +560,28 @@ describe("capabilities.egress (#148)", () => {
       "1.2.3.4",
       "192.168.0.1",
       `${"a.".repeat(126)}example.com`,
-    ]) {
-      has(manifest((m) => (m.egress = { hosts: [host], authorization: [] })), "capabilities.egress.hosts[0]")
+      "localhost",
+    ]
+    // The two fields take the same entries, so every malformed case is refused in both. A plugin is most likely to get
+    // `authorization` wrong, by pasting the discovered token URL rather than its host.
+    for (const field of ["hosts", "authorization"] as const) {
+      for (const host of malformed) {
+        has(egressWith(field, host), `capabilities.egress.${field}[0]`)
+      }
     }
+    assert.deepEqual(problems(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: ["accounts.example.com"] }))), [])
   })
 
   test("accepts a name of at most 253 characters, and refuses one longer", () => {
     const label = "a".repeat(60)
     const host253 = [label, label, label, label, "example"].join(".")
     assert.ok(host253.length <= 253, `${host253.length}`)
-    assert.deepEqual(problems(manifest((m) => (m.egress = { hosts: [host253], authorization: [] }))), [])
     const tooLong = [label, label, label, label, label, "example"].join(".")
     assert.ok(tooLong.length > 253, `${tooLong.length}`)
-    has(manifest((m) => (m.egress = { hosts: [tooLong], authorization: [] })), "capabilities.egress.hosts[0]")
+    for (const field of ["hosts", "authorization"] as const) {
+      assert.deepEqual(problems(egressWith(field, host253)), [])
+      has(egressWith(field, tooLong), `capabilities.egress.${field}[0]`)
+    }
   })
 
   test("refuses a missing or empty list, a repeated host and a stray key", () => {
@@ -574,13 +593,16 @@ describe("capabilities.egress (#148)", () => {
     has(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [], extra: true })), "capabilities.egress.extra")
     has(manifest((m) => (m.egress = "api.example.com")), "capabilities.egress")
     has(manifest((m) => (m.egress = { hosts: "api.example.com", authorization: [] })), "capabilities.egress.hosts")
+    has(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: "accounts.example.com" })), "capabilities.egress.authorization")
   })
 
   test("refuses an IPv4 address, and still accepts numeric labels before a name label", () => {
-    for (const host of ["1.2.3.4", "192.168.0.1", "10.0.0.255", "*.1.2.3.4"]) {
-      has(manifest((m) => (m.egress = { hosts: [host], authorization: [] })), "capabilities.egress.hosts[0]")
+    for (const field of ["hosts", "authorization"] as const) {
+      for (const entry of ["1.2.3.4", "192.168.0.1", "10.0.0.255", "*.1.2.3.4"]) {
+        has(egressWith(field, entry), `capabilities.egress.${field}[0]`)
+      }
+      assert.deepEqual(problems(egressWith(field, "host.203.0.113.4.example")), [])
     }
-    assert.deepEqual(problems(manifest((m) => (m.egress = { hosts: ["host.203.0.113.4.example"], authorization: [] }))), [])
   })
 
   test("is part of the hash, so a changed host list is a change for consent", () => {
@@ -591,15 +613,20 @@ describe("capabilities.egress (#148)", () => {
     assert.equal(new Set([absent, api, auth, added]).size, 4)
   })
 
-  test("the published JSON Schema carries the field and refuses a stray or malformed entry", () => {
+  test("the published JSON Schema carries the field and refuses a stray or malformed entry in either list", () => {
     const schema = MANIFEST_SCHEMA.jsonSchema()
     const properties = schema["properties"] as Record<string, unknown>
     assert.ok(properties["egress"])
     const published = z.fromJSONSchema(schema as never)
-    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [] }))).success, true)
-    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["https://api.example.com"], authorization: [] }))).success, false)
-    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["1.2.3.4"], authorization: [] }))).success, false)
-    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [], extra: true }))).success, false)
+    const accepts = (value: any): boolean => published.safeParse(value).success
+    assert.equal(accepts(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: ["accounts.example.com"] }))), true)
+    assert.equal(accepts(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [] }))), true)
+    for (const field of ["hosts", "authorization"] as const) {
+      assert.equal(accepts(egressWith(field, "https://accounts.example.com/o/oauth2/token")), false)
+      assert.equal(accepts(egressWith(field, "1.2.3.4")), false)
+      assert.equal(accepts(egressWith(field, `${"a".repeat(64)}.example.com`)), false)
+    }
+    assert.equal(accepts(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [], extra: true }))), false)
   })
 })
 

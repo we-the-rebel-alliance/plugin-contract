@@ -11,9 +11,9 @@ A plugin declares the hosts it calls and its authorisation server (contract §4)
 - **`capabilities.egress`:** an optional `{ "hosts": [...], "authorization": [...] }`. `hosts` names every endpoint
   host the plugin's code, or a binary it runs, calls to read or act. `authorization` names the OAuth authorisation
   server and token endpoint a sign-in uses, including one discovered at sign-in, and is empty when sign-in is a key.
-  Each entry is a lowercase DNS name with no scheme, port or path, no wildcard except a leading `*.` for
-  subdomains, at most 253 characters, and not an IPv4 address. A host can review one list and later enforce it; this
-  release does not enforce it, and a plugin without the block still conforms (#148).
+  Each entry is a lowercase DNS name of at least two labels, with no scheme, port or path, no wildcard except a
+  leading `*.` for subdomains, at most 253 characters, and not an IPv4 address. A host can review one list and later
+  enforce it; this release does not enforce it, and a plugin without the block still conforms (#148).
 
 ## 0.2.0 (2026-12-02)
 

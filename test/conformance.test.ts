@@ -125,15 +125,24 @@ describe("the fixture plugin, and the real host", () => {
     }
   })
 
-  test("a malformed egress block is refused, and the fixture without one conforms", async () => {
-    const directory = copy()
-    const file = join(directory, "package.json")
-    const pkg = JSON.parse(readFileSync(file, "utf8"))
-    pkg.capabilities.egress = { hosts: ["https://api.example.com"], authorization: [] }
-    writeFileSync(file, JSON.stringify(pkg, null, 2))
-    const report = await runConformance(directory, { hosts: [] })
-    assert.equal(report.ok, false)
-    assert.ok(report.findings.some((finding) => finding.id === "manifest.invalid" && finding.message.includes("capabilities.egress.hosts[0]")))
+  test("a malformed egress block is refused in either list, and the fixture without one conforms", async () => {
+    const cases = [
+      { field: "hosts", egress: { hosts: ["https://api.example.com"], authorization: [] } },
+      { field: "authorization", egress: { hosts: ["api.example.com"], authorization: ["https://accounts.example.com/o/oauth2/token"] } },
+    ]
+    for (const { field, egress } of cases) {
+      const directory = copy()
+      const file = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(file, "utf8"))
+      pkg.capabilities.egress = egress
+      writeFileSync(file, JSON.stringify(pkg, null, 2))
+      const report = await runConformance(directory, { hosts: [] })
+      assert.equal(report.ok, false)
+      assert.ok(
+        report.findings.some((finding) => finding.id === "manifest.invalid" && finding.message.includes(`capabilities.egress.${field}[0]`)),
+        report.findings.map((finding) => finding.message).join("\n"),
+      )
+    }
     const valid = copy()
     const validFile = join(valid, "package.json")
     const validPkg = JSON.parse(readFileSync(validFile, "utf8"))
