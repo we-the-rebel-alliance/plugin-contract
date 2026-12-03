@@ -319,6 +319,11 @@ export interface SourceSnapshot extends SourceCommon {
   readonly kind: "snapshot"
   /** A registry output name such as `agenda`, or `x-<namespace>/<name>`. */
   readonly output: string
+  /**
+   * The schema of the output the source answers, stated inline: required on an `x-` output, which the registry does not
+   * hold, and refused on a registry output, which keeps the registry's schema (D1494).
+   */
+  readonly outputSchema?: JsonSchema | undefined
   /** The params a consumer supplies at read time, each a JSON Schema 2020-12 with optional annotations. */
   readonly params?: Readonly<Record<string, ParamSpec>> | undefined
   /** Not allowed on a snapshot. */

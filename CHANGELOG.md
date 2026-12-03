@@ -4,6 +4,17 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## Unreleased
+
+A snapshot `x-` source declares its output schema inline (contract §7, D1494).
+
+- **`capabilities.sources[].outputSchema`:** an optional JSON Schema 2020-12 on a snapshot source whose output is an
+  `x-<plugin>/<name>`. The registry does not hold the shape, so the source carries it, and `read` checks the answer's
+  `data` against it through the same `checkOutput` path as a registry shape; a `pick` is checked against its paths. A
+  schema that does not compile is refused at `capabilities.sources[<n>].outputSchema`, and a registry output keeps the
+  registry's schema and refuses the key. Additive: every manifest valid under 0.3.0 stays valid, and an `x-` source
+  that states no schema still passes, with its read refused as before (#153).
+
 ## 0.3.0 (2026-12-03)
 
 A plugin declares the hosts it calls and its authorisation server (contract §4).

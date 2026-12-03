@@ -304,7 +304,7 @@ export function snapshotFindings(source: Extract<SourceItem, { kind: "snapshot" 
   if (!accepted.ok) findings.push(error("snapshot.shape", `snapshot(${source.id}): ${accepted.failure.message}`, { path: "fixtures/conformance.json" }))
   if (plain(answer)) {
     if (typeof answer["asOf"] !== "string" || !Number.isFinite(Date.parse(answer["asOf"]))) findings.push(error("snapshot.shape", `snapshot(${source.id}) has no asOf time`, { path: "fixtures/conformance.json" }))
-    const checked = checkOutput(source.output, answer["data"])
+    const checked = checkOutput(source.output, answer["data"], source.outputSchema)
     if (!checked.ok) findings.push(...checked.problems.map((problem) => error("snapshot.shape", `snapshot(${source.id}) data: ${problem}`, { path: "fixtures/conformance.json" })))
   }
   if (source.maxBytes !== undefined && answer !== undefined) {

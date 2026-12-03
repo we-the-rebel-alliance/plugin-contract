@@ -1,8 +1,9 @@
 // @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
+  inlineOutputSchema,
   isExtensionOutput,
   outputValidator
-} from "./chunk-JVAL4FF7.js";
+} from "./chunk-RLP6BO2T.js";
 
 // src/pick.ts
 var MAX_PICK_PATHS = 50;
@@ -169,6 +170,8 @@ function pickProblemsForOutput(output, paths, schema) {
   if (found) return pickProblems(paths, found.jsonSchema());
   if (isExtensionOutput(output)) {
     if (schema === void 0) return [`"${output}" is an extension output and its source states no outputSchema`];
+    const inline = inlineOutputSchema(schema);
+    if (inline.check === void 0) return [`"${output}"'s outputSchema ${inline.problem}`];
     return pickProblems(paths, schema);
   }
   return [`"${output}" is not a registered output`];

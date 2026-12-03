@@ -254,6 +254,7 @@ A source is an events feed with a cursor, or a snapshot of the latest state.
 | `reads` | events | A core event kind (`message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`, `event`, `task`, `file`) or `x-<plugin>/<kind>`. |
 | `thumbnails` | events | `true` when the source can answer `thumbnail` (#42). Requires `urlHosts`. |
 | `output` | snapshot | A registry output name (`agenda`, `inbox`, `metric`, `list`, `progress`, `note`, `links`, `countdown`, `image`, `thread`, `table`, `record`) or `x-<plugin>/<name>`. |
+| `outputSchema` | snapshot | The JSON Schema 2020-12 of an `x-` output, stated inline: `read` checks `data` against it. A registry output keeps the registry's schema and refuses the key. |
 | `params` | snapshot | The params a consumer supplies at read time: a map of name to JSON Schema 2020-12. Absent: the source takes none. |
 
 `details[].from` may name `external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. It never
@@ -275,6 +276,44 @@ the sentence a person reads. `read` refuses a param the source does not declare,
 read that misses a required one. It then merges the resolved params into the method's input, where the source's fixed
 `input`, the account and the scope still win. An events source declares no `params`: its `since`, `cursor`, `limit` and
 `thumbnails` are the contract's. See [params](params.md).
+
+A snapshot whose output is an `x-<plugin>/<name>` states the output's JSON Schema 2020-12 inline as `outputSchema`
+(D1494). The registry does not hold the shape, so the source carries it: `read` checks the answer's `data` against it
+through the same `checkOutput` path as a registry shape, and a `pick` is checked against its paths. A schema the manifest
+validator cannot compile is refused at its path, `capabilities.sources[<n>].outputSchema`. A registry output keeps the
+registry's schema and refuses the key. Every other field of the source works the same for both, and an `x-` source that
+states no schema still passes the manifest check, as it did before the field existed: its read is the one that refuses,
+with `SCHEMA_VIOLATION` (D301).
+
+```json
+{
+  "id": "example.channels",
+  "kind": "snapshot",
+  "output": "x-example/channels",
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "channels": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "label": { "type": "string" },
+            "kind": { "type": "string", "enum": ["channel", "direct"] }
+          },
+          "required": ["id", "label", "kind"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["channels"],
+    "additionalProperties": false
+  },
+  "method": "channels_overview",
+  "cost": { "class": "free" }
+}
+```
 
 ### `actions`
 

@@ -1,8 +1,9 @@
 // @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
+  inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-JVAL4FF7.js";
+} from "./chunk-RLP6BO2T.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -243,10 +244,17 @@ var snapshotSource = strictObject({
   ...sourceBase,
   kind: literal("snapshot"),
   output: string().describe("A registry output name such as agenda, or x-<namespace>/<name>."),
+  outputSchema: record(string(), unknown()).optional().describe("The output's JSON Schema 2020-12 on an x- output, which the registry does not hold. A registry output keeps the registry's schema and refuses the key."),
   params: record(string().min(1), paramSpec).optional().describe("The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none.")
 }).superRefine((value, context) => {
   const output = value.output;
   if (!isOutputName(output) && !isExtensionOutput(output)) context.addIssue({ code: "custom", path: ["output"], message: `"${output}" is not a registered output and not an x-<namespace>/<name>` });
+  if (isOutputName(output) && value.outputSchema !== void 0) {
+    context.addIssue({ code: "custom", path: ["outputSchema"], message: `"${output}" is a registry output, so it keeps the registry's schema and the source does not state one` });
+  }
+  if (isExtensionOutput(output) && value.outputSchema !== void 0) {
+    for (const problem of inlineProblems(value.outputSchema)) context.addIssue({ code: "custom", path: ["outputSchema"], message: problem });
+  }
   if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
   if (value.details !== void 0) context.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" });
 }).describe("A snapshot source: the latest state, read on demand.");
@@ -275,14 +283,12 @@ var errorsField = record(string(), errorItem).superRefine((codes, context) => {
   }
 }).describe("The plugin's own error codes, beyond the contract's table (\xA712). Absent: the plugin uses only the contract's.");
 function jsonSchemaProblems(schema, what) {
-  if (!plain(schema)) return [`${what} must be a JSON Schema object`];
-  try {
-    fromJSONSchema(schema);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
-    return [`${what} must be a JSON Schema 2020-12 object: ${reason}`];
-  }
-  return [];
+  const inline = inlineOutputSchema(schema);
+  return inline.check === void 0 ? [`${what} ${inline.problem}`] : [];
+}
+function inlineProblems(schema) {
+  const inline = inlineOutputSchema(schema);
+  return inline.check === void 0 ? [inline.problem ?? "must be a JSON Schema object"] : [];
 }
 function optionProblems(schema) {
   if (!plain(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];

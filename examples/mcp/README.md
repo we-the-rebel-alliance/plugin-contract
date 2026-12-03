@@ -1,8 +1,9 @@
 # Trellis
 
 A fictional chat service as a complete, minimal plugin on the contract: two accounts held by the **mcp** mechanism,
-the vendor's MCP tools passed through as `mcp:*`, an events source with a cursor and a thread detail, a probe, and a fake
-provider that answers deterministic requests. Every person, channel and message is invented.
+the vendor's MCP tools passed through as `mcp:*`, an events source with a cursor and a thread detail, a snapshot source
+that states its own output schema inline, a probe, and a fake provider that answers deterministic requests. Every person,
+channel and message is invented.
 
 This directory is an installed plugin as an app finds it on disk: `package.json` carries the `capabilities` manifest,
 `index.js` is the server entry, `handlers.js` is the one handler table, `provider.js` is the fake Trellis API, and
@@ -33,6 +34,10 @@ registered for `personal`.
 
 `status` reports the plugin and every alias. It takes no account.
 
+The `trellis.channels` source is a snapshot whose output is `x-trellis/channels`: the registry holds no shape with a
+channel's kind, so the manifest states the shape's JSON Schema inline as `outputSchema`, and a read's `data` is checked
+against it. `trellis.messages` is an events source and reads a page with a cursor.
+
 ## Capabilities
 
 <!-- generated:capabilities -->
@@ -45,6 +50,7 @@ registered for `personal`.
 | `events_list` | read | optional | `trellis.users.get`, `messages_search`, `messages_read` |
 | `read_thread` | read | optional | `trellis.users.get`, `messages_read` |
 | `list_channels` | read | optional | `trellis.channels.list` |
+| `channels_overview` | read | optional | `trellis.channels.list` |
 | `mcp:*` | read | none | `messages_search`, `messages_read` |
 
 ### Sources
@@ -52,6 +58,7 @@ registered for `personal`.
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
 | `trellis.messages` | events | `message` | `events_list` | free |
+| `trellis.channels` | snapshot | `x-trellis/channels` | `channels_overview` | free |
 
 ### Actions
 

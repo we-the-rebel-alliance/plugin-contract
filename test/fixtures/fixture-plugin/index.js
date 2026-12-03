@@ -89,7 +89,12 @@ const handlers = {
     description: "List the channels a person may confirm.",
     input: EMPTY,
     output: OBJECT,
-    run: async () => ({ options: [{ id: "C1", label: "general" }] }),
+    run: async (_input, call) => {
+      // A snapshot read of an x- output answers its source's own shape: channels with their members, and no cursor.
+      const channels = { channels: [{ id: "C1", label: "general", members: ["ana@example.test", "kai@example.test"] }], kept: false }
+      if (call.source === "channels") return { source: "channels", account: call.account, data: channels, asOf: "2026-11-13T09:00:00.000Z", trust: "untrusted" }
+      return { options: [{ id: "C1", label: "general" }] }
+    },
   },
   plan_send: { description: "Plan a message.", input: EMPTY, output: OBJECT, run: async () => ({ method: "send_message" }) },
   send_message: { description: "Send a planned message.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },

@@ -135,6 +135,18 @@ export declare function outputValidator(name: string): Validator<unknown> | unde
  */
 export declare function isExtensionOutput(name: unknown): name is string;
 /**
+ * A JSON Schema an `x-` output's source states inline, as a check this package can run. The check is a plain function,
+ * so no zod type leaves the package, and a schema that does not compile is a problem rather than a throw.
+ *
+ * The manifest validator uses this to refuse a schema that does not compile, named by its path, and `checkOutput` and
+ * `pickProblemsForOutput` use it to run the source's own schema. All three read it from the installed manifest, which
+ * the manifest validator checked first; a source that skipped that check is refused here rather than throwing.
+ */
+export declare function inlineOutputSchema(schema: unknown): {
+    readonly check?: (data: unknown) => Checked<unknown>;
+    readonly problem?: string;
+};
+/**
  * `data` checked against the named output; a name the registry does not hold is a problem, not a throw.
  *
  * An `x-` output has no registry schema: `schema` is the source's inline `outputSchema`, and it is what validates.

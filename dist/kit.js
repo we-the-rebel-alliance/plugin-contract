@@ -12,19 +12,19 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-MA5BXORI.js";
+} from "./chunks/chunk-NZBEON3Z.js";
 import "./chunks/chunk-FBX2F2OK.js";
 import "./chunks/chunk-7QBLD5ZR.js";
-import "./chunks/chunk-32S7XLDX.js";
-import "./chunks/chunk-L4N7UPGJ.js";
+import "./chunks/chunk-QICYGG3V.js";
+import "./chunks/chunk-OF33S7IU.js";
 import "./chunks/chunk-SQ2NN2WP.js";
 import "./chunks/chunk-6TM7CVQG.js";
-import "./chunks/chunk-VHYZVMK7.js";
+import "./chunks/chunk-PSHAW46W.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-MZI5YKRX.js";
-import "./chunks/chunk-JVAL4FF7.js";
+} from "./chunks/chunk-3LQLL6PO.js";
+import "./chunks/chunk-RLP6BO2T.js";
 import {
   TESTED_OPENCODE,
   eventHash

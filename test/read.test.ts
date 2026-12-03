@@ -4,7 +4,7 @@ import { checkManifest } from "../src/manifest.ts"
 import { evaluate, type Grant, type PermissionRule } from "../src/access.ts"
 import { probeResultProblems } from "../src/internal/events.ts"
 import { detailFields, probe, read, readDetail, type ProbeAnswer, type ReadHost, type ReadRequest } from "../src/read.ts"
-import { installed, manifest } from "./support/manifest.ts"
+import { installed, manifest, withChannels } from "./support/manifest.ts"
 
 const checked = checkManifest(manifest())
 assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
@@ -184,6 +184,50 @@ describe("read a snapshot", () => {
     const fake = fakeHost(() => snapshot, () => [["demo.read", "ben@example.com:demo.channels.list"]])
     const outcome = await read(fake.host, todayRequest())
     assert.equal(outcome.ok ? "ok" : outcome.failure.code, "PERMISSION_DENIED")
+  })
+})
+
+describe("read an x- source's inline outputSchema (#153)", () => {
+  const checked = checkManifest(withChannels())
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+  if (!checked.ok) throw new Error("fixture")
+  const plugin = installed(checked.value)
+  const grant = { consumer: "notes.home", source: "demo.channels", account: ana, manifestHash: plugin.hash }
+  const request = (extra: Partial<ReadRequest> = {}): ReadRequest => ({ installed: plugin, source: "demo.channels", consumer: "notes.home", grant, context, ...extra })
+  const data = { channels: [{ id: "C1", label: "general", members: ["ana"] }], kept: true }
+  const answer = { source: "channels", account: ana, data, asOf: "2026-11-13T09:41:00Z", trust: "untrusted" }
+
+  test("accepts an answer that matches the schema, and picks its paths", async () => {
+    const fake = fakeHost(() => answer)
+    const outcome = await read(fake.host, request({ pick: ["channels[].id"] }))
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    if (!outcome.ok || outcome.kind !== "snapshot") return
+    assert.deepEqual(outcome.snapshot.data, { channels: [{ id: "C1" }] })
+    assert.equal(fake.calls[0]!.method, "list_channels")
+  })
+
+  test("refuses an answer that does not match, and a pick the schema cannot reach", async () => {
+    const broken = fakeHost(() => ({ ...answer, data: { channels: [{ id: "C1", label: "general" }], kept: true } }))
+    const refused = await read(broken.host, request())
+    assert.equal(refused.ok ? "ok" : refused.failure.code, "SCHEMA_VIOLATION")
+    if (!refused.ok) assert.match(refused.failure.message, /members/)
+    const pick = await read(fakeHost(() => answer).host, request({ pick: ["channels[].hidden"] }))
+    assert.equal(pick.ok ? "ok" : pick.failure.code, "SCHEMA_VIOLATION")
+    if (!pick.ok) assert.match(pick.failure.message, /hidden/)
+  })
+
+  test("an x- source that states no schema refuses its read, and read never throws", async () => {
+    const bare = checkManifest(manifest((m) => (m.sources[1].output = "x-demo/list")))
+    assert.equal(bare.ok, true, bare.ok ? "" : bare.problems.join("\n"))
+    if (!bare.ok) return
+    const installedBare = installed(bare.value)
+    const outcome = await read(fakeHost(() => ({ ...answer, data: { any: "shape" } })).host, {
+      ...request(),
+      installed: installedBare,
+      grant: { ...grant, manifestHash: installedBare.hash },
+    })
+    assert.equal(outcome.ok ? "ok" : outcome.failure.code, "SCHEMA_VIOLATION")
+    if (!outcome.ok) assert.match(outcome.failure.message, /states no outputSchema/)
   })
 })
 

@@ -12,6 +12,7 @@ Every method, source, action and bus event the manifest declares.
 | `events_list` | read | optional | `trellis.users.get`, `messages_search`, `messages_read` |
 | `read_thread` | read | optional | `trellis.users.get`, `messages_read` |
 | `list_channels` | read | optional | `trellis.channels.list` |
+| `channels_overview` | read | optional | `trellis.channels.list` |
 | `mcp:*` | read | none | `messages_search`, `messages_read` |
 
 ### Sources
@@ -19,6 +20,7 @@ Every method, source, action and bus event the manifest declares.
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
 | `trellis.messages` | events | `message` | `events_list` | free |
+| `trellis.channels` | snapshot | `x-trellis/channels` | `channels_overview` | free |
 
 ### Actions
 
