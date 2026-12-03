@@ -18,7 +18,7 @@ const NOT_ON_CONTRACT = "## Not on the contract"
 /** Every row as `plugin-kit supported --wave <wave> --status <status>` printed it at the plugin's released tag. */
 const ROWS: Record<string, string[]> = {
   gws: ["gws", "`gws-plugin`", "v0.0.2", "mcp (profile per alias)", "gws.gmail (events: message), gws.calendar (events: meeting), gws.calendar.today (snapshot: agenda), gws.image (snapshot: image)", "write, send, share, delete, export, admin", "bus", "2 min", "pilot", "supported"],
-  slack: ["slack", "`slack-plugin`", "v0.0.2", "mcp (profile per alias)", "slack.workspace (events: message), slack.mentions (events: message)", "write, send, share", "bus", "2 min", "pilot", "supported"],
+  slack: ["slack", "`slack-plugin`", "v0.0.4", "mcp (profile per alias)", "slack.workspace (events: message), slack.mentions (events: message)", "write, send, share, delete", "bus", "2 min", "pilot", "supported"],
   x: ["x", "`x-plugin`", "v0.0.2", "mcp (profile per alias)", "x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message)", "write, send, delete, export, admin", "—", "5 min", "pilot", "supported"],
   github: ["github", "`github-plugin`", "v0.0.2", "mcp (profile per alias)", "github.activity (events: event)", "write, send, delete, admin", "bus", "2 min", "A", "supported"],
   linear: ["linear", "`linear-plugin`", "v0.0.2", "mcp (profile per alias)", "linear.activity (events: issue), linear.issues (snapshot: list)", "write, send, share, delete", "bus", "5 min", "A", "supported"],
@@ -37,12 +37,12 @@ const ROWS: Record<string, string[]> = {
   databricks: ["databricks", "`databricks-plugin`", "v0.0.2", "integration (profile per alias)", "databricks.queries (events: x-databricks/query), databricks.runs (events: x-databricks/run), databricks.saved (snapshot: table)", "write, share, delete, export, admin", "bus", "2 min", "B", "supported"],
   colab: ["colab", "`colab-plugin`", "v0.0.2", "mcp (profile per alias)", "colab.runs (events: x-colab/run), colab.runtimes (snapshot: table)", "write, delete, export", "bus", "—", "B", "supported"],
   boxd: ["boxd", "`boxd-plugin`", "v0.1.2", "—", "boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list)", "write, delete, export, admin", "bus", "1 min", "C", "supported"],
-  charts: ["charts", "`charts-plugin`", "v0.0.2", "—", "charts.state (snapshot: list)", "write", "bus", "—", "C", "in progress"],
+  charts: ["charts", "`charts-plugin`", "v0.0.3", "—", "charts.state (snapshot: list)", "write", "bus", "—", "C", "supported"],
   tavily: ["tavily", "`tavily-plugin`", "v0.0.2", "mcp (profile per alias)", "—", "write", "—", "—", "C", "supported"],
   openrouter: ["openrouter", "`openrouter-plugin`", "v0.0.2", "mcp (profile per alias)", "—", "write, send", "—", "—", "C", "supported"],
   inference: ["inference", "`inference-plugin`", "v0.0.2", "integration (profile per alias)", "—", "send", "—", "—", "C", "supported"],
   browse: ["browse", "`browse-plugin`", "v0.0.2", "—", "—", "write, share, delete, export, admin", "—", "—", "C", "supported"],
-  utilities: ["utilities", "`utilities-plugin`", "v0.0.2", "—", "—", "write, delete, export, admin", "—", "—", "C", "supported"],
+  utilities: ["utilities", "`utilities-plugin`", "v0.0.3", "—", "—", "write, delete, export, admin", "—", "—", "C", "supported"],
   voice: ["voice", "`voice-plugin`", "v0.0.2", "—", "—", "write", "—", "—", "C", "supported"],
   catalog: ["catalog", "`catalog-plugin`", "v0.0.2", "—", "—", "write", "—", "—", "6", "supported"],
 }
