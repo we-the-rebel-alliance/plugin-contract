@@ -35,7 +35,7 @@ Legend:
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | gws | `gws-plugin` | v0.0.2 | mcp (profile per alias) | gws.gmail (events: message), gws.calendar (events: meeting), gws.calendar.today (snapshot: agenda), gws.image (snapshot: image) | write, send, share, delete, export, admin | bus | 2 min | pilot | supported |
-| slack | `slack-plugin` | v0.0.2 | mcp (profile per alias) | slack.workspace (events: message), slack.mentions (events: message) | write, send, share | bus | 2 min | pilot | supported |
+| slack | `slack-plugin` | v0.0.4 | mcp (profile per alias) | slack.workspace (events: message), slack.mentions (events: message) | write, send, share, delete | bus | 2 min | pilot | supported |
 | x | `x-plugin` | v0.0.2 | mcp (profile per alias) | x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message) | write, send, delete, export, admin | — | 5 min | pilot | supported |
 | github | `github-plugin` | v0.0.2 | mcp (profile per alias) | github.activity (events: event) | write, send, delete, admin | bus | 2 min | A | supported |
 | linear | `linear-plugin` | v0.0.2 | mcp (profile per alias) | linear.activity (events: issue), linear.issues (snapshot: list) | write, send, share, delete | bus | 5 min | A | supported |
@@ -59,7 +59,7 @@ Legend:
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | boxd | `boxd-plugin` | v0.1.2 | — | boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list) | write, delete, export, admin | bus | 1 min | C | supported |
-| charts | `charts-plugin` | v0.0.2 | — | charts.state (snapshot: list) | write | bus | — | C | in progress |
+| charts | `charts-plugin` | v0.0.3 | — | charts.state (snapshot: list) | write | bus | — | C | supported |
 
 ## Tools only (no sources)
 
@@ -69,7 +69,7 @@ Legend:
 | openrouter | `openrouter-plugin` | v0.0.2 | mcp (profile per alias) | — | write, send | — | — | C | supported |
 | inference | `inference-plugin` | v0.0.2 | integration (profile per alias) | — | send | — | — | C | supported |
 | browse | `browse-plugin` | v0.0.2 | — | — | write, share, delete, export, admin | — | — | C | supported |
-| utilities | `utilities-plugin` | v0.0.2 | — | — | write, delete, export, admin | — | — | C | supported |
+| utilities | `utilities-plugin` | v0.0.3 | — | — | write, delete, export, admin | — | — | C | supported |
 | voice | `voice-plugin` | v0.0.2 | — | — | write | — | — | C | supported |
 | catalog | `catalog-plugin` | v0.0.2 | — | — | write | — | — | 6 | supported |
 
