@@ -282,8 +282,8 @@ A snapshot whose output is an `x-<plugin>/<name>` states the output's JSON Schem
 through the same `checkOutput` path as a registry shape, and a `pick` is checked against its paths. A schema the manifest
 validator cannot compile is refused at its path, `capabilities.sources[<n>].outputSchema`. A registry output keeps the
 registry's schema and refuses the key. Every other field of the source works the same for both, and an `x-` source that
-states no schema still passes the manifest check, as it did before the field existed: its read is the one that refuses,
-with `SCHEMA_VIOLATION` (D301).
+states no schema still passes the manifest check and is read unchecked, as it did before the field existed; stating a
+schema is what makes `read` check the data (D301).
 
 ```json
 {

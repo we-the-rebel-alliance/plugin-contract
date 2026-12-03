@@ -256,7 +256,8 @@ describe("the manifest", () => {
     has(withChannels((m) => (m.sources[1].outputSchema = { type: "nonsense" })), "capabilities.sources[1].outputSchema")
     has(withChannels((m) => (m.sources[1].outputSchema = "not a schema")), "capabilities.sources[1].outputSchema")
     has(withChannels((m) => (m.sources[1].outputSchema = { $ref: "#/$defs/missing" })), "capabilities.sources[1].outputSchema")
-    // An x- source that states no schema still passes, as it did under v0.3.0 (D301): its read refuses, not the manifest.
+    // An x- source that states no schema still passes, as it did under v0.3.0 (D301): the manifest does not refuse it,
+    // and its read is unchecked.
     assert.deepEqual(problems(manifest((m) => (m.sources[1].output = "x-demo/list"))), [])
   })
 

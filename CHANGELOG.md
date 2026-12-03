@@ -13,7 +13,8 @@ A snapshot `x-` source declares its output schema inline (contract §7, D1494).
   `data` against it through the same `checkOutput` path as a registry shape; a `pick` is checked against its paths. A
   schema that does not compile is refused at `capabilities.sources[<n>].outputSchema`, and a registry output keeps the
   registry's schema and refuses the key. Additive: every manifest valid under 0.3.0 stays valid, and an `x-` source
-  that states no schema still passes, with its read refused as before (#153).
+  that states no schema still passes and is read unchecked, as before; stating a schema is what makes `read` check it
+  (#153).
 
 ## 0.3.0 (2026-12-03)
 

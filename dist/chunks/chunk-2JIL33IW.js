@@ -24,7 +24,6 @@ import {
 } from "./chunk-3LQLL6PO.js";
 import {
   checkOutput,
-  isExtensionOutput,
   isOutputName
 } from "./chunk-RLP6BO2T.js";
 import {
@@ -98,8 +97,8 @@ function checkReadRequest(request) {
     if (request.cursor !== void 0 || request.since !== void 0 || request.limit !== void 0 || request.thumbnails !== void 0) {
       return refused("SCHEMA_VIOLATION", "cursor, since, limit and thumbnails are for an events source", "Pass params and pick to a snapshot source.");
     }
-    if (request.pick !== void 0) {
-      const problems = isOutputName(source.output) ? pickProblemsForOutput(source.output, request.pick) : pickProblemsForOutput(source.output, request.pick, source.outputSchema);
+    if (request.pick !== void 0 && (isOutputName(source.output) || source.outputSchema !== void 0)) {
+      const problems = pickProblemsForOutput(source.output, request.pick, source.outputSchema);
       if (problems.length > 0) return refused("SCHEMA_VIOLATION", problems.join("; "), "Pick only paths of the source's output schema.");
     }
   }
@@ -207,7 +206,7 @@ function acceptAnswer(source, account, answer, options = {}) {
     }
     return { ok: true, kind: "events", page: value };
   }
-  if (isOutputName(source.output) || isExtensionOutput(source.output)) {
+  if (isOutputName(source.output) || source.outputSchema !== void 0) {
     const checked = checkOutput(source.output, value["data"], source.outputSchema);
     if (!checked.ok) return { ok: false, failure: failure("SCHEMA_VIOLATION", `${source.id}'s data breaks the ${source.output} schema: ${checked.problems.slice(0, 3).join("; ")}`, "Report it to the plugin's maintainers.") };
   }

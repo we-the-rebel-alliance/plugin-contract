@@ -19,8 +19,8 @@ that list, and status that is unavailable is refused rather than defaulted.
 A snapshot's output schema is the registry's, by the name the source's `output` gives, or the source's own when that
 name is an `x-<plugin>/<name>`: then the manifest states a JSON Schema 2020-12 inline as `outputSchema`, and `read`
 checks `data` against it through the same path. A `pick` is checked against the same schema before anything is called.
-An `x-` source that states no schema refuses the read with `SCHEMA_VIOLATION`, naming the missing schema, rather than
-rendering an unchecked answer.
+An `x-` source that states no schema is read unchecked, as it was before the field existed; stating a schema is what
+makes `read` check the data.
 
 A snapshot read may carry `params`: the inputs the source declares at read time. `read` refuses a param the source does
 not declare, a param that fails its JSON Schema, and a read that misses a required one. It resolves a relative time,

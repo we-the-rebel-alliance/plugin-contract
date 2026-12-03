@@ -27,7 +27,8 @@
   },
   "sources": {
     "trellis.messages": {
-      "cases": [        {
+      "cases": [
+        {
           "name": "the research channel of the work account",
           "input": {
             "source": "messages",

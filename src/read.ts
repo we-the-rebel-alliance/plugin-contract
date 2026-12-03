@@ -21,7 +21,7 @@ import { failure, failureFromError, type ReadFailure } from "./internal/failure.
 import { resolveParams, resolveSince, type ParamsContext } from "./params.ts"
 import { detailRules, grantCovers, methodAction, probeRules, sessionRules, type Grant, type PermissionRule } from "./access.ts"
 import { pick, pickProblemsForOutput } from "./pick.ts"
-import { checkOutput, isExtensionOutput, isOutputName } from "./outputs.ts"
+import { checkOutput, isOutputName } from "./outputs.ts"
 
 export type { FailureCode, ReadFailure } from "./internal/failure.ts"
 
@@ -138,8 +138,8 @@ export function checkReadRequest(request: ReadRequest): { readonly source: Sourc
     if (request.cursor !== undefined || request.since !== undefined || request.limit !== undefined || request.thumbnails !== undefined) {
       return refused("SCHEMA_VIOLATION", "cursor, since, limit and thumbnails are for an events source", "Pass params and pick to a snapshot source.")
     }
-    if (request.pick !== undefined) {
-      const problems = isOutputName(source.output) ? pickProblemsForOutput(source.output, request.pick) : pickProblemsForOutput(source.output, request.pick, source.outputSchema)
+    if (request.pick !== undefined && (isOutputName(source.output) || source.outputSchema !== undefined)) {
+      const problems = pickProblemsForOutput(source.output, request.pick, source.outputSchema)
       if (problems.length > 0) return refused("SCHEMA_VIOLATION", problems.join("; "), "Pick only paths of the source's output schema.")
     }
   }
@@ -270,8 +270,9 @@ export function acceptAnswer(source: SourceItem, account: string, answer: unknow
     }
     return { ok: true, kind: "events", page: value as EventsPage }
   }
-  if (isOutputName(source.output) || isExtensionOutput(source.output)) {
+  if (isOutputName(source.output) || source.outputSchema !== undefined) {
     // A registry output keeps its registry schema; an x- output is checked against the source's inline outputSchema.
+    // An x- source that states no schema is read unchecked, as it was before the field existed (D301).
     const checked = checkOutput(source.output, value["data"], source.outputSchema)
     if (!checked.ok) return { ok: false, failure: failure("SCHEMA_VIOLATION", `${source.id}'s data breaks the ${source.output} schema: ${checked.problems.slice(0, 3).join("; ")}`, "Report it to the plugin's maintainers.") }
   }

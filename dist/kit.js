@@ -12,10 +12,10 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-NZBEON3Z.js";
+} from "./chunks/chunk-FTLNEV4N.js";
 import "./chunks/chunk-FBX2F2OK.js";
 import "./chunks/chunk-7QBLD5ZR.js";
-import "./chunks/chunk-QICYGG3V.js";
+import "./chunks/chunk-2JIL33IW.js";
 import "./chunks/chunk-OF33S7IU.js";
 import "./chunks/chunk-SQ2NN2WP.js";
 import "./chunks/chunk-6TM7CVQG.js";

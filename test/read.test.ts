@@ -216,18 +216,24 @@ describe("read an x- source's inline outputSchema (#153)", () => {
     if (!pick.ok) assert.match(pick.failure.message, /hidden/)
   })
 
-  test("an x- source that states no schema refuses its read, and read never throws", async () => {
+  test("an x- source that states no schema reads unchecked, and read never throws", async () => {
     const bare = checkManifest(manifest((m) => (m.sources[1].output = "x-demo/list")))
     assert.equal(bare.ok, true, bare.ok ? "" : bare.problems.join("\n"))
     if (!bare.ok) return
     const installedBare = installed(bare.value)
-    const outcome = await read(fakeHost(() => ({ ...answer, data: { any: "shape" } })).host, {
+    const bareRequest = (extra: Partial<ReadRequest> = {}): ReadRequest => ({
       ...request(),
       installed: installedBare,
       grant: { ...grant, manifestHash: installedBare.hash },
+      ...extra,
     })
-    assert.equal(outcome.ok ? "ok" : outcome.failure.code, "SCHEMA_VIOLATION")
-    if (!outcome.ok) assert.match(outcome.failure.message, /states no outputSchema/)
+    const outcome = await read(fakeHost(() => ({ ...answer, data: { any: "shape" } })).host, bareRequest())
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    if (outcome.ok && outcome.kind === "snapshot") assert.deepEqual(outcome.snapshot.data, { any: "shape" })
+    // A pick is not checked against a schema that does not exist, and still keeps the paths it names.
+    const picked = await read(fakeHost(() => ({ ...answer, data: { any: "shape" } })).host, bareRequest({ pick: ["any"] }))
+    assert.equal(picked.ok, true, picked.ok ? "" : picked.failure.message)
+    if (picked.ok && picked.kind === "snapshot") assert.deepEqual(picked.snapshot.data, { any: "shape" })
   })
 })
 
