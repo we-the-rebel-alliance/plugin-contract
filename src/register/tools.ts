@@ -6,7 +6,9 @@
  * Mode's `pinned` flag instead of the deprecated top-level one.
  *
  * The tool's executor runs the same prepared-call path as every other door: input and answer validation, account
- * resolution and the one permission gate are not reimplemented here.
+ * resolution and the one permission gate are not reimplemented here. A handler may answer `{ content, metadata? }` when
+ * the agent should read hand-written text: `content` becomes the tool's text and `metadata` its metadata, while every
+ * other answer keeps the default text, itself for a string and its JSON otherwise.
  */
 import type { Plugin } from "@opencode/plugin"
 import { callEffect, gate } from "./assertions.ts"
@@ -38,7 +40,7 @@ export interface ToolRegistration {
     readonly permission: string
     readonly codemode: boolean | { readonly pinned?: boolean; readonly description?: string; readonly input?: unknown; readonly output?: unknown }
   }
-  execute(input: unknown, context: ToolCallContext): Promise<{ readonly output: unknown; readonly content: string }>
+  execute(input: unknown, context: ToolCallContext): Promise<{ readonly output: unknown; readonly content: string; readonly metadata?: Readonly<Record<string, unknown>> }>
 }
 
 /** The editor inside `ctx.tool.transform`, as this module uses it. */
@@ -78,6 +80,30 @@ function textOf(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+/** A handler's answer that names the tool's text and metadata instead of leaving them to `textOf`. */
+interface TextAnswer {
+  readonly content: string
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * The exact `{ content, metadata? }` answer, or `undefined` for every other value. Only that shape counts: an object
+ * with another key is the method's own value and keeps the default text.
+ */
+function textAnswerOf(value: unknown): TextAnswer | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const answer = value as Record<string, unknown>
+  const keys = Object.keys(answer)
+  if (!keys.includes("content") || typeof answer["content"] !== "string") return undefined
+  const content = answer["content"]
+  if (keys.length === 1) return { content }
+  if (keys.length !== 2 || !keys.includes("metadata")) return undefined
+  const metadata = answer["metadata"]
+  if (metadata === undefined) return { content }
+  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return undefined
+  return { content, metadata: metadata as Readonly<Record<string, unknown>> }
 }
 
 /** The Code Mode options of one method: the flag, or Code Mode's entry object when `pinned`. */
@@ -121,7 +147,10 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         trace.allowedBy = effect === "ask" ? "ask" : "rule"
         const value = await execute(environment, entry, prepared, toolCall(callContext, door), bus)
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value })
-        return { output: value, content: textOf(value) }
+        const text = textAnswerOf(value)
+        return text === undefined
+          ? { output: value, content: textOf(value) }
+          : { output: value, content: text.content, ...(text.metadata === undefined ? {} : { metadata: text.metadata }) }
       } catch (error) {
         // A refusal before the handler releases the plan; after the handler starts, consume already made this a no-op.
         if (prepared?.reservation !== undefined) environment.plans.release(prepared.reservation)
