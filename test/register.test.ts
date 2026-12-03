@@ -21,6 +21,12 @@ const EMPTY = { type: "object", properties: {}, additionalProperties: false } as
 const OBJECT = { type: "object", additionalProperties: true } as const
 const OK = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false } as const
 const SENT = { type: "object", properties: { sent: { type: "boolean" } }, required: ["sent"], additionalProperties: false } as const
+const TEXT = {
+  type: "object",
+  properties: { content: { type: "string" }, metadata: { type: "object", additionalProperties: true } },
+  required: ["content"],
+  additionalProperties: false,
+} as const
 
 const demo = value((m) => {})
 
@@ -110,6 +116,61 @@ describe("register: input, account and output", () => {
     const result = await h.tools.get("demo_status")!.tool.execute({}, context())
     assert.deepEqual(result.output, { ok: true })
     assert.equal(result.content, '{"ok":true}')
+  })
+
+  test("a handler may answer { content, metadata }: the tool keeps the text and the metadata", async () => {
+    const h = makeHarness()
+    const answer = { content: "Ana sent two messages.", metadata: { messages: { count: 2 } } }
+    await register(
+      h.ctx,
+      demo,
+      handlers({
+        events_list: handler({
+          input: { type: "object", properties: { cursor: { type: "string" } }, additionalProperties: false },
+          output: TEXT,
+          run: async (input) => (input["cursor"] === "plain" ? { content: "The inbox is empty." } : answer),
+        }),
+      }),
+    )
+    const result = await h.tools.get("demo_events_list")!.tool.execute({}, context())
+    assert.deepEqual(result.output, answer, "the method's answer is still the tool's output")
+    assert.equal(result.content, "Ana sent two messages.")
+    assert.deepEqual(result.metadata, { messages: { count: 2 } })
+
+    const plain = await h.tools.get("demo_events_list")!.tool.execute({ cursor: "plain" }, context())
+    assert.deepEqual(plain.output, { content: "The inbox is empty." })
+    assert.equal(plain.content, "The inbox is empty.")
+    assert.equal(plain.metadata, undefined, "metadata stays optional")
+  })
+
+  test("an object that is not exactly { content, metadata } keeps the JSON text", async () => {
+    const h = makeHarness()
+    const answer = { content: "Ana sent two messages.", label: "inbox" }
+    await register(h.ctx, demo, handlers({ events_list: handler({ output: OBJECT, run: async () => answer }) }))
+    const result = await h.tools.get("demo_events_list")!.tool.execute({}, context())
+    assert.equal(result.content, JSON.stringify(answer))
+    assert.equal(result.metadata, undefined)
+  })
+
+  test("a refused call never turns a { content, metadata } answer into a tool result", async () => {
+    const h = makeHarness()
+    let ran = false
+    await register(
+      h.ctx,
+      demo,
+      handlers({
+        events_list: handler({
+          output: TEXT,
+          run: async () => {
+            ran = true
+            return { content: "The handler ran." }
+          },
+        }),
+      }),
+    )
+    h.sessions.get("s1")!.permissions = [{ action: "demo.events_list", resource: "*", effect: "deny" }]
+    await assert.rejects(h.tools.get("demo_events_list")!.tool.execute({}, context()), /PERMISSION_DENIED/)
+    assert.equal(ran, false, "the gate refused the call before the handler ran")
   })
 
   test("the account resolves through accounts; required, unknown and forbidden accounts are contract refusals", async () => {
@@ -378,6 +439,13 @@ describe("register: door 3", () => {
     assert.deepEqual(asserted?.resources, ["default:*"])
     assert.match(asserted?.source?.id ?? "", /^rpc:/, "the read's gate carries the RPC call's id as its source")
     assert.equal(asserted?.save, undefined, "an RPC gate never saves")
+  })
+
+  test("over RPC, the method answers the same { content, metadata } object", async () => {
+    const h = makeHarness()
+    const answer = { content: "Ana sent two messages.", metadata: { messages: { count: 2 } } }
+    await register(h.ctx, demo, handlers({ events_list: handler({ output: TEXT, run: async () => answer }) }))
+    assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: {} }), answer)
   })
 
   test("read-only still runs a read over RPC", async () => {

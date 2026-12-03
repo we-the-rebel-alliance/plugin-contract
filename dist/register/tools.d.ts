@@ -29,6 +29,7 @@ export interface ToolRegistration {
     execute(input: unknown, context: ToolCallContext): Promise<{
         readonly output: unknown;
         readonly content: string;
+        readonly metadata?: Readonly<Record<string, unknown>>;
     }>;
 }
 /** The editor inside `ctx.tool.transform`, as this module uses it. */
