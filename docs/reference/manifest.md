@@ -43,6 +43,7 @@ app ignores and no app may require.
 | `version` | yes | The wire version. Exactly `1` in v0. Independent of the package's semver. |
 | `plugin` | yes | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. |
 | `accounts` | no | How accounts work (§5). Absent: the plugin signs in to nothing. |
+| `egress` | no | The hosts the plugin calls, and the authorisation server a sign-in uses (§4). Absent: it declares none. |
 | `options` | yes | JSON Schema 2020-12 of the plugin's options. Must include `access`. |
 | `methods` | yes | Every callable, including pass-through MCP tools. |
 | `toolList` | no | Whether the tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event. |
@@ -93,6 +94,31 @@ app ignores and no app may require.
 
 When `accounts` is present, `options` must declare `accounts` with an `additionalProperties` schema and must include
 `access`. See [accounts](accounts.md).
+
+### `egress`
+
+An optional declaration of the hosts a plugin contacts, so a host that runs connectors can review one list and later
+enforce it (#148). This contract does not enforce the block: a plugin without it still conforms, and declaring a host
+does not allow or refuse anything.
+
+```json
+"egress": {
+  "hosts": ["api.example.com", "*.uploads.example.com"],
+  "authorization": ["accounts.example.com", "oauth2.example.com"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `hosts` | Every host the plugin's code, or a binary it runs, calls at run time to read or act. This includes the vendor's MCP server, an upload host and a host the plugin polls. At least one. |
+| `authorization` | The OAuth authorisation server and token endpoint hosts a sign-in uses. They are often discovered at sign-in from the server's metadata rather than fixed in the code, so declare the host the discovery resolves to, and the token endpoint's host when it differs. Empty when sign-in is a key. |
+
+- Each entry is a lowercase DNS name with no scheme, port, path, query, fragment or trailing dot. The only wildcard is
+  a leading `*.`, which matches subdomains and not the bare domain.
+- A host the plugin only displays as a link is not an endpoint. It belongs in the source's `urlHosts`, which is display
+  safety.
+- Neither list repeats a host.
+- The block is part of the manifest hash, so a changed host list changes what a grant records.
 
 ### `options`
 
@@ -380,6 +406,10 @@ that a URL is:
     "profile": { "$ref": "#/options/properties/accounts/additionalProperties" },
     "owner": "mailto"
   },
+  "egress": {
+    "hosts": ["api.example.com", "*.files.example.com"],
+    "authorization": ["accounts.example.com"]
+  },
   "options": {
     "type": "object",
     "properties": {
@@ -455,4 +485,4 @@ that a URL is:
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
 | `findAction`, `findMethod`, `findSource`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the host-range predicate and the published limits |
 | `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
-| `ActionEffect`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
+| `ActionEffect`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

@@ -125,6 +125,26 @@ describe("the fixture plugin, and the real host", () => {
     }
   })
 
+  test("a malformed egress block is refused, and the fixture without one conforms", async () => {
+    const directory = copy()
+    const file = join(directory, "package.json")
+    const pkg = JSON.parse(readFileSync(file, "utf8"))
+    pkg.capabilities.egress = { hosts: ["https://api.example.com"], authorization: [] }
+    writeFileSync(file, JSON.stringify(pkg, null, 2))
+    const report = await runConformance(directory, { hosts: [] })
+    assert.equal(report.ok, false)
+    assert.ok(report.findings.some((finding) => finding.id === "manifest.invalid" && finding.message.includes("capabilities.egress.hosts[0]")))
+    const valid = copy()
+    const validFile = join(valid, "package.json")
+    const validPkg = JSON.parse(readFileSync(validFile, "utf8"))
+    validPkg.capabilities.egress = { hosts: ["api.example.com"], authorization: ["accounts.example.com"] }
+    writeFileSync(validFile, JSON.stringify(validPkg, null, 2))
+    assert.equal((await runConformance(valid, { hosts: [] })).ok, true)
+    const installed = readInstalledManifest(fixtureDirectory)
+    assert.equal(installed.ok, true, installed.ok ? "" : installed.problems.join("\n"))
+    if (installed.ok) assert.equal(installed.value.manifest.egress, undefined)
+  })
+
   test("T1 loads it on 2.4.1 and it refuses 2.5.0", { skip: skipHost, timeout: 30_000 }, async () => {
     assert.deepEqual(await t1(fixtureDirectory, "2.4.1"), [])
     assert.deepEqual(await t1(fixtureDirectory, "2.5.0"), [])

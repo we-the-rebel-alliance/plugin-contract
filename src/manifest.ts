@@ -60,6 +60,7 @@ export type {
   CostClass,
   Detail,
   DetailField,
+  Egress,
   ErrorItem,
   ErrorSurface,
   HostRange,

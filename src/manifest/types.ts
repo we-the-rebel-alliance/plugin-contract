@@ -148,6 +148,17 @@ export interface AccountsInfo {
 }
 
 /**
+ * The hosts a plugin contacts (§4): the endpoints it reads from and acts on, and the OAuth authorisation server and
+ * token endpoint a sign-in uses. A host may review the list; this contract does not enforce it.
+ */
+export interface Egress {
+  /** Every host the plugin's code, or a binary it runs, calls to read or act. Lower-case DNS names; `*.` for subdomains. */
+  readonly hosts: readonly string[]
+  /** The authorisation server and token endpoint hosts a sign-in uses, including one discovered at sign-in. */
+  readonly authorization: readonly string[]
+}
+
+/**
  * A plugin's declaration about its tool list (§4): the list never changes, or it changes only on the closed list of
  * events named. Absent from a manifest, a host may list again on any event.
  */
@@ -356,6 +367,8 @@ export interface Manifest {
   readonly plugin: PluginInfo
   /** How accounts work. Absent: the plugin signs in to nothing. */
   readonly accounts?: AccountsInfo | undefined
+  /** The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none. */
+  readonly egress?: Egress | undefined
   /** JSON Schema 2020-12 of the plugin's options. It must include `access`. */
   readonly options: JsonSchema
   /** Every callable, including pass-through MCP tools (`mcp:<tool>` or `mcp:*`). */

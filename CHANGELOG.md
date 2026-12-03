@@ -4,6 +4,17 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## Unreleased
+
+A plugin declares the hosts it calls and its authorisation server (contract §4).
+
+- **`capabilities.egress`:** an optional `{ "hosts": [...], "authorization": [...] }`. `hosts` names every endpoint
+  host the plugin's code, or a binary it runs, calls to read or act. `authorization` names the OAuth authorisation
+  server and token endpoint a sign-in uses, including one discovered at sign-in, and is empty when sign-in is a key.
+  Each entry is a lowercase DNS name with no scheme, port or path, and no wildcard except a leading `*.` for
+  subdomains. A host can review one list and later enforce it; this release does not enforce it, and a plugin without
+  the block still conforms (#148).
+
 ## 0.2.0 (2026-12-02)
 
 A shortfall says what an account cannot do yet, and what allows it (contract §12).

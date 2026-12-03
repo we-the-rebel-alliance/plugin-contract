@@ -507,6 +507,76 @@ describe("capabilities.errors", () => {
   })
 })
 
+describe("capabilities.egress (#148)", () => {
+  test("is optional: absent, a plugin declares no hosts and still conforms", () => {
+    assert.deepEqual(problems(manifest()), [])
+    const checked = checkManifest(manifest())
+    assert.equal(checked.ok, true)
+    if (checked.ok) assert.equal(checked.value.egress, undefined)
+  })
+
+  test("accepts endpoint hosts and the authorisation server, including a wildcard and an empty authorisation list", () => {
+    const value = manifest((m) => {
+      m.egress = { hosts: ["api.example.com", "*.uploads.example.com"], authorization: ["accounts.example.com", "oauth2.example.com"] }
+    })
+    const checked = checkManifest(value)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (checked.ok) {
+      assert.deepEqual(checked.value.egress, {
+        hosts: ["api.example.com", "*.uploads.example.com"],
+        authorization: ["accounts.example.com", "oauth2.example.com"],
+      })
+    }
+    assert.deepEqual(problems(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [] }))), [])
+  })
+
+  test("refuses a host with a scheme, a path, a port, a capital or a wildcard outside a leading label", () => {
+    for (const host of [
+      "https://api.example.com",
+      "api.example.com/path",
+      "api.example.com:443",
+      "API.example.com",
+      "*.*.example.com",
+      "api.*.com",
+      "*",
+      "api.example.com.",
+      "api_example.com",
+      "",
+    ]) {
+      has(manifest((m) => (m.egress = { hosts: [host], authorization: [] })), "capabilities.egress.hosts[0]")
+    }
+  })
+
+  test("refuses a missing or empty list, a repeated host and a stray key", () => {
+    has(manifest((m) => (m.egress = {})), "capabilities.egress.hosts")
+    has(manifest((m) => (m.egress = { hosts: [], authorization: [] })), "capabilities.egress.hosts")
+    has(manifest((m) => (m.egress = { hosts: ["api.example.com"] })), "capabilities.egress.authorization")
+    has(manifest((m) => (m.egress = { hosts: ["api.example.com", "api.example.com"], authorization: [] })), "must not repeat a host")
+    has(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: ["accounts.example.com", "accounts.example.com"] })), "must not repeat a host")
+    has(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [], extra: true })), "capabilities.egress.extra")
+    has(manifest((m) => (m.egress = "api.example.com")), "capabilities.egress")
+    has(manifest((m) => (m.egress = { hosts: "api.example.com", authorization: [] })), "capabilities.egress.hosts")
+  })
+
+  test("is part of the hash, so a changed host list is a change for consent", () => {
+    const absent = manifestHash(manifest())
+    const api = manifestHash(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [] })))
+    const auth = manifestHash(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: ["accounts.example.com"] })))
+    const added = manifestHash(manifest((m) => (m.egress = { hosts: ["api.example.com", "uploads.example.com"], authorization: [] })))
+    assert.equal(new Set([absent, api, auth, added]).size, 4)
+  })
+
+  test("the published JSON Schema carries the field and refuses a stray or malformed entry", () => {
+    const schema = MANIFEST_SCHEMA.jsonSchema()
+    const properties = schema["properties"] as Record<string, unknown>
+    assert.ok(properties["egress"])
+    const published = z.fromJSONSchema(schema as never)
+    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [] }))).success, true)
+    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["https://api.example.com"], authorization: [] }))).success, false)
+    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [], extra: true }))).success, false)
+  })
+})
+
 describe("capabilities.toolList (#142)", () => {
   test("is optional: absent, a host keeps today's behaviour and may list again on any event", () => {
     assert.deepEqual(problems(manifest()), [])

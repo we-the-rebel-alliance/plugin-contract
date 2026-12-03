@@ -110,6 +110,30 @@ const accountsInfo = z
   })
   .describe("How accounts work. Absent: the plugin signs in to nothing.")
 
+const egressHost = z
+  .string()
+  .regex(HOST, { error: "must be a lowercase DNS name, or *. before one for its subdomains, with no scheme, port or path" })
+  .describe("A host the plugin calls.")
+
+const egress = z
+  .strictObject({
+    hosts: z
+      .array(egressHost)
+      .min(1)
+      .describe("Every host the plugin's code, or a binary it runs, calls to read or act. Not a host it only displays as a link."),
+    authorization: z
+      .array(egressHost)
+      .describe("The authorisation server and token endpoint hosts a sign-in uses. Empty when sign-in is a key."),
+  })
+  .superRefine((value, context) => {
+    for (const field of ["hosts", "authorization"] as const) {
+      if (new Set(value[field]).size !== value[field].length) {
+        context.addIssue({ code: "custom", path: [field], message: "must not repeat a host" })
+      }
+    }
+  })
+  .describe("The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none.")
+
 const methodName = z
   .string()
   .refine((value) => METHOD_NAME.test(value) || MCP_METHOD_NAME.test(value), {
@@ -416,6 +440,7 @@ const FIELDS = {
   version: { schema: versionField, required: true },
   plugin: { schema: plugin, required: true },
   accounts: { schema: accountsInfo, required: false },
+  egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
   toolList: { schema: toolListField, required: false },
@@ -431,6 +456,7 @@ const top = z.looseObject({
   version: versionField,
   plugin,
   accounts: accountsInfo.optional(),
+  egress: egress.optional(),
   options: optionsField,
   methods: methodsField,
   toolList: toolListField.optional(),
