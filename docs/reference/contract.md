@@ -351,6 +351,9 @@ Write and export methods may therefore be RPC methods.
 
 `register(ctx, manifest, handlers)` in the library wires doors 1–3 from one handler table. It checks input and output
 against the manifest, resolves the account, asserts permissions on `<alias>:<operation>`, and maps errors. No plugin writes door code.
+A handler may answer `{ content, metadata? }`: the tool shows `content` as its text and keeps `metadata` as the tool's
+metadata, while every other answer keeps the default text, itself for a string and its JSON otherwise. The answer still
+passes the same gate, access rules and grants, and over RPC it comes back as the same object.
 
 ## 10. Bus events (nudges)
 
