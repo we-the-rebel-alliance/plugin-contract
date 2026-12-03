@@ -137,6 +137,10 @@ again. Nothing said over RPC is trusted as a manifest.
     "profile": { "$ref": "#/options/properties/accounts/additionalProperties" },
     "owner": "mailto"
   },
+  "egress": {
+    "hosts": ["gmail.googleapis.com", "*.googleapis.com"],
+    "authorization": ["accounts.google.com", "oauth2.googleapis.com"]
+  },
   "options": { "type": "object", "properties": { "access": {}, "accounts": {}, "allowUntestedHost": {} } },
   "methods": {
     "status":      { "class": "read", "accounts": "none",
@@ -170,6 +174,7 @@ again. Nothing said over RPC is trusted as a manifest.
 | `version` | The manifest's wire version, `1`. Independent of the package's semver. |
 | `plugin` | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. Replaces the old `opencode` and app-specific keys. |
 | `accounts` | How accounts work (§5). Absent: the plugin signs in to nothing. |
+| `egress` | Optional. The hosts the plugin calls, and the authorisation server a sign-in uses, for a host to review and later enforce. Absent: the plugin declares none. |
 | `options` | JSON Schema of the plugin's options. Titles and descriptions double as form labels. Must include `access`; must include `accounts` when `accounts` is declared; may include `allowUntestedHost`. |
 | `methods` | Every callable: contract methods, plugin tools and pass-through MCP tools (`mcp:<tool>` or `mcp:*`) (§6). |
 | `toolList` | Optional. `{ "stable": true }` when the tool list never changes, or `{ "changesOn": [...] }` with the closed list of events that do: `sign_in`, `sign_out`, `account_change`, `credential_refresh`. Absent: a host may list again on any event. |
@@ -179,6 +184,14 @@ again. Nothing said over RPC is trusted as a manifest.
 | `errors` | Optional. The plugin's own error codes, each `{ surface, meaning }` (§12). |
 | `guestTools` | Optional. Tools a plugin's helper adds on another machine, such as the boxd guest's `done`: names T0 accepts in the plugin's text, never methods it registers (§16). |
 | `x-<app>` | Optional app-only hints. Never required, never read by another app, never read by the conformance kit beyond its name. |
+
+`egress` is a declaration a host reviews; this contract does not enforce it. `hosts` names every endpoint host the
+plugin reads from or acts on, including a vendor MCP server, an upload host and any host a bundled binary calls.
+`authorization` names the OAuth authorisation server and token endpoint a sign-in uses, including one discovered at
+sign-in; it is empty when sign-in is a key. Each entry is a lowercase DNS name of at least two labels, with no scheme,
+port or path, and no wildcard except a leading `*.` for subdomains; at most 253 characters, each label at most 63, and
+not an IPv4 address. A host shown in an event's link belongs in a source's `urlHosts`, not here.
+[The manifest](manifest.md#egress) gives the full shape and the rules.
 
 ## 5. Accounts
 

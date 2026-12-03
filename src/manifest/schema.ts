@@ -110,6 +110,40 @@ const accountsInfo = z
   })
   .describe("How accounts work. Absent: the plugin signs in to nothing.")
 
+/**
+ * A host a plugin calls: the `urlHosts` pattern, and a last label that carries a letter, so `1.2.3.4` is refused as
+ * the IPv4 address it is rather than read as a DNS name.
+ */
+const EGRESS_HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+const egressHost = z
+  .string()
+  .min(1)
+  .max(253, { error: "must be at most 253 characters, the longest a DNS name may be" })
+  .regex(EGRESS_HOST, {
+    error: "must be a lowercase DNS name ending in a name label with a letter, or *. before one for its subdomains, with no scheme, port or path and no IPv4 address",
+  })
+  .describe("A host the plugin calls.")
+
+const egress = z
+  .strictObject({
+    hosts: z
+      .array(egressHost)
+      .min(1)
+      .describe("Every host the plugin's code, or a binary it runs, calls to read or act. Not a host it only displays as a link."),
+    authorization: z
+      .array(egressHost)
+      .describe("The authorisation server and token endpoint hosts a sign-in uses. Empty when sign-in is a key."),
+  })
+  .superRefine((value, context) => {
+    for (const field of ["hosts", "authorization"] as const) {
+      if (new Set(value[field]).size !== value[field].length) {
+        context.addIssue({ code: "custom", path: [field], message: "must not repeat a host" })
+      }
+    }
+  })
+  .describe("The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none.")
+
 const methodName = z
   .string()
   .refine((value) => METHOD_NAME.test(value) || MCP_METHOD_NAME.test(value), {
@@ -416,6 +450,7 @@ const FIELDS = {
   version: { schema: versionField, required: true },
   plugin: { schema: plugin, required: true },
   accounts: { schema: accountsInfo, required: false },
+  egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
   toolList: { schema: toolListField, required: false },
@@ -431,6 +466,7 @@ const top = z.looseObject({
   version: versionField,
   plugin,
   accounts: accountsInfo.optional(),
+  egress: egress.optional(),
   options: optionsField,
   methods: methodsField,
   toolList: toolListField.optional(),
