@@ -1,14 +1,14 @@
-// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
   createEvent,
   createEventLog
-} from "./chunk-ERA7FBZT.js";
+} from "./chunk-HZVH6PKQ.js";
 import {
   secretKinds
-} from "./chunk-MTDRMRCR.js";
+} from "./chunk-YHVRME6O.js";
 import {
   fromJSONSchema
-} from "./chunk-ZT5TO7LK.js";
+} from "./chunk-6AMC5SO3.js";
 
 // src/accounts/brand.ts
 var TOQAN_BRAND = Object.freeze({

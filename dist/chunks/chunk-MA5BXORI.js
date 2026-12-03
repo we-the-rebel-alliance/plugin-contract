@@ -1,26 +1,26 @@
-// @we-the-rebel-alliance/plugin-contract 0.2.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-AIGPBTAN.js";
+} from "./chunk-FBX2F2OK.js";
 import {
   acceptAnswer
-} from "./chunk-GOZCTKZO.js";
+} from "./chunk-32S7XLDX.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-WOZF4KR5.js";
+} from "./chunk-VHYZVMK7.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-VAA7BWLB.js";
+} from "./chunk-MZI5YKRX.js";
 import {
   checkOutput
-} from "./chunk-FJKRACFR.js";
+} from "./chunk-JVAL4FF7.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -36,10 +36,10 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-YOJMX7DP.js";
+} from "./chunk-DP3PTNRD.js";
 import {
   paramSchemaProblems
-} from "./chunk-4WGSOZDS.js";
+} from "./chunk-NQDEQYWC.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -48,16 +48,16 @@ import {
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-MKILQYKO.js";
+} from "./chunk-LGF7MWG5.js";
 import {
   validateEvent
-} from "./chunk-ERA7FBZT.js";
+} from "./chunk-HZVH6PKQ.js";
 import {
   secretKinds
-} from "./chunk-MTDRMRCR.js";
+} from "./chunk-YHVRME6O.js";
 import {
   fromJSONSchema
-} from "./chunk-ZT5TO7LK.js";
+} from "./chunk-6AMC5SO3.js";
 
 // src/conformance.ts
 import { resolve } from "node:path";

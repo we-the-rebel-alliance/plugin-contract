@@ -4,7 +4,7 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
-## Unreleased
+## 0.3.0 (2026-12-03)
 
 A plugin declares the hosts it calls and its authorisation server (contract §4).
 
