@@ -516,14 +516,18 @@ describe("capabilities.egress (#148)", () => {
   })
 
   test("accepts endpoint hosts and the authorisation server, including a wildcard and an empty authorisation list", () => {
+    const label63 = "a".repeat(63)
     const value = manifest((m) => {
-      m.egress = { hosts: ["api.example.com", "*.uploads.example.com"], authorization: ["accounts.example.com", "oauth2.example.com"] }
+      m.egress = {
+        hosts: ["api.example.com", "*.uploads.example.com", `${label63}.example.com`],
+        authorization: ["accounts.example.com", "oauth2.example.com"],
+      }
     })
     const checked = checkManifest(value)
     assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
     if (checked.ok) {
       assert.deepEqual(checked.value.egress, {
-        hosts: ["api.example.com", "*.uploads.example.com"],
+        hosts: ["api.example.com", "*.uploads.example.com", `${label63}.example.com`],
         authorization: ["accounts.example.com", "oauth2.example.com"],
       })
     }
@@ -542,6 +546,7 @@ describe("capabilities.egress (#148)", () => {
       "api.example.com.",
       "api_example.com",
       "",
+      `${"a".repeat(64)}.example.com`,
     ]) {
       has(manifest((m) => (m.egress = { hosts: [host], authorization: [] })), "capabilities.egress.hosts[0]")
     }
