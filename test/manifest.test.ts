@@ -20,7 +20,7 @@ import {
   readInstalledManifest,
   thumbnailUrlProblems,
 } from "../src/manifest.ts"
-import { installed, manifest } from "./support/manifest.ts"
+import { installed, manifest, withChannels } from "./support/manifest.ts"
 
 const problems = (value: unknown): readonly string[] => manifestProblems(value)
 const has = (value: unknown, text: string): void => {
@@ -239,6 +239,44 @@ describe("the manifest", () => {
     has(manifest((m) => (m.sources[1].params = { sql: [] })), "capabilities.sources[1].params.sql")
     assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: ["q"], additionalProperties: false } }))), [])
     assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: true } }))), [])
+  })
+
+  test("outputSchema: an x- output carries its schema inline, and a registry output refuses one (#153)", () => {
+    const checked = checkManifest(withChannels())
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (checked.ok) {
+      const source = findSource(checked.value, "demo.channels")
+      assert.equal(source?.kind === "snapshot" ? source.outputSchema?.["type"] : undefined, "object")
+    }
+    // A registry output keeps its registry schema and refuses the inline one.
+    has(manifest((m) => (m.sources[1].outputSchema = { type: "object" })), "capabilities.sources[1].outputSchema")
+    // An events source has no output to state a schema for.
+    has(manifest((m) => (m.sources[0].outputSchema = { type: "object" })), "capabilities.sources[0].outputSchema")
+    // A schema the validator cannot compile is refused, named by its path.
+    has(withChannels((m) => (m.sources[1].outputSchema = { type: "nonsense" })), "capabilities.sources[1].outputSchema")
+    has(withChannels((m) => (m.sources[1].outputSchema = "not a schema")), "capabilities.sources[1].outputSchema")
+    has(withChannels((m) => (m.sources[1].outputSchema = { $ref: "#/$defs/missing" })), "capabilities.sources[1].outputSchema")
+    // An x- source that states no schema still passes, as it did under v0.3.0 (D301): the manifest does not refuse it,
+    // and its read is unchecked.
+    assert.deepEqual(problems(manifest((m) => (m.sources[1].output = "x-demo/list"))), [])
+  })
+
+  test("outputSchema is part of the hash, so a changed shape is a change for consent", () => {
+    const absent = manifestHash(manifest((m) => (m.sources[1].output = "x-demo/list")))
+    const stated = manifestHash(withChannels())
+    const changed = manifestHash(withChannels((m) => (m.sources[1].outputSchema.properties.channels.type = "object")))
+    assert.equal(new Set([absent, stated, changed]).size, 3)
+  })
+
+  test("the published JSON Schema carries outputSchema in the snapshot shape", () => {
+    const schema = MANIFEST_SCHEMA.jsonSchema()
+    const snapshot = (schema["properties"] as Record<string, any>)["sources"]["items"]["oneOf"][1]
+    assert.ok(snapshot["properties"]["outputSchema"])
+    const published = z.fromJSONSchema(schema as never)
+    assert.equal(published.safeParse(withChannels()).success, true)
+    // The published schema carries the field's shape, not the manifest's cross-field rules: the validator refuses a
+    // registry output stating one, and an events source carrying it, by path.
+    assert.equal(published.safeParse(withChannels((m) => (m.sources[1].outputSchema = "not a schema"))).success, false)
   })
 
   test("sources: services agree on one label, and ids and detail ids are unique", () => {

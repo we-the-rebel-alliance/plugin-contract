@@ -345,6 +345,41 @@
           ]
         }
       }
+    },
+    "trellis.channels": {
+      "probe": {
+        "answer": {
+          "source": "channels",
+          "account": "work",
+          "owner": {
+            "id": "trellis:U-WORK-ANA",
+            "label": "Ana Silva"
+          },
+          "trust": "untrusted"
+        }
+      },
+      "snapshot": {
+        "answer": {
+          "source": "channels",
+          "account": "work",
+          "data": {
+            "channels": [
+              {
+                "id": "C-RESEARCH",
+                "label": "research",
+                "kind": "channel"
+              },
+              {
+                "id": "D-KAI",
+                "label": "Kai Mensah (direct message)",
+                "kind": "direct"
+              }
+            ]
+          },
+          "asOf": "2026-11-20T09:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
     }
   },
   "events": {

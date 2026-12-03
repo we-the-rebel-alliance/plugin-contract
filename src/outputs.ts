@@ -262,6 +262,31 @@ export function isExtensionOutput(name: unknown): name is string {
 }
 
 /**
+ * A JSON Schema an `x-` output's source states inline, as a check this package can run. The check is a plain function,
+ * so no zod type leaves the package, and a schema that does not compile is a problem rather than a throw.
+ *
+ * The manifest validator uses this to refuse a schema that does not compile, named by its path, and `checkOutput` and
+ * `pickProblemsForOutput` use it to run the source's own schema. All three read it from the installed manifest, which
+ * the manifest validator checked first; a source that skipped that check is refused here rather than throwing.
+ */
+export function inlineOutputSchema(schema: unknown): { readonly check?: (data: unknown) => Checked<unknown>; readonly problem?: string } {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return { problem: "must be a JSON Schema object" }
+  let codec: z.ZodType
+  try {
+    codec = z.fromJSONSchema(schema as z.core.JSONSchema.JSONSchema)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read"
+    return { problem: `must be a JSON Schema 2020-12 object this package compiles: ${reason}` }
+  }
+  return {
+    check: (data) => {
+      const checked = codec.safeParse(data)
+      return checked.success ? { ok: true, value: checked.data } : { ok: false, problems: problemsOf(checked.error) }
+    },
+  }
+}
+
+/**
  * `data` checked against the named output; a name the registry does not hold is a problem, not a throw.
  *
  * An `x-` output has no registry schema: `schema` is the source's inline `outputSchema`, and it is what validates.
@@ -271,8 +296,8 @@ export function checkOutput(name: string, data: unknown, schema?: Readonly<Recor
   if (found) return found.check(data)
   if (isExtensionOutput(name)) {
     if (schema === undefined) return { ok: false, problems: [`"${name}" is an extension output and its source states no outputSchema`] }
-    const checked = z.fromJSONSchema(schema as z.core.JSONSchema.JSONSchema).safeParse(data)
-    return checked.success ? { ok: true, value: checked.data } : { ok: false, problems: problemsOf(checked.error) }
+    const inline = inlineOutputSchema(schema)
+    return inline.check === undefined ? { ok: false, problems: [`"${name}" ${inline.problem}`] } : inline.check(data)
   }
   return { ok: false, problems: [`"${name}" is not a registered output (${OUTPUT_NAMES.join(", ")})`] }
 }

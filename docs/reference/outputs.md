@@ -28,11 +28,12 @@ Each is a closed schema: a producer must send a known value, and an unknown key 
 | `isOutputName` | true for a registered name |
 | `outputValidator` | the validator, or undefined |
 | `checkOutput` | `data` checked against the shape; a name the registry does not hold is a problem, not a throw |
+| `inlineOutputSchema` | an `x-` source's inline JSON Schema as a validator, or why it does not compile |
 | `isExtensionOutput` | true for `x-<name>/<name>` (the shared `EXTENSION_NAME` rule) |
 | `IMAGE_DATA_URI_MAX` | the cap that keeps an image inside a source's `maxBytes` |
 
 An `x-` shape has no registry schema: its source carries the JSON Schema inline as `outputSchema`, and `checkOutput`
-uses it. The registry only grows within wire version 1: a name is never removed or narrowed, so a source that validates
-today still validates under a later minor version.
+uses it. A source that states none is a problem, not a throw. The registry only grows within wire version 1: a name is
+never removed or narrowed, so a source that validates today still validates under a later minor version.
 
 `npm run build` writes each shape to `dist/schemas/output.<name>.json`.

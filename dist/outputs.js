@@ -4,10 +4,11 @@ import {
   OUTPUTS,
   OUTPUT_NAMES,
   checkOutput,
+  inlineOutputSchema,
   isExtensionOutput,
   isOutputName,
   outputValidator
-} from "./chunks/chunk-JVAL4FF7.js";
+} from "./chunks/chunk-RLP6BO2T.js";
 import "./chunks/chunk-DP3PTNRD.js";
 import "./chunks/chunk-FNGZLAFR.js";
 import "./chunks/chunk-62TWRN4B.js";
@@ -19,6 +20,7 @@ export {
   OUTPUTS,
   OUTPUT_NAMES,
   checkOutput,
+  inlineOutputSchema,
   isExtensionOutput,
   isOutputName,
   outputValidator

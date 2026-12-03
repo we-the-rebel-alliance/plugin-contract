@@ -45,6 +45,7 @@
       "events_list": { "class": "read", "accounts": "optional", "operations": ["trellis.users.get", "messages_search", "messages_read"] },
       "read_thread": { "class": "read", "accounts": "optional", "operations": ["trellis.users.get", "messages_read"] },
       "list_channels": { "class": "read", "accounts": "optional", "operations": ["trellis.channels.list"] },
+      "channels_overview": { "class": "read", "accounts": "optional", "operations": ["trellis.channels.list"] },
       "mcp:*": { "class": "read", "operations": ["messages_search", "messages_read"] }
     },
     "sources": [
@@ -67,6 +68,35 @@
         "maxBytes": 262144,
         "details": [{ "id": "trellis.messages.thread", "method": "read_thread", "from": ["thread"] }],
         "urlHosts": ["app.trellis.example.com"]
+      },
+      {
+        "id": "trellis.channels",
+        "kind": "snapshot",
+        "output": "x-trellis/channels",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "channels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "label": { "type": "string" },
+                  "kind": { "type": "string", "enum": ["channel", "direct"] }
+                },
+                "required": ["id", "label", "kind"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["channels"],
+          "additionalProperties": false
+        },
+        "method": "channels_overview",
+        "service": { "id": "trellis.messages", "label": "Messages" },
+        "operations": ["trellis.channels.list"],
+        "cost": { "class": "free" }
       }
     ],
     "actions": [],

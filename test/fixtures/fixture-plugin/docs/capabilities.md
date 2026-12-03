@@ -23,6 +23,7 @@
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
 | `fixture.messages` | events | `message` | `events_list` | free |
+| `fixture.channels` | snapshot | `x-fixture/channels` | `list_channels` | free |
 
 ### Actions
 

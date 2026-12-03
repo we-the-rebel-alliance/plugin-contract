@@ -27,7 +27,7 @@ No actions.
 
 ## @we-the-rebel-alliance/trellis-plugin 0.0.0
 
-Manifest: sha256:0f6f8c30e98ed1486e92c08b4f41a1da7a561961b0975bf497a316da1b3778f8
+Manifest: sha256:5599c32a7fab854ccfca8ee225c317f3c11406a4e7f42e222b21be99e4d8862b
 Access: ask-changes
 
 ### Methods
@@ -39,6 +39,7 @@ Access: ask-changes
 | events_list | read | none | runs |
 | read_thread | read | none | runs |
 | list_channels | read | none | runs |
+| channels_overview | read | none | runs |
 | mcp:* | read | none | runs |
 
 ### What it may read
@@ -46,6 +47,7 @@ Access: ask-changes
 | Source | Method | Operations | Accounts | Private | Cost | Grant |
 | --- | --- | --- | --- | --- | --- | --- |
 | trellis.messages | events_list | trellis.users.get, messages_search, messages_read | optional | yes | free | digest on personal, scope {"channels":["C-RESEARCH"]}, granted 2026-11-20T10:05:00.000Z by Ana Silva (stale) |
+| trellis.channels | channels_overview | trellis.channels.list | optional | no | free | no grant |
 
 ### What it may do
 

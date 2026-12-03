@@ -11,7 +11,7 @@ import * as z from "zod"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { ERROR_CODES, EVENT_KINDS, FACT_TYPES, isEventKindIn } from "../internal/events.ts"
-import { isExtensionOutput, isOutputName } from "../outputs.ts"
+import { inlineOutputSchema, isExtensionOutput, isOutputName } from "../outputs.ts"
 import type { Checked, Validator } from "../internal/checked.ts"
 import { paramSchemaProblems } from "../internal/param-schema.ts"
 import { canonicalJson, manifestHash } from "./canonical.ts"
@@ -278,6 +278,10 @@ const snapshotSource = z
     ...sourceBase,
     kind: z.literal("snapshot"),
     output: z.string().describe("A registry output name such as agenda, or x-<namespace>/<name>."),
+    outputSchema: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("The output's JSON Schema 2020-12 on an x- output, which the registry does not hold. A registry output keeps the registry's schema and refuses the key."),
     params: z
       .record(z.string().min(1), paramSpec)
       .optional()
@@ -286,6 +290,12 @@ const snapshotSource = z
   .superRefine((value, context) => {
     const output = value.output
     if (!isOutputName(output) && !isExtensionOutput(output)) context.addIssue({ code: "custom", path: ["output"], message: `"${output}" is not a registered output and not an x-<namespace>/<name>` })
+    if (isOutputName(output) && value.outputSchema !== undefined) {
+      context.addIssue({ code: "custom", path: ["outputSchema"], message: `"${output}" is a registry output, so it keeps the registry's schema and the source does not state one` })
+    }
+    if (isExtensionOutput(output) && value.outputSchema !== undefined) {
+      for (const problem of inlineProblems(value.outputSchema)) context.addIssue({ code: "custom", path: ["outputSchema"], message: problem })
+    }
     if (value.signals !== undefined && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" })
     if (value.details !== undefined) context.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" })
   })
@@ -335,14 +345,14 @@ const errorsField = z
 
 /** A JSON Schema this package can read, or the problems with it. */
 function jsonSchemaProblems(schema: unknown, what: string): string[] {
-  if (!plain(schema)) return [`${what} must be a JSON Schema object`]
-  try {
-    z.fromJSONSchema(schema as z.core.JSONSchema.JSONSchema)
-  } catch (error) {
-    const reason = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read"
-    return [`${what} must be a JSON Schema 2020-12 object: ${reason}`]
-  }
-  return []
+  const inline = inlineOutputSchema(schema)
+  return inline.check === undefined ? [`${what} ${inline.problem}`] : []
+}
+
+/** The problems a JSON Schema a source states inline has, as the message under `outputSchema`. */
+function inlineProblems(schema: unknown): string[] {
+  const inline = inlineOutputSchema(schema)
+  return inline.check === undefined ? [inline.problem ?? "must be a JSON Schema object"] : []
 }
 
 /** The options schema's own rules: an object, `access`, and the plugin's extras that the manifest promises. */

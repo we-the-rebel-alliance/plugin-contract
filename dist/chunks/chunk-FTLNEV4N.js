@@ -4,23 +4,23 @@ import {
 } from "./chunk-FBX2F2OK.js";
 import {
   acceptAnswer
-} from "./chunk-32S7XLDX.js";
+} from "./chunk-2JIL33IW.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-VHYZVMK7.js";
+} from "./chunk-PSHAW46W.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-MZI5YKRX.js";
+} from "./chunk-3LQLL6PO.js";
 import {
   checkOutput
-} from "./chunk-JVAL4FF7.js";
+} from "./chunk-RLP6BO2T.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -12781,7 +12781,7 @@ function snapshotFindings(source, answer, account) {
   if (!accepted.ok) findings.push(error("snapshot.shape", `snapshot(${source.id}): ${accepted.failure.message}`, { path: "fixtures/conformance.json" }));
   if (plain4(answer)) {
     if (typeof answer["asOf"] !== "string" || !Number.isFinite(Date.parse(answer["asOf"]))) findings.push(error("snapshot.shape", `snapshot(${source.id}) has no asOf time`, { path: "fixtures/conformance.json" }));
-    const checked = checkOutput(source.output, answer["data"]);
+    const checked = checkOutput(source.output, answer["data"], source.outputSchema);
     if (!checked.ok) findings.push(...checked.problems.map((problem) => error("snapshot.shape", `snapshot(${source.id}) data: ${problem}`, { path: "fixtures/conformance.json" })));
   }
   if (source.maxBytes !== void 0 && answer !== void 0) {

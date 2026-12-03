@@ -825,6 +825,14 @@
                 "type": "string",
                 "description": "A registry output name such as agenda, or x-<namespace>/<name>."
               },
+              "outputSchema": {
+                "description": "The output's JSON Schema 2020-12 on an x- output, which the registry does not hold. A registry output keeps the registry's schema and refuses the key.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
               "params": {
                 "description": "The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none.",
                 "type": "object",

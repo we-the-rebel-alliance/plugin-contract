@@ -127,6 +127,14 @@ describe("pickProblems", () => {
     assert.deepEqual(pickProblemsForOutput("weather", ["a"]), ['"weather" is not a registered output'])
   })
 
+  test("checks an x- output's paths against the schema its source states inline (#153)", () => {
+    const schema = { type: "object", properties: { channels: { type: "array", items: { type: "object", properties: { id: { type: "string" } }, additionalProperties: false } } }, additionalProperties: false }
+    assert.deepEqual(pickProblemsForOutput("x-demo/channels", ["channels[].id"], schema), [])
+    assert.deepEqual(pickProblemsForOutput("x-demo/channels", ["channels[].hidden"], schema), ['pick[0] "channels[].hidden" is not a path of the output'])
+    assert.deepEqual(pickProblemsForOutput("x-demo/channels", ["channels[].id"]), ['"x-demo/channels" is an extension output and its source states no outputSchema'])
+    assert.match(pickProblemsForOutput("x-demo/channels", ["channels[].id"], { type: "nonsense" })[0]!, /must be a JSON Schema 2020-12 object/)
+  })
+
   test("follows $ref, anyOf and records in any JSON Schema", () => {
     const schema = {
       $defs: { person: { type: "object", properties: { name: { type: "string" } }, additionalProperties: false } },
