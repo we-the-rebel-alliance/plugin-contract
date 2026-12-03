@@ -166,7 +166,8 @@ export interface DetailRequest {
 export declare function detailFields(source: SourceItem, detailId: string, event: Readonly<Record<string, unknown>>): Checked<Record<string, unknown>>;
 /**
  * Reads a declared detail of one event, in a session fenced by the source's rules and the detail's method. The call
- * is `{ account, scope, fields }`, with the confirmed scope, so the plugin refuses an event outside it.
+ * is `{ account, scope, fields }`, with the confirmed scope, so the plugin refuses an event outside it. A plugin that
+ * declares no accounts is sent no `account`, as a read is (#154).
  */
 export declare function readDetail(host: ReadHost, request: DetailRequest): Promise<{
     readonly ok: true;

@@ -71,6 +71,19 @@ const unplanned = (() => {
 const MINTED_SAVE = "Zx8kQ2mN4pR7sT1vW3yB5c"
 const MINTED_SEND = "Lm3nP6qR9sT2vW5yB8cD1f"
 
+/**
+ * The same acts on a plugin that declares no accounts (#154): its previews still say `accounts: optional`, which is
+ * the declaration that used to put `default` in the input and make the register refuse it as ACCOUNT_UNKNOWN.
+ */
+const plain = (() => {
+  const raw = structuredClone(value) as unknown as { accounts?: unknown; methods: Record<string, Record<string, unknown>> }
+  delete raw.accounts
+  const checked = checkManifest(raw)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+  if (!checked.ok) throw new Error("fixture")
+  return installed(checked.value)
+})()
+
 /** Each method's answer: a plan (with the register's minted id) for a preview, the act's output for a commit. */
 const answers: Readonly<Record<string, unknown>> = {
   preview_note: { ...confirm, planId: MINTED_SAVE, method: "save_note" },
@@ -88,7 +101,7 @@ interface RecordedCall {
 }
 
 /** A host that records each session and call, and answers each method with `reply`. */
-function fakeHost(reply: (method: string) => unknown = (method) => answers[method]) {
+function fakeHost(reply: (method: string) => unknown = (method) => answers[method], status: () => unknown = () => ({ name: "demo", accounts: [{ alias: account }] })) {
   const sessions = new Map<string, readonly PermissionRule[]>()
   const calls: RecordedCall[] = []
   let closed = 0
@@ -99,7 +112,7 @@ function fakeHost(reply: (method: string) => unknown = (method) => answers[metho
       return { sessionID, close: async () => void closed++ }
     },
     async status() {
-      return { name: "demo", accounts: [{ alias: account }] }
+      return status()
     },
     async call({ method, sessionID, input, grant, consumer }) {
       calls.push({
@@ -130,6 +143,16 @@ const requestFor = (actionId: string, extra: Partial<ActRequest> = {}): ActReque
   consumer: "notes.home",
   phase: "commit",
   ...extra,
+})
+
+/** A preview of `plain`'s `demo.notify`, granted to the implicit `default` account: its preview method takes an account. */
+const plainPreview = (): ActRequest => ({
+  installed: plain,
+  action: "demo.notify",
+  grant: { consumer: "notes.home", action: "demo.notify", account: "default", manifestHash: plain.hash },
+  consumer: "notes.home",
+  phase: "preview",
+  input: { text: "hello" },
 })
 
 describe("act", () => {
@@ -197,6 +220,18 @@ describe("act", () => {
       assert.match(outcome.failure.next, /host-signed/)
       assert.equal(fake.calls.length, 0, "a commit with no planId or grant calls nothing")
     }
+  })
+
+  test("A plugin that declares no accounts is sent no account: its register would refuse one (#154)", async () => {
+    assert.equal(plain.manifest.accounts, undefined)
+    assert.equal(plain.manifest.methods["preview_send"]?.accounts, "optional")
+    // The plugin's own status lists no accounts: its one implicit account is `default`.
+    const fake = fakeHost(undefined, () => ({ name: "demo", accounts: [] }))
+    const outcome = await act(fake.host, plainPreview())
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    assert.equal(fake.calls.length, 1)
+    assert.deepEqual(fake.calls[0]!.input, { text: "hello" })
+    assert.equal(Object.hasOwn(fake.calls[0]!.input, "account"), false)
   })
 
   test("a commit sends exactly { planId } and the grant, in the commit's own fence", async () => {

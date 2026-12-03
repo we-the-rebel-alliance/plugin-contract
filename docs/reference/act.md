@@ -10,13 +10,13 @@ defaulted.
 
 1. The act is declared, the grant is this consumer's for the act and the installed manifest hash, and the account
    matches.
-2. A **preview** checks the caller's input against the act's input schema, then calls the action's preview method — the
-   one declared `plans: true` — with the input, and with `account` only when that method is `accounts: "optional"`. The
-   call runs in a session whose rules are exactly the preview's (`actSessionRules(…, "preview", …)`): the preview
-   method and its operations, never the commit. The answer must be `trust: "untrusted"`, carry the act's `output` and a
-   non-empty `planId`, and name the act's `commit` method. The `planId` is minted by the plugin's `register` with 128
-   random bits: `act` carries it, and nobody can choose or guess it. `reaches` and `changes` are checked for one confirm
-   screen.
+2. A **preview** checks the caller's input against the act's input schema, then calls the action's preview method (the
+   one declared `plans: true`) with the input, and with `account` only when that method is `accounts: "optional"` and
+   the plugin declares accounts. The call runs in a session whose rules are exactly the preview's
+   (`actSessionRules(…, "preview", …)`): the preview method and its operations, never the commit. The answer must be
+   `trust: "untrusted"`, carry the act's `output` and a non-empty `planId`, and name the act's `commit` method. The
+   `planId` is minted by the plugin's `register` with 128 random bits: `act` carries it, and nobody can choose or guess
+   it. `reaches` and `changes` are checked for one confirm screen.
 3. A **commit** needs the `planId` the preview answered and a non-empty `grantToken`; either one missing is
    `PERMISSION_DENIED` before any call, and a commit that carries `input` is `SCHEMA_VIOLATION`. The commit calls the
    action's commit method — the one declared `commits: "<preview>"` — with exactly `{ planId }`, in the commit's own
@@ -28,6 +28,10 @@ The person confirms between the two calls. The host signs the grant with `signGr
 plugin's package as `audience`, the granted account and the exact `{ planId }` as its input, with `cfm: true` for a
 non-`local` effect. `act` does not verify the grant and does not read `cfm`: the plugin's `register` does both. It also
 does not touch the plan store; the register spends the plan once, and a `planId` from before a reload is `PLAN_INVALID`.
+
+A plugin that declares no accounts is sent no `account` on a preview either, even when its preview method says
+`accounts: "optional"`: its register refuses an `account` key, and the fence, the grant and the answer still name the
+implicit `default` account. A plugin that declares accounts sees no change.
 
 ## Exports
 

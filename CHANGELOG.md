@@ -6,6 +6,11 @@ as it applies before 1.0: while `0.x`, a minor release may break, so plugins and
 
 ## Unreleased
 
+A plugin that declares no accounts is read and acted on without an `account` (#154). `read`, `readDetail` and `act`
+leave the key out of the method's input when the installed manifest declares no accounts, because the plugin's register
+refuses one; the grant, the session fence, the answer check and the audit record still name the implicit `default`
+account. A plugin that declares accounts is sent the granted one exactly as before. Additive: no rule is loosened.
+
 A snapshot `x-` source declares its output schema inline (contract §7, D1494).
 
 - **`capabilities.sources[].outputSchema`:** an optional JSON Schema 2020-12 on a snapshot source whose output is an

@@ -100,7 +100,9 @@ The aliases are the account names the person configured for the plugin, and they
 `statusAliases(host, installed)` before any fenced call, so a host must implement `status`. A host without it, or a
 status that lists no accounts for a plugin that declares them, is `UNAVAILABLE`; a source with provider operations
 needs the grant's account in that list, or the fence refuses the read with `PERMISSION_DENIED` rather than inventing a
-server name.
+server name. A plugin that declares no accounts has one implicit `default` account, and `read` and `act` leave `account`
+out of the method's input for it, because its register refuses the key; the grant, the fence and the answer still name
+`default`.
 
 Each entry may also name where its credentials live (`integrationID` or `server`) and every credential it holds
 (`credentials: [{ credentialID, active, email?, workspace?, user? }]`) (contract §5 and §11). At most one credential per

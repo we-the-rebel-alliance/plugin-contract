@@ -209,6 +209,8 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   - `local`: the identity of the machine or OS user (`os-user:<user>@<host>`). One account.
 - **Calls:** every method with `accounts: "optional"` takes `account`. With one account it may be left out. With more
   than one, leaving it out is `ACCOUNT_REQUIRED`, whose next step lists the aliases. An unknown alias is `ACCOUNT_UNKNOWN`.
+  A plugin that declares no accounts is sent no `account` at all: its register refuses the key, and the call runs as
+  the implicit `default` account, which the grant, the fence and the audit record name (see `read` and `act`).
 - **Identity:** `probe({ account })` returns the account's `owner { id, label, verified?, orgs? }`. `orgs` lists at most 5
   scheme-qualified organizations (`domain:prosus.com`, `slack-team:T0123`).
 - **Credential identity:** `status.accounts[]` names each alias's OpenCode integration or MCP server, and every

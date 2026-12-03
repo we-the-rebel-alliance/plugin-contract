@@ -556,6 +556,21 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     assert.ok(!ids(accountFindings(snapshotOnly, without)).includes("accounts.cursors"))
   })
 
+  test("the two-alias rule still refuses a local account with one recorded alias (#154)", () => {
+    const { manifest, recorded } = fixture()
+    const local = clone(manifest) as any
+    local.accounts.via = "local"
+    const one = clone(recorded.accounts)
+    one.aliases = ["work"]
+    one.cursors = []
+    const single = ids(accountFindings(local, one))
+    assert.ok(single.includes("accounts.aliases"), "a local plugin with one alias is still asked for two")
+    assert.ok(!single.includes("accounts.local"), "one alias is not more than a local plugin has")
+    // Two aliases keep the two-alias rule satisfied and are refused as a local plugin: no path exempts it, which is
+    // why #154 omits `account` rather than declaring a local account.
+    assert.ok(ids(accountFindings(local, recorded.accounts)).includes("accounts.local"))
+  })
+
   test("events, status and actions are declared and recorded", () => {
     const { manifest, recorded } = fixture()
     const missing = clone(recorded.events)
