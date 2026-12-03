@@ -547,9 +547,22 @@ describe("capabilities.egress (#148)", () => {
       "api_example.com",
       "",
       `${"a".repeat(64)}.example.com`,
+      "1.2.3.4",
+      "192.168.0.1",
+      `${"a.".repeat(126)}example.com`,
     ]) {
       has(manifest((m) => (m.egress = { hosts: [host], authorization: [] })), "capabilities.egress.hosts[0]")
     }
+  })
+
+  test("accepts a name of at most 253 characters, and refuses one longer", () => {
+    const label = "a".repeat(60)
+    const host253 = [label, label, label, label, "example"].join(".")
+    assert.ok(host253.length <= 253, `${host253.length}`)
+    assert.deepEqual(problems(manifest((m) => (m.egress = { hosts: [host253], authorization: [] }))), [])
+    const tooLong = [label, label, label, label, label, "example"].join(".")
+    assert.ok(tooLong.length > 253, `${tooLong.length}`)
+    has(manifest((m) => (m.egress = { hosts: [tooLong], authorization: [] })), "capabilities.egress.hosts[0]")
   })
 
   test("refuses a missing or empty list, a repeated host and a stray key", () => {
@@ -561,6 +574,13 @@ describe("capabilities.egress (#148)", () => {
     has(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [], extra: true })), "capabilities.egress.extra")
     has(manifest((m) => (m.egress = "api.example.com")), "capabilities.egress")
     has(manifest((m) => (m.egress = { hosts: "api.example.com", authorization: [] })), "capabilities.egress.hosts")
+  })
+
+  test("refuses an IPv4 address, and still accepts numeric labels before a name label", () => {
+    for (const host of ["1.2.3.4", "192.168.0.1", "10.0.0.255", "*.1.2.3.4"]) {
+      has(manifest((m) => (m.egress = { hosts: [host], authorization: [] })), "capabilities.egress.hosts[0]")
+    }
+    assert.deepEqual(problems(manifest((m) => (m.egress = { hosts: ["host.203.0.113.4.example"], authorization: [] }))), [])
   })
 
   test("is part of the hash, so a changed host list is a change for consent", () => {
@@ -578,6 +598,7 @@ describe("capabilities.egress (#148)", () => {
     const published = z.fromJSONSchema(schema as never)
     assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [] }))).success, true)
     assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["https://api.example.com"], authorization: [] }))).success, false)
+    assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["1.2.3.4"], authorization: [] }))).success, false)
     assert.equal(published.safeParse(manifest((m) => (m.egress = { hosts: ["api.example.com"], authorization: [], extra: true }))).success, false)
   })
 })

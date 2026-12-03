@@ -115,6 +115,8 @@ does not allow or refuse anything.
 
 - Each entry is a lowercase DNS name with no scheme, port, path, query, fragment or trailing dot. The only wildcard is
   a leading `*.`, which matches subdomains and not the bare domain.
+- A name is at most 253 characters and each label at most 63. An IPv4 address such as `192.168.0.1` is not a DNS name
+  and is refused: a plugin that calls one declares the name that resolves to it.
 - A host the plugin only displays as a link is not an endpoint. It belongs in the source's `urlHosts`, which is display
   safety.
 - Neither list repeats a host.

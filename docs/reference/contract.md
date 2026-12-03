@@ -189,8 +189,9 @@ again. Nothing said over RPC is trusted as a manifest.
 plugin reads from or acts on, including a vendor MCP server, an upload host and any host a bundled binary calls.
 `authorization` names the OAuth authorisation server and token endpoint a sign-in uses, including one discovered at
 sign-in; it is empty when sign-in is a key. Each entry is a lowercase DNS name with no scheme, port or path, and no
-wildcard except a leading `*.` for subdomains. A host shown in an event's link belongs in a source's `urlHosts`, not
-here. [The manifest](manifest.md#egress) gives the full shape and the rules.
+wildcard except a leading `*.` for subdomains; at most 253 characters, each label at most 63, and not an IPv4 address.
+A host shown in an event's link belongs in a source's `urlHosts`, not here. [The manifest](manifest.md#egress) gives
+the full shape and the rules.
 
 ## 5. Accounts
 

@@ -139,7 +139,10 @@ var accountsInfo = strictObject({
   profile: strictObject({ $ref: literal(PROFILE_REF, { error: `must be { "$ref": "${PROFILE_REF}" }` }) }).describe("A JSON-Schema $ref to the profile schema in options.").optional(),
   owner: string().regex(SCHEME, { error: "must be a scheme such as mailto" })
 }).describe("How accounts work. Absent: the plugin signs in to nothing.");
-var egressHost = string().regex(HOST, { error: "must be a lowercase DNS name, or *. before one for its subdomains, with no scheme, port or path" }).describe("A host the plugin calls.");
+var EGRESS_HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+var egressHost = string().min(1).max(253, { error: "must be at most 253 characters, the longest a DNS name may be" }).regex(EGRESS_HOST, {
+  error: "must be a lowercase DNS name ending in a name label with a letter, or *. before one for its subdomains, with no scheme, port or path and no IPv4 address"
+}).describe("A host the plugin calls.");
 var egress = strictObject({
   hosts: array(egressHost).min(1).describe("Every host the plugin's code, or a binary it runs, calls to read or act. Not a host it only displays as a link."),
   authorization: array(egressHost).describe("The authorisation server and token endpoint hosts a sign-in uses. Empty when sign-in is a key.")

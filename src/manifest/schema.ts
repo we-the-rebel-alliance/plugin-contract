@@ -110,9 +110,19 @@ const accountsInfo = z
   })
   .describe("How accounts work. Absent: the plugin signs in to nothing.")
 
+/**
+ * A host a plugin calls: the `urlHosts` pattern, and a last label that carries a letter, so `1.2.3.4` is refused as
+ * the IPv4 address it is rather than read as a DNS name.
+ */
+const EGRESS_HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
 const egressHost = z
   .string()
-  .regex(HOST, { error: "must be a lowercase DNS name, or *. before one for its subdomains, with no scheme, port or path" })
+  .min(1)
+  .max(253, { error: "must be at most 253 characters, the longest a DNS name may be" })
+  .regex(EGRESS_HOST, {
+    error: "must be a lowercase DNS name ending in a name label with a letter, or *. before one for its subdomains, with no scheme, port or path and no IPv4 address",
+  })
   .describe("A host the plugin calls.")
 
 const egress = z
