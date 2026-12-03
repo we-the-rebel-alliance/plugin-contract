@@ -79,6 +79,15 @@ Rules:
 - An alias that breaks the rule is refused: `options.accounts.Work: …`.
 - A plugin that declares no `accounts` in its manifest signs in to nothing: its account set is empty.
 
+## A plugin that signs in to nothing
+
+A plugin with no `accounts` block has no aliases: `accountsOf` answers an empty list and its `status.accounts` is
+empty. A method declared `accounts: "optional"` in such a plugin still runs as the implicit `default` account, because
+the register resolves no named account to `default`. The consumer side agrees: `read`, `readDetail` and `act` leave
+`account` out of the method's input when the installed manifest declares no accounts, so a plugin whose register
+refuses the key still reads and acts. The grant, the session fence, the answer check and the audit record name
+`default` all the same (contract §5).
+
 ## Mechanisms
 
 `accounts.via` chooses where the credentials live.

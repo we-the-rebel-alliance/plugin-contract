@@ -1,9 +1,10 @@
 // @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
+  accountInput,
   failure,
   failureFromError,
   statusAliases
-} from "./chunks/chunk-32S7XLDX.js";
+} from "./chunks/chunk-LJYNSL3L.js";
 import "./chunks/chunk-L4N7UPGJ.js";
 import "./chunks/chunk-SQ2NN2WP.js";
 import "./chunks/chunk-6TM7CVQG.js";
@@ -201,7 +202,8 @@ async function act(host, request) {
     {
       package: installed.package,
       method: declared.preview,
-      input: { ...request.input ?? {}, ...preview.accounts === "optional" ? { account: grant.account } : {} },
+      // A plugin that declares no accounts is sent no `account` (#154); one that takes an account gets the granted one.
+      input: { ...request.input ?? {}, ...preview.accounts === "optional" ? accountInput(installed, grant.account) : {} },
       ...request.signal ? { signal: request.signal } : {}
     },
     `${request.consumer} previews ${declared.id}`

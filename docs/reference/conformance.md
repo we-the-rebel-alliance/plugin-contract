@@ -123,6 +123,11 @@ the fields its `from` names; a suggest answer lists `{ id, label? }` at most 64 
 | `accounts.cursors` | a cursor issued for one account is refused for another; required only when the plugin declares an events source, the only read that pages with a cursor |
 | `refusals.*` | a recorded `SCOPE_MISSING` names a declared method and a recorded alias, carries its shortfall, and every shortfall's `fix` is one of `sign_in`, `settings`, `provider_admin` or `none` |
 
+`account` is sent to a method only when the fixture records aliases and the method declares `accounts: "optional"`. A
+plugin that declares no accounts is never sent one, which is what `read`, `readDetail` and `act` send it (#154). Its
+recorded answers still name the implicit `default` account, and the same `default` is the account every answer check
+compares with.
+
 With `accounts.real: true` in the fixture, T1 runs the same cases against the real host; the fixture plugin below sets
 it, so the account behaviour is proven by execution, not only by a recording.
 

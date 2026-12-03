@@ -64,7 +64,9 @@ const demo = value((m) => {
   m.plugin.name = "actdemo"
   m.methods = {
     status: { class: "read", accounts: "none" },
-    plan_note: { class: "read", plans: true, accounts: "none", operations: ["notes.plan"] },
+    // A plugin that declares no accounts still declares its preview `accounts: "optional"`: the register then resolves
+    // the implicit `default` account, and refuses an `account` key, so `act` must leave it out (#154).
+    plan_note: { class: "read", plans: true, accounts: "optional", operations: ["notes.plan"] },
     save_note: { class: "write", commits: "plan_note", accounts: "none", operations: ["notes.create"] },
   }
   m.sources = []

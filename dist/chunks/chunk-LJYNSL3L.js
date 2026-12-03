@@ -40,6 +40,11 @@ import {
   DEFAULT_ALIAS
 } from "./chunk-LGF7MWG5.js";
 
+// src/internal/account-input.ts
+function accountInput(installed, account) {
+  return installed.manifest.accounts === void 0 ? {} : { account };
+}
+
 // src/internal/failure.ts
 var FAILURE_CODES = ERROR_CODES;
 function failure(code, what, next, retryAfterSec) {
@@ -108,7 +113,7 @@ function prepare(request) {
   const checked = checkReadRequest(request);
   if ("ok" in checked) return checked;
   const { source, scope } = checked;
-  const input = { ...source.input ?? {}, account: request.grant.account };
+  const input = { ...source.input ?? {}, ...accountInput(request.installed, request.grant.account) };
   if (scope !== void 0) input["scope"] = scope;
   if (source.kind === "events") {
     if (request.since !== void 0) {
@@ -255,7 +260,7 @@ async function readDetail(host, request) {
   const called = await fencedCall(
     host,
     detailRules(source, request.detail, grant, accounts.value),
-    { package: installed.package, method: detail.method, input: { account: grant.account, scope, fields: fields.value }, ...request.signal ? { signal: request.signal } : {} },
+    { package: installed.package, method: detail.method, input: { ...accountInput(installed, grant.account), scope, fields: fields.value }, ...request.signal ? { signal: request.signal } : {} },
     `${request.consumer} reads ${request.detail}`
   );
   if (!called.ok) return called;
@@ -293,6 +298,7 @@ async function probe(host, request) {
 export {
   failure,
   failureFromError,
+  accountInput,
   checkReadRequest,
   statusAliases,
   read,

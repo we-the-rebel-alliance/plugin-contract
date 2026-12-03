@@ -19,6 +19,7 @@ import { MAX_BYTES_DEFAULT, findAction, findMethod, type ActionItem, type Instal
 import type { Checked } from "./internal/checked.ts"
 import { failure, failureFromError, type ReadFailure } from "./internal/failure.ts"
 import { problemsOf } from "./internal/validator.ts"
+import { accountInput } from "./internal/account-input.ts"
 import { actSessionRules, type ActGrant, type ActPhase, type PermissionRule } from "./access.ts"
 import { statusAliases, type ReadHost } from "./read.ts"
 
@@ -263,7 +264,8 @@ export async function act(host: ActHost, request: ActRequest): Promise<ActOutcom
     {
       package: installed.package,
       method: declared.preview,
-      input: { ...(request.input ?? {}), ...(preview.accounts === "optional" ? { account: grant.account } : {}) },
+      // A plugin that declares no accounts is sent no `account` (#154); one that takes an account gets the granted one.
+      input: { ...(request.input ?? {}), ...(preview.accounts === "optional" ? accountInput(installed, grant.account) : {}) },
       ...(request.signal ? { signal: request.signal } : {}),
     },
     `${request.consumer} previews ${declared.id}`,

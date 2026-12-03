@@ -15,6 +15,7 @@
 import { findMethod, findSource, maxBytesOf, type InstalledManifest, type OwnerOrg, type SourceItem } from "./manifest.ts"
 import { DEFAULT_ALIAS } from "./accounts/alias.ts"
 import { canonicalScope } from "./cursor.ts"
+import { accountInput } from "./internal/account-input.ts"
 import type { Checked } from "./internal/checked.ts"
 import { PAGE, probeResultProblems, resultProblems } from "./internal/events.ts"
 import { failure, failureFromError, type ReadFailure } from "./internal/failure.ts"
@@ -151,7 +152,9 @@ function prepare(request: ReadRequest): { source: SourceItem; input: Record<stri
   const checked = checkReadRequest(request)
   if ("ok" in checked) return checked
   const { source, scope } = checked
-  const input: Record<string, unknown> = { ...(source.input ?? {}), account: request.grant.account }
+  // A plugin that declares no accounts is sent no `account`: its register refuses one (#154). The grant, the fence and
+  // the answer's account still name the implicit `default`.
+  const input: Record<string, unknown> = { ...(source.input ?? {}), ...accountInput(request.installed, request.grant.account) }
   if (scope !== undefined) input["scope"] = scope
   if (source.kind === "events") {
     if (request.since !== undefined) {
@@ -319,7 +322,8 @@ export function detailFields(source: SourceItem, detailId: string, event: Readon
 
 /**
  * Reads a declared detail of one event, in a session fenced by the source's rules and the detail's method. The call
- * is `{ account, scope, fields }`, with the confirmed scope, so the plugin refuses an event outside it.
+ * is `{ account, scope, fields }`, with the confirmed scope, so the plugin refuses an event outside it. A plugin that
+ * declares no accounts is sent no `account`, as a read is (#154).
  */
 export async function readDetail(host: ReadHost, request: DetailRequest): Promise<{ readonly ok: true; readonly answer: unknown } | { readonly ok: false; readonly failure: ReadFailure }> {
   const { installed, grant } = request
@@ -341,7 +345,7 @@ export async function readDetail(host: ReadHost, request: DetailRequest): Promis
   const called = await fencedCall(
     host,
     detailRules(source, request.detail, grant, accounts.value),
-    { package: installed.package, method: detail.method, input: { account: grant.account, scope, fields: fields.value }, ...(request.signal ? { signal: request.signal } : {}) },
+    { package: installed.package, method: detail.method, input: { ...accountInput(installed, grant.account), scope, fields: fields.value }, ...(request.signal ? { signal: request.signal } : {}) },
     `${request.consumer} reads ${request.detail}`,
   )
   if (!called.ok) return called

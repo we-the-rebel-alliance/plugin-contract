@@ -22,6 +22,11 @@ window or `$me` in the person's context, then merges the params into the method'
 `input`, the account and the scope; those three win over a param of the same name. An events read carries none of
 `params` or `pick`, only its cursor, `since`, `limit` and `thumbnails`.
 
+The method's input carries `account` only when the installed plugin declares accounts. A plugin that declares none signs
+in to nothing, and its `register` refuses an `account` key, so `read` and `readDetail` leave the key out. The grant, the
+session fence, the answer check and the audit record still name the implicit `default` account (contract §5), so an
+answer that names `default` is accepted. A plugin that declares accounts is always sent the granted one.
+
 A probe is not a read of content. It runs under the plugin's declared `methods.probe` action, `<name>.probe`, and the
 provider operations that method declares in `methods.probe.operations`; a caller cannot supply or widen them. The
 answer's `owner.id` is the signed-in id, the one `$me` resolves to and a broker keys its cache on.

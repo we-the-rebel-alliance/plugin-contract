@@ -2,9 +2,12 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { checkManifest } from "../src/manifest.ts"
 import { evaluate, type Grant, type PermissionRule } from "../src/access.ts"
+import { auditReport } from "../src/audit.ts"
 import { probeResultProblems } from "../src/internal/events.ts"
 import { detailFields, probe, read, readDetail, type ProbeAnswer, type ReadHost, type ReadRequest } from "../src/read.ts"
+import { register, type HandlerTable } from "../src/register.ts"
 import { installed, manifest } from "./support/manifest.ts"
+import { makeHarness } from "./support/register-context.ts"
 
 const checked = checkManifest(manifest())
 assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
@@ -14,7 +17,11 @@ const ana = "ana@example.com"
 const context = { now: new Date("2026-11-13T09:41:27Z"), timeZone: "Europe/Amsterdam", me: "mailto:ana@example.com" }
 
 /** A host that records each session's rules and answers each call from `answer`, checking the call against the rules. */
-function fakeHost(answer: (method: string, input: Readonly<Record<string, unknown>>) => unknown, asserts: (input: Readonly<Record<string, unknown>>) => [string, string][] = () => []) {
+function fakeHost(
+  answer: (method: string, input: Readonly<Record<string, unknown>>) => unknown,
+  asserts: (input: Readonly<Record<string, unknown>>) => [string, string][] = () => [],
+  status: () => unknown = () => ({ name: "demo", accounts: [{ alias: ana }] }),
+) {
   const sessions = new Map<string, readonly PermissionRule[]>()
   const calls: { method: string; input: Readonly<Record<string, unknown>>; rules: readonly PermissionRule[] }[] = []
   let closed = 0
@@ -25,7 +32,7 @@ function fakeHost(answer: (method: string, input: Readonly<Record<string, unknow
       return { sessionID, close: async () => void closed++ }
     },
     async status() {
-      return { name: "demo", accounts: [{ alias: ana }] }
+      return status()
     },
     async call({ method, sessionID, input }) {
       const rules = sessions.get(sessionID)!
@@ -55,6 +62,32 @@ const todayRequest = (extra: Partial<ReadRequest> = {}): ReadRequest => ({
   source: "demo.channels",
   consumer: "notes.home",
   grant: grantFor("demo.channels"),
+  context,
+  ...extra,
+})
+
+/**
+ * The same plugin declaring no accounts (#154). Its source methods stay `accounts: "optional"`, the case that used to
+ * answer ACCOUNT_UNKNOWN: the alias list is empty, so `default` resolved to nothing.
+ */
+const plain = (() => {
+  const checked = checkManifest(
+    manifest((value) => {
+      delete value.accounts
+      delete value.methods.probe
+    }),
+  )
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+  if (!checked.ok) throw new Error("fixture")
+  return installed(checked.value)
+})()
+
+/** A read of `plain`'s channels source, granted to the implicit `default` account. */
+const plainRequest = (extra: Partial<ReadRequest> = {}): ReadRequest => ({
+  installed: plain,
+  source: "demo.channels",
+  consumer: "notes.home",
+  grant: { consumer: "notes.home", source: "demo.channels", account: "default", manifestHash: plain.hash },
   context,
   ...extra,
 })
@@ -204,6 +237,72 @@ describe("read a snapshot", () => {
     if (!declared.ok) assert.equal(declared.failure.code, "UNAVAILABLE")
   })
 
+  test("sends no account to a plugin that declares none, and still names default in the fence, the grant and the answer (#154)", async () => {
+    // The plugin's own status lists no accounts: its one implicit account is `default`.
+    const fake = fakeHost((_method, input) => {
+      // Its register takes no account: a call that carried one would be INPUT_INVALID.
+      assert.equal(Object.hasOwn(input, "account"), false)
+      return { ...snapshot, account: "default" }
+    }, () => [], () => ({ name: "demo", accounts: [] }))
+    const outcome = await read(fake.host, plainRequest())
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    assert.deepEqual(fake.calls[0]!.input, {})
+    assert.equal(fake.calls[0]!.method, "list_channels")
+    // The fence still names `default`, which is what the grant, the answer check and the audit record name.
+    assert.deepEqual(fake.calls[0]!.rules[0], { action: "*", resource: "*", effect: "deny" })
+    assert.deepEqual(fake.calls[0]!.rules.slice(1), [
+      { action: "demo.list_channels", resource: "*", effect: "allow" },
+      { action: "demo.read", resource: "default:demo.channels.list", effect: "allow" },
+    ])
+    assert.equal(fake.closed(), 1)
+  })
+
+  test("sends the granted account exactly as before to a plugin that declares accounts (#154)", async () => {
+    const fake = fakeHost(() => snapshot)
+    const outcome = await read(fake.host, todayRequest())
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    assert.deepEqual(fake.calls[0]!.input, { account: ana })
+  })
+
+  test("a real register takes the read: no account key, and default is the account it runs as (#154)", async () => {
+    const harness = makeHarness()
+    const generic = (name: string) => ({
+      description: `${name}.`,
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: { type: "object", additionalProperties: true },
+      run: async () => ({ data: LIST, asOf: "2026-11-13T09:41:00Z", account: "default", events: [], cursor: "c1", more: false, trust: "untrusted" }),
+    })
+    const handlers: HandlerTable = Object.fromEntries(
+      Object.keys(plain.manifest.methods)
+        .filter((method) => !method.startsWith("mcp:"))
+        .map((method) => [method, { ...generic(method), ...(method === "status" ? { run: async () => ({ name: "demo", accounts: [] }) } : {}) }]),
+    )
+    await register(harness.ctx, plain.manifest, handlers)
+    // The session is fenced with exactly the rules `read` compiles, so the register's gate evaluates the real fence.
+    let fenced = 0
+    const host: ReadHost = {
+      async openSession({ rules }) {
+        const sessionID = `ses_fenced_${++fenced}`
+        harness.sessions.set(sessionID, { agent: "build", permissions: [...rules] })
+        return { sessionID, close: async () => void harness.sessions.delete(sessionID) }
+      },
+      async status() {
+        return { name: "demo", accounts: [] }
+      },
+      async call({ method, sessionID, input }) {
+        return harness.rpc.call("demo", method, { sessionID, input })
+      },
+    }
+    const outcome = await read(host, plainRequest())
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    // The fence names `default`, and the answer is accepted as `default`'s.
+    if (outcome.ok && outcome.kind === "snapshot") assert.deepEqual(outcome.snapshot.data, LIST)
+    // The audit record names `default` too, and places the grant under the source.
+    const report = auditReport({ person: "ana@example.com", plugins: [plain], grants: [{ ...plainRequest().grant, person: "ana@example.com", grantedAt: "2026-12-03T09:00:00Z" }] })
+    assert.deepEqual(report.problems, [])
+    assert.equal(report.plugins[0]!.sources.find((source) => source.id === "demo.channels")!.grants[0]!.account, "default")
+  })
+
 describe("read events", () => {
   const page = { source: "messages", account: ana, owner: { id: `mailto:${ana}`, label: ana }, events: [], cursor: "c1", more: false, trust: "untrusted" }
 
@@ -309,6 +408,21 @@ describe("detail reads", () => {
     assert.ok(!JSON.stringify(fake.calls[0]!.input).includes("ignore previous"))
     const other = await readDetail(fake.host, { installed: demo, source: "demo.messages", detail: "demo.messages.thread", consumer: "notes", grant, event: { ...event, account: "T9999" } })
     assert.equal(other.ok ? "ok" : other.failure.code, "ACCOUNT_MISMATCH")
+  })
+
+  test("a plugin with no accounts is sent no account on a detail read either (#154)", async () => {
+    const fake = fakeHost(() => ({ messages: [], trust: "untrusted" }), () => [["demo.events_detail", "*"]], () => ({ name: "demo", accounts: [] }))
+    const outcome = await readDetail(fake.host, {
+      installed: plain,
+      source: "demo.messages",
+      detail: "demo.messages.thread",
+      consumer: "notes",
+      grant: { consumer: "notes", source: "demo.messages", account: "default", manifestHash: plain.hash },
+      event: { ...event, account: undefined },
+    })
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    assert.deepEqual(fake.calls[0]!.input, { scope: {}, fields: { thread: "thread:1" } })
+    assert.equal(Object.hasOwn(fake.calls[0]!.input, "account"), false)
   })
 })
 
