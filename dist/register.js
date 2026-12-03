@@ -19,11 +19,11 @@ import {
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-VHYZVMK7.js";
+} from "./chunks/chunk-PSHAW46W.js";
 import {
   manifestHash
-} from "./chunks/chunk-MZI5YKRX.js";
-import "./chunks/chunk-JVAL4FF7.js";
+} from "./chunks/chunk-3LQLL6PO.js";
+import "./chunks/chunk-RLP6BO2T.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
@@ -729,6 +729,19 @@ function textOf(value) {
     return String(value);
   }
 }
+function textAnswerOf(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
+  const answer = value;
+  const keys = Object.keys(answer);
+  if (!keys.includes("content") || typeof answer["content"] !== "string") return void 0;
+  const content = answer["content"];
+  if (keys.length === 1) return { content };
+  if (keys.length !== 2 || !keys.includes("metadata")) return void 0;
+  const metadata = answer["metadata"];
+  if (metadata === void 0) return { content };
+  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return void 0;
+  return { content, metadata };
+}
 function codemodeFor(entry) {
   return entry.item.pinned === true ? { pinned: true } : true;
 }
@@ -766,7 +779,8 @@ function toolRegistrations(environment, context, bus) {
         trace.allowedBy = effect === "ask" ? "ask" : "rule";
         const value = await execute(environment, entry, prepared, toolCall(callContext, door), bus);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value });
-        return { output: value, content: textOf(value) };
+        const text = textAnswerOf(value);
+        return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
       } catch (error) {
         if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
         const failure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`);

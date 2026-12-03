@@ -185,6 +185,40 @@
           ]
         }
       }
+    },
+    "fixture.channels": {
+      "probe": {
+        "answer": {
+          "source": "channels",
+          "account": "work",
+          "owner": {
+            "id": "mailto:work@example.test",
+            "label": "Work"
+          },
+          "trust": "untrusted"
+        }
+      },
+      "snapshot": {
+        "answer": {
+          "source": "channels",
+          "account": "work",
+          "data": {
+            "channels": [
+              {
+                "id": "C1",
+                "label": "general",
+                "members": [
+                  "ana@example.test",
+                  "kai@example.test"
+                ]
+              }
+            ],
+            "kept": false
+          },
+          "asOf": "2026-11-13T09:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
     }
   },
   "events": {

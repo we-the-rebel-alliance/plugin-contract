@@ -8,7 +8,7 @@
  *
  * A path is dotted segments; a segment ending in `[]` maps over an array: `items[].title`, `items[].attendees[].email`.
  */
-import { isExtensionOutput, outputValidator } from "./outputs.ts"
+import { inlineOutputSchema, isExtensionOutput, outputValidator } from "./outputs.ts"
 
 /** At most this many paths in one pick. */
 export const MAX_PICK_PATHS = 50
@@ -235,6 +235,8 @@ export function pickProblemsForOutput(output: string, paths: unknown, schema?: J
   if (found) return pickProblems(paths, found.jsonSchema())
   if (isExtensionOutput(output)) {
     if (schema === undefined) return [`"${output}" is an extension output and its source states no outputSchema`]
+    const inline = inlineOutputSchema(schema)
+    if (inline.check === undefined) return [`"${output}"'s outputSchema ${inline.problem}`]
     return pickProblems(paths, schema)
   }
   return [`"${output}" is not a registered output`]

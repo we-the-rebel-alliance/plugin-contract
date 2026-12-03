@@ -157,6 +157,13 @@ package's output schemas instead of copying them: `STATUS_SCHEMA` from `accounts
 and `LIST_OPTIONS_SCHEMA` from `events` for an events source's `events_list` and its `list_*` scope suggest, and
 `PROBE_SCHEMA` for any plugin's `probe` (its `source` is optional, so a plugin with no source uses it too).
 
+A handler may answer `{ content: string, metadata?: object }` when the agent should read hand-written text rather than
+the JSON of a value. The tool shows `content` as its text and keeps `metadata` as the tool's metadata, so a host or a
+view can read it. The answer is still checked against the method's output schema, and the tool's `output` stays the
+whole answer. Only that exact shape is recognised: `content` alone, or `content` and `metadata`, with no other key, and
+`metadata`, when it is not undefined, is an object. Every other answer keeps the default text: itself when it is a
+string, its JSON otherwise. Over RPC the method answers the same object unchanged.
+
 A `plans: true` method answers the committing `method` and §8's preview fields it carries (`output`, `reaches`,
 `changes`, `cost`, `trust`), and any private plan data; it must not answer a `planId` (`PLAN_INVALID`). The register
 mints the `planId` itself with 128 random bits as base64url, copies the handler's full answer with `structuredClone`

@@ -71,6 +71,21 @@ describe("the output registry", () => {
     if (!checked.ok) assert.match(checked.problems[0]!, /"weather" is not a registered output/)
   })
 
+  test("checks an x- output against the source's inline outputSchema (#153)", () => {
+    const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false }
+    assert.deepEqual(checkOutput("x-demo/thing", { id: "a" }, schema), { ok: true, value: { id: "a" } })
+    const missingKey = checkOutput("x-demo/thing", { name: "a" }, schema)
+    assert.equal(missingKey.ok, false)
+    if (!missingKey.ok) assert.match(missingKey.problems[0]!, /id/)
+    assert.equal(checkOutput("x-demo/thing", { id: "a", extra: 1 }, schema).ok, false)
+    const noSchema = checkOutput("x-demo/thing", { id: "a" })
+    assert.equal(noSchema.ok, false)
+    if (!noSchema.ok) assert.match(noSchema.problems[0]!, /states no outputSchema/)
+    const uncompilable = checkOutput("x-demo/thing", { id: "a" }, { type: "nonsense" })
+    assert.equal(uncompilable.ok, false)
+    if (!uncompilable.ok) assert.match(uncompilable.problems[0]!, /must be a JSON Schema 2020-12 object/)
+  })
+
   test("publishes each as JSON Schema", () => {
     for (const [name, output] of Object.entries(OUTPUTS)) {
       assert.equal(output.name, `output.${name}`)

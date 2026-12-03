@@ -285,7 +285,8 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 |---|---|
 | `id` | `<name>.<capability>` |
 | `kind` | `events` (a feed with a cursor) or `snapshot` (latest state) |
-| `reads` / `output` | events: an event kind; snapshot: an output shape from the registry |
+| `reads` / `output` | events: an event kind; snapshot: an output shape from the registry, or `x-<name>/<name>` |
+| `outputSchema` | snapshot only: the JSON Schema 2020-12 of an `x-` output, stated inline. A registry output keeps the registry's schema and refuses the key |
 | `method`, `input` | the method that reads it, and the fixed input that selects it |
 | `service` | `{ id, label }`: what a person turns on and off (Gmail, not gws) |
 | `operations` | provider operations, for grants |
@@ -306,6 +307,8 @@ cursor), `gap`, `removals[]`, `cost`, `asOf`, `trust: "untrusted"`.
 
 **Snapshot:** `{ data, asOf, cost?, trust }`, with `data` valid against a registry shape: `agenda`, `inbox`, `metric`,
 `list`, `progress`, `note`, `links`, `countdown`, `image`, `thread`, `table`, `record`. Apps render shapes, never plugins.
+An `x-<name>/<name>` output has no registry shape: its source states the schema inline as `outputSchema`, and `read`
+checks `data` against it by the same path, so a consumer needs no code for the shape it cannot render.
 
 **Params:** a snapshot source may declare `params`, a map of name to JSON Schema 2020-12 with optional `relative`, `me`,
 `required` and `describe` annotations. `read` refuses a param the source does not declare, one that fails its schema,
@@ -350,6 +353,9 @@ Write and export methods may therefore be RPC methods.
 
 `register(ctx, manifest, handlers)` in the library wires doors 1–3 from one handler table. It checks input and output
 against the manifest, resolves the account, asserts permissions on `<alias>:<operation>`, and maps errors. No plugin writes door code.
+A handler may answer `{ content, metadata? }`: the tool shows `content` as its text and keeps `metadata` as the tool's
+metadata, while every other answer keeps the default text, itself for a string and its JSON otherwise. The answer still
+passes the same gate, access rules and grants, and over RPC it comes back as the same object.
 
 ## 10. Bus events (nudges)
 
@@ -467,7 +473,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
   (`ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`), plus a per-account cursor that doesn't cross over only when the plugin
   declares an events source.
 - Events pages: the existing checks (sizes, kinds, hash, one author, gap once, removals, failed holds the cursor, secrets refused).
-- Snapshots validate against their output shape; previews write nothing (recorded); actions' preview and commit differ.
+- Snapshots validate against their output shape, the registry's or the source's inline `outputSchema`; previews write nothing (recorded); actions' preview and commit differ.
 - A non-`read` method called over RPC (door 3) without a permission ask or a valid action grant is refused (§8).
 - A recorded `SCOPE_MISSING` refusal carries its account and shortfall, and every shortfall's `fix` is one of the four
   values in §12.

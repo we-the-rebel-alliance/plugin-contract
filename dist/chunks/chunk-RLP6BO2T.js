@@ -164,13 +164,29 @@ function outputValidator(name) {
 function isExtensionOutput(name) {
   return typeof name === "string" && EXTENSION_NAME.test(name);
 }
+function inlineOutputSchema(schema) {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return { problem: "must be a JSON Schema object" };
+  let codec;
+  try {
+    codec = fromJSONSchema(schema);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
+    return { problem: `must be a JSON Schema 2020-12 object this package compiles: ${reason}` };
+  }
+  return {
+    check: (data) => {
+      const checked = codec.safeParse(data);
+      return checked.success ? { ok: true, value: checked.data } : { ok: false, problems: problemsOf(checked.error) };
+    }
+  };
+}
 function checkOutput(name, data, schema) {
   const found = outputValidator(name);
   if (found) return found.check(data);
   if (isExtensionOutput(name)) {
     if (schema === void 0) return { ok: false, problems: [`"${name}" is an extension output and its source states no outputSchema`] };
-    const checked = fromJSONSchema(schema).safeParse(data);
-    return checked.success ? { ok: true, value: checked.data } : { ok: false, problems: problemsOf(checked.error) };
+    const inline = inlineOutputSchema(schema);
+    return inline.check === void 0 ? { ok: false, problems: [`"${name}" ${inline.problem}`] } : inline.check(data);
   }
   return { ok: false, problems: [`"${name}" is not a registered output (${OUTPUT_NAMES.join(", ")})`] };
 }
@@ -182,5 +198,6 @@ export {
   isOutputName,
   outputValidator,
   isExtensionOutput,
+  inlineOutputSchema,
   checkOutput
 };

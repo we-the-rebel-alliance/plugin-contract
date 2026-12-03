@@ -89,3 +89,46 @@ export function manifest(change: (value: any) => void = () => {}): any {
 export function installed(value: any = manifest()): any {
   return { package: "@example/demo", version: "1.0.0", directory: "/tmp/demo", manifest: value, hash: manifestHash(value) }
 }
+
+/**
+ * The schema a demo snapshot's hand-kept channels answer, stated inline: an `x-` output has no registry schema. It is
+ * closed and nested, which no registry output can carry without dropping data (D1494, #153).
+ */
+export const CHANNELS_SCHEMA = {
+  type: "object",
+  properties: {
+    channels: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          label: { type: "string" },
+          members: { type: "array", items: { type: "string" } },
+        },
+        required: ["id", "label", "members"],
+        additionalProperties: false,
+      },
+    },
+    kept: { type: "boolean" },
+  },
+  required: ["channels", "kept"],
+  additionalProperties: false,
+} as const
+
+/** A demo manifest whose snapshot keeps its own channels, under an `x-demo/` output with the schema inline. */
+export function withChannels(change: (value: any) => void = () => {}): any {
+  return manifest((m) => {
+    m.sources[1] = {
+      id: "demo.channels",
+      kind: "snapshot",
+      output: "x-demo/channels",
+      outputSchema: structuredClone(CHANNELS_SCHEMA),
+      method: "list_channels",
+      service: { id: "demo.chat", label: "Chat" },
+      operations: ["demo.channels.list"],
+      cost: { class: "free" },
+    }
+    change(m)
+  })
+}

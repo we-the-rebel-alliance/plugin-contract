@@ -46,6 +46,11 @@ export default Plugin.define({
 [`register`](../reference/register.md) describes the handler table, the account and permission checks, the plan and
 commit rules, and the errors it returns.
 
+A handler's answer is checked against the method's `output` schema and answered over RPC as it is. When the agent should
+read hand-written text instead of the JSON of the value, answer `{ content, metadata? }`: `content` is the tool's text
+and `metadata` an object the host keeps beside it. Every other answer keeps the default text, itself for a string and
+its JSON otherwise. The answer passes the same gate, access rules and grants as any other.
+
 ## 4. Capture what happens
 
 Every call through the agent tools and RPC writes one event in the contract's envelope. A handler emits its changes on

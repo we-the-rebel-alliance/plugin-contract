@@ -128,6 +128,28 @@ describe("the examples", () => {
     assert.ok(checked >= 3, `${checked} recorded answers were checked`)
   })
 
+  test("the mcp example's snapshot answers its inline x- schema, as a consumer receives it (#153)", () => {
+    const manifest = manifestOf("mcp")
+    const source = manifest.sources.find((entry) => entry.id === "trellis.channels")
+    assert.ok(source)
+    if (source.kind !== "snapshot") throw new Error("trellis.channels is a snapshot")
+    assert.equal(source.output, "x-trellis/channels")
+    assert.ok(source.outputSchema)
+    const fixture = JSON.parse(readFileSync(join(root, "examples", "mcp", "fixtures", "conformance.json"), "utf8")) as { sources?: Record<string, { snapshot?: { answer?: unknown }; probe?: { answer?: unknown } }> }
+    const answer = fixture.sources?.["trellis.channels"]?.snapshot?.answer
+    const accepted = acceptAnswer(source, "work", answer)
+    assert.ok(accepted.ok, accepted.ok ? "" : accepted.failure.message)
+    if (accepted.ok && accepted.kind === "snapshot") assert.deepEqual(accepted.snapshot.data, (answer as { data: unknown }).data)
+    // An answer that does not match the inline schema is refused, not rendered.
+    const broken = { ...(answer as Record<string, unknown>), data: { channels: [{ id: "C-RESEARCH", label: "research" }] } }
+    const refused = acceptAnswer(source, "work", broken)
+    assert.equal(refused.ok ? "ok" : refused.failure.code, "SCHEMA_VIOLATION")
+    const probe = fixture.sources?.["trellis.channels"]?.probe?.answer
+    assert.ok(probe)
+    const checked = validate(PROBE_SCHEMA, probe)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  })
+
   test("T1 proves on the real host that a grant for one alias cannot reach another alias's tools", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = join(root, "examples", "mcp")
     const inspection = await inspectHost(directory, manifestOf("mcp"), "2.4.1", { accounts: ["work", "personal"] })

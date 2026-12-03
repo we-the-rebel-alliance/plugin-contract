@@ -218,5 +218,25 @@ export function createHandlers({ provider, manifest, options = {}, version, host
         }
       },
     },
+
+    channels_overview: {
+      description: "Read this account's channels and direct messages, with the kind of each.",
+      input: EMPTY,
+      output: { type: "object" },
+      async run(_input, call) {
+        try {
+          const answer = await provider.listChannels({ account: call.account })
+          return {
+            source: "channels",
+            account: call.account,
+            data: { channels: answer.channels.map((channel) => ({ id: channel.id, label: channel.label, kind: channel.id.startsWith("D-") ? "direct" : "channel" })) },
+            asOf: provider.asOf,
+            trust: "untrusted",
+          }
+        } catch (error) {
+          throw refusalFor(error, call, "channels_overview", "Sign the account in again, then read its channels.")
+        }
+      },
+    },
   }
 }

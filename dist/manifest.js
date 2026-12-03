@@ -12,8 +12,8 @@ import {
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunks/chunk-MZI5YKRX.js";
-import "./chunks/chunk-JVAL4FF7.js";
+} from "./chunks/chunk-3LQLL6PO.js";
+import "./chunks/chunk-RLP6BO2T.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,

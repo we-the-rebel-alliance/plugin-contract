@@ -29,7 +29,7 @@ export interface RecordedTool {
     readonly input: Readonly<Record<string, unknown>>
     readonly output: Readonly<Record<string, unknown>>
     readonly options: Readonly<Record<string, unknown>>
-    execute(input: unknown, context: unknown): Promise<{ output?: unknown; content?: string }>
+    execute(input: unknown, context: unknown): Promise<{ output?: unknown; content?: string; metadata?: Readonly<Record<string, unknown>> }>
   }
 }
 

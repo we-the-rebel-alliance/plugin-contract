@@ -11,6 +11,16 @@ leave the key out of the method's input when the installed manifest declares no 
 refuses one; the grant, the session fence, the answer check and the audit record still name the implicit `default`
 account. A plugin that declares accounts is sent the granted one exactly as before. Additive: no rule is loosened.
 
+A snapshot `x-` source declares its output schema inline (contract §7, D1494).
+
+- **`capabilities.sources[].outputSchema`:** an optional JSON Schema 2020-12 on a snapshot source whose output is an
+  `x-<plugin>/<name>`. The registry does not hold the shape, so the source carries it, and `read` checks the answer's
+  `data` against it through the same `checkOutput` path as a registry shape; a `pick` is checked against its paths. A
+  schema that does not compile is refused at `capabilities.sources[<n>].outputSchema`, and a registry output keeps the
+  registry's schema and refuses the key. Additive: every manifest valid under 0.3.0 stays valid, and an `x-` source
+  that states no schema still passes and is read unchecked, as before; stating a schema is what makes `read` check it
+  (#153).
+
 ## 0.3.0 (2026-12-03)
 
 A plugin declares the hosts it calls and its authorisation server (contract §4).

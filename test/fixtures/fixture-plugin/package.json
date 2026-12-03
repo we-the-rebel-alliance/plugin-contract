@@ -108,6 +108,36 @@
         "details": [{ "id": "fixture.messages.message", "method": "read_message", "from": ["external_id"] }],
         "urlHosts": ["files.example.com"],
         "thumbnails": true
+      },
+      {
+        "id": "fixture.channels",
+        "kind": "snapshot",
+        "output": "x-fixture/channels",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "channels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "label": { "type": "string" },
+                  "members": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["id", "label", "members"],
+                "additionalProperties": false
+              }
+            },
+            "kept": { "type": "boolean" }
+          },
+          "required": ["channels", "kept"],
+          "additionalProperties": false
+        },
+        "method": "list_channels",
+        "service": { "id": "fixture.messages", "label": "Messages" },
+        "operations": ["fixture.channels.list"],
+        "cost": { "class": "free" }
       }
     ],
     "actions": [
