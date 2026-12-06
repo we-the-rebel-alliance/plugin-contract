@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.0. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,31 +6,31 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-OMY6HU5X.js";
+} from "./chunks/chunk-KRRFMNSL.js";
 import {
   verifyGrant
-} from "./chunks/chunk-FBX2F2OK.js";
-import "./chunks/chunk-7QBLD5ZR.js";
+} from "./chunks/chunk-7NYUQGVU.js";
+import "./chunks/chunk-YNKCSFQZ.js";
 import {
   shortfallOf
-} from "./chunks/chunk-U7ER7SHM.js";
+} from "./chunks/chunk-I4B53ZPW.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-KPUO6UZW.js";
+} from "./chunks/chunk-SUW6TLCZ.js";
 import {
   manifestHash
-} from "./chunks/chunk-3YUF452L.js";
-import "./chunks/chunk-EG7AEW3F.js";
+} from "./chunks/chunk-3LIKDARL.js";
+import "./chunks/chunk-NRPKN35X.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
   hostInRange
-} from "./chunks/chunk-SB63F3Z4.js";
-import "./chunks/chunk-FNGZLAFR.js";
-import "./chunks/chunk-NQDEQYWC.js";
+} from "./chunks/chunk-5QBEWW23.js";
+import "./chunks/chunk-EJ4VASOF.js";
+import "./chunks/chunk-THSZZGBK.js";
 import {
   DEFAULT_ALIAS,
   SHORTFALL_FIXES,
@@ -39,17 +39,17 @@ import {
   pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-WUEF4RYJ.js";
+} from "./chunks/chunk-HBXGYKYP.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-DL752FMW.js";
+} from "./chunks/chunk-WGFDYKNG.js";
 import {
   problemsOf
-} from "./chunks/chunk-M624HLGI.js";
+} from "./chunks/chunk-3UCOASPL.js";
 import {
   secretKinds
-} from "./chunks/chunk-YHVRME6O.js";
+} from "./chunks/chunk-Z7XT3CXX.js";
 import {
   array,
   fromJSONSchema,
@@ -58,8 +58,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-6AMC5SO3.js";
-import "./chunks/chunk-JIGSGUXG.js";
+} from "./chunks/chunk-3PZMFHR5.js";
+import "./chunks/chunk-7IFDQ5VZ.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
