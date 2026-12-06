@@ -329,9 +329,35 @@ schema is what makes `read` check the data (D301).
 ```
 
 - `id`: `<plugin>.<action>`.
+- `title`, `description`, `reversible`, `appliesTo`: optional metadata a generic client renders. `reversible` is
+  independent of `effect`, and `appliesTo` names the source prefixes the action writes to and, optionally, how an event
+  kind fills its input.
 - `effect`: `local`, `notify` (reaches someone), `spend` (costs money) or `irreversible`.
 - `preview`, `commit`: two **different** declared methods. The preview writes nothing.
 - `input`, `output`: JSON Schema 2020-12.
+
+```json
+{
+  "id": "example.messages.reply",
+  "title": "Reply",
+  "description": "Reply to a message in the thread.",
+  "reversible": false,
+  "appliesTo": {
+    "sources": ["example.messages"],
+    "events": [{ "kind": "message", "input": { "messageId": "external_id" } }]
+  },
+  "effect": "notify",
+  "preview": "plan_reply",
+  "commit": "send_reply",
+  "input": { "type": "object" },
+  "output": { "type": "object" }
+}
+```
+
+`appliesTo.sources` holds one or more source prefixes, each a declared source id or a dotted prefix of one, such as
+`example` for `example.messages`. `appliesTo.events[].input` maps each action input field to an event field the contract
+defines: `external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. A manifest that omits the
+four keys is unchanged.
 
 ### `events`
 
@@ -527,4 +553,4 @@ that a URL is:
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
 | `findAction`, `findMethod`, `findSource`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the host-range predicate and the published limits |
 | `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
-| `ActionEffect`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
+| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

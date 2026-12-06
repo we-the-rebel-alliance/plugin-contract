@@ -900,6 +900,84 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$"
           },
+          "title": {
+            "description": "The name a person reads, such as Send reply.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "description": {
+            "description": "What the action does, in one sentence.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "reversible": {
+            "description": "True when the action can be undone. Independent of effect.",
+            "type": "boolean"
+          },
+          "appliesTo": {
+            "type": "object",
+            "properties": {
+              "sources": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"
+                },
+                "description": "The source prefixes the action writes to."
+              },
+              "events": {
+                "description": "The event kinds that fill the action's input.",
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "description": "The event kind that fills the action's input."
+                    },
+                    "input": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "enum": [
+                          "external_id",
+                          "kind",
+                          "occurred_at",
+                          "url",
+                          "thread",
+                          "actors",
+                          "labels",
+                          "hash"
+                        ]
+                      },
+                      "description": "The action input's fields, each mapped to the event field it comes from."
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "input"
+                  ],
+                  "additionalProperties": false,
+                  "description": "An event kind and the action input fields it fills."
+                }
+              }
+            },
+            "required": [
+              "sources"
+            ],
+            "additionalProperties": false,
+            "description": "What an action acts on: source prefixes, and optionally how an event fills its input."
+          },
           "effect": {
             "type": "string",
             "enum": [

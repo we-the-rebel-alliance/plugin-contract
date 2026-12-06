@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { AUDIT_SCHEMA } from "../src/audit.ts"
+import { EVENT_SCHEMA, makeEvent, PAGE_SCHEMA, REMOVAL_SCHEMA } from "../src/events.ts"
 import { HINT_SCHEMA } from "../src/hints.ts"
 import { MANIFEST_SCHEMA } from "../src/manifest.ts"
 import { OUTPUTS } from "../src/outputs.ts"
@@ -20,8 +21,11 @@ describe("the published schema bundle", () => {
     }
   })
 
-  test("the manifest, the output shapes, the facts, the hint file, the audit report and the telemetry envelope are the bundle", () => {
+  test("the manifest, the events, the output shapes, the facts, the hint file, the audit report and the telemetry envelope are the bundle", () => {
     const names = new Set(SCHEMAS.map((schema) => schema.name))
+    assert.ok(names.has("events.event"))
+    assert.ok(names.has("events.page"))
+    assert.ok(names.has("events.removal"))
     assert.ok(names.has(MANIFEST_SCHEMA.name))
     assert.ok(names.has(HINT_SCHEMA.name))
     assert.ok(names.has(AUDIT_SCHEMA.name))
@@ -30,6 +34,72 @@ describe("the published schema bundle", () => {
     for (const fact of Object.values(FACT_SCHEMAS)) assert.ok(names.has(fact.name), fact.name)
     // The old v0.3 `sources` block is gone: capabilities is the one manifest.
     assert.ok(!names.has("sources"))
+  })
+})
+
+describe("the events schemas", () => {
+  /** One event, as `makeEvent` normalises it, with the actor identities decisions#78 ingests. */
+  const event = makeEvent({
+    source: "acme",
+    account: "work",
+    external_id: "message-1",
+    kind: "message",
+    occurred_at: "2026-12-06T09:00:00.000Z",
+    thread: "thread-1",
+    actors: [
+      {
+        role: "from",
+        id: "mailto:ana@example.test",
+        name: "Ana",
+        kind: "person",
+        identities: [{ id: "slack:U0123", strength: "strong", basis: "slack.profile.email" }],
+      },
+    ],
+    title: "A message",
+    text: "The message's text.",
+    url: "https://example.test/messages/1",
+    labels: ["inbox"],
+  })
+
+  test("the event schema carries actor identities and tolerates a field a later wire version adds", () => {
+    const schema = SCHEMAS.find((candidate) => candidate.name === "events.event")
+    assert.ok(schema)
+    assert.deepEqual(schema.check(event), { ok: true, value: event })
+    assert.equal(schema.check({ ...event, "x-future": { added: true } }).ok, true)
+    const { identities: _identities, ...withoutIdentities } = event.actors[0]!
+    assert.equal(schema.check({ ...event, actors: [withoutIdentities] }).ok, true)
+    assert.equal(schema.check({ ...event, kind: "x-acme/reminder" }).ok, true)
+    assert.equal(schema.check({ ...event, kind: "nonsense" }).ok, false)
+    assert.equal(schema.check({ ...event, hash: "sha256:not-a-hash" }).ok, false)
+    assert.equal(schema.check({ ...event, actors: [{ role: "from" }] }).ok, false)
+  })
+
+  test("the page schema names its events and removals, and the removal schema is canonical", () => {
+    const page = {
+      source: "acme",
+      account: "work",
+      owner: { id: "mailto:ana@example.test", label: "Ana" },
+      events: [event],
+      cursor: "cursor-1",
+      more: false,
+      trust: "untrusted",
+      removals: [{ external_id: "message-0", at: "2026-12-06T09:01:00.000Z", reason: "deleted" }],
+    }
+    const schema = SCHEMAS.find((candidate) => candidate.name === "events.page")
+    assert.ok(schema)
+    assert.equal(schema.check(page).ok, true)
+    assert.equal(schema.check({ ...page, "x-future": true }).ok, true)
+    assert.equal(schema.check({ ...page, removals: [{ external_id: "message-0", at: "2026-12-06T09:01:00.000Z", reason: "later" }] }).ok, false)
+    const removal = SCHEMAS.find((candidate) => candidate.name === "events.removal")
+    assert.ok(removal)
+    assert.equal(removal.check(page.removals[0]).ok, true)
+    assert.equal(removal.check({ external_id: "message-0", at: "not a time", reason: "deleted" }).ok, false)
+  })
+
+  test("the exported constants are the schemas the bundle publishes", () => {
+    assert.deepEqual(SCHEMAS.find((schema) => schema.name === "events.event")?.jsonSchema(), EVENT_SCHEMA)
+    assert.deepEqual(SCHEMAS.find((schema) => schema.name === "events.page")?.jsonSchema(), PAGE_SCHEMA)
+    assert.deepEqual(SCHEMAS.find((schema) => schema.name === "events.removal")?.jsonSchema(), REMOVAL_SCHEMA)
   })
 })
 

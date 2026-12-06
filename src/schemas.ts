@@ -5,6 +5,8 @@
 import type { Validator } from "./internal/checked.ts"
 import { AUDIT_SCHEMA } from "./audit.ts"
 import { HINT_SCHEMA } from "./hints.ts"
+import { EVENT_SCHEMA, PAGE_SCHEMA, REMOVAL_SCHEMA } from "./internal/events.ts"
+import { jsonSchemaValidator } from "./internal/validator.ts"
 import { MANIFEST_SCHEMA } from "./manifest.ts"
 import { OUTPUTS } from "./outputs.ts"
 import { FACT_SCHEMAS } from "./internal/schema/facts.ts"
@@ -12,6 +14,9 @@ import { TELEMETRY_EVENT_SCHEMA } from "./telemetry.ts"
 
 export const SCHEMAS: readonly Validator<unknown>[] = [
   MANIFEST_SCHEMA,
+  jsonSchemaValidator("events.event", EVENT_SCHEMA),
+  jsonSchemaValidator("events.page", PAGE_SCHEMA),
+  jsonSchemaValidator("events.removal", REMOVAL_SCHEMA),
   ...Object.values(OUTPUTS),
   ...Object.values(FACT_SCHEMAS),
   HINT_SCHEMA,

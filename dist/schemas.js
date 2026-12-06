@@ -1,32 +1,36 @@
 // @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
   HINT_SCHEMA
-} from "./chunks/chunk-RL6A67FD.js";
+} from "./chunks/chunk-AXM7PL6O.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-KZLZPHVT.js";
+} from "./chunks/chunk-A4RI34KT.js";
 import "./chunks/chunk-7QBLD5ZR.js";
-import "./chunks/chunk-PSHAW46W.js";
+import "./chunks/chunk-KPUO6UZW.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-3LQLL6PO.js";
+} from "./chunks/chunk-3YUF452L.js";
 import {
   OUTPUTS
-} from "./chunks/chunk-RLP6BO2T.js";
+} from "./chunks/chunk-EG7AEW3F.js";
 import {
   ATTENDANCE_RESPONSES,
   COMMITMENT_STATES,
-  EVENT_LIMITS
-} from "./chunks/chunk-DP3PTNRD.js";
+  EVENT_LIMITS,
+  EVENT_SCHEMA,
+  PAGE_SCHEMA,
+  REMOVAL_SCHEMA
+} from "./chunks/chunk-SB63F3Z4.js";
 import "./chunks/chunk-FNGZLAFR.js";
 import "./chunks/chunk-NQDEQYWC.js";
-import "./chunks/chunk-LGF7MWG5.js";
+import "./chunks/chunk-WUEF4RYJ.js";
 import {
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-HZVH6PKQ.js";
+} from "./chunks/chunk-DL752FMW.js";
 import {
+  jsonSchemaValidator,
   validator
-} from "./chunks/chunk-62TWRN4B.js";
+} from "./chunks/chunk-M624HLGI.js";
 import "./chunks/chunk-YHVRME6O.js";
 import {
   _enum,
@@ -74,6 +78,9 @@ var FACT_SCHEMAS = {
 // src/schemas.ts
 var SCHEMAS = [
   MANIFEST_SCHEMA,
+  jsonSchemaValidator("events.event", EVENT_SCHEMA),
+  jsonSchemaValidator("events.page", PAGE_SCHEMA),
+  jsonSchemaValidator("events.removal", REMOVAL_SCHEMA),
   ...Object.values(OUTPUTS),
   ...Object.values(FACT_SCHEMAS),
   HINT_SCHEMA,

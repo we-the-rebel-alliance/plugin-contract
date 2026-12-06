@@ -50,7 +50,9 @@ export {
   TOOL_LIST_EVENTS,
 } from "./manifest/types.ts"
 export type {
+  ActionAppliesTo,
   ActionEffect,
+  ActionEventBinding,
   ActionItem,
   AccountMechanism,
   AccountsInfo,

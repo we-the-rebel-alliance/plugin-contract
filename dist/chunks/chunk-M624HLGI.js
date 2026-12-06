@@ -1,5 +1,6 @@
 // @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
+  fromJSONSchema,
   toJSONSchema
 } from "./chunk-6AMC5SO3.js";
 
@@ -10,6 +11,30 @@ function pathText(path) {
 }
 function problemsOf(error) {
   return error.issues.map((issue) => `${pathText(issue.path)}: ${issue.message}`);
+}
+function jsonSchemaValidator(name, schema) {
+  let compiled;
+  const codec = () => {
+    compiled ??= fromJSONSchema(schema);
+    return compiled;
+  };
+  const check = (value) => {
+    const result = codec().safeParse(value);
+    return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
+  };
+  return {
+    name,
+    check,
+    parse(value) {
+      const checked = check(value);
+      if (checked.ok) return checked.value;
+      throw new Error(`${name}: the value breaks the schema:
+- ${checked.problems.join("\n- ")}`);
+    },
+    jsonSchema() {
+      return structuredClone(schema);
+    }
+  };
 }
 function validator(name, schema) {
   let generated;
@@ -35,5 +60,6 @@ function validator(name, schema) {
 
 export {
   problemsOf,
+  jsonSchemaValidator,
   validator
 };

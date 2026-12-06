@@ -1,10 +1,10 @@
 // @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
   ALIAS_PATTERN
-} from "./chunk-LGF7MWG5.js";
+} from "./chunk-WUEF4RYJ.js";
 import {
   validator
-} from "./chunk-62TWRN4B.js";
+} from "./chunk-M624HLGI.js";
 import {
   secretKinds
 } from "./chunk-YHVRME6O.js";

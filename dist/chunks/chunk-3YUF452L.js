@@ -3,7 +3,7 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-RLP6BO2T.js";
+} from "./chunk-EG7AEW3F.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -28,7 +28,7 @@ import {
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
   isEventKindIn
-} from "./chunk-DP3PTNRD.js";
+} from "./chunk-SB63F3Z4.js";
 import {
   paramSchemaProblems
 } from "./chunk-NQDEQYWC.js";
@@ -99,6 +99,7 @@ var plain = (value) => typeof value === "object" && value !== null && !Array.isA
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
 var SOURCE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
+var SOURCE_PREFIX = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/;
 var SCOPE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 var OPERATION = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/;
 var HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -259,8 +260,26 @@ var snapshotSource = strictObject({
   if (value.details !== void 0) context.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" });
 }).describe("A snapshot source: the latest state, read on demand.");
 var source = discriminatedUnion("kind", [eventsSource, snapshotSource]).describe("A source: an events feed or a snapshot.");
+var actionEventBinding = strictObject({
+  kind: string().refine((value) => EVENT_KINDS.includes(value) || /^x-[a-z][a-z0-9-]{0,31}\/[a-z][a-z0-9-]{0,31}$/.test(value), {
+    error: `must be one of ${EVENT_KINDS.join(", ")}, or x-<plugin>/<kind>`
+  }).describe("The event kind that fills the action's input."),
+  input: record(string().min(1).max(128), _enum(DETAIL_FIELDS)).refine((value) => Object.keys(value).length > 0, { error: "must name at least one input field" }).describe("The action input's fields, each mapped to the event field it comes from.")
+}).describe("An event kind and the action input fields it fills.");
+var actionAppliesTo = strictObject({
+  sources: array(
+    string().max(128).regex(SOURCE_PREFIX, { error: "must be a dotted, lowercase source prefix such as gws.gmail" })
+  ).min(1).describe("The source prefixes the action writes to."),
+  events: array(actionEventBinding).min(1).optional().describe("The event kinds that fill the action's input.")
+}).superRefine((value, context) => {
+  if (new Set(value.sources).size !== value.sources.length) context.addIssue({ code: "custom", path: ["sources"], message: "must not repeat a source prefix" });
+}).describe("What an action acts on: source prefixes, and optionally how an event fills its input.");
 var action = strictObject({
   id: string().regex(SOURCE_ID, { error: "must be a dotted, lowercase action id such as gws.gmail.send" }),
+  title: nonEmpty(80).optional().describe("The name a person reads, such as Send reply."),
+  description: nonEmpty(500).optional().describe("What the action does, in one sentence."),
+  reversible: boolean().optional().describe("True when the action can be undone. Independent of effect."),
+  appliesTo: actionAppliesTo.optional(),
   effect: _enum(ACTION_EFFECTS),
   preview: methodName.describe("The declared method that previews the action. It writes nothing."),
   commit: methodName.describe("The declared method that commits the action. A different method from preview."),
@@ -500,6 +519,19 @@ function crossProblems(value, parsed) {
     if (typeof commit === "string" && methods[commit] === void 0) issue(["actions", index, "commit"], `"${commit}" is not a declared method`);
     if (item["input"] !== void 0) for (const problem of jsonSchemaProblems(item["input"], "input")) issue(["actions", index, "input"], problem.replace(/^input: /, ""));
     if (item["output"] !== void 0) for (const problem of jsonSchemaProblems(item["output"], "output")) issue(["actions", index, "output"], problem.replace(/^output: /, ""));
+    const appliesTo = asObject(item["appliesTo"]);
+    if (appliesTo !== void 0) {
+      const declared = objectList(value["sources"]).flatMap((source2) => typeof source2["id"] === "string" ? [source2["id"]] : []);
+      const prefixes = appliesTo["sources"];
+      if (Array.isArray(prefixes)) {
+        for (const [sourceIndex, prefix] of prefixes.entries()) {
+          if (typeof prefix !== "string") continue;
+          if (!declared.some((source2) => source2 === prefix || source2.startsWith(`${prefix}.`))) {
+            issue(["actions", index, "appliesTo", "sources", sourceIndex], `"${prefix}" is not a declared source or a prefix of one`);
+          }
+        }
+      }
+    }
   }
   return problems;
 }

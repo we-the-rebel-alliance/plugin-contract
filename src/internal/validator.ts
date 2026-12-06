@@ -24,6 +24,35 @@ export function problemsOf(error: z.ZodError): string[] {
   return error.issues.map((issue) => `${pathText(issue.path)}: ${issue.message}`)
 }
 
+/**
+ * A `Validator` over a JSON Schema the package writes as a document, not as zod. The events schemas are canonical
+ * documents a consumer reads directly, so the bundle republishes them byte for byte; the check compiles them through
+ * zod, and a schema this package cannot read is an error at first use.
+ */
+export function jsonSchemaValidator<T = unknown>(name: string, schema: Record<string, unknown>): Validator<T> {
+  let compiled: z.ZodType | undefined
+  const codec = (): z.ZodType => {
+    compiled ??= z.fromJSONSchema(schema as never)
+    return compiled
+  }
+  const check = (value: unknown): Checked<T> => {
+    const result = codec().safeParse(value)
+    return result.success ? { ok: true, value: result.data as T } : { ok: false, problems: problemsOf(result.error) }
+  }
+  return {
+    name,
+    check,
+    parse(value) {
+      const checked = check(value)
+      if (checked.ok) return checked.value
+      throw new Error(`${name}: the value breaks the schema:\n- ${checked.problems.join("\n- ")}`)
+    },
+    jsonSchema() {
+      return structuredClone(schema)
+    },
+  }
+}
+
 /** A `Validator` over a zod schema. Internal: modules export the validator, never the zod schema. */
 export function validator<S extends z.ZodType>(name: string, schema: S): Validator<z.output<S>> {
   let generated: Record<string, unknown> | undefined

@@ -297,10 +297,22 @@ export interface EventsListInput {
     readonly scope?: Scope;
 }
 /**
- * The JSON Schema of an events page (contract §7 and §11): whose page it is, its events oldest first, the cursor and
- * `more`, and the untrusted trust marker. `additionalProperties: true` lets the optional parts the page defines
- * (`refused`, `failed`, `removals`, `gap`, `cost`, `plugin`, `asOf`, `scope`) pass. A source reuses this constant for
- * its `events_list` handler's output instead of copying the shape.
+ * The canonical JSON Schema of one event (contract §7 and §11), published as `events.event`. It names every field the
+ * contract defines, `actors[].identities` included, and keeps `additionalProperties: true` so a consumer tolerates a
+ * field a later wire version adds. A source uses `makeEvent` and `eventProblems` for the checks a schema cannot state,
+ * such as the hash and a source's own kind.
+ */
+export declare const EVENT_SCHEMA: JsonSchema;
+/**
+ * The canonical JSON Schema of one removal (contract §7), published as `events.removal`: what the source listed before
+ * and no longer stands behind.
+ */
+export declare const REMOVAL_SCHEMA: JsonSchema;
+/**
+ * The canonical JSON Schema of an events page (contract §7 and §11), published as `events.page`: whose page it is, its
+ * events oldest first, its removals, the cursor and `more`, and the untrusted trust marker. `additionalProperties: true`
+ * lets a page from a later wire version pass. A source reuses this constant for its `events_list` handler's output
+ * instead of copying the shape.
  */
 export declare const PAGE_SCHEMA: JsonSchema;
 /**
