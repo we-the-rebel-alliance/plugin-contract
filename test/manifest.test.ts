@@ -308,6 +308,45 @@ describe("the manifest", () => {
     assert.deepEqual(problems(manifest((m) => (m.actions[0].effect = "local"))), [])
   })
 
+  test("action metadata is optional, and a manifest that omits it stays valid (#159)", () => {
+    assert.deepEqual(problems(manifest()), [])
+    const value = manifest((m) => {
+      m.actions[0].title = "Send the message"
+      m.actions[0].description = "Send a message to the channel the person chooses."
+      m.actions[0].reversible = false
+      m.actions[0].appliesTo = {
+        sources: ["demo.messages"],
+        events: [{ kind: "message", input: { messageId: "external_id", channel: "labels" } }],
+      }
+    })
+    assert.deepEqual(problems(value), [])
+    const checked = checkManifest(value)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    assert.equal(checked.value.actions[0]?.title, "Send the message")
+    assert.equal(checked.value.actions[0]?.reversible, false)
+    assert.deepEqual(checked.value.actions[0]?.appliesTo?.sources, ["demo.messages"])
+    assert.deepEqual(checked.value.actions[0]?.appliesTo?.events?.[0]?.input, { messageId: "external_id", channel: "labels" })
+  })
+
+  test("action metadata refuses a malformed title, description, reversible or appliesTo (#159)", () => {
+    has(manifest((m) => (m.actions[0].title = "")), "capabilities.actions[0].title")
+    has(manifest((m) => (m.actions[0].title = 1)), "capabilities.actions[0].title")
+    has(manifest((m) => (m.actions[0].description = "")), "capabilities.actions[0].description")
+    has(manifest((m) => (m.actions[0].reversible = "yes")), "capabilities.actions[0].reversible")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: [] })), "capabilities.actions[0].appliesTo.sources")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo.messages", "demo.messages"] })), "capabilities.actions[0].appliesTo.sources")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["other.messages"] })), "capabilities.actions[0].appliesTo.sources[0]")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "nonsense", input: { messageId: "external_id" } }] })), "capabilities.actions[0].appliesTo.events[0].kind")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: {} }] })), "capabilities.actions[0].appliesTo.events[0].input")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { messageId: "title" } }] })), "capabilities.actions[0].appliesTo.events[0].input.messageId")
+    assert.deepEqual(problems(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"] }))), [])
+    assert.deepEqual(
+      problems(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "x-demo/reminder", input: { messageId: "external_id" } }] }))),
+      [],
+    )
+  })
+
   test("events declares only changed, status and account, each an empty object", () => {
     has(manifest((m) => (m.events = { changed: {}, status: {}, account: {}, other: {} })), "capabilities.events.other")
     has(manifest((m) => (m.events.status = { type: "object" })), "capabilities.events.status")

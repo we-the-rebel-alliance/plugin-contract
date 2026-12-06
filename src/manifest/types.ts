@@ -336,10 +336,38 @@ export interface SourceSnapshot extends SourceCommon {
 /** One source a plugin declares. */
 export type SourceItem = SourceEvents | SourceSnapshot
 
+/** How an event's field fills one field of an action's input. */
+export interface ActionEventBinding {
+  /** An event kind, such as `message`, or `x-<plugin>/<kind>`. */
+  readonly kind: string
+  /** The action input's field names, each mapped to the event field it comes from. */
+  readonly input: Readonly<Record<string, DetailField>>
+}
+
+/**
+ * What an action acts on (#159): the source prefixes it writes to, and optionally how an event fills its input. A
+ * prefix names one declared source or a dotted prefix of one, such as `gws.gmail`, so an action does not have to share
+ * a name with the source it changes.
+ */
+export interface ActionAppliesTo {
+  /** One or more source prefixes, each a declared source id or a dotted prefix of one. */
+  readonly sources: readonly string[]
+  /** How an event of one kind fills the action's input; absent when the caller supplies it whole. */
+  readonly events?: readonly ActionEventBinding[] | undefined
+}
+
 /** One write an app can offer a person (§8). */
 export interface ActionItem {
   /** `<name>.<action>`, such as `gws.gmail.send`. */
   readonly id: string
+  /** The name a person reads, such as `Send reply`. */
+  readonly title?: string | undefined
+  /** What the action does, in one sentence. */
+  readonly description?: string | undefined
+  /** True when the action can be undone. Independent of `effect`. */
+  readonly reversible?: boolean | undefined
+  /** The sources it writes to, and how an event fills its input. */
+  readonly appliesTo?: ActionAppliesTo | undefined
   /** `local`, or an effect that reaches someone, spends, or cannot be undone. */
   readonly effect: ActionEffect
   /** The declared method that previews the action. It writes nothing, and it is not the commit. */

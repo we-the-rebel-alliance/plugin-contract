@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
 import {
   validator
-} from "./chunk-62TWRN4B.js";
+} from "./chunk-M624HLGI.js";
 import {
   secretKinds
 } from "./chunk-YHVRME6O.js";

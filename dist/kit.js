@@ -12,28 +12,28 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-IHBPDDK7.js";
+} from "./chunks/chunk-BZTPLBAC.js";
 import "./chunks/chunk-FBX2F2OK.js";
 import "./chunks/chunk-7QBLD5ZR.js";
-import "./chunks/chunk-CD3XWI5W.js";
-import "./chunks/chunk-OF33S7IU.js";
-import "./chunks/chunk-SQ2NN2WP.js";
+import "./chunks/chunk-U2T5FZMD.js";
+import "./chunks/chunk-VCUUNIEF.js";
+import "./chunks/chunk-U7ER7SHM.js";
 import "./chunks/chunk-6TM7CVQG.js";
-import "./chunks/chunk-PSHAW46W.js";
+import "./chunks/chunk-KPUO6UZW.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-3LQLL6PO.js";
-import "./chunks/chunk-RLP6BO2T.js";
+} from "./chunks/chunk-3YUF452L.js";
+import "./chunks/chunk-EG7AEW3F.js";
 import {
   TESTED_OPENCODE,
   eventHash
-} from "./chunks/chunk-DP3PTNRD.js";
+} from "./chunks/chunk-SB63F3Z4.js";
 import "./chunks/chunk-FNGZLAFR.js";
 import "./chunks/chunk-NQDEQYWC.js";
-import "./chunks/chunk-LGF7MWG5.js";
-import "./chunks/chunk-HZVH6PKQ.js";
-import "./chunks/chunk-62TWRN4B.js";
+import "./chunks/chunk-WUEF4RYJ.js";
+import "./chunks/chunk-DL752FMW.js";
+import "./chunks/chunk-M624HLGI.js";
 import {
   secretFindings,
   secretKinds
@@ -830,6 +830,176 @@ async function runForbidden(context) {
   return hasError(findings) ? 1 : 0;
 }
 
+// src/kit/package-rules.ts
+import { readdirSync as readdirSync3 } from "node:fs";
+import { dirname as dirname2, join as join7 } from "node:path";
+var SUM_LINE = /^([0-9a-f]{64}) [ *](.+)$/;
+var NPM_PUBLISH = /\bnpm\s+publish\b/;
+var NPM_TOKEN = /\bNPM_TOKEN\b/;
+var NPMRC_AUTH = /^\s*(?:\/\/registry\.npmjs\.org\/:_authToken|_authToken)\s*=/m;
+var MINISIG = ".minisig";
+function workflowFiles(dir) {
+  try {
+    return readdirSync3(join7(dir, ".github", "workflows"), { withFileTypes: true }).filter((entry) => entry.isFile() && /\.ya?ml$/i.test(entry.name)).map((entry) => join7(dir, ".github", "workflows", entry.name)).sort();
+  } catch {
+    return [];
+  }
+}
+function packageFindings(dir, pkg) {
+  const findings = [];
+  if (pkg.private !== true) {
+    findings.push({
+      id: "KIT_PACKAGE.private",
+      level: "error",
+      path: "package.json",
+      message: 'package.json is not "private": true',
+      fix: 'Set "private": true; a plugin publishes a GitHub Release, never an npm package.'
+    });
+  }
+  if (Object.hasOwn(pkg, "publishConfig")) {
+    findings.push({
+      id: "KIT_PACKAGE.publish-config",
+      level: "error",
+      path: "package.json",
+      message: "package.json carries publishConfig, which exists to publish to a registry",
+      fix: "Remove publishConfig; a plugin publishes a GitHub Release, never an npm package."
+    });
+  }
+  const scripts = typeof pkg.scripts === "object" && pkg.scripts !== null && !Array.isArray(pkg.scripts) ? pkg.scripts : {};
+  for (const [name, command] of Object.entries(scripts)) {
+    if (typeof command === "string" && NPM_PUBLISH.test(command)) {
+      findings.push({
+        id: "KIT_PACKAGE.publish",
+        level: "error",
+        path: "package.json",
+        message: `the "${name}" script runs npm publish`,
+        fix: "Remove the publish step; a plugin publishes a GitHub Release, never an npm package."
+      });
+    }
+  }
+  const npmrc = readText(join7(dir, ".npmrc"));
+  if (npmrc !== void 0 && NPMRC_AUTH.test(npmrc)) {
+    findings.push({
+      id: "KIT_PACKAGE.npmrc",
+      level: "error",
+      path: ".npmrc",
+      message: "the .npmrc authenticates against the npm registry",
+      fix: "Remove the registry token; a plugin publishes a GitHub Release, never an npm package."
+    });
+  }
+  for (const file of workflowFiles(dir)) {
+    const text = readText(file);
+    if (text === void 0) continue;
+    const path = relativePath(dir, file);
+    if (NPM_PUBLISH.test(text)) {
+      findings.push({
+        id: "KIT_PACKAGE.publish",
+        level: "error",
+        path,
+        message: "the workflow runs npm publish",
+        fix: "Remove the publish step; a plugin publishes a GitHub Release, never an npm package."
+      });
+    }
+    if (NPM_TOKEN.test(text)) {
+      findings.push({
+        id: "KIT_PACKAGE.npm-token",
+        level: "error",
+        path,
+        message: "the workflow names NPM_TOKEN",
+        fix: "Remove it; a plugin publishes a GitHub Release, never an npm package."
+      });
+    }
+  }
+  return findings;
+}
+var SUMS_FILES = ["SHA256SUMS", join7("release", "SHA256SUMS")];
+function minisigFiles(directory) {
+  try {
+    return readdirSync3(directory, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(MINISIG)).map((entry) => entry.name).sort();
+  } catch {
+    return [];
+  }
+}
+function sumsFindings(dir) {
+  const findings = [];
+  for (const relative3 of SUMS_FILES) {
+    const file = join7(dir, relative3);
+    const text = readText(file);
+    if (text === void 0) continue;
+    const listed = /* @__PURE__ */ new Set();
+    let entries = 0;
+    const lines = text.split("\n");
+    for (const [index, line] of lines.entries()) {
+      if (line === "") continue;
+      const at = `line ${index + 1}`;
+      const match = SUM_LINE.exec(line);
+      if (match === null) {
+        findings.push({
+          id: "KIT_SUMS.line",
+          level: "error",
+          path: relative3,
+          message: `${at} is not a sha256sum line: 64 lowercase hex digits, two spaces, then the file's bare name`,
+          fix: "Write each line as sha256sum writes it, then run sha256sum -c SHA256SUMS in the download folder."
+        });
+        continue;
+      }
+      entries += 1;
+      const name = match[2];
+      if (name.startsWith("./")) {
+        findings.push({
+          id: "KIT_SUMS.prefix",
+          level: "error",
+          path: relative3,
+          message: `${at} names "./${name.slice(2)}", which sha256sum -c cannot find in the download folder`,
+          fix: "Write the bare file name, with no ./ prefix."
+        });
+        continue;
+      }
+      if (name.includes("/") || name.includes("\\") || name === "." || name === ".." || name.trim() !== name) {
+        findings.push({
+          id: "KIT_SUMS.name",
+          level: "error",
+          path: relative3,
+          message: `${at} names "${name}", not a bare file name in the download folder`,
+          fix: "Write the bare file name, with no directory or trailing space."
+        });
+        continue;
+      }
+      if (listed.has(name)) {
+        findings.push({
+          id: "KIT_SUMS.duplicate",
+          level: "error",
+          path: relative3,
+          message: `${at} lists "${name}" again`,
+          fix: "Name each released file once."
+        });
+        continue;
+      }
+      listed.add(name);
+    }
+    if (entries === 0) {
+      findings.push({
+        id: "KIT_SUMS.empty",
+        level: "error",
+        path: relative3,
+        message: "SHA256SUMS lists no file",
+        fix: "List every released file by its bare name."
+      });
+    }
+    for (const signature2 of minisigFiles(dirname2(file))) {
+      if (listed.has(signature2)) continue;
+      findings.push({
+        id: "KIT_SUMS.minisig",
+        level: "error",
+        path: relative3,
+        message: `${signature2} is beside SHA256SUMS and is not listed`,
+        fix: "List the signature by its bare name, or do not ship the signature."
+      });
+    }
+  }
+  return findings;
+}
+
 // src/kit/check.ts
 async function checkPlugin(context, options = {}) {
   const plugin = readPlugin(context.dir);
@@ -850,6 +1020,8 @@ async function checkPlugin(context, options = {}) {
   if (plugin.manifest !== void 0) findings.push(...missingDocFiles(context.dir));
   findings.push(...contractLinkFindings(context.dir));
   findings.push(...forbiddenFindings(context.dir));
+  findings.push(...packageFindings(context.dir, plugin.package));
+  findings.push(...sumsFindings(context.dir));
   findings.push(...bundledFindings(context.dir));
   return sortFindings(findings);
 }
@@ -909,7 +1081,7 @@ async function runHosts(context) {
 }
 
 // src/kit/record.ts
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 var PLACEHOLDER = {
   secret: "<redacted:secret>",
   email: "<redacted:email>",
@@ -1083,7 +1255,7 @@ function fixtureAliases(value) {
   return Array.isArray(aliases) ? aliases.filter((alias) => typeof alias === "string") : [];
 }
 async function runRecord(context, options) {
-  const file = join7(context.dir, FIXTURE_FILE);
+  const file = join8(context.dir, FIXTURE_FILE);
   const report = recordReport(options.check ? { ok: true, findings: [] } : await (await context.conformance()).runConformance(context.dir, { record: true }));
   const display = relativePath(context.dir, file);
   const read = fixtureAt(file, display);
@@ -1118,7 +1290,7 @@ function printResult(context, findings, options, file, changed, report, state) {
 }
 
 // src/kit/release.ts
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 var VERSION = /^0\.0\.\d+$/;
 var tagOf = (version) => `v${version}`;
 function isReleaseVersion(version) {
@@ -1138,7 +1310,7 @@ function prepared(plugin, version) {
       fix: `Prepare the release in its pull request: set package.json and package-lock.json to ${version}, then run release again.`
     });
   }
-  const changelog = readText(join8(plugin.dir, "CHANGELOG.md"));
+  const changelog = readText(join9(plugin.dir, "CHANGELOG.md"));
   if (changelog === void 0) {
     findings.push({ id: "KIT_RELEASE.changelog", level: "error", path: "CHANGELOG.md", message: "CHANGELOG.md is missing", fix: `Add a "## [${version}]" section in the release pull request.` });
   } else if (!hasChangelogSection(changelog, version)) {

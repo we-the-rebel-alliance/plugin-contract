@@ -303,7 +303,8 @@ identities, self), `title` (300), `text` (4,096), `url`, `labels`, `thumbnail?` 
 `event`, `task`, `file`, `x-<name>/<kind>`.
 
 **Page:** `source`, `account`, `owner`, `events` (oldest first), `cursor`, `more`, `refused[]`, `failed[]` (holds the
-cursor), `gap`, `removals[]`, `cost`, `asOf`, `trust: "untrusted"`.
+cursor), `gap`, `removals[]`, `cost`, `asOf`, `trust: "untrusted"`. Its canonical JSON Schemas are `events.event`,
+`events.page` and `events.removal` in the schema bundle (see `docs/reference/schemas.md`).
 
 **Snapshot:** `{ data, asOf, cost?, trust }`, with `data` valid against a registry shape: `agenda`, `inbox`, `metric`,
 `list`, `progress`, `note`, `links`, `countdown`, `image`, `thread`, `table`, `record`. Apps render shapes, never plugins.
@@ -321,9 +322,17 @@ method's input beside the source's fixed `input`, the account and the scope. An 
 | Field | Meaning |
 |---|---|
 | `id` | `<name>.<action>` |
+| `title`, `description` | optional text a person reads, and what the action does |
+| `reversible` | optional boolean, independent of `effect`: whether the action can be undone |
+| `appliesTo` | optional `{ sources, events? }`: the source prefixes it writes to, and how an event kind fills its input |
 | `effect` | `local`, `notify` (reaches someone), `spend` (costs money), `irreversible` |
 | `preview`, `commit` | two different methods; the preview writes nothing |
 | `input`, `output` | JSON Schema 2020-12 |
+
+`appliesTo.sources` names one or more source prefixes, each a declared source id or a dotted prefix of one.
+`appliesTo.events[]` is `{ kind, input }`, where `input` maps each action input field to one event field: `external_id`,
+`kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. The four keys are optional, so a manifest that
+omits them validates unchanged.
 
 A preview is the action's `plans: true` method: it writes nothing and answers `{ method, output?, reaches?, changes?,
 cost?, trust }`. The register mints the plan's `planId` with 128 random bits and adds it to the public answer
@@ -493,6 +502,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 
 - **Package:** semver from `v0.0.0`. While `0.x`, a minor release may break: plugins and apps pin exact tags and move together.
 - **From `1.0.0`:** the manifest and pages only grow within wire version 1. Apps update their copy of the contract first; plugins then use the new fields.
+- **Forward compatibility:** a host ignores a field an event, a page, a removal or an action's metadata carries and its wire version does not define. The published events schemas set `additionalProperties: true` for that reason; a manifest stays strict, so a misspelt key fails where its author can fix it.
 - **Plugins** share the version line: each starts at `v0.0.0` in the new org.
 
 ## 18. From source-contract v0.3

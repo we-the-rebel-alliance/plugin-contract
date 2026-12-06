@@ -21,7 +21,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 
 | Command | What it does | Options |
 |---|---|---|
-| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, unsupported host), the doc file set, the contract links in `AGENTS.md`, forbidden patterns, no bundled kit | `--host <release>` (repeatable), `--json` |
+| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, unsupported host), the doc file set, the contract links in `AGENTS.md`, forbidden patterns, the package rules, a local `SHA256SUMS`, no bundled kit | `--host <release>` (repeatable), `--json` |
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
@@ -126,6 +126,31 @@ A real site that must name an app is allowed in `.plugin-kit/forbidden-allow`, o
 line, such as `docs/quote.md:app-name This page documents the product itself.` The pattern id is the finding id without
 `FORBIDDEN.`, so a fixture that must name a real address uses `grant-email`. A used allowance removes that finding and is
 reported as a `FORBIDDEN.suppressed` warning with its reason; a line with no reason is not an allowance.
+
+### Package rules and `SHA256SUMS`
+
+`check` also reads the repository's zero-npm rules (repository style, "Zero npm"):
+
+| Id | What it refuses |
+|---|---|
+| `KIT_PACKAGE.private` | `package.json` is not `"private": true` |
+| `KIT_PACKAGE.publish-config` | `package.json` carries `publishConfig` |
+| `KIT_PACKAGE.publish` | a package script or a workflow runs `npm publish` |
+| `KIT_PACKAGE.npm-token` | a workflow names `NPM_TOKEN` |
+| `KIT_PACKAGE.npmrc` | `.npmrc` authenticates against the npm registry |
+
+When a `SHA256SUMS` exists at the plugin's root, or under `release/` for a generated release, every line must name a bare
+file, so `sha256sum -c SHA256SUMS` passes in the folder a person downloaded. The release folder is not required in a
+pull request; a local one is checked when it exists.
+
+| Id | What it refuses |
+|---|---|
+| `KIT_SUMS.line` | a line that is not 64 lowercase hex digits, two spaces, then a file |
+| `KIT_SUMS.prefix` | a `./name` prefix |
+| `KIT_SUMS.name` | a directory, an absolute path, or a name with surrounding space |
+| `KIT_SUMS.duplicate` | one file listed twice |
+| `KIT_SUMS.empty` | a `SHA256SUMS` that lists no file |
+| `KIT_SUMS.minisig` | a `.minisig` beside `SHA256SUMS` that `SHA256SUMS` does not list |
 
 ### `release`
 

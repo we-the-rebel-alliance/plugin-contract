@@ -21,6 +21,24 @@ A snapshot `x-` source declares its output schema inline (contract §7, D1494).
   that states no schema still passes and is read unchecked, as before; stating a schema is what makes `read` check it
   (#153).
 
+An action carries the metadata a generic client renders, and the event and page schemas ship as one canonical set
+(#159).
+
+- **`capabilities.actions[]` metadata:** four optional keys. `title` (at most 80 characters) and `description` (at most
+  500) are what a person reads. `reversible` is an independent boolean, distinct from `effect`. `appliesTo` names one or
+  more source prefixes, each a declared source id or a dotted prefix of one, and optionally the event kinds that fill the
+  action's input: `{ sources, events? }`, each event `{ kind, input }` mapping an input field to `external_id`, `kind`,
+  `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. A manifest that omits all four validates unchanged.
+- **Canonical events schemas:** the package publishes `events.event`, `events.page` and `events.removal`, including
+  actor `identities`, in the schema bundle and in `dist/schemas/`. Each sets `additionalProperties: true`, so a host
+  ignores a field a later wire version adds; a manifest stays strict. The page schema is also `PAGE_SCHEMA`, so an
+  `events_list` handler keeps reusing it.
+- **Kit enforcement:** `plugin-kit check` refuses a package that is not `"private": true`, a `publishConfig`, an
+  `npm publish` in a script or workflow, an `NPM_TOKEN`, and a `.npmrc` that authenticates against the npm registry. It
+  also refuses a local `SHA256SUMS`, at the root or under `release/`, that names a `./file`, a path rather than a bare
+  name, a malformed or duplicate line, an empty list, or leaves a `.minisig` beside it unlisted. Every check has a test
+  that fails without it.
+
 ## 0.3.0 (2026-12-03)
 
 A plugin declares the hosts it calls and its authorisation server (contract §4).

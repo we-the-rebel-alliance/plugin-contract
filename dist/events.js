@@ -12,6 +12,7 @@ import {
   EVENTS_LIST_INPUT_SCHEMA,
   EVENT_KINDS,
   EVENT_LIMITS,
+  EVENT_SCHEMA,
   EXTENSION_KIND,
   EXTENSION_NAME,
   EXTENSION_SEGMENT_MAX,
@@ -27,6 +28,7 @@ import {
   PROBE_SCHEMA,
   REFUSAL_REASONS,
   REMOVAL_REASONS,
+  REMOVAL_SCHEMA,
   SCOPE_KEY_PATTERN,
   SINCE_PATTERN,
   SOURCE_PATTERN,
@@ -56,7 +58,7 @@ import {
   sinceTime,
   sourceNamespace,
   startTime
-} from "./chunks/chunk-DP3PTNRD.js";
+} from "./chunks/chunk-SB63F3Z4.js";
 import "./chunks/chunk-FNGZLAFR.js";
 import {
   secretKinds
@@ -74,6 +76,7 @@ export {
   EVENTS_LIST_INPUT_SCHEMA,
   EVENT_KINDS,
   EVENT_LIMITS,
+  EVENT_SCHEMA,
   EXTENSION_KIND,
   EXTENSION_NAME,
   EXTENSION_SEGMENT_MAX,
@@ -89,6 +92,7 @@ export {
   PROBE_SCHEMA,
   REFUSAL_REASONS,
   REMOVAL_REASONS,
+  REMOVAL_SCHEMA,
   SCOPE_KEY_PATTERN,
   SINCE_PATTERN,
   SOURCE_PATTERN,

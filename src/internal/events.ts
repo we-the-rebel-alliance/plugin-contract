@@ -37,7 +37,7 @@
 import { createHash } from "node:crypto"
 import { canonicalScope, MAX_CURSOR_LENGTH, type Scope } from "../cursor.ts"
 import { ownerProblems } from "../manifest/owner.ts"
-import { THUMBNAIL_URL_MAX, type JsonSchema, type Owner } from "../manifest/types.ts"
+import { OWNER_ORGS_LIMIT, THUMBNAIL_URL_MAX, type JsonSchema, type Owner } from "../manifest/types.ts"
 import { thumbnailUrlProblems } from "../manifest/thumbnail.ts"
 import { secretKinds } from "./secrets.ts"
 
@@ -386,21 +386,234 @@ export interface EventsListInput {
 }
 
 /**
- * The JSON Schema of an events page (contract §7 and §11): whose page it is, its events oldest first, the cursor and
- * `more`, and the untrusted trust marker. `additionalProperties: true` lets the optional parts the page defines
- * (`refused`, `failed`, `removals`, `gap`, `cost`, `plugin`, `asOf`, `scope`) pass. A source reuses this constant for
- * its `events_list` handler's output instead of copying the shape.
+ * The canonical JSON Schema of one event (contract §7 and §11), published as `events.event`. It names every field the
+ * contract defines, `actors[].identities` included, and keeps `additionalProperties: true` so a consumer tolerates a
+ * field a later wire version adds. A source uses `makeEvent` and `eventProblems` for the checks a schema cannot state,
+ * such as the hash and a source's own kind.
+ */
+export const EVENT_SCHEMA: JsonSchema = {
+  type: "object",
+  properties: {
+    source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
+    account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
+    external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+    kind: {
+      type: "string",
+      pattern: `^(?:${EVENT_KINDS.join("|")}|x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}})$`,
+    },
+    occurred_at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+    thread: { type: ["string", "null"], maxLength: EVENT_LIMITS.thread },
+    actors: {
+      type: "array",
+      maxItems: EVENT_LIMITS.actors,
+      items: {
+        type: "object",
+        properties: {
+          role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorRole, pattern: "^[a-z][a-z0-9_-]*$" },
+          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+          name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorName },
+          kind: { type: "string", enum: [...ACTOR_KINDS] },
+          identities: {
+            type: "array",
+            maxItems: EVENT_LIMITS.identities,
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+                strength: { type: "string", enum: [...IDENTITY_STRENGTHS] },
+                basis: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.identityBasis },
+              },
+              required: ["id", "strength", "basis"],
+              additionalProperties: true,
+            },
+          },
+          self: { type: "boolean" },
+        },
+        required: ["role", "id"],
+        additionalProperties: true,
+      },
+    },
+    title: { type: "string", maxLength: EVENT_LIMITS.title },
+    text: { type: "string", maxLength: EVENT_LIMITS.text },
+    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+    labels: { type: "array", maxItems: EVENT_LIMITS.labels, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.label, pattern: "^\\S+$" } },
+    hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
+    reply_to: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.replyTo },
+    audience: { type: "string", enum: [...AUDIENCES] },
+    domains: {
+      type: "array",
+      maxItems: EVENT_LIMITS.domains,
+      items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.domain, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$" },
+    },
+    sections: {
+      type: "array",
+      maxItems: EVENT_LIMITS.sections,
+      items: {
+        type: "object",
+        properties: {
+          heading: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.sectionHeading },
+          text: { type: "string", maxLength: EVENT_LIMITS.text },
+        },
+        required: ["heading", "text"],
+        additionalProperties: true,
+      },
+    },
+    parts: {
+      type: "array",
+      maxItems: EVENT_LIMITS.parts,
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.partId },
+          text: { type: "string", maxLength: EVENT_LIMITS.text },
+          actor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId },
+        },
+        required: ["id", "text"],
+        additionalProperties: true,
+      },
+    },
+    facts: {
+      type: "array",
+      maxItems: EVENT_LIMITS.facts,
+      items: {
+        type: "object",
+        properties: { type: { type: "string", enum: [...FACT_TYPES] } },
+        required: ["type"],
+        additionalProperties: true,
+      },
+    },
+    thumbnail: { type: "string", minLength: 1, maxLength: THUMBNAIL_URL_MAX, pattern: "^https:\\/\\/\\S+$" },
+  },
+  required: ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"],
+  additionalProperties: true,
+}
+
+/**
+ * The canonical JSON Schema of one removal (contract §7), published as `events.removal`: what the source listed before
+ * and no longer stands behind.
+ */
+export const REMOVAL_SCHEMA: JsonSchema = {
+  type: "object",
+  properties: {
+    external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+    at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+    reason: { type: "string", enum: [...REMOVAL_REASONS] },
+  },
+  required: ["external_id", "at", "reason"],
+  additionalProperties: true,
+}
+
+const pageOwnerSchema: JsonSchema = {
+  type: "object",
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+    label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel },
+    verified: { const: false },
+    orgs: {
+      type: "array",
+      maxItems: OWNER_ORGS_LIMIT,
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+          label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel },
+        },
+        required: ["id", "label"],
+        additionalProperties: true,
+      },
+    },
+  },
+  required: ["id", "label"],
+  additionalProperties: true,
+}
+
+const scopeValueSchema = { type: "string", minLength: 1, maxLength: EVENT_LIMITS.scopeValue }
+
+/**
+ * The canonical JSON Schema of an events page (contract §7 and §11), published as `events.page`: whose page it is, its
+ * events oldest first, its removals, the cursor and `more`, and the untrusted trust marker. `additionalProperties: true`
+ * lets a page from a later wire version pass. A source reuses this constant for its `events_list` handler's output
+ * instead of copying the shape.
  */
 export const PAGE_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
-    source: { type: "string", minLength: 1 },
-    account: { type: "string", minLength: 1 },
-    owner: { type: "object", additionalProperties: true },
-    events: { type: "array", items: { type: "object", additionalProperties: true } },
-    cursor: { type: "string" },
+    source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
+    account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
+    owner: pageOwnerSchema,
+    events: { type: "array", items: EVENT_SCHEMA },
+    cursor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.cursor },
     more: { type: "boolean" },
-    trust: { type: "string", enum: [TRUST] },
+    trust: { const: TRUST },
+    scope: {
+      type: "object",
+      maxProperties: EVENT_LIMITS.scopeKeys,
+      propertyNames: { pattern: "^[a-z][A-Za-z0-9_-]*$", maxLength: EVENT_LIMITS.scopeKey },
+      additionalProperties: {
+        anyOf: [scopeValueSchema, { type: "array", maxItems: EVENT_LIMITS.scopeValues, uniqueItems: true, items: scopeValueSchema }],
+      },
+    },
+    refused: {
+      type: "array",
+      maxItems: EVENT_LIMITS.refused,
+      items: {
+        type: "object",
+        properties: {
+          external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+          reason: { type: "string", enum: [...REFUSAL_REASONS] },
+          detail: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.detail },
+        },
+        required: ["external_id", "reason"],
+        additionalProperties: true,
+      },
+    },
+    failed: {
+      type: "array",
+      maxItems: EVENT_LIMITS.failed,
+      items: {
+        type: "object",
+        properties: {
+          external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+          code: { type: "string", pattern: "^[A-Z][A-Z0-9_]*$" },
+          retryAfterSec: { type: "integer", minimum: 0 },
+        },
+        required: ["external_id", "code"],
+        additionalProperties: true,
+      },
+    },
+    removals: { type: "array", maxItems: EVENT_LIMITS.refused, items: REMOVAL_SCHEMA },
+    gap: {
+      type: "object",
+      properties: {
+        reason: { type: "string", enum: [...GAP_REASONS] },
+        since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+      },
+      required: ["reason", "since"],
+      additionalProperties: true,
+    },
+    cost: {
+      type: "object",
+      properties: {
+        units: {
+          type: "array",
+          maxItems: EVENT_LIMITS.costUnits,
+          items: {
+            type: "object",
+            properties: {
+              per: { type: "string", minLength: 1, pattern: "^[a-z][a-z0-9_-]*$" },
+              count: { type: "integer", minimum: 0 },
+            },
+            required: ["per", "count"],
+            additionalProperties: true,
+          },
+        },
+        usd: { type: "number", minimum: 0 },
+      },
+      required: ["units"],
+      additionalProperties: true,
+    },
+    plugin: { type: "string", minLength: 1, maxLength: 214 },
+    asOf: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
   },
   required: ["source", "account", "owner", "events", "cursor", "more", "trust"],
   additionalProperties: true,

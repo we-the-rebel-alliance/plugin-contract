@@ -75,6 +75,23 @@ its own namespace (the first segment of its source id), so one plugin cannot spe
 The hash covers the base fields and each optional field only when it is present, with object keys sorted. A source
 re-lists an item, with the same `external_id`, when it changes; the new `hash` marks the edit.
 
+## Canonical schemas
+
+The package publishes three JSON Schema documents, so a consumer validates against one source of truth rather than its
+own copy:
+
+| Id | Document |
+|---|---|
+| `events.event` | one event: `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (with `role`, `id`, `name`, `kind`, `identities` and `self`), `title`, `text`, `url`, `labels`, `hash`, the optional `reply_to`, `audience`, `domains`, `sections`, `parts`, `facts` and `thumbnail` |
+| `events.page` | one page: the required `source`, `account`, `owner`, `events`, `cursor`, `more` and `trust`, and the optional `scope`, `refused`, `failed`, `removals`, `gap`, `cost`, `plugin` and `asOf` |
+| `events.removal` | one removal: `external_id`, `at` and `reason` |
+
+They are `EVENT_SCHEMA`, `PAGE_SCHEMA` and `REMOVAL_SCHEMA` in this module, and `npm run build` writes them to
+`dist/schemas/events.event.json`, `events.page.json` and `events.removal.json`. Each sets `additionalProperties: true`:
+a host ignores a field a later wire version adds, so a page that carries one still validates. A manifest stays strict.
+`eventProblems` and `resultProblems` still check what a schema cannot express: the hash, the order, the source's own
+kind and namespace, the one-gap rule and the page size.
+
 ## Cursors
 
 A cursor is opaque base64url JSON of at most 1,024 characters, bound to `(plugin, source, account, scope)`. The binding
@@ -110,7 +127,7 @@ codes. `npm run conformance:self-test` runs the kit over the examples in `exampl
 | `makeEvent`, `eventHash`, `screenEvents`, `secretKinds`, `oldestFirst` | normalise an event, hash it, and refuse a secret or instruction-shaped text |
 | `resultProblems`, `eventProblems`, `factProblems`, `removalProblems`, `scopeProblems`, `fitPage` | the checks and the page-size fit |
 | `eventsListResult`, `parseEventsListInput`, `parseProbeInput`, `probeResult`, `probeResultProblems`, `sinceTime`, `startTime` | the events call: its input, its default window and its answer; `probeResultProblems` checks a source's probe and requires `source`, so a plugin with no source checks its probe with `PROBE_SCHEMA` |
-| `PAGE_SCHEMA`, `PROBE_SCHEMA`, `LIST_OPTIONS_SCHEMA`, `EVENTS_LIST_INPUT_SCHEMA` | the JSON Schema of an events page, of a probe answer (`source` is optional, as a source-less plugin has none), of a `list_*` method's `{ options }` answer, and of `events_list`'s input, for a handler's `output` and `input` |
+| `PAGE_SCHEMA`, `EVENT_SCHEMA`, `REMOVAL_SCHEMA`, `PROBE_SCHEMA`, `LIST_OPTIONS_SCHEMA`, `EVENTS_LIST_INPUT_SCHEMA` | the canonical JSON Schema of an events page, of one event, of one removal, of a probe answer (`source` is optional, as a source-less plugin has none), of a `list_*` method's `{ options }` answer, and of `events_list`'s input, for a handler's `output` and `input` |
 | `extensionNamespace`, `isEventKind`, `isEventKindIn`, `isExtensionName`, `sourceNamespace` | the `x-<name>/<kind>` namespace rules |
 | `ERROR_CODES`, `ErrorCode`, `errorCodeOf`, `SourceError`, `parseSourceError` | the one error table (contract §12) |
 | `EventProblemOptions`, `ScreenOptions`, `ParseOptions` | the options of the checks |
