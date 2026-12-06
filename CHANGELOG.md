@@ -4,7 +4,7 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
-## Unreleased
+## 0.4.0 (2026-12-06)
 
 A plugin that declares no accounts is read and acted on without an `account` (#154). `read`, `readDetail` and `act`
 leave the key out of the method's input when the installed manifest declares no accounts, because the plugin's register

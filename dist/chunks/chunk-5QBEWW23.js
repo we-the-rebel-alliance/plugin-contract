@@ -1,11 +1,11 @@
-// @we-the-rebel-alliance/plugin-contract 0.3.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.0. Built by scripts/build.mjs; do not edit.
 import {
   MAX_CURSOR_LENGTH,
   canonicalScope
-} from "./chunk-FNGZLAFR.js";
+} from "./chunk-EJ4VASOF.js";
 import {
   secretKinds
-} from "./chunk-YHVRME6O.js";
+} from "./chunk-Z7XT3CXX.js";
 
 // src/manifest/types.ts
 var MANIFEST_VERSION = 1;
