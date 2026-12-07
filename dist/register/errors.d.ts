@@ -31,9 +31,10 @@ export declare class RegisterError extends Error {
 /**
  * The one next step for a change the person declined, or that cannot be asked about in this run (P0-4).
  *
- * It is final on purpose. An earlier wording offered "use a session whose agent allows it", and agents read that as a
- * task: they probed a local port, loopback URLs, other write tools and config files for the same change. Nothing in
- * this run can allow it, so the sentence says so and names the one thing left to do, which is to tell the person.
+ * It is final on purpose. An earlier wording offered another session as a way to allow the same change, and agents read
+ * that as a task: they probed a local port, loopback URLs, other write tools and config files for the same change.
+ * Nothing in this run can allow it, so the sentence says so and names the one thing left to do, which is to tell the
+ * person.
  */
 export declare const DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
 /** Build a refusal, keeping exactly one full stop between its parts. */
