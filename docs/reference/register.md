@@ -93,8 +93,8 @@ POST /api/rpc/<name>/<method>
 { "sessionID": "<session>", "input": <the method's input> }
 ```
 
-The call runs as the session and agent it names, under the agent's rules followed by the session's — the order OpenCode
-uses. The envelope is strict: an unknown key is `rpc.invalid_input`, not silently dropped.
+The call runs as the session and agent it names, under the agent's rules followed by the session's (the order OpenCode
+uses). The envelope is strict: an unknown key is `rpc.invalid_input`, not silently dropped.
 
 Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.4.1 `PermissionDomain.assert`,
 `@opencode/plugin/dist/promise/permission.d.ts`). A tool's `permission` option only hides a fully denied tool and

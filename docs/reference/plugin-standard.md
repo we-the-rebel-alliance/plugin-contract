@@ -18,11 +18,11 @@ One owner per job. A neighbour points to the owner and never claims the job.
 | Find or read past OpenCode sessions | OpenCode's session tools, `opencode.session.search` and `opencode.session.read` (`experimental.sqlite_fts`) | utilities' session stopgaps, for status, spend and exact text only |
 | Remember things across sessions and people | a shared recall service (hosted and shared) | a hosted MCP server's recall text; OpenCode's home recall setting stays off |
 | Scheduled, recurring or event-triggered work | OpenCode automations | boxd `run` (not the default) |
-| Parallel work in OpenCode sessions on other boxd machines | `boxd-plugin` | — |
+| Parallel work in OpenCode sessions on other boxd machines | `boxd-plugin` | none |
 | A helper on the same machine | the `subagent` tool | the `drive-sessions` skill draft, only if an eval shows it helps |
-| Messaging people and their agents | `messaging-plugin` | — |
+| Messaging people and their agents | `messaging-plugin` | none |
 | A third-party service | that service's connector plugin | boxd `run` |
-| Stopgaps for missing OpenCode features | `utilities-plugin` | — |
+| Stopgaps for missing OpenCode features | `utilities-plugin` | none |
 
 ### 0.2 Rules
 
@@ -107,7 +107,7 @@ fetch, and the kit checks that none of it duplicates the kit.
   "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
     "@opencode/plugin": "2.4.1", "@opencode/sdk": "2.4.1", "@opencode/client": "2.4.1",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.1.1",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.4.1",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }

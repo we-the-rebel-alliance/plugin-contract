@@ -97,7 +97,7 @@ kind and namespace, the one-gap rule and the page size.
 A cursor is opaque base64url JSON of at most 1,024 characters, bound to `(plugin, source, account, scope)`. The binding
 is a 16-hex-digit hash inside the cursor, so a cursor from another plugin, source, account or scope is refused as
 `foreign` rather than restarted. The hash catches mix-ups; it is not a signature. A source still checks the state it
-keeps inside the cursor, and the grant — not the cursor — decides what may be read.
+keeps inside the cursor, and the grant (not the cursor) decides what may be read.
 
 An app saves its cursor in the same transaction as the page it accepts. `failed[]` holds the cursor back; `refused[]`
 does not.

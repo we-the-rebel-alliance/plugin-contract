@@ -26,7 +26,7 @@ publishes.
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.1.1` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.4.1` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
@@ -39,8 +39,8 @@ publishes.
   checksums.
 
 - **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
-  imports; [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) pins `v0.1.1` as the starting
-  point. `deploy` runs the plugins, not this package.
+  imports; [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) pins a release tag as the
+  starting point. `deploy` runs the plugins, not this package.
 
 ### The line in code
 

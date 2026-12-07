@@ -39,8 +39,8 @@ ones, because OpenCode's last matching rule wins.
 
 ## Into the agents
 
-`applyAccess` calls `ctx.agent.transform` and inserts the generated rules into each agent after its base allow — the
-first `*` on `*` with effect `allow`. The base allow therefore cannot override a generated `ask` or `deny`, and a rule
+`applyAccess` calls `ctx.agent.transform` and inserts the generated rules into each agent after its base allow (the
+first `*` on `*` with effect `allow`). The base allow therefore cannot override a generated `ask` or `deny`, and a rule
 the person or an app adds later still wins for one method.
 
 The transform runs when the plugin loads. An agent registered later does not receive the rules: OpenCode gives a
@@ -70,15 +70,15 @@ const outcome = await read(host, { installed, source: source.id, grant, consumer
 Each takes the plugin's declared aliases as its last argument: the host reads them from the plugin's own
 `status.accounts` (contract §11), and a fence whose account is not in that list refuses instead of guessing.
 
-- `sessionRules(source, grant, aliases)` — the source's method on `*`, and each dotted operation as `<namespace>.read` on
+- `sessionRules(source, grant, aliases)`: the source's method on `*`, and each dotted operation as `<namespace>.read` on
   `<account>:<operation>`; a bare operation, an MCP tool, as `<server>_<operation>` on `*`.
-- `detailRules(source, detailId, grant, aliases)` — the source's rules plus the detail's declared method.
-- `probeRules(source, account, identityOperations, probeAction?, aliases)` — the probe action and its identity
+- `detailRules(source, detailId, grant, aliases)`: the source's rules plus the detail's declared method.
+- `probeRules(source, account, identityOperations, probeAction?, aliases)`: the probe action and its identity
   operations. `read.probe` passes the `methods.probe` action and the operations that method declares; a caller supplies
   neither.
-- `actSessionRules(manifest, act, grant, phase, aliases)` — deny everything, then allow that phase's method and its
+- `actSessionRules(manifest, act, grant, phase, aliases)`: deny everything, then allow that phase's method and its
   operations; a preview session cannot run the commit, and a commit runs in its own grant fence.
-- `grantCovers(grant, request)` — the grant's source, account and scope cover a read.
+- `grantCovers(grant, request)`: the grant's source, account and scope cover a read.
 
 `operationRule` returns `Checked<PermissionRule>` and refuses an undeclared alias instead of throwing; its last
 argument is `"tool"` for an MCP tool name that contains a dot, and `toolAction(server, tool)` is the one rewrite.

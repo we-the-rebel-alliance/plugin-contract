@@ -16,7 +16,7 @@ import {
 
 ## Aliases
 
-- Pattern: `^[a-z][a-z0-9]{0,31}$` — one lowercase letter, then up to 31 lowercase letters or digits. No underscore.
+- Pattern: `^[a-z][a-z0-9]{0,31}$`: one lowercase letter, then up to 31 lowercase letters or digits. No underscore.
 - The account with no alias is `default`.
 - A hyphen separates the plugin's name from an alias, so an alias itself has none.
 - An alias is the last segment of an integration or MCP server name and the first half of a permission resource
@@ -141,7 +141,7 @@ export async function register(ctx: Plugin.Context, manifest: Manifest, options:
     // Integration: the methods this plugin offers on each integration.
     auth: (account, integrationID) => [{ integrationID, method: { type: "key", label: `API key for ${account.alias}` } }],
     // MCP: the server config for each alias.
-    server: (account, name) => ({ type: "remote", url: `https://api.example.com/mcp/${name}`, oauth: true }),
+    server: (account, name) => ({ type: "remote", url: `https://api.example.com/mcp/${name}`, oauth: {} }),
   })
   for (const problem of result.problems) ctx.storage /* or the plugin's own log */ // record it for status
 }

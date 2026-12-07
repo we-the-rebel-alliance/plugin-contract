@@ -90,7 +90,7 @@ if (!outcome.ok) {
 
 What `read` checks before it calls anything: the source is declared, the grant is this consumer's for the installed
 manifest hash, the person has not turned the source off, the requested scope is inside the grant, and the inputs suit
-the source — an events read may carry `cursor`, `since`, `limit` and `thumbnails`; a snapshot read may carry `params`,
+the source: an events read may carry `cursor`, `since`, `limit` and `thumbnails`; a snapshot read may carry `params`,
 each checked against the source's declaration and JSON Schema, and `pick`, whose paths must be in its output schema.
 The answer is checked for its account, `trust: "untrusted"`, its size against the source's `maxBytes`, and its page or
 output shape. A refused or failed read is a value, never a throw.
@@ -304,7 +304,7 @@ exact `{ planId }`, with `cfm: true` when the person confirmed the act. Contract
 non-`local` effect; the plugin's `register` requires it on every non-read grant it verifies. The grant is short-lived
 and single-use; the plugin's `register` records its `jti` in a durable store.
 
-**The commit.** `act` takes `planId` and `grantToken` — no input, and no `confirmation`. It calls the action's
+**The commit.** `act` takes `planId` and `grantToken`, with no input and no `confirmation`. It calls the action's
 `commits` method with exactly `{ planId }`, carrying grant and consumer in the RPC envelope
 (`{ sessionID, input: { planId }, grant, consumer }`), in the **commit fence**: deny everything, then allow the commit
 method and its declared operations for the granted account. A handler's inner call outside that grant is denied, as is

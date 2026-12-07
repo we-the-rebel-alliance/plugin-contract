@@ -10,7 +10,7 @@ contract version in its `package.json`, and ships `conformance.json` and `SHA256
 `in progress` are not a conformance claim; `failing` means a tag that passed before no longer does. A plugin that does
 not reach `supported` is not listed as supported under this contract version.
 
-Contract: `plugin-contract` **v0.1.1**. OpenCode: **2.4.1** (`>=2.4.1 <2.5.0`; `tested: [2.4.1]`).
+Contract: `plugin-contract` **v0.4.1**. OpenCode: **2.4.1** (`>=2.4.1 <2.5.0`; `tested: [2.4.1]`).
 
 Legend:
 - **Tag:** the plugin's released tag the row was read at: `v<version>` from its `package.json`.
@@ -70,7 +70,7 @@ Legend:
 | inference | `inference-plugin` | v0.0.2 | integration (profile per alias) | none | send | none | none | C | supported |
 | browse | `browse-plugin` | v0.0.2 | none | none | write, share, delete, export, admin | none | none | C | supported |
 | utilities | `utilities-plugin` | v0.0.3 | none | none | write, delete, export, admin | none | none | C | supported |
-| voice | `voice-plugin` | v0.0.2 | none | none | write | none | none | C | supported |
+| speech | `speech-plugin` | v0.0.3 | none | none | write | none | none | C | supported |
 | catalog | `catalog-plugin` | v0.0.2 | none | none | write | none | none | 6 | supported |
 
 ## Built on the company's MCP server
@@ -103,7 +103,7 @@ Legend:
 | inference | OpenRouter | none for typed extraction | **no server to build on**: [OpenRouter's MCP server](https://openrouter.ai/docs/guides/overview/mcp-server) tests prompts and live data, not typed extraction |
 | browse | none (ours) | none | **no server to build on**: our own code, the browse extension |
 | utilities | none (ours) | none | **no server to build on**: our own code |
-| voice | none (ours) | none | **no server to build on**: our own code |
+| speech | none (ours) | none | **no server to build on**: our own code |
 | catalog | none (ours) | none | **no server to build on**: our own code |
 
 ## Not on the contract

@@ -5,7 +5,7 @@ bound to `(plugin, source, account, scope)`. A source includes it on every page;
 A cursor from another plugin, source, account or scope is refused as `foreign`, never restarted silently.
 
 The binding hash catches mix-ups; it is not a signature. A source still checks the state it keeps inside the cursor, and
-the grant — not the cursor — decides what may be read. See [events](events.md) for the page and the read.
+the grant (not the cursor) decides what may be read. See [events](events.md) for the page and the read.
 
 ```js
 import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"

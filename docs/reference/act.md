@@ -19,7 +19,7 @@ defaulted.
    it. `reaches` and `changes` are checked for one confirm screen.
 3. A **commit** needs the `planId` the preview answered and a non-empty `grantToken`; either one missing is
    `PERMISSION_DENIED` before any call, and a commit that carries `input` is `SCHEMA_VIOLATION`. The commit calls the
-   action's commit method — the one declared `commits: "<preview>"` — with exactly `{ planId }`, in the commit's own
+   action's commit method (the one declared `commits: "<preview>"`) with exactly `{ planId }`, in the commit's own
    session fence (`actSessionRules(…, "commit", …)`), and sends `grant` and `consumer` in the RPC envelope. The
    commit's answer is checked like a preview's: `trust`, its size, `output` against the act's output schema, and its
    account.
