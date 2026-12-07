@@ -43,7 +43,7 @@ const ROWS: Record<string, string[]> = {
   inference: ["inference", "`inference-plugin`", "v0.0.2", "integration (profile per alias)", "none", "send", "none", "none", "C", "supported"],
   browse: ["browse", "`browse-plugin`", "v0.0.2", "none", "none", "write, share, delete, export, admin", "none", "none", "C", "supported"],
   utilities: ["utilities", "`utilities-plugin`", "v0.0.3", "none", "none", "write, delete, export, admin", "none", "none", "C", "supported"],
-  voice: ["voice", "`voice-plugin`", "v0.0.2", "none", "none", "write", "none", "none", "C", "supported"],
+  speech: ["speech", "`speech-plugin`", "v0.0.3", "none", "none", "write", "none", "none", "C", "supported"],
   catalog: ["catalog", "`catalog-plugin`", "v0.0.2", "none", "none", "write", "none", "none", "6", "supported"],
 }
 
@@ -70,13 +70,13 @@ function pluginRows(text: string): string[][] {
 const MCP_PLUGINS = [
   "affinity", "ashby", "bigquery", "boxd", "browse", "catalog", "charts", "colab", "databricks", "docusign",
   "elevenlabs", "github", "granola", "gws", "inference", "jira", "linear", "metaview", "notion",
-  "openrouter", "plaud", "slack", "specter", "tavily", "utilities", "voice", "wisprflow", "x",
+  "openrouter", "plaud", "slack", "specter", "speech", "tavily", "utilities", "wisprflow", "x",
 ]
 const BUILT_ON = [
   "affinity", "ashby", "colab", "docusign", "elevenlabs", "github", "granola", "gws", "jira", "linear",
   "metaview", "notion", "openrouter", "plaud", "slack", "specter", "tavily", "wisprflow", "x",
 ]
-const NO_SERVER = ["bigquery", "boxd", "browse", "catalog", "charts", "databricks", "inference", "utilities", "voice"]
+const NO_SERVER = ["bigquery", "boxd", "browse", "catalog", "charts", "databricks", "inference", "speech", "utilities"]
 
 const STATUSES = ["planned", "in progress", "supported", "failing"]
 
@@ -103,7 +103,7 @@ describe("the SUPPORTED.md matrix", () => {
   })
 
   test("names the contract version every row was read at", () => {
-    assert.match(matrix, /^Contract: `plugin-contract` \*\*v0\.1\.1\*\*\./m)
+    assert.match(matrix, /^Contract: `plugin-contract` \*\*v0\.4\.1\*\*\./m)
   })
 
   test("every row names a released tag", () => {
