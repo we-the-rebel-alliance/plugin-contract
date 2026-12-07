@@ -22,9 +22,9 @@ describe("the T1 runtime gate", () => {
     Object.defineProperty(process.versions, "node", { value: "22.0.0", configurable: true })
     Object.defineProperty(process.versions, "bun", { value: undefined, configurable: true })
     try {
-      const viaT1 = await t1(fixtureDirectory, "2.4.1")
+      const viaT1 = await t1(fixtureDirectory, "2.4.5")
       assert.equal(viaT1.some((entry) => entry.id === "T1.host-unavailable" && entry.level === "error" && entry.message === "T1 needs Node 24 or Bun"), true)
-      const report = await runConformance(fixtureDirectory, { hosts: ["2.4.1"] })
+      const report = await runConformance(fixtureDirectory, { hosts: ["2.4.5"] })
       assert.equal(report.ok, false)
       assert.equal(report.findings.some((entry) => entry.id === "T1.host-unavailable" && entry.level === "error"), true)
     } finally {

@@ -57,7 +57,7 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | Check | Proves |
 |---|---|
 | `T1.load` | the package's server entry imports and exports `Plugin.define({ id, setup })` |
-| `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.4.1 are installed as the plugin repository's devDependencies |
+| `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.4.5 are installed as the plugin repository's devDependencies |
 | `T1.host-unavailable` | T1 ran on Node 24 or Bun; on Node 22 the embedded host cannot parse `await using`, and this is an error |
 | `T1.id` | the plugin's id is `capabilities.plugin.name` |
 | `T1.doors` | every non-MCP method is an agent tool with permission `<name>.<method>` and an RPC method under id `<name>`, and nothing else is registered |
@@ -73,13 +73,13 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | `T1.unsupported-host` | a release outside `>=2.4.1 <2.5.0` is refused with `HOST_UNTESTED` and a next step |
 
 T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
-`dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.4.1 host: it creates a session, prompts once so the
+`dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.4.5 host: it creates a session, prompts once so the
 plugin instance activates, waits for the plugin list, and records the real `ctx` registrations. It imports no private
 OpenCode code. The host harness lives in `src/internal/host/` and is owned by conformance; `plugin-kit` is to import this module rather than carry a copy. It
 handles the six 2.4 behaviours standard §8 lists: activation before the first RPC, the embedded host never running
 automations, no `experimental.schedule`, MCP `server/discover` with 401/403 final, nested Code Mode call ids, and a
 turn's first tool step arriving before the start. A plugin repository carries `@opencode/plugin` and `@opencode/sdk`
-2.4.1 as devDependencies (standard §3); `dist/` still bundles neither.
+2.4.5 as devDependencies (standard §3); `dist/` still bundles neither.
 
 ## The declaration
 

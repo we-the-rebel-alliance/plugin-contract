@@ -35,6 +35,7 @@ import {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
+  isSharePreview,
   type ActionItem,
   type InstalledManifest,
   type Manifest,
@@ -420,7 +421,7 @@ function optionProblems(schema: unknown): { path: string[]; message: string }[] 
 const versionField = z.literal(MANIFEST_VERSION)
 const optionsField = z.record(z.string(), z.unknown()).describe("JSON Schema 2020-12 of the plugin's options. It must include access.")
 /**
- * OpenCode 2.4.1's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
+ * OpenCode 2.4.5's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
  * `_` and `-` becomes `_`. Two MCP tool names that normalise to the same effective action would collide on the host, so
  * a manifest refuses both, at both declared names. The comparison folds case because OpenCode's permission matcher is
  * case-insensitive on Windows (`core/src/util/wildcard.ts`; the installed `chunks/model-resolver-rv14dqc6.js:17` adds
@@ -580,7 +581,13 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
     if (named !== "*") {
       if (/^(?:delete|remove)_/.test(named) && record["class"] !== "delete") issue(["methods", methodNameValue, "class"], "a delete_* or remove_* method must be class delete")
       if (/^(?:send|post)_/.test(named) && record["class"] !== "send") issue(["methods", methodNameValue, "class"], "a send_* or post_* method must be class send")
-      if (/^share_/.test(named) && record["class"] !== "share") issue(["methods", methodNameValue, "class"], "a share_* method must be class share")
+      // A share preview writes nothing, so it may be class read; every other share_* method widens access and is class share.
+      if (/^share_/.test(named)) {
+        const allowed = isSharePreview(methodNameValue) ? (record["class"] === "read" || record["class"] === "share") : record["class"] === "share"
+        if (!allowed) {
+          issue(["methods", methodNameValue, "class"], isSharePreview(methodNameValue) ? "a share_* preview method must be class read or class share" : "a share_* method must be class share")
+        }
+      }
     }
   }
   if (pinned > 1) issue(["methods"], "at most one method may be pinned")

@@ -1,6 +1,6 @@
 /**
  * A plugin for the sign-in conformance test: methods of every kind, so the test reads OpenCode's own list, starts each
- * kind of OAuth attempt and settles it through the real 2.4.1 routes. It is a test fixture, not a plugin to install.
+ * kind of OAuth attempt and settles it through the real 2.4.5 routes. It is a test fixture, not a plugin to install.
  */
 
 const credential = (methodID) => ({ type: "oauth", methodID, access: "access", refresh: "refresh", expires: 0 })

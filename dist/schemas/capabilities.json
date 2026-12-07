@@ -89,7 +89,7 @@
                 "minLength": 1,
                 "maxLength": 40
               },
-              "description": "The OpenCode releases CI ran. It includes 2.4.1."
+              "description": "The OpenCode releases CI ran. It includes 2.4.5."
             }
           },
           "required": [

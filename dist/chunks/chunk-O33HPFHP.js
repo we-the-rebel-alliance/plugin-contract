@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
 
 // src/grant/constants.ts
 var GRANT_TYP = "plugin-contract-act+jwt";

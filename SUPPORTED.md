@@ -10,7 +10,7 @@ contract version in its `package.json`, and ships `conformance.json` and `SHA256
 `in progress` are not a conformance claim; `failing` means a tag that passed before no longer does. A plugin that does
 not reach `supported` is not listed as supported under this contract version.
 
-Contract: `plugin-contract` **v0.4.2**. OpenCode: **2.4.1** (`>=2.4.1 <2.5.0`; `tested: [2.4.1]`).
+Contract: `plugin-contract` **v0.4.3**. OpenCode: **2.4.5** (`>=2.4.1 <2.5.0`; `tested: [2.4.5]`).
 
 Legend:
 - **Tag:** the plugin's released tag the row was read at: `v<version>` from its `package.json`.

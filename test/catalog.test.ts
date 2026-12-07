@@ -48,7 +48,7 @@ function installRegistry(cache: string, key: string, generation: string, name = 
   return directory
 }
 
-/** The cache key 2.4.1 builds for a Git target: `git-<slug>-<sha256(target)[0..12]>`. */
+/** The cache key 2.4.5 builds for a Git target: `git-<slug>-<sha256(target)[0..12]>`. */
 const gitKey = (target: string, slug: string) => `git-${slug}-${createHash("sha256").update(target).digest("hex").slice(0, 12)}`
 
 const active = (source: HostPlugin["source"]): HostPlugin => ({ state: { status: "active" }, source })
@@ -56,7 +56,7 @@ const active = (source: HostPlugin["source"]): HostPlugin => ({ state: { status:
 const hostOf = (data: readonly HostPlugin[]): CatalogHost => ({ plugin: { list: async () => ({ data }) } })
 
 describe("listInstalledPlugins", () => {
-  test("locates scoped and unscoped registry packages in the 2.4.1 cache", async () => {
+  test("locates scoped and unscoped registry packages in the 2.4.5 cache", async () => {
     const cache = join(scratch, "registry", "opencode")
     const scopedTarget = "@example/demo@1.0.0"
     const scoped = installRegistry(cache, scopedTarget, "1700000000000", "@example/demo", "1.0.0")
@@ -84,7 +84,7 @@ describe("listInstalledPlugins", () => {
     }
   })
 
-  test("locates a Git target by its 2.4.1 key and the generation's dependency name", async () => {
+  test("locates a Git target by its 2.4.5 key and the generation's dependency name", async () => {
     const cache = join(scratch, "git", "opencode")
     const target = "github:example/checkout#v1.0.0"
     const key = gitKey(target, "checkout")

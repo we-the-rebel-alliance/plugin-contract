@@ -1,7 +1,7 @@
 /**
- * The one permission gate every door runs (contract §6 and §13; OpenCode 2.4.1 `ctx.permission.assert`).
+ * The one permission gate every door runs (contract §6 and §13; OpenCode 2.4.5 `ctx.permission.assert`).
  *
- * OpenCode 2.4.1's gate is `ctx.permission.assert` (`@opencode/plugin/dist/promise/permission.d.ts`; its input is
+ * OpenCode 2.4.5's gate is `ctx.permission.assert` (`@opencode/plugin/dist/promise/permission.d.ts`; its input is
  * `AssertInput.Encoded` in `dist/permission.d.ts`). A tool's `permission` option only hides a fully denied tool, and
  * `tool.add` adds no ask (`core/src/tool.ts:327,500`; `core/src/tool/AGENTS.md:53-55`;
  * `plugin/src/promise/adapter.ts:574`). So every handler invocation calls `ctx.permission.assert` once, with the
@@ -29,9 +29,9 @@ export interface GateContext {
       readonly save?: readonly string[]
       readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
     }): Promise<void>
-    /** The pending asks of a session; OpenCode 2.4.1's `PermissionDomain.list`. */
+    /** The pending asks of a session; OpenCode 2.4.5's `PermissionDomain.list`. */
     list?(input: { readonly sessionID: string }): Promise<readonly { readonly id: string; readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string } | undefined }[]>
-    /** Answer a pending ask; a cancellation answers `reject`. OpenCode 2.4.1's `PermissionDomain.reply`. */
+    /** Answer a pending ask; a cancellation answers `reject`. OpenCode 2.4.5's `PermissionDomain.reply`. */
     reply?(input: { readonly sessionID: string; readonly requestID: string; readonly decision: "reject"; readonly message?: string | undefined }): Promise<void>
   }
 }

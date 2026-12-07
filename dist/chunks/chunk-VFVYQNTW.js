@@ -1,26 +1,26 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-3Q6PSRWT.js";
+} from "./chunk-Q55VFAHJ.js";
 import {
   acceptAnswer
-} from "./chunk-6PLUTZM2.js";
+} from "./chunk-J2T2SH5H.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-E7NQCYMO.js";
+} from "./chunk-IS4OPD7J.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-7JVRVNHI.js";
+} from "./chunk-NF6PYFGU.js";
 import {
   checkOutput
-} from "./chunk-OCOWT7XE.js";
+} from "./chunk-PQKRJJSL.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -36,10 +36,10 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-FUFGX5QL.js";
+} from "./chunk-2QQ36JYW.js";
 import {
   paramSchemaProblems
-} from "./chunk-W45KMRXY.js";
+} from "./chunk-X3AUPBKL.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -48,16 +48,16 @@ import {
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-K3L3JPQG.js";
+} from "./chunk-5T6HLVLS.js";
 import {
   validateEvent
-} from "./chunk-UAF2GU7C.js";
+} from "./chunk-RYXFJ53Z.js";
 import {
   secretKinds
-} from "./chunk-URWLXJUP.js";
+} from "./chunk-PLIGXT35.js";
 import {
   fromJSONSchema
-} from "./chunk-O7L24WHY.js";
+} from "./chunk-WCYLXFXK.js";
 
 // src/conformance.ts
 import { resolve } from "node:path";
@@ -11228,6 +11228,20 @@ function automationApi(client) {
   }
   return api;
 }
+async function runAutomation(host, api, id, options = {}) {
+  if (host.kind === "sdk" && options.allowScheduler !== true) {
+    return { status: "skipped", reason: "the embedded @opencode/sdk host never runs automations; only @opencode/server starts the scheduler" };
+  }
+  if (typeof api.run !== "function") {
+    throw new HostError(
+      "HOST_API_GONE",
+      "this host has no experimental.automation.run, which OpenCode 2.4.5 adds",
+      "run the automation with ctx.experimental.automation.run, which posts to /api/experimental/automation/:automationID/run"
+    );
+  }
+  const answer = await api.run(id);
+  return { status: "ran", id: answer?.id ?? id };
+}
 
 // src/internal/host/turn.ts
 var TurnLog = class {
@@ -11304,7 +11318,7 @@ async function load(specifier) {
 }
 async function pluginEntry(directory) {
   const host = await load(PLUGIN_HOST);
-  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.4.1 as a devDependency, and run T1 again");
+  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.4.5 as a devDependency, and run T1 again");
   const resolved = host.resolve({ directory });
   if (resolved.server === void 0) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, 'add an exports["./server"] entry or an index.js to the plugin');
   return { entry: resolved.server, module: await host.load(resolved.server) };
@@ -11345,7 +11359,7 @@ async function createHost(options) {
   }
   const sdk = await load(SDK);
   if (sdk === void 0) {
-    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.4.1");
+    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.4.5");
   }
   const tools = [];
   let namespace;
@@ -11740,7 +11754,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
       return {
         run,
         findings: [
-          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.4.1 as a devDependency and run T1 again.` })
+          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.4.5 as a devDependency and run T1 again.` })
         ]
       };
     }
@@ -12893,7 +12907,7 @@ async function runConformance(pluginDir, options = {}) {
   findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc, { record }));
   const hosts = options.hosts ?? manifest.plugin.host.tested;
   if (hosts.length === 0) {
-    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.4.1"], or run plugin-kit hosts.' }));
+    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.4.5"], or run plugin-kit hosts.' }));
   }
   let namespace;
   for (const host of hosts) {
@@ -12921,6 +12935,7 @@ export {
   mcpAddress,
   createAutomation,
   automationApi,
+  runAutomation,
   TurnLog,
   createHost,
   DOC_FILES,

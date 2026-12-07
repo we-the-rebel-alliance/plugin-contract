@@ -3,7 +3,7 @@
  *
  * OpenCode keeps every sign-in state: this module lists an integration's methods, starts an attempt, reads its status,
  * submits a code and cancels it. It never calls `/complete` to finish an `auto` attempt: that call races a pending
- * attempt and answers 500 (2.2.5 through 2.4.1), and it answers 204 even for a failed attempt. An `auto` attempt is
+ * attempt and answers 500 (2.2.5 through 2.4.5), and it answers 204 even for a failed attempt. An `auto` attempt is
  * settled by its status; a `code` or pasted redirect is submitted with its code and then read to its status.
  */
 import { deviceCode, orderMethods, signInMethod } from "./methods.ts"
@@ -131,7 +131,7 @@ function readData(answer: Answer): { readonly data: unknown } | { readonly refus
     return {
       refused: refused(
         "OpenCode answered without a data envelope",
-        "Check that this is an OpenCode 2.4.1 server, then try again.",
+        "Check that this is an OpenCode 2.4.5 server, then try again.",
       ),
     }
   }
@@ -309,7 +309,7 @@ export function createSignIn(options: SignInOptions): SignInClient {
       const read = readData(answered)
       if ("refused" in read) return read.refused
       if (!Array.isArray(read.data)) {
-        return refused("OpenCode answered the integration list with no list", "Check that this is an OpenCode 2.4.1 server, then try again.")
+        return refused("OpenCode answered the integration list with no list", "Check that this is an OpenCode 2.4.5 server, then try again.")
       }
       const found = read.data.find((entry): entry is Record<string, unknown> => plain(entry) && entry["id"] === integration)
       if (found === undefined) {

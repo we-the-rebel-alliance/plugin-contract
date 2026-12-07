@@ -1,16 +1,16 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
 import {
   MAX_CURSOR_LENGTH,
   canonicalScope
-} from "./chunk-T2KVJ7OM.js";
+} from "./chunk-23XGCXP4.js";
 import {
   secretKinds
-} from "./chunk-URWLXJUP.js";
+} from "./chunk-PLIGXT35.js";
 
 // src/manifest/types.ts
 var MANIFEST_VERSION = 1;
 var OPENCODE_RANGE = ">=2.4.1 <2.5.0";
-var TESTED_OPENCODE = "2.4.1";
+var TESTED_OPENCODE = "2.4.5";
 function hostInRange(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version));
   if (match === null) return false;
@@ -22,6 +22,10 @@ var EXTENSION_KEY = /^x-[a-z][a-z0-9-]*$/;
 var METHOD_CLASSES = ["read", "write", "send", "share", "delete", "export", "admin"];
 var METHOD_ACCOUNTS = ["optional", "none"];
 var METHOD_EFFECTS = ["ask", "deny"];
+function isSharePreview(method) {
+  const bare = method.startsWith("mcp:") ? method.slice("mcp:".length) : method;
+  return /^share_(?:[a-z0-9_]*_)?preview$/.test(bare);
+}
 var ACCOUNT_MECHANISMS = ["integration", "mcp", "local"];
 var SOURCE_KINDS = ["events", "snapshot"];
 var SOURCE_SIGNALS = ["bus", "mcp-events", "webhook"];
@@ -1131,6 +1135,7 @@ export {
   METHOD_CLASSES,
   METHOD_ACCOUNTS,
   METHOD_EFFECTS,
+  isSharePreview,
   ACCOUNT_MECHANISMS,
   SOURCE_KINDS,
   SOURCE_SIGNALS,

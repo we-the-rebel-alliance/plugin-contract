@@ -5,7 +5,7 @@
  *   plugin-kit docs           write the manifest-driven doc sections (--check: report drift only)
  *   plugin-kit record         record provider fixtures, then redact secrets and personal data
  *   plugin-kit conformance    the whole conformance report
- *   plugin-kit hosts          the OpenCode release matrix, [2.4.1]
+ *   plugin-kit hosts          the OpenCode release matrix, [2.4.5]
  *   plugin-kit release <v>    checks, changelog, version, one commit, one tag; CI publishes it
  *   plugin-kit supported      this plugin's SUPPORTED.md row
  *   plugin-kit forbidden      app names, main-branch links, secrets, grant emails

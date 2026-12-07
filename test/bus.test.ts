@@ -231,7 +231,7 @@ describe("the bus writer (contract §10)", () => {
   })
 })
 
-describe("one registration per plugin (OpenCode 2.4.1 RPC)", () => {
+describe("one registration per plugin (OpenCode 2.4.5 RPC)", () => {
   const text = {
     input: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string", minLength: 1 } } },
     output: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } },
@@ -391,7 +391,7 @@ describe("the bus types (contract §3, §10)", () => {
     assert.equal(type, "rpc.slack.changed")
   })
 
-  test("an OpenCode 2.4.1 RpcRegistration is a bus registration", () => {
+  test("an OpenCode 2.4.5 RpcRegistration is a bus registration", () => {
     const definition = {
       id: "slack",
       methods: { status: { input: { type: "object" }, output: { type: "object" } } },

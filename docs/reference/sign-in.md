@@ -53,7 +53,7 @@ URL when its page carries one.
 
 `wait(attempt)` polls the attempt's status until it is `complete`, `failed` or `expired`, or until the caller's
 `AbortSignal` fires. It never calls `/complete` to finish an automatic attempt: that call races a pending `auto`
-attempt and answers 500 (2.2.5 through 2.4.1), and it answers 204 even for a failed attempt. An attempt OpenCode
+attempt and answers 500 (2.2.5 through 2.4.5), and it answers 204 even for a failed attempt. An attempt OpenCode
 has forgotten answers `expired`.
 
 `submit(attempt, code)` sends a code to a `code` attempt, or the redirect URL a browser landed on to an `auto` attempt
@@ -105,13 +105,13 @@ if (started.value.status === "pending") fake.settle({ integration: "demo", attem
   it.
 - A key method can name the key it accepts, a code method the code, and a paste attempt the redirect. Without one, any
   non-empty value is accepted.
-- An empty `complete` on a pending `auto` attempt answers 500, as OpenCode 2.4.1 does, so a test proves the client never
+- An empty `complete` on a pending `auto` attempt answers 500, as OpenCode 2.4.5 does, so a test proves the client never
   sends one.
 
 ## What is proven
 
 The module's tests run against the fake, including malformed answers, a failed attempt, an expired or forgotten
-attempt, an aborted wait, a wrong code and a key. A second test runs the same five calls against the real OpenCode 2.4.1
+attempt, an aborted wait, a wrong code and a key. A second test runs the same five calls against the real OpenCode 2.4.5
 HTTP routes, served in memory by `@opencode/server/fetch` with a fixture plugin loaded through OpenCode's own resolver.
 It runs as `npm run test:sign-in-host`, after the unit tests, so one real host does not compete with them. It proves the
 method order, the device code, an automatic attempt settling by its status, a code attempt, a pasted redirect, and a

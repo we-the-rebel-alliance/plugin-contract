@@ -46,7 +46,7 @@ export function methodAction(name: string, method: string): string {
 }
 
 /**
- * OpenCode 2.4.1's tool-name normalisation: every character outside letters, digits, `_` and `-` becomes `_`
+ * OpenCode 2.4.5's tool-name normalisation: every character outside letters, digits, `_` and `-` becomes `_`
  * (`core/src/tool/runtime.ts:300`; the installed core's `chunks/model-resolver-6zneq7kt.js:220-221`).
  */
 export function normalizeToolName(name: string): string {

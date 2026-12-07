@@ -96,7 +96,7 @@ POST /api/rpc/<name>/<method>
 The call runs as the session and agent it names, under the agent's rules followed by the session's (the order OpenCode
 uses). The envelope is strict: an unknown key is `rpc.invalid_input`, not silently dropped.
 
-Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.4.1 `PermissionDomain.assert`,
+Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.4.5 `PermissionDomain.assert`,
 `@opencode/plugin/dist/promise/permission.d.ts`). A tool's `permission` option only hides a fully denied tool and
 `tool.add` adds no ask, so the register calls the gate itself for every door. A **read** runs when the rules
 allow it, or asks when they say `ask`; a `deny` refuses it. The plugin's own `access` level is final: a method
@@ -277,9 +277,9 @@ const registration = await register(ctx, manifest, handlers, {
 })
 ```
 
-## OpenCode 2.4.1 types
+## OpenCode 2.4.5 types
 
-The register uses only the public plugin context (`@opencode/plugin` 2.4.1): `Plugin.Context.agent`, `.tool`, `.rpc`,
+The register uses only the public plugin context (`@opencode/plugin` 2.4.5): `Plugin.Context.agent`, `.tool`, `.rpc`,
 `.session`, `.permission` and `.options` (`dist/promise/plugin.d.ts`); `setup` returns a cleanup function or nothing. The structural declarations in
 `src/register/*.ts` keep those types out of the published `.d.ts`; the compile-time checks name the host types. The tool
 registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise/tool.d.ts`,

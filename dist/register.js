@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,31 +6,31 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-OVM46HO4.js";
+} from "./chunks/chunk-TMWQUPLN.js";
 import {
   verifyGrant
-} from "./chunks/chunk-3Q6PSRWT.js";
-import "./chunks/chunk-IOGSFXTL.js";
+} from "./chunks/chunk-Q55VFAHJ.js";
+import "./chunks/chunk-O33HPFHP.js";
 import {
   shortfallOf
-} from "./chunks/chunk-VY4R4WCN.js";
+} from "./chunks/chunk-H4TLNUM5.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-E7NQCYMO.js";
+} from "./chunks/chunk-IS4OPD7J.js";
 import {
   manifestHash
-} from "./chunks/chunk-7JVRVNHI.js";
-import "./chunks/chunk-OCOWT7XE.js";
+} from "./chunks/chunk-NF6PYFGU.js";
+import "./chunks/chunk-PQKRJJSL.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
   hostInRange
-} from "./chunks/chunk-FUFGX5QL.js";
-import "./chunks/chunk-T2KVJ7OM.js";
-import "./chunks/chunk-W45KMRXY.js";
+} from "./chunks/chunk-2QQ36JYW.js";
+import "./chunks/chunk-23XGCXP4.js";
+import "./chunks/chunk-X3AUPBKL.js";
 import {
   DEFAULT_ALIAS,
   SHORTFALL_FIXES,
@@ -39,17 +39,17 @@ import {
   pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-K3L3JPQG.js";
+} from "./chunks/chunk-5T6HLVLS.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-UAF2GU7C.js";
+} from "./chunks/chunk-RYXFJ53Z.js";
 import {
   problemsOf
-} from "./chunks/chunk-CFPT2ELY.js";
+} from "./chunks/chunk-4RNXXYWX.js";
 import {
   secretKinds
-} from "./chunks/chunk-URWLXJUP.js";
+} from "./chunks/chunk-PLIGXT35.js";
 import {
   array,
   fromJSONSchema,
@@ -58,8 +58,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-O7L24WHY.js";
-import "./chunks/chunk-SRXKSHWW.js";
+} from "./chunks/chunk-WCYLXFXK.js";
+import "./chunks/chunk-Z2HZIRBK.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -950,7 +950,7 @@ async function register(context, manifest, handlers, wiring = {}) {
 function assertHost(context, manifest) {
   if (hostInRange(context.app.version) || context.options?.["allowUntestedHost"] === true) return;
   throw new Error(
-    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.4.1, or set allowUntestedHost.`
+    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.4.5, or set allowUntestedHost.`
   );
 }
 export {

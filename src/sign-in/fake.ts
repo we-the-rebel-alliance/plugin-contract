@@ -3,7 +3,7 @@
  *
  * It serves `/api/integration` in memory: an integration's methods, an OAuth attempt's start and status, a code or a
  * pasted redirect, a key, and a cancel. An `auto` attempt stays pending until a test settles it, and an empty `complete`
- * on a pending `auto` attempt answers 500, as OpenCode 2.4.1 does. A test can therefore prove that the client never
+ * on a pending `auto` attempt answers 500, as OpenCode 2.4.5 does. A test can therefore prove that the client never
  * finishes an automatic attempt with an empty `/complete`.
  *
  * The fake answers the same `{ location, data }` envelope as OpenCode's server, so the client reads it as it reads a

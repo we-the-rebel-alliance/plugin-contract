@@ -133,7 +133,7 @@ export function toolInputSchema(item: { readonly accounts?: "optional" | "none" 
   const declaresAccount = Object.hasOwn(properties, "account") || required.includes("account")
   if (item.accounts === "optional") {
     if (declaresAccount) throw new Error("register: a method with accounts: optional gets account from the register; remove it from the handler's input schema")
-    // No `pattern`: OpenCode 2.4.1 disables JSON Schema patterns unless a schema is trusted. `accounts` checks the
+    // No `pattern`: OpenCode 2.4.5 disables JSON Schema patterns unless a schema is trusted. `accounts` checks the
     // alias instead, and the description tells the model what one looks like.
     properties["account"] = { type: "string", description: "The account alias, such as work; omit it when the plugin has one account." }
   } else if (declaresAccount) {

@@ -33,9 +33,10 @@ export interface AutomationSpec {
   readonly expires?: string | undefined
 }
 
-/** The one automation call the harness uses. */
+/** The one automation call the harness uses to create an automation, and the one call it uses to run it. */
 export interface AutomationApi {
   create(spec: AutomationSpec): Promise<{ readonly id: string }>
+  run?(id: string): Promise<{ readonly id?: string } | undefined>
 }
 
 /** A client's experimental surface, as much as the harness reads. */
@@ -50,6 +51,9 @@ export interface AutomationClient {
 }
 
 /** The result of asking a host to run an automation. */
+export type AutomationRunResult = { readonly status: "ran"; readonly id: string } | { readonly status: "skipped"; readonly reason: string }
+
+/** The result of asking a host to create an automation. */
 export type AutomationResult = { readonly status: "created"; readonly id: string } | { readonly status: "skipped"; readonly reason: string }
 
 /** Where an automation runs. */
@@ -81,4 +85,25 @@ export function automationApi(client: AutomationClient): AutomationApi {
     )
   }
   return api
+}
+
+/**
+ * Run an automation once, now, through `POST /api/experimental/automation/:automationID/run` (OpenCode 2.4.5).
+ * A host without `run` is a `HOST_API_GONE` that names the 2.4.5 route, so a 2.4.1 host is told what to upgrade
+ * rather than handed an obscure `TypeError`. The embedded `@opencode/sdk` host never runs automations, so a run on it
+ * is skipped unless `allowScheduler` is set, exactly as `createAutomation` is.
+ */
+export async function runAutomation(host: AutomationHost, api: AutomationApi, id: string, options: { readonly allowScheduler?: boolean | undefined } = {}): Promise<AutomationRunResult> {
+  if (host.kind === "sdk" && options.allowScheduler !== true) {
+    return { status: "skipped", reason: "the embedded @opencode/sdk host never runs automations; only @opencode/server starts the scheduler" }
+  }
+  if (typeof api.run !== "function") {
+    throw new HostError(
+      "HOST_API_GONE",
+      "this host has no experimental.automation.run, which OpenCode 2.4.5 adds",
+      "run the automation with ctx.experimental.automation.run, which posts to /api/experimental/automation/:automationID/run",
+    )
+  }
+  const answer = await api.run(id)
+  return { status: "ran", id: answer?.id ?? id }
 }

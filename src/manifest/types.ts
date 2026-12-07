@@ -13,7 +13,7 @@ export const MANIFEST_VERSION = 1 as const
 export const OPENCODE_RANGE = ">=2.4.1 <2.5.0" as const
 
 /** The release the v0 contract is built and tested against (D7). */
-export const TESTED_OPENCODE = "2.4.1" as const
+export const TESTED_OPENCODE = "2.4.5" as const
 
 /**
  * True when `version` is inside the v0 OpenCode range (`>=2.4.1 <2.5.0`). A plugin refuses to start outside it with
@@ -44,6 +44,16 @@ export type MethodAccounts = (typeof METHOD_ACCOUNTS)[number]
 /** A method's optional narrowing of the access setting (§6): ask or deny, never allow. */
 export const METHOD_EFFECTS = ["ask", "deny"] as const
 export type MethodEffect = (typeof METHOD_EFFECTS)[number]
+
+/**
+ * True when a `share_*` method only previews a share, so it is a read rather than a share mutation (§6). A preview
+ * answers a plan and changes no one's access, so `share_preview` and `share_<noun>_preview` declare class `read`, while
+ * `share`, `share_commit` and every other `share_*` method stay class `share`. A name may carry the `mcp:` prefix.
+ */
+export function isSharePreview(method: string): boolean {
+  const bare = method.startsWith("mcp:") ? method.slice("mcp:".length) : method
+  return /^share_(?:[a-z0-9_]*_)?preview$/.test(bare)
+}
 
 /** How a plugin signs in to its accounts (§5). */
 export const ACCOUNT_MECHANISMS = ["integration", "mcp", "local"] as const
@@ -119,7 +129,7 @@ export interface Icon {
 export interface HostRange {
   /** Exactly `>=2.4.1 <2.5.0` in v0. */
   readonly opencode: typeof OPENCODE_RANGE
-  /** The releases CI ran. It includes `2.4.1`. */
+  /** The releases CI ran. It includes `2.4.5`. */
   readonly tested: readonly string[]
 }
 

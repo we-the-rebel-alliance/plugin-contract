@@ -1,5 +1,5 @@
 /**
- * T1, the host gate on the real embedded OpenCode 2.4.1 host.
+ * T1, the host gate on the real embedded OpenCode 2.4.5 host.
  *
  * The plugin is loaded by OpenCode's own resolver and run in the embedded `@opencode/sdk` host (`../host`). T1 does not
  * invent a context: it records what the real `ctx` registered and then checks the record:
@@ -27,12 +27,12 @@ import { error, warning, type Finding } from "./report.ts"
 import { telemetryFindings, telemetryStart } from "./telemetry.ts"
 
 /** The release the contract is built and tested against. */
-export const SUPPORTED_HOST = "2.4.1"
+export const SUPPORTED_HOST = "2.4.5"
 
 /** The first release outside the v0 range, for the unsupported-host check. */
 export const UNSUPPORTED_HOST = "2.5.0"
 
-/** The Node major a real host needs: `@opencode/sdk` 2.4.1 uses `await using`. */
+/** The Node major a real host needs: `@opencode/sdk` 2.4.5 uses `await using`. */
 const nodeMajor = Number(process.versions.node.split(".")[0])
 
 /** The runtime's real-host problem, or undefined when T1 can run. Bun parses `await using` too. */
@@ -97,7 +97,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
         findings: [
           dependency === undefined
             ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." })
-            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.4.1 as a devDependency and run T1 again.` }),
+            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.4.5 as a devDependency and run T1 again.` }),
         ],
       }
     }

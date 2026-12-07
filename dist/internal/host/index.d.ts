@@ -1,5 +1,5 @@
 /**
- * The real OpenCode 2.4.1 host, owned by conformance and used by `plugin-kit`.
+ * The real OpenCode 2.4.5 host, owned by conformance and used by `plugin-kit`.
  *
  * T1 never invents a host context. It loads the plugin with the real `@opencode/plugin` resolver, puts it in the
  * embedded `@opencode/sdk` host, creates a session, prompts once so the SDK acquires the location's plugin instance,
@@ -21,7 +21,7 @@ import type { PermissionRule } from "../../access.js";
 export { waitForActivation, type ActivationOptions } from "./activation.js";
 export { createCodeMode, type CodeModeHarness, type CodeModeSession, type ToolCall, type ToolCallInput, type ToolCallLike } from "./codemode.js";
 export { connectMcpServer, mcpAddress, type McpConnection, type McpProtocol, type McpServerConfig, type McpTransport } from "./mcp.js";
-export { automationApi, createAutomation, type AutomationAction, type AutomationApi, type AutomationClient, type AutomationHost, type AutomationResult, type AutomationSpec, type AutomationTrigger, type HostKind } from "./automation.js";
+export { automationApi, createAutomation, runAutomation, type AutomationAction, type AutomationApi, type AutomationClient, type AutomationHost, type AutomationResult, type AutomationRunResult, type AutomationSpec, type AutomationTrigger, type HostKind } from "./automation.js";
 export { TurnLog, type TurnEvent } from "./turn.js";
 export { HostError } from "./errors.js";
 /** The plugin definition OpenCode loads: `Plugin.define({ id, setup })`. */

@@ -392,7 +392,7 @@ describe("statusAnswer", () => {
     assert.deepEqual(answer, {
       name: "demo",
       version: "1.2.3",
-      host: { version: "2.4.9", range: ">=2.4.1 <2.5.0", tested: ["2.4.1"] },
+      host: { version: "2.4.9", range: ">=2.4.1 <2.5.0", tested: ["2.4.5"] },
       state: "ready",
       accounts: [{ alias: "work", state: "ready", owner: { id: "mailto:ana@example.com", label: "Ana" } }],
       unguardedAgents: [],

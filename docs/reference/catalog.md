@@ -31,20 +31,20 @@ listing.problems            // packages that could not be read, one entry each
 | `source.type` | What the catalog does |
 |---|---|
 | `local` | reads the manifest at `source.path`; a single-file local plugin has no manifest and is reported |
-| `package` | resolves `source.target` through the OpenCode 2.4.1 cache, then reads the manifest |
+| `package` | resolves `source.target` through the OpenCode 2.4.5 cache, then reads the manifest |
 | `builtin`, `sdk` | skipped: there is no package on disk to read |
 
 A plugin whose host state is `failed` is reported with the host's error and reference, never listed as healthy.
 
-### The 2.4.1 cache
+### The 2.4.5 cache
 
-OpenCode 2.4.1 installs package plugins here:
+OpenCode 2.4.5 installs package plugins here:
 
 ```
 <XDG_CACHE_HOME or ~/.cache>/opencode/npm/<key>/<generation>/node_modules/<name>
 ```
 
-The catalog mirrors `@opencode/util@2.4.1` (`dist/npm.js`: `cacheKey`/`key`, `gitSlug`, `directory`, `generations`,
+The catalog mirrors `@opencode/util@2.4.5` (`dist/npm.js`: `cacheKey`/`key`, `gitSlug`, `directory`, `generations`,
 `current`, `installedName`; `dist/global-roots.js`: `cache`):
 
 - **`<key>`** is `name@latest` for a bare registry target, `name@<spec>` for a version, range or tag, and
@@ -65,7 +65,7 @@ not the target is reported, never listed: a cache entry must not be bound to ano
 
 ### What npm reads as a Git target
 
-OpenCode's `parse` calls `npm-package-arg@13.0.2` (`@opencode/util@2.4.1` `dist/npm.js`, `parse` at :44). The catalog
+OpenCode's `parse` calls `npm-package-arg@13.0.2` (`@opencode/util@2.4.5` `dist/npm.js`, `parse` at :44). The catalog
 follows it:
 
 - a plain `https://github.com/owner/repo` (or GitLab, Bitbucket, a gist, or `git.sr.ht`) is `type: "git"`, so its cache

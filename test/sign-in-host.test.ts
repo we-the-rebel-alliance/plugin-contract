@@ -1,5 +1,5 @@
 /**
- * The sign-in client on the real OpenCode 2.4.1 routes.
+ * The sign-in client on the real OpenCode 2.4.5 routes.
  *
  * `@opencode/server/fetch` serves the same HTTP API as `opencode serve`, in memory and without a listener, and loads the
  * fixture plugin through OpenCode's own plugin loader. The client therefore speaks to the real routes: the real method
@@ -81,7 +81,7 @@ async function exercise(client: SignInClient, calls: { method: string; path: str
   if (!after.ok) assert.equal(after.reason, "expired")
 }
 
-describe("the sign-in client on OpenCode 2.4.1", () => {
+describe("the sign-in client on OpenCode 2.4.5", () => {
   test("lists, starts, waits, submits and cancels on the real routes", { timeout: 60_000, skip: skipHost }, async () => {
     const { make } = await import("@opencode/server/fetch")
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-sign-in-"))

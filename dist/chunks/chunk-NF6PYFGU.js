@@ -1,9 +1,9 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-OCOWT7XE.js";
+} from "./chunk-PQKRJJSL.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -27,11 +27,12 @@ import {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
-  isEventKindIn
-} from "./chunk-FUFGX5QL.js";
+  isEventKindIn,
+  isSharePreview
+} from "./chunk-2QQ36JYW.js";
 import {
   paramSchemaProblems
-} from "./chunk-W45KMRXY.js";
+} from "./chunk-X3AUPBKL.js";
 import {
   _enum,
   array,
@@ -47,7 +48,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-O7L24WHY.js";
+} from "./chunk-WCYLXFXK.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -452,7 +453,12 @@ function crossProblems(value, parsed) {
     if (named !== "*") {
       if (/^(?:delete|remove)_/.test(named) && record2["class"] !== "delete") issue(["methods", methodNameValue, "class"], "a delete_* or remove_* method must be class delete");
       if (/^(?:send|post)_/.test(named) && record2["class"] !== "send") issue(["methods", methodNameValue, "class"], "a send_* or post_* method must be class send");
-      if (/^share_/.test(named) && record2["class"] !== "share") issue(["methods", methodNameValue, "class"], "a share_* method must be class share");
+      if (/^share_/.test(named)) {
+        const allowed = isSharePreview(methodNameValue) ? record2["class"] === "read" || record2["class"] === "share" : record2["class"] === "share";
+        if (!allowed) {
+          issue(["methods", methodNameValue, "class"], isSharePreview(methodNameValue) ? "a share_* preview method must be class read or class share" : "a share_* method must be class share");
+        }
+      }
     }
   }
   if (pinned > 1) issue(["methods"], "at most one method may be pinned");

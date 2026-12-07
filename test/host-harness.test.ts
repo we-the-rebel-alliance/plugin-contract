@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import type { Mcp, Plugin } from "@opencode/plugin"
 import type { Tool } from "@opencode/schema/tool"
-import { automationApi, createAutomation, type AutomationApi, type AutomationSpec } from "../src/internal/host/automation.ts"
+import { automationApi, createAutomation, runAutomation, type AutomationApi, type AutomationSpec } from "../src/internal/host/automation.ts"
 import type { ToolCallLike } from "../src/internal/host/codemode.ts"
 import { waitForActivation } from "../src/internal/host/activation.ts"
 import { createCodeMode } from "../src/internal/host/codemode.ts"
@@ -68,6 +68,21 @@ describe("the host harness: automations", () => {
     assert.throws(() => automationApi({ experimental: { schedule: () => undefined } }), /HOST_API_GONE: experimental\.schedule is gone from OpenCode 2\.4\. Next step: /)
     assert.equal(typeof automationApi({ experimental: { automation: { create: async () => ({ id: "aut_1" }) } } }).create, "function")
   })
+  test("the server host runs one through run, and the embedded sdk host skips it", async () => {
+    const ran: string[] = []
+    const api: AutomationApi = { create: async () => ({ id: "aut_1" }), run: async (id) => (ran.push(id), { id }) }
+    assert.deepEqual(await runAutomation({ kind: "server" }, api, "aut_1"), { status: "ran", id: "aut_1" })
+    assert.deepEqual(ran, ["aut_1"])
+    const skipped = await runAutomation({ kind: "sdk" }, api, "aut_2")
+    assert.equal(skipped.status, "skipped")
+    assert.match(skipped.status === "skipped" ? skipped.reason : "", /never runs automations/)
+    assert.deepEqual(ran, ["aut_1"], "the embedded host never runs one")
+    assert.deepEqual(await runAutomation({ kind: "sdk" }, api, "aut_3", { allowScheduler: true }), { status: "ran", id: "aut_3" })
+  })
+  test("a host without run names the 2.4.5 route, instead of a TypeError", async () => {
+    const api: AutomationApi = { create: async () => ({ id: "aut_1" }) }
+    await assert.rejects(runAutomation({ kind: "server" }, api, "aut_1"), /HOST_API_GONE: this host has no experimental\.automation\.run, which OpenCode 2\.4\.5 adds\. Next step: .*\/api\/experimental\/automation\/:automationID\/run/)
+  })
 })
 
 describe("the host harness: MCP discovery", () => {
@@ -119,7 +134,7 @@ describe("the host harness: a turn's first step", () => {
 })
 
 describe("the host harness's real 2.4 types", () => {
-  test("the real Tool.Context, Mcp.ServerConfig and automation create fit without a cast", async () => {
+  test("the real Tool.Context, Mcp.ServerConfig, automation create and run fit without a cast", async () => {
     const asToolCall = (context: Tool.Context): ToolCallLike => context
     void asToolCall
     const server: Mcp.ServerConfig = { type: "remote", url: "https://mcp.example.test", protocol: "legacy" }
@@ -129,5 +144,9 @@ describe("the host harness's real 2.4 types", () => {
     }
     const accepts: AutomationApi = { create }
     assert.equal(typeof accepts.create, "function")
+    // OpenCode 2.4.5 answers POST /api/experimental/automation/:automationID/run with an AutomationInfo whose id is the
+    // automation's own; the harness accepts that call structurally as `run?(id) => { id }`.
+    const withRun: AutomationApi = { create, run: async (id: string) => ({ id }) }
+    assert.equal(typeof withRun.run, "function")
   })
 })

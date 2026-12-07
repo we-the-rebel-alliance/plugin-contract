@@ -33,7 +33,7 @@ not fall back to a wider level.
 The rule for a plugin's own method is its permission action, `<name>.<method>`, on `*`. A pass-through MCP method
 (`mcp:<tool>` or `mcp:*`) is the MCP tool's action, `<server>_<tool>`, on `*`, one rule per alias: `<name>_<tool>` for
 `default` and `<name>-<alias>_<tool>` for any other. A rule for `work` can never reach another alias's tools. The tool
-name is rewritten exactly as OpenCode 2.4.1 rewrites it (`core/src/tool/runtime.ts:300`): `mcp:files.delete` on server
+name is rewritten exactly as OpenCode 2.4.5 rewrites it (`core/src/tool/runtime.ts:300`): `mcp:files.delete` on server
 `demo-work` is `demo-work_files_delete`, and `mcp:*` keeps its wildcard. Wildcard rules are emitted before specific
 ones, because OpenCode's last matching rule wins.
 
