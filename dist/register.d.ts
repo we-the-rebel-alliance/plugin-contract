@@ -22,6 +22,6 @@ export { methodEntries } from "./register/handlers.js";
 export type { Door, HandlerTable, MethodCall, MethodEntry, MethodHandler } from "./register/handlers.js";
 export { COMMIT_INPUT, PLAN_OUTPUT } from "./register/validate.js";
 export { PLAN_MAX_BYTES } from "./register/plans.js";
-export { refusal, refusalOf, RegisterError } from "./register/errors.js";
+export { refusal, refusalOf, RegisterError, declined, DECLINED_NEXT_STEP } from "./register/errors.js";
 export type { Refusal } from "./register/errors.js";
 export type { GrantWiring } from "./register/rpc.js";

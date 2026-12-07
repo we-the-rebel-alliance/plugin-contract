@@ -298,6 +298,27 @@ describe("the manifest", () => {
     assert.deepEqual(problems(manifest((m) => (m.sources[0].thumbnails = true))), [])
   })
 
+  test("commit naming: plan_<action> then commit_<action> is the convention both names satisfy (P1-3)", () => {
+    // The canonical pair: the same <action> in the plan and its commit, which is what every new plugin uses.
+    const named = manifest((m) => {
+      m.methods.plan_send_invoice = { class: "read", plans: true, accounts: "none" }
+      m.methods.commit_send_invoice = { class: "send", commits: "plan_send_invoice", accounts: "none" }
+    })
+    assert.deepEqual(problems(named), [], "a plan_<action> and commit_<action> pair validates unchanged")
+    // The convention is not a rule: a plugin that already ships another commit name keeps it and still validates.
+    assert.deepEqual(problems(manifest()), [], "the legacy send_message commit still validates")
+    // The manifest carries the pair's shape, so a peer reads the same <action> from both. This is the name check the
+    // convention expects, and nothing in manifestProblems enforces it, because that would break a shipped name.
+    const isConventional = (plan: string, commit: string): boolean => {
+      const prefix = "plan_"
+      if (!plan.startsWith(prefix) || !commit.startsWith("commit_")) return false
+      return plan.slice(prefix.length) === commit.slice("commit_".length)
+    }
+    assert.equal(isConventional("plan_send_invoice", "commit_send_invoice"), true)
+    assert.equal(isConventional("plan_send_invoice", "send_invoice"), false, "a bare verb is not the commit_ form")
+    assert.equal(isConventional("plan_send_invoice", "commit_send_other"), false, "the <action> must match")
+  })
+
   test("actions: two different declared methods, and two JSON Schemas", () => {
     has(manifest((m) => (m.actions[0].id = "other.send")), "capabilities.actions[0].id")
     has(manifest((m) => (m.actions[0].preview = "send_message")), "capabilities.actions[0].commit")

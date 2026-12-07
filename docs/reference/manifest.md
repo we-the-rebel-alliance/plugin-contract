@@ -183,6 +183,14 @@ Rules:
 
 - `status` is required on every plugin; `probe` is required on every plugin that declares `accounts` (§11).
 - A `commits` target exists, declares `plans: true`, and is not the method itself. A method cannot both plan and commit.
+- **Commit naming (P1-3):** a commit method is named `commit_<action>`, and the plan it commits is `plan_<action>`, with
+  the same `<action>` in both, such as `plan_send_invoice` and `commit_send_invoice`. The pair reads as one change in
+  an audit, a session rule and a tool listing, and a reviewer can tell a commit from another write by its name alone.
+  `<action>` names the change, not the provider call: `commit_archive_thread`, never `commit_archiveThread` or
+  `commit_archive_endpoint`. This is a convention, not a validation rule, so a plugin that already ships `write_note` or
+  `send_message` as its commit keeps that name and stays valid; a new plugin, and a new method in an existing plugin, uses
+  the `commit_<action>` form. The class rules above still decide the class from the change itself: a method that sends
+  someone a message is class `send` whatever its name, and a name never overrides the class.
 - At most one method has `pinned: true`. None by default. A pin is allowed only when session data shows most of a
   plugin's sessions call it, and its signature stays within about 1,000 tokens.
 - `delete_*` and `remove_*` are class `delete`; `send_*` and `post_*` are class `send`; `share_*` is class `share`

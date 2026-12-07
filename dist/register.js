@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,31 +6,31 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-XVN4GSDU.js";
+} from "./chunks/chunk-OVM46HO4.js";
 import {
   verifyGrant
-} from "./chunks/chunk-47PWTUDC.js";
-import "./chunks/chunk-GI324UNY.js";
+} from "./chunks/chunk-3Q6PSRWT.js";
+import "./chunks/chunk-IOGSFXTL.js";
 import {
   shortfallOf
-} from "./chunks/chunk-6D6GHXBF.js";
+} from "./chunks/chunk-VY4R4WCN.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-ZHJZQUR2.js";
+} from "./chunks/chunk-E7NQCYMO.js";
 import {
   manifestHash
-} from "./chunks/chunk-4UPL5KKJ.js";
-import "./chunks/chunk-4HSQ6CYT.js";
+} from "./chunks/chunk-7JVRVNHI.js";
+import "./chunks/chunk-OCOWT7XE.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
   hostInRange
-} from "./chunks/chunk-FS3ENH24.js";
-import "./chunks/chunk-3JYN2K7M.js";
-import "./chunks/chunk-2Y2SAKPR.js";
+} from "./chunks/chunk-FUFGX5QL.js";
+import "./chunks/chunk-T2KVJ7OM.js";
+import "./chunks/chunk-W45KMRXY.js";
 import {
   DEFAULT_ALIAS,
   SHORTFALL_FIXES,
@@ -39,17 +39,17 @@ import {
   pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-6SGGT6ZK.js";
+} from "./chunks/chunk-K3L3JPQG.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-NUAOVA2P.js";
+} from "./chunks/chunk-UAF2GU7C.js";
 import {
   problemsOf
-} from "./chunks/chunk-ZLROGXFB.js";
+} from "./chunks/chunk-CFPT2ELY.js";
 import {
   secretKinds
-} from "./chunks/chunk-2NZIV6XM.js";
+} from "./chunks/chunk-URWLXJUP.js";
 import {
   array,
   fromJSONSchema,
@@ -58,8 +58,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-JDJYIB3A.js";
-import "./chunks/chunk-DL5S7ICK.js";
+} from "./chunks/chunk-O7L24WHY.js";
+import "./chunks/chunk-SRXKSHWW.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -79,9 +79,13 @@ function carried(code, details) {
   const shortfall = shortfallOf(details.shortfall);
   return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
 }
+var DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
 function refusal(code, what, next, details = {}) {
   const clean = what.replace(/[.\s]+$/, "");
   return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) };
+}
+function declined(what) {
+  return refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP);
 }
 function refuse(code, what, next, details = {}) {
   throw new RegisterError(refusal(code, what, next, details));
@@ -110,7 +114,7 @@ function permissionRefusal(error, what) {
   const own = refusalOf(error);
   if (own) return own;
   const message = (error instanceof Error ? error.message.split(/\r?\n/, 1)[0] : String(error)) ?? String(error);
-  return refusal("PERMISSION_DENIED", `${what} was refused: ${redactReason(message)}`, "Ask the person to allow it, or use a session whose agent allows it.");
+  return declined(`${what} was refused: ${redactReason(message)}`);
 }
 function reasonOf(error) {
   return redactReason(error instanceof Error ? error.message : String(error));
@@ -621,7 +625,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent;
     const nonRead = entry.item.class !== "read";
     if (entry.item.effect === "deny") {
-      throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is off under the plugin's access setting`, "Change the method's effect or the plugin's access setting."));
+      throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`));
     }
     const callID = `rpc:${randomUUID2()}`;
     let gated = false;
@@ -629,7 +633,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     let readAllowedBy = "rule";
     if (nonRead) {
       if (level === "read-only") {
-        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is a ${entry.item.class} and the plugin's access is read-only`, "Set access to ask-changes, or use the agent tool in a session that allows it."));
+        throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and the plugin's access is read-only`));
       }
       if (raw["grant"] !== void 0) {
         if (wiring === void 0) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."));
@@ -641,7 +645,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
           throw new RegisterError(failure);
         }
         if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
-          throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is denied for this session's agent`, "Use a session whose agent allows it."));
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
         }
         trace.allowedBy = "grant";
         gated = true;
@@ -652,7 +656,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         if (effect === "allow") {
           await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false });
           gated = true;
-          throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is a ${entry.item.class} and an allow rule is not a confirmation for RPC`, "A non-read method over RPC needs a permission ask or a host-signed action grant."));
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and an allow rule is not a confirmation for RPC`));
         }
         fresh = effect === "ask";
       }
@@ -951,10 +955,12 @@ function assertHost(context, manifest) {
 }
 export {
   COMMIT_INPUT,
+  DECLINED_NEXT_STEP,
   PLAN_MAX_BYTES,
   PLAN_OUTPUT,
   RegisterError,
   assertHost,
+  declined,
   methodEntries,
   refusal,
   refusalOf,

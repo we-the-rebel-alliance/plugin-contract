@@ -28,8 +28,20 @@ export declare class RegisterError extends Error {
     readonly refusal: Refusal;
     constructor(refusal: Refusal);
 }
+/**
+ * The one next step for a change the person declined, or that cannot be asked about in this run (P0-4).
+ *
+ * It is final on purpose. An earlier wording offered "use a session whose agent allows it", and agents read that as a
+ * task: they probed a local port, loopback URLs, other write tools and config files for the same change. Nothing in
+ * this run can allow it, so the sentence says so and names the one thing left to do, which is to tell the person.
+ */
+export declare const DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
 /** Build a refusal, keeping exactly one full stop between its parts. */
 export declare function refusal(code: ErrorCode, what: string, next: string, details?: Pick<Refusal, "account" | "shortfall">): Refusal;
+/** A change that will not run in this run: `PERMISSION_DENIED` with the final next step, so no caller looks for a way. */
+export declare function declined(what: string): Refusal;
+/** The refusal a declined change throws. */
+export declare function refuseDeclined(what: string): never;
 /** Throw a refusal. A `SCOPE_MISSING` refusal carries the account and its shortfall. */
 export declare function refuse(code: ErrorCode, what: string, next: string, details?: Pick<Refusal, "account" | "shortfall">): never;
 /**

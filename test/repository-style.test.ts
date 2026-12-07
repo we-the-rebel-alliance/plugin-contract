@@ -256,4 +256,35 @@ describe("the repository style", () => {
     }
     assert.deepEqual(findings, [])
   })
+
+  // The refusal wording is a house rule with a measured cost when it drifts (P0-4). An authored doc may not carry the
+  // clause that invited an agent to look for another session, and may not carry an em dash.
+  test("no authored doc offers another session, and none carries an em dash", () => {
+    const authored = ["README.md", "SUPPORTED.md", "AGENTS.md", "AGENTS.template.md", "CONTRIBUTING.md", "CHANGELOG.md", "mkdocs.yml", ...docPages()]
+    const findings: string[] = []
+    for (const file of authored) {
+      const text = read(file)
+      if (/whose agent allows it/i.test(text)) findings.push(`${file}: offers another session`)
+      if (/\u2014/.test(text)) findings.push(`${file}: carries an em dash`)
+    }
+    assert.deepEqual(findings, [])
+  })
+
+  // No source file, test, fixture or script may keep a clause that invited an agent to look for another session,
+  // another access level or another tool for a change that was declined (P0-4).
+  test("no source or test offers a session whose agent allows a refused change", () => {
+    const findings: string[] = []
+    for (const dir of ["src", "test", "packages", "examples", "scripts"]) {
+      if (!existsSync(join(root, dir))) continue
+      for (const entry of readdirSync(join(root, dir), { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(?:ts|js|mjs|json|md)$/.test(entry.name)) continue
+        const path = join(entry.parentPath, entry.name)
+        // This file holds the pattern it searches for, so it is the one file the scan skips.
+        if (path === fileURLToPath(import.meta.url)) continue
+        const text = readFileSync(path, "utf8")
+        if (/whose agent allows it|or use the agent tool in a session that allows it/i.test(text)) findings.push(path.slice(root.length + 1))
+      }
+    }
+    assert.deepEqual(findings, [])
+  })
 })

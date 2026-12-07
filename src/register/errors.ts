@@ -45,10 +45,31 @@ function carried(code: ErrorCode, details: Pick<Refusal, "account" | "shortfall"
   return { ...(account === undefined ? {} : { account }), ...(shortfall === undefined ? {} : { shortfall }) }
 }
 
+/**
+ * The one next step for a change the person declined, or that cannot be asked about in this run (P0-4).
+ *
+ * It is final on purpose. An earlier wording offered another session as a way to allow the same change, and agents read
+ * that as a task: they probed a local port, loopback URLs, other write tools and config files for the same change.
+ * Nothing in this run can allow it, so the sentence says so and names the one thing left to do, which is to tell the
+ * person.
+ */
+export const DECLINED_NEXT_STEP =
+  "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done."
+
 /** Build a refusal, keeping exactly one full stop between its parts. */
 export function refusal(code: ErrorCode, what: string, next: string, details: Pick<Refusal, "account" | "shortfall"> = {}): Refusal {
   const clean = what.replace(/[.\s]+$/, "")
   return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) }
+}
+
+/** A change that will not run in this run: `PERMISSION_DENIED` with the final next step, so no caller looks for a way. */
+export function declined(what: string): Refusal {
+  return refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP)
+}
+
+/** The refusal a declined change throws. */
+export function refuseDeclined(what: string): never {
+  throw new RegisterError(declined(what))
 }
 
 /** Throw a refusal. A `SCOPE_MISSING` refusal carries the account and its shortfall. */
@@ -88,7 +109,7 @@ export function permissionRefusal(error: unknown, what: string): Refusal {
   const own = refusalOf(error)
   if (own) return own
   const message = (error instanceof Error ? error.message.split(/\r?\n/, 1)[0] : String(error)) ?? String(error)
-  return refusal("PERMISSION_DENIED", `${what} was refused: ${redactReason(message)}`, "Ask the person to allow it, or use a session whose agent allows it.")
+  return declined(`${what} was refused: ${redactReason(message)}`)
 }
 
 /** The one-line reason of an unknown failure, redacted and cut to 160 characters. */

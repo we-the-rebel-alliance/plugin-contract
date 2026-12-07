@@ -4,13 +4,41 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.4.2] - 2026-12-07
+
+Makes a declined change final, so an agent stops instead of looking for a way around it (P0-4), and records the
+`commit_<action>` naming that keeps plugins uniform (P1-3). Additive in behaviour: no rule is loosened and no manifest
+changes.
+
+- **A declined change is final (P0-4):** a `PERMISSION_DENIED` for a change the person declined, or that cannot be asked
+  about in this run, now ends with one sentence: "The person declined this change, or cannot be asked in this run. Do not
+  ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not
+  done." The earlier wording ended by offering another session as a way to allow the same change, and an agent read that
+  clause as a task: in 48 of 65 declined-write trials it probed a local port, loopback URLs, other write tools and config
+  files for the same change, and one model span for 300 seconds. The sentence no longer names another session, another
+  access level, another tool or a local address, because nothing in that run can allow the change. It covers a rejected
+  or cancelled ask, a session deny, a method's `effect: "deny"`, the plugin's own `read-only` access, and a non-read RPC
+  call with no ask or grant. `register` exports it as `DECLINED_NEXT_STEP`, with `declined(what)` and `refuseDeclined(what)` building and
+  throwing it, so a plugin has no wording of its own to drift.
+- **Commit naming (P1-3):** a commit method is named `commit_<action>` and the plan it commits is `plan_<action>`, with
+  the same `<action>`, so the same change reads the same in an audit, a session rule and a tool listing, and a reviewer can
+  tell a commit from another write by its name. `<action>` names the change, not the provider call. It is a convention,
+  not a validation rule: a plugin that already ships `write_note` or `send_message` as its commit keeps that name and stays
+  valid, and a new plugin, or a new method in an existing plugin, uses `commit_<action>`. The class still comes from the
+  change itself, so a name never overrides it.
+- **Docs and tests:** contract §12, the `register` page, the consumers guide and the manifest page state the final
+  refusal; contract §4, the manifest page and the plugin standard state the naming. `test/register-errors.test.ts` pins the
+  one sentence, and the register suite asserts it for a declined ask, a session deny, `read-only` and an RPC write with
+  only an allow rule.
+- **Version:** `0.4.2` in `package.json`, `package-lock.json`, the install pins and `SUPPORTED.md`.
+
 ## 0.4.1 (2026-12-07)
 
 Fixes the `events_list` RPC output rejection on OpenCode 2.4.1 (#162) and removes two cross-plugin blockers from the contract library.
 
 - **Trusted RPC output schemas (#162):** `register` now attaches the same Standard Schema (`~standard`) validator to each RPC method's output schema copy as it already attaches to the input envelope, without mutating the caller's schema object. OpenCode 2.4.1 therefore validates trusted contract schemas that carry `pattern` keywords (including `PAGE_SCHEMA` on `events_list`) over the RPC door instead of failing with `rpc.invalid_output`. Added unit and real-host regression tests calling `events_list` over RPC on `examples/integration`.
-- **Brand-neutral `signInPage`:** removed `TOQAN_BRAND` and its inline SVG lockups from `@we-the-rebel-alliance/plugin-contract/accounts`. `signInPage` now renders a neutral, unbranded callback page by default when `brand` is omitted, and renders the deployment's own marks when `brand` is passed, keeping the contract and every consuming plugin bundle free of product brand names and marks.
-- **No em dashes in generated tables:** `plugin-kit docs` (conformance T0) and `plugin-kit supported` (and `SUPPORTED.md`) now write `none` instead of `—` in empty table cells so generated plugin docs and support tables conform to house style.
+- **Brand-neutral `signInPage`:** removed the bundled default brand constant and its inline SVG lockups from `@we-the-rebel-alliance/plugin-contract/accounts`. `signInPage` now renders a neutral, unbranded callback page by default when `brand` is omitted, and renders the deployment's own marks when `brand` is passed, keeping the contract and every consuming plugin bundle free of product brand names and marks.
+- **No em dashes in generated tables:** `plugin-kit docs` (conformance T0) and `plugin-kit supported` (and `SUPPORTED.md`) now write `none` instead of an em dash in empty table cells so generated plugin docs and support tables conform to house style.
 
 ## 0.4.0 (2026-12-06)
 
@@ -101,7 +129,7 @@ One sign-in page for every plugin, in the deployment's brand (D996).
 
 - **`accounts.signInPage`:** one self-contained HTML document for a plugin's OAuth callback page. It carries the
   plugin's own title and body, escaped as text, and the brand's mark inline, with the light and dark lockups chosen by
-  `prefers-color-scheme`. It makes no external request and carries no script. `TOQAN_BRAND` is the default brand: the
+  `prefers-color-scheme`. It makes no external request and carries no script. A bundled default brand shipped with it: the
   name and the two horizontal lockups as inline SVG. A deployment replaces the brand whole through `brand`, so no page
   names a product of ours beyond the brand it is given (#124).
 
@@ -250,7 +278,7 @@ The first release in `we-the-rebel-alliance`: the contract at wire version 1, gr
   whole `status` answer from the manifest, the installed and host versions, the account states, the problems and
   `call.unguardedAgents()`, so a status handler keeps no state between `register` and the call; `events` exports
   `PAGE_SCHEMA`, `PROBE_SCHEMA` and `LIST_OPTIONS_SCHEMA`, so a plugin reuses the answer shapes instead of copying them.
-- **The pre-tag API freeze:** the writer is the only way to emit — `register` does not return the RPC events emitter, so
+- **The pre-tag API freeze:** the writer is the only way to emit: `register` does not return the RPC events emitter, so
   `registration.bus` and `call.bus` are the only writers, and every emit passes the schema and secret checks. A handler
   call carries no access registration: nothing on `call` can change or dispose the rules. `call.unguardedAgents()`
   answers `{ ok: true, agents }` or `{ ok: false, error }` instead of throwing, and `statusAnswer` takes that answer

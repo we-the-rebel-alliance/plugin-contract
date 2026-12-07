@@ -1,7 +1,7 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
 import {
   fromJSONSchema
-} from "./chunk-JDJYIB3A.js";
+} from "./chunk-O7L24WHY.js";
 
 // src/internal/param-schema.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

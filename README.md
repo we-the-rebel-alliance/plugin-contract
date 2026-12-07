@@ -65,13 +65,13 @@ on it under a person's grant.
 Node 22 or later. Install the latest published tag and ask the kit for its tested hosts:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.4.1
+npm install github:we-the-rebel-alliance/plugin-contract#v0.4.2
 npx plugin-kit hosts
 ```
 
 It prints `[2.4.1]`. A plugin adds the package as a `devDependency`, starts from
 [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. The latest
-published release is `v0.4.1`; pin the exact tag you test.
+published release is `v0.4.2`; pin the exact tag you test.
 
 ## Documentation
 

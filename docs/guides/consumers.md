@@ -440,7 +440,7 @@ Every failure reads `CODE: What happened. Next step: What to do.` The one table 
 | `TOO_LARGE` | read a smaller window or fewer items |
 | `INPUT_INVALID`, `SCHEMA_VIOLATION` | a caller bug or a plugin bug; check the manifest and report the latter |
 | `SOURCE_UNKNOWN` | the plugin itself reported no such source; check the source id against the installed manifest (`read` reports an undeclared source as `UNAVAILABLE`) |
-| `PERMISSION_DENIED` | the grant, consumer, scope, manifest hash or access level does not cover it; ask the person, do not widen it yourself |
+| `PERMISSION_DENIED` | the grant, consumer, scope, manifest hash or access level does not cover it, or the person declined the change. Show the next step as it is and stop: do not retry, do not widen the grant, and do not look for another tool, session or address for the same change (P0-4) |
 | `PLAN_INVALID` | the plan expired, is unknown, or does not belong to the commit method; preview again |
 | `PLAN_USED` | the plan was already committed; preview again, because a plan commits once |
 | `GRANT_INVALID` | the action grant did not verify; confirm again. The precise `GRANT_CODES` value is for logs |

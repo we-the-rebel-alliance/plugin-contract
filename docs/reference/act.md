@@ -82,3 +82,13 @@ if (!commit.ok) throw new Error(commit.failure.message)
 
 `ActRequest.action` names the write on both calls. A commit without a plan id and a grant is refused before any call:
 the preview and the host's signature are the two steps that make a write happen.
+
+## The plan's `method` and the commit's name
+
+A preview answers `{ planId, method, … }`, and `method` is the tool that commits the plan: the consumer never guesses
+it. A plugin names that pair `plan_<action>` and `commit_<action>`, with the same `<action>` in both, so the tool the
+plan names reads as the same change in a session rule, an audit and a tool listing (P1-3, contract §4 and §8). The
+answer's `method` stays the authority: an app calls the method the plan names, never a name it derives from the action,
+and a plugin that already ships `write_note` or `send_message` as its commit keeps that name and stays valid. A new
+action, and a new commit in an existing plugin, uses `commit_<action>`, such as `plan_send_invoice` then
+`commit_send_invoice`.
