@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
 
 // src/cursor.ts
 import { createHash } from "node:crypto";

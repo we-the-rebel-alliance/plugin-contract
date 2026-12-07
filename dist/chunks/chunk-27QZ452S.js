@@ -1,26 +1,26 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-47PWTUDC.js";
+} from "./chunk-3Q6PSRWT.js";
 import {
   acceptAnswer
-} from "./chunk-IH2T2RXX.js";
+} from "./chunk-6PLUTZM2.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-ZHJZQUR2.js";
+} from "./chunk-E7NQCYMO.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-4UPL5KKJ.js";
+} from "./chunk-7JVRVNHI.js";
 import {
   checkOutput
-} from "./chunk-4HSQ6CYT.js";
+} from "./chunk-OCOWT7XE.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -36,10 +36,10 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-FS3ENH24.js";
+} from "./chunk-FUFGX5QL.js";
 import {
   paramSchemaProblems
-} from "./chunk-2Y2SAKPR.js";
+} from "./chunk-W45KMRXY.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -48,16 +48,16 @@ import {
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-6SGGT6ZK.js";
+} from "./chunk-K3L3JPQG.js";
 import {
   validateEvent
-} from "./chunk-NUAOVA2P.js";
+} from "./chunk-UAF2GU7C.js";
 import {
   secretKinds
-} from "./chunk-2NZIV6XM.js";
+} from "./chunk-URWLXJUP.js";
 import {
   fromJSONSchema
-} from "./chunk-JDJYIB3A.js";
+} from "./chunk-O7L24WHY.js";
 
 // src/conformance.ts
 import { resolve } from "node:path";
@@ -12040,7 +12040,7 @@ var CODE_MEANING = {
   INPUT_INVALID: "the input does not match the method's schema",
   SOURCE_UNKNOWN: "the plugin declares no such source",
   SCHEMA_VIOLATION: "an answer does not keep the contract's shape",
-  PERMISSION_DENIED: "the person's grant does not cover the call",
+  PERMISSION_DENIED: "the person's grant does not cover the call, or the person declined the change",
   PLAN_INVALID: "the plan is missing, or belongs to another method",
   PLAN_USED: "the plan was already used by an earlier commit",
   GRANT_INVALID: "the action grant did not verify, or was already spent",

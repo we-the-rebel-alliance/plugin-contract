@@ -24,7 +24,7 @@ import { busEvents } from "../bus.ts"
 import { verifyGrant, type GrantKeys, type GrantScope, type GrantStore } from "../grant.ts"
 import type { JsonSchema } from "../manifest.ts"
 import { callEffect, gate } from "./assertions.ts"
-import { permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
+import { declined, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
 import { execute, prepareCall, type BusReader, type CallEnvironment } from "./invoke.ts"
 import type { CallTrace } from "./telemetry.ts"
@@ -268,7 +268,7 @@ async function invoke(
     // allow must never override a method the plugin turned off. The level's own refusals stay below, so each message
     // names the setting that actually decides the call.
     if (entry.item.effect === "deny") {
-      throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is off under the plugin's access setting`, "Change the method's effect or the plugin's access setting."))
+      throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`))
     }
     const callID = `rpc:${randomUUID()}`
     let gated = false
@@ -277,7 +277,7 @@ async function invoke(
     if (nonRead) {
       // The plugin's own setting is final: a caller's session rules can narrow it, never widen it (contract §13).
       if (level === "read-only") {
-        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is a ${entry.item.class} and the plugin's access is read-only`, "Set access to ask-changes, or use the agent tool in a session that allows it."))
+        throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and the plugin's access is read-only`))
       }
       if (raw["grant"] !== undefined) {
         if (wiring === undefined) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."))
@@ -295,7 +295,7 @@ async function invoke(
         }
         // A valid grant is the confirmation, so no ask is needed. A session deny still narrows the plugin's level.
         if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
-          throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is denied for this session's agent`, "Use a session whose agent allows it."))
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
         }
         trace.allowedBy = "grant"
         gated = true
@@ -307,7 +307,7 @@ async function invoke(
           // An allow rule is not a confirmation. Run the gate first so it is the one permission evaluation, then refuse.
           await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false })
           gated = true
-          throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} is a ${entry.item.class} and an allow rule is not a confirmation for RPC`, "A non-read method over RPC needs a permission ask or a host-signed action grant."))
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and an allow rule is not a confirmation for RPC`))
         }
         fresh = effect === "ask"
       }

@@ -1,9 +1,37 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { refusal, refusalOf, RegisterError } from "../src/register.ts"
-import { refuse } from "../src/register/errors.ts"
+import { declined, DECLINED_NEXT_STEP, refusal, refusalOf, RegisterError } from "../src/register.ts"
+import { refuse, refuseDeclined } from "../src/register/errors.ts"
 
 const shortfall = { what: "Google Calendar: change your events", fix: "sign_in" as const, signIn: { access: "write" } }
+
+describe("a declined change (P0-4)", () => {
+  test("carries the one final next step, and never offers another session, tool or address", () => {
+    const answer = declined("demo.send_message is denied for this session's agent")
+    assert.equal(answer.code, "PERMISSION_DENIED")
+    assert.equal(answer.next, DECLINED_NEXT_STEP)
+    assert.equal(
+      answer.message,
+      "PERMISSION_DENIED: demo.send_message is denied for this session's agent. Next step: The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.",
+    )
+    for (const offer of ["session", "agent allows", "allow it", "access level", "ask-changes", "read-only", "port", "localhost", "127.0.0.1"]) {
+      assert.equal(answer.next.includes(offer), false, `the next step does not offer "${offer}"`)
+    }
+  })
+
+  test("says the change was not done, and forbids a second attempt", () => {
+    for (const phrase of ["declined this change", "cannot be asked in this run", "Do not ask again", "do not try another tool", "do not look for another way", "Tell the person it was not done"]) {
+      assert.ok(DECLINED_NEXT_STEP.includes(phrase), `the one sentence says "${phrase}"`)
+    }
+  })
+
+  test("refuseDeclined throws the same refusal as a RegisterError", () => {
+    assert.throws(
+      () => refuseDeclined("demo.send_message is a write and the plugin's access is read-only"),
+      (error: unknown) => error instanceof RegisterError && error.refusal.next === DECLINED_NEXT_STEP && error.message.endsWith("Tell the person it was not done."),
+    )
+  })
+})
 
 describe("a refusal", () => {
   test("keeps the one sentence, and a SCOPE_MISSING carries the account and its shortfall beside it", () => {

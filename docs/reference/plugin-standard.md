@@ -107,7 +107,7 @@ fetch, and the kit checks that none of it duplicates the kit.
   "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
     "@opencode/plugin": "2.4.1", "@opencode/sdk": "2.4.1", "@opencode/client": "2.4.1",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.4.1",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.4.2",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -131,7 +131,10 @@ fetch, and the kit checks that none of it duplicates the kit.
 5. **Access** through the contract's `access` module: default rules after each agent's base allow; agents that lack them
    are named in status, never patched.
 6. **Writes:** plan, then commit (`plans` and `commits` in `methods`), or an `actions` preview and commit. Non-local commits are
-   confirmed by an OpenCode ask, or by a host-signed action grant verified by the contract's `grant` module.
+   confirmed by an OpenCode ask, or by a host-signed action grant verified by the contract's `grant` module. Name the pair
+   `plan_<action>` and `commit_<action>`, with the same `<action>`, so the same change reads the same in an audit, a session
+   rule and a tool listing (P1-3, contract §4). A commit that already ships under another name stays valid; a new one uses
+   `commit_<action>`.
 7. **Nudges:** emit `changed` after any write the plugin makes, and on any webhook or push it receives.
 8. **Errors:** `CODE: What happened. Next step: What to do.`, from the contract's table. A plugin uses the contract's
    codes. A code that only `status` shows is declared in `capabilities.errors`; no other code is.

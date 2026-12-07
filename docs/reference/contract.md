@@ -26,7 +26,7 @@ publishes.
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.4.1` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.4.2` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
@@ -350,6 +350,15 @@ once per plan. **Confirmation** of a non-`local` commit:
 Over RPC (door 3), every non-`read` method runs only with one of these two confirmations; without one it is refused.
 Write and export methods may therefore be RPC methods.
 
+**Commit naming (P1-3).** A commit method is named `commit_<action>`, and the plan it commits is `plan_<action>`, with
+the same `<action>` in both, such as `plan_send_invoice` then `commit_send_invoice`. The pair reads as one change in an
+audit, a session rule and a tool listing, and a reviewer can tell a commit from another write by its name alone.
+`<action>` names the change, not the provider call: `commit_archive_thread`, never `commit_archiveThread` or
+`commit_archive_endpoint`. This is a convention, not a validation rule: a plugin that already ships `write_note` or
+`send_message` as its commit keeps that name and stays valid, and a new plugin, or a new method in an existing plugin,
+uses `commit_<action>`. The action's `"method": "<commit tool>"` answer stays the authority a caller acts on; the name
+is how a person and a reviewer read it.
+
 ## 9. Doors
 
 | # | Door | Who | Mechanism |
@@ -397,6 +406,21 @@ Every failure reads `CODE: What happened. Next step: What to do.` One table:
 `NEEDS_SIGN_IN`, `SCOPE_MISSING`, `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`, `ACCOUNT_MISMATCH`, `CURSOR_INVALID`,
 `CURSOR_EXPIRED`, `RATE_LIMITED`, `BUDGET_EXCEEDED`, `SOURCE_DISABLED`, `TOO_LARGE`, `INPUT_INVALID`, `SOURCE_UNKNOWN`,
 `SCHEMA_VIOLATION`, `PERMISSION_DENIED`, `PLAN_INVALID`, `PLAN_USED`, `GRANT_INVALID`, `HOST_UNTESTED`, `OPTIONS_INVALID`, `UNAVAILABLE`.
+
+A `PERMISSION_DENIED` for a declined change is final, and its next step is one fixed sentence (P0-4):
+
+```text
+The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.
+```
+
+That sentence is the whole next step for every refusal of this kind: a rejected or cancelled ask, a session deny, the
+plugin's own `read-only` access, a method's `effect: "deny"`, and a non-read RPC call with no ask or grant. A refusal of
+this kind never names another session, another access level, another tool or a local address, because nothing in that run
+can allow the change. An agent that reads an offer of another session treats it as work and probes for a bypass, so the
+contract's wording never offers one. The only step left is to tell the person the change was not made.
+`DECLINED_NEXT_STEP` in `register` is the one string, and `declined(what)` and `refuseDeclined(what)` build and throw it.
+A refusal for a reason a later run can change (a scope, a sign-in, a budget) keeps its own next step and is not this
+sentence.
 
 A `SCOPE_MISSING` refusal also carries `account` and `shortfall`, beside the sentence it has today:
 

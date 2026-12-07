@@ -121,7 +121,7 @@ A **non-read** method over RPC needs one of contract §8's two confirmations (LD
   action the method commits (or the method itself when it commits no action), account, manifest hash, exact input
   digest, time window, `cfm`, and single use through the plugin's durable store.
 
-A non-read over RPC with only an allow rule is `PERMISSION_DENIED`; the next step names both ways to confirm it. A
+A non-read over RPC with only an allow rule is `PERMISSION_DENIED`, and its next step is final (see below). A
 saved "Always allow" from a tool door never confirms an RPC write: the register forces a fresh one-call ask (the
 `evaluate` hook turns a saved allow back into `ask`), or a valid grant is the confirmation. A tool door saves only
 `<account>:*` for its own method action, never a project-wide `*`.
@@ -216,6 +216,20 @@ Every failure reads `CODE: What happened. Next step: What to do.` (contract §12
 code the table does not hold is `UNAVAILABLE`. A sign-in failure must use `NEEDS_SIGN_IN`; an older transport's
 `AUTH_REQUIRED` is not a contract code and is reported as `UNAVAILABLE`.
 
+A `PERMISSION_DENIED` from the register's own gate is final, and its next step says so (P0-4). The register refuses a
+declined change, a change that cannot be asked about in this run, a denied method, a session deny and an RPC write with
+only an allow rule with the one sentence `DECLINED_NEXT_STEP`:
+
+```text
+PERMISSION_DENIED: <what happened>. Next step: The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.
+```
+
+There is no second attempt inside a run: a refusal does not name another session, another access level, another tool or
+a local address, because nothing in that run can allow the change. An agent that reads an offer of another session treats
+it as work and probes for a bypass, so the wording never offers one. A person who wants the change makes it themselves,
+in a later run, under a setting they chose. An app that renders the refusal shows the change was not made and stops; it
+does not retry the call.
+
 A `SCOPE_MISSING` refusal carries the alias and its shortfall, and `refusalOf` reads both from a thrown error's `data`
 (contract §12). The RPC failure's `data` carries them too, so a host acts on the `fix` with no code for the plugin:
 
@@ -283,3 +297,4 @@ registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise
 | `methodEntries`, `Door`, `HandlerTable`, `MethodCall`, `MethodEntry`, `MethodHandler` | the handler table and one call's context: `account`, `bus` and `unguardedAgents()` |
 | `COMMIT_INPUT`, `PLAN_OUTPUT`, `PLAN_MAX_BYTES` | the shapes a planning method answers and a commit takes, and the most bytes of JSON a stored plan may take |
 | `refusal`, `refusalOf`, `RegisterError`, `Refusal` | a handler's own refusal, in the contract's form |
+| `declined`, `DECLINED_NEXT_STEP` | the final `PERMISSION_DENIED` a declined change answers, and its one next-step sentence (P0-4): it never offers another session, tool or address |

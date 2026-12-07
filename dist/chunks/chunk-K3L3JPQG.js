@@ -1,14 +1,14 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
 import {
   createEvent,
   createEventLog
-} from "./chunk-NUAOVA2P.js";
+} from "./chunk-UAF2GU7C.js";
 import {
   secretKinds
-} from "./chunk-2NZIV6XM.js";
+} from "./chunk-URWLXJUP.js";
 import {
   fromJSONSchema
-} from "./chunk-JDJYIB3A.js";
+} from "./chunk-O7L24WHY.js";
 
 // src/accounts/sign-in-page.ts
 var HTML_ESCAPES = {

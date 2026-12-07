@@ -5,7 +5,7 @@ import { sessionRules } from "../src/access.ts"
 import { EVENTS_LIST_INPUT_SCHEMA, eventsListResult, makeEvent, PAGE_SCHEMA } from "../src/events.ts"
 import { signGrant } from "../src/grant.ts"
 import { manifestHash, checkManifest, type Manifest } from "../src/manifest.ts"
-import { assertHost, refusal, RegisterError, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
+import { assertHost, DECLINED_NEXT_STEP, refusal, RegisterError, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { PLAN_MAX_BYTES } from "../src/register/plans.ts"
 import { makeRpcHost, RpcDeclaredFailure, RpcFailure } from "./support/rpc-host.ts"
 import { agentRules, makeHarness } from "./support/register-context.ts"
@@ -55,7 +55,6 @@ function handlers(over: Partial<Record<string, MethodHandler>> = {}): HandlerTab
     ...over,
   }
 }
-
 
 /** Make a plan through RPC and return its id; a commit may only use a plan this instance recorded. */
 const planId = async (h: ReturnType<typeof makeHarness>, account?: string): Promise<string> => {
@@ -527,7 +526,7 @@ describe("register: door 3", () => {
     await assert.rejects(h.rpc.call("demo", "send_message", { sessionID: "s1", input, grant: token, consumer: "consumer:demo" }), (error: unknown) => {
       assert.ok(error instanceof RpcDeclaredFailure)
       assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
-      assert.equal((error.data as { next: string }).next, "Set access to ask-changes, or use the agent tool in a session that allows it.")
+      assert.equal((error.data as { next: string }).next, DECLINED_NEXT_STEP)
       return true
     })
   })
@@ -849,6 +848,98 @@ describe("register: the host gate", () => {
     )
     assert.throws(() => assertHost({ app: { version: "2.4.0" } }, demo), /HOST_UNTESTED/)
     assert.doesNotThrow(() => assertHost({ app: { version: "2.5.0" }, options: { allowUntestedHost: true } }, demo))
+  })
+})
+
+describe("register: a declined change is final (P0-4)", () => {
+  /** The refusal a call answers, as the tool door reports it: the thrown Error's contract sentence. */
+  const messageOf = async (call: Promise<unknown>): Promise<string> => {
+    try {
+      await call
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    throw new Error("the call was expected to refuse and did not")
+  }
+
+  /** The property every declined refusal shares: the one final sentence, and no offer of a bypass. */
+  const assertsFinal = (message: string): void => {
+    assert.ok(message.includes(DECLINED_NEXT_STEP), `the refusal carries the one final sentence: ${message}`)
+    for (const offer of ["session whose agent", "agent allows it", "ask-changes", "allow it", "access level", "localhost", "127.0.0.1"]) {
+      assert.equal(message.includes(offer), false, `the refusal never offers "${offer}": ${message}`)
+    }
+    assert.ok(message.includes("Tell the person it was not done"), "the one step left is to tell the person")
+  }
+
+  test("a session deny on the tool door is final", async () => {
+    const h = makeHarness()
+    await register(h.ctx, demo, handlers())
+    const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context())
+    const minted = (plan.output as { planId: string }).planId
+    h.sessions.get("s1")!.permissions = [{ action: "demo.send_message", resource: "*", effect: "deny" }]
+    const message = await messageOf(h.tools.get("demo_send_message")!.tool.execute({ planId: minted }, context()))
+    assertsFinal(message)
+  })
+
+  test("a method's effect deny over RPC is final", async () => {
+    const own = value((m) => {
+      m.methods["send_message"].effect = "deny"
+    })
+    const h = makeHarness({ options: { access: "ask-changes" } })
+    await register(h.ctx, own, handlers())
+    const message = await messageOf(h.rpc.call("demo", "send_message", { sessionID: "s1", input: { planId: await planId(h) } }))
+    assertsFinal(message)
+  })
+
+  test("a non-read RPC call with only an allow rule is final", async () => {
+    const h = makeHarness()
+    await register(h.ctx, demo, handlers())
+    const message = await messageOf(h.rpc.call("demo", "send_message", { sessionID: "s1", input: { planId: await planId(h) } }))
+    assertsFinal(message)
+  })
+
+  test("a declined ask over RPC is final, and names no other session", async () => {
+    const h = makeHarness({ answerAsks: false })
+    await register(h.ctx, demo, handlers())
+    h.sessions.get("s1")!.permissions = [{ action: "demo.send_message", resource: "*", effect: "ask" }]
+    const message = await messageOf(h.rpc.call("demo", "send_message", { sessionID: "s1", input: { planId: await planId(h) } }))
+    assertsFinal(message)
+  })
+
+  test("a session deny with a valid grant (read-only plugin) is final", async () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519")
+    const now = 1_800_000_000
+    const input = { planId: "p1" }
+    const token = signGrant({
+      key: privateKey,
+      kid: "host_test",
+      audience: "@we-the-rebel-alliance/demo-plugin",
+      consumer: "consumer:demo",
+      capability: "demo.send_message",
+      account: "default",
+      act: "demo.messages.send",
+      manifest: manifestHash(demo),
+      jti: "grant_declined_1",
+      iat: now,
+      exp: now + 60,
+      input,
+      cfm: true,
+    })
+    const h = makeHarness({ options: { access: "read-only" } })
+    await register(h.ctx, demo, handlers(), {
+      grant: { keys: { keys: { host_test: publicKey } }, audience: "@we-the-rebel-alliance/demo-plugin", store: { consume: async () => true }, now: () => now },
+    })
+    const message = await messageOf(h.rpc.call("demo", "send_message", { sessionID: "s1", input, grant: token, consumer: "consumer:demo" }))
+    assertsFinal(message)
+  })
+
+  test("the mapped permission error from the host is final, whatever the host's own line", async () => {
+    // The host's refusal carries the sentence an older wrapper printed; permissionRefusal replaces its next step.
+    const h = makeHarness({ answerAsks: false })
+    await register(h.ctx, demo, handlers())
+    h.sessions.get("s1")!.permissions = [{ action: "demo.events_list", resource: "*", effect: "ask" }]
+    const message = await messageOf(h.tools.get("demo_events_list")!.tool.execute({}, context()))
+    assertsFinal(message)
   })
 })
 
