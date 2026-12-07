@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.0. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-PBJVL4WU.js";
+// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-L6424GI2.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -12,34 +12,34 @@ import {
   mcpAddress,
   renderGeneratedDocs,
   waitForActivation
-} from "./chunks/chunk-ZJ4KEX6Z.js";
-import "./chunks/chunk-7NYUQGVU.js";
-import "./chunks/chunk-YNKCSFQZ.js";
-import "./chunks/chunk-3WAIUWBY.js";
-import "./chunks/chunk-LZAFSABB.js";
-import "./chunks/chunk-I4B53ZPW.js";
-import "./chunks/chunk-LDWCQGDX.js";
-import "./chunks/chunk-SUW6TLCZ.js";
+} from "./chunks/chunk-BLA3HKW6.js";
+import "./chunks/chunk-47PWTUDC.js";
+import "./chunks/chunk-GI324UNY.js";
+import "./chunks/chunk-IH2T2RXX.js";
+import "./chunks/chunk-YTYWK3YC.js";
+import "./chunks/chunk-6D6GHXBF.js";
+import "./chunks/chunk-V2KHCBBR.js";
+import "./chunks/chunk-ZHJZQUR2.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-3LIKDARL.js";
-import "./chunks/chunk-NRPKN35X.js";
+} from "./chunks/chunk-4UPL5KKJ.js";
+import "./chunks/chunk-4HSQ6CYT.js";
 import {
   TESTED_OPENCODE,
   eventHash
-} from "./chunks/chunk-5QBEWW23.js";
-import "./chunks/chunk-EJ4VASOF.js";
-import "./chunks/chunk-THSZZGBK.js";
-import "./chunks/chunk-HBXGYKYP.js";
-import "./chunks/chunk-WGFDYKNG.js";
-import "./chunks/chunk-3UCOASPL.js";
+} from "./chunks/chunk-FS3ENH24.js";
+import "./chunks/chunk-3JYN2K7M.js";
+import "./chunks/chunk-2Y2SAKPR.js";
+import "./chunks/chunk-6SGGT6ZK.js";
+import "./chunks/chunk-NUAOVA2P.js";
+import "./chunks/chunk-ZLROGXFB.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-Z7XT3CXX.js";
-import "./chunks/chunk-3PZMFHR5.js";
-import "./chunks/chunk-7IFDQ5VZ.js";
+} from "./chunks/chunk-2NZIV6XM.js";
+import "./chunks/chunk-JDJYIB3A.js";
+import "./chunks/chunk-DL5S7ICK.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
@@ -1386,11 +1386,11 @@ function code(value) {
   return `\`${String(value).replace(/`/g, "``")}\``;
 }
 function list(values, render = code) {
-  if (values === void 0 || values.length === 0) return "\u2014";
+  if (values === void 0 || values.length === 0) return "none";
   return values.map(render).join(", ");
 }
 function cadence(minutes) {
-  if (minutes === void 0 || !Number.isFinite(minutes) || minutes <= 0) return "\u2014";
+  if (minutes === void 0 || !Number.isFinite(minutes) || minutes <= 0) return "none";
   if (minutes < 60) return `${minutes} min`;
   if (minutes < 60 * 24) {
     const hours = minutes / 60;
@@ -1408,19 +1408,19 @@ function writeClasses(manifest) {
 }
 var SUPPORTED_HEADERS = ["Plugin", "Repository", "Tag", "Accounts", "Sources (kind: reads/output)", "Write classes", "Signals", "Suggested cadence", "Wave", "Status"];
 function tagCell(version) {
-  return version === void 0 ? "\u2014" : tagOf(version);
+  return version === void 0 ? "none" : tagOf(version);
 }
 function supportedCells(manifest, repository, version, options = {}) {
   const accounts = accountsCell(manifest);
-  const sources = manifest.sources.length === 0 ? "\u2014" : manifest.sources.map((source) => `${source.id} (${source.kind}: ${source.kind === "events" ? source.reads : source.output})`).join(", ");
+  const sources = manifest.sources.length === 0 ? "none" : manifest.sources.map((source) => `${source.id} (${source.kind}: ${source.kind === "events" ? source.reads : source.output})`).join(", ");
   const signals = [...new Set(manifest.sources.flatMap((source) => source.signals ?? []))].sort();
   const minutes = manifest.sources.map((source) => source.cadence?.suggestMinutes).filter((value) => value !== void 0);
-  const cadenceCell = minutes.length === 0 ? "\u2014" : cadence(Math.min(...minutes));
-  return [manifest.plugin.name, `\`${repository}\``, tagCell(version), accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "\u2014", options.status ?? "supported"];
+  const cadenceCell = minutes.length === 0 ? "none" : cadence(Math.min(...minutes));
+  return [manifest.plugin.name, `\`${repository}\``, tagCell(version), accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "none", options.status ?? "supported"];
 }
 function accountsCell(manifest) {
   const info = manifest.accounts;
-  if (info === void 0) return "\u2014";
+  if (info === void 0) return "none";
   return info.profile === void 0 ? info.via : `${info.via} (profile per alias)`;
 }
 function supportedRow(manifest, repository, version, options = {}) {

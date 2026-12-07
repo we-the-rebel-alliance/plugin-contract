@@ -45,7 +45,7 @@ against it. `trellis.messages` is an events source and reads a page with a curso
 
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
-| `status` | read | none | — |
+| `status` | read | none | none |
 | `probe` | read | optional | `trellis.users.get` |
 | `events_list` | read | optional | `trellis.users.get`, `messages_search`, `messages_read` |
 | `read_thread` | read | optional | `trellis.users.get`, `messages_read` |

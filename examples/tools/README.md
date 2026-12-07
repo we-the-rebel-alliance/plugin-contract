@@ -36,9 +36,9 @@ under `ask-changes`, and is off under `read-only`. A write is planned with `plan
 
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
-| `status` | read | none | — |
-| `word_count` | read | none | — |
-| `read_note` | read | none | — |
+| `status` | read | none | none |
+| `word_count` | read | none | none |
+| `read_note` | read | none | none |
 | `plan_write_note` | read | none | `glyph.notes.write` |
 | `write_note` | write | none | `glyph.notes.write` |
 

@@ -7,9 +7,9 @@ Every method, source, action and bus event the manifest declares.
 
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
-| `status` | read | none | — |
-| `word_count` | read | none | — |
-| `read_note` | read | none | — |
+| `status` | read | none | none |
+| `word_count` | read | none | none |
+| `read_note` | read | none | none |
 | `plan_write_note` | read | none | `glyph.notes.write` |
 | `write_note` | write | none | `glyph.notes.write` |
 

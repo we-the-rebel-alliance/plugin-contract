@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
 import {
   FORBIDDEN_HINT_KEYS,
   HINT_KEYS,
@@ -7,13 +7,13 @@ import {
   PRODUCES_TYPES,
   hintProblems,
   parseFrontmatter
-} from "./chunks/chunk-R2T3MD7V.js";
-import "./chunks/chunk-5QBEWW23.js";
-import "./chunks/chunk-EJ4VASOF.js";
-import "./chunks/chunk-3UCOASPL.js";
-import "./chunks/chunk-Z7XT3CXX.js";
-import "./chunks/chunk-3PZMFHR5.js";
-import "./chunks/chunk-7IFDQ5VZ.js";
+} from "./chunks/chunk-KSM3IBFJ.js";
+import "./chunks/chunk-FS3ENH24.js";
+import "./chunks/chunk-3JYN2K7M.js";
+import "./chunks/chunk-ZLROGXFB.js";
+import "./chunks/chunk-2NZIV6XM.js";
+import "./chunks/chunk-JDJYIB3A.js";
+import "./chunks/chunk-DL5S7ICK.js";
 export {
   FORBIDDEN_HINT_KEYS,
   HINT_KEYS,

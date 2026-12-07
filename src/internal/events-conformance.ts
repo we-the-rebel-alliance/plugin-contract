@@ -278,7 +278,7 @@ function detailInputFindings(detail: Detail, item: RecordedDetail): Finding[] {
 
 /** A suggest answer lists at most 64 values a person may confirm, each `{ id, label? }`, once. */
 export function suggestFindings(source: SourceItem, answer: unknown): Finding[] {
-  const where = `scope.suggest(${source.scope?.suggest?.method ?? "—"})`
+  const where = `scope.suggest(${source.scope?.suggest?.method ?? "none"})`
   if (!plain(answer)) return [error("suggest.answer", `${where} records no answer`, { path: "fixtures/conformance.json" })]
   const options = answer["options"]
   if (!Array.isArray(options)) return [error("suggest.answer", `${where} options must be a list, empty when there is nothing to offer`, { path: "fixtures/conformance.json" })]

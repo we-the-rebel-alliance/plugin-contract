@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.0. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-PBJVL4WU.js";
+// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-L6424GI2.js";
 import {
   ACTOR_KINDS,
   ACTOR_ROLES,
@@ -58,12 +58,12 @@ import {
   sinceTime,
   sourceNamespace,
   startTime
-} from "./chunks/chunk-5QBEWW23.js";
-import "./chunks/chunk-EJ4VASOF.js";
+} from "./chunks/chunk-FS3ENH24.js";
+import "./chunks/chunk-3JYN2K7M.js";
 import {
   secretKinds
-} from "./chunks/chunk-Z7XT3CXX.js";
-import "./chunks/chunk-7IFDQ5VZ.js";
+} from "./chunks/chunk-2NZIV6XM.js";
+import "./chunks/chunk-DL5S7ICK.js";
 export {
   ACTOR_KINDS,
   ACTOR_ROLES,

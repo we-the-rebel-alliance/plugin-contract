@@ -69,4 +69,18 @@ describe("the generated doc sections", () => {
       ["README.md", "docs/capabilities.md", "docs/configuration.md", "docs/accounts.md", "docs/automations.md"],
     )
   })
+
+  test("generated doc tables write none rather than em dashes for empty cells", () => {
+    const bare = manifest({
+      options: { type: "object", properties: { accounts: { type: "object", description: "One profile per alias." } } },
+      sources: [{ id: "acme.feed", kind: "events", reads: "message", method: "events_list", cost: { class: "free" } }],
+    })
+    const sections = renderGeneratedDocs(bare)
+    for (const [name, body] of Object.entries(sections)) {
+      assert.equal(body.includes("—"), false, `${name} must not write an em dash`)
+    }
+    assert.ok(sections.capabilities.includes("| `status` | read | none | none |"))
+    assert.ok(sections.configuration.includes("| `accounts` | object | none | One profile per alias. |"))
+    assert.ok(sections.automations.includes("| `acme.feed` | `tools.acme.events_list` | none | none | none |"))
+  })
 })

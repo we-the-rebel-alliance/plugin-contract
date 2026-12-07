@@ -37,7 +37,7 @@ an app or person narrows with `effect` asks or is off without changing anyone el
 
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
-| `status` | read | none | — |
+| `status` | read | none | none |
 | `probe` | read | optional | `harbour.users.get` |
 | `events_list` | read | optional | `harbour.users.get`, `harbour.notes.list`, `harbour.notes.get` |
 | `read_note` | read | optional | `harbour.notes.get` |

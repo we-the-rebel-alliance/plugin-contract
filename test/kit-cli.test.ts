@@ -42,7 +42,7 @@ describe("plugin-kit's command line", () => {
     try {
       const answer = await run(["supported", "--dir", plugin.dir])
       assert.equal(answer.code, 0)
-      assert.equal(answer.out, "| acme | `acme-plugin` | v0.0.0 | — | acme.feed (events: message) | send | bus | 5 min | — | supported |\n")
+      assert.equal(answer.out, "| acme | `acme-plugin` | v0.0.0 | none | acme.feed (events: message) | send | bus | 5 min | none | supported |\n")
       const json = await run(["supported", "--dir", plugin.dir, "--wave", "pilot", "--status", "planned", "--json"])
       assert.equal(json.code, 0)
       const parsed = JSON.parse(json.out) as { headers: string[]; cells: string[]; row: string }
@@ -55,7 +55,7 @@ describe("plugin-kit's command line", () => {
     }
   })
 
-  test("supported names the tag from package.json, and — when it has no version", async () => {
+  test("supported names the tag from package.json, and none when it has no version", async () => {
     const plugin = fullPlugin()
     try {
       const file = join(plugin.dir, "package.json")
@@ -68,7 +68,7 @@ describe("plugin-kit's command line", () => {
       write(file, `${JSON.stringify(untagged, null, 2)}\n`)
       const missing = await run(["supported", "--dir", plugin.dir, "--json"])
       assert.equal(missing.code, 0)
-      assert.equal((JSON.parse(missing.out) as { cells: string[] }).cells[2], "—")
+      assert.equal((JSON.parse(missing.out) as { cells: string[] }).cells[2], "none")
     } finally {
       plugin.cleanup()
     }
@@ -116,7 +116,7 @@ describe("plugin-kit's command line", () => {
 
   test("supported reads the accounts column from the manifest, not a fixed multi → multi", async () => {
     const { accountsCell } = await import("../src/kit/supported.ts")
-    assert.equal(accountsCell(manifest()), "—")
+    assert.equal(accountsCell(manifest()), "none")
     assert.equal(
       accountsCell(manifest({ accounts: { via: "integration", owner: "mailto", profile: { $ref: "#/options/properties/accounts/additionalProperties" } } })),
       "integration (profile per alias)",

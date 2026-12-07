@@ -1,19 +1,20 @@
 /**
  * The one sign-in page a plugin serves when its sign-in comes back to a browser tab (D996).
  *
- * The plugin brings its own words; the mark, the grounds and the layout are the deployment's brand. The answer is one
+ * The plugin brings its own words; an optional deployment brand supplies the mark. By default the page is neutral and
+ * unbranded, so the contract and every plugin bundle stay free of product names and marks. The answer is one
  * self-contained HTML document: no external request, no script, and every caller-supplied string escaped. A brand is
  * trusted markup from the deployment's product profile, not provider text.
  */
-import { TOQAN_BRAND, type SignInBrand } from "./brand.ts"
+import type { SignInBrand } from "./brand.ts"
 
-/** What the page says, and the brand it says it in. */
+/** What the page says, and the optional brand it says it in. */
 export interface SignInPageInput {
   /** The page's heading, and the tab's title. */
   readonly title: string
   /** One sentence under the heading, in the plugin's own words. */
   readonly body: string
-  /** The deployment's brand. Default: `TOQAN_BRAND`. */
+  /** The deployment's brand. Omit for a neutral, unbranded page. */
   readonly brand?: SignInBrand | undefined
 }
 
@@ -52,12 +53,17 @@ p{margin:0;max-width:38ch;color:var(--quiet);white-space:pre-line}
 @media (max-width:480px){body{padding:16px;place-items:start center}main{padding:28px 8px;border:0}h1{font-size:24px}}`
 
 /**
- * The page for one sign-in: the brand's mark on its light or dark ground, the title and the body. The title is the
- * tab's title and the heading; the body is one paragraph. Nothing else of ours is named.
+ * The page for one sign-in: the optional brand's mark on its light or dark ground, the title and the body. The title
+ * is the tab's title and the heading; the body is one paragraph. When no brand is passed, the page is neutral and
+ * unbranded.
  */
 export function signInPage(input: SignInPageInput): string {
-  const brand = input.brand ?? TOQAN_BRAND
+  const brand = input.brand
   const title = escapeHtml(input.title)
+  const brandBlock =
+    brand === undefined
+      ? ""
+      : `<div class="brand">\n${markHtml(brand.markLight, brand, "light")}\n${markHtml(brand.markDark, brand, "dark")}\n</div>\n`
   return `<!doctype html>
 <html lang="en-GB">
 <head>
@@ -70,11 +76,7 @@ export function signInPage(input: SignInPageInput): string {
 </head>
 <body>
 <main>
-<div class="brand">
-${markHtml(brand.markLight, brand, "light")}
-${markHtml(brand.markDark, brand, "dark")}
-</div>
-<h1>${title}</h1>
+${brandBlock}<h1>${title}</h1>
 <p>${escapeHtml(input.body)}</p>
 </main>
 </body>

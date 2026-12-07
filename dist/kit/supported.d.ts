@@ -4,7 +4,7 @@
  * The matrix lives in plugin-contract, not in the plugin, so the kit prints the row a maintainer pastes there. Every
  * cell but `Wave` and `Status` comes from the plugin: the repository and the tag, the account mechanism, the sources
  * with their kind and read or output, the write classes, the signals and the suggested cadence. The two that are a
- * programme's decision rather than the plugin's are flags, with `—` and `supported` as their defaults.
+ * programme's decision rather than the plugin's are flags, with `none` and `supported` as their defaults.
  */
 import type { Manifest } from "../manifest.js";
 import type { CommandContext } from "./types.js";
