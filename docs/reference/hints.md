@@ -3,8 +3,8 @@
 A hint is one file a source plugin may ship beside its sources (contract §7, `hints`). It says how to read one kind of
 item, and a model-based consumer may quote it. It is data: the consumer decides how its text is used.
 
-A hint is at most 1,500 characters. Its frontmatter is a small, strict subset of YAML — one `key: value` a line, a
-flow list `[a, b]`, and a flow mapping `{ k: v }` — and names:
+A hint is at most 1,500 characters. Its frontmatter is a small, strict subset of YAML (one `key: value` a line, a
+flow list `[a, b]`, and a flow mapping `{ k: v }`), and names:
 
 | Key | Meaning |
 |---|---|

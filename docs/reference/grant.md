@@ -153,7 +153,7 @@ refused even while its public key is still in the map.
 
 Key material is a `KeyObject`, a PEM string, or SPKI DER bytes. The key must be an Ed25519 public key: an RSA or EC key
 is a configuration error (`GRANT_REQUEST_INVALID`), not a fallback algorithm. Private key material is refused on every
-path — a private `KeyObject`, a private PEM (including an encrypted one) and PKCS#8 DER are never turned into a trusted
+path: a private `KeyObject`, a private PEM (including an encrypted one) and PKCS#8 DER are never turned into a trusted
 public key, even though a PEM reader could derive one. Loading a key file, a key store or a secret manager is the
 plugin's job; this module never reads one.
 
@@ -179,8 +179,8 @@ interface GrantStore {
 }
 ```
 
-The store receives the full verified claims (including `cfm` when the grant carried it), so it can write its receipt —
-action, digest, `exp` — in the same insert as the first use and prune by `claims.exp`. The store must implement an
+The store receives the full verified claims (including `cfm` when the grant carried it), so it can write its receipt
+(action, digest, `exp`) in the same insert as the first use and prune by `claims.exp`. The store must implement an
 atomic insert-if-absent keyed by `claims.jti`. Two verifier calls with the same grant at the same moment must produce
 exactly one `true`; the other gets `false` and `GRANT_REPLAYED`. A unique constraint, a conditional write or a
 transaction is the right shape; "select, then insert" is not. The store should keep the receipt at least until
