@@ -5,7 +5,7 @@
 
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
-| `status` | read | none | — |
+| `status` | read | none | none |
 | `probe` | read | optional | `fixture.users.get` |
 | `events_list` | read | optional | `fixture.messages.list`, `fixture.users.get` |
 | `read_message` | read | optional | `fixture.messages.get` |
@@ -15,8 +15,8 @@
 | `write_note` | write | optional | `fixture.notes.create` |
 | `delete_note` | delete | optional | `fixture.notes.delete` |
 | `share_note` | share | optional | `fixture.notes.share` |
-| `pinned_status` | read | none | — |
-| `mcp:list_files` | read | none | — |
+| `pinned_status` | read | none | none |
+| `mcp:list_files` | read | none | none |
 
 ### Sources
 

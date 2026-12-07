@@ -13,7 +13,6 @@
  * plugin holds them), `mcp` (the vendor's MCP server holds them, with its own OAuth) or `local` (the machine's
  * identity).
  */
-export { TOQAN_BRAND } from "./accounts/brand.ts"
 export type { SignInBrand } from "./accounts/brand.ts"
 export { signInPage } from "./accounts/sign-in-page.ts"
 export type { SignInPageInput } from "./accounts/sign-in-page.ts"

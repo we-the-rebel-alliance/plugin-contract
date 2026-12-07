@@ -8,6 +8,7 @@ import { STATUS_SCHEMA } from "../src/accounts.ts"
 import { runConformance, t0, t1 } from "../src/conformance.ts"
 import { PAGE_SCHEMA, PROBE_SCHEMA } from "../src/events.ts"
 import { hostRuntimeProblem, inspectHost } from "../src/internal/conformance/host.ts"
+import { createHost } from "../src/kit.ts"
 import { readInstalledManifest, type Manifest } from "../src/manifest.ts"
 import { acceptAnswer } from "../src/read.ts"
 import { validate } from "../src/register/validate.ts"
@@ -159,6 +160,32 @@ describe("the examples", () => {
     // The check compiles the work account's grant fence into a real session and asserts both aliases' tools on it.
     assert.ok(asserted.includes("trellis-work_messages_search"), `the work alias's own tool was asserted: ${asserted.join(", ")}`)
     assert.ok(asserted.includes("trellis-personal_messages_search"), `the personal alias's tool was asserted against work's grant: ${asserted.join(", ")}`)
+  })
+
+  test("integration example answers events_list over the real OpenCode 2.4.1 RPC door (#162)", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = join(root, "examples", "integration")
+    const run = await createHost({
+      directory,
+      version: "2.4.1",
+      pluginId: "harbour",
+      options: { accounts: { work: {}, personal: {} } },
+    })
+    try {
+      assert.equal(run.failure, undefined, run.failure)
+      assert.equal(run.refusal, undefined, run.refusal)
+      const answer = await run.call("events_list", { account: "work", source: "notes" })
+      assert.equal(answer.ok, true, answer.ok ? "" : `${answer.code}: ${answer.message}`)
+      if (!answer.ok) return
+      const checked = validate(PAGE_SCHEMA, answer.output)
+      assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+      const page = answer.output as { source: string; account: string; events: unknown[]; trust: string }
+      assert.equal(page.source, "notes")
+      assert.equal(page.account, "work")
+      assert.equal(page.trust, "untrusted")
+      assert.ok(page.events.length > 0, "the RPC page carries Harbour notes")
+    } finally {
+      await run.close()
+    }
   })
 
   test("an MCP rule or grant for one alias cannot match another alias's tool", () => {

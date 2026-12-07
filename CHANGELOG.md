@@ -4,6 +4,14 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## 0.4.1 (2026-12-07)
+
+Fixes the `events_list` RPC output rejection on OpenCode 2.4.1 (#162) and removes two cross-plugin blockers from the contract library.
+
+- **Trusted RPC output schemas (#162):** `register` now attaches the same Standard Schema (`~standard`) validator to each RPC method's output schema copy as it already attaches to the input envelope, without mutating the caller's schema object. OpenCode 2.4.1 therefore validates trusted contract schemas that carry `pattern` keywords (including `PAGE_SCHEMA` on `events_list`) over the RPC door instead of failing with `rpc.invalid_output`. Added unit and real-host regression tests calling `events_list` over RPC on `examples/integration`.
+- **Brand-neutral `signInPage`:** removed `TOQAN_BRAND` and its inline SVG lockups from `@we-the-rebel-alliance/plugin-contract/accounts`. `signInPage` now renders a neutral, unbranded callback page by default when `brand` is omitted, and renders the deployment's own marks when `brand` is passed, keeping the contract and every consuming plugin bundle free of product brand names and marks.
+- **No em dashes in generated tables:** `plugin-kit docs` (conformance T0) and `plugin-kit supported` (and `SUPPORTED.md`) now write `none` instead of `—` in empty table cells so generated plugin docs and support tables conform to house style.
+
 ## 0.4.0 (2026-12-06)
 
 A plugin that declares no accounts is read and acted on without an `account` (#154). `read`, `readDetail` and `act`

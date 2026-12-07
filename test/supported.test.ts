@@ -19,32 +19,32 @@ const NOT_ON_CONTRACT = "## Not on the contract"
 const ROWS: Record<string, string[]> = {
   gws: ["gws", "`gws-plugin`", "v0.0.2", "mcp (profile per alias)", "gws.gmail (events: message), gws.calendar (events: meeting), gws.calendar.today (snapshot: agenda), gws.image (snapshot: image)", "write, send, share, delete, export, admin", "bus", "2 min", "pilot", "supported"],
   slack: ["slack", "`slack-plugin`", "v0.0.4", "mcp (profile per alias)", "slack.workspace (events: message), slack.mentions (events: message)", "write, send, share, delete", "bus", "2 min", "pilot", "supported"],
-  x: ["x", "`x-plugin`", "v0.0.2", "mcp (profile per alias)", "x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message)", "write, send, delete, export, admin", "—", "5 min", "pilot", "supported"],
+  x: ["x", "`x-plugin`", "v0.0.2", "mcp (profile per alias)", "x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message)", "write, send, delete, export, admin", "none", "5 min", "pilot", "supported"],
   github: ["github", "`github-plugin`", "v0.0.2", "mcp (profile per alias)", "github.activity (events: event)", "write, send, delete, admin", "bus", "2 min", "A", "supported"],
   linear: ["linear", "`linear-plugin`", "v0.0.2", "mcp (profile per alias)", "linear.activity (events: issue), linear.issues (snapshot: list)", "write, send, share, delete", "bus", "5 min", "A", "supported"],
-  jira: ["jira", "`jira-plugin`", "v0.0.2", "mcp (profile per alias)", "jira.activity (events: issue)", "write, send, delete, export, admin", "—", "5 min", "A", "supported"],
-  notion: ["notion", "`notion-plugin`", "v0.0.2", "mcp", "notion.pages (events: doc)", "write, send, share, delete, export, admin", "—", "10 min", "A", "supported"],
-  granola: ["granola", "`granola-plugin`", "v0.0.2", "mcp (profile per alias)", "granola.meetings (events: meeting), granola.meetings.list (snapshot: list)", "write, send, share, delete, export", "—", "5 min", "A", "supported"],
-  wisprflow: ["wisprflow", "`wisprflow-plugin`", "v0.0.2", "mcp (profile per alias)", "wisprflow.meetings (events: meeting), wisprflow.meetings.list (snapshot: list)", "—", "—", "5 min", "A", "supported"],
-  plaud: ["plaud", "`plaud-plugin`", "v0.0.2", "mcp (profile per alias)", "plaud.recordings (events: meeting), plaud.recent (snapshot: list)", "export", "—", "15 min", "A", "supported"],
-  metaview: ["metaview", "`metaview-plugin`", "v0.0.2", "mcp (profile per alias)", "metaview.conversations (events: meeting)", "write, send, share, delete", "—", "15 min", "A", "supported"],
-  ashby: ["ashby", "`ashby-plugin`", "v0.0.2", "mcp (profile per alias)", "ashby.interviews (events: meeting)", "write, send", "—", "2 min", "A", "supported"],
-  affinity: ["affinity", "`affinity-plugin`", "v0.0.2", "mcp (profile per alias)", "affinity.meetings (events: meeting), affinity.companies (snapshot: list)", "write, send, share, delete, export", "—", "2 min", "A", "supported"],
-  elevenlabs: ["elevenlabs", "`elevenlabs-plugin`", "v0.0.2", "mcp (profile per alias)", "elevenlabs.conversations (events: session), elevenlabs.conversations.list (snapshot: list)", "write, send, delete, export", "—", "2 min", "A", "supported"],
-  specter: ["specter", "`specter-plugin`", "v0.0.2", "mcp (profile per alias)", "specter.saved (events: x-specter/company)", "write", "—", "10 min", "A", "supported"],
+  jira: ["jira", "`jira-plugin`", "v0.0.2", "mcp (profile per alias)", "jira.activity (events: issue)", "write, send, delete, export, admin", "none", "5 min", "A", "supported"],
+  notion: ["notion", "`notion-plugin`", "v0.0.2", "mcp", "notion.pages (events: doc)", "write, send, share, delete, export, admin", "none", "10 min", "A", "supported"],
+  granola: ["granola", "`granola-plugin`", "v0.0.2", "mcp (profile per alias)", "granola.meetings (events: meeting), granola.meetings.list (snapshot: list)", "write, send, share, delete, export", "none", "5 min", "A", "supported"],
+  wisprflow: ["wisprflow", "`wisprflow-plugin`", "v0.0.2", "mcp (profile per alias)", "wisprflow.meetings (events: meeting), wisprflow.meetings.list (snapshot: list)", "none", "none", "5 min", "A", "supported"],
+  plaud: ["plaud", "`plaud-plugin`", "v0.0.2", "mcp (profile per alias)", "plaud.recordings (events: meeting), plaud.recent (snapshot: list)", "export", "none", "15 min", "A", "supported"],
+  metaview: ["metaview", "`metaview-plugin`", "v0.0.2", "mcp (profile per alias)", "metaview.conversations (events: meeting)", "write, send, share, delete", "none", "15 min", "A", "supported"],
+  ashby: ["ashby", "`ashby-plugin`", "v0.0.2", "mcp (profile per alias)", "ashby.interviews (events: meeting)", "write, send", "none", "2 min", "A", "supported"],
+  affinity: ["affinity", "`affinity-plugin`", "v0.0.2", "mcp (profile per alias)", "affinity.meetings (events: meeting), affinity.companies (snapshot: list)", "write, send, share, delete, export", "none", "2 min", "A", "supported"],
+  elevenlabs: ["elevenlabs", "`elevenlabs-plugin`", "v0.0.2", "mcp (profile per alias)", "elevenlabs.conversations (events: session), elevenlabs.conversations.list (snapshot: list)", "write, send, delete, export", "none", "2 min", "A", "supported"],
+  specter: ["specter", "`specter-plugin`", "v0.0.2", "mcp (profile per alias)", "specter.saved (events: x-specter/company)", "write", "none", "10 min", "A", "supported"],
   docusign: ["docusign", "`docusign-plugin`", "v0.0.1", "mcp (profile per alias)", "docusign.envelopes (events: x-docusign/envelope)", "write, send", "bus", "15 min", "A", "supported"],
   bigquery: ["bigquery", "`bigquery-plugin`", "v0.0.2", "integration (profile per alias)", "bigquery.jobs (events: x-bigquery/job), bigquery.saved (snapshot: table)", "write, share, delete, export, admin", "bus", "5 min", "B", "supported"],
   databricks: ["databricks", "`databricks-plugin`", "v0.0.2", "integration (profile per alias)", "databricks.queries (events: x-databricks/query), databricks.runs (events: x-databricks/run), databricks.saved (snapshot: table)", "write, share, delete, export, admin", "bus", "2 min", "B", "supported"],
-  colab: ["colab", "`colab-plugin`", "v0.0.2", "mcp (profile per alias)", "colab.runs (events: x-colab/run), colab.runtimes (snapshot: table)", "write, delete, export", "bus", "—", "B", "supported"],
-  boxd: ["boxd", "`boxd-plugin`", "v0.1.2", "—", "boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list)", "write, delete, export, admin", "bus", "1 min", "C", "supported"],
-  charts: ["charts", "`charts-plugin`", "v0.0.3", "—", "charts.state (snapshot: list)", "write", "bus", "—", "C", "supported"],
-  tavily: ["tavily", "`tavily-plugin`", "v0.0.2", "mcp (profile per alias)", "—", "write", "—", "—", "C", "supported"],
-  openrouter: ["openrouter", "`openrouter-plugin`", "v0.0.2", "mcp (profile per alias)", "—", "write, send", "—", "—", "C", "supported"],
-  inference: ["inference", "`inference-plugin`", "v0.0.2", "integration (profile per alias)", "—", "send", "—", "—", "C", "supported"],
-  browse: ["browse", "`browse-plugin`", "v0.0.2", "—", "—", "write, share, delete, export, admin", "—", "—", "C", "supported"],
-  utilities: ["utilities", "`utilities-plugin`", "v0.0.3", "—", "—", "write, delete, export, admin", "—", "—", "C", "supported"],
-  voice: ["voice", "`voice-plugin`", "v0.0.2", "—", "—", "write", "—", "—", "C", "supported"],
-  catalog: ["catalog", "`catalog-plugin`", "v0.0.2", "—", "—", "write", "—", "—", "6", "supported"],
+  colab: ["colab", "`colab-plugin`", "v0.0.2", "mcp (profile per alias)", "colab.runs (events: x-colab/run), colab.runtimes (snapshot: table)", "write, delete, export", "bus", "none", "B", "supported"],
+  boxd: ["boxd", "`boxd-plugin`", "v0.1.2", "none", "boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list)", "write, delete, export, admin", "bus", "1 min", "C", "supported"],
+  charts: ["charts", "`charts-plugin`", "v0.0.3", "none", "charts.state (snapshot: list)", "write", "bus", "none", "C", "supported"],
+  tavily: ["tavily", "`tavily-plugin`", "v0.0.2", "mcp (profile per alias)", "none", "write", "none", "none", "C", "supported"],
+  openrouter: ["openrouter", "`openrouter-plugin`", "v0.0.2", "mcp (profile per alias)", "none", "write, send", "none", "none", "C", "supported"],
+  inference: ["inference", "`inference-plugin`", "v0.0.2", "integration (profile per alias)", "none", "send", "none", "none", "C", "supported"],
+  browse: ["browse", "`browse-plugin`", "v0.0.2", "none", "none", "write, share, delete, export, admin", "none", "none", "C", "supported"],
+  utilities: ["utilities", "`utilities-plugin`", "v0.0.3", "none", "none", "write, delete, export, admin", "none", "none", "C", "supported"],
+  voice: ["voice", "`voice-plugin`", "v0.0.2", "none", "none", "write", "none", "none", "C", "supported"],
+  catalog: ["catalog", "`catalog-plugin`", "v0.0.2", "none", "none", "write", "none", "none", "6", "supported"],
 }
 
 /** The rows of the table under `heading`, as cells, up to the next `stop` heading. */
@@ -131,7 +131,7 @@ describe("the MCP server marks", () => {
     for (const name of BUILT_ON) {
       const cells = byPlugin.get(name)
       assert.ok(cells, `${name} has a mark`)
-      assert.ok((cells[1] ?? "").length > 0 && cells[1] !== "—", `${name} names its company`)
+      assert.ok((cells[1] ?? "").length > 0 && cells[1] !== "none" && cells[1] !== "—", `${name} names its company`)
       assert.ok((cells[2] ?? "").startsWith("https://"), `${name} names its server URL`)
       assert.match(cells[3] ?? "", /^\*\*built on it\*\*/)
       assert.match(accounts.get(name) ?? "", /^mcp\b/, `${name}'s matrix row says mcp`)

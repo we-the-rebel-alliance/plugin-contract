@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { generateKeyPairSync } from "node:crypto"
 import { describe, test } from "node:test"
 import { sessionRules } from "../src/access.ts"
+import { EVENTS_LIST_INPUT_SCHEMA, eventsListResult, makeEvent, PAGE_SCHEMA } from "../src/events.ts"
 import { signGrant } from "../src/grant.ts"
 import { manifestHash, checkManifest, type Manifest } from "../src/manifest.ts"
 import { assertHost, refusal, RegisterError, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
@@ -1042,5 +1043,56 @@ describe("register: a cancelled call rejects its ask", () => {
     controller.abort()
     await assert.rejects(abandoned, /the call was cancelled while its permission ask was pending/)
     assert.deepEqual(h.pending(), [], "the stale ask was rejected, so nothing stays on the person's screen")
+  })
+})
+
+describe("register: trusted RPC output schemas (#162)", () => {
+  test("events_list with PAGE_SCHEMA succeeds over RPC without mutating PAGE_SCHEMA", async () => {
+    const h = makeHarness()
+    const event = makeEvent({
+      source: "messages",
+      account: "default",
+      external_id: "msg-1",
+      kind: "message",
+      occurred_at: "2026-12-07T10:00:00.000Z",
+      actors: [{ role: "from", id: "mailto:ana@example.test", name: "Ana" }],
+      text: "Hello over RPC",
+    })
+    const page = eventsListResult(
+      { source: "messages", account: "default", owner: { id: "mailto:ana@example.test", label: "Ana" } },
+      [event],
+      "cursor-1",
+      false,
+    )
+    let registeredOutput: unknown
+    const originalRegister = h.ctx.rpc.register.bind(h.ctx.rpc)
+    const capturing: typeof h.ctx = {
+      ...h.ctx,
+      rpc: {
+        async register(definition, rpcHandlers) {
+          registeredOutput = (definition as { methods: Record<string, { output: unknown }> }).methods["events_list"]?.output
+          return originalRegister(definition, rpcHandlers)
+        },
+      },
+    }
+    await register(
+      capturing,
+      demo,
+      handlers({
+        events_list: handler({
+          description: "List events.",
+          input: EVENTS_LIST_INPUT_SCHEMA,
+          output: PAGE_SCHEMA,
+          run: async () => page,
+        }),
+      }),
+    )
+    assert.equal(Object.prototype.hasOwnProperty.call(PAGE_SCHEMA, "~standard"), false, "PAGE_SCHEMA itself is never mutated")
+    assert.ok(registeredOutput !== null && typeof registeredOutput === "object" && "~standard" in registeredOutput, "the registered RPC output schema carries a Standard Schema validator")
+    const answer = await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { source: "messages" } })
+    assert.deepEqual(answer, page)
+    const standard = (registeredOutput as { "~standard": { validate(value: unknown): { value?: unknown; issues?: readonly { message: string }[] } } })["~standard"]
+    const rejected = standard.validate({ ...page, source: "INVALID SOURCE!" })
+    assert.ok(rejected.issues !== undefined && rejected.issues.length > 0, "the Standard Schema validator still enforces PAGE_SCHEMA patterns")
   })
 })

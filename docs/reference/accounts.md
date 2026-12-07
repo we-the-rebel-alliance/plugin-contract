@@ -299,7 +299,7 @@ events.record(accountStatuses(profiles, signals))
 ## Sign-in page
 
 A plugin that serves its own OAuth callback page uses `signInPage` for it: one self-contained HTML document with the
-brand's mark, the plugin's own title and body, and nothing else. The page makes no external request and carries no
+plugin's own title and body, and an optional deployment brand mark. The page makes no external request and carries no
 script. The title and body are escaped as text.
 
 ```ts
@@ -311,16 +311,17 @@ const html = signInPage({
 })
 ```
 
-`TOQAN_BRAND` is the default brand: the brand's name and its two horizontal lockups as inline SVG, one for a light
-ground and one for a dark one, chosen by `prefers-color-scheme`. Each mark carries the brand's name as its `alt` and
-`aria-label`. A deployment replaces the brand whole with its own product profile:
+By default `signInPage` renders a neutral, unbranded page with no product name or mark, so the contract and plugin
+bundles stay brand-neutral. A deployment passes its own brand through `brand`, with its name and two inline SVG marks
+(one for a light ground and one for a dark ground, chosen by `prefers-color-scheme`), each carrying the brand's name as
+its `alt` and `aria-label`:
 
 ```ts
 signInPage({ title, body, brand: { name, markLight, markDark } })
 ```
 
 A brand's marks are markup from the deployment's own profile, so they are drawn as given; they are not provider text.
-The page names no product of ours beyond the brand it is given.
+The page names no product beyond the brand it is given.
 
 ## Two accounts, end to end
 
@@ -371,5 +372,5 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `ACCOUNT_STATES`, `accountStatus`, `accountStatuses`, `IDENTITY_MAX`, `NO_ACCOUNTS`, `REASON_MAX`, `redactReason`, `STATUS_SCHEMA`, `AccountCredential`, `AccountIdentity`, `AccountSignal`, `AccountState`, `AccountStatus` | status per alias, with every credential it names, a redacted reason and its owner, and the JSON Schema of the `status` answer |
 | `SHORTFALL_FIXES`, `Shortfall`, `ShortfallFix` | what an account cannot do yet, what would allow it, and the four `fix` values (`sign_in`, `settings`, `provider_admin`, `none`) |
 | `statusAnswer`, `StatusInput`, `StatusAnswer` | the whole `status` answer from the manifest, the versions, the account states, the problems and the unguarded agents |
-| `signInPage`, `SignInPageInput`, `TOQAN_BRAND`, `SignInBrand` | one self-contained callback page in the deployment's brand, its input, and the default brand |
+| `signInPage`, `SignInPageInput`, `SignInBrand` | one self-contained callback page (neutral by default, or in the deployment's brand), its input, and its brand shape |
 | `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |

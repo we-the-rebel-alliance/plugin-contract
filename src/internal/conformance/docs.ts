@@ -57,11 +57,10 @@ const CODE_MEANING: Readonly<Record<string, string>> = {
 }
 
 const cell = (value: unknown): string => String(value ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim()
-const code = (value: unknown): string => (value === undefined ? "—" : `\`${cell(value)}\``)
 
-/** The comma-separated list of a field, or an em dash. */
+/** The comma-separated list of a field, or "none" when empty. */
 function list(values: readonly string[] | undefined): string {
-  return values === undefined || values.length === 0 ? "—" : values.map((value) => `\`${cell(value)}\``).join(", ")
+  return values === undefined || values.length === 0 ? "none" : values.map((value) => `\`${cell(value)}\``).join(", ")
 }
 
 /** Every generated section, rendered from the manifest. Deterministic: the same manifest gives the same text. */
@@ -130,7 +129,7 @@ function renderConfiguration(manifest: Manifest): string {
   const rows = ["| Option | Type | Default | Description |", "|---|---|---|---|"]
   for (const [name, schema] of Object.entries(properties)) {
     const described = schema["description"] ?? schema["title"] ?? ""
-    rows.push(`| \`${cell(name)}\` | ${typeOf(schema)} | ${schema["default"] === undefined ? "—" : `\`${cell(JSON.stringify(schema["default"]))}\``} | ${cell(described)} |`)
+    rows.push(`| \`${cell(name)}\` | ${typeOf(schema)} | ${schema["default"] === undefined ? "none" : `\`${cell(JSON.stringify(schema["default"]))}\``} | ${cell(described)} |`)
   }
   return rows.join("\n")
 }
@@ -160,7 +159,7 @@ function renderAutomations(manifest: Manifest): string {
   for (const source of events) {
     const cadence = source.cadence
     rows.push(
-      `| \`${cell(source.id)}\` | \`tools.${manifest.plugin.name}.${cell(source.method)}\` | ${cadence?.providerMinMinutes === undefined ? "—" : `${cadence.providerMinMinutes} min`} | ${cadence?.suggestMinutes === undefined ? "—" : `${cadence.suggestMinutes} min`} | ${list(source.signals)} |`,
+      `| \`${cell(source.id)}\` | \`tools.${manifest.plugin.name}.${cell(source.method)}\` | ${cadence?.providerMinMinutes === undefined ? "none" : `${cadence.providerMinMinutes} min`} | ${cadence?.suggestMinutes === undefined ? "none" : `${cadence.suggestMinutes} min`} | ${list(source.signals)} |`,
     )
   }
   return rows.join("\n")

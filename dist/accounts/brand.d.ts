@@ -1,9 +1,9 @@
 /**
- * The default brand of the shared sign-in page (D996).
+ * The brand shape a deployment passes to the shared sign-in page (D996).
  *
- * The marks are the two horizontal lockups from the brand kit, inline SVG with no external reference: one for a light
- * ground and one for a night ground. A deployment replaces the whole brand through `signInPage`'s `brand`, so this
- * default is the only place in the package that names the brand.
+ * The contract stays strictly brand-neutral and ships no product name or mark of its own. A deployment passes its own
+ * `SignInBrand` (inline SVG marks for light and dark grounds) through `signInPage`'s `brand` option when it wants its
+ * mark on the callback page.
  */
 /** The brand a sign-in page draws: its name, and one mark for each ground. */
 export interface SignInBrand {
@@ -14,5 +14,3 @@ export interface SignInBrand {
     /** The mark for a dark ground, as inline SVG markup. */
     readonly markDark: string;
 }
-/** The default brand: the name and the two horizontal lockups, as inline SVG. */
-export declare const TOQAN_BRAND: SignInBrand;

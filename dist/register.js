@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,31 +6,31 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-KRRFMNSL.js";
+} from "./chunks/chunk-XVN4GSDU.js";
 import {
   verifyGrant
-} from "./chunks/chunk-7NYUQGVU.js";
-import "./chunks/chunk-YNKCSFQZ.js";
+} from "./chunks/chunk-47PWTUDC.js";
+import "./chunks/chunk-GI324UNY.js";
 import {
   shortfallOf
-} from "./chunks/chunk-I4B53ZPW.js";
+} from "./chunks/chunk-6D6GHXBF.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-SUW6TLCZ.js";
+} from "./chunks/chunk-ZHJZQUR2.js";
 import {
   manifestHash
-} from "./chunks/chunk-3LIKDARL.js";
-import "./chunks/chunk-NRPKN35X.js";
+} from "./chunks/chunk-4UPL5KKJ.js";
+import "./chunks/chunk-4HSQ6CYT.js";
 import {
   MAX_BYTES_DEFAULT,
   errorCodeOf,
   hostInRange
-} from "./chunks/chunk-5QBEWW23.js";
-import "./chunks/chunk-EJ4VASOF.js";
-import "./chunks/chunk-THSZZGBK.js";
+} from "./chunks/chunk-FS3ENH24.js";
+import "./chunks/chunk-3JYN2K7M.js";
+import "./chunks/chunk-2Y2SAKPR.js";
 import {
   DEFAULT_ALIAS,
   SHORTFALL_FIXES,
@@ -39,17 +39,17 @@ import {
   pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-HBXGYKYP.js";
+} from "./chunks/chunk-6SGGT6ZK.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-WGFDYKNG.js";
+} from "./chunks/chunk-NUAOVA2P.js";
 import {
   problemsOf
-} from "./chunks/chunk-3UCOASPL.js";
+} from "./chunks/chunk-ZLROGXFB.js";
 import {
   secretKinds
-} from "./chunks/chunk-Z7XT3CXX.js";
+} from "./chunks/chunk-2NZIV6XM.js";
 import {
   array,
   fromJSONSchema,
@@ -58,8 +58,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-3PZMFHR5.js";
-import "./chunks/chunk-7IFDQ5VZ.js";
+} from "./chunks/chunk-JDJYIB3A.js";
+import "./chunks/chunk-DL5S7ICK.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -523,8 +523,23 @@ var FAILED = {
   additionalProperties: false
 };
 var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function trustedSchema(source) {
+  const schema = { ...source };
+  Object.defineProperty(schema, "~standard", {
+    enumerable: false,
+    value: {
+      version: 1,
+      vendor: "plugin-contract",
+      validate(value) {
+        const checked = validate(source, value);
+        return checked.ok ? { value: checked.value } : { issues: checked.problems.map((message) => ({ message })) };
+      }
+    }
+  });
+  return schema;
+}
 function strictEnvelope(input) {
-  const schema = {
+  return trustedSchema({
     type: "object",
     properties: {
       sessionID: { type: "string", minLength: 1 },
@@ -534,19 +549,7 @@ function strictEnvelope(input) {
     },
     required: ["sessionID", "input"],
     additionalProperties: false
-  };
-  Object.defineProperty(schema, "~standard", {
-    enumerable: false,
-    value: {
-      version: 1,
-      vendor: "plugin-contract",
-      validate(value) {
-        const checked = validate(schema, value);
-        return checked.ok ? { value: checked.value } : { issues: checked.problems.map((message) => ({ message })) };
-      }
-    }
   });
-  return schema;
 }
 function grantAct(environment, entry) {
   return environment.manifest.actions.find((action) => action.commit === entry.name)?.id ?? methodAction(environment.name, entry.name);
@@ -695,7 +698,7 @@ async function installRpc(context, environment, level, wiring, bus) {
   const methods = {};
   const handlers = {};
   for (const entry of environment.entries) {
-    methods[entry.name] = { input: strictEnvelope(entry.input), output: entry.output, errors: { failed: FAILED } };
+    methods[entry.name] = { input: strictEnvelope(entry.input), output: trustedSchema(entry.output), errors: { failed: FAILED } };
     handlers[entry.name] = (raw, call) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, bus);
   }
   const events = Object.fromEntries(Object.entries(busEvents(environment.name)).filter(([event]) => Object.hasOwn(environment.manifest.events, event)));

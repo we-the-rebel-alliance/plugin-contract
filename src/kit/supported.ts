@@ -4,7 +4,7 @@
  * The matrix lives in plugin-contract, not in the plugin, so the kit prints the row a maintainer pastes there. Every
  * cell but `Wave` and `Status` comes from the plugin: the repository and the tag, the account mechanism, the sources
  * with their kind and read or output, the write classes, the signals and the suggested cadence. The two that are a
- * programme's decision rather than the plugin's are flags, with `—` and `supported` as their defaults.
+ * programme's decision rather than the plugin's are flags, with `none` and `supported` as their defaults.
  */
 import type { Manifest } from "../manifest.ts"
 import { cadence, list } from "./format.ts"
@@ -24,7 +24,7 @@ export const SUPPORTED_HEADERS: readonly string[] = ["Plugin", "Repository", "Ta
 
 /** The released tag a row names: `v<version>` from the plugin's package.json. */
 export function tagCell(version: string | undefined): string {
-  return version === undefined ? "—" : tagOf(version)
+  return version === undefined ? "none" : tagOf(version)
 }
 
 /** The row's cells, for a test and for the JSON answer. */
@@ -37,7 +37,7 @@ export function supportedCells(
   const accounts = accountsCell(manifest)
   const sources =
     manifest.sources.length === 0
-      ? "—"
+      ? "none"
       : manifest.sources
           .map((source) => `${source.id} (${source.kind}: ${source.kind === "events" ? source.reads : source.output})`)
           .join(", ")
@@ -45,14 +45,14 @@ export function supportedCells(
   const minutes = manifest.sources
     .map((source) => source.cadence?.suggestMinutes)
     .filter((value): value is number => value !== undefined)
-  const cadenceCell = minutes.length === 0 ? "—" : cadence(Math.min(...minutes))
-  return [manifest.plugin.name, `\`${repository}\``, tagCell(version), accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "—", options.status ?? "supported"]
+  const cadenceCell = minutes.length === 0 ? "none" : cadence(Math.min(...minutes))
+  return [manifest.plugin.name, `\`${repository}\``, tagCell(version), accounts, sources, list(writeClasses(manifest), String), list(signals, String), cadenceCell, options.wave ?? "none", options.status ?? "supported"]
 }
 
 /** The accounts column, read from the manifest: the mechanism, and whether it profiles each alias. */
 export function accountsCell(manifest: Manifest): string {
   const info = manifest.accounts
-  if (info === undefined) return "—"
+  if (info === undefined) return "none"
   return info.profile === undefined ? info.via : `${info.via} (profile per alias)`
 }
 

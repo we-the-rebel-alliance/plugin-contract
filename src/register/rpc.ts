@@ -119,9 +119,29 @@ void hostContextIsRpcContext
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
+/**
+ * A JSON Schema copy with a Standard Schema validator attached, so OpenCode validates trusted schemas (including
+ * `pattern` keywords and closed objects) without mutating the caller's object.
+ */
+function trustedSchema(source: JsonSchema): JsonSchema {
+  const schema: JsonSchema = { ...source }
+  Object.defineProperty(schema, "~standard", {
+    enumerable: false,
+    value: {
+      version: 1,
+      vendor: "plugin-contract",
+      validate(value: unknown) {
+        const checked = validate(source, value)
+        return checked.ok ? { value: checked.value } : { issues: checked.problems.map((message) => ({ message })) }
+      },
+    },
+  })
+  return schema
+}
+
 /** A JSON Schema with a Standard Schema validator attached, so OpenCode refuses unknown envelope keys. */
 function strictEnvelope(input: JsonSchema): JsonSchema {
-  const schema: JsonSchema = {
+  return trustedSchema({
     type: "object",
     properties: {
       sessionID: { type: "string", minLength: 1 },
@@ -131,19 +151,7 @@ function strictEnvelope(input: JsonSchema): JsonSchema {
     },
     required: ["sessionID", "input"],
     additionalProperties: false,
-  }
-  Object.defineProperty(schema, "~standard", {
-    enumerable: false,
-    value: {
-      version: 1,
-      vendor: "plugin-contract",
-      validate(value: unknown) {
-        const checked = validate(schema, value)
-        return checked.ok ? { value: checked.value } : { issues: checked.problems.map((message) => ({ message })) }
-      },
-    },
   })
-  return schema
 }
 
 /** The action a grant names: the declared action this method commits, or the method itself when it commits none. */
@@ -351,7 +359,7 @@ export async function installRpc(context: RpcContext, environment: CallEnvironme
   const methods: Record<string, unknown> = {}
   const handlers: Record<string, (input: unknown, call: RpcCallContext) => Promise<unknown>> = {}
   for (const entry of environment.entries) {
-    methods[entry.name] = { input: strictEnvelope(entry.input), output: entry.output, errors: { failed: FAILED } }
+    methods[entry.name] = { input: strictEnvelope(entry.input), output: trustedSchema(entry.output), errors: { failed: FAILED } }
     handlers[entry.name] = (raw: unknown, call: RpcCallContext) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, bus)
   }
   // Only the events the manifest declares: an undeclared bus event must not be publishable (contract §10 and §16).

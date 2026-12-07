@@ -1,26 +1,26 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.1. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-7NYUQGVU.js";
+} from "./chunk-47PWTUDC.js";
 import {
   acceptAnswer
-} from "./chunk-3WAIUWBY.js";
+} from "./chunk-IH2T2RXX.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-SUW6TLCZ.js";
+} from "./chunk-ZHJZQUR2.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-3LIKDARL.js";
+} from "./chunk-4UPL5KKJ.js";
 import {
   checkOutput
-} from "./chunk-NRPKN35X.js";
+} from "./chunk-4HSQ6CYT.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -36,10 +36,10 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-5QBEWW23.js";
+} from "./chunk-FS3ENH24.js";
 import {
   paramSchemaProblems
-} from "./chunk-THSZZGBK.js";
+} from "./chunk-2Y2SAKPR.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -48,16 +48,16 @@ import {
   aliasProblem,
   defaultEventLogPath,
   isAlias
-} from "./chunk-HBXGYKYP.js";
+} from "./chunk-6SGGT6ZK.js";
 import {
   validateEvent
-} from "./chunk-WGFDYKNG.js";
+} from "./chunk-NUAOVA2P.js";
 import {
   secretKinds
-} from "./chunk-Z7XT3CXX.js";
+} from "./chunk-2NZIV6XM.js";
 import {
   fromJSONSchema
-} from "./chunk-3PZMFHR5.js";
+} from "./chunk-JDJYIB3A.js";
 
 // src/conformance.ts
 import { resolve } from "node:path";
@@ -12050,7 +12050,7 @@ var CODE_MEANING = {
 };
 var cell = (value) => String(value ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 function list(values) {
-  return values === void 0 || values.length === 0 ? "\u2014" : values.map((value) => `\`${cell(value)}\``).join(", ");
+  return values === void 0 || values.length === 0 ? "none" : values.map((value) => `\`${cell(value)}\``).join(", ");
 }
 function renderGeneratedDocs(manifest) {
   return {
@@ -12112,7 +12112,7 @@ function renderConfiguration(manifest) {
   const rows = ["| Option | Type | Default | Description |", "|---|---|---|---|"];
   for (const [name, schema] of Object.entries(properties)) {
     const described = schema["description"] ?? schema["title"] ?? "";
-    rows.push(`| \`${cell(name)}\` | ${typeOf(schema)} | ${schema["default"] === void 0 ? "\u2014" : `\`${cell(JSON.stringify(schema["default"]))}\``} | ${cell(described)} |`);
+    rows.push(`| \`${cell(name)}\` | ${typeOf(schema)} | ${schema["default"] === void 0 ? "none" : `\`${cell(JSON.stringify(schema["default"]))}\``} | ${cell(described)} |`);
   }
   return rows.join("\n");
 }
@@ -12140,7 +12140,7 @@ function renderAutomations(manifest) {
   for (const source of events) {
     const cadence = source.cadence;
     rows.push(
-      `| \`${cell(source.id)}\` | \`tools.${manifest.plugin.name}.${cell(source.method)}\` | ${cadence?.providerMinMinutes === void 0 ? "\u2014" : `${cadence.providerMinMinutes} min`} | ${cadence?.suggestMinutes === void 0 ? "\u2014" : `${cadence.suggestMinutes} min`} | ${list(source.signals)} |`
+      `| \`${cell(source.id)}\` | \`tools.${manifest.plugin.name}.${cell(source.method)}\` | ${cadence?.providerMinMinutes === void 0 ? "none" : `${cadence.providerMinMinutes} min`} | ${cadence?.suggestMinutes === void 0 ? "none" : `${cadence.suggestMinutes} min`} | ${list(source.signals)} |`
     );
   }
   return rows.join("\n");
@@ -12757,7 +12757,7 @@ function detailInputFindings(detail, item) {
   return findings;
 }
 function suggestFindings(source, answer) {
-  const where = `scope.suggest(${source.scope?.suggest?.method ?? "\u2014"})`;
+  const where = `scope.suggest(${source.scope?.suggest?.method ?? "none"})`;
   if (!plain4(answer)) return [error("suggest.answer", `${where} records no answer`, { path: "fixtures/conformance.json" })];
   const options = answer["options"];
   if (!Array.isArray(options)) return [error("suggest.answer", `${where} options must be a list, empty when there is nothing to offer`, { path: "fixtures/conformance.json" })];
