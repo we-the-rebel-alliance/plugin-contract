@@ -1,3 +1,12 @@
 {
-  "docusign-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public."
+  "artifacts-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "boxd-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "computer-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "decisions-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "docusign-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "engineering-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "memory-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "messaging-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "model-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public.",
+  "speech-plugin": "The repository is private, so the workflow's GITHUB_TOKEN cannot read its package.json at the tag. Remove this entry when the repository becomes public."
 }
