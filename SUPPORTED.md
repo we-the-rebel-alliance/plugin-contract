@@ -55,7 +55,7 @@ Legend:
 | databricks | `databricks-plugin` | v0.0.3 | integration (profile per alias) | databricks.queries (events: x-databricks/query), databricks.runs (events: x-databricks/run), databricks.saved (snapshot: table) | write, share, delete, export, admin | bus | 2 min | B | supported |
 | colab | `colab-plugin` | v0.0.4 | mcp (profile per alias) | colab.runs (events: x-colab/run), colab.runtimes (snapshot: table) | write, delete, export | bus | none | B | supported |
 | artifacts | `artifacts-plugin` | v0.1.2 | integration (profile per alias) | artifacts.files (snapshot: table), artifacts.folders (snapshot: table), artifacts.versions (snapshot: table) | write, send, share, delete | none | 15 min | core | supported |
-| decisions | `decisions-plugin` | v0.0.5 | mcp (profile per alias) | decisions.queue (snapshot: inbox), decisions.held-back (snapshot: inbox), decisions.calibration (snapshot: record) | write, send | bus | 1 min | core | supported |
+| decisions | `decisions-plugin` | v0.0.7 | integration (profile per alias) | decisions.queue (snapshot: inbox), decisions.held-back (snapshot: inbox), decisions.calibration (snapshot: record) | write, send | bus | 1 min | core | supported |
 
 ## Local sources
 
