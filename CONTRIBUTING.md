@@ -25,7 +25,8 @@ npm run check
 
 CI runs these steps in the `check` job, with actionlint, `npm run test:bun`, `git diff --exit-code -- dist` (the
 committed `dist/` must be what a fresh build makes), `node scripts/release.mjs --dry-run`, and the Node 22 tests. A
-`docs` job runs `mkdocs build --strict`, and the required `ci` check is an aggregate that needs both jobs.
+`docs` job runs `mkdocs build --strict`, a `brand` job checks the tree with `scripts/brand-guard.mjs`, and the required
+`ci` check is an aggregate that needs every job.
 
 ## The rules
 

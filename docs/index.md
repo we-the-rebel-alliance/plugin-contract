@@ -24,7 +24,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 ### The contract and the standard
 
 - [The contract](reference/contract.md): the whole agreement, from the manifest and accounts to sources, actions,
-  doors, bus events, status, errors, trust, catalog, conformance and versions.
+  doors, bus events, status, errors, trust, catalogue, conformance and versions.
 - [The plugin standard](reference/plugin-standard.md): what every `<name>-plugin` repository must be, and its definition
   of done.
 - [Decisions](decisions/index.md): the settled decisions behind contract v0.
@@ -48,7 +48,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 
 ### App modules
 
-- [read](reference/read.md): fenced reads, detail reads and `probe`, through the catalog or embedded.
+- [read](reference/read.md): fenced reads, detail reads and `probe`, through the catalogue or embedded.
 - [act](reference/act.md): preview then commit of a register-minted plan under a host-signed action grant.
 - [sign-in](reference/sign-in.md): the five-call client over OpenCode's own sign-in routes, with its device code and fake OpenCode.
 - [audit](reference/audit.md): what each installed plugin may read and do for a person, with the grant behind it.

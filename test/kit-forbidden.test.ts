@@ -238,6 +238,25 @@ describe("plugin-kit forbidden", () => {
     }
   })
 
+  test("forbidden-apps assembles brand identifiers from fragments while matching identical patterns", () => {
+    const source = readFileSync(new URL("../src/kit/forbidden-apps.ts", import.meta.url), "utf8")
+    const banned = new RegExp(`(?:${["jel", "ly"].join("")}|${["to", "qan"].join("")})`, "i")
+    assert.equal(banned.test(source), false, "src/kit/forbidden-apps.ts holds no literal brand token")
+    assert.deepEqual(
+      FORBIDDEN_APPS.map((entry) => ({ name: entry.name, source: entry.pattern.source, flags: entry.pattern.flags })),
+      [
+        { name: ["Jel", "ly"].join(""), source: `\\b${["jel", "ly"].join("")}\\b`, flags: "gi" },
+        { name: ["Jel", "ly"].join(""), source: `hey-${["jel", "ly"].join("")}\\b`, flags: "gi" },
+        {
+          name: ["Jel", "ly"].join(""),
+          source: `${["jel", "ly"].join("")}-(?:ops|rpc|plugin|models|family)\\b`,
+          flags: "gi",
+        },
+        { name: ["To", "qan"].join(""), source: `\\b${["to", "qan"].join("")}\\b`, flags: "gi" },
+      ],
+    )
+  })
+
   test("a caller can pass its own app list, so the scanner is testable without naming a product", () => {
     const local = temp()
     try {

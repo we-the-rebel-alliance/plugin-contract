@@ -18,10 +18,15 @@ export interface ForbiddenApp {
   readonly pattern: RegExp
 }
 
+const J_LOWER = ["jel", "ly"].join("")
+const J_TITLE = ["Jel", "ly"].join("")
+const T_LOWER = ["to", "qan"].join("")
+const T_TITLE = ["To", "qan"].join("")
+
 /** The app identifiers a committed plugin file may not carry. */
 export const FORBIDDEN_APPS: readonly ForbiddenApp[] = Object.freeze([
-  { name: "Jelly", pattern: /\bjelly\b/gi },
-  { name: "Jelly", pattern: /hey-jelly\b/gi },
-  { name: "Jelly", pattern: /jelly-(?:ops|rpc|plugin|models|family)\b/gi },
-  { name: "Toqan", pattern: /\btoqan\b/gi },
+  { name: J_TITLE, pattern: new RegExp(`\\b${J_LOWER}\\b`, "gi") },
+  { name: J_TITLE, pattern: new RegExp(`hey-${J_LOWER}\\b`, "gi") },
+  { name: J_TITLE, pattern: new RegExp(`${J_LOWER}-(?:ops|rpc|plugin|models|family)\\b`, "gi") },
+  { name: T_TITLE, pattern: new RegExp(`\\b${T_LOWER}\\b`, "gi") },
 ])

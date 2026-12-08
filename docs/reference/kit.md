@@ -90,7 +90,7 @@ Redaction replaces:
 
 - a credential: a string the contract's `secretKinds` recognises, or a value under a key such as `token`, `secret`,
   `password`, `api_key`, `authorization`, `cookie` or `credential`, with `<redacted:secret>`;
-- an E.164 phone number (a leading `+` and 8–15 digits) with `<redacted:phone>`; a timestamp or a plain account id is
+- an E.164 phone number (a leading `+` and 8 to 15 digits) with `<redacted:phone>`; a timestamp or a plain account id is
   not a phone number, an email address becomes `<redacted:email>`, and a home directory `<redacted:home>`;
 - a value under `email`, `phone`, `mobile`, `username`, `login`, `name`, `first_name`, `display_name`, `real_name` or
   `full_name` with `<redacted:personal>`;
@@ -197,7 +197,7 @@ The harness handles the six OpenCode 2.4 behaviours in plugin standard §8. Each
    `/api/experimental/automation`. The harness never calls the removed method.
 4. **MCP `server/discover` first.** `connectMcpServer(config, transport)` probes a server with no `protocol`; a 2xx is
    the connection, a 401 or 403 ends the attempt with no `initialize`, and another failure falls back to `initialize`. An
-   explicit `legacy` protocol initializes directly; an explicit `2026-07-28` does not fall back. The returned `sent`
+   explicit `legacy` protocol initialises directly; an explicit `2026-07-28` does not fall back. The returned `sent`
    list is the proof of what went over the wire.
 5. **Nested Code Mode calls.** `createCodeMode(session)` gives `topLevel` and `nested` calls. Every nested call has its
    own call id and `codemode: true`; a reused id in one session is refused.

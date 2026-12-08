@@ -10,10 +10,11 @@ Every job runs on the organisation's public runner, `boxd-public`. The workflow 
 | `check` | installs the tooling, runs actionlint, `npm run check`, the committed `dist/` check, the kit on every example, the Bun tests, the release dry run and the Node 22 tests |
 | `docs` | installs the pinned requirements and runs `mkdocs build --strict` |
 | `supported` | checks every `SUPPORTED.md` row against the plugin's manifest and Release at its tag |
-| `ci` | the required check: it runs even when a job it needs failed and fails unless all three succeeded |
+| `brand` | runs `node scripts/brand-guard.mjs --self-test` and scans tracked runtime files against `scripts/brand-allowlist.json` |
+| `ci` | the required check: it runs even when a job it needs failed and fails unless all four succeeded |
 
-The org ruleset requires the check named exactly `ci`. The aggregate reads `needs.check.result`, `needs.docs.result` and
-`needs.supported.result`, so a failed or skipped job cannot pass it.
+The org ruleset requires the check named exactly `ci`. The aggregate reads `needs.check.result`, `needs.docs.result`,
+`needs.supported.result` and `needs.brand.result`, so a failed or skipped job cannot pass it.
 
 ## The runner and TLS
 

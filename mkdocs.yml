@@ -39,9 +39,8 @@ theme:
     - toc.follow
   icon:
     repo: fontawesome/brands/github
-  font:
-    text: Inter
-    code: JetBrains Mono
+  # The site reads its own faces from `docs/fonts/`; Material's loader would fetch Inter and JetBrains Mono.
+  font: false
 
 plugins:
   - search
@@ -125,7 +124,7 @@ nav:
           - audit: reference/audit.md
           - params: reference/params.md
           - pick: reference/pick.md
-          - catalog: reference/catalog.md
+          - catalogue: reference/catalog.md
           - hints: reference/hints.md
           - schemas: reference/schemas.md
           - conformance: reference/conformance.md

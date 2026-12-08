@@ -1,7 +1,7 @@
 # `catalog`
 
 The installed manifests, and the broker request a consumer sends a host (contract §14). Remote apps cannot read the
-disk, and nothing said over RPC is trusted as a manifest, so the catalog is the one trusted door for them.
+disk, and nothing said over RPC is trusted as a manifest, so the catalogue is the one trusted door for them.
 
 The module does two things:
 
@@ -10,7 +10,7 @@ The module does two things:
 - **The broker.** `brokerRequest` builds the one request a consumer sends a host's broker, `sourceReader` asks the
   broker first and reads embedded when none is offered, and `isBrokerRequest`/`isBrokerAnswer` check the wire shapes.
 
-A catalog plugin serves `catalog.list`, `broker.read` and `broker.act` over RPC, in sessions fenced by the person's
+A catalogue plugin serves `catalog.list`, `broker.read` and `broker.act` over RPC, in sessions fenced by the person's
 grants. That plugin is its own repository; this module is the shared side it runs on.
 
 ## Listing installed plugins
@@ -26,9 +26,9 @@ for (const plugin of listing.plugins) {
 listing.problems            // packages that could not be read, one entry each
 ```
 
-`ctx.plugin.list()` answers one entry per installed plugin. The catalog reads its `source` and `state`:
+`ctx.plugin.list()` answers one entry per installed plugin. The catalogue reads its `source` and `state`:
 
-| `source.type` | What the catalog does |
+| `source.type` | What the catalogue does |
 |---|---|
 | `local` | reads the manifest at `source.path`; a single-file local plugin has no manifest and is reported |
 | `package` | resolves `source.target` through the OpenCode 2.4.5 cache, then reads the manifest |
@@ -44,7 +44,7 @@ OpenCode 2.4.5 installs package plugins here:
 <XDG_CACHE_HOME or ~/.cache>/opencode/npm/<key>/<generation>/node_modules/<name>
 ```
 
-The catalog mirrors `@opencode/util@2.4.5` (`dist/npm.js`: `cacheKey`/`key`, `gitSlug`, `directory`, `generations`,
+The catalogue mirrors `@opencode/util@2.4.5` (`dist/npm.js`: `cacheKey`/`key`, `gitSlug`, `directory`, `generations`,
 `current`, `installedName`; `dist/global-roots.js`: `cache`):
 
 - **`<key>`** is `name@latest` for a bare registry target, `name@<spec>` for a version, range or tag, and
@@ -55,17 +55,17 @@ The catalog mirrors `@opencode/util@2.4.5` (`dist/npm.js`: `cacheKey`/`key`, `gi
 - **`<name>`** is the package name for a registry target. For a Git target it is the first key of the generation root's
   `package.json` `dependencies`, falling back to the repository name in the target.
 
-OpenCode reports a registry target as it is configured, including its `@spec`. The catalog reads the target's own cache
+OpenCode reports a registry target as it is configured, including its `@spec`. The catalogue reads the target's own cache
 entry: `name@<spec>`, or `name@latest` when the host names no spec. If that entry is missing and the host reports no
 installed version, the target is **not locatable** and is reported; it is never bound to another entry for the same
 package, because that entry was installed for a different version, range or tag. When the host also reports a version,
-the catalog may use an entry whose installed version is that version: it checks the target's entry first, then
+the catalogue may use an entry whose installed version is that version: it checks the target's entry first, then
 `@latest`, the version's own entry, and every entry for the package name. A registry package whose installed name is
 not the target is reported, never listed: a cache entry must not be bound to another package's manifest.
 
 ### What npm reads as a Git target
 
-OpenCode's `parse` calls `npm-package-arg@13.0.2` (`@opencode/util@2.4.5` `dist/npm.js`, `parse` at :44). The catalog
+OpenCode's `parse` calls `npm-package-arg@13.0.2` (`@opencode/util@2.4.5` `dist/npm.js`, `parse` at :44). The catalogue
 follows it:
 
 - a plain `https://github.com/owner/repo` (or GitLab, Bitbucket, a gist, or `git.sr.ht`) is `type: "git"`, so its cache
@@ -73,10 +73,10 @@ follows it:
   `github:owner/repo`; each raw spelling has its own 12-hex hash and the same slug;
 - a hosted `ssh://` URL (`ssh://git@github.com/owner/repo.git`, `ssh://github.com/owner/repo.git`, and the same on
   GitLab, Bitbucket or a gist) is `type: "git"`; a non-hosted `ssh://` URL throws `Unsupported URL Type "ssh:"` in
-  `npm-package-arg`, so the catalog still reports it as not a target;
+  `npm-package-arg`, so the catalogue still reports it as not a target;
 - `git+…`, `git://` and `git@host:owner/repo` are Git on any host;
 - a non-hosted `https://…` URL, a `.tgz` and a repository page such as `https://github.com/owner/repo/blob/main/x.js`
-  are `type: "remote"`, which OpenCode does not install; the catalog reports them as not an npm or Git package target.
+  are `type: "remote"`, which OpenCode does not install; the catalogue reports them as not an npm or Git package target.
 
 Checked against `npa("https://github.com/owner/repo").type === "git"` and
 `npa("https://example.com/demo.tgz").type === "remote"` with that parser.

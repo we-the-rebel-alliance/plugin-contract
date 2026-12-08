@@ -26,7 +26,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
 
 ### 0.2 Rules
 
-1. **Need before code.** A plugin or tool exists only if OpenCode can't do the job (counting flags we can turn on) and
+1. **Need before code.** A plugin or tool exists only if OpenCode cannot do the job (counting flags we can turn on) and
    an eval shows agents do better with it than without it.
 2. **Three kinds.** Connectors to outside services; products with their own backend; stopgaps.
    Stopgaps live only in `utilities-plugin`, each names the OpenCode feature that replaces it, and each is deleted when
@@ -41,7 +41,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
    - no files in config `instructions`, and no doc that asks for one;
    - no per-request hooks. The only exception in the family is one product's own protocol (at most 1,600 characters),
      and that product is not on this standard. A cost line belongs in the plugin's `status`, not in a hook.
-5. **Hosted MCP server instructions belong to the connector.** OpenCode can't drop or replace a server's own text. If
+5. **Hosted MCP server instructions belong to the connector.** OpenCode cannot drop or replace a server's own text. If
    it claims a job another owner has, or asks the agent to act unprompted, the connector counters it in its own
    namespace line. Nothing is filed upstream (OD-15).
 6. **Nothing outside a plugin names its tools.** No `AGENTS.md` line, config instruction file or skill outside the plugin
@@ -49,14 +49,14 @@ One owner per job. A neighbour points to the owner and never claims the job.
 7. **Supported OpenCode versions are tested.** T1 passes on every supported host, including the one in use, before a
    release, and an unsupported host gets a clean refusal.
 8. **Gates.** These are hard gates in `plugin-kit conformance`, on every pull request:
-   - **T0 (static):** namespace line ≤400 characters; each skill description ≤300; no text names a tool that doesn't
+   - **T0 (static):** namespace line ≤400 characters; each skill description ≤300; no text names a tool that does not
      exist; no pinned tool without evidence.
    - **T1 (host):** the plugin loads on every supported host; its permissions hold; an unsupported host gets a clean
      refusal; and its events pass the catalogue test (`T1.telemetry`).
 
    The live cross-plugin routing pack is **not a gate yet**. `opencode-evals` is out of scope for this programme, and
    its preventive HALT of 21 November (a live eval made a real paid call without asking) stays until its containment
-   fix lands. A gate that can't run is not a gate. The routing pack becomes a release gate when the HALT is lifted.
+   fix lands. A gate that cannot run is not a gate. The routing pack becomes a release gate when the HALT is lifted.
 
 ## 1. Repository
 
@@ -124,7 +124,7 @@ fetch, and the kit checks that none of it duplicates the kit.
    refuses cleanly on an unknown schema, keeps a pinned host range, and is deleted when OpenCode ships exact-text search.
 2. **Host range:** `capabilities.plugin.host.opencode` is `>=2.4.1 <2.5.0`, and `tested` lists the releases CI runs. Outside the
    range the plugin refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set.
-3. **One `register` call** wires every method through doors 1–3. Handlers never touch tools, RPC or permissions directly.
+3. **One `register` call** wires every method through doors 1 to 3. Handlers never touch tools, RPC or permissions directly.
 4. **Accounts** through the contract's `accounts` module: profiles in `options.accounts`, names per contract §3, `account` on
    every method that takes one, and `status` names every credential and the provider identity it can read for each alias
    (contract §5).
@@ -188,7 +188,7 @@ There is no doc about any one app. App guides live in each app's own repository.
 ## 7. Skills
 
 - At least one skill: `skills/<name>/SKILL.md`, which says when to use the plugin, how to pick an account, the access levels,
-  and the errors' next steps. Where `<name>` collides with a skill the plugin doesn't own, the main skill is
+  and the errors' next steps. Where `<name>` collides with a skill the plugin does not own, the main skill is
   `<name>-<topic>` instead (boxd's is `boxd-sessions`, because the boxd VM ships its own `boxd` skill).
 - More skills only for distinct workflows (`<name>-search`, `<name>-triage`).
 - Skills name tools as `tools.<name>.<method>` and never hard-code an account.
