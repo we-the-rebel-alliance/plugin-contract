@@ -118,8 +118,10 @@ function docPages(dir = "docs"): string[] {
   const pages: string[] = []
   for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
     const path = `${dir}/${entry.name}`
-    if (entry.isDirectory()) pages.push(...docPages(path))
-    else if (entry.name.endsWith(".md")) pages.push(path.slice("docs/".length, -".md".length))
+    // `docs/fonts/` holds the bundled web faces and their attribution files, not site pages.
+    if (entry.isDirectory()) {
+      if (entry.name !== "fonts") pages.push(...docPages(path))
+    } else if (entry.name.endsWith(".md")) pages.push(path.slice("docs/".length, -".md".length))
   }
   return pages.sort()
 }

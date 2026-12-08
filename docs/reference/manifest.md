@@ -1,7 +1,7 @@
 # The manifest
 
 A plugin declares what it can do in one top-level `capabilities` key in its `package.json` (contract §4). Apps, the
-catalog and the conformance kit read it **from the installed package on disk**, validate it strictly and hash it.
+catalogue and the conformance kit read it **from the installed package on disk**, validate it strictly and hash it.
 Nothing said over RPC is trusted as a manifest: an RPC id has no owner, so another plugin could answer in its name.
 
 ```json
@@ -67,7 +67,7 @@ app ignores and no app may require.
 }
 ```
 
-- `name`: 1–31 lowercase letters or digits, **no hyphen**. A hyphen separates an account alias, and everything derives
+- `name`: 1 to 31 lowercase letters or digits, **no hyphen**. A hyphen separates an account alias, and everything derives
   from the name: repository, package, tool namespace, RPC id, permission actions, capability ids, integrations, MCP
   servers and bus events (contract §3).
 - `title`, `summary`: what a person reads.
@@ -454,7 +454,7 @@ consumer refuses any input but `{ planId }`. The validator checks the target exi
 
 ### `owner.orgs` (#44 item 2)
 
-A probe address answers `owner: { id, label, verified?, orgs? }`. `orgs` names at most five organizations the provider
+A probe address answers `owner: { id, label, verified?, orgs? }`. `orgs` names at most five organisations the provider
 says the account belongs to, each `{ id, label }` with a scheme-qualified id (`domain:example.com`,
 `slack-team:T0123`). A consumer checks its allow list against the ids; it never parses the owner's own id. `verified:
 false` on the owner covers its `orgs` too. `ownerProblems(owner)` and `ownerOrgProblems(orgs)` are exported, and the

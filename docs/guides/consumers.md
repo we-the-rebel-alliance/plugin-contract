@@ -10,7 +10,7 @@ bus event is only a nudge.
 
 ## 1. Discover the installed plugins
 
-`listInstalledPlugins` is the catalog plugin's call. It asks the host which plugins are installed, reads each package's
+`listInstalledPlugins` is the catalogue plugin's call. It asks the host which plugins are installed, reads each package's
 `capabilities` from disk, validates it with the `manifest` module and hashes it.
 
 ```ts
@@ -28,9 +28,9 @@ for (const plugin of listing.plugins) {
 listing.problems       // packages that could not be read, one entry each
 ```
 
-The catalog plugin is its own repository; it serves this listing (`catalog.list`) and its broker (`broker.read`,
+The catalogue plugin is its own repository; it serves this listing (`catalog.list`) and its broker (`broker.read`,
 `broker.act`) over RPC. An app that runs beside OpenCode can call `listInstalledPlugins` itself with its own context. An
-app that cannot read the disk receives the same `CatalogListing` from its catalog plugin and trusts one pinned RPC id,
+app that cannot read the disk receives the same `CatalogListing` from its catalogue plugin and trusts one pinned RPC id,
 never a manifest that arrived over RPC.
 
 `plugin.hash` is the manifest's hash. Store it with the person's consent; a changed manifest changes the hash, and
@@ -379,7 +379,7 @@ reach outside the granted phase. A `read-only` plugin refuses a non-read RPC cal
 ## 7. Show an auditor what each plugin can read and do
 
 An auditor asks what each connector can reach in a person's accounts, and who granted it. The `audit` module builds
-that answer from the same catalog listing and grant records the app already holds. The result is a plain value, so an
+that answer from the same catalogue listing and grant records the app already holds. The result is a plain value, so an
 app may render it or export it as JSON.
 
 ```ts

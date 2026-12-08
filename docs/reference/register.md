@@ -71,7 +71,7 @@ A handler needs no state of its own. `call.bus` is the writer from the one RPC r
 `statusAnswer`. A handler gets no access registration: nothing on the call can change the rules. Status reads its agent
 answer from the call, so nothing is written after `register` returns.
 
-## Doors 1–3
+## Doors 1 to 3
 
 | Door | Registration | Permission action |
 |---|---|---|
@@ -291,7 +291,7 @@ registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise
 
 | Export | Does |
 |---|---|
-| `register` | doors 1–3 from one handler table, a manifest and the optional grant wiring; the registration carries the bus writer |
+| `register` | doors 1 to 3 from one handler table, a manifest and the optional grant wiring; the registration carries the bus writer |
 | `assertHost`, `HostContext` | the host gate: `ctx.app.version` against the manifest's range, refusing `HOST_UNTESTED` |
 | `RegisterContext`, `RegisterWiring`, `Registration`, `GrantWiring`, `TelemetryWiring` | the context it takes, the grant and telemetry wiring, and what it returns (its `bus` and its disposer) |
 | `methodEntries`, `Door`, `HandlerTable`, `MethodCall`, `MethodEntry`, `MethodHandler` | the handler table and one call's context: `account`, `bus` and `unguardedAgents()` |

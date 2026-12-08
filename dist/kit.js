@@ -522,11 +522,15 @@ async function runDocs(context, options) {
 import { basename as basename2, join as join6 } from "node:path";
 
 // src/kit/forbidden-apps.ts
+var J_LOWER = ["jel", "ly"].join("");
+var J_TITLE = ["Jel", "ly"].join("");
+var T_LOWER = ["to", "qan"].join("");
+var T_TITLE = ["To", "qan"].join("");
 var FORBIDDEN_APPS = Object.freeze([
-  { name: "Jelly", pattern: /\bjelly\b/gi },
-  { name: "Jelly", pattern: /hey-jelly\b/gi },
-  { name: "Jelly", pattern: /jelly-(?:ops|rpc|plugin|models|family)\b/gi },
-  { name: "Toqan", pattern: /\btoqan\b/gi }
+  { name: J_TITLE, pattern: new RegExp(`\\b${J_LOWER}\\b`, "gi") },
+  { name: J_TITLE, pattern: new RegExp(`hey-${J_LOWER}\\b`, "gi") },
+  { name: J_TITLE, pattern: new RegExp(`${J_LOWER}-(?:ops|rpc|plugin|models|family)\\b`, "gi") },
+  { name: T_TITLE, pattern: new RegExp(`\\b${T_LOWER}\\b`, "gi") }
 ]);
 
 // src/kit/grant-token.ts

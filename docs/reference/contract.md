@@ -93,7 +93,7 @@ use them. It is greenfield at v0: no compatibility shims, no legacy aliases, not
 
 ## 3. Names
 
-A plugin has one `<name>`: lowercase letters and digits, 1–31 characters, no hyphen (a hyphen separates an account
+A plugin has one `<name>`: lowercase letters and digits, 1 to 31 characters, no hyphen (a hyphen separates an account
 alias). Everything derives from it. A one-letter name is valid: `x` is a plugin name, and `x-<app>` is a manifest
 extension key; the two never share a namespace.
 
@@ -212,7 +212,7 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   A plugin that declares no accounts is sent no `account` at all: its register refuses the key, and the call runs as
   the implicit `default` account, which the grant, the fence and the audit record name (see `read` and `act`).
 - **Identity:** `probe({ account })` returns the account's `owner { id, label, verified?, orgs? }`. `orgs` lists at most 5
-  scheme-qualified organizations (`domain:prosus.com`, `slack-team:T0123`).
+  scheme-qualified organisations (`domain:prosus.com`, `slack-team:T0123`).
 - **Credential identity:** `status.accounts[]` names each alias's OpenCode integration or MCP server, and every
   credential the plugin can read for it: `integrationID?` or `server?`, and
   `credentials?: [{ credentialID, active, email?, workspace?, user? }]`. Every string is one line of at most 320
@@ -365,11 +365,11 @@ is how a person and a reviewer read it.
 |---|---|---|---|
 | 1 | Agent tool | agents | `ctx.tool`, namespace `<name>`, permission `<name>.<method>` |
 | 2 | Code Mode and automations | scripts, automations | `tools.<name>.<method>(…)` |
-| 3 | RPC | apps, scripts, the catalog | `POST /api/rpc/<name>/<method>` with `{ sessionID, input }`, run under that session's rules |
+| 3 | RPC | apps, scripts, the catalogue | `POST /api/rpc/<name>/<method>` with `{ sessionID, input }`, run under that session's rules |
 | 4 | Bus | apps | `rpc.<name>.<event>` on `/api/event` (§10) |
 | 5 | MCP Events | event automations | optional `mcp-events` adapter: a local server per plugin, registered as `<name>-events` |
 
-`register(ctx, manifest, handlers)` in the library wires doors 1–3 from one handler table. It checks input and output
+`register(ctx, manifest, handlers)` in the library wires doors 1 to 3 from one handler table. It checks input and output
 against the manifest, resolves the account, asserts permissions on `<alias>:<operation>`, and maps errors. No plugin writes door code.
 A handler may answer `{ content, metadata? }`: the tool shows `content` as its text and keeps `metadata` as the tool's
 metadata, while every other answer keeps the default text, itself for a string and its JSON otherwise. The answer still
@@ -460,9 +460,9 @@ refuses a recorded status that starts with a code that neither names (`status.co
   session whose rules are exactly the grant's: deny everything, then allow the method's action and its operations' resources.
 - The plugin's `access` setting is final; hosts and brokers may only narrow.
 
-## 14. Catalog
+## 14. Catalogue
 
-Remote apps can't read the disk, and RPC is untrusted for manifests. The **catalog** is the one trusted door:
+Remote apps cannot read the disk, and RPC is untrusted for manifests. The **catalogue** is the one trusted door:
 
 - **Module `catalog`:** lists installed plugins (`ctx.plugin.list()` → package targets), reads and validates each manifest,
   and hashes it.
@@ -480,18 +480,18 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 | `manifest` | both | schema, validation, hashing of `capabilities` |
 | `accounts` | plugin | profiles, names, registration, `account` resolution, status and identity |
 | `access` | plugin | default rules from `access` and `methods` |
-| `register` | plugin | doors 1–3 from one handler table |
+| `register` | plugin | doors 1 to 3 from one handler table |
 | `events` | plugin | event normaliser, hash, screening, page building |
 | `telemetry` | plugin | the CloudEvents event envelope, the plugin catalogue and the local event log |
 | `cursor` | plugin | bound cursor codec |
 | `bus` | plugin | typed `changed`, `status`, `account` emitters |
 | `grant` | plugin | action-grant verifier (#40) |
 | `sign-in` | app | the five-call client over OpenCode's `/api/integration`: methods, attempts, device code and the fake OpenCode |
-| `read`, `act` | app | fenced reads and actions, through the catalog or embedded |
+| `read`, `act` | app | fenced reads and actions, through the catalogue or embedded |
 | `audit` | app | what each installed plugin may read and do for a person, with the grant behind it, and its Markdown report |
 | `params`, `pick` | app | a source's param schemas, relative times, `$me`, field selection |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas |
-| `catalog` | app, catalog | installed manifests |
+| `catalog` | app, catalogue | installed manifests |
 | `conformance` | CI | the kit (§16) |
 | `kit` | dev | the `plugin-kit` binary: `check`, `docs`, `record`, `conformance`, `hosts`, `release`, `supported`, `forbidden`; a devDependency, never bundled |
 | `mcp-events` | plugin | optional; MCP Events adapter over events sources (later) |
@@ -503,7 +503,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 - A register method's declared `description` and `input` are the live tool's (`T1.methods`); an `mcp:<tool>` row's values are the plugin's own claim, and `mcp:*` carries neither.
 - Method names fit their class: `delete_*` and `remove_*` are `delete`; `send_*` and `post_*` are `send`; `share_*` is `share`, except a share preview (`share_preview`, `share_<noun>_preview`), which writes nothing and is `read`.
 - `options` validates the plugin's defaults; `accounts` behaviour holds with two recorded aliases
-  (`ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`), plus a per-account cursor that doesn't cross over only when the plugin
+  (`ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`), plus a per-account cursor that does not cross over only when the plugin
   declares an events source.
 - Events pages: the existing checks (sizes, kinds, hash, one author, gap once, removals, failed holds the cursor, secrets refused).
 - Snapshots validate against their output shape, the registry's or the source's inline `outputSchema`; previews write nothing (recorded); actions' preview and commit differ.
@@ -514,7 +514,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 - Generated docs (§ plugin standard) match the manifest.
 - No top-level key other than the manifest's own, and no app-specific key outside `x-<app>`.
 - **T0 (static), a hard gate on every pull request:** the namespace line is at most 400 characters; each skill
-  description at most 300; no text names a tool that doesn't exist, except a name in `guestTools`; no pinned method
+  description at most 300; no text names a tool that does not exist, except a name in `guestTools`; no pinned method
   without evidence.
 - **T1 (host), a hard gate on every pull request:** the plugin loads on every supported host; its permissions hold; an
   unsupported host gets a clean refusal (`HOST_UNTESTED`).
@@ -537,7 +537,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 | acts | `actions`, with `methods` carrying `plans` and `commits` (#44) |
 | `opencode` and app-specific keys | `capabilities.plugin`, `options`, `methods`; app placement moves into each app |
 | `tools-rpc` (`<plugin>.tools`) | `register`, RPC id `<name>` |
-| `describe` | diagnostics only; the catalog serves manifests |
+| `describe` | diagnostics only; the catalogue serves manifests |
 | `acceptV1`, `CONTRACT1_CODES`, `ERROR_ALIASES`, `BROKER_CODE_ALIASES`, `PROPOSED_CODES` | removed |
 | `accounts.named`, `accounts.server` | `accounts.via`, profiles, one naming rule |
 | App-named hints and routines | generic `hints` for any model-based consumer; routines belong to the consumer |

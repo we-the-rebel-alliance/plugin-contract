@@ -32,7 +32,7 @@ AUDIT_SCHEMA.check(report) // { ok: true, value: report }
 const markdown = renderAuditReport(report) // the report as Markdown for an auditor
 ```
 
-`plugins` takes the catalog's `CatalogPlugin[]` or any `InstalledManifest[]`. `access` maps a plugin's name to its
+`plugins` takes the catalogue's `CatalogPlugin[]` or any `InstalledManifest[]`. `access` maps a plugin's name to its
 `options.access` level; a plugin it does not name is `all`. A grant record is a read `Grant` or an `ActGrant` from
 `access`, with `person` and `grantedAt` beside it, because the grant types carry neither.
 

@@ -36,8 +36,10 @@ function docPages(dir = "docs"): string[] {
   const pages: string[] = []
   for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
     const path = `${dir}/${entry.name}`
-    if (entry.isDirectory()) pages.push(...docPages(path))
-    else if (entry.name.endsWith(".md")) pages.push(path)
+    // `docs/fonts/` holds the bundled web faces and their attribution files, not site pages.
+    if (entry.isDirectory()) {
+      if (entry.name !== "fonts") pages.push(...docPages(path))
+    } else if (entry.name.endsWith(".md")) pages.push(path)
   }
   return pages.sort()
 }
@@ -184,14 +186,39 @@ describe("the repository style", () => {
     assert.ok(supported.includes("SUPPORTED\\.md|src/kit/supported\\.ts|scripts/supported-check\\.mjs"), "the supported job runs when the matrix, its row builder or the check changes")
     assert.match(workflow, /^ {2}schedule:$/m, "the ci workflow has a daily schedule")
 
+    const brand = job(workflow, "brand")
+    assert.ok(brand, "the ci workflow has a brand job")
+    assert.match(brand, /^ {4}runs-on: boxd-public$/m)
+    assert.ok(brand.includes("node scripts/brand-guard.mjs --self-test"), "the brand job runs --self-test")
+    assert.ok(brand.includes("node scripts/brand-guard.mjs"), "the brand job scans the tree")
+
     const ci = job(workflow, "ci")
     assert.ok(ci, "the ci workflow has the required aggregate")
     assert.match(ci, /^ {4}if: always\(\)$/m)
-    assert.match(ci, /^ {4}needs: \[check, docs, supported\]$/m)
+    assert.match(ci, /^ {4}needs: \[check, docs, supported, brand\]$/m)
     assert.match(ci, /needs\.check\.result/, "ci reads the gate's result")
     assert.match(ci, /needs\.docs\.result/, "ci reads the docs job's result")
     assert.match(ci, /needs\.supported\.result/, "ci reads the supported job's result")
-    assert.equal(ci.match(/= "success"/g)?.length, 3, "ci requires success from all three jobs")
+    assert.match(ci, /needs\.brand\.result/, "ci reads the brand job's result")
+    assert.equal(ci.match(/= "success"/g)?.length, 4, "ci requires success from all four jobs")
+  })
+
+  test("the docs site bundles OpenMono and Inter with font: false, and actionlint knows every runner label", () => {
+    const config = read("mkdocs.yml")
+    assert.match(config, /^ {2}font:\s*false\s*$/m)
+    const css = read("docs/stylesheets/extra.css")
+    assert.ok(css.includes('--md-code-font: "OpenMono"'))
+    for (const face of ["OpenMono-Regular.woff2", "OpenMono-Italic.woff2", "OpenMono-SemiBold.woff2", "OpenMono-Bold.woff2"]) {
+      assert.ok(existsSync(join(root, "docs", "fonts", "openmono", face)), `missing ${face}`)
+      assert.ok(css.includes(`url("../fonts/openmono/${face}")`), `css declares ${face}`)
+    }
+    assert.ok(existsSync(join(root, "docs", "fonts", "openmono", "OFL.txt")))
+    assert.ok(existsSync(join(root, "docs", "fonts", "openmono", "ATTRIBUTION.md")))
+    assert.ok(existsSync(join(root, "docs", "fonts", "inter", "InterVariable.woff2")))
+    const actionlint = read(".github/actionlint.yaml")
+    for (const label of ["boxd", "boxd-public", "boxd-windows", "boxd-deploy"]) {
+      assert.ok(actionlint.includes(label), `actionlint config names ${label}`)
+    }
   })
 
   // One failed request for the actionlint release failed the whole check, with no code at fault, so every workflow
