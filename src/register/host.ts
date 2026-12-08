@@ -28,6 +28,6 @@ export interface HostContext {
 export function assertHost(context: HostContext, manifest: Manifest): void {
   if (hostInRange(context.app.version) || context.options?.["allowUntestedHost"] === true) return
   throw new Error(
-    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.4.1, or set allowUntestedHost.`,
+    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.4.5, or set allowUntestedHost.`,
   )
 }

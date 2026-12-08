@@ -4,6 +4,27 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.4.3] - 2026-12-07
+
+Moves the tested host to OpenCode 2.4.5 and adds the one 2.4.5 call a plugin test needs. Additive: no rule is
+loosened and no manifest changes except the tested release.
+
+- **OpenCode 2.4.5 baseline:** `@opencode/plugin`, `@opencode/sdk` and `@opencode/server` move from `2.4.1` to
+  `2.4.5` in `devDependencies` and `package-lock.json`. The host range stays `>=2.4.1 <2.5.0`, and `hostInRange`
+  still accepts `2.4.1+`, so `2.4.5` passes. `TESTED_OPENCODE`, `SUPPORTED_HOST`, the `HOST_UNTESTED` next step and
+  the loads' dependency hints name `2.4.5`, and every example, fixture and test records `tested: ["2.4.5"]`.
+- **`AutomationApi.run` (2.4.5):** the host harness gains `runAutomation(host, api, id, options)` and
+  `AutomationApi.run?(id)`, which posts to `/api/experimental/automation/:automationID/run` and answers the
+  automation's id. `runAutomation` skips the embedded `@opencode/sdk` host unless `allowScheduler` is set, exactly as
+  `createAutomation` does, and a host without `run` is a `HOST_API_GONE` that names the 2.4.5 route rather than a
+  `TypeError`. Covered by unit and real-type tests.
+- **`share_preview` is class read (memory-plugin 0.1.5):** a `share_*` method that only previews a share writes
+  nothing, so `share_preview` and `share_<noun>_preview` declare class `read`; `share`, `share_commit` and every
+  other `share_*` method stay class `share`. `manifest` exports the one predicate, `isSharePreview`, and contract §16
+  and the manifest page state the exception. Additive: every manifest valid under 0.4.2 stays valid, and a preview
+  that stays class `share` is still accepted.
+- **Version:** `0.4.3` in `package.json`, `package-lock.json`, the install pins and `SUPPORTED.md`.
+
 ## [0.4.2] - 2026-12-07
 
 Makes a declined change final, so an agent stops instead of looking for a way around it (P0-4), and records the

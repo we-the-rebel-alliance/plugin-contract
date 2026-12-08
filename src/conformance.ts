@@ -6,7 +6,7 @@
  *
  *   const report = await runConformance("/path/to/plugin")       // T0, the declaration, recordings, T1
  *   const findings = await t0("/path/to/plugin")                 // static only: files, manifest, docs
- *   const findings = await t1("/path/to/plugin", "2.4.1")        // one host: load, doors, permissions, LD-5
+ *   const findings = await t1("/path/to/plugin", "2.4.5")        // one host: load, doors, permissions, LD-5
  *
  * A plugin is read from the installed package on disk: its `capabilities` manifest is validated and hashed by
  * `readInstalledManifest`, and its own tests record what it answers under `fixtures/conformance.json`. The report's
@@ -172,7 +172,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
 
   const hosts = options.hosts ?? manifest.plugin.host.tested
   if (hosts.length === 0) {
-    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.4.1\"], or run plugin-kit hosts." }))
+    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.4.5\"], or run plugin-kit hosts." }))
   }
   let namespace: string | undefined
   for (const host of hosts) {

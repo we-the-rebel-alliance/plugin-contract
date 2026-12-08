@@ -1,5 +1,5 @@
 /**
- * A synthetic OpenCode 2.4.1 context for the register's tests: agents, tools, sessions, permission asks and the real
+ * A synthetic OpenCode 2.4.5 context for the register's tests: agents, tools, sessions, permission asks and the real
  * RPC host fake from `rpc-host.ts`.
  *
  * It follows the host where the contract depends on it: a tool's effective id is `<namespace>_<tool>` with dots in the

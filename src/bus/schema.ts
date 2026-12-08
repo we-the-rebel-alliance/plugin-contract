@@ -4,7 +4,7 @@
  *
  * The JSON Schema carries the shape the host can enforce without a regular expression: the object is closed, its
  * fields are required, `state` is an enum and `reason` has its length bounds. The alias, capability and one-line rules
- * stay zod refinements, because OpenCode 2.4.1's JSON Schema conversion disables `pattern` by default and would fail
+ * stay zod refinements, because OpenCode 2.4.5's JSON Schema conversion disables `pattern` by default and would fail
  * every emit if one appeared in the schema. The writer and the reader always apply the full validator.
  */
 import * as z from "zod"

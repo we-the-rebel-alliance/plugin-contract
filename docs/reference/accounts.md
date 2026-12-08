@@ -148,7 +148,7 @@ export async function register(ctx: Plugin.Context, manifest: Manifest, options:
 ```
 
 - `registerAccounts(ctx, request)` takes any context with `integration.transform` and `mcp.transform` (the editors
-  from `@opencode/plugin` 2.4.1 are wider; the module's structural types are assignable to them).
+  from `@opencode/plugin` 2.4.5 are wider; the module's structural types are assignable to them).
 - It registers one integration or MCP server per alias, and the plugin's auth methods for integrations, with the
   integration id filled in.
 - It returns `{ mechanism, accounts: [{ alias, name }], problems }`. A transform that throws is recorded in `problems`

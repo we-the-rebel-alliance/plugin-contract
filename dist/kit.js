@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-OBH3XRJL.js";
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-NIOB7KH6.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -11,35 +11,36 @@ import {
   docsFindings,
   mcpAddress,
   renderGeneratedDocs,
+  runAutomation,
   waitForActivation
-} from "./chunks/chunk-27QZ452S.js";
-import "./chunks/chunk-3Q6PSRWT.js";
-import "./chunks/chunk-IOGSFXTL.js";
-import "./chunks/chunk-6PLUTZM2.js";
-import "./chunks/chunk-GHAQ477T.js";
-import "./chunks/chunk-VY4R4WCN.js";
-import "./chunks/chunk-4KBTTVGK.js";
-import "./chunks/chunk-E7NQCYMO.js";
+} from "./chunks/chunk-ADTHQCOT.js";
+import "./chunks/chunk-Q55VFAHJ.js";
+import "./chunks/chunk-O33HPFHP.js";
+import "./chunks/chunk-436SVWTN.js";
+import "./chunks/chunk-7YB3GYFJ.js";
+import "./chunks/chunk-H4TLNUM5.js";
+import "./chunks/chunk-2K222PPX.js";
+import "./chunks/chunk-YDYPTOYQ.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-7JVRVNHI.js";
-import "./chunks/chunk-OCOWT7XE.js";
+} from "./chunks/chunk-WJN7IICE.js";
+import "./chunks/chunk-PQKRJJSL.js";
 import {
   TESTED_OPENCODE,
   eventHash
-} from "./chunks/chunk-FUFGX5QL.js";
-import "./chunks/chunk-T2KVJ7OM.js";
-import "./chunks/chunk-W45KMRXY.js";
-import "./chunks/chunk-K3L3JPQG.js";
-import "./chunks/chunk-UAF2GU7C.js";
-import "./chunks/chunk-CFPT2ELY.js";
+} from "./chunks/chunk-2QQ36JYW.js";
+import "./chunks/chunk-23XGCXP4.js";
+import "./chunks/chunk-X3AUPBKL.js";
+import "./chunks/chunk-5T6HLVLS.js";
+import "./chunks/chunk-RYXFJ53Z.js";
+import "./chunks/chunk-4RNXXYWX.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-URWLXJUP.js";
-import "./chunks/chunk-O7L24WHY.js";
-import "./chunks/chunk-SRXKSHWW.js";
+} from "./chunks/chunk-PLIGXT35.js";
+import "./chunks/chunk-WCYLXFXK.js";
+import "./chunks/chunk-Z2HZIRBK.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
@@ -1621,6 +1622,7 @@ export {
   mcpAddress,
   redactText,
   redactValue,
+  runAutomation,
   supportedCells,
   supportedRow,
   waitForActivation

@@ -78,8 +78,30 @@ describe("the manifest", () => {
     has(manifest((m) => (m.plugin.host.opencode = ">=2.3.0 <2.5.0")), "capabilities.plugin.host.opencode")
     has(manifest((m) => (m.plugin.host.opencode = "^2.4.1")), "capabilities.plugin.host.opencode")
     has(manifest((m) => (m.plugin.host.tested = ["2.4.0"])), "capabilities.plugin.host.tested")
-    has(manifest((m) => (m.plugin.host.tested = ["2.4.1", "2.4.1"])), "capabilities.plugin.host.tested")
-    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.4.1", "2.4.2"]))), [])
+    has(manifest((m) => (m.plugin.host.tested = ["2.4.5", "2.4.5"])), "capabilities.plugin.host.tested")
+    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.4.5", "2.4.2"]))), [])
+  })
+
+  // `scripts/supported-check.mjs` reads tags released before 2.4.5. It validates with `allowHistoricalTested`, so a
+  // tested list of earlier releases inside the range passes there, and nowhere else: the default stays strict, and the
+  // opt-in still refuses a release outside the range or a value that is not a release.
+  test("allowHistoricalTested accepts earlier releases inside the range, and only there", () => {
+    const early = manifest((m) => (m.plugin.host.tested = ["2.4.1"]))
+    has(early, "capabilities.plugin.host.tested")
+    assert.deepEqual(checkManifest(early, { allowHistoricalTested: true }), { ok: true, value: early })
+    const mixed = manifest((m) => (m.plugin.host.tested = ["2.4.1", "2.4.5"]))
+    assert.equal(checkManifest(mixed, { allowHistoricalTested: true }).ok, true)
+    for (const tested of [["2.6.0"], ["2.4"], ["2.4.1", "2.4.1"]]) {
+      const bad = manifest((m) => (m.plugin.host.tested = tested))
+      const checked = checkManifest(bad, { allowHistoricalTested: true })
+      assert.equal(checked.ok, false, `${JSON.stringify(tested)} is refused`)
+    }
+    // The relaxation is the tested list alone: every other schema rule still applies.
+    const stray = manifest((m) => {
+      m.plugin.host.tested = ["2.4.1"]
+      m.plugin.host.extra = true
+    })
+    assert.equal(checkManifest(stray, { allowHistoricalTested: true }).ok, false)
   })
 
   test("names stray top-level keys by path, and allows only x-<app> beyond the manifest's own", () => {
@@ -144,6 +166,15 @@ describe("the manifest", () => {
     has(manifest((m) => (m.methods.share_file = { class: "write" })), "a share_* method must be class share")
     assert.deepEqual(problems(manifest((m) => (m.methods.delete_message = { class: "delete" }))), [])
     assert.deepEqual(problems(manifest((m) => (m.methods.share_file = { class: "share" }))), [])
+    // A share preview writes nothing, so it may be class read; a share commit stays class share (memory-plugin 0.1.5).
+    assert.deepEqual(problems(manifest((m) => (m.methods.share_preview = { class: "read" }))), [])
+    assert.deepEqual(problems(manifest((m) => (m.methods.share_team_preview = { class: "read" }))), [])
+    assert.deepEqual(problems(manifest((m) => (m.methods["mcp:share_preview"] = { class: "read" }))), [])
+    assert.deepEqual(problems(manifest((m) => (m.methods.share_preview = { class: "share" }))), [], "a preview may also stay class share")
+    has(manifest((m) => (m.methods.share_preview = { class: "send" })), "a share_* preview method must be class read or class share")
+    has(manifest((m) => (m.methods.share_commit = { class: "read" })), "a share_* method must be class share")
+    has(manifest((m) => (m.methods.share_team = { class: "read" })), "a share_* method must be class share")
+    has(manifest((m) => (m.methods["mcp:share_commit"] = { class: "read" })), "a share_* method must be class share")
     // A pass-through MCP tool is checked by its tool name too, after `mcp:`.
     has(manifest((m) => (m.methods["mcp:delete_message"] = { class: "read" })), "a delete_* or remove_* method must be class delete")
     assert.deepEqual(problems(manifest((m) => (m.methods["mcp:delete_message"] = { class: "delete" }))), [])
@@ -434,7 +465,7 @@ describe("canonical JSON and the manifest hash", () => {
   })
 
   test("a complete manifest's hash is pinned, so a change to the fixture is a change to the test", () => {
-    assert.equal(manifestHash(manifest()), "sha256:6286185b6159f232427c199ca151ae96195c25d5f7c5f586f5b27dffe41ec4b8")
+    assert.equal(manifestHash(manifest()), "sha256:1f3da96a5883e4f44fc81b0f01eed3d1964c475ac51985a422362ec686982107")
   })
 
   test("hashes a snapshot's params, so a read-time input is part of what the person consents to", () => {

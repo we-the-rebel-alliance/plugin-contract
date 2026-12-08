@@ -26,14 +26,14 @@ publishes.
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.4.2` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.4.3` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from <https://publicsuffix.org/list/public_suffix_list.dat> on 2026-11-13 with no version pin. Its build and tests use
-  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.4.1, the host API it targets, pinned exactly in `devDependencies`
+  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.4.5, the host API it targets, pinned exactly in `devDependencies`
   and `package-lock.json` with their integrity digests, and the rest of its toolchain from npm, pinned the same way. Its
   workflows pin every action by commit and actionlint 1.7.12 by version, checked against its release's SHA-256
   checksums.
@@ -44,7 +44,7 @@ publishes.
 
 ### The line in code
 
-From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.4.1 host API, and the conformance kit
+From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.4.5 host API, and the conformance kit
 loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin or
 app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
 Node built-ins.
@@ -501,7 +501,7 @@ Remote apps can't read the disk, and RPC is untrusted for manifests. The **catal
 - The manifest validates; names follow §3; `plugin.host` matches the built bundle.
 - Every method in `methods` is registered through doors 1 and 3, and every registered tool is in `methods`.
 - A register method's declared `description` and `input` are the live tool's (`T1.methods`); an `mcp:<tool>` row's values are the plugin's own claim, and `mcp:*` carries neither.
-- Method names fit their class: `delete_*` and `remove_*` are `delete`; `send_*` and `post_*` are `send`; `share_*` is `share`.
+- Method names fit their class: `delete_*` and `remove_*` are `delete`; `send_*` and `post_*` are `send`; `share_*` is `share`, except a share preview (`share_preview`, `share_<noun>_preview`), which writes nothing and is `read`.
 - `options` validates the plugin's defaults; `accounts` behaviour holds with two recorded aliases
   (`ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`), plus a per-account cursor that doesn't cross over only when the plugin
   declares an events source.

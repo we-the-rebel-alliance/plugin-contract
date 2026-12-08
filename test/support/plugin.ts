@@ -22,7 +22,7 @@ export function manifest(over: Partial<Manifest> = {}): Manifest {
       summary: "Acme messages, channels and sends.",
       vendor: { id: "acme", name: "Acme Inc.", domain: "acme.test" },
       icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
-      host: { opencode: ">=2.4.1 <2.5.0", tested: ["2.4.1"] },
+      host: { opencode: ">=2.4.1 <2.5.0", tested: ["2.4.5"] },
     },
     options: {
       type: "object",

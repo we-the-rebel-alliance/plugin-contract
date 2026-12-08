@@ -1,8 +1,17 @@
 import type { Checked, Validator } from "../internal/checked.js";
 import { canonicalJson, manifestHash } from "./canonical.js";
 import { type ActionItem, type InstalledManifest, type Manifest, type MethodItem, type SourceItem } from "./types.js";
+/**
+ * The options a caller may pass to `checkManifest`. `allowHistoricalTested` is for `scripts/supported-check.mjs` only:
+ * it reads rows whose tag was released before this contract's tested release, so a tested list of released versions
+ * inside `OPENCODE_RANGE` is accepted there, while every other rule still applies. No consumer, kit command or grant
+ * may set it: a manifest those read must list `TESTED_OPENCODE`.
+ */
+export interface CheckManifestOptions {
+    readonly allowHistoricalTested?: boolean;
+}
 /** The `capabilities` value checked; problems name their path, such as `capabilities.methods.send.class`. */
-export declare function checkManifest(value: unknown): Checked<Manifest>;
+export declare function checkManifest(value: unknown, options?: CheckManifestOptions): Checked<Manifest>;
 /** The manifest's problems, one sentence each; empty when it validates. */
 export declare function manifestProblems(value: unknown): readonly string[];
 /** The validator a module publishes: zod stays inside the package, and the JSON Schema is generated from it. */

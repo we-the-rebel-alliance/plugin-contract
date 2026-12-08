@@ -106,8 +106,8 @@ fetch, and the kit checks that none of it duplicates the kit.
   "repository": "github:we-the-rebel-alliance/<name>-plugin",
   "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
-    "@opencode/plugin": "2.4.1", "@opencode/sdk": "2.4.1", "@opencode/client": "2.4.1",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.4.2",
+    "@opencode/plugin": "2.4.5", "@opencode/sdk": "2.4.5", "@opencode/client": "2.4.5",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.4.3",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -119,7 +119,7 @@ fetch, and the kit checks that none of it duplicates the kit.
 
 ## 4. Runtime rules
 
-1. **Public API only:** `@opencode/plugin` 2.4.1. The kit's `forbidden` check bans internal APIs. One documented
+1. **Public API only:** `@opencode/plugin` 2.4.5. The kit's `forbidden` check bans internal APIs. One documented
    exception: utilities' `utilities_sessions_grep` stopgap reads OpenCode's SQLite database over a read-only connection,
    refuses cleanly on an unknown schema, keeps a pinned host range, and is deleted when OpenCode ships exact-text search.
 2. **Host range:** `capabilities.plugin.host.opencode` is `>=2.4.1 <2.5.0`, and `tested` lists the releases CI runs. Outside the
@@ -204,13 +204,14 @@ There is no doc about any one app. App guides live in each app's own repository.
 
 Fixtures are recorded from real accounts with `plugin-kit record`, which redacts them before commit.
 
-**The host harness and OpenCode 2.4.** `plugin-kit`'s host harness must handle six behaviour changes found in the 2.4.1
+**The host harness and OpenCode 2.4.** `plugin-kit`'s host harness must handle six behaviour changes found in the 2.4
 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3):
 
 1. Plugins load in the background: wait, with a bound, for the plugin to be active before the first RPC.
 2. The embedded `@opencode/sdk` host never runs automations; only `@opencode/server` starts the scheduler. Tests that
    need a scheduled run use the server host or a scheduler override.
-3. `experimental.schedule` is gone from the 2.4 client; automations are under `/api/experimental/automation`.
+3. `experimental.schedule` is gone from the 2.4 client; automations are under `/api/experimental/automation`, and 2.4.5 adds `run` at
+   `/api/experimental/automation/:automationID/run`.
 4. MCP servers with no `protocol` are probed with `server/discover` first, and a 401 ends the attempt (no `initialize`
    follows).
 5. Nested Code Mode calls carry their own call id and `codemode: true`.

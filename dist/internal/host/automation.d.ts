@@ -44,11 +44,14 @@ export interface AutomationSpec {
     readonly tz?: string | undefined;
     readonly expires?: string | undefined;
 }
-/** The one automation call the harness uses. */
+/** The one automation call the harness uses to create an automation, and the one call it uses to run it. */
 export interface AutomationApi {
     create(spec: AutomationSpec): Promise<{
         readonly id: string;
     }>;
+    run?(id: string): Promise<{
+        readonly id?: string;
+    } | undefined>;
 }
 /** A client's experimental surface, as much as the harness reads. */
 export interface AutomationClient {
@@ -59,6 +62,14 @@ export interface AutomationClient {
     } | undefined;
 }
 /** The result of asking a host to run an automation. */
+export type AutomationRunResult = {
+    readonly status: "ran";
+    readonly id: string;
+} | {
+    readonly status: "skipped";
+    readonly reason: string;
+};
+/** The result of asking a host to create an automation. */
 export type AutomationResult = {
     readonly status: "created";
     readonly id: string;
@@ -79,3 +90,12 @@ export declare function createAutomation(host: AutomationHost, api: AutomationAp
 }): Promise<AutomationResult>;
 /** The 2.4 automation API from a client, or a `HOST_API_GONE` naming what to use instead. */
 export declare function automationApi(client: AutomationClient): AutomationApi;
+/**
+ * Run an automation once, now, through `POST /api/experimental/automation/:automationID/run` (OpenCode 2.4.5).
+ * A host without `run` is a `HOST_API_GONE` that names the 2.4.5 route, so a 2.4.1 host is told what to upgrade
+ * rather than handed an obscure `TypeError`. The embedded `@opencode/sdk` host never runs automations, so a run on it
+ * is skipped unless `allowScheduler` is set, exactly as `createAutomation` is.
+ */
+export declare function runAutomation(host: AutomationHost, api: AutomationApi, id: string, options?: {
+    readonly allowScheduler?: boolean | undefined;
+}): Promise<AutomationRunResult>;

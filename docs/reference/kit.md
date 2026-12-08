@@ -25,7 +25,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
-| `hosts` | the OpenCode release matrix: `[2.4.1]` | `--json` |
+| `hosts` | the OpenCode release matrix: `[2.4.5]` | `--json` |
 | `release <version>` | checks, then a local 0.0.x tag; CI publishes the GitHub release | `--dry-run`, `--json` |
 | `supported` | this plugin's row for `SUPPORTED.md` | `--wave <name>`, `--status <state>`, `--json` |
 | `forbidden` | app identifiers, `main`-branch links, secrets and real emails in verified grant cases | `--json` |
@@ -206,7 +206,7 @@ The harness handles the six OpenCode 2.4 behaviours in plugin standard §8. Each
    never loses one.
 
 The harness's types are structural, so a published declaration names no host package (`npm run check:dist`). A type test
-passes the real 2.4.1 `Tool.Context`, `Mcp.ServerConfig` and `experimental.automation.create` to the harness and lets
+passes the real 2.4.5 `Tool.Context`, `Mcp.ServerConfig`, `experimental.automation.create` and `experimental.automation.run` to the harness and lets
 TypeScript prove the fit.
 
 `HostRun.assert({ sessionID, action, resources })` runs one action through the real `ctx.permission.assert` and answers
@@ -241,6 +241,6 @@ is how this package's tests run every command without a network or a repository.
 | `SUPPORTED_HEADERS`, `supportedCells`, `supportedRow` | the `SUPPORTED.md` columns and the row `supported` prints, as a program builds it |
 | `redactText`, `redactValue` | the fixture redaction `record` applies |
 | `KIT_BUNDLE_MARKER` | the marker that catches the kit bundled into a plugin |
-| `createHost`, `createAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.4 host harness |
-| `ActivationOptions`, `AssertResult`, `AutomationAction`, `AutomationApi`, `AutomationClient`, `AutomationHost`, `AutomationResult`, `AutomationSpec`, `AutomationTrigger`, `CodeModeHarness`, `CodeModeSession`, `HostKind`, `HostOptions`, `HostRun`, `McpConnection`, `McpProtocol`, `McpServerConfig`, `McpTransport`, `ToolCall`, `ToolCallInput`, `ToolCallLike`, `TurnEvent` | the harness's structural types |
+| `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.4 host harness |
+| `ActivationOptions`, `AssertResult`, `AutomationAction`, `AutomationApi`, `AutomationClient`, `AutomationHost`, `AutomationResult`, `AutomationRunResult`, `AutomationSpec`, `AutomationTrigger`, `CodeModeHarness`, `CodeModeSession`, `HostKind`, `HostOptions`, `HostRun`, `McpConnection`, `McpProtocol`, `McpServerConfig`, `McpTransport`, `ToolCall`, `ToolCallInput`, `ToolCallLike`, `TurnEvent` | the harness's structural types |
 | `Git`, `GitResult`, `Io` | the git and output calls `main` takes |

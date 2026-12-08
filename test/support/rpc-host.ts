@@ -1,5 +1,5 @@
 /**
- * A faithful fake of OpenCode 2.4.1's RPC core, for the bus tests.
+ * A faithful fake of OpenCode 2.4.5's RPC core, for the bus tests.
  *
  * Core keeps one list of registrations per RPC id and resolves a call to the last entry (`registrations.get(id)?.at(-1)`).
  * That is why a plugin must register once: a second registration with the same id hides the first one's methods. This

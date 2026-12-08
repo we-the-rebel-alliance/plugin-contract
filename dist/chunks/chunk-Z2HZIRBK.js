@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __export = (target, all) => {
   for (var name in all)

@@ -30,11 +30,11 @@ describe("plugin-kit's command line", () => {
     assert.match(typo.err, /KIT_USAGE: "chek" is not a command\. Next step: /)
   })
 
-  test("hosts prints [2.4.1], as text and as JSON", async () => {
-    assert.deepEqual(await run(["hosts"]), { code: 0, out: "[2.4.1]\n", err: "" })
+  test("hosts prints [2.4.5], as text and as JSON", async () => {
+    assert.deepEqual(await run(["hosts"]), { code: 0, out: "[2.4.5]\n", err: "" })
     const json = await run(["hosts", "--json"])
     assert.equal(json.code, 0)
-    assert.deepEqual(JSON.parse(json.out), ["2.4.1"])
+    assert.deepEqual(JSON.parse(json.out), ["2.4.5"])
   })
 
   test("supported prints the SUPPORTED.md row for the manifest", async () => {
@@ -211,9 +211,9 @@ describe("plugin-kit's command line", () => {
     const plugin = fullPlugin()
     try {
       const runner = fakeConformance({ report: { ok: false, findings: [finding({ id: "T1.host", message: "the plugin refused" })] } })
-      const answer = await run(["conformance", "--dir", plugin.dir, "--host", "2.4.1", "--record", "--json"], { conformance: async () => runner })
+      const answer = await run(["conformance", "--dir", plugin.dir, "--host", "2.4.5", "--record", "--json"], { conformance: async () => runner })
       assert.equal(answer.code, 1)
-      assert.deepEqual(runner.calls.run, [{ dir: plugin.dir, options: { hosts: ["2.4.1"], record: true } }])
+      assert.deepEqual(runner.calls.run, [{ dir: plugin.dir, options: { hosts: ["2.4.5"], record: true } }])
       assert.equal((JSON.parse(answer.out) as { ok: boolean }).ok, false)
     } finally {
       plugin.cleanup()
@@ -305,6 +305,6 @@ describe("the plugin-kit package entry", () => {
     const bin = new URL("../bin/plugin-kit.js", import.meta.url).pathname
     assert.match(readFileSync(bin, "utf8"), /from "\.\.\/dist\/kit\.js"/)
     assert.notEqual(statSync(bin).mode & 0o111, 0, "bin/plugin-kit.js is executable")
-    assert.equal(execFileSync(process.execPath, [bin, "hosts"], { encoding: "utf8" }), "[2.4.1]\n")
+    assert.equal(execFileSync(process.execPath, [bin, "hosts"], { encoding: "utf8" }), "[2.4.5]\n")
   })
 })

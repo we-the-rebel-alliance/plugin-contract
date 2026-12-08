@@ -1,5 +1,5 @@
 /**
- * `act` end to end on the real OpenCode 2.4.1 host (contract §8, §9 and §13): a preview answers a plan the register
+ * `act` end to end on the real OpenCode 2.4.5 host (contract §8, §9 and §13): a preview answers a plan the register
  * minted, the person confirms, and the commit calls the action's commit method in its own fence, carrying the
  * host-signed grant that `register` verifies.
  *
@@ -174,7 +174,7 @@ async function refusalOf(promise: Promise<unknown>): Promise<{ code: string; mes
   }
 }
 
-describe("act on the embedded OpenCode 2.4.1 host", () => {
+describe("act on the embedded OpenCode 2.4.5 host", () => {
   test("a granted commit runs in its fence; another account, scope, action, manifest, planId, replay and reload are refused", { timeout: 90000, skip: skipHost }, async () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519")
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-act-"))

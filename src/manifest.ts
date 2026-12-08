@@ -48,6 +48,7 @@ export {
   TESTED_OPENCODE,
   THUMBNAIL_URL_MAX,
   TOOL_LIST_EVENTS,
+  isSharePreview,
 } from "./manifest/types.ts"
 export type {
   ActionAppliesTo,
@@ -91,3 +92,4 @@ export type {
   ToolListEvent,
   Vendor,
 } from "./manifest/types.ts"
+export type { CheckManifestOptions } from "./manifest/schema.ts"

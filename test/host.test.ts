@@ -1,12 +1,12 @@
 /**
- * The real-host proof for the one permission gate (contract §6 and §9; OpenCode 2.4.1).
+ * The real-host proof for the one permission gate (contract §6 and §9; OpenCode 2.4.5).
  *
  * It loads a plugin built with this package's `register` into the embedded `@opencode/sdk` host, creates a session
  * whose rules say `ask`, and invokes the plugin through the RPC door and through the registered tool's own executor
  * (the same executor Code Mode uses). Each call must produce a real `permission.asked` event from
  * `ctx.permission.assert`; a `once` reply lets it finish. No fake tool host and no fake permission service is involved.
  *
- * A tool's `permission` option only hides a fully denied tool and `tool.add` adds no ask (OpenCode 2.4.1
+ * A tool's `permission` option only hides a fully denied tool and `tool.add` adds no ask (OpenCode 2.4.5
  * `core/src/tool.ts:327,500` and `plugin/src/promise/adapter.ts:574`), so this test is the gate itself.
  */
 import assert from "node:assert/strict"
@@ -77,7 +77,7 @@ async function waitFor<T>(read: () => Promise<T | undefined>, label: string, tim
 const nodeMajor = Number(process.versions.node.split(".")[0])
 const skipHost = nodeMajor < 24 ? "the embedded host needs Node 24's explicit resource management (`await using`)" : false
 
-describe("the gate on the embedded OpenCode 2.4.1 host", () => {
+describe("the gate on the embedded OpenCode 2.4.5 host", () => {
   test("a tool/Code Mode invocation and an RPC call each ask through ctx.permission.assert", { timeout: 30000, skip: skipHost }, async () => {
     const { OpenCode } = await import("@opencode/sdk")
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-host-"))

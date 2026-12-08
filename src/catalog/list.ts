@@ -1,5 +1,5 @@
 /**
- * The installed plugins, from the host's own plugin list and from OpenCode 2.4.1's npm cache (contract §4, §14).
+ * The installed plugins, from the host's own plugin list and from OpenCode 2.4.5's npm cache (contract §4, §14).
  *
  * Remote apps cannot read the disk, and nothing said over RPC is trusted as a manifest. The catalog is the one trusted
  * door: it asks the host which plugins are installed (`ctx.plugin.list()`), finds each package's directory, and reads
@@ -11,9 +11,9 @@
  *   listing.plugins[0].hash               // the manifest hash a grant stores
  *   listing.problems                      // packages that could not be read
  *
- * OpenCode 2.4.1 installs packages under `<XDG_CACHE_HOME or ~/.cache>/opencode/npm/`. Each target gets one directory
+ * OpenCode 2.4.5 installs packages under `<XDG_CACHE_HOME or ~/.cache>/opencode/npm/`. Each target gets one directory
  * named by `key()`; each install is a numeric generation, and the package sits at
- * `<generation>/node_modules/<name>`. This module mirrors that layout from `@opencode/util@2.4.1`
+ * `<generation>/node_modules/<name>`. This module mirrors that layout from `@opencode/util@2.4.5`
  * (`dist/npm.js`: `cacheKey` :41 (it wraps `key` :75), `gitSlug` :82, `directory` :112, `generations` :113, `current`
  * :118, `installedName` :125; `dist/global-roots.js`: `cache` :5, `roots` :9): the same key for registry and Git
  * targets, the newest generation whose sibling `<generation>.rejected` is absent, and the name from the generation's
@@ -357,7 +357,7 @@ function directDirectory(target: string): string | undefined {
   return isAbsolute(target) ? target : undefined
 }
 
-/** A local source that is a file, not a directory: OpenCode 2.4.1 loads those too, and they carry no manifest. */
+/** A local source that is a file, not a directory: OpenCode 2.4.5 loads those too, and they carry no manifest. */
 function singleFileProblem(path: string): string | undefined {
   try {
     return statSync(path).isDirectory() ? undefined : `a single-file local plugin has no package.json manifest: ${path}`

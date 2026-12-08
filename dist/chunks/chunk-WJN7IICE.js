@@ -1,9 +1,9 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-OCOWT7XE.js";
+} from "./chunk-PQKRJJSL.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -27,11 +27,13 @@ import {
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
-  isEventKindIn
-} from "./chunk-FUFGX5QL.js";
+  hostInRange,
+  isEventKindIn,
+  isSharePreview
+} from "./chunk-2QQ36JYW.js";
 import {
   paramSchemaProblems
-} from "./chunk-W45KMRXY.js";
+} from "./chunk-X3AUPBKL.js";
 import {
   _enum,
   array,
@@ -47,7 +49,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-O7L24WHY.js";
+} from "./chunk-WCYLXFXK.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -128,14 +130,26 @@ var host = strictObject({
   if (!value.tested.includes(TESTED_OPENCODE)) context.addIssue({ code: "custom", path: ["tested"], message: `must include ${TESTED_OPENCODE}, the release this contract is tested on` });
   if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" });
 }).describe("The OpenCode range, and the releases the plugin was tested on.");
-var plugin = strictObject({
+var RELEASE = /^\d+\.\d+\.\d+$/;
+var hostHistorical = strictObject({
+  opencode: literal(OPENCODE_RANGE, { error: `must be exactly "${OPENCODE_RANGE}" in version 1 of the contract` }),
+  tested: array(string().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran, each inside ${OPENCODE_RANGE}.`)
+}).superRefine((value, context) => {
+  for (const release of value.tested) {
+    if (!RELEASE.test(release) || !hostInRange(release)) context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` });
+  }
+  if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" });
+}).describe("The OpenCode range, and the releases the plugin was tested on.");
+var pluginOn = (hostSchema) => strictObject({
   name: string().regex(PLUGIN_NAME, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
   title: nonEmpty(80),
   summary: nonEmpty(300),
   vendor,
   icons: array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
-  host
+  host: hostSchema
 }).describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.");
+var plugin = pluginOn(host);
+var pluginHistorical = pluginOn(hostHistorical);
 var accountsInfo = strictObject({
   via: _enum(ACCOUNT_MECHANISMS),
   profile: strictObject({ $ref: literal(PROFILE_REF, { error: `must be { "$ref": "${PROFILE_REF}" }` }) }).describe("A JSON-Schema $ref to the profile schema in options.").optional(),
@@ -381,9 +395,9 @@ var toolListField = strictObject({
     context.addIssue({ code: "custom", path: ["changesOn"], message: "must not repeat an event" });
   }
 }).describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.");
-var FIELDS = {
+var fieldsOf = (pluginSchema) => ({
   version: { schema: versionField, required: true },
-  plugin: { schema: plugin, required: true },
+  plugin: { schema: pluginSchema, required: true },
   accounts: { schema: accountsInfo, required: false },
   egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
@@ -394,7 +408,8 @@ var FIELDS = {
   actions: { schema: actionsField, required: true },
   events: { schema: eventsField, required: true },
   errors: { schema: errorsField, required: false }
-};
+});
+var FIELDS = fieldsOf(plugin);
 var top = looseObject({
   version: versionField,
   plugin,
@@ -452,7 +467,12 @@ function crossProblems(value, parsed) {
     if (named !== "*") {
       if (/^(?:delete|remove)_/.test(named) && record2["class"] !== "delete") issue(["methods", methodNameValue, "class"], "a delete_* or remove_* method must be class delete");
       if (/^(?:send|post)_/.test(named) && record2["class"] !== "send") issue(["methods", methodNameValue, "class"], "a send_* or post_* method must be class send");
-      if (/^share_/.test(named) && record2["class"] !== "share") issue(["methods", methodNameValue, "class"], "a share_* method must be class share");
+      if (/^share_/.test(named)) {
+        const allowed = isSharePreview(methodNameValue) ? record2["class"] === "read" || record2["class"] === "share" : record2["class"] === "share";
+        if (!allowed) {
+          issue(["methods", methodNameValue, "class"], isSharePreview(methodNameValue) ? "a share_* preview method must be class read or class share" : "a share_* method must be class share");
+        }
+      }
     }
   }
   if (pinned > 1) issue(["methods"], "at most one method may be pinned");
@@ -549,17 +569,18 @@ function problemsOf(error) {
   }
   return problems;
 }
-function checkManifest(value) {
+function checkManifest(value, options = {}) {
   if (!plain(value)) return { ok: false, problems: ["capabilities: must be an object"] };
+  const fields = options.allowHistoricalTested === true ? fieldsOf(pluginHistorical) : FIELDS;
   const problems = [];
   for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(FIELDS, key) && !EXTENSION_KEY.test(key)) {
+    if (!Object.hasOwn(fields, key) && !EXTENSION_KEY.test(key)) {
       problems.push(`capabilities.${key}: is not a key the manifest defines; app-only hints use x-<app>`);
     }
   }
   const parsed = {};
   for (const key of Object.keys(value)) if (EXTENSION_KEY.test(key)) parsed[key] = value[key];
-  for (const [key, field] of Object.entries(FIELDS)) {
+  for (const [key, field] of Object.entries(fields)) {
     const raw = value[key];
     if (raw === void 0) {
       if (field.required) problems.push(`capabilities.${key}: Required`);

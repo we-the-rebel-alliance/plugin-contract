@@ -138,7 +138,7 @@ describe("plugin-kit record", () => {
         summary: "A fixture whose planning inputs carry a theme name pattern, an enum and personal names.",
         vendor: { id: "theme", name: "Theme", domain: "theme.example" },
         icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
-        host: { opencode: ">=2.4.1 <2.5.0", tested: ["2.4.1"] },
+        host: { opencode: ">=2.4.1 <2.5.0", tested: ["2.4.5"] },
       },
       options: { type: "object", properties: { access: { type: "string", enum: ["all", "ask-changes", "read-only"] } }, additionalProperties: false },
       methods: {

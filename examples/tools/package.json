@@ -15,7 +15,7 @@
       "summary": "Short text tools: count words, keep a note, and plan the write before committing it.",
       "vendor": { "id": "glyph", "name": "Glyph", "domain": "glyph.example" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": ">=2.4.1 <2.5.0", "tested": ["2.4.1"] }
+      "host": { "opencode": ">=2.4.1 <2.5.0", "tested": ["2.4.5"] }
     },
     "options": {
       "type": "object",

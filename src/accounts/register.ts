@@ -1,5 +1,5 @@
 /**
- * Registering a plugin's accounts with OpenCode 2.4.1 (§5).
+ * Registering a plugin's accounts with OpenCode 2.4.5 (§5).
  *
  * One `integration` per alias for a plugin that holds its credentials, or one vendor MCP server per alias for a plugin
  * whose vendor does, named by `accountName`. The plugin supplies what only it knows: the auth methods for an

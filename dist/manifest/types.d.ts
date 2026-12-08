@@ -10,7 +10,7 @@ export declare const MANIFEST_VERSION: 1;
 /** The OpenCode range a v0 manifest declares (D7). A plugin outside it refuses to start with `HOST_UNTESTED`. */
 export declare const OPENCODE_RANGE: ">=2.4.1 <2.5.0";
 /** The release the v0 contract is built and tested against (D7). */
-export declare const TESTED_OPENCODE: "2.4.1";
+export declare const TESTED_OPENCODE: "2.4.5";
 /**
  * True when `version` is inside the v0 OpenCode range (`>=2.4.1 <2.5.0`). A plugin refuses to start outside it with
  * `HOST_UNTESTED`, unless `allowUntestedHost` is set. The conformance kit's unsupported-host check and `register`'s
@@ -30,6 +30,12 @@ export type MethodAccounts = (typeof METHOD_ACCOUNTS)[number];
 /** A method's optional narrowing of the access setting (§6): ask or deny, never allow. */
 export declare const METHOD_EFFECTS: readonly ["ask", "deny"];
 export type MethodEffect = (typeof METHOD_EFFECTS)[number];
+/**
+ * True when a `share_*` method only previews a share, so it is a read rather than a share mutation (§6). A preview
+ * answers a plan and changes no one's access, so `share_preview` and `share_<noun>_preview` declare class `read`, while
+ * `share`, `share_commit` and every other `share_*` method stay class `share`. A name may carry the `mcp:` prefix.
+ */
+export declare function isSharePreview(method: string): boolean;
 /** How a plugin signs in to its accounts (§5). */
 export declare const ACCOUNT_MECHANISMS: readonly ["integration", "mcp", "local"];
 export type AccountMechanism = (typeof ACCOUNT_MECHANISMS)[number];
@@ -89,7 +95,7 @@ export interface Icon {
 export interface HostRange {
     /** Exactly `>=2.4.1 <2.5.0` in v0. */
     readonly opencode: typeof OPENCODE_RANGE;
-    /** The releases CI ran. It includes `2.4.1`. */
+    /** The releases CI ran. It includes `2.4.5`. */
     readonly tested: readonly string[];
 }
 /** A plugin's identity (§3, §4). */

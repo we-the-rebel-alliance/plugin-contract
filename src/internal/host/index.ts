@@ -1,5 +1,5 @@
 /**
- * The real OpenCode 2.4.1 host, owned by conformance and used by `plugin-kit`.
+ * The real OpenCode 2.4.5 host, owned by conformance and used by `plugin-kit`.
  *
  * T1 never invents a host context. It loads the plugin with the real `@opencode/plugin` resolver, puts it in the
  * embedded `@opencode/sdk` host, creates a session, prompts once so the SDK acquires the location's plugin instance,
@@ -25,7 +25,7 @@ import { HostError } from "./errors.ts"
 export { waitForActivation, type ActivationOptions } from "./activation.ts"
 export { createCodeMode, type CodeModeHarness, type CodeModeSession, type ToolCall, type ToolCallInput, type ToolCallLike } from "./codemode.ts"
 export { connectMcpServer, mcpAddress, type McpConnection, type McpProtocol, type McpServerConfig, type McpTransport } from "./mcp.ts"
-export { automationApi, createAutomation, type AutomationAction, type AutomationApi, type AutomationClient, type AutomationHost, type AutomationResult, type AutomationSpec, type AutomationTrigger, type HostKind } from "./automation.ts"
+export { automationApi, createAutomation, runAutomation, type AutomationAction, type AutomationApi, type AutomationClient, type AutomationHost, type AutomationResult, type AutomationRunResult, type AutomationSpec, type AutomationTrigger, type HostKind } from "./automation.ts"
 export { TurnLog, type TurnEvent } from "./turn.ts"
 export { HostError } from "./errors.ts"
 
@@ -191,7 +191,7 @@ interface PluginHostModule {
 /** The entry the real OpenCode resolver names, or a refusal: `./server` then `.`, never `main` or `dist/index.js`. */
 export async function pluginEntry(directory: string): Promise<{ readonly entry: string; readonly module: unknown }> {
   const host = await load<PluginHostModule>(PLUGIN_HOST)
-  if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.4.1 as a devDependency, and run T1 again")
+  if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.4.5 as a devDependency, and run T1 again")
   const resolved = host.resolve({ directory })
   if (resolved.server === undefined) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, "add an exports[\"./server\"] entry or an index.js to the plugin")
   return { entry: resolved.server, module: await host.load(resolved.server) }
@@ -238,7 +238,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   }
   const sdk = await load<SdkModule>(SDK)
   if (sdk === undefined) {
-    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.4.1")
+    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.4.5")
   }
 
   const tools: RecordedTool[] = []

@@ -17,8 +17,8 @@ in full.
   is its own repository.
 - **D7: a fixed list does not migrate now.** It is mem, mem-deploy, messaging, evals, the app's model provider, hindsight,
   web-runtime, vps, release-rehearsal and every archived repository; history (LD-1) and jobs (LD-2) are retired.
-- **D8: OpenCode 2.4.1.** Dev dependencies pin exactly `2.4.1`, the host range is `>=2.4.1 <2.5.0`, and `tested` is
-  `[2.4.1]`; a later 2.4.x joins `tested` through the kit's `hosts` matrix.
+- **D8: OpenCode 2.4.5.** Dev dependencies pin exactly `2.4.5`, the host range is `>=2.4.1 <2.5.0`, and `tested` is
+  `[2.4.5]`; a later 2.4.x joins `tested` through the kit's `hosts` matrix.
 - **D9: `catalog-plugin` comes in phase 6.** Every current consumer runs beside OpenCode and reads installed packages
   through the `catalog` module; the plugin is needed for the first remote app, and grants are keyed on `consumer`.
 - **D10: the contract keeps generic `hints`.** Routines are one consumer's extraction engine, so they leave the

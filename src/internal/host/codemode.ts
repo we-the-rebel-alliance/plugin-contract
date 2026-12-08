@@ -3,11 +3,11 @@
  *
  * The outer call's id is the tool call's id; every tool a Code Mode script calls from inside gets a fresh one, so a log
  * or a permission ask can be traced to the inner call and its input. The harness hands out contexts in the shape
- * `Tool.Context` has in 2.4.1 (`id`, `sessionID`, `agent`, `messageID`, `codemode`), with strings where the host brands
+ * `Tool.Context` has in 2.4.5 (`id`, `sessionID`, `agent`, `messageID`, `codemode`), with strings where the host brands
  * them.
  */
 
-/** The fields of a tool call the harness reads, matching `Tool.Context` in 2.4.1. */
+/** The fields of a tool call the harness reads, matching `Tool.Context` in 2.4.5. */
 export interface ToolCallLike {
   readonly id: string
   readonly sessionID: string

@@ -37,7 +37,7 @@ function stubRun(status: unknown): HostRun {
   const calls: { method: string; ok: boolean }[] = [{ method: "status", ok: true }]
   return {
     host: "embedded-sdk",
-    version: "2.4.1",
+    version: "2.4.5",
     tools: [],
     agents: [],
     asks: [],
