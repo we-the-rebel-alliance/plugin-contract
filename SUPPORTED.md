@@ -10,6 +10,10 @@ contract version in its `package.json`, and ships `conformance.json` and `SHA256
 `in progress` are not a conformance claim; `failing` means a tag that passed before no longer does. A plugin that does
 not reach `supported` is not listed as supported under this contract version.
 
+Every row below was released on OpenCode 2.4.1 and names `tested: ["2.4.1"]` in its manifest at that tag. Each is inside
+the contract's range (`>=2.4.1 <2.5.0`), so `supported-check` accepts it, and Wave 2 bumps each plugin to the `2.4.5`
+baseline this contract is tested on. Until a row's tag moves, it is a prior 2.4.1 release pending that bump.
+
 Contract: `plugin-contract` **v0.4.3**. OpenCode: **2.4.5** (`>=2.4.1 <2.5.0`; `tested: [2.4.5]`).
 
 Legend:

@@ -5,9 +5,12 @@
 //
 // For each row the script fetches we-the-rebel-alliance/<repository> at the row's tag, rebuilds the row with the kit's
 // `supportedCells`, and compares all ten cells. A `supported` row must also have a Release at that tag carrying
-// `conformance.json` with `"ok": true` and `SHA256SUMS`. The requests are public and read only; `GITHUB_TOKEN` only
-// raises the rate limit. A repository listed in `.github/supported-private.json` is private, so the workflow token
-// cannot read it; its row is skipped with a `SUPPORTED.private` warning and the reason from that file.
+// `conformance.json` with `"ok": true` and `SHA256SUMS`. A tag released before this contract's tested release lists the
+// release it was tested on, so the check validates the manifest with `allowHistoricalTested`: every tested entry is a
+// release inside `OPENCODE_RANGE`, but none need be `TESTED_OPENCODE`. Every other rule still applies. The requests are
+// public and read only; `GITHUB_TOKEN` only raises the rate limit. A repository listed in
+// `.github/supported-private.json` is private, so the workflow token cannot read it; its row is skipped with a
+// `SUPPORTED.private` warning and the reason from that file.
 // `--matrix`, `--api` and `--private` point the same check at a copy of the matrix, a fake GitHub answer and a private
 // list, which is how the tests run without a network.
 import { existsSync, readFileSync } from "node:fs"
@@ -199,7 +202,10 @@ for (const cells of rows) {
   }
   try {
     const pkg = await packageAt(repository, tag)
-    const manifest = checkManifest(pkg?.capabilities)
+    // A row's tag may predate this contract's tested release: its manifest then lists `2.4.1`, and Wave 2 bumps it. Every
+    // schema rule still applies, and each tested entry must be a release inside `OPENCODE_RANGE`; only the exact
+    // `TESTED_OPENCODE` membership check is relaxed, here and nowhere a consumer reads a manifest.
+    const manifest = checkManifest(pkg?.capabilities, { allowHistoricalTested: true })
     if (!manifest.ok) {
       problems.push(new KitError("SUPPORTED.manifest", `${plugin}'s capabilities at ${tag} do not validate: ${manifest.problems.join("; ")}`, `Fix the manifest at ${tag}, then run the check again`).message)
       continue

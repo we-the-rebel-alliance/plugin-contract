@@ -22,6 +22,7 @@ import {
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
+  hostInRange,
   MANIFEST_VERSION,
   MAX_BYTES_DEFAULT,
   MAX_BYTES_LIMIT,
@@ -91,16 +92,43 @@ const host = z
   })
   .describe("The OpenCode range, and the releases the plugin was tested on.")
 
-const plugin = z
+/** A released OpenCode version, such as `2.4.1`: three numbers, no pre-release suffix. */
+const RELEASE = /^\d+\.\d+\.\d+$/
+
+/**
+ * The host field a released tag may declare, when `allowHistoricalTested` is set: every tested entry is a release
+ * inside `OPENCODE_RANGE`, but none need be `TESTED_OPENCODE`. `scripts/supported-check.mjs` reads tags released
+ * before this contract's tested release and would otherwise fail on each one until its Wave 2 bump. A manifest read by
+ * a consumer, by `plugin-kit check` or by the conformance kit still uses `host`, which requires `TESTED_OPENCODE`.
+ */
+const hostHistorical = z
   .strictObject({
-    name: z.string().regex(PLUGIN_NAME, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
-    title: nonEmpty(80),
-    summary: nonEmpty(300),
-    vendor,
-    icons: z.array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
-    host,
+    opencode: z.literal(OPENCODE_RANGE, { error: `must be exactly "${OPENCODE_RANGE}" in version 1 of the contract` }),
+    tested: z.array(z.string().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran, each inside ${OPENCODE_RANGE}.`),
   })
-  .describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.")
+  .superRefine((value, context) => {
+    for (const release of value.tested) {
+      if (!RELEASE.test(release) || !hostInRange(release)) context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` })
+    }
+    if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" })
+  })
+  .describe("The OpenCode range, and the releases the plugin was tested on.")
+
+/** The plugin field, on the host schema the caller validates with, so the identity rules are written once. */
+const pluginOn = <H extends z.ZodType>(hostSchema: H) =>
+  z
+    .strictObject({
+      name: z.string().regex(PLUGIN_NAME, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
+      title: nonEmpty(80),
+      summary: nonEmpty(300),
+      vendor,
+      icons: z.array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
+      host: hostSchema,
+    })
+    .describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.")
+
+const plugin = pluginOn(host)
+const pluginHistorical = pluginOn(hostHistorical)
 
 const accountsInfo = z
   .strictObject({
@@ -495,10 +523,10 @@ const toolListField = z
   })
   .describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.")
 
-/** The manifest's own keys, each with its schema and whether it is required. */
-const FIELDS = {
+/** The manifest's own keys, each with its schema and whether it is required, on the plugin schema the caller validates with. */
+const fieldsOf = (pluginSchema: typeof plugin) => ({
   version: { schema: versionField, required: true },
-  plugin: { schema: plugin, required: true },
+  plugin: { schema: pluginSchema, required: true },
   accounts: { schema: accountsInfo, required: false },
   egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
@@ -509,7 +537,9 @@ const FIELDS = {
   actions: { schema: actionsField, required: true },
   events: { schema: eventsField, required: true },
   errors: { schema: errorsField, required: false },
-} as const
+} as const)
+
+const FIELDS = fieldsOf(plugin)
 
 /** The shape used only to generate the published JSON Schema. Values are checked field by field in `checkManifest`. */
 const top = z.looseObject({
@@ -692,18 +722,29 @@ function problemsOf(error: z.ZodError): string[] {
   return problems
 }
 
+/**
+ * The options a caller may pass to `checkManifest`. `allowHistoricalTested` is for `scripts/supported-check.mjs` only:
+ * it reads rows whose tag was released before this contract's tested release, so a tested list of released versions
+ * inside `OPENCODE_RANGE` is accepted there, while every other rule still applies. No consumer, kit command or grant
+ * may set it: a manifest those read must list `TESTED_OPENCODE`.
+ */
+export interface CheckManifestOptions {
+  readonly allowHistoricalTested?: boolean
+}
+
 /** The `capabilities` value checked; problems name their path, such as `capabilities.methods.send.class`. */
-export function checkManifest(value: unknown): Checked<Manifest> {
+export function checkManifest(value: unknown, options: CheckManifestOptions = {}): Checked<Manifest> {
   if (!plain(value)) return { ok: false, problems: ["capabilities: must be an object"] }
+  const fields = options.allowHistoricalTested === true ? fieldsOf(pluginHistorical) : FIELDS
   const problems: string[] = []
   for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(FIELDS, key) && !EXTENSION_KEY.test(key)) {
+    if (!Object.hasOwn(fields, key) && !EXTENSION_KEY.test(key)) {
       problems.push(`capabilities.${key}: is not a key the manifest defines; app-only hints use x-<app>`)
     }
   }
   const parsed: Record<string, unknown> = {}
   for (const key of Object.keys(value)) if (EXTENSION_KEY.test(key)) parsed[key] = value[key]
-  for (const [key, field] of Object.entries(FIELDS)) {
+  for (const [key, field] of Object.entries(fields)) {
     const raw = value[key]
     if (raw === undefined) {
       if (field.required) problems.push(`capabilities.${key}: Required`)

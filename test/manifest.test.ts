@@ -82,6 +82,28 @@ describe("the manifest", () => {
     assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.4.5", "2.4.2"]))), [])
   })
 
+  // `scripts/supported-check.mjs` reads tags released before 2.4.5. It validates with `allowHistoricalTested`, so a
+  // tested list of earlier releases inside the range passes there, and nowhere else: the default stays strict, and the
+  // opt-in still refuses a release outside the range or a value that is not a release.
+  test("allowHistoricalTested accepts earlier releases inside the range, and only there", () => {
+    const early = manifest((m) => (m.plugin.host.tested = ["2.4.1"]))
+    has(early, "capabilities.plugin.host.tested")
+    assert.deepEqual(checkManifest(early, { allowHistoricalTested: true }), { ok: true, value: early })
+    const mixed = manifest((m) => (m.plugin.host.tested = ["2.4.1", "2.4.5"]))
+    assert.equal(checkManifest(mixed, { allowHistoricalTested: true }).ok, true)
+    for (const tested of [["2.6.0"], ["2.4"], ["2.4.1", "2.4.1"]]) {
+      const bad = manifest((m) => (m.plugin.host.tested = tested))
+      const checked = checkManifest(bad, { allowHistoricalTested: true })
+      assert.equal(checked.ok, false, `${JSON.stringify(tested)} is refused`)
+    }
+    // The relaxation is the tested list alone: every other schema rule still applies.
+    const stray = manifest((m) => {
+      m.plugin.host.tested = ["2.4.1"]
+      m.plugin.host.extra = true
+    })
+    assert.equal(checkManifest(stray, { allowHistoricalTested: true }).ok, false)
+  })
+
   test("names stray top-level keys by path, and allows only x-<app> beyond the manifest's own", () => {
     has(manifest((m) => (m.jelly = {})), "capabilities.jelly")
     has(manifest((m) => (m["x-Demo"] = {})), "capabilities.x-Demo")

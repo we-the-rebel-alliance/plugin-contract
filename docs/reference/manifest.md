@@ -420,6 +420,12 @@ capabilities.extra: is not a key the manifest defines; app-only hints use x-<app
 `package.json`, checks the version when one is named, validates `capabilities` and hashes the declared value. Its problems
 name the package and version first.
 
+`checkManifest(value, { allowHistoricalTested })` is the one option. A tag released before the contract's tested release
+lists the release it ran on in `plugin.host.tested`, such as `["2.4.1"]`. With `allowHistoricalTested: true`, every tested
+entry must be a three-number release inside `OPENCODE_RANGE`, but none need be `TESTED_OPENCODE`; every other rule,
+including a stray key under `host`, still applies. Only `scripts/supported-check.mjs` passes it, to read those tags. A
+manifest a consumer, `plugin-kit check` or the conformance kit reads uses the default, which requires `TESTED_OPENCODE`.
+
 ## Canonical hashing
 
 The hash is `sha256:` and the hex digest of the **canonical JSON** of `capabilities`:
@@ -561,6 +567,7 @@ that a URL is:
 | Export | Does |
 |---|---|
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
+| `CheckManifestOptions` | the options for `checkManifest`: `{ allowHistoricalTested }` relaxes only the `tested` membership rule, for `scripts/supported-check.mjs` reading a tag released before the tested release |
 | `findAction`, `findMethod`, `findSource`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the host-range predicate, the share-preview class predicate and the published limits |
 | `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
 | `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

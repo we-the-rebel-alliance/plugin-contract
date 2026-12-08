@@ -36,7 +36,7 @@ interface Run {
 }
 
 /** One fake GitHub answer: the package at its tag, and its Release when the case has one. */
-async function withFakeGitHub(release: Release | undefined, run: (api: string) => Promise<void>): Promise<void> {
+async function withFakeGitHub(release: Release | undefined, run: (api: string) => Promise<void>, packageValue: unknown = pkg): Promise<void> {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`)
     const send = (status: number, body: string, type = "application/json"): void => {
@@ -44,7 +44,7 @@ async function withFakeGitHub(release: Release | undefined, run: (api: string) =
       response.end(body)
     }
     if (url.pathname === "/repos/we-the-rebel-alliance/acme-plugin/contents/package.json" && url.searchParams.get("ref") === "v0.0.1") {
-      send(200, JSON.stringify({ encoding: "base64", content: Buffer.from(JSON.stringify(pkg)).toString("base64") }))
+      send(200, JSON.stringify({ encoding: "base64", content: Buffer.from(JSON.stringify(packageValue)).toString("base64") }))
       return
     }
     if (url.pathname === "/repos/we-the-rebel-alliance/acme-plugin/releases/tags/v0.0.1" && release !== undefined) {
@@ -119,6 +119,12 @@ function run(file: string, api: string, privateFile?: string): Promise<Run> {
 
 const cells = supportedCells(value, "acme-plugin", "0.0.1", { wave: "pilot", status: "supported" })
 
+/** The same package whose manifest was tested on an earlier release inside the range, as a pre-Wave 2 tag declares. */
+function historicalPackage(tested: string[]): typeof pkg {
+  const changed = manifest({ plugin: { ...manifest().plugin, name: "acme", host: { opencode: ">=2.4.1 <2.5.0", tested } } })
+  return { ...pkg, capabilities: changed }
+}
+
 describe("the SUPPORTED.md check", () => {
   test("passes when every cell and the supported Release match the plugin at its tag", async () => {
     const copy = matrix(cells)
@@ -175,8 +181,47 @@ describe("the SUPPORTED.md check", () => {
     }
   })
 
-  test("fails with the plugin when conformance.json is not ok", async () => {
+  test("accepts a tag tested on an earlier release inside the range, while the cells still match", async () => {
     const copy = matrix(cells)
+    try {
+      await withFakeGitHub({ conformance: JSON.stringify({ ok: true }) }, async (api) => {
+        const answer = await run(copy.file, api, copy.privateFile)
+        assert.equal(answer.code, 0, answer.stderr)
+        assert.match(answer.stdout, /supported-check: 1 rows match their manifests at their tags/)
+      }, historicalPackage(["2.4.1"]))
+    } finally {
+      copy.cleanup()
+    }
+  })
+
+  test("refuses a tested release outside the range even for a historical tag", async () => {
+    const copy = matrix(cells)
+    try {
+      await withFakeGitHub({ conformance: JSON.stringify({ ok: true }) }, async (api) => {
+        const answer = await run(copy.file, api, copy.privateFile)
+        assert.equal(answer.code, 1)
+        assert.match(answer.stderr, /SUPPORTED\.manifest: acme's capabilities at v0\.0\.1 do not validate/)
+        assert.match(answer.stderr, /capabilities\.plugin\.host\.tested: must list released OpenCode versions inside >=2\.4\.1 <2\.5\.0/)
+      }, historicalPackage(["2.6.0"]))
+    } finally {
+      copy.cleanup()
+    }
+  })
+
+  test("refuses a tested entry that is not a released version even for a historical tag", async () => {
+    const copy = matrix(cells)
+    try {
+      await withFakeGitHub({ conformance: JSON.stringify({ ok: true }) }, async (api) => {
+        const answer = await run(copy.file, api, copy.privateFile)
+        assert.equal(answer.code, 1)
+        assert.match(answer.stderr, /capabilities\.plugin\.host\.tested: must list released OpenCode versions inside >=2\.4\.1 <2\.5\.0/)
+      }, historicalPackage(["2.4"]))
+    } finally {
+      copy.cleanup()
+    }
+  })
+
+  test("fails with the plugin when conformance.json is not ok", async () => {    const copy = matrix(cells)
     try {
       await withFakeGitHub({ conformance: JSON.stringify({ command: "check", ok: false, findings: [] }) }, async (api) => {
         const answer = await run(copy.file, api, copy.privateFile)

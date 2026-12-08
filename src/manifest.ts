@@ -92,3 +92,4 @@ export type {
   ToolListEvent,
   Vendor,
 } from "./manifest/types.ts"
+export type { CheckManifestOptions } from "./manifest/schema.ts"
