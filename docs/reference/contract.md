@@ -288,7 +288,7 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 | `reads` / `output` | events: an event kind; snapshot: an output shape from the registry, or `x-<name>/<name>` |
 | `outputSchema` | snapshot only: the JSON Schema 2020-12 of an `x-` output, stated inline. A registry output keeps the registry's schema and refuses the key |
 | `method`, `input` | the method that reads it, and the fixed input that selects it |
-| `service` | a bare string is the identity service its actor ids belong to, such as `slack`; `{ id, label }` is the product a person turns on or off (Gmail, not gws). Only the string enables identity bindings |
+| `service` | a bare string is the identity service its actor ids belong to, such as `slack`; lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64, and an address scheme such as `mailto` is refused. `{ id, label }` is the product a person turns on or off (Gmail, not gws). One form, not both; only the string enables identity bindings |
 | `operations` | provider operations, for grants |
 | `scope` | `{ keys, describe, suggest? }`: what a person confirms (labels, channels, repositories) |
 | `cadence` | `{ providerMinMinutes?, suggestMinutes? }` |
@@ -297,11 +297,15 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 | `details`, `facts`, `hints` | follow-up reads, structured facts, reading hints for model-based consumers |
 | `params` | snapshot only: a map of name to JSON Schema 2020-12 for a value the consumer supplies at read time |
 
-**Service and identity.** A source names the outside system it belongs to in `service`, in one of two forms. A bare
-string is the identity service its actors belong to, such as `slack` or `google`: the value is open, at most 64
-characters, and it is the scheme each actor `id` carries (`slack:U0123`), as does an additional id in
-`actors[].identities`. `{ id, label }` names the product a person turns on or off, such as Gmail rather than gws, and
-declares no identity service. A source with neither form produces no identity binding and stays address-only.
+**Service and identity.** A source names the outside system it belongs to in `service`, in one form, not both. A bare
+string is the identity service its actors belong to, such as `slack` or `google`: lowercase letters, digits and
+hyphens, starting and ending with a letter or digit, at most 64 characters, and the scheme each actor `id` carries
+(`slack:U0123`), as does an additional id in `actors[].identities`. An address scheme, such as `mailto`, `tel`, `urn`
+or `https`, is refused: it would turn the observed address into a subject. `{ id, label }` names the product a person
+turns on or off, such as Gmail rather than gws, and declares no identity service. A source that names its identity
+service gives up a per-product toggle and groups with the plugin as one service; a later version may carry both. On a
+snapshot a bare name is the identity service of the account's owner, and no recording checks it, because a snapshot
+carries no actors. A source with neither form produces no identity binding and stays address-only.
 
 The service name is never the provider tenant. Three names mean three things:
 

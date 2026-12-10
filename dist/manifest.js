@@ -7,12 +7,14 @@ import {
   findInstalledPackage,
   findMethod,
   findSource,
+  identityServiceOf,
   manifestHash,
   manifestProblems,
   maxBytesOf,
   methodAccounts,
+  productOf,
   readInstalledManifest
-} from "./chunks/chunk-IZ6JZXPG.js";
+} from "./chunks/chunk-LVSQJTM2.js";
 import "./chunks/chunk-JBOKKEEE.js";
 import {
   ACCOUNT_MECHANISMS,
@@ -88,6 +90,7 @@ export {
   findSource,
   hostInRange,
   hostMatches,
+  identityServiceOf,
   isSharePreview,
   manifestHash,
   manifestProblems,
@@ -95,6 +98,7 @@ export {
   methodAccounts,
   ownerOrgProblems,
   ownerProblems,
+  productOf,
   readInstalledManifest,
   thumbnailUrlProblems
 };

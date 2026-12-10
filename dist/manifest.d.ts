@@ -10,6 +10,7 @@
  */
 export { canonicalJson, manifestHash } from "./manifest/canonical.js";
 export { ownerOrgProblems, ownerProblems, SCHEME_QUALIFIED } from "./manifest/owner.js";
+export { identityServiceOf, productOf } from "./manifest/service.js";
 export { hostInRange } from "./manifest/types.js";
 export { hostMatches, thumbnailUrlProblems } from "./manifest/thumbnail.js";
 export { checkManifest, findAction, findInstalledPackage, findMethod, findSource, manifestProblems, MANIFEST_SCHEMA, maxBytesOf, methodAccounts, readInstalledManifest, } from "./manifest/schema.js";

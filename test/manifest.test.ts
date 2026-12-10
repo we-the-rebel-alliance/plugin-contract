@@ -17,6 +17,8 @@ import {
   maxBytesOf,
   ownerOrgProblems,
   ownerProblems,
+  productOf,
+  identityServiceOf,
   readInstalledManifest,
   thumbnailUrlProblems,
 } from "../src/manifest.ts"
@@ -324,15 +326,35 @@ describe("the manifest", () => {
 
   test("service: a bare name is the identity service, and the product form still validates", () => {
     assert.deepEqual(problems(manifest((m) => (m.sources[0].service = "demo"))), [])
+    assert.deepEqual(problems(manifest((m) => (m.sources[0].service = "x"))), [])
     assert.deepEqual(problems(manifest((m) => (m.sources[0].service = "google-workspace"))), [])
     assert.deepEqual(problems(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat" }))), [])
     has(manifest((m) => (m.sources[0].service = "Demo")), "capabilities.sources[0].service")
     has(manifest((m) => (m.sources[0].service = "demo.chat")), "capabilities.sources[0].service")
     has(manifest((m) => (m.sources[0].service = "demo_chat")), "capabilities.sources[0].service")
+    has(manifest((m) => (m.sources[0].service = "slack-")), "capabilities.sources[0].service")
     has(manifest((m) => (m.sources[0].service = "")), "capabilities.sources[0].service")
     has(manifest((m) => (m.sources[0].service = "a".repeat(65))), "capabilities.sources[0].service")
+    // An address scheme would key Identity on an address and turn the observed address into the subject.
+    for (const scheme of ["mailto", "tel", "domain", "http", "https", "urn", "email"]) {
+      has(manifest((m) => (m.sources[0].service = scheme)), "an address scheme is not an identity service")
+    }
     // A snapshot names the service its owner belongs to too, and carries no actors.
     assert.deepEqual(problems(manifest((m) => (m.sources[1].service = "demo"))), [])
+  })
+
+  test("productOf and identityServiceOf read the one form a source declares", () => {
+    const source = (change: (m: any) => void): any => manifest(change).sources[0]
+    const named = source((m) => (m.sources[0].service = "slack"))
+    assert.equal(identityServiceOf(named), "slack")
+    assert.equal(productOf(named), undefined)
+    const product = { id: "demo.chat", label: "Chat" }
+    const object = source((m) => (m.sources[0].service = product))
+    assert.deepEqual(productOf(object), product)
+    assert.equal(identityServiceOf(object), undefined)
+    const absent = source((m) => delete m.sources[0].service)
+    assert.equal(productOf(absent), undefined)
+    assert.equal(identityServiceOf(absent), undefined)
   })
 
   test("the published JSON Schema carries both forms of service in either source shape", () => {
@@ -344,7 +366,9 @@ describe("the manifest", () => {
     const published = z.fromJSONSchema(schema as never)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "demo"))).success, true)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "demo.chat"))).success, false)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "a".repeat(65)))).success, false)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat" }))).success, true)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat", extra: 1 }))).success, false)
   })
 
   test("thumbnails: declared only with urlHosts, and only on an events source (#42)", () => {

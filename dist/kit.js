@@ -13,18 +13,18 @@ import {
   renderGeneratedDocs,
   runAutomation,
   waitForActivation
-} from "./chunks/chunk-5VOSHMM2.js";
+} from "./chunks/chunk-2QIAAUQC.js";
 import "./chunks/chunk-Q55VFAHJ.js";
 import "./chunks/chunk-O33HPFHP.js";
-import "./chunks/chunk-CH3S4Z5E.js";
+import "./chunks/chunk-GIPXHUSB.js";
 import "./chunks/chunk-7MBY5OJD.js";
 import "./chunks/chunk-H4TLNUM5.js";
 import "./chunks/chunk-2K222PPX.js";
-import "./chunks/chunk-ZBOTKPB6.js";
+import "./chunks/chunk-3ZR7SXRC.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-IZ6JZXPG.js";
+} from "./chunks/chunk-LVSQJTM2.js";
 import "./chunks/chunk-JBOKKEEE.js";
 import {
   TESTED_OPENCODE,
