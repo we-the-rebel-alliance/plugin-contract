@@ -38,6 +38,7 @@ var MAX_BYTES_LIMIT = 1048576;
 var MAX_BYTES_DEFAULT = 65536;
 var SERVICE_ID_MAX = 128;
 var SERVICE_LABEL_MAX = 64;
+var SERVICE_NAME_MAX = 64;
 var OWNER_ORGS_LIMIT = 5;
 var THUMBNAIL_URL_MAX = 2048;
 var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
@@ -1148,6 +1149,7 @@ export {
   MAX_BYTES_DEFAULT,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
   OWNER_ORGS_LIMIT,
   THUMBNAIL_URL_MAX,
   DETAIL_FIELDS,

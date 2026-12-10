@@ -329,25 +329,37 @@
                 "additionalProperties": {}
               },
               "service": {
-                "type": "object",
-                "properties": {
-                  "id": {
+                "anyOf": [
+                  {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 128
+                    "maxLength": 64,
+                    "pattern": "^[a-z][a-z0-9-]*$",
+                    "description": "An identity service a source's actor ids belong to, such as slack or google."
                   },
-                  "label": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label."
                   }
-                },
-                "required": [
-                  "id",
-                  "label"
                 ],
-                "additionalProperties": false,
-                "description": "The outside system a source belongs to. Sources with the same id are one service with one label."
+                "description": "The outside system a source belongs to: a bare identity service name, or the product a person turns on or off."
               },
               "operations": {
                 "minItems": 1,
@@ -595,25 +607,37 @@
                 "additionalProperties": {}
               },
               "service": {
-                "type": "object",
-                "properties": {
-                  "id": {
+                "anyOf": [
+                  {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 128
+                    "maxLength": 64,
+                    "pattern": "^[a-z][a-z0-9-]*$",
+                    "description": "An identity service a source's actor ids belong to, such as slack or google."
                   },
-                  "label": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label."
                   }
-                },
-                "required": [
-                  "id",
-                  "label"
                 ],
-                "additionalProperties": false,
-                "description": "The outside system a source belongs to. Sources with the same id are one service with one label."
+                "description": "The outside system a source belongs to: a bare identity service name, or the product a person turns on or off."
               },
               "operations": {
                 "minItems": 1,

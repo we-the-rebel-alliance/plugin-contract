@@ -8,6 +8,7 @@ import { IDENTITY_MAX, REASON_MAX } from "../src/accounts.ts"
 import { serverOf, toolAction } from "../src/access.ts"
 import { runConformance, t0, t1 } from "../src/conformance.ts"
 import { checkManifest, readInstalledManifest, type Manifest } from "../src/manifest.ts"
+import { eventHash } from "../src/events.ts"
 import { staticFindings } from "../src/internal/conformance/static.ts"
 import { grantAliasFindings, GRANT_ASSERT_TIMEOUT_MS, hostRuntimeProblem } from "../src/internal/conformance/host.ts"
 import type { AssertResult, HostRun } from "../src/internal/host/index.ts"
@@ -519,6 +520,36 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     const secret = clone(recorded.sources["fixture.messages"])
     secret.cases[0].answer.events[0].text = "token ghp_0123456789abcdefghijklmnopqrstuvwxyz"
     assert.ok(ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: secret })).includes("pages.secrets") || ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: secret })).includes("pages.shape"))
+  })
+
+  test("an identity service is checked against the recording, and a source without one is unchanged", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const entry = clone(recorded.sources["fixture.messages"])
+    const declared = (service: string): any => {
+      const value = clone(manifest) as any
+      value.sources[0].service = service
+      return value.sources[0]
+    }
+    // The recorded actors are `mailto:` addresses, so an `mailto` declaration is proven and another one is not.
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("mailto"), recorded: entry }), [])
+    const missing = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: entry })
+    assert.ok(ids(missing).includes("sources.service"))
+    assert.match(missing[0]!.message, /slack:/)
+    // An actor id, or an additional identity id, in the declared scheme proves it.
+    const byId = clone(entry)
+    const idEvent = byId.cases[0].answer.events[0]
+    idEvent.actors[0].id = "slack:U0123"
+    idEvent.hash = eventHash(idEvent)
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: byId }), [])
+    const byIdentity = clone(entry)
+    const identityEvent = byIdentity.cases[0].answer.events[0]
+    identityEvent.actors[0].identities = [{ id: "slack:U0123", strength: "weak", basis: "fixture.profile" }]
+    identityEvent.hash = eventHash(identityEvent)
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: byIdentity }), [])
+    // The product form names no identity service, so it stays address-only and is not checked against an actor scheme.
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: entry }), [])
   })
 
   test("one alias, the wrong refusal codes, and no cursor are refused", () => {

@@ -173,7 +173,36 @@ export function eventsFindings(options: {
   if (source.thumbnails === true && !sawThumbnail) {
     findings.push(warning("pages.thumbnail", `${source.id} declares thumbnails, and no recorded page carries one`, { path: "fixtures/conformance.json", fix: "Record one page with thumbnails: true, or stop declaring them." }))
   }
+  findings.push(...serviceFindings(source, cases))
   return findings
+}
+
+/**
+ * A source that names an identity service says its actors carry an id in that scheme, so one recorded actor does. A
+ * source that names none, or that names a product as `{ id, label }`, stays address-only and is unchanged. This is a
+ * check on the source's declaration and its recording, never on the event schema: `actors[].identities` already
+ * carries every additional id.
+ */
+function serviceFindings(source: Extract<SourceItem, { kind: "events" }>, cases: readonly RecordedCase[]): Finding[] {
+  const service = typeof source.service === "string" ? source.service : undefined
+  if (service === undefined) return []
+  const scheme = `${service}:`
+  for (const item of cases) {
+    for (const event of eventsOf(item.answer)) {
+      const actors = Array.isArray(event["actors"]) ? event["actors"].filter(plain) : []
+      for (const actor of actors) {
+        if (typeof actor["id"] === "string" && actor["id"].startsWith(scheme)) return []
+        const identities = Array.isArray(actor["identities"]) ? actor["identities"].filter(plain) : []
+        if (identities.some((identity) => typeof identity["id"] === "string" && identity["id"].startsWith(scheme))) return []
+      }
+    }
+  }
+  return [
+    error("sources.service", `${source.id} declares the identity service ${service}, and no recorded actor carries an id in the ${scheme} scheme`, {
+      path: `capabilities.sources.${source.id}.service`,
+      fix: `Record a page whose actors carry a ${scheme} id or identity, or remove the declaration so the source stays address-only.`,
+    }),
+  ]
 }
 
 /** A gap is answered once per read: the page its cursor names, when recorded, carries none. */

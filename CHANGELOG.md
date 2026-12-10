@@ -4,6 +4,23 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [Unreleased]
+
+Names the identity service a source's actors belong to, so a consumer can resolve a person without guessing the
+provider tenant. Additive: the event schema is unchanged, the `{ id, label }` form stays valid, and a source that
+declares no identity service stays address-only.
+
+- **A source may declare `service` as a bare name:** the identity service its actor ids belong to, such as `slack` or
+  `google`, open at most 64 characters. The value is the scheme each actor `id` carries, and of an additional id in
+  `actors[].identities`. It is never the provider tenant: `account` is a source account alias and `actor.id` is the
+  vendor's subject, while the host's source binding names the verified issuer. The existing `{ id, label }` form keeps
+  its meaning, the product a person turns on or off, and declares no identity service. Conformance refuses an events
+  source that declares a bare `service` and records no actor id in that scheme (`sources.service`).
+- **One link, held by Identity:** `(service, issuer, subject)` to an `acc_`. A consumer never infers a tenant from the
+  account alias and never parses an actor id into a person key; the observed address stays primary, and no binding
+  backs membership, coverage or an access list.
+- **Version:** `0.4.3` stays the tested release; this change is unreleased until the next tag.
+
 ## [0.4.3] - 2026-12-07
 
 Moves the tested host to OpenCode 2.4.5 and adds the one 2.4.5 call a plugin test needs. Additive: no rule is

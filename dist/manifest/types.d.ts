@@ -69,6 +69,12 @@ export declare const MAX_BYTES_DEFAULT = 65536;
 /** A source's `service` (#44 item 1): the most characters its id and its label may take. */
 export declare const SERVICE_ID_MAX = 128;
 export declare const SERVICE_LABEL_MAX = 64;
+/**
+ * The most characters a source's `service` name may take: the identity service its actor ids belong to, such as
+ * `slack`. The value is open: a plugin names the service its deployment's Identity knows, and this contract does not
+ * hold a list.
+ */
+export declare const SERVICE_NAME_MAX = 64;
 /** A probe owner's organizations (#44 item 2): at most five. */
 export declare const OWNER_ORGS_LIMIT = 5;
 /** The most characters a thumbnail URL may take (#42), the limit of `url` and the registry's `image.url`. */
@@ -166,7 +172,11 @@ export interface MethodItem {
     /** True for the one method Code Mode may send on every turn. None by default, at most one. */
     readonly pinned?: true | undefined;
 }
-/** The outside system a source belongs to (#44 item 1). Sources with the same `id` are one service. */
+/**
+ * The product a source belongs to (#44 item 1): what a person turns on and off, such as Gmail rather than gws.
+ * Sources with the same `id` are one service with one label. A source that names its identity service writes the bare
+ * name instead, such as `google`, which is a different granularity and enables identity bindings.
+ */
 export interface Service {
     /** At most 128 characters, such as `gws.gmail`. */
     readonly id: string;
@@ -242,8 +252,14 @@ export interface SourceCommon {
     readonly method: string;
     /** The fixed input that selects this source, such as `{ source: "gmail" }`. */
     readonly input?: Readonly<Record<string, unknown>> | undefined;
-    /** The outside system this source belongs to; absent means the plugin is one service named after it. */
-    readonly service?: Service | undefined;
+    /**
+     * The outside system this source belongs to. A bare name is the identity service its actor ids belong to, such as
+     * `slack` or `google`: the scheme of each actor `id` and of each actor identity's `id`. `{ id, label }` names the
+     * product a person turns on or off, and declares no identity service. Absent, the source produces no identity
+     * binding and its events stay address-only. The name is open, at most 64 characters, and never the provider tenant:
+     * the host's source binding names the verified issuer, and Identity keys the link on `(service, issuer, subject)`.
+     */
+    readonly service?: Service | string | undefined;
     /** The provider operations this source's reads assert. */
     readonly operations?: readonly string[] | undefined;
     /** What a person confirms at consent. */

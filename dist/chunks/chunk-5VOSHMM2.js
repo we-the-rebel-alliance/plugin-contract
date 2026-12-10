@@ -4,23 +4,23 @@ import {
 } from "./chunk-Q55VFAHJ.js";
 import {
   acceptAnswer
-} from "./chunk-436SVWTN.js";
+} from "./chunk-CH3S4Z5E.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-YDYPTOYQ.js";
+} from "./chunk-ZBOTKPB6.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-WJN7IICE.js";
+} from "./chunk-IZ6JZXPG.js";
 import {
   checkOutput
-} from "./chunk-PQKRJJSL.js";
+} from "./chunk-JBOKKEEE.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -36,7 +36,7 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-2QQ36JYW.js";
+} from "./chunk-KZRQH4VB.js";
 import {
   paramSchemaProblems
 } from "./chunk-X3AUPBKL.js";
@@ -12679,7 +12679,29 @@ function eventsFindings(options) {
   if (source.thumbnails === true && !sawThumbnail) {
     findings.push(warning("pages.thumbnail", `${source.id} declares thumbnails, and no recorded page carries one`, { path: "fixtures/conformance.json", fix: "Record one page with thumbnails: true, or stop declaring them." }));
   }
+  findings.push(...serviceFindings(source, cases));
   return findings;
+}
+function serviceFindings(source, cases) {
+  const service = typeof source.service === "string" ? source.service : void 0;
+  if (service === void 0) return [];
+  const scheme = `${service}:`;
+  for (const item of cases) {
+    for (const event of eventsOf(item.answer)) {
+      const actors = Array.isArray(event["actors"]) ? event["actors"].filter(plain4) : [];
+      for (const actor of actors) {
+        if (typeof actor["id"] === "string" && actor["id"].startsWith(scheme)) return [];
+        const identities = Array.isArray(actor["identities"]) ? actor["identities"].filter(plain4) : [];
+        if (identities.some((identity) => typeof identity["id"] === "string" && identity["id"].startsWith(scheme))) return [];
+      }
+    }
+  }
+  return [
+    error("sources.service", `${source.id} declares the identity service ${service}, and no recorded actor carries an id in the ${scheme} scheme`, {
+      path: `capabilities.sources.${source.id}.service`,
+      fix: `Record a page whose actors carry a ${scheme} id or identity, or remove the declaration so the source stays address-only.`
+    })
+  ];
 }
 function gapFindings(source, item, page, cases) {
   const findings = [];
