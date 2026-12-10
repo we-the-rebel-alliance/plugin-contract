@@ -115,8 +115,7 @@ var SCOPE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 var OPERATION = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/;
 var HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 var SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/;
-var SERVICE_NAME = /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
-var ADDRESS_SCHEMES = /* @__PURE__ */ new Set(["mailto", "tel", "domain", "http", "https", "urn", "email"]);
+var SERVICE_NAME = /^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
 var VENDOR_ID = /^[a-z][a-z0-9-]{0,31}$/;
 var DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 var ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/;
@@ -206,7 +205,7 @@ var serviceProduct = strictObject({
   id: string().min(1).max(SERVICE_ID_MAX),
   label: string().min(1).max(SERVICE_LABEL_MAX)
 }).describe("A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label.");
-var serviceName = string().min(1).max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` }).regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit" }).refine((value) => !ADDRESS_SCHEMES.has(value), { error: "an address scheme is not an identity service" }).describe("An identity service a source's actor ids belong to, such as slack or google.");
+var serviceName = string().min(1).max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` }).regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" }).describe("An identity service a source's actor ids belong to, such as slack or google.");
 var service = union([serviceName, serviceProduct]).describe("The outside system a source belongs to: a bare identity service name, or the product a person turns on or off.");
 var price = strictObject({
   per: string().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),

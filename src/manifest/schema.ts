@@ -59,14 +59,12 @@ const HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z
 const SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/
 /**
  * An identity service a source's actor ids belong to: one or more lowercase letters, digits or hyphens, starting and
- * ending with a letter or digit. One letter passes, and a trailing hyphen does not.
+ * ending with a letter or digit. One letter passes, and a trailing hyphen does not. The lookahead refuses the schemes
+ * that name an address rather than a service (`mailto`, `tel`, `domain`, `http`, `https`, `urn`, `email`), because
+ * Identity would key the tuple on an address and turn the observed address into the subject. It is one pattern, so the
+ * published JSON Schema enforces the same rule as `checkManifest`.
  */
-const SERVICE_NAME = /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/
-/**
- * The schemes that name an address rather than a service. A bare `service` is never one of these: Identity would key
- * the tuple on an address and turn the observed address into the subject.
- */
-const ADDRESS_SCHEMES = new Set(["mailto", "tel", "domain", "http", "https", "urn", "email"])
+const SERVICE_NAME = /^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$/
 const VENDOR_ID = /^[a-z][a-z0-9-]{0,31}$/
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/
 const ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/
@@ -226,8 +224,7 @@ const serviceName = z
   .string()
   .min(1)
   .max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` })
-  .regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit" })
-  .refine((value) => !ADDRESS_SCHEMES.has(value), { error: "an address scheme is not an identity service" })
+  .regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" })
   .describe("An identity service a source's actor ids belong to, such as slack or google.")
 
 const service = z

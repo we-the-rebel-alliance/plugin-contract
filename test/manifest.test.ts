@@ -337,7 +337,7 @@ describe("the manifest", () => {
     has(manifest((m) => (m.sources[0].service = "a".repeat(65))), "capabilities.sources[0].service")
     // An address scheme would key Identity on an address and turn the observed address into the subject.
     for (const scheme of ["mailto", "tel", "domain", "http", "https", "urn", "email"]) {
-      has(manifest((m) => (m.sources[0].service = scheme)), "an address scheme is not an identity service")
+      has(manifest((m) => (m.sources[0].service = scheme)), "never an address scheme")
     }
     // A snapshot names the service its owner belongs to too, and carries no actors.
     assert.deepEqual(problems(manifest((m) => (m.sources[1].service = "demo"))), [])
@@ -367,6 +367,10 @@ describe("the manifest", () => {
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "demo"))).success, true)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "demo.chat"))).success, false)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "a".repeat(65)))).success, false)
+    // The reserved address schemes are in the published pattern, not only in `checkManifest`.
+    const pattern: string = sources["oneOf"][0]["properties"]["service"]["anyOf"][0]["pattern"]
+    assert.match(pattern, /mailto/)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "mailto"))).success, false)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat" }))).success, true)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat", extra: 1 }))).success, false)
   })
