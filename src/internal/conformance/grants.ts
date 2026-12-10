@@ -144,7 +144,7 @@ export async function grantFindings(manifest: Manifest, recorded: RecordedGrants
 }
 
 /** The RPC confirmation, when a plugin records its calls: a non-read method with the ask denied is refused. */
-export function rpcConfirmationFindings(manifest: Manifest, recorded: RecordedRpc | undefined, options: { readonly record?: boolean | undefined } = {}): Finding[] {
+export function rpcConfirmationFindings(manifest: Manifest, recorded: RecordedRpc | undefined): Finding[] {
   const calls = recorded?.calls ?? []
   if (calls.length === 0) return []
   const findings: Finding[] = []

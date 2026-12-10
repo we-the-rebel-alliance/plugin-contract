@@ -19,10 +19,11 @@ The org ruleset requires the check named exactly `ci`. The aggregate reads `need
 ## The runner and TLS
 
 Every `boxd-public` runner pre-installs Bun `1.4.5`, and its network intercepts TLS. Node and curl reach GitHub and
-bun.sh only when they trust the system store, so both workflows set `NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt`
-at the top level; the file exists on the Ubuntu runner and nowhere else. `oven-sh/setup-bun` downloads the archive over
-Node's `fetch`, which that interception refuses, so the `check` and `build` jobs use the pre-installed Bun when it is at
-least `1.4.5`, and otherwise install the pinned `bun-v1.4.5` through the installer at bun.sh over curl.
+bun.sh only when they trust the system store, so `ci.yml` and `release.yml` set
+`NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt` at the top level; the file exists on the Ubuntu runner and
+nowhere else. `docs.yml` sets no such variable: it runs no Node and no Bun. `oven-sh/setup-bun` downloads the archive
+over Node's `fetch`, which that interception refuses, so the `check` and `build` jobs use the pre-installed Bun when it
+is at least `1.4.5`, and otherwise install the pinned `bun-v1.4.5` through the installer at bun.sh over curl.
 
 ## The supported matrix
 
@@ -39,8 +40,8 @@ inside `OPENCODE_RANGE`, but none need be `2.4.5`; every other rule still applie
 bumps each plugin to the `2.4.5` baseline.
 
 A private repository cannot be read with that token. A row whose repository is named in
-`.github/supported-private.json`, with a reason, is skipped with a `SUPPORTED.private` warning. The file currently names
-`docusign-plugin`; remove the entry when its repository becomes public. An entry with no row fails, so the list cannot
+`.github/supported-private.json`, with a reason, is skipped with a `SUPPORTED.private` warning. The file names ten
+repositories today; remove an entry when its repository becomes public. An entry with no row fails, so the list cannot
 go stale.
 
 The job runs on a pull request that touches `SUPPORTED.md`, `src/kit/supported.ts`, `scripts/supported-check.mjs` or the

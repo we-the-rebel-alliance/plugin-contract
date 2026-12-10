@@ -1,7 +1,8 @@
 # Decisions
 
-The decisions that shape `plugin-contract` v0. Each is settled; none is open. The roadmap records the same decisions
-in full.
+The decisions that shape `plugin-contract` v0. All but two are settled. The roadmap in
+[issue #50](https://github.com/we-the-rebel-alliance/plugin-contract/issues/50) records the same decisions in full, and
+the two questions it still holds open are marked at the end.
 
 ## Contract decisions
 

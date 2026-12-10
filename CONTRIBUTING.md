@@ -21,6 +21,7 @@ npm run check
 | `npm run build` | `dist/` is built: one bundled ES module per export, its declarations, the JSON Schemas and the notices of what is bundled |
 | `npm run check:dist` | `dist/` imports only Node built-ins, its declarations name nothing outside the package, and every export loads from a bare copy on Node (and on Bun when it is installed) |
 | `npm test` | the tests pass on Node (`node --test`) |
+| `npm run test:sign-in-host` | the sign-in client's five calls pass on the real OpenCode 2.4.5 routes, run alone so the real host does not compete with the other tests |
 | `npm run conformance:self-test` | the conformance kit accepts every example under `examples/`, from `dist/` as it ships |
 
 CI runs these steps in the `check` job, with actionlint, `npm run test:bun`, `git diff --exit-code -- dist` (the

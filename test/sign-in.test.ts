@@ -246,7 +246,6 @@ describe("code, key and bad answers", () => {
   })
 
   test("a malformed start or status is refused rather than thrown", async () => {
-    const fake = fakeOpenCode()
     const answer = async (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
     const client = createSignIn({
       url: "http://fake",

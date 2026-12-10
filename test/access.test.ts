@@ -37,7 +37,7 @@ const value = (change: (m: any) => void): Manifest => {
   return checked.value
 }
 
-const demo = value((m) => {})
+const demo = value(() => {})
 const [messages, channels] = demo.sources as [Manifest["sources"][number], Manifest["sources"][number]]
 
 const rulesOf = (checked: ReturnType<typeof sessionRules>) => {

@@ -5,7 +5,7 @@
 // registration per id wins, so a second one would hide the plugin's methods.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import type { Plugin, Rpc } from "@opencode/plugin"
+import type { Rpc } from "@opencode/plugin"
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc"
 import {
   BUS_EVENTS,

@@ -1,5 +1,4 @@
 import type { Checked, Validator } from "../internal/checked.js";
-import { canonicalJson, manifestHash } from "./canonical.js";
 import { type ActionItem, type InstalledManifest, type Manifest, type MethodItem, type SourceItem } from "./types.js";
 /**
  * The options a caller may pass to `checkManifest`. `allowHistoricalTested` is for `scripts/supported-check.mjs` only:
@@ -40,4 +39,3 @@ export declare function methodAccounts(method: Pick<MethodItem, "accounts">): "o
 export declare function maxBytesOf(source: {
     readonly maxBytes?: number | undefined;
 }): number;
-export { canonicalJson, manifestHash };

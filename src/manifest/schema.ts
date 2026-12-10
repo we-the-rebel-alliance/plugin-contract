@@ -14,7 +14,7 @@ import { ERROR_CODES, EVENT_KINDS, FACT_TYPES, isEventKindIn } from "../internal
 import { inlineOutputSchema, isExtensionOutput, isOutputName } from "../outputs.ts"
 import type { Checked, Validator } from "../internal/checked.ts"
 import { paramSchemaProblems } from "../internal/param-schema.ts"
-import { canonicalJson, manifestHash } from "./canonical.ts"
+import { manifestHash } from "./canonical.ts"
 import {
   ACTION_EFFECTS,
   ACCOUNT_MECHANISMS,
@@ -852,4 +852,3 @@ export function maxBytesOf(source: { readonly maxBytes?: number | undefined }): 
   return source.maxBytes ?? MAX_BYTES_DEFAULT
 }
 
-export { canonicalJson, manifestHash }

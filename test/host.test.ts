@@ -212,7 +212,7 @@ const ask = async (opencode: Host, sessionID: string, action: string, reply: "on
   return pending
 }
 
-const writeRpc = (opencode: Host, id: string, directory: string) =>
+const writeRpc = (opencode: Host, id: string) =>
   opencode.rpc({
     id,
     methods: {
@@ -270,19 +270,19 @@ describe("the review's real-host cases", () => {
     const opencode = await startHost([hostPlugin({ manifest: askManifest, access: "ask-changes", wiring }), hostPlugin({ manifest: readManifest, access: "read-only", wiring })], directory, ["askdemo", "readonly"])
     try {
       const asked = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "askdemo.write", resource: "*", effect: "ask" }] })
-      const rpc = writeRpc(opencode, "askdemo", directory)
+      const rpc = writeRpc(opencode, "askdemo")
       const asking = rpc.write({ sessionID: asked.id, input: { text: "hello" } }, { location: { directory } })
       await ask(opencode, asked.id, "askdemo.write")
       assert.deepEqual(await asking, { ok: true })
 
       const granted = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "askdemo.write", resource: "*", effect: "ask" }] })
-      const grantedCall = writeRpc(opencode, "askdemo", directory).write({ sessionID: granted.id, input: { text: "hello" }, grant: grant("askdemo"), consumer: "consumer:demo" } as never, { location: { directory } })
+      const grantedCall = writeRpc(opencode, "askdemo").write({ sessionID: granted.id, input: { text: "hello" }, grant: grant("askdemo"), consumer: "consumer:demo" } as never, { location: { directory } })
       assert.deepEqual(await grantedCall, { ok: true })
       assert.deepEqual(await opencode.permission.list({ sessionID: granted.id }), [], "a valid grant does not prompt")
 
       const readGranted = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] })
-      assert.equal((await failureOf(writeRpc(opencode, "readonly", directory).write({ sessionID: readGranted.id, input: { text: "hello" }, grant: grant("readonly"), consumer: "consumer:demo" } as never, { location: { directory } }))).code, "PERMISSION_DENIED")
-      assert.equal((await failureOf(writeRpc(opencode, "readonly", directory).write({ sessionID: readGranted.id, input: { text: "hello" } }, { location: { directory } }))).code, "PERMISSION_DENIED")
+      assert.equal((await failureOf(writeRpc(opencode, "readonly").write({ sessionID: readGranted.id, input: { text: "hello" }, grant: grant("readonly"), consumer: "consumer:demo" } as never, { location: { directory } }))).code, "PERMISSION_DENIED")
+      assert.equal((await failureOf(writeRpc(opencode, "readonly").write({ sessionID: readGranted.id, input: { text: "hello" } }, { location: { directory } }))).code, "PERMISSION_DENIED")
       assert.deepEqual(await opencode.permission.list({ sessionID: readGranted.id }), [], "read-only refuses without asking")
     } finally {
       await opencode.close().catch(() => undefined)
@@ -324,11 +324,11 @@ describe("the review's real-host cases", () => {
       assert.notEqual(raced, "asked again", "a second no-operation tool call must not ask")
       assert.deepEqual(raced, { output: { ok: true }, content: '{"ok":true}' })
 
-      const refused = writeRpc(opencode, "askdemo", directory).write({ sessionID: session.id, input: { text: "hello" } }, { location: { directory } })
+      const refused = writeRpc(opencode, "askdemo").write({ sessionID: session.id, input: { text: "hello" } }, { location: { directory } })
       await ask(opencode, session.id, "askdemo.write", "reject")
       assert.equal((await failureOf(refused)).code, "PERMISSION_DENIED", "a saved allow does not confirm an RPC write")
 
-      const fresh = writeRpc(opencode, "askdemo", directory).write({ sessionID: session.id, input: { text: "hello" } }, { location: { directory } })
+      const fresh = writeRpc(opencode, "askdemo").write({ sessionID: session.id, input: { text: "hello" } }, { location: { directory } })
       await ask(opencode, session.id, "askdemo.write", "once")
       assert.deepEqual(await fresh, { ok: true })
     } finally {
@@ -343,12 +343,12 @@ describe("the review's real-host cases", () => {
     const opencode = await startHost([hostPlugin({ manifest: askManifest, access: "ask-changes" })], directory, ["askdemo"])
     try {
       const generated = await opencode.sessions.create({ location: { directory }, agent: "build" })
-      const call = writeRpc(opencode, "askdemo", directory).write({ sessionID: generated.id, input: { text: "hello" } }, { location: { directory } })
+      const call = writeRpc(opencode, "askdemo").write({ sessionID: generated.id, input: { text: "hello" } }, { location: { directory } })
       await ask(opencode, generated.id, "askdemo.write", "once")
       assert.deepEqual(await call, { ok: true })
 
       const allowed = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] })
-      const refused = await failureOf(writeRpc(opencode, "askdemo", directory).write({ sessionID: allowed.id, input: { text: "hello" } }, { location: { directory } }))
+      const refused = await failureOf(writeRpc(opencode, "askdemo").write({ sessionID: allowed.id, input: { text: "hello" } }, { location: { directory } }))
       assert.equal(refused.code, "PERMISSION_DENIED", "an allow-only session is not a confirmation")
       assert.deepEqual(await opencode.permission.list({ sessionID: allowed.id }), [], "the allow-only refusal does not ask")
     } finally {

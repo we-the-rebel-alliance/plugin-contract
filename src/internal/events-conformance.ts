@@ -60,7 +60,6 @@ export function pageSourceName(source: SourceItem): string {
 }
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
-const line = (value: unknown): string => (value instanceof Error ? value.message.split("\n", 1)[0] ?? "" : String(value))
 /** The code a recorded case expects: a string code, or `{ refuses: "<code>: …" }`. */
 const codesOf = (expect: unknown): string | undefined => {
   if (typeof expect === "string" && !["page", "empty", "expired"].includes(expect)) return expect
@@ -143,7 +142,7 @@ export function eventsFindings(options: {
     }
     if (item.expect === "empty" && page.events.length > 0) findings.push(error("pages.answer", `${where} expects an empty page and lists ${page.events.length} events`, { path: "fixtures/conformance.json" }))
     if (item.expect === "expired" && page.gap?.reason !== "expired") findings.push(error("pages.gap", `${where} expects an expired cursor and answers no gap.reason "expired"`, { path: "fixtures/conformance.json" }))
-    if (page.gap !== undefined) findings.push(...gapFindings(source, item, page, cases))
+    if (page.gap !== undefined) findings.push(...gapFindings(item, page, cases))
     if (Array.isArray(page.failed) && page.failed.length > 0) {
       const held = typeof input["cursor"] === "string" ? input["cursor"] : ""
       if (page.cursor !== held) findings.push(error("pages.cursor", `${where} carries failed[] and answers another cursor than the one it was read with`, { path: "fixtures/conformance.json", fix: "A failed entry holds the consumer's cursor back." }))
@@ -177,7 +176,7 @@ export function eventsFindings(options: {
 }
 
 /** A gap is answered once per read: the page its cursor names, when recorded, carries none. */
-function gapFindings(source: SourceItem, item: RecordedCase, page: EventsListResult, cases: readonly RecordedCase[]): Finding[] {
+function gapFindings(item: RecordedCase, page: EventsListResult, cases: readonly RecordedCase[]): Finding[] {
   const findings: Finding[] = []
   if (page.gap !== undefined && !(GAP_REASONS as readonly unknown[]).includes(page.gap.reason)) {
     findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) carries a gap reason outside ${GAP_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }))

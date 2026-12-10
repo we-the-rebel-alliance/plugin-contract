@@ -5,7 +5,6 @@ import { describe, test } from "node:test"
 import { expect } from "./support/expect.ts"
 import { failureFromError } from "../src/internal/failure.ts"
 import { PROBE, PROBE_SCHEMA } from "../src/internal/events.ts"
-import { encodeBoundCursor, decodeBoundCursor, type CursorBinding } from "../src/cursor.ts"
 import { validate } from "../src/register/validate.ts"
 import {
   ACTOR_KINDS,
@@ -46,8 +45,6 @@ import {
   screenEvents,
   secretKinds,
   SourceError,
-  startTime,
-  type EventsListInput,
   type SourceEvent,
 } from "../src/events.ts"
 
