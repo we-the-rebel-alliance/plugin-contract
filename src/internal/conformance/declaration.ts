@@ -12,7 +12,7 @@
  * - the package is `@we-the-rebel-alliance/<name>-plugin`;
  * - a specific pass-through tool is not a copy of `mcp:*`; one that classifies the tool differently is kept.
  */
-import { METHOD_CLASSES, type ActionItem, type Manifest, type MethodClass, type MethodItem, type SourceItem } from "../../manifest.ts"
+import { METHOD_CLASSES, type ActionItem, type Manifest, type MethodClass, type MethodItem } from "../../manifest.ts"
 import * as z from "zod"
 import { paramSchemaProblems } from "../param-schema.ts"
 import { error, warning, type Finding } from "./report.ts"
@@ -279,14 +279,4 @@ function defaultsFindings(schema: Record<string, unknown>, properties: Record<st
   } catch (cause) {
     return [error("options.defaults", `the options schema cannot be read: ${cause instanceof Error ? cause.message : String(cause)}`, { path: "capabilities.options" })]
   }
-}
-
-/** A method's declared operations, or none. */
-export function operationsOf(method: MethodItem | undefined): readonly string[] {
-  return method?.operations ?? []
-}
-
-/** True when the method is a source read: class read. */
-export function isReadSource(source: SourceItem, manifest: Manifest): boolean {
-  return manifest.methods[source.method]?.class === "read"
 }

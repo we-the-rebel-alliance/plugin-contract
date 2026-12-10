@@ -491,10 +491,14 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 | `audit` | app | what each installed plugin may read and do for a person, with the grant behind it, and its Markdown report |
 | `params`, `pick` | app | a source's param schemas, relative times, `$me`, field selection |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas |
+| `hints` | plugin | the generic hint file: frontmatter, limits and checks |
+| `schemas` | both | every published JSON Schema, by name |
 | `catalog` | app, catalogue | installed manifests |
 | `conformance` | CI | the kit (§16) |
 | `kit` | dev | the `plugin-kit` binary: `check`, `docs`, `record`, `conformance`, `hosts`, `release`, `supported`, `forbidden`; a devDependency, never bundled |
-| `mcp-events` | plugin | optional; MCP Events adapter over events sources (later) |
+
+The root entry, `plugin-contract` itself, holds the wire version and the plain validator types. There is no
+`mcp-events` module: door 5 is an MCP Events server a plugin registers, not a package entry.
 
 ## 16. Conformance (`plugin-kit conformance`)
 

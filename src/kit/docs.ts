@@ -91,7 +91,7 @@ function rendered(dir: string, manifest: Manifest): { readonly files: Map<string
 export async function runDocs(context: CommandContext, options: { readonly check: boolean }): Promise<number> {
   const plugin = readPlugin(context.dir)
   if (plugin.manifest === undefined) {
-    const findings = [{ id: "DOCS.manifest", level: "error", message: "the capabilities manifest does not validate, so no generated section can be checked", fix: "fix capabilities in package.json; docs/contract.md §4 is the shape" }] satisfies Finding[]
+    const findings = [{ id: "DOCS.manifest", level: "error", message: "the capabilities manifest does not validate, so no generated section can be checked", fix: "fix capabilities in package.json; docs/reference/contract.md §4 is the shape" }] satisfies Finding[]
     print(context, findings, "docs: not current")
     return 1
   }

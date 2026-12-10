@@ -7,7 +7,7 @@ import { signGrant } from "../src/grant.ts"
 import { manifestHash, checkManifest, type Manifest } from "../src/manifest.ts"
 import { assertHost, DECLINED_NEXT_STEP, refusal, RegisterError, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { PLAN_MAX_BYTES } from "../src/register/plans.ts"
-import { makeRpcHost, RpcDeclaredFailure, RpcFailure } from "./support/rpc-host.ts"
+import { RpcDeclaredFailure, RpcFailure } from "./support/rpc-host.ts"
 import { agentRules, makeHarness } from "./support/register-context.ts"
 import { manifest } from "./support/manifest.ts"
 
@@ -29,7 +29,7 @@ const TEXT = {
   additionalProperties: false,
 } as const
 
-const demo = value((m) => {})
+const demo = value(() => {})
 
 const handler = (over: Partial<MethodHandler> = {}): MethodHandler => ({
   description: "A method.",

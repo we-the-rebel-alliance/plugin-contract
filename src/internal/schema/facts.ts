@@ -8,8 +8,7 @@
  * The plain types and the checks a runtime makes are `events`': `EventFact`, `factProblems` and `eventProblems`.
  */
 import * as z from "zod"
-import { ATTENDANCE_RESPONSES, COMMITMENT_STATES, EVENT_LIMITS, type FactType } from "../events.ts"
-import type { Validator } from "../checked.ts"
+import { ATTENDANCE_RESPONSES, COMMITMENT_STATES, EVENT_LIMITS } from "../events.ts"
 import { validator } from "../validator.ts"
 
 const actorId = z.string().min(1).max(EVENT_LIMITS.actorId).describe("An actor id on the same event.")
@@ -62,9 +61,4 @@ export const FACT_SCHEMAS = {
   commitment: validator("fact.commitment", commitment),
   "person.attribute": validator("fact.person.attribute", personAttribute),
   "meeting.attended": validator("fact.meeting.attended", meetingAttended),
-}
-
-/** The schema of a core fact type, or undefined for a type the contract does not have. */
-export function factSchema(type: string): Validator<unknown> | undefined {
-  return Object.hasOwn(FACT_SCHEMAS, type) ? FACT_SCHEMAS[type as FactType] : undefined
 }

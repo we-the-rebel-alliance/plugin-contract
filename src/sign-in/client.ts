@@ -15,8 +15,6 @@ import type {
   SignInOptions,
   SignInReason,
   SignInResult,
-  SignInStart,
-  SignInStartRequest,
   SignInWaitOptions,
 } from "./types.ts"
 

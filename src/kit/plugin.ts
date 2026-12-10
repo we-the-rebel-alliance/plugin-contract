@@ -5,7 +5,7 @@
  * reports the manifest module's own problems, with their paths, and does nothing else.
  */
 import { basename, join } from "node:path"
-import { checkManifest, TESTED_OPENCODE, type Manifest } from "../manifest.ts"
+import { checkManifest, type Manifest } from "../manifest.ts"
 import { readJson } from "./files.ts"
 import { KitError } from "./types.ts"
 
@@ -90,17 +90,12 @@ export function repositoryOwner(repository: PackageJson["repository"]): string |
   return hosted?.[1]
 }
 
-/** The hosts a plugin's CI must run T1 on. Absent manifest: the release this contract is tested on. */
-export function hostsOf(plugin: Plugin): string[] {
-  return [...(plugin.manifest?.plugin.host.tested ?? [TESTED_OPENCODE])]
-}
-
 /** The plugin's manifest, or a `KIT_MANIFEST` error naming every problem. */
 export function requireManifest(plugin: Plugin): Manifest {
   if (plugin.manifest !== undefined) return plugin.manifest
   throw new KitError(
     "KIT_MANIFEST",
     `${plugin.name}'s capabilities manifest does not validate:\n- ${plugin.problems.join("\n- ")}`,
-    "fix capabilities in package.json; docs/contract.md §4 is the shape",
+    "fix capabilities in package.json; docs/reference/contract.md §4 is the shape",
   )
 }

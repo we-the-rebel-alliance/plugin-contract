@@ -16,7 +16,7 @@ The default branch is `master`. Never push to it, never merge, and never force-p
 | Command | Does |
 |---|---|
 | `npm ci` | installs the dev tooling; there are no runtime dependencies |
-| `npm run check` | the repository's gate: typecheck, build, `check:dist`, the Node tests and the conformance self-test; CI adds Bun, the kit on each example, actionlint, the release dry run and the docs build |
+| `npm run check` | the repository's gate: typecheck, build, `check:dist`, the Node tests, the sign-in client on the real host and the conformance self-test; CI adds Bun, the kit on each example, actionlint, the release dry run and the docs build |
 | `npm run test:node` | the tests on Node |
 | `npm run test:bun` | the same tests on Bun, where Bun is installed; `check` does not need it |
 | `npm run conformance:self-test` | the kit against every example under `examples/`, from `dist/` as it ships |

@@ -152,7 +152,8 @@ python3 -m venv /tmp/plugin-contract-docs
 /tmp/plugin-contract-docs/bin/mkdocs build --strict --site-dir /tmp/plugin-contract-site
 ```
 
-`npm run check` runs the typecheck, the build, the committed `dist/` check, the Node tests and the conformance self-test.
+`npm run check` runs the typecheck, the build, the committed `dist/` check, the Node tests, the sign-in client on the real
+host and the conformance self-test.
 CI also runs the Bun tests, the kit on every example, the release dry run and actionlint. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and [Testing](docs/development/testing.md).
 

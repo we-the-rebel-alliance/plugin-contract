@@ -168,7 +168,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   }
   findings.push(...actionFindings(manifest, fixture?.actions, { record }))
   findings.push(...(await grantFindings(manifest, fixture?.grants, { record })))
-  findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc, { record }))
+  findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc))
 
   const hosts = options.hosts ?? manifest.plugin.host.tested
   if (hosts.length === 0) {

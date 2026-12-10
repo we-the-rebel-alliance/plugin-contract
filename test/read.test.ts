@@ -518,7 +518,6 @@ describe("probe", () => {
     assert.equal(outcome.ok ? "ok" : outcome.failure.code, "NEEDS_SIGN_IN")
   })
 
-  const source = demo.manifest.sources.find((entry: any) => entry.id === "demo.messages")!
   const answers: readonly [string, unknown, boolean][] = [
     ["a full answer", good, true],
     ["owner: null", { ...good, owner: null }, false],

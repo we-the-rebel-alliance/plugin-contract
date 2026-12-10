@@ -13,7 +13,7 @@ import {
   renderGeneratedDocs,
   runAutomation,
   waitForActivation
-} from "./chunks/chunk-ADTHQCOT.js";
+} from "./chunks/chunk-SUXUDRDN.js";
 import "./chunks/chunk-Q55VFAHJ.js";
 import "./chunks/chunk-O33HPFHP.js";
 import "./chunks/chunk-436SVWTN.js";
@@ -403,7 +403,7 @@ function requireManifest(plugin) {
     "KIT_MANIFEST",
     `${plugin.name}'s capabilities manifest does not validate:
 - ${plugin.problems.join("\n- ")}`,
-    "fix capabilities in package.json; docs/contract.md \xA74 is the shape"
+    "fix capabilities in package.json; docs/reference/contract.md \xA74 is the shape"
   );
 }
 
@@ -492,7 +492,7 @@ function rendered(dir, manifest) {
 async function runDocs(context, options) {
   const plugin = readPlugin(context.dir);
   if (plugin.manifest === void 0) {
-    const findings = [{ id: "DOCS.manifest", level: "error", message: "the capabilities manifest does not validate, so no generated section can be checked", fix: "fix capabilities in package.json; docs/contract.md \xA74 is the shape" }];
+    const findings = [{ id: "DOCS.manifest", level: "error", message: "the capabilities manifest does not validate, so no generated section can be checked", fix: "fix capabilities in package.json; docs/reference/contract.md \xA74 is the shape" }];
     print(context, findings, "docs: not current");
     return 1;
   }

@@ -11082,7 +11082,7 @@ async function grantFindings(manifest, recorded, options = {}) {
   }
   return findings;
 }
-function rpcConfirmationFindings(manifest, recorded, options = {}) {
+function rpcConfirmationFindings(manifest, recorded) {
   const calls = recorded?.calls ?? [];
   if (calls.length === 0) return [];
   const findings = [];
@@ -12649,7 +12649,7 @@ function eventsFindings(options) {
     }
     if (item.expect === "empty" && page.events.length > 0) findings.push(error("pages.answer", `${where} expects an empty page and lists ${page.events.length} events`, { path: "fixtures/conformance.json" }));
     if (item.expect === "expired" && page.gap?.reason !== "expired") findings.push(error("pages.gap", `${where} expects an expired cursor and answers no gap.reason "expired"`, { path: "fixtures/conformance.json" }));
-    if (page.gap !== void 0) findings.push(...gapFindings(source, item, page, cases));
+    if (page.gap !== void 0) findings.push(...gapFindings(item, page, cases));
     if (Array.isArray(page.failed) && page.failed.length > 0) {
       const held = typeof input["cursor"] === "string" ? input["cursor"] : "";
       if (page.cursor !== held) findings.push(error("pages.cursor", `${where} carries failed[] and answers another cursor than the one it was read with`, { path: "fixtures/conformance.json", fix: "A failed entry holds the consumer's cursor back." }));
@@ -12681,7 +12681,7 @@ function eventsFindings(options) {
   }
   return findings;
 }
-function gapFindings(source, item, page, cases) {
+function gapFindings(item, page, cases) {
   const findings = [];
   if (page.gap !== void 0 && !GAP_REASONS.includes(page.gap.reason)) {
     findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) carries a gap reason outside ${GAP_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }));
@@ -12904,7 +12904,7 @@ async function runConformance(pluginDir, options = {}) {
   }
   findings.push(...actionFindings(manifest, fixture?.actions, { record }));
   findings.push(...await grantFindings(manifest, fixture?.grants, { record }));
-  findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc, { record }));
+  findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc));
   const hosts = options.hosts ?? manifest.plugin.host.tested;
   if (hosts.length === 0) {
     findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.4.5"], or run plugin-kit hosts.' }));
