@@ -7,13 +7,15 @@ import {
   findInstalledPackage,
   findMethod,
   findSource,
+  identityServiceOf,
   manifestHash,
   manifestProblems,
   maxBytesOf,
   methodAccounts,
+  productOf,
   readInstalledManifest
-} from "./chunks/chunk-WJN7IICE.js";
-import "./chunks/chunk-PQKRJJSL.js";
+} from "./chunks/chunk-ZBXHIROR.js";
+import "./chunks/chunk-JBOKKEEE.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -34,6 +36,7 @@ import {
   SCHEME_QUALIFIED,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
@@ -45,7 +48,7 @@ import {
   ownerOrgProblems,
   ownerProblems,
   thumbnailUrlProblems
-} from "./chunks/chunk-2QQ36JYW.js";
+} from "./chunks/chunk-KZRQH4VB.js";
 import "./chunks/chunk-23XGCXP4.js";
 import "./chunks/chunk-X3AUPBKL.js";
 import "./chunks/chunk-4RNXXYWX.js";
@@ -73,6 +76,7 @@ export {
   SCHEME_QUALIFIED,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
@@ -86,6 +90,7 @@ export {
   findSource,
   hostInRange,
   hostMatches,
+  identityServiceOf,
   isSharePreview,
   manifestHash,
   manifestProblems,
@@ -93,6 +98,7 @@ export {
   methodAccounts,
   ownerOrgProblems,
   ownerProblems,
+  productOf,
   readInstalledManifest,
   thumbnailUrlProblems
 };

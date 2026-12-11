@@ -288,7 +288,7 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 | `reads` / `output` | events: an event kind; snapshot: an output shape from the registry, or `x-<name>/<name>` |
 | `outputSchema` | snapshot only: the JSON Schema 2020-12 of an `x-` output, stated inline. A registry output keeps the registry's schema and refuses the key |
 | `method`, `input` | the method that reads it, and the fixed input that selects it |
-| `service` | `{ id, label }`: what a person turns on and off (Gmail, not gws) |
+| `service` | a bare string is the identity service its actor ids belong to, such as `slack`; lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64, and an address scheme such as `mailto` is refused. `{ id, label }` is the product a person turns on or off (Gmail, not gws). One form, not both; only the string enables identity bindings |
 | `operations` | provider operations, for grants |
 | `scope` | `{ keys, describe, suggest? }`: what a person confirms (labels, channels, repositories) |
 | `cadence` | `{ providerMinMinutes?, suggestMinutes? }` |
@@ -296,6 +296,30 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 | `private`, `cost`, `maxBytes` | shown at consent; billed sources state their units |
 | `details`, `facts`, `hints` | follow-up reads, structured facts, reading hints for model-based consumers |
 | `params` | snapshot only: a map of name to JSON Schema 2020-12 for a value the consumer supplies at read time |
+
+**Service and identity.** A source names the outside system it belongs to in `service`, in one form, not both. A bare
+string is the identity service its actors belong to, such as `slack` or `google`: lowercase letters, digits and
+hyphens, starting and ending with a letter or digit, at most 64 characters, and the scheme each actor `id` carries
+(`slack:U0123`), as does an additional id in `actors[].identities`. An address scheme, such as `mailto`, `tel`, `urn`
+or `https`, is refused: it would turn the observed address into a subject. `{ id, label }` names the product a person
+turns on or off, such as Gmail rather than gws, and declares no identity service. A value such as `slack-team` is an
+organisation or tenant scheme, not the person's provider service: the service names the provider account, the host's
+binding names the tenant, and conformance proves a scheme is present, not that it is a person service. A source that
+names its identity service gives up a per-product toggle and groups with the plugin as one service; a later version may
+carry both. On a snapshot a bare name is the identity service of the account's owner, and no recording checks it,
+because a snapshot carries no actors. A source with neither form produces no identity binding and stays address-only.
+
+The service name is never the provider tenant. Three names mean three things:
+
+- `account` is a source account alias (`work`, `personal`), a read-scope name and never a tenant.
+- `actor.id` is the vendor's subject, scheme-qualified (`slack:U0123`, `mailto:ana@example.com`).
+- `actors[].identities` carries the actor's other ids and email bases, each with its `strength` and `basis`.
+
+The host's source binding holds the verified issuer and tenant, taken from the plugin's sign-in or probe, and Identity
+keys the link `(service, issuer, subject)` to an `acc_`. A consumer therefore never infers a tenant from the account
+alias, and never parses an actor id into a person key. The binding is subject-only: an observed address stays primary,
+and no binding backs membership, coverage or an access list. Conformance checks the declaration against the recording:
+an events source that declares a string `service` records at least one actor `id` or `identities[].id` in that scheme.
 
 **Event:** `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (role, id, name, kind,
 identities, self), `title` (300), `text` (4,096), `url`, `labels`, `thumbnail?` (#42), `reply_to`, `audience`, `domains`,

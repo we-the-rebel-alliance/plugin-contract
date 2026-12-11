@@ -8,6 +8,7 @@ import { IDENTITY_MAX, REASON_MAX } from "../src/accounts.ts"
 import { serverOf, toolAction } from "../src/access.ts"
 import { runConformance, t0, t1 } from "../src/conformance.ts"
 import { checkManifest, readInstalledManifest, type Manifest } from "../src/manifest.ts"
+import { eventHash } from "../src/events.ts"
 import { staticFindings } from "../src/internal/conformance/static.ts"
 import { grantAliasFindings, GRANT_ASSERT_TIMEOUT_MS, hostRuntimeProblem } from "../src/internal/conformance/host.ts"
 import type { AssertResult, HostRun } from "../src/internal/host/index.ts"
@@ -519,6 +520,62 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     const secret = clone(recorded.sources["fixture.messages"])
     secret.cases[0].answer.events[0].text = "token ghp_0123456789abcdefghijklmnopqrstuvwxyz"
     assert.ok(ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: secret })).includes("pages.secrets") || ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: secret })).includes("pages.shape"))
+  })
+
+  test("an identity service is proven by an accepted page, in exactly that scheme", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const entry = clone(recorded.sources["fixture.messages"])
+    const declared = (service: string): any => {
+      const value = clone(manifest) as any
+      value.sources[0].service = service
+      return value.sources[0]
+    }
+    /** The fixture's pages with every first actor moved into `scheme`, and their hashes recomputed. */
+    const inScheme = (scheme: string): any => {
+      const copy = clone(entry)
+      for (const item of copy.cases) {
+        for (const event of item.answer?.events ?? []) {
+          if (Array.isArray(event.actors) && event.actors[0] !== undefined) event.actors[0].id = `${scheme}:U0123`
+          event.hash = eventHash(event)
+        }
+      }
+      return copy
+    }
+    // The recorded actors are `mailto:` addresses, so a `slack` declaration is not proven by them.
+    const missing = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: entry })
+    assert.ok(ids(missing).includes("sources.service"))
+    assert.equal(missing[0]!.path, "capabilities.sources.fixture.messages.service")
+    assert.match(missing[0]!.fix ?? "", /slack:/)
+    assert.match(missing[0]!.fix ?? "", /address-only/)
+    // A page whose actors carry the scheme proves it, and only the exact scheme does: `slack-team:` is not `slack:`.
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: inScheme("slack") }), [])
+    const other = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: inScheme("slack-team") })
+    assert.ok(ids(other).includes("sources.service"))
+    // An additional identity id in the scheme proves it too.
+    const byIdentity = clone(entry)
+    const identityEvent = byIdentity.cases[0].answer.events[0]
+    identityEvent.actors[0].identities = [{ id: "slack:U0123", strength: "weak", basis: "fixture.profile" }]
+    identityEvent.hash = eventHash(identityEvent)
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: byIdentity }), [])
+    // An event with no actors, or an actor that is not an object, fails pages.shape and cannot satisfy the check.
+    const noActors = inScheme("slack")
+    for (const item of noActors.cases) delete item.answer.events[0].actors
+    const noActorFindings = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: noActors })
+    assert.ok(ids(noActorFindings).includes("pages.shape"))
+    assert.ok(ids(noActorFindings).includes("sources.service"))
+    const badActor = inScheme("slack")
+    for (const item of badActor.cases) item.answer.events[0].actors = ["slack:U0123"]
+    assert.ok(ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: badActor })).includes("sources.service"))
+    // A malformed page that happens to carry the scheme is not an accepted page.
+    const malformed = inScheme("slack")
+    for (const item of malformed.cases) item.answer.cursor = 1
+    const malformedFindings = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: malformed })
+    assert.ok(ids(malformedFindings).includes("pages.shape"))
+    assert.ok(ids(malformedFindings).includes("sources.service"))
+    // The product form names no identity service, so it stays address-only and is not checked against an actor scheme.
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: entry }), [])
   })
 
   test("one alias, the wrong refusal codes, and no cursor are refused", () => {

@@ -3,7 +3,7 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-PQKRJJSL.js";
+} from "./chunk-JBOKKEEE.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -24,13 +24,14 @@ import {
   PLUGIN_NAME,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
   hostInRange,
   isEventKindIn,
   isSharePreview
-} from "./chunk-2QQ36JYW.js";
+} from "./chunk-KZRQH4VB.js";
 import {
   paramSchemaProblems
 } from "./chunk-X3AUPBKL.js";
@@ -94,6 +95,14 @@ function manifestHash(value) {
   return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
 }
 
+// src/manifest/service.ts
+function productOf(source2) {
+  return typeof source2.service === "object" ? source2.service : void 0;
+}
+function identityServiceOf(source2) {
+  return typeof source2.service === "string" ? source2.service : void 0;
+}
+
 // src/manifest/schema.ts
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -106,6 +115,7 @@ var SCOPE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 var OPERATION = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/;
 var HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 var SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/;
+var SERVICE_NAME = /^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
 var VENDOR_ID = /^[a-z][a-z0-9-]{0,31}$/;
 var DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 var ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/;
@@ -191,10 +201,12 @@ var methodItem = strictObject({
     context.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" });
   }
 }).describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.");
-var service = strictObject({
+var serviceProduct = strictObject({
   id: string().min(1).max(SERVICE_ID_MAX),
   label: string().min(1).max(SERVICE_LABEL_MAX)
-}).describe("The outside system a source belongs to. Sources with the same id are one service with one label.");
+}).describe("A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label.");
+var serviceName = string().min(1).max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` }).regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" }).describe("An identity service a source's actor ids belong to, such as slack or google.");
+var service = union([serviceName, serviceProduct]).describe("The outside system a source belongs to: a bare identity service name, or the product a person turns on or off.");
 var price = strictObject({
   per: string().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
   usd: number().finite().nonnegative()
@@ -665,6 +677,8 @@ function maxBytesOf(source2) {
 export {
   canonicalJson,
   manifestHash,
+  productOf,
+  identityServiceOf,
   checkManifest,
   manifestProblems,
   MANIFEST_SCHEMA,

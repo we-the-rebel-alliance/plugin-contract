@@ -10,6 +10,7 @@
  */
 export { canonicalJson, manifestHash } from "./manifest/canonical.ts"
 export { ownerOrgProblems, ownerProblems, SCHEME_QUALIFIED } from "./manifest/owner.ts"
+export { identityServiceOf, productOf } from "./manifest/service.ts"
 export { hostInRange } from "./manifest/types.ts"
 export { hostMatches, thumbnailUrlProblems } from "./manifest/thumbnail.ts"
 export {
@@ -43,6 +44,7 @@ export {
   PLUGIN_NAME,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,

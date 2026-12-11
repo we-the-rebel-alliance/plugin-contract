@@ -249,7 +249,7 @@ A source is an events feed with a cursor, or a snapshot of the latest state.
 | `kind` | both | `events` or `snapshot`. |
 | `method` | both | The declared method that reads it. |
 | `input` | both | The fixed input that selects it, such as `{ "source": "messages" }`. |
-| `service` | both | `{ id, label }`: what a person turns on and off. Sources with one id share one label (#44 item 1). |
+| `service` | both | A bare string is the identity service its actor ids belong to, such as `slack`: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64, and never an address scheme such as `mailto`. `{ id, label }` is the product a person turns on or off, and declares no identity service. One form, not both. Absent: the source cannot produce identity bindings. |
 | `operations` | both | The provider operations its reads assert. |
 | `scope` | both | `{ keys, describe, suggest? }`: what a person confirms. `suggest.method` is a declared read that lists values. |
 | `cadence` | both | `{ providerMinMinutes?, suggestMinutes? }`. |
@@ -286,6 +286,26 @@ the sentence a person reads. `read` refuses a param the source does not declare,
 read that misses a required one. It then merges the resolved params into the method's input, where the source's fixed
 `input`, the account and the scope still win. An events source declares no `params`: its `since`, `cursor`, `limit` and
 `thumbnails` are the contract's. See [params](params.md).
+
+A source may declare `service` as a bare name: the identity service its actor ids belong to, such as `slack` or
+`google`. The value is lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64
+characters, and it is the scheme of each actor `id` (`slack:U0123`); an additional id in `actors[].identities` carries
+the same scheme. An address scheme, such as `mailto`, `tel`, `urn` or `https`, is refused: it would turn the observed
+address into a subject. A value such as `slack-team` is an organisation or tenant scheme, not the person's provider
+service: the service names the provider account, and the host's binding names the tenant. Conformance proves a scheme
+is present, not that it is a person service. A validator without lookaround must read the published pattern's anchored
+negative lookahead as that exact exclusion set of address schemes, not reject the schema; the contract's own validator
+is JavaScript. The name is never the provider tenant: `account` is a source account alias, `actor.id` is the vendor's
+subject, `identities` carry the actor's other ids and email bases, and the host's binding names the verified issuer and
+tenant from the plugin's sign-in or probe. Identity owns the link `(service, issuer, subject)` to an `acc_`. A consumer
+never infers a tenant from the account alias, and never parses an actor id into a person key.
+The binding is subject-only: an observed address stays primary, and no binding backs membership, coverage or an access
+list. A source declares one form, not both: one that names its identity service gives up a per-product toggle and
+groups with the plugin as one service, and a later version may carry both. On a snapshot a bare name is the identity
+service of the account's owner, and no recording checks it, because a snapshot carries no actors. A source without a
+string `service` stays address-only. Conformance refuses an events source that declares one name and records no actor
+id in that scheme (`sources.service`). The `{ id, label }` form stays the product a person turns on or off and declares
+no identity service.
 
 A snapshot whose output is an `x-<plugin>/<name>` states the output's JSON Schema 2020-12 inline as `outputSchema`
 (D1494). The registry does not hold the shape, so the source carries it: `read` checks the answer's `data` against it
@@ -441,11 +461,16 @@ change for consent.
 
 ## Built-in declarations
 
-### `service` (#44 item 1)
+### `service`
 
-A person turns off Gmail or Calendar, not the whole plugin. Sources with the same `service.id` are one service; every
-one of them uses the same `label`, at most 64 characters. A source with no `service` means the plugin is one service
-named after itself. The service is part of the hash.
+A source names the outside system it belongs to in one form, not both. A bare string is the identity service its actor
+ids belong to, such as `slack` or `google`: lowercase letters, digits and hyphens, starting and ending with a letter or
+digit, at most 64 characters, and it is the scheme each actor id carries. It is the form that enables an identity
+binding, and it gives up a per-product toggle: the source groups with the plugin as one service. An address scheme,
+such as `mailto` or `https`, is refused. A later version may carry both forms. `{ id, label }` is the product a person
+turns on or off, such as Gmail rather than gws: sources with the same `id` are one product with one `label`, at most 64
+characters, and the form declares no identity service. A source with no `service` means the plugin is one service named
+after itself, and produces no identity binding. The declaration is part of the hash.
 
 ### `methods`: `plans` and `commits` (#44 item 2)
 
@@ -568,6 +593,6 @@ that a URL is:
 |---|---|
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
 | `CheckManifestOptions` | the options for `checkManifest`: `{ allowHistoricalTested }` relaxes only the `tested` membership rule, for `scripts/supported-check.mjs` reading a tag released before the tested release |
-| `findAction`, `findMethod`, `findSource`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the host-range predicate, the share-preview class predicate and the published limits |
+| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, the host-range predicate, the share-preview class predicate and the published limits |
 | `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
 | `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

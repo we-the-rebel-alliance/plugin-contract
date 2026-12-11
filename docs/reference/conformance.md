@@ -96,6 +96,7 @@ source. These findings carry the rest:
 | `sources.details`, `sources.suggest` | a detail and a bind-time read are reads, in the source's namespace, and a suggest's operations stay out of the running grant |
 | `sources.params` | a snapshot's params are JSON Schemas this package can read, and none replaces the fixed input, the account or the scope |
 | `sources.thumbnails` | a source that declares thumbnails declares `urlHosts` (#42) |
+| `sources.service` | an events source that names a bare identity service records an actor `id` or `identities[].id` in that scheme; a snapshot's owner service is not checked, because it carries no actors |
 | `actions.preview`, `actions.commit` | a preview is a read, a commit is not, and they are different methods |
 | `options.*` | `access` is the three levels and defaults to `all`; `allowUntestedHost` defaults to false; a wrong default is an error; an account-taking plugin declares `accounts` |
 
@@ -110,6 +111,11 @@ thumbnail does not), and is outside the event's hash.
 
 A snapshot validates against its registry output; a probe reads the account and nothing else; a detail read takes only
 the fields its `from` names; a suggest answer lists `{ id, label? }` at most 64 times.
+
+An events source that declares a bare `service` is checked against its accepted pages only: one actor carries an `id`
+or an `identities[].id` whose scheme is exactly that service, with a subject after the colon. A malformed page that
+fails `pages.shape` does not satisfy it. A snapshot that declares one names its owner's identity service and is not
+checked against a recording, because a snapshot carries no actors.
 
 | Check | Proves |
 |---|---|

@@ -4,23 +4,23 @@ import {
 } from "./chunk-Q55VFAHJ.js";
 import {
   acceptAnswer
-} from "./chunk-436SVWTN.js";
+} from "./chunk-F65VKFSI.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-YDYPTOYQ.js";
+} from "./chunk-3MOSEY6W.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-WJN7IICE.js";
+} from "./chunk-ZBXHIROR.js";
 import {
   checkOutput
-} from "./chunk-PQKRJJSL.js";
+} from "./chunk-JBOKKEEE.js";
 import {
   BUS_EVENTS,
   ERROR_CODES,
@@ -36,7 +36,7 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-2QQ36JYW.js";
+} from "./chunk-KZRQH4VB.js";
 import {
   paramSchemaProblems
 } from "./chunk-X3AUPBKL.js";
@@ -12608,6 +12608,8 @@ function eventsFindings(options) {
   }
   const hashes = /* @__PURE__ */ new Map();
   let sawThumbnail = false;
+  const service = typeof source.service === "string" ? source.service : void 0;
+  let sawService = false;
   for (const [index, item] of cases.entries()) {
     const where = `events_list(${item.name ?? `case ${index + 1}`})`;
     const refusal = codesOf(item.expect);
@@ -12641,6 +12643,7 @@ function eventsFindings(options) {
     }
     if (!plain4(answer)) continue;
     const page = answer;
+    if (service !== void 0 && !sawService) sawService = page.events.some((event) => carriesScheme(event, `${service}:`));
     const requestedAccount = typeof input["account"] === "string" ? input["account"] : void 0;
     if (requestedAccount !== void 0 && page.account !== requestedAccount) findings.push(error("pages.account", `${where} was read for ${requestedAccount} and names ${page.account}`, { path: "fixtures/conformance.json" }));
     if (page.plugin !== void 0 && page.plugin !== plugin) findings.push(error("pages.plugin", `${where} names the plugin ${page.plugin}, not ${plugin}`, { path: "fixtures/conformance.json" }));
@@ -12679,7 +12682,21 @@ function eventsFindings(options) {
   if (source.thumbnails === true && !sawThumbnail) {
     findings.push(warning("pages.thumbnail", `${source.id} declares thumbnails, and no recorded page carries one`, { path: "fixtures/conformance.json", fix: "Record one page with thumbnails: true, or stop declaring them." }));
   }
+  findings.push(...serviceFindings(source, service, sawService));
   return findings;
+}
+function serviceFindings(source, service, sawService) {
+  if (service === void 0 || sawService) return [];
+  return [
+    error("sources.service", `${source.id} declares the identity service ${service}, and no accepted page carries an actor id in the ${service}: scheme`, {
+      path: `capabilities.sources.${source.id}.service`,
+      fix: `Record a page whose actors carry a ${service}: id or identity, or remove the declaration so the source stays address-only.`
+    })
+  ];
+}
+function carriesScheme(event, scheme) {
+  const inScheme = (id) => typeof id === "string" && id.startsWith(scheme) && id.length > scheme.length;
+  return event.actors.some((actor) => inScheme(actor.id) || (actor.identities ?? []).some((identity) => inScheme(identity.id)));
 }
 function gapFindings(source, item, page, cases) {
   const findings = [];

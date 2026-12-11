@@ -33,6 +33,7 @@ import {
   PLUGIN_NAME,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
@@ -56,6 +57,14 @@ const SCOPE_KEY = /^[a-z][a-z0-9_]{0,31}$/
 const OPERATION = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/
 const HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 const SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/
+/**
+ * An identity service a source's actor ids belong to: one or more lowercase letters, digits or hyphens, starting and
+ * ending with a letter or digit. One letter passes, and a trailing hyphen does not. The lookahead refuses the schemes
+ * that name an address rather than a service (`mailto`, `tel`, `domain`, `http`, `https`, `urn`, `email`), because
+ * Identity would key the tuple on an address and turn the observed address into the subject. It is one pattern, so the
+ * published JSON Schema enforces the same rule as `checkManifest`.
+ */
+const SERVICE_NAME = /^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$/
 const VENDOR_ID = /^[a-z][a-z0-9-]{0,31}$/
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/
 const ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/
@@ -204,12 +213,23 @@ const methodItem = z
   })
   .describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.")
 
-const service = z
+const serviceProduct = z
   .strictObject({
     id: z.string().min(1).max(SERVICE_ID_MAX),
     label: z.string().min(1).max(SERVICE_LABEL_MAX),
   })
-  .describe("The outside system a source belongs to. Sources with the same id are one service with one label.")
+  .describe("A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label.")
+
+const serviceName = z
+  .string()
+  .min(1)
+  .max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` })
+  .regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" })
+  .describe("An identity service a source's actor ids belong to, such as slack or google.")
+
+const service = z
+  .union([serviceName, serviceProduct])
+  .describe("The outside system a source belongs to: a bare identity service name, or the product a person turns on or off.")
 
 const price = z.strictObject({
   per: z.string().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
