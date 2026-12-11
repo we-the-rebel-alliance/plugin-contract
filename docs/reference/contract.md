@@ -302,10 +302,12 @@ string is the identity service its actors belong to, such as `slack` or `google`
 hyphens, starting and ending with a letter or digit, at most 64 characters, and the scheme each actor `id` carries
 (`slack:U0123`), as does an additional id in `actors[].identities`. An address scheme, such as `mailto`, `tel`, `urn`
 or `https`, is refused: it would turn the observed address into a subject. `{ id, label }` names the product a person
-turns on or off, such as Gmail rather than gws, and declares no identity service. A source that names its identity
-service gives up a per-product toggle and groups with the plugin as one service; a later version may carry both. On a
-snapshot a bare name is the identity service of the account's owner, and no recording checks it, because a snapshot
-carries no actors. A source with neither form produces no identity binding and stays address-only.
+turns on or off, such as Gmail rather than gws, and declares no identity service. A value such as `slack-team` is an
+organisation or tenant scheme, not the person's provider service: the service names the provider account, the host's
+binding names the tenant, and conformance proves a scheme is present, not that it is a person service. A source that
+names its identity service gives up a per-product toggle and groups with the plugin as one service; a later version may
+carry both. On a snapshot a bare name is the identity service of the account's owner, and no recording checks it,
+because a snapshot carries no actors. A source with neither form produces no identity binding and stays address-only.
 
 The service name is never the provider tenant. Three names mean three things:
 

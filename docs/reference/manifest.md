@@ -291,10 +291,14 @@ A source may declare `service` as a bare name: the identity service its actor id
 `google`. The value is lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64
 characters, and it is the scheme of each actor `id` (`slack:U0123`); an additional id in `actors[].identities` carries
 the same scheme. An address scheme, such as `mailto`, `tel`, `urn` or `https`, is refused: it would turn the observed
-address into a subject. It is never the provider tenant: `account` is a source account alias, `actor.id` is the
-vendor's subject, and `identities` carry the actor's other ids and email bases. A host's source binding names the
-verified issuer and tenant from the plugin's sign-in or probe, and Identity owns the link `(service, issuer, subject)`
-to an `acc_`. A consumer never infers a tenant from the account alias, and never parses an actor id into a person key.
+address into a subject. A value such as `slack-team` is an organisation or tenant scheme, not the person's provider
+service: the service names the provider account, and the host's binding names the tenant. Conformance proves a scheme
+is present, not that it is a person service. A validator without lookaround must read the published pattern's anchored
+negative lookahead as that exact exclusion set of address schemes, not reject the schema; the contract's own validator
+is JavaScript. The name is never the provider tenant: `account` is a source account alias, `actor.id` is the vendor's
+subject, `identities` carry the actor's other ids and email bases, and the host's binding names the verified issuer and
+tenant from the plugin's sign-in or probe. Identity owns the link `(service, issuer, subject)` to an `acc_`. A consumer
+never infers a tenant from the account alias, and never parses an actor id into a person key.
 The binding is subject-only: an observed address stays primary, and no binding backs membership, coverage or an access
 list. A source declares one form, not both: one that names its identity service gives up a per-product toggle and
 groups with the plugin as one service, and a later version may carry both. On a snapshot a bare name is the identity

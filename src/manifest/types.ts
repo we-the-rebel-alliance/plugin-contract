@@ -300,8 +300,10 @@ export interface SourceCommon {
    * The outside system this source belongs to. A bare name is the identity service its actor ids belong to, such as
    * `slack` or `google`: one or more lowercase letters, digits or hyphens, starting and ending with a letter or digit,
    * at most 64 characters, and the scheme of each actor `id` and of each actor identity's `id`. An address scheme such
-   * as `mailto` is not a service. `{ id, label }` names the product a person turns on or off, and declares no identity
-   * service. A source declares one form, not both: one that names its identity service gives up a per-product toggle
+   * as `mailto` is not a service, and a value such as `slack-team` is an organisation or tenant scheme, not the
+   * person's provider service: the service names the provider account, the host's binding names the tenant, and
+   * conformance proves a scheme is present, not that it is a person service.
+   * `{ id, label }` names the product a person turns on or off, and declares no identity service. A source declares one form, not both: one that names its identity service gives up a per-product toggle
    * and groups with the plugin as one service, and a later version may carry both. On a snapshot a bare name is the
    * identity service of the account's owner, and no recording checks it because a snapshot carries no actors. Absent,
    * the source produces no identity binding and its events stay address-only. The name is never the provider tenant:
