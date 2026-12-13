@@ -1,65 +1,81 @@
 /**
- * The local, append-only event log every plugin captures into (principles rule 1.4, decision 0005).
+ * The local, append-only spool every plugin writes into its data directory (decision 0053 §§2, 10, 16).
  *
- * One event is one JSON line, written and fsynced before `append` answers. A reader that reopens the path sees every
- * complete line; a torn tail from a crash is skipped rather than thrown at the reader. The log has no exporter: each
- * deployment chooses where the events go.
- *
- * `append` never throws into the caller. It validates the event against its catalogue and screens it for secrets before
- * it writes, and answers a refusal that names the problem; a disk that cannot be written answers `unavailable` and the
- * caller carries on. The log is not a queue shared between processes: one plugin writes one path.
+ * One line is one CloudEvents 1.0 JSON record, fsynced before `append` or `appendAudit` returns. `appendAudit`
+ * maintains monotonic `(seq, prev_hash)` chains per `chain` across reopens, sealing each row with
+ * `sha256(canonical_json(row without hash))` and failing closed when the spool cannot be written.
  */
+import { randomUUID } from "node:crypto"
 import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, writeSync } from "node:fs"
 import { dirname, resolve } from "node:path"
-import { TELEMETRY_CATALOGUE, type TelemetryCatalogue, type TelemetryEvent } from "./definition.ts"
+import { GENESIS_PREV_HASH, sealAuditRecord, type AuditRecord, type AuditRecordInput } from "./audit.ts"
+import { CONTRACT_CATALOGUES, type EventContentLevel, type TelemetryCatalogue, type TelemetryEvent } from "./definition.ts"
+import { createEvent, type TelemetrySource } from "./envelope.ts"
+import type { TelemetrySubject } from "./subject.ts"
 import { validateEvent } from "./validate.ts"
 
-/** Where the log is and which catalogue it accepts. */
+/** Where the spool lives and which catalogue(s) it validates against. */
 export interface EventLogOptions {
-  /** The JSON Lines file. Its directory is created when it is missing. */
+  /** The JSON Lines spool file. Its parent directory is created when missing. */
   readonly path: string
-  /** The catalogue to validate against; the contract's by default. */
-  readonly catalogue?: TelemetryCatalogue
+  /** Catalogue(s) to validate against; `CONTRACT_CATALOGUES` by default. */
+  readonly catalogue?: TelemetryCatalogue | undefined
 }
 
-/** What an append answers: the event's id, or why it was not written. */
+/** Input to `appendAudit`: one unsealed audit entry (its `seq`, `prev_hash` and `hash` are filled by the log). */
+export interface AppendAuditInput {
+  readonly source: TelemetrySource
+  readonly subjects?: TelemetrySubject | undefined
+  readonly traceparent?: string | undefined
+  readonly tracestate?: string | undefined
+  readonly content?: EventContentLevel | undefined
+  readonly id?: string | undefined
+  readonly record: Omit<AuditRecordInput, "seq" | "prev_hash">
+}
+
+/** Result of appending an event or audit record. */
 export type EventLogAppendResult =
   | { readonly ok: true; readonly id: string }
   | { readonly ok: false; readonly reason: "invalid"; readonly problems: readonly string[] }
   | { readonly ok: false; readonly reason: "unavailable" }
 
-/** A log a plugin holds: append one event, or read the complete lines it has written. */
+/** Result of appending a chained audit record. */
+export type EventLogAppendAuditResult =
+  | { readonly ok: true; readonly id: string; readonly record: AuditRecord }
+  | { readonly ok: false; readonly reason: "invalid"; readonly problems: readonly string[] }
+  | { readonly ok: false; readonly reason: "unavailable" }
+
+/** A durable local CloudEvents JSON Lines spool. */
 export interface EventLog {
-  /** The resolved file path. */
   readonly path: string
+  /** True when the spool directory and file can be created and opened for append. */
+  checkWritable(): boolean
+  /** Validate and fsync-append one event. Never throws. */
   append(event: unknown): EventLogAppendResult
-  /** Every complete event, oldest first. A torn or unreadable line is skipped. */
+  /** Seal and fsync-append one chained `audit.record@1` in the same spool. Never throws. */
+  appendAudit(input: AppendAuditInput): EventLogAppendAuditResult
+  /** Read every valid complete line, oldest first. Torn trailing lines are skipped. */
   read(): TelemetryEvent[]
 }
 
-/** Make a new file or directory survive a crash, where the platform allows it. */
 function syncDirectory(directory: string): void {
   let fd: number | undefined
   try {
     fd = openSync(directory, "r")
     fsyncSync(fd)
   } catch {
-    // Not every platform can open or fsync a directory.
+    // Not every filesystem supports opening or fsyncing directories.
   } finally {
     if (fd !== undefined) {
       try {
         closeSync(fd)
       } catch {
-        // The append itself already succeeded; a close failure is not the event's.
+        // Close failure after durable append does not invalidate the write.
       }
     }
   }
 }
 
-/**
- * Drop a trailing line without its newline, the shape a killed write leaves, so the next append starts on a line of
- * its own. A complete log is left untouched.
- */
 function repairTornTail(path: string): void {
   let fd: number | undefined
   try {
@@ -93,14 +109,92 @@ function repairTornTail(path: string): void {
   }
 }
 
-/** Create the local event log at `path`. A path that is not a string is a programming error and throws here. */
+interface ChainTip {
+  readonly seq: number
+  readonly hash: string
+}
+
+/** Create a local durable spool at `options.path`. Throws only if `options.path` is not a string. */
 export function createEventLog(options: EventLogOptions): EventLog {
   if (typeof options?.path !== "string" || options.path.trim() === "") throw new TypeError("telemetry: the event log needs a path")
   const path = resolve(options.path)
-  const catalogue = options.catalogue ?? TELEMETRY_CATALOGUE
+  const catalogue = options.catalogue ?? CONTRACT_CATALOGUES
+  const chains = new Map<string, ChainTip>()
+  let chainsLoaded = false
+
+  function readAll(): TelemetryEvent[] {
+    try {
+      const text = readFileSync(path, "utf8")
+      const lines = text.split("\n")
+      if (lines.at(-1) === "") lines.pop()
+      const events: TelemetryEvent[] = []
+      for (const line of lines) {
+        if (line === "") continue
+        try {
+          const value: unknown = JSON.parse(line)
+          const checked = validateEvent(value, catalogue)
+          if (checked.ok) events.push(checked.value)
+        } catch {
+          // A torn or corrupt line is skipped rather than thrown at the reader.
+        }
+      }
+      return events
+    } catch {
+      return []
+    }
+  }
+
+  function loadChains(): void {
+    if (chainsLoaded) return
+    chainsLoaded = true
+    for (const event of readAll()) {
+      if (event.type !== "audit.record@1") continue
+      const row = event.data as unknown as AuditRecord
+      const tip = chains.get(row.chain)
+      if (tip === undefined || row.seq > tip.seq) {
+        chains.set(row.chain, { seq: row.seq, hash: row.hash })
+      }
+    }
+  }
+
+  function writeLine(line: string): boolean {
+    try {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      repairTornTail(path)
+      const created = !existsSync(path)
+      const fd = openSync(path, "a", 0o600)
+      try {
+        try {
+          fchmodSync(fd, 0o600)
+        } catch {
+          // Non-POSIX filesystems may omit fchmod.
+        }
+        const bytes = Buffer.from(line)
+        let offset = 0
+        while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset)
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      if (created) syncDirectory(dirname(path))
+      return true
+    } catch {
+      return false
+    }
+  }
 
   return {
     path,
+    checkWritable() {
+      try {
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+        const fd = openSync(path, "a", 0o600)
+        closeSync(fd)
+        return true
+      } catch {
+        return false
+      }
+    },
     append(event) {
       let checked
       try {
@@ -116,51 +210,48 @@ export function createEventLog(options: EventLogOptions): EventLog {
       } catch {
         return { ok: false, reason: "invalid", problems: ["the event is not JSON"] }
       }
-
-      try {
-        mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-        repairTornTail(path)
-        const created = !existsSync(path)
-        const fd = openSync(path, "a", 0o600)
-        try {
-          try {
-            fchmodSync(fd, 0o600)
-          } catch {
-            // Some platforms have no POSIX modes; the write still matters.
-          }
-          const bytes = Buffer.from(line)
-          let offset = 0
-          while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset)
-          fsyncSync(fd)
-        } finally {
-          closeSync(fd)
-        }
-        if (created) syncDirectory(dirname(path))
-        return { ok: true, id: checked.value.id }
-      } catch {
-        return { ok: false, reason: "unavailable" }
+      if (!writeLine(line)) return { ok: false, reason: "unavailable" }
+      if (checked.value.type === "audit.record@1") {
+        loadChains()
+        const row = checked.value.data as unknown as AuditRecord
+        chains.set(row.chain, { seq: row.seq, hash: row.hash })
       }
+      return { ok: true, id: checked.value.id }
     },
-    read() {
+    appendAudit(input) {
+      loadChains()
+      const tip = chains.get(input.record.chain)
+      const seq = tip === undefined ? 1 : tip.seq + 1
+      const prevHash = tip === undefined ? GENESIS_PREV_HASH : tip.hash
+      let sealed: AuditRecord
+      let event: TelemetryEvent
       try {
-        const text = readFileSync(path, "utf8")
-        const lines = text.split("\n")
-        if (lines.at(-1) === "") lines.pop()
-        const events: TelemetryEvent[] = []
-        for (const line of lines) {
-          if (line === "") continue
-          try {
-            const value: unknown = JSON.parse(line)
-            const checked = validateEvent(value, catalogue)
-            if (checked.ok) events.push(checked.value)
-          } catch {
-            // A torn or corrupt line is skipped, never thrown at the reader.
-          }
-        }
-        return events
-      } catch {
-        return []
+        sealed = sealAuditRecord({ ...input.record, seq, prev_hash: prevHash })
+        event = createEvent({
+          type: "audit.record@1",
+          source: input.source,
+          ...(input.subjects === undefined ? {} : { subjects: input.subjects }),
+          ...(input.traceparent === undefined ? {} : { traceparent: input.traceparent }),
+          ...(input.tracestate === undefined ? {} : { tracestate: input.tracestate }),
+          ...(input.content === undefined ? {} : { content: input.content }),
+          id: input.id ?? randomUUID(),
+          time: sealed.at,
+          fields: sealed as unknown as Readonly<Record<string, unknown>>,
+          catalogue,
+        })
+      } catch (error) {
+        return { ok: false, reason: "invalid", problems: [error instanceof Error ? error.message : String(error)] }
       }
+      let line: string
+      try {
+        line = `${JSON.stringify(event)}\n`
+      } catch {
+        return { ok: false, reason: "invalid", problems: ["the audit event is not JSON"] }
+      }
+      if (!writeLine(line)) return { ok: false, reason: "unavailable" }
+      chains.set(sealed.chain, { seq: sealed.seq, hash: sealed.hash })
+      return { ok: true, id: event.id, record: sealed }
     },
+    read: readAll,
   }
 }

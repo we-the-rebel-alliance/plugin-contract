@@ -53,9 +53,15 @@ its JSON otherwise. The answer passes the same gate, access rules and grants as 
 
 ## 4. Capture what happens
 
-Every call through the agent tools and RPC writes one event in the contract's envelope. A handler emits its changes on
-`call.bus`, and `register` captures the call, its outcome and its duration. Provider text, input, output, credentials
-and grants are never captured. [Telemetry](../reference/telemetry.md) lists the catalogue and the local log.
+Every call through the agent tools and RPC writes a CloudEvents 1.0 record (`plugin.read@1`, `plugin.plan@1`,
+`plugin.commit@1` or `plugin.refused@1`) to the local spool, and every act and refusal appends a chained
+`audit.record@1` (failing closed on acts when the spool cannot be written). Pass `telemetry: { version }` in
+`register`'s fourth argument so events carry your package version, and attach `createBrickFetch` when calling first-party
+bricks or external providers so `call.traceparent` and `call.tracestate` propagate only inside first-party trust
+boundaries. Provider-reported monetary charges emit 18-field `cost.line@2` records, and plugins with domain events
+declare a `capabilities.telemetry` brick catalogue (`plugin.<plugin>.<event>@<version>`). A handler emits its nudges on
+`call.bus`; provider text, input, output, credentials and grants are never captured.
+[Telemetry](../reference/telemetry.md) describes the envelope, catalogues, audit chains and local spool.
 
 ## 5. Run the kit
 

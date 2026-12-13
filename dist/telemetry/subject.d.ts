@@ -1,32 +1,55 @@
-/**
- * The envelope's pseudonymous subject and its W3C trace context.
- *
- * A subject is a compact string of the ids that belong to one person, agent, session and trace: `person=…;agent=…`.
- * The ids are pseudonyms, never an account, a token or a raw provider id. The trace id is also carried by the
- * distributed-tracing extension `traceparent`, and the two must name the same trace when both are present.
- */
-/** The pseudonymous ids an event may name. A part is left out when the work has no such id. */
-export interface TelemetrySubject {
-    readonly person?: string;
-    readonly agent?: string;
-    readonly session?: string;
-    readonly trace?: string;
-}
-/** The parts of a subject, in the order an envelope writes them. */
-export declare const SUBJECT_KEYS: readonly ["person", "agent", "session", "trace"];
-/** True when `value` is a W3C `traceparent`: a valid version, trace id, span id and flags, without all-zero ids. */
-export declare function isTraceparent(value: unknown): value is string;
-/** The trace id a `traceparent` names, or undefined when it is not one. */
-export declare function traceIdOf(traceparent: string): string | undefined;
-/** The envelope's `subject` string, or undefined when no id is present. */
-export declare function subjectString(subject: TelemetrySubject | undefined): string | undefined;
-/** A parsed subject, or the problems that stop `subject` from being one. */
-export type ParsedSubject = {
-    readonly ok: true;
-    readonly value: TelemetrySubject;
-} | {
-    readonly ok: false;
-    readonly problems: readonly string[];
+/** Plain sender subject attribute kinds carried on the wire before collector pseudonymisation. */
+export declare const SUBJECT_KINDS: readonly ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
+export type SubjectKind = (typeof SUBJECT_KINDS)[number];
+/** All pseudonym kinds a brick catalogue or collector may key. */
+export declare const PSEUDONYM_KINDS: readonly ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
+export type PseudonymKind = (typeof PSEUDONYM_KINDS)[number];
+/** Plain subject ids a plugin or service attaches before collector pseudonymisation. */
+export type TelemetrySubject = {
+    readonly [K in SubjectKind]?: string | undefined;
 };
-/** Parse the envelope's `subject` string. Duplicate or unknown keys are refused. */
-export declare function parseSubject(subject: string | undefined): ParsedSubject;
+/** A parsed W3C `traceparent`. */
+export interface TraceContext {
+    readonly traceparent: string;
+    readonly traceId: string;
+    readonly spanId: string;
+    readonly flags: number;
+}
+/** True when `value` is a valid W3C `traceparent` with non-zero ids and version not `ff`. */
+export declare function isTraceparent(value: unknown): value is string;
+/** True when `value` is a non-empty valid W3C `tracestate` header string (printable ASCII, at most 512 bytes). */
+export declare function isTracestate(value: unknown): value is string;
+/** Parse a `traceparent` into its components, or throw a `TypeError`. */
+export declare function parseTraceparent(value: string): TraceContext;
+/** Format a W3C `traceparent` from `traceId`, `spanId` and `flags`. */
+export declare function formatTraceparent(traceId: string, spanId: string, flags: number): string;
+/** The trace id of a valid `traceparent`, or undefined when invalid. */
+export declare function traceIdOf(traceparent: string): string | undefined;
+/** Mint a fresh root W3C `traceparent` (`00-<32hex>-<16hex>-01`). */
+export declare function startTraceparent(): string;
+/** Continue a valid W3C `traceparent` with a fresh child span id, preserving trace id and flags. */
+export declare function continueTraceparent(parent: string): string;
+/** Header map for a trace context (`traceparent` and optional `tracestate`); empty if `traceparent` is missing or invalid. */
+export declare function traceHeaders(trace: {
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+}): Record<string, string>;
+/** Strip first-party trace and correlation headers before calling an external service (decision 0053 §§12, 16). */
+export declare function stripTraceHeaders(headers?: ConstructorParameters<typeof Headers>[0]): Headers;
+/** Options for `createBrickFetch`. */
+export interface BrickFetchOptions {
+    /** Exact allowed first-party origins (such as `https://memory.example.test`). */
+    readonly brickOrigins?: readonly string[] | undefined;
+    /** Allowed first-party hostnames or `*.domain` wildcards. */
+    readonly brickHosts?: readonly string[] | undefined;
+    /** Underlying fetch implementation (default `globalThis.fetch`). */
+    readonly fetch?: typeof fetch | undefined;
+}
+/**
+ * Wrap `fetch` so first-party brick calls carry `traceparent`/`tracestate` and calls to any external service strip
+ * `traceparent`, `tracestate`, `baggage` and `x-request-id` (decision 0053 §§12, 16).
+ */
+export declare function createBrickFetch(trace: {
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+}, options?: BrickFetchOptions): typeof fetch;

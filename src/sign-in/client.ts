@@ -6,6 +6,7 @@
  * attempt and answers 500 (2.2.5 through 2.4.5), and it answers 204 even for a failed attempt. An `auto` attempt is
  * settled by its status; a `code` or pasted redirect is submitted with its code and then read to its status.
  */
+import { traceHeaders } from "../telemetry/subject.ts"
 import { deviceCode, orderMethods, signInMethod } from "./methods.ts"
 import type {
   SignInAttempt,
@@ -257,7 +258,17 @@ function stopped(status: { readonly status: "failed"; readonly message: string }
  * The five-call client. `options.url` is the OpenCode server; `options.directory` names the folder whose engine answers.
  */
 export function createSignIn(options: SignInOptions): SignInClient {
-  const fetchImpl = options.fetch ?? globalThis.fetch
+  const rawFetch = options.fetch ?? globalThis.fetch
+  const trace = traceHeaders(options)
+  const fetchImpl: typeof fetch =
+    Object.keys(trace).length === 0
+      ? rawFetch
+      : (input, init) => {
+          const headers = new Headers(init?.headers)
+          if (trace["traceparent"] !== undefined && !headers.has("traceparent")) headers.set("traceparent", trace["traceparent"])
+          if (trace["tracestate"] !== undefined && !headers.has("tracestate")) headers.set("tracestate", trace["tracestate"])
+          return rawFetch(input, { ...init, headers })
+        }
   const interval = options.intervalMs ?? DEFAULT_INTERVAL_MS
   const now = options.now ?? Date.now
   const sleep = options.sleep ?? defaultSleep

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "event": {
+    "specversion": "1.0",
+    "id": "0190sender-fixture-cost-line",
+    "source": "service://models/1.4.0",
+    "type": "cost.line@2",
+    "time": "2026-12-03T16:12:02.500000000Z",
+    "subjects": {
+      "tenant": "tenant_fixture_0001",
+      "acct": "acct_fixture_0001",
+      "org": "org_fixture_0001",
+      "host": "host_fixture_0001",
+      "agent": "agent_fixture_0001",
+      "session": "session_fixture_0001"
+    },
+    "data": {
+      "agent": "agent_fixture_0001",
+      "app": "app_fixture",
+      "cost": 0.42,
+      "currency": "usd",
+      "host": "host_fixture_0001",
+      "meter": "tokens.input",
+      "model": "model_fixture_b",
+      "org": "org_fixture_0001",
+      "payer": "acct_fixture_0001",
+      "plan": "pro",
+      "price_version": "2026-12-01",
+      "provider": "provider_fixture",
+      "quantity": 1200,
+      "request_id": "req_fixture_0001",
+      "service": "models",
+      "session": "session_fixture_0001",
+      "sub_provider": "sub_provider_fixture",
+      "unit_price": 0.00035
+    }
+  },
+  "request": {
+    "resourceLogs": [
+      {
+        "resource": {
+          "attributes": [{ "key": "service.name", "value": { "stringValue": "models" } }]
+        },
+        "scopeLogs": [
+          {
+            "scope": { "name": "models.gateway", "version": "1.4.0" },
+            "logRecords": [
+              {
+                "timeUnixNano": "1796314322500000000",
+                "eventName": "cost.line@2",
+                "body": {
+                  "stringValue": "{\"agent\":\"agent_fixture_0001\",\"app\":\"app_fixture\",\"cost\":0.42,\"currency\":\"usd\",\"host\":\"host_fixture_0001\",\"meter\":\"tokens.input\",\"model\":\"model_fixture_b\",\"org\":\"org_fixture_0001\",\"payer\":\"acct_fixture_0001\",\"plan\":\"pro\",\"price_version\":\"2026-12-01\",\"provider\":\"provider_fixture\",\"quantity\":1200,\"request_id\":\"req_fixture_0001\",\"service\":\"models\",\"session\":\"session_fixture_0001\",\"sub_provider\":\"sub_provider_fixture\",\"unit_price\":0.00035}"
+                },
+                "attributes": [
+                  { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+                  {
+                    "key": "cloudevents.id",
+                    "value": { "stringValue": "0190sender-fixture-cost-line" }
+                  },
+                  {
+                    "key": "cloudevents.source",
+                    "value": { "stringValue": "service://models/1.4.0" }
+                  },
+                  { "key": "cloudevents.type", "value": { "stringValue": "cost.line@2" } },
+                  {
+                    "key": "cloudevents.time",
+                    "value": { "stringValue": "2026-12-03T16:12:02.500000000Z" }
+                  },
+                  { "key": "tenant", "value": { "stringValue": "tenant_fixture_0001" } },
+                  { "key": "acct", "value": { "stringValue": "acct_fixture_0001" } },
+                  { "key": "org", "value": { "stringValue": "org_fixture_0001" } },
+                  { "key": "host", "value": { "stringValue": "host_fixture_0001" } },
+                  { "key": "agent", "value": { "stringValue": "agent_fixture_0001" } },
+                  { "key": "session", "value": { "stringValue": "session_fixture_0001" } }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

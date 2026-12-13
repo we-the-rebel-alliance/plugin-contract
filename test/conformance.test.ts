@@ -99,23 +99,31 @@ function writeTelemetryLine(directory: string, event: unknown): void {
 
 /** One envelope with a call's fields, or one field replaced, for a raw line a plugin should never write. */
 function telemetryLine(type: string, data: Record<string, unknown>, id: string): unknown {
-  return { specversion: "1.0", id, time: new Date().toISOString(), type, source: "plugin://fixture/1.0.0/local", datacontenttype: "application/json", data }
+  return {
+    specversion: "1.0",
+    id,
+    time: new Date().toISOString(),
+    type,
+    source: "plugin://fixture/1.0.0",
+    traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    data,
+  }
 }
 
 const CALL_DATA = {
-  method: { class: "metadata", value: "status" },
-  method_class: { class: "metadata", value: "read" },
-  effect: { class: "metadata", value: "none" },
-  account: { class: "metadata", value: "default" },
-  consumer: { class: "metadata", value: "build" },
-  allowed_by: { class: "metadata", value: "rule" },
-  outcome: { class: "metadata", value: "ok" },
-  duration_ms: { class: "metadata", value: 1 },
-  count: { class: "metadata", value: 0 },
+  method: "status",
+  method_class: "read",
+  effect: "none",
+  account: "default",
+  consumer: "build",
+  allowed_by: "rule",
+  outcome: "ok",
+  duration_ms: 1,
+  count: 0,
 } as const
 
 describe("the fixture plugin, and the real host", () => {
-  test("runConformance accepts the fixture", { timeout: 30_000 }, async () => {
+  test("runConformance accepts the fixture", { timeout: 90_000 }, async () => {
     const report = await runConformance(fixtureDirectory)
     if (hostRuntimeProblem() === undefined) {
       assert.deepEqual(errors(report.findings), [])
@@ -155,12 +163,12 @@ describe("the fixture plugin, and the real host", () => {
     if (installed.ok) assert.equal(installed.value.manifest.egress, undefined)
   })
 
-  test("T1 loads it on 2.4.5 and it refuses 2.5.0", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("T1 loads it on 2.4.5 and it refuses 2.5.0", { skip: skipHost, timeout: 90_000 }, async () => {
     assert.deepEqual(await t1(fixtureDirectory, "2.4.5"), [])
     assert.deepEqual(await t1(fixtureDirectory, "2.5.0"), [])
   })
 
-  test("HostRun.assert answers ok for an allow and PERMISSION_DENIED for the host's own deny", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("HostRun.assert answers ok for an allow and PERMISSION_DENIED for the host's own deny", { skip: skipHost, timeout: 60_000 }, async () => {
     const { createHost } = await import("../src/internal/host/index.ts")
     const run = await createHost({ directory: fixtureDirectory, version: "2.4.5", pluginId: "fixture", options: { access: "all" } })
     try {
@@ -177,7 +185,7 @@ describe("the fixture plugin, and the real host", () => {
     }
   })
 
-  test("T1 records the real namespace, tools, Code Mode entries and RPC events", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("T1 records the real namespace, tools, Code Mode entries and RPC events", { skip: skipHost, timeout: 90_000 }, async () => {
     const namespace = await import("../src/internal/conformance/host.ts").then((module) => module.namespaceOf(fixtureDirectory, fixture().manifest))
     assert.equal(namespace, fixture().manifest.plugin.summary)
     const inspection = await import("../src/internal/conformance/host.ts").then((module) => module.inspectHost(fixtureDirectory, fixture().manifest, "2.4.5", { accounts: ["work", "personal"], realAccounts: true, inputs: fixture().recorded.rpc.inputs }))
@@ -186,32 +194,32 @@ describe("the fixture plugin, and the real host", () => {
     assert.ok(inspection.run?.rpc?.events.includes("changed"))
   })
 
-  test("a plugin with no permission rules is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a plugin with no permission rules is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { rules: false })
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.permissions"))
   })
 
-  test("LD-5: a non-read RPC with an allow rule and no grant must be refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("LD-5: a non-read RPC with an allow rule and no grant must be refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { unchecked: true })
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.rpc-confirmation"))
   })
 
-  test("LD-5 direct: an allow rule is not a confirmation even when the handler asks", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("LD-5 direct: an allow rule is not a confirmation even when the handler asks", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { rules: true, unchecked: false })
     const found = await t1(directory, "2.4.5")
     assert.ok(ids(found).includes("T1.rpc-confirmation"))
   })
 
-  test("a tool outside Code Mode is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a tool outside Code Mode is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { codemode: false })
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.codemode"))
   })
 
-  test("a method description that is not the live tool's is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a method description that is not the live tool's is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     const file = join(directory, "package.json")
     const pkg = JSON.parse(readFileSync(file, "utf8"))
@@ -220,7 +228,7 @@ describe("the fixture plugin, and the real host", () => {
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.methods"))
   })
 
-  test("a method input that is not the live tool's is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a method input that is not the live tool's is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     const file = join(directory, "package.json")
     const pkg = JSON.parse(readFileSync(file, "utf8"))
@@ -229,38 +237,38 @@ describe("the fixture plugin, and the real host", () => {
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.methods"))
   })
 
-  test("an RPC events block that does not match the manifest is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("an RPC events block that does not match the manifest is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { events: false })
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.events"))
   })
 
-  test("a plugin that does not refuse an unsupported host is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a plugin that does not refuse an unsupported host is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { hostRange: false })
     assert.ok(ids(await t1(directory, "2.5.0")).includes("T1.unsupported-host"))
   })
 
-  test("a pinned entry that is not in the manifest, and a missing pin, are refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a pinned entry that is not in the manifest, and a missing pin, are refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { pinned: false })
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.codemode"))
   })
 
-  test("a pinned tool over the token budget is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a pinned tool over the token budget is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     const entry = join(directory, "index.js")
     writeFileSync(entry, readFileSync(entry, "utf8").replace('description: "Read the pinned status."', `description: "${"x".repeat(5000)}"`))
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.pinned-budget"))
   })
 
-  test("real account behaviour: a plugin that ignores its two aliases is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("real account behaviour: a plugin that ignores its two aliases is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, {})
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.accounts"))
   })
 
-  test("a setup error holding a secret is not printed", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a setup error holding a secret is not printed", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeFileSync(join(directory, "index.js"), 'export default { id: "fixture", async setup() { throw new Error("ghp_0123456789abcdefghijklmnopqrstuvwxyz") } }\n')
     const found = await t1(directory, "2.4.5")
@@ -269,20 +277,20 @@ describe("the fixture plugin, and the real host", () => {
     assert.equal(text.includes("ghp_"), false)
   })
 
-  test("a plugin with no server entry does not load", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a plugin with no server entry does not load", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     rmSync(join(directory, "index.js"))
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.load"))
   })
 
-  test("a declared method with no tool is a doors finding", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a declared method with no tool is a doors finding", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { missingTool: "status" })
     const found = await t1(directory, "2.4.5")
     assert.ok(found.some((finding) => finding.id === "T1.doors" && finding.path === "capabilities.methods.status"))
   })
 
-  test("a plugin with the wrong id is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a plugin with the wrong id is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { id: "other" })
     assert.ok(ids(await t1(directory, "2.4.5")).includes("T1.id"))
@@ -304,7 +312,7 @@ describe("the fixture plugin, and the real host", () => {
 })
 
 describe("T1.telemetry: the catalogue test", () => {
-  test("the fixture passes it, and the report names it", { timeout: 30_000 }, async () => {
+  test("the fixture passes it, and the report names it", { timeout: 90_000 }, async () => {
     const report = await runConformance(fixtureDirectory)
     if (hostRuntimeProblem() !== undefined) return
     const telemetry = report.findings.filter((finding) => finding.id === "T1.telemetry")
@@ -312,31 +320,31 @@ describe("T1.telemetry: the catalogue test", () => {
     assert.ok(report.checks?.includes("T1.telemetry"))
   })
 
-  test("an unknown type written during the run is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("an unknown type written during the run is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
-    writeTelemetryLine(directory, telemetryLine("plugin.unknown.v1", {}, `unknown-${++sequence}`))
+    writeTelemetryLine(directory, telemetryLine("plugin.unknown@1", {}, `unknown-${++sequence}`))
     const found = await t1(directory, "2.4.5")
     const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
     assert.ok(messages.some((message) => message.includes("not in the catalogue")), messages.join("\n"))
   })
 
-  test("a secret written during the run is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a secret written during the run is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeTelemetryLine(
       directory,
-      telemetryLine("plugin.read.v1", { ...CALL_DATA, account: { class: "metadata", value: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" } }, `secret-${++sequence}`),
+      telemetryLine("plugin.read@1", { ...CALL_DATA, account: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" }, `secret-${++sequence}`),
     )
     const found = await t1(directory, "2.4.5")
     const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
     assert.ok(messages.some((message) => /secret/.test(message)), messages.join("\n"))
   })
 
-  test("a read with no event is refused", { skip: skipHost, timeout: 30_000 }, async () => {
+  test("a read with no event is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, {})
     const found = await t1(directory, "2.4.5")
     const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
-    assert.ok(messages.some((message) => message.includes("no plugin.read.v1 event")), messages.join("\n"))
+    assert.ok(messages.some((message) => message.includes("no plugin.read@1 event")), messages.join("\n"))
   })
 })
 

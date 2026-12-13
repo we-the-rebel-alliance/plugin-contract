@@ -100,6 +100,10 @@ export interface SignInOptions {
   readonly now?: () => number
   /** How `wait` pauses between status reads. Default: a timer. */
   readonly sleep?: (ms: number) => Promise<void>
+  /** Optional W3C traceparent propagated onto OpenCode requests. */
+  readonly traceparent?: string | undefined
+  /** Optional W3C tracestate carried alongside `traceparent`. */
+  readonly tracestate?: string | undefined
 }
 
 /** Options for one wait or submit. */

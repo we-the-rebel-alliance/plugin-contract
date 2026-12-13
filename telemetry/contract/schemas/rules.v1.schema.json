@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/we-the-rebel-alliance/telemetry/packages/contract/schemas/rules.v1.schema.json",
+  "title": "telemetry contract rules v1",
+  "description": "Machine-readable scrub, reduced-lane and collector-address rules (decision 0053 sections 6, 7 and 13).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scrub", "reduced", "collector_address"],
+  "properties": {
+    "version": { "const": 1 },
+    "scrub": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "denied_keys",
+        "denied_suffix",
+        "raw_id_patterns",
+        "alias_subjects",
+        "correlation_keys",
+        "stripped_span_attributes",
+        "stripped_span_prefixes",
+        "allowed_resource_attributes",
+        "redacted_placeholder"
+      ],
+      "properties": {
+        "denied_keys": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "denied_suffix": { "type": "string" },
+        "raw_id_patterns": { "type": "array", "items": { "type": "string" } },
+        "alias_subjects": { "type": "object", "additionalProperties": { "type": "string" } },
+        "correlation_keys": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "stripped_span_attributes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "stripped_span_prefixes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "allowed_resource_attributes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "redacted_placeholder": { "type": "string", "minLength": 1 }
+      }
+    },
+    "reduced": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_body_bytes",
+        "max_depth",
+        "max_members",
+        "max_array_items",
+        "key_pattern",
+        "scalar_pattern",
+        "max_digit_part_length",
+        "max_part_length",
+        "redacted_placeholder"
+      ],
+      "properties": {
+        "max_body_bytes": { "type": "integer", "minimum": 1 },
+        "max_depth": { "type": "integer", "minimum": 1 },
+        "max_members": { "type": "integer", "minimum": 1 },
+        "max_array_items": { "type": "integer", "minimum": 1 },
+        "key_pattern": { "type": "string" },
+        "scalar_pattern": { "type": "string" },
+        "max_digit_part_length": { "type": "integer", "minimum": 1 },
+        "max_part_length": { "type": "integer", "minimum": 1 },
+        "redacted_placeholder": { "type": "string", "minLength": 1 }
+      }
+    },
+    "collector_address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowed_schemes",
+        "metadata_ips",
+        "link_local_cidrs",
+        "private_cidrs",
+        "disallowed_cidrs",
+        "loopback_hosts"
+      ],
+      "properties": {
+        "allowed_schemes": { "type": "array", "items": { "type": "string" } },
+        "metadata_ips": { "type": "array", "items": { "type": "string" } },
+        "link_local_cidrs": { "type": "array", "items": { "type": "string" } },
+        "private_cidrs": { "type": "array", "items": { "type": "string" } },
+        "disallowed_cidrs": { "type": "array", "items": { "type": "string" } },
+        "loopback_hosts": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

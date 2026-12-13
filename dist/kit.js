@@ -13,18 +13,18 @@ import {
   renderGeneratedDocs,
   runAutomation,
   waitForActivation
-} from "./chunks/chunk-L64A7DVU.js";
+} from "./chunks/chunk-G2KHFNZC.js";
 import "./chunks/chunk-Q55VFAHJ.js";
 import "./chunks/chunk-O33HPFHP.js";
-import "./chunks/chunk-F65VKFSI.js";
+import "./chunks/chunk-T3ATJPSU.js";
 import "./chunks/chunk-7MBY5OJD.js";
-import "./chunks/chunk-H4TLNUM5.js";
+import "./chunks/chunk-Z7VX2ZQJ.js";
 import "./chunks/chunk-2K222PPX.js";
-import "./chunks/chunk-3MOSEY6W.js";
+import "./chunks/chunk-K5TWLODG.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-ZBXHIROR.js";
+} from "./chunks/chunk-DEHNSXJ2.js";
 import "./chunks/chunk-JBOKKEEE.js";
 import {
   TESTED_OPENCODE,
@@ -32,8 +32,9 @@ import {
 } from "./chunks/chunk-KZRQH4VB.js";
 import "./chunks/chunk-23XGCXP4.js";
 import "./chunks/chunk-X3AUPBKL.js";
-import "./chunks/chunk-5T6HLVLS.js";
-import "./chunks/chunk-RYXFJ53Z.js";
+import "./chunks/chunk-QAVCXDPC.js";
+import "./chunks/chunk-CGNSOG7B.js";
+import "./chunks/chunk-IIVZAWQ7.js";
 import "./chunks/chunk-4RNXXYWX.js";
 import {
   secretFindings,

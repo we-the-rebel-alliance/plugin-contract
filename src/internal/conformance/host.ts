@@ -116,7 +116,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...(await rpcFindings(manifest, run, options.inputs ?? {}, options.accounts ?? [])))
     findings.push(...(await grantAliasFindings(manifest, run, options.accounts ?? [])))
     if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor)))
-    if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry)))
+    if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry, directory)))
     const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions"]
     if (run.rpc !== undefined) checks.push("T1.rpc-confirmation", "T1.telemetry")
     if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias")

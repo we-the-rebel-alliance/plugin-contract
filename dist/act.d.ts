@@ -19,6 +19,10 @@ export interface ActRequest {
     readonly planId?: string;
     /** Commit only: the host-signed action grant `register` verifies. */
     readonly grantToken?: string;
+    /** Optional W3C traceparent propagated onto the host call. */
+    readonly traceparent?: string;
+    /** Optional W3C tracestate carried alongside `traceparent`. */
+    readonly tracestate?: string;
     readonly signal?: AbortSignal;
 }
 /** Who a commit would reach, as the preview names them. A host shows this on the one confirm. */

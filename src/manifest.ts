@@ -90,6 +90,7 @@ export type {
   SourceSignal,
   SourceSnapshot,
   Suggest,
+  TelemetryInfo,
   ToolList,
   ToolListEvent,
   Vendor,

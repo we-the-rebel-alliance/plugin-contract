@@ -5,32 +5,26 @@
  * - every skill description is at most 300 characters, and a skill's name is in the plugin's namespace;
  * - no text names a tool the plugin does not declare (`tools.<name>.<method>` and `<name>_<method>`);
  * - a pinned method has declared evidence, and none is pinned without it;
+ * - the contract's `plugin.*`/`account.*` catalogues and any declared `capabilities.telemetry` catalogue validate;
  * - the generated doc sections are current (`docs.ts`).
- *
- * Files are read as they sit in an installed package: `skills/**\/SKILL.md`, `AGENTS.md`, `README.md` and
- * `docs/**\/*.md`. A file that does not exist is not a T0 finding: the kit's docs and forbidden checks own the file
- * set, and T0 judges the text that is there.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { join, relative } from "node:path"
+import { createHash } from "node:crypto"
+import { existsSync, readFileSync, realpathSync, readdirSync, statSync } from "node:fs"
+import { join, relative, resolve, sep } from "node:path"
 import type { Manifest } from "../../manifest.ts"
+import { ACCOUNT_CATALOGUE, CORE_CATALOGUE, PLUGIN_CATALOGUE, validateBrickCatalogue, type BrickCatalogue } from "../../telemetry.ts"
 import { docsFindings } from "./docs.ts"
 import { error, warning, type Finding } from "./report.ts"
 
-/** The most characters the namespace line may take. */
 export const NAMESPACE_LINE_MAX = 400
-
-/** The most characters one skill's description may take. */
 export const SKILL_DESCRIPTION_MAX = 300
 
-/** One skill file, as T0 reads it. */
 export interface Skill {
   readonly file: string
   readonly name?: string
   readonly description?: string
 }
 
-/** The text between a YAML front matter's opening and closing `---`. */
 function frontMatter(text: string): string | undefined {
   const lines = text.replace(/\r\n/g, "\n").split("\n")
   if (lines[0]?.trim() !== "---") return undefined
@@ -39,7 +33,6 @@ function frontMatter(text: string): string | undefined {
   return lines.slice(1, end).join("\n")
 }
 
-/** A front-matter field's value, including a `>` or `|` block, without its quotes. */
 function field(text: string, key: string): string | undefined {
   const lines = text.split("\n")
   const at = lines.findIndex((line) => new RegExp(`^${key}\\s*:`).test(line))
@@ -47,7 +40,6 @@ function field(text: string, key: string): string | undefined {
   const first = (lines[at] ?? "").replace(new RegExp(`^${key}\\s*:\\s*`), "").trim()
   const block = ["|", ">", "|-", ">-", "|+", ">+"]
   if (first !== "" && !block.includes(first)) {
-    // A plain scalar may continue on the following indented lines; YAML folds those into spaces.
     const parts = [unquote(first)]
     for (const line of lines.slice(at + 1)) {
       if (line.trim() === "") continue
@@ -72,7 +64,6 @@ function unquote(value: string): string {
   return trimmed
 }
 
-/** Every `SKILL.md` under `skills/`, sorted by path. */
 export function skillsOf(directory: string): Skill[] {
   const root = join(directory, "skills")
   const found: Skill[] = []
@@ -95,7 +86,6 @@ export function skillsOf(directory: string): Skill[] {
   return found
 }
 
-/** The markdown files T0 reads for tool references. */
 function proseFiles(directory: string): string[] {
   const found: string[] = []
   for (const entry of ["AGENTS.md", "README.md", "SUPPORTED.md"]) {
@@ -116,7 +106,6 @@ function proseFiles(directory: string): string[] {
   return [...new Set(found)]
 }
 
-/** The method a tool reference names, from `tools.<name>.<method>` and, in a skill, `<name>_<method>`. */
 function namedTools(text: string, plugin: string, underscored: boolean): string[] {
   const named: string[] = []
   const dotted = new RegExp(`tools\\.${plugin}\\.([a-z][a-z0-9_]*)`, "g")
@@ -128,7 +117,6 @@ function namedTools(text: string, plugin: string, underscored: boolean): string[
   return named
 }
 
-/** The fixture's declared evidence for pinned methods, or none. */
 function pinnedEvidence(directory: string): Record<string, unknown> {
   try {
     const value = JSON.parse(readFileSync(join(directory, "fixtures", "conformance.json"), "utf8")) as { pinned?: unknown }
@@ -136,6 +124,98 @@ function pinnedEvidence(directory: string): Record<string, unknown> {
   } catch {
     return {}
   }
+}
+
+/** Read and validate a plugin's own `capabilities.telemetry` catalogue on disk, returning the parsed catalogue or findings. */
+export function loadPluginTelemetryCatalogue(
+  directory: string,
+  manifest: Manifest,
+): { readonly catalogue?: BrickCatalogue | undefined; readonly findings: readonly Finding[] } {
+  const findings: Finding[] = []
+  for (const [label, builtin] of [
+    ["plugin.*", PLUGIN_CATALOGUE],
+    ["account.*", ACCOUNT_CATALOGUE],
+    ["core.*", CORE_CATALOGUE],
+  ] as const) {
+    const checked = validateBrickCatalogue(builtin)
+    if (!checked.ok) {
+      findings.push(
+        error("T0.telemetry-catalogue", `the contract's ${label} catalogue failed validation: ${checked.problems.map((p) => p.message).join("; ")}`, {
+          path: "telemetry/catalogue.json",
+        }),
+      )
+    }
+  }
+
+  const telemetry = manifest.telemetry
+  if (telemetry === undefined) return { findings }
+
+  const path = telemetry.catalogue
+  const rootReal = realpathSync(directory)
+  const target = resolve(rootReal, path)
+  if (target !== rootReal && !target.startsWith(`${rootReal}${sep}`)) {
+    findings.push(error("T0.telemetry-catalogue", `capabilities.telemetry.catalogue (${path}) escapes the package directory`, { path: "capabilities.telemetry.catalogue" }))
+    return { findings }
+  }
+  if (!existsSync(target)) {
+    findings.push(error("T0.telemetry-catalogue", `capabilities.telemetry.catalogue names ${path}, which does not exist`, { path: "capabilities.telemetry.catalogue", fix: `Write the plugin's brick catalogue at ${path}.` }))
+    return { findings }
+  }
+  const targetReal = realpathSync(target)
+  if (targetReal !== rootReal && !targetReal.startsWith(`${rootReal}${sep}`)) {
+    findings.push(error("T0.telemetry-catalogue", `capabilities.telemetry.catalogue (${path}) resolves outside the package directory`, { path: "capabilities.telemetry.catalogue" }))
+    return { findings }
+  }
+
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(targetReal)
+  } catch {
+    findings.push(error("T0.telemetry-catalogue", `capabilities.telemetry.catalogue (${path}) could not be read`, { path: "capabilities.telemetry.catalogue" }))
+    return { findings }
+  }
+
+  if (telemetry.sha256 !== undefined) {
+    const actualHash = createHash("sha256").update(bytes).digest("hex")
+    if (actualHash !== telemetry.sha256) {
+      findings.push(
+        error("T0.telemetry-catalogue", `${path} has SHA-256 ${actualHash}, which does not match capabilities.telemetry.sha256 (${telemetry.sha256})`, {
+          path: "capabilities.telemetry.sha256",
+          fix: `Update capabilities.telemetry.sha256 to ${actualHash}.`,
+        }),
+      )
+    }
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"))
+  } catch {
+    findings.push(error("T0.telemetry-catalogue", `${path} is not valid JSON`, { path }))
+    return { findings }
+  }
+
+  const validated = validateBrickCatalogue(parsed, { allowPluginNamespace: manifest.plugin.name })
+  if (!validated.ok) {
+    for (const problem of validated.problems) {
+      findings.push(error("T0.telemetry-catalogue", `${path} ${problem.path}: ${problem.message}`, { path, fix: "Fix the brick catalogue to match catalogue.v2.schema.json." }))
+    }
+    return { findings }
+  }
+
+  const doc = parsed as BrickCatalogue
+  const expectedNamespace = `plugin.${manifest.plugin.name}`
+  if (doc.namespace !== expectedNamespace) {
+    findings.push(
+      error("T0.telemetry-catalogue", `${path} declares namespace "${doc.namespace}", not "${expectedNamespace}" (plugin events must be plugin.${manifest.plugin.name}.<event>@<version>)`, {
+        path,
+        fix: `Set namespace to "${expectedNamespace}" and prefix every event type with "${expectedNamespace}.".`,
+      }),
+    )
+    return { findings }
+  }
+
+  return { catalogue: doc, findings }
 }
 
 /** T0: every static gate, one finding each. */
@@ -217,6 +297,7 @@ export function staticFindings(directory: string, manifest: Manifest, options: {
     )
   }
 
+  findings.push(...loadPluginTelemetryCatalogue(directory, manifest).findings)
   findings.push(...docsFindings(directory, manifest))
   return findings
 }

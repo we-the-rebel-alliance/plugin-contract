@@ -79,9 +79,17 @@ export type ActionEffect = (typeof ACTION_EFFECTS)[number]
 export const ERROR_SURFACES = ["status"] as const
 export type ErrorSurface = (typeof ERROR_SURFACES)[number]
 
-/** The bus events a manifest may declare (§10). */
+/** Bus events a manifest may declare (§10). */
 export const BUS_EVENTS = ["changed", "status", "account"] as const
 export type BusEvent = (typeof BUS_EVENTS)[number]
+
+/** A plugin's own telemetry catalogue declaration (`decision 0053 §16`). */
+export interface TelemetryInfo {
+  /** Relative POSIX path inside the installed package to the brick catalogue (such as `telemetry/catalogue.json`). */
+  readonly catalogue: string
+  /** Optional SHA-256 hex digest of the catalogue file (64 lower-case hex digits). */
+  readonly sha256?: string | undefined
+}
 
 /**
  * The events that may change a plugin's tool list (§4). A plugin declares a closed subset in `toolList.changesOn`, or
@@ -446,6 +454,8 @@ export interface Manifest {
   readonly guestTools?: readonly string[] | undefined
   readonly sources: readonly SourceItem[]
   readonly actions: readonly ActionItem[]
+  /** The plugin's own telemetry catalogue for `plugin.<plugin>.<event>@<version>` events. Absent: uses only `plugin.*` and `account.*`. */
+  readonly telemetry?: TelemetryInfo | undefined
   /** The bus events the plugin emits. */
   readonly events: ManifestEvents
   /** The plugin's own error codes, beyond the contract's table. Absent: it uses only the contract's. */

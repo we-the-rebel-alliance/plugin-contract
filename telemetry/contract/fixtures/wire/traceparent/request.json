@@ -1,0 +1,98 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "metal"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "metal.events",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796314324999999999",
+              "eventName": "tool.called@1",
+              "body": {
+                "stringValue": "{\"duration_ms\":37,\"outcome\":\"ok\",\"tool\":\"read\"}"
+              },
+              "attributes": [
+                {
+                  "key": "cloudevents.specversion",
+                  "value": {
+                    "stringValue": "1.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.id",
+                  "value": {
+                    "stringValue": "0190f1rst-fixture-traceparent"
+                  }
+                },
+                {
+                  "key": "cloudevents.source",
+                  "value": {
+                    "stringValue": "host://metal/0.9.9"
+                  }
+                },
+                {
+                  "key": "cloudevents.type",
+                  "value": {
+                    "stringValue": "tool.called@1"
+                  }
+                },
+                {
+                  "key": "cloudevents.time",
+                  "value": {
+                    "stringValue": "2026-12-03T16:12:04.999999999Z"
+                  }
+                },
+                {
+                  "key": "acct_p",
+                  "value": {
+                    "stringValue": "acct_p_dzYI7t38pqZVpMpwnYn5cZ"
+                  }
+                },
+                {
+                  "key": "host_p",
+                  "value": {
+                    "stringValue": "host_p_Sll-NR-h2l9T8hIr7p9Ipt"
+                  }
+                },
+                {
+                  "key": "stage",
+                  "value": {
+                    "stringValue": "s1"
+                  }
+                },
+                {
+                  "key": "release",
+                  "value": {
+                    "stringValue": "0.9.9"
+                  }
+                },
+                {
+                  "key": "traceparent",
+                  "value": {
+                    "stringValue": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+                  }
+                }
+              ],
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "00f067aa0ba902b7",
+              "flags": 1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

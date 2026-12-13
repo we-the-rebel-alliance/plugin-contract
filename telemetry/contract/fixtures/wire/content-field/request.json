@@ -1,0 +1,101 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "metal"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "metal.events",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796340600000000000",
+              "eventName": "agent.turn@1",
+              "body": {
+                "stringValue": "{\"outcome\":\"ok\",\"prompt\":\"fixture content, not a real prompt\"}"
+              },
+              "attributes": [
+                {
+                  "key": "cloudevents.specversion",
+                  "value": {
+                    "stringValue": "1.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.id",
+                  "value": {
+                    "stringValue": "0190f1rst-fixture-content-field"
+                  }
+                },
+                {
+                  "key": "cloudevents.source",
+                  "value": {
+                    "stringValue": "host://metal/0.9.9"
+                  }
+                },
+                {
+                  "key": "cloudevents.type",
+                  "value": {
+                    "stringValue": "agent.turn@1"
+                  }
+                },
+                {
+                  "key": "cloudevents.time",
+                  "value": {
+                    "stringValue": "2026-12-04T00:30:00+01:00"
+                  }
+                },
+                {
+                  "key": "acct_p",
+                  "value": {
+                    "stringValue": "acct_p_dzYI7t38pqZVpMpwnYn5cZ"
+                  }
+                },
+                {
+                  "key": "host_p",
+                  "value": {
+                    "stringValue": "host_p_Sll-NR-h2l9T8hIr7p9Ipt"
+                  }
+                },
+                {
+                  "key": "agent_p",
+                  "value": {
+                    "stringValue": "agent_p_lvFQ-0uoJ9zjKPFBBU0Lsb"
+                  }
+                },
+                {
+                  "key": "session_p",
+                  "value": {
+                    "stringValue": "session_p_rTXCm6zIcWRxT2zI7417qz"
+                  }
+                },
+                {
+                  "key": "stage",
+                  "value": {
+                    "stringValue": "s2"
+                  }
+                },
+                {
+                  "key": "release",
+                  "value": {
+                    "stringValue": "0.9.9"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

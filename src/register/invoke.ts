@@ -1,10 +1,5 @@
 /**
  * One call through one handler, with the contract's checks around it (contract §6, §9 and §12).
- *
- * The register resolves the account, validates the input, refuses a commit that carries anything but a `planId`, runs
- * the handler, checks the answer (a plan's answer included, and the register mints the plan's id), and maps a refusal.
- * The same path runs behind every door, so an agent tool, Code Mode and RPC cannot disagree about what a method
- * accepts or answers.
  */
 import { DEFAULT_ALIAS } from "../accounts/alias.ts"
 import { resolveAccount, type AccountProfile } from "../accounts.ts"
@@ -14,7 +9,7 @@ import { manifestHash, type Manifest } from "../manifest.ts"
 import { planStore, type PlanReservation, type PlanStore } from "./plans.ts"
 import { refusal, refusalOf, refuse, RegisterError, reasonOf, type Refusal } from "./errors.ts"
 import { methodEntries, type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.ts"
-import type { RegisterTelemetry } from "./telemetry.ts"
+import type { CallTrace, RegisterTelemetry } from "./telemetry.ts"
 import { validate, validateCommitInput, validatePlanAnswer } from "./validate.ts"
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
@@ -33,26 +28,38 @@ export interface CallEnvironment {
   readonly access: AccessRegistration
   /** The host's agents as they are when the call asks, so status reads no state kept at setup. */
   readonly agents: () => Promise<readonly AgentLike[]>
-  /** The one recorder every door writes its call's event through. */
+  /** The one recorder every door writes its call's events, cost lines and audit records through. */
   readonly telemetry: RegisterTelemetry
+  /** Static telemetry wiring from setup, used to populate host billing/trace defaults on each call. */
+  readonly telemetryWiring?: import("./telemetry.ts").TelemetryWiring | undefined
 }
 
-/**
- * The one bus writer, read when a handler runs. `register` creates it from its single RPC registration, which exists
- * only after the doors are wired, so the doors hold this reader rather than a mutable placeholder; no call can run
- * before `setup` returns.
- */
 export type BusReader = () => Bus
 
 /** The handler table and account set, validated once at setup. */
-export function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry): CallEnvironment {
-  return { name: manifest.plugin.name, manifest, hash: manifestHash(manifest), entries: methodEntries(manifest, handlers), accounts, plans: planStore(), access, agents, telemetry }
+export function prepare(
+  manifest: Manifest,
+  handlers: HandlerTable,
+  accounts: readonly AccountProfile[],
+  access: AccessRegistration,
+  agents: () => Promise<readonly AgentLike[]>,
+  telemetry: RegisterTelemetry,
+  telemetryWiring?: import("./telemetry.ts").TelemetryWiring | undefined,
+): CallEnvironment {
+  return {
+    name: manifest.plugin.name,
+    manifest,
+    hash: manifestHash(manifest),
+    entries: methodEntries(manifest, handlers),
+    accounts,
+    plans: planStore(),
+    access,
+    agents,
+    telemetry,
+    telemetryWiring,
+  }
 }
 
-/**
- * The handler's input: the account selector removed, then checked against the method's schema. A commit is checked
- * against `{ planId }` alone, whatever the handler's own schema says.
- */
 function checkedInput(entry: MethodEntry, raw: unknown): { readonly input: Record<string, unknown>; readonly account: unknown } {
   if (!plain(raw)) refuse("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes.")
   const input = { ...raw }
@@ -78,16 +85,10 @@ function checkedInput(entry: MethodEntry, raw: unknown): { readonly input: Recor
 export interface PreparedCall {
   readonly input: Record<string, unknown>
   readonly account: string
-  /** A commit's reservation, released on a refusal before the handler or consumed as it starts. */
   readonly reservation?: PlanReservation
-  /** A commit's plan: the plan handler's full answer, which the commit handler receives as `call.plan`. */
   readonly plan?: unknown
 }
 
-/**
- * The input checked and the account resolved, or a contract refusal. A commit takes no account: its account is the one
- * a verified grant names, or the plugin's only account, or `default` for the handler to read from the plan.
- */
 export function prepareCall(entry: MethodEntry, raw: unknown, accounts: readonly AccountProfile[], plans: PlanStore): PreparedCall {
   const { input, account } = checkedInput(entry, raw)
   if (entry.item.commits !== undefined) {
@@ -99,19 +100,15 @@ export function prepareCall(entry: MethodEntry, raw: unknown, accounts: readonly
       if (!resolved.ok) throw new RegisterError(refusal("ACCOUNT_UNKNOWN", resolved.what, resolved.next))
       return { input, account: resolved.alias, reservation: plan.reservation, plan: plan.reservation.answer }
     } catch (error) {
-      // A bad account is a refusal before the handler; the plan stays committable.
       plans.release(plan.reservation)
       throw error
     }
   }
-  // A method declared `accounts: "none"` takes no account: it runs as the internal default even when the plugin has
-  // several aliases. Only an `accounts: "optional"` method resolves one, and then a missing account is ACCOUNT_REQUIRED.
   const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true as const, alias: DEFAULT_ALIAS }
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next))
   return { input, account: resolved.alias }
 }
 
-/** The answer, checked; a plan must name the method that commits it, and must not mint its own id. */
 export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
   if (entry.item.plans === true) {
     const plan = validatePlanAnswer(value)
@@ -131,17 +128,14 @@ export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
   return checked.value
 }
 
-/** The plan fields the contract publishes, beside the minted `planId`; private plan data stays in `call.plan`. */
 const PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"] as const
 
-/** The public plan answer: the minted id, the committing method, and the preview fields the handler carried. */
 function publicPlan(planId: string, answer: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const value: Record<string, unknown> = { planId, method: answer["method"] }
   for (const field of PLAN_FIELDS) if (Object.hasOwn(answer, field)) value[field] = answer[field]
   return value
 }
 
-/** The failure a handler's error maps to: its contract refusal, or `UNAVAILABLE` with a redacted line. */
 function failureOf(entry: MethodEntry, error: unknown): Refusal {
   const own = refusalOf(error)
   if (own) return own
@@ -172,7 +166,6 @@ export async function execute(
           try {
             return { ok: true, agents: unguardedAgents(await environment.agents(), environment.access.rules) }
           } catch (error) {
-            // The host's agent list is unknown, never empty: answer the redacted line and let status report it.
             return { ok: false, error: reasonOf(error) }
           }
         },
@@ -193,7 +186,7 @@ export async function execute(
   }
 }
 
-/** The door's call context from an OpenCode tool context. */
+/** The door's call context from an OpenCode tool context and resolved CallTrace. */
 export function toolCall(
   context: {
     readonly sessionID: string
@@ -204,6 +197,17 @@ export function toolCall(
     readonly progress: (update: Readonly<Record<string, unknown>>) => Promise<void>
   },
   door: Exclude<Door, "rpc">,
+  trace: CallTrace,
 ): Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents"> {
-  return { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id, signal: context.signal, progress: context.progress, door }
+  return {
+    sessionID: context.sessionID,
+    agent: context.agent,
+    messageID: context.messageID,
+    id: context.id,
+    signal: context.signal,
+    progress: context.progress,
+    door,
+    traceparent: trace.traceparent,
+    ...(trace.tracestate === undefined ? {} : { tracestate: trace.tracestate }),
+  }
 }

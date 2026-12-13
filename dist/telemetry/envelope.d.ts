@@ -1,24 +1,29 @@
-import { type TelemetryCatalogue, type TelemetryEvent } from "./definition.js";
+import { type EventContentLevel, type TelemetryCatalogue, type TelemetryEvent } from "./definition.js";
 import { type TelemetrySubject } from "./subject.js";
-/** The component, its version and the deployment, as the envelope's `source` names them. */
+/** The component, its version, and optional deployment as the envelope's `source` names them. */
 export interface TelemetrySource {
     readonly component: string;
     readonly version: string;
-    readonly deployment: string;
+    readonly deployment?: string | undefined;
 }
-/** What `createEvent` takes. The catalogue's own fields are the last input. */
+/** Input to `createEvent`. */
 export interface CreateEventInput {
+    /** Event name (such as `plugin.read`) or `<name>@<version>` (`plugin.read@1`). */
     readonly type: string;
-    /** The event's version in the catalogue. A type with one version may leave it out. */
-    readonly version?: number;
+    /** Integer event version (defaults to `1` when `type` omits `@<version>`). */
+    readonly version?: number | undefined;
     readonly source: TelemetrySource;
-    readonly subject?: TelemetrySubject;
+    /** Plain subject ids (never pre-hashed by the plugin). */
+    readonly subjects?: TelemetrySubject | undefined;
+    /** Event data fields matching the catalogue. */
     readonly fields: Readonly<Record<string, unknown>>;
-    readonly traceparent?: string;
-    readonly id?: string;
-    readonly time?: string | number | Date;
-    /** The catalogue to use; the contract's by default. */
-    readonly catalogue?: TelemetryCatalogue;
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+    readonly content?: EventContentLevel | undefined;
+    readonly id?: string | undefined;
+    readonly time?: string | number | Date | undefined;
+    /** Catalogue(s) to validate against; `CONTRACT_CATALOGUES` by default. */
+    readonly catalogue?: TelemetryCatalogue | undefined;
 }
-/** Build one event, with each field's class taken from the catalogue, and refuse it when it is not valid. */
+/** Build one valid CloudEvent from a catalogue entry, throwing a `TypeError` on any violation. */
 export declare function createEvent(input: CreateEventInput): TelemetryEvent;

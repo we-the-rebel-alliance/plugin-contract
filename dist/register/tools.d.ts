@@ -9,8 +9,10 @@ export interface ToolCallContext {
     readonly signal: AbortSignal;
     readonly codemode?: boolean;
     readonly progress: (update: Readonly<Record<string, unknown>>) => Promise<void>;
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined;
 }
-/** The value schema and options a tool registration carries. */
 export interface ToolRegistration {
     readonly name: string;
     readonly description: string;
@@ -32,7 +34,6 @@ export interface ToolRegistration {
         readonly metadata?: Readonly<Record<string, unknown>>;
     }>;
 }
-/** The editor inside `ctx.tool.transform`, as this module uses it. */
 export interface ToolEditor {
     namespace(namespace: {
         readonly name: string;
@@ -40,7 +41,6 @@ export interface ToolEditor {
     }): void;
     add(tool: ToolRegistration): void;
 }
-/** The part of the plugin context the tools use. */
 export interface ToolContext {
     readonly permission: {
         assert(input: {
@@ -56,11 +56,8 @@ export interface ToolContext {
             };
         }): Promise<void>;
     };
-    /** The session and agent the call runs as, read only to name the rule the gate evaluated. */
     readonly session: RpcContext["session"];
     readonly agent: RpcContext["agent"];
-    /** The editor is `unknown` here because the host's `ToolEditor.add` is generic over each schema type; `installTools`
-     * narrows it to `ToolEditor`, exactly as the accounts module narrows its transforms. */
     readonly tool: {
         readonly transform: (callback: (editor: unknown) => void) => Promise<{
             dispose(): Promise<void>;

@@ -6,23 +6,23 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-TMWQUPLN.js";
+} from "./chunks/chunk-SKGVVRCB.js";
 import {
   verifyGrant
 } from "./chunks/chunk-Q55VFAHJ.js";
 import "./chunks/chunk-O33HPFHP.js";
 import {
   shortfallOf
-} from "./chunks/chunk-H4TLNUM5.js";
+} from "./chunks/chunk-Z7VX2ZQJ.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-3MOSEY6W.js";
+} from "./chunks/chunk-K5TWLODG.js";
 import {
   manifestHash
-} from "./chunks/chunk-ZBXHIROR.js";
+} from "./chunks/chunk-DEHNSXJ2.js";
 import "./chunks/chunk-JBOKKEEE.js";
 import {
   MAX_BYTES_DEFAULT,
@@ -36,14 +36,19 @@ import {
   SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
-  pseudonym,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-5T6HLVLS.js";
+} from "./chunks/chunk-QAVCXDPC.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-RYXFJ53Z.js";
+} from "./chunks/chunk-CGNSOG7B.js";
+import {
+  continueTraceparent,
+  isTraceparent,
+  isTracestate,
+  startTraceparent
+} from "./chunks/chunk-IIVZAWQ7.js";
 import {
   problemsOf
 } from "./chunks/chunk-4RNXXYWX.js";
@@ -62,7 +67,7 @@ import {
 import "./chunks/chunk-Z2HZIRBK.js";
 
 // src/register/rpc.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 
 // src/register/errors.ts
 var RegisterError = class extends Error {
@@ -394,8 +399,19 @@ function shapes(name, method, item, handler) {
 
 // src/register/invoke.ts
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function prepare(manifest, handlers, accounts, access, agents, telemetry) {
-  return { name: manifest.plugin.name, manifest, hash: manifestHash(manifest), entries: methodEntries(manifest, handlers), accounts, plans: planStore(), access, agents, telemetry };
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring) {
+  return {
+    name: manifest.plugin.name,
+    manifest,
+    hash: manifestHash(manifest),
+    entries: methodEntries(manifest, handlers),
+    accounts,
+    plans: planStore(),
+    access,
+    agents,
+    telemetry,
+    telemetryWiring
+  };
 }
 function checkedInput(entry, raw) {
   if (!plain3(raw)) refuse("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes.");
@@ -501,8 +517,357 @@ async function execute(environment, entry, prepared, call, bus) {
     throw new RegisterError(failureOf(entry, error));
   }
 }
-function toolCall(context, door) {
-  return { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id, signal: context.signal, progress: context.progress, door };
+function toolCall(context, door, trace) {
+  return {
+    sessionID: context.sessionID,
+    agent: context.agent,
+    messageID: context.messageID,
+    id: context.id,
+    signal: context.signal,
+    progress: context.progress,
+    door,
+    traceparent: trace.traceparent,
+    ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
+  };
+}
+
+// src/register/telemetry.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var SAFE_TEXT_MAX = 128;
+var REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+var CURRENCY_RE = /^[a-z]{3}$/;
+function safeText(value, fallback) {
+  const text = value.trim() === "" ? fallback : value;
+  if (secretKinds(text).length > 0) return "redacted";
+  const plainText = text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (plainText === "") return fallback;
+  return plainText.length > SAFE_TEXT_MAX ? plainText.slice(0, SAFE_TEXT_MAX) : plainText;
+}
+function nonEmpty(value) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.trim();
+  return trimmed === "" ? void 0 : trimmed;
+}
+function nonUnknown(value) {
+  const text = nonEmpty(value);
+  return text === void 0 || text === "unknown" ? void 0 : text;
+}
+function finiteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+}
+function nonNegFinite(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : void 0;
+}
+function readHeader(container, name) {
+  if (container === void 0 || container === null) return void 0;
+  if (typeof container.get === "function") {
+    const val = container.get(name);
+    return nonEmpty(val);
+  }
+  if (plain4(container)) {
+    for (const [key, val] of Object.entries(container)) {
+      if (key.toLowerCase() === name.toLowerCase()) return nonEmpty(val);
+    }
+  }
+  return void 0;
+}
+function extractTraceFields(carriers) {
+  for (const carrier of carriers) {
+    if (!plain4(carrier)) continue;
+    const pairs = [
+      [carrier["traceparent"], carrier["tracestate"]],
+      [readHeader(carrier["headers"], "traceparent"), readHeader(carrier["headers"], "tracestate")]
+    ];
+    if (plain4(carrier["_meta"])) pairs.push([carrier["_meta"]["traceparent"], carrier["_meta"]["tracestate"]]);
+    if (plain4(carrier["metadata"])) pairs.push([carrier["metadata"]["traceparent"], carrier["metadata"]["tracestate"]]);
+    for (const [tpRaw, tsRaw] of pairs) {
+      const rawTraceparent = nonEmpty(tpRaw);
+      if (rawTraceparent === void 0 || !isTraceparent(rawTraceparent)) continue;
+      const rawTracestate = nonEmpty(tsRaw);
+      return {
+        traceparent: continueTraceparent(rawTraceparent),
+        ...rawTracestate !== void 0 && isTracestate(rawTracestate) ? { tracestate: rawTracestate } : {}
+      };
+    }
+  }
+  return { traceparent: startTraceparent() };
+}
+function extractHostField(carriers, key) {
+  for (const carrier of carriers) {
+    if (!plain4(carrier)) continue;
+    const direct = nonEmpty(carrier[key]);
+    if (direct !== void 0) return direct;
+    if (plain4(carrier["_meta"])) {
+      const nested = nonEmpty(carrier["_meta"][key]);
+      if (nested !== void 0) return nested;
+    }
+  }
+  return void 0;
+}
+function requestIdFrom(carriers, fallbackId) {
+  for (const carrier of carriers) {
+    if (!plain4(carrier)) continue;
+    const candidate = nonEmpty(carrier["requestId"]) ?? nonEmpty(carrier["request_id"]) ?? readHeader(carrier["headers"], "x-request-id");
+    if (candidate !== void 0 && REQUEST_ID_RE.test(candidate) && secretKinds(candidate).length === 0) return candidate;
+  }
+  if (fallbackId !== void 0) {
+    const normalized = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_");
+    if (REQUEST_ID_RE.test(normalized) && secretKinds(normalized).length === 0) return normalized;
+  }
+  return `req_${randomUUID2().replaceAll("-", "")}`;
+}
+function resolveCallTrace(defaults, wiring, carriers, fallbackCallId) {
+  const { traceparent, tracestate } = extractTraceFields(carriers);
+  const payer = extractHostField(carriers, "payer") ?? nonEmpty(wiring?.payer);
+  const org = extractHostField(carriers, "org") ?? nonEmpty(wiring?.org);
+  const plan = extractHostField(carriers, "plan") ?? nonEmpty(wiring?.plan);
+  const app = extractHostField(carriers, "app") ?? nonEmpty(wiring?.app);
+  const host = extractHostField(carriers, "host") ?? nonEmpty(wiring?.host);
+  const requestId = requestIdFrom(carriers, fallbackCallId);
+  return {
+    sessionID: defaults.sessionID,
+    agent: defaults.agent,
+    account: "unknown",
+    consumer: defaults.consumer,
+    allowedBy: "none",
+    traceparent: traceparent ?? startTraceparent(),
+    ...tracestate === void 0 ? {} : { tracestate },
+    ...payer === void 0 ? {} : { payer },
+    ...org === void 0 ? {} : { org },
+    ...plan === void 0 ? {} : { plan },
+    ...app === void 0 ? {} : { app },
+    ...host === void 0 ? {} : { host },
+    requestId
+  };
+}
+function countOf(value) {
+  return plain4(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
+}
+function successType(entry) {
+  if (entry.item.plans === true) return "plugin.plan";
+  return entry.item.class === "read" ? "plugin.read" : "plugin.commit";
+}
+function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trace) {
+  if (!plain4(value) || !plain4(value["cost"])) return [];
+  const rawCost = value["cost"];
+  const baseContext = {
+    payer: nonEmpty(trace.payer) ?? null,
+    org: nonEmpty(trace.org) ?? null,
+    plan: nonEmpty(trace.plan) ?? null,
+    app: nonEmpty(trace.app) ?? null,
+    host: nonEmpty(trace.host) ?? null,
+    agent: nonUnknown(trace.agent) ?? null,
+    session: nonUnknown(trace.sessionID) ?? null,
+    request_id: nonEmpty(rawCost["request_id"]) ?? nonEmpty(trace.requestId) ?? null
+  };
+  const defaultProvider = nonEmpty(rawCost["provider"]) ?? (nonEmpty(vendorId) ?? null);
+  const defaultCurrency = typeof rawCost["currency"] === "string" && CURRENCY_RE.test(rawCost["currency"]) ? rawCost["currency"] : "usd";
+  const defaultVersion = nonEmpty(rawCost["price_version"]) ?? defaultPriceVersion;
+  if (Array.isArray(rawCost["lines"]) && rawCost["lines"].length > 0) {
+    const out = [];
+    for (const item of rawCost["lines"]) {
+      if (!plain4(item)) continue;
+      const amount = nonNegFinite(item["cost"]) ?? nonNegFinite(item["usd"]);
+      const quantity2 = finiteNumber(item["quantity"]);
+      const meter2 = nonEmpty(item["meter"]);
+      if (amount === void 0 || quantity2 === void 0 || meter2 === void 0) continue;
+      const unitPrice2 = item["unit_price"] === null ? null : finiteNumber(item["unit_price"]) ?? (quantity2 > 0 ? amount / quantity2 : null);
+      out.push({
+        payer: nonEmpty(item["payer"]) ?? baseContext.payer,
+        org: nonEmpty(item["org"]) ?? baseContext.org,
+        plan: nonEmpty(item["plan"]) ?? baseContext.plan,
+        app: nonEmpty(item["app"]) ?? baseContext.app,
+        service: nonEmpty(item["service"]) ?? pluginName,
+        meter: meter2,
+        quantity: quantity2,
+        unit_price: unitPrice2,
+        cost: amount,
+        currency: typeof item["currency"] === "string" && CURRENCY_RE.test(item["currency"]) ? item["currency"] : defaultCurrency,
+        provider: nonEmpty(item["provider"]) ?? defaultProvider,
+        sub_provider: nonEmpty(item["sub_provider"]) ?? nonEmpty(rawCost["sub_provider"]) ?? null,
+        model: nonEmpty(item["model"]) ?? nonEmpty(rawCost["model"]) ?? null,
+        price_version: nonEmpty(item["price_version"]) ?? defaultVersion,
+        request_id: nonEmpty(item["request_id"]) ?? baseContext.request_id,
+        host: nonEmpty(item["host"]) ?? baseContext.host,
+        agent: nonEmpty(item["agent"]) ?? baseContext.agent,
+        session: nonEmpty(item["session"]) ?? baseContext.session
+      });
+    }
+    return out;
+  }
+  const units = Array.isArray(rawCost["units"]) ? rawCost["units"].filter(plain4) : [];
+  if (units.length > 0 && units.every((unit) => nonNegFinite(unit["usd"]) !== void 0 || nonNegFinite(unit["cost"]) !== void 0)) {
+    return units.map((unit) => {
+      const amount = nonNegFinite(unit["cost"]) ?? nonNegFinite(unit["usd"]);
+      const quantity2 = finiteNumber(unit["quantity"]) ?? finiteNumber(unit["count"]) ?? 1;
+      const per = nonEmpty(unit["meter"]) ?? nonEmpty(unit["per"]) ?? "provider.charge";
+      const unitPrice2 = unit["unit_price"] === null ? null : finiteNumber(unit["unit_price"]) ?? (quantity2 > 0 ? amount / quantity2 : null);
+      return {
+        ...baseContext,
+        service: nonEmpty(rawCost["service"]) ?? pluginName,
+        meter: per.includes(".") ? per : `api.${per}`,
+        quantity: quantity2,
+        unit_price: unitPrice2,
+        cost: amount,
+        currency: defaultCurrency,
+        provider: defaultProvider,
+        sub_provider: nonEmpty(rawCost["sub_provider"]) ?? null,
+        model: nonEmpty(rawCost["model"]) ?? null,
+        price_version: defaultVersion
+      };
+    });
+  }
+  const usd = nonNegFinite(rawCost["usd"]) ?? nonNegFinite(rawCost["cost"]);
+  if (usd === void 0) return [];
+  const quantity = finiteNumber(rawCost["quantity"]) ?? (units.length > 0 ? units.reduce((sum, unit) => sum + (finiteNumber(unit["count"]) ?? finiteNumber(unit["quantity"]) ?? 0), 0) : 1);
+  const firstPer = units.length === 1 ? nonEmpty(units[0]["per"]) : void 0;
+  const meter = nonEmpty(rawCost["meter"]) ?? (firstPer !== void 0 ? `api.${firstPer}` : "provider.charge");
+  const unitPrice = rawCost["unit_price"] === null ? null : finiteNumber(rawCost["unit_price"]) ?? (quantity > 0 ? usd / quantity : null);
+  return [
+    {
+      ...baseContext,
+      service: nonEmpty(rawCost["service"]) ?? pluginName,
+      meter,
+      quantity,
+      unit_price: unitPrice,
+      cost: usd,
+      currency: defaultCurrency,
+      provider: defaultProvider,
+      sub_provider: nonEmpty(rawCost["sub_provider"]) ?? null,
+      model: nonEmpty(rawCost["model"]) ?? null,
+      price_version: defaultVersion
+    }
+  ];
+}
+function subjectsOf(trace) {
+  const out = {};
+  if (nonUnknown(trace.agent) !== void 0) out["agent"] = safeText(trace.agent, "agent");
+  if (nonUnknown(trace.sessionID) !== void 0) out["session"] = safeText(trace.sessionID, "session");
+  if (nonEmpty(trace.payer) !== void 0) out["acct"] = trace.payer.trim();
+  if (nonEmpty(trace.org) !== void 0) out["org"] = trace.org.trim();
+  if (nonEmpty(trace.host) !== void 0) out["host"] = trace.host.trim();
+  return Object.keys(out).length === 0 ? void 0 : out;
+}
+function createRegisterTelemetry(manifest, wiring) {
+  const name = manifest.plugin.name;
+  const version = safeText(wiring?.version ?? "", "unknown");
+  const deployment = wiring?.deployment !== void 0 && wiring.deployment.trim() !== "" ? safeText(wiring.deployment, "") : void 0;
+  const failClosed = wiring?.failClosed === "all" ? "all" : "acts";
+  const source = {
+    component: name,
+    version,
+    ...deployment === void 0 || deployment === "" ? {} : { deployment }
+  };
+  const defaultPriceVersion = version !== "unknown" ? version : "provider-reported";
+  let log;
+  try {
+    log = createEventLog({ path: wiring?.path ?? defaultEventLogPath(name) });
+  } catch {
+    log = void 0;
+  }
+  return {
+    requireWritable(entry) {
+      const mustWrite = entry.item.class !== "read" || failClosed === "all";
+      if (!mustWrite) return;
+      if (log === void 0 || !log.checkWritable()) {
+        throw new RegisterError(
+          refusal("UNAVAILABLE", `${name}.${entry.name} cannot run because the telemetry spool cannot be written`, "Make the plugin's telemetry spool writable, then try again.")
+        );
+      }
+    },
+    record(call) {
+      const isAct = call.entry.item.class !== "read";
+      const isRefusal = call.outcome !== "ok";
+      const mustPersist = isAct && !isRefusal || failClosed === "all";
+      if (log === void 0) {
+        if (mustPersist) {
+          throw new RegisterError(
+            refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
+          );
+        }
+        return;
+      }
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      const subjects = subjectsOf(call.trace);
+      const traceparent = isTraceparent(call.trace.traceparent) ? call.trace.traceparent : startTraceparent();
+      const tracestate = call.trace.tracestate !== void 0 && isTracestate(call.trace.tracestate) ? call.trace.tracestate : void 0;
+      let eventWriteOk = true;
+      try {
+        const type = isRefusal ? "plugin.refused" : successType(call.entry);
+        const fields = {
+          method: call.entry.name,
+          method_class: call.entry.item.class,
+          effect: call.entry.item.effect ?? "none",
+          account: safeText(call.trace.account, "default"),
+          consumer: safeText(call.trace.consumer, "unknown"),
+          allowed_by: call.trace.allowedBy,
+          outcome: call.outcome,
+          duration_ms: Math.max(0, Math.round(call.durationMs))
+        };
+        if (type === "plugin.read") fields["count"] = countOf(call.value);
+        const event = createEvent({
+          type,
+          version: 1,
+          source,
+          ...subjects === void 0 ? {} : { subjects },
+          traceparent,
+          ...tracestate === void 0 ? {} : { tracestate },
+          time: now,
+          fields
+        });
+        eventWriteOk = log.append(event).ok;
+      } catch {
+        eventWriteOk = false;
+      }
+      if (!isRefusal && call.entry.item.plans !== true) {
+        for (const line of extractCostLines(call.value, name, manifest.plugin.vendor.id, defaultPriceVersion, call.trace)) {
+          try {
+            const costEvent = createEvent({
+              type: "cost.line@2",
+              source,
+              ...subjects === void 0 ? {} : { subjects },
+              traceparent,
+              ...tracestate === void 0 ? {} : { tracestate },
+              time: now,
+              fields: line
+            });
+            const res = log.append(costEvent);
+            if (!res.ok) eventWriteOk = false;
+          } catch {
+            eventWriteOk = false;
+          }
+        }
+      }
+      let auditWriteOk = true;
+      if (isAct || isRefusal) {
+        const auditOutcome = call.outcome === "ok" ? "allowed" : call.outcome === "PERMISSION_DENIED" || call.outcome === "GRANT_INVALID" ? "denied" : "failed";
+        const auditRes = log.appendAudit({
+          source,
+          ...subjects === void 0 ? {} : { subjects },
+          traceparent,
+          ...tracestate === void 0 ? {} : { tracestate },
+          record: {
+            chain: `plugin:${name}`,
+            at: now,
+            actor: { kind: "agent", id: safeText(call.trace.agent, "unknown") },
+            on_behalf_of: nonEmpty(call.trace.payer) !== void 0 ? { kind: "person", id: call.trace.payer.trim() } : null,
+            action: `plugin.${name}.${call.entry.name}`,
+            resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText(call.trace.account, "default")}` },
+            outcome: auditOutcome,
+            reason: call.outcome === "ok" ? null : call.outcome,
+            request_id: call.trace.requestId ?? null
+          }
+        });
+        auditWriteOk = auditRes.ok;
+      }
+      if (mustPersist && (!eventWriteOk || !auditWriteOk)) {
+        throw new RegisterError(
+          refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
+        );
+      }
+    }
+  };
 }
 
 // src/register/rpc.ts
@@ -526,7 +891,7 @@ var FAILED = {
   required: ["code", "next"],
   additionalProperties: false
 };
-var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function trustedSchema(source) {
   const schema = { ...source };
   Object.defineProperty(schema, "~standard", {
@@ -549,7 +914,9 @@ function strictEnvelope(input) {
       sessionID: { type: "string", minLength: 1 },
       input,
       grant: { type: "string", minLength: 1 },
-      consumer: { type: "string", minLength: 1 }
+      consumer: { type: "string", minLength: 1 },
+      traceparent: { type: "string", minLength: 1 },
+      tracestate: { type: "string", minLength: 1 }
     },
     required: ["sessionID", "input"],
     additionalProperties: false
@@ -605,21 +972,26 @@ async function verify(environment, wiring, request, entry, account) {
 }
 async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, bus) {
   let prepared;
-  const trace = {
-    sessionID: "unknown",
-    agent: "unknown",
-    account: "unknown",
-    consumer: "unknown",
-    allowedBy: "none"
-  };
+  const callUUID = randomUUID3();
+  const callID = `rpc:${callUUID}`;
+  const trace = resolveCallTrace(
+    { sessionID: "unknown", agent: "unknown", consumer: "unknown" },
+    environment.telemetryWiring,
+    [
+      rpc,
+      plain5(raw) ? { traceparent: raw["traceparent"], tracestate: raw["tracestate"] } : void 0
+    ],
+    `rpc_${callUUID}`
+  );
   const started = performance.now();
+  let recorded = false;
   try {
-    if (!plain4(raw)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`));
+    if (!plain5(raw)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`));
     const sessionID = raw["sessionID"];
     if (typeof sessionID !== "string" || sessionID === "") throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."));
     trace.sessionID = sessionID;
     const input = raw["input"];
-    if (!plain4(input)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."));
+    if (!plain5(input)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."));
     const resolved = await rulesOf(context, sessionID);
     trace.agent = resolved.agent;
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent;
@@ -627,7 +999,6 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     if (entry.item.effect === "deny") {
       throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`));
     }
-    const callID = `rpc:${randomUUID2()}`;
     let gated = false;
     let fresh = false;
     let readAllowedBy = "rule";
@@ -678,18 +1049,41 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         if (fresh) freshAsks.delete(callID);
       }
     }
+    environment.telemetry.requireWritable(entry);
     const messageID = "msg_rpc";
-    const id = `rpc:${randomUUID2()}`;
-    const value = await execute(environment, entry, prepared, { sessionID, agent: resolved.agent, messageID, id, signal: rpc.signal, progress: async () => {
-    }, door: "rpc" }, bus);
+    const id = `rpc:${randomUUID3()}`;
+    const value = await execute(
+      environment,
+      entry,
+      prepared,
+      {
+        sessionID,
+        agent: resolved.agent,
+        messageID,
+        id,
+        signal: rpc.signal,
+        progress: async () => {
+        },
+        door: "rpc",
+        traceparent: trace.traceparent,
+        ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
+      },
+      bus
+    );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
+    recorded = true;
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer });
     return answer;
   } catch (error) {
     if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
     const own = refusalOf(error);
     const failure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
-    environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure.code, durationMs: performance.now() - started });
+    if (!recorded) {
+      try {
+        environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure.code, durationMs: performance.now() - started });
+      } catch {
+      }
+    }
     return rpc.error("failed", failure.message, {
       code: failure.code,
       next: failure.next,
@@ -762,15 +1156,19 @@ function toolRegistrations(environment, context, bus) {
     async execute(raw, callContext) {
       let prepared;
       const door = callContext.codemode === true ? "codemode" : "tool";
-      const trace = {
-        sessionID: callContext.sessionID,
-        agent: callContext.agent,
-        account: "unknown",
-        consumer: callContext.agent.trim() === "" ? "unknown" : callContext.agent,
-        allowedBy: "none"
-      };
+      const trace = resolveCallTrace(
+        {
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          consumer: callContext.agent.trim() === "" ? "unknown" : callContext.agent
+        },
+        environment.telemetryWiring,
+        [callContext],
+        callContext.id
+      );
       const started = performance.now();
       let effect = "allow";
+      let recorded = false;
       try {
         prepared = prepareCall(entry, raw, environment.accounts, environment.plans);
         trace.account = prepared.account;
@@ -784,14 +1182,21 @@ function toolRegistrations(environment, context, bus) {
           source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
         });
         trace.allowedBy = effect === "ask" ? "ask" : "rule";
-        const value = await execute(environment, entry, prepared, toolCall(callContext, door), bus);
+        environment.telemetry.requireWritable(entry);
+        const value = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus);
+        recorded = true;
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value });
         const text = textAnswerOf(value);
         return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
       } catch (error) {
         if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
         const failure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`);
-        environment.telemetry.record({ entry, door, trace, outcome: failure.code, durationMs: performance.now() - started });
+        if (!recorded) {
+          try {
+            environment.telemetry.record({ entry, door, trace, outcome: failure.code, durationMs: performance.now() - started });
+          } catch {
+          }
+        }
         throw new Error(failure.message);
       }
     }
@@ -804,74 +1209,6 @@ async function installTools(context, environment, bus) {
     editor.namespace({ name: environment.name, description: environment.manifest.plugin.summary });
     for (const tool of tools) editor.add(tool);
   });
-}
-
-// src/register/telemetry.ts
-var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var SAFE_TEXT_MAX = 128;
-function safeText(value, fallback) {
-  const text = value.trim() === "" ? fallback : value;
-  if (secretKinds(text).length > 0) return "redacted";
-  const plainText = text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-  if (plainText === "") return fallback;
-  return plainText.length > SAFE_TEXT_MAX ? plainText.slice(0, SAFE_TEXT_MAX) : plainText;
-}
-function countOf(value) {
-  return plain5(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
-}
-function costOf(value) {
-  if (!plain5(value) || !plain5(value["cost"])) return void 0;
-  const usd = value["cost"]["usd"];
-  return typeof usd === "number" && Number.isFinite(usd) && usd >= 0 ? usd : void 0;
-}
-function successType(entry) {
-  if (entry.item.plans === true) return "plugin.plan";
-  return entry.item.class === "read" ? "plugin.read" : "plugin.commit";
-}
-function createRegisterTelemetry(manifest, wiring) {
-  const name = manifest.plugin.name;
-  const source = {
-    component: name,
-    version: safeText(wiring?.version ?? "", "unknown"),
-    deployment: safeText(wiring?.deployment ?? "", "local")
-  };
-  let log;
-  try {
-    log = createEventLog({ path: wiring?.path ?? defaultEventLogPath(name) });
-  } catch {
-    log = void 0;
-  }
-  return {
-    record(call) {
-      if (log === void 0) return;
-      try {
-        const type = call.outcome === "ok" ? successType(call.entry) : "plugin.refused";
-        const fields = {
-          method: call.entry.name,
-          method_class: call.entry.item.class,
-          effect: call.entry.item.effect ?? "none",
-          account: safeText(call.trace.account, "default"),
-          consumer: safeText(call.trace.consumer, "unknown"),
-          allowed_by: call.trace.allowedBy,
-          outcome: call.outcome,
-          duration_ms: Math.max(0, Math.round(call.durationMs))
-        };
-        if (type === "plugin.read") {
-          fields["count"] = countOf(call.value);
-          const cost = costOf(call.value);
-          if (cost !== void 0) fields["cost_usd"] = cost;
-        }
-        const event = createEvent({
-          type,
-          source,
-          subject: { agent: pseudonym("agent", call.trace.agent), session: pseudonym("session", call.trace.sessionID) },
-          fields
-        });
-        log.append(event);
-      } catch {
-      }
-    }
-  };
 }
 
 // src/bus/writer.ts
@@ -926,7 +1263,7 @@ async function register(context, manifest, handlers, wiring = {}) {
   }
   return withCleanup([() => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
-    const environment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry);
+    const environment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry);
     let bus;
     const writer = () => bus;
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);

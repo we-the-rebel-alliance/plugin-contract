@@ -69,6 +69,8 @@ const VENDOR_ID = /^[a-z][a-z0-9-]{0,31}$/
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/
 const ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/
 const FILE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.md$/
+const CATALOGUE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.json$/
+const SHA256_HEX = /^[0-9a-f]{64}$/
 const PRICE_PER = /^[a-z][a-z0-9-]{0,31}$/
 const ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/
 const PROFILE_REF = "#/options/properties/accounts/additionalProperties"
@@ -410,6 +412,25 @@ const events = z
   })
   .describe("The bus events the plugin emits. Each is declared with an empty object.")
 
+const telemetryField = z
+  .strictObject({
+    catalogue: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(CATALOGUE_PATH, { error: "must be a relative JSON path inside the package, such as telemetry/catalogue.json" })
+      .refine((value) => !value.split("/").some((segment) => segment === "." || segment === ".."), {
+        error: "must not contain . or .. path segments",
+      })
+      .describe("Relative path inside the package to the plugin's brick telemetry catalogue."),
+    sha256: z
+      .string()
+      .regex(SHA256_HEX, { error: "must be 64 lower-case hexadecimal digits" })
+      .optional()
+      .describe("Optional SHA-256 hex digest of the catalogue file."),
+  })
+  .describe("Optional telemetry catalogue declaration for plugin.<plugin>.<event>@<version> events.")
+
 const errorItem = z
   .strictObject({
     surface: z.enum(ERROR_SURFACES),
@@ -555,6 +576,7 @@ const fieldsOf = (pluginSchema: typeof plugin) => ({
   guestTools: { schema: guestToolsField, required: false },
   sources: { schema: sourcesField, required: true },
   actions: { schema: actionsField, required: true },
+  telemetry: { schema: telemetryField, required: false },
   events: { schema: eventsField, required: true },
   errors: { schema: errorsField, required: false },
 } as const)
@@ -573,6 +595,7 @@ const top = z.looseObject({
   guestTools: guestToolsField.optional(),
   sources: sourcesField,
   actions: actionsField,
+  telemetry: telemetryField.optional(),
   events: eventsField,
   errors: errorsField.optional(),
 })

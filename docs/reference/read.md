@@ -87,4 +87,5 @@ const snapshot = await read(host, {
 
 `host` supplies three calls: `openSession({ rules, title })`, `status({ package })`, and
 `call({ package, method, sessionID, input })`. Each app implements them over its own OpenCode server. `call` also
-accepts `grant` and `consumer`, which an `act` commit sends in the RPC envelope; `read` never sets either.
+accepts `grant` and `consumer`, which an `act` commit sends in the RPC envelope; `read` never sets either. `ReadRequest`,
+`DetailRequest` and `probe` also accept optional `traceparent` and `tracestate` and forward them to `host.call`.

@@ -1,47 +1,78 @@
 /**
- * The events every `register` call writes (principles rule 1.4, decision 0005; contract §19).
+ * Telemetry, chained audit records, and cost lines every `register` call writes (decision 0053 §§9, 10, 16).
  *
- * One call through a door writes one event, before the door answers: `plugin.read` for a read, `plugin.plan` for a
- * planning call, `plugin.commit` for an act that ran, and `plugin.refused` for a call that did not return. The event
- * carries the method, its class and effect, the account, the consumer, how the call was allowed, its outcome and its
- * duration; a read also carries the events it returned and the provider's cost. It never carries a tool's input, its
- * answer, provider text or a credential.
- *
- * The log is local, append-only JSON Lines. The host may give its path as `register`'s `telemetry.path`; otherwise it is
- * under the plugin's data directory. A log that cannot be written is skipped, and the call's answer is unchanged.
+ * - `CallTrace` carries W3C `traceparent` and `tracestate` (continued from host or started per call) plus plain
+ *   subject ids (`agent`, `session`, and optional host-supplied `payer`, `org`, `plan`, `app`, `host`).
+ * - Reads and plans emit `plugin.read@1` and `plugin.plan@1`.
+ * - Acts emit `plugin.commit@1` AND a chained `audit.record@1`; refusals emit `plugin.refused@1` AND `audit.record@1`.
+ * - Acts fail closed before running and after running if the spool cannot be written (`UNAVAILABLE`). Reads succeed
+ *   on an unwritable spool unless `failClosed: "all"` is configured.
+ * - Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool.
  */
+import { randomUUID } from "node:crypto"
 import { defaultEventLogPath } from "../internal/data-path.ts"
-import { pseudonym } from "../internal/pseudonym.ts"
 import { secretKinds } from "../internal/secrets.ts"
 import type { Manifest } from "../manifest.ts"
-import { createEvent, createEventLog, type EventLog, type TelemetrySource } from "../telemetry.ts"
+import {
+  continueTraceparent,
+  createEvent,
+  createEventLog,
+  isTraceparent,
+  isTracestate,
+  startTraceparent,
+  type CostLine,
+  type EventLog,
+  type TelemetrySource,
+  type TelemetrySubject,
+} from "../telemetry.ts"
+import { refusal, RegisterError } from "./errors.ts"
 import type { Door, MethodEntry } from "./handlers.ts"
 
 export { defaultEventLogPath }
 
-/**
- * How a call was allowed. `grant` is a host-signed action grant, `ask` is a permission ask that was answered, `rule` is
- * an access rule that needed no ask, and `none` is a call that no confirmation allowed (it was refused).
- */
+/** How a call was allowed. */
 export type AllowedBy = "grant" | "ask" | "rule" | "none"
 
-/** The host's telemetry wiring: the log path, and the source's version and deployment when the host knows them. */
+/** Fail-closed mode for spool writes: `"acts"` (default) refuses acts only; `"all"` refuses reads and plans too. */
+export type TelemetryFailClosed = "acts" | "all"
+
+/** The host's telemetry wiring: spool path, component version, optional deployment, payer context and fail-closed mode. */
 export interface TelemetryWiring {
-  /** The JSON Lines log. Default: the plugin's data directory under the host's data root. */
+  /** The JSON Lines spool. Default: `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl`. */
   readonly path?: string | undefined
   /** The component version in the event's source. Default: `unknown`. */
   readonly version?: string | undefined
-  /** The deployment in the event's source. Default: `local`. */
+  /** Optional deployment label in the event's source. Omitted unless provided. */
   readonly deployment?: string | undefined
+  /** Plain payer id from host context, carried onto `cost.line@2` and `audit.record@1` `on_behalf_of`. */
+  readonly payer?: string | undefined
+  /** Plain organisation id from host context. */
+  readonly org?: string | undefined
+  /** Plan name from host context. */
+  readonly plan?: string | undefined
+  /** App name from host context. */
+  readonly app?: string | undefined
+  /** Plain host id from host context. */
+  readonly host?: string | undefined
+  /** Whether reads fail when the spool is unwritable (`"acts"` by default). */
+  readonly failClosed?: TelemetryFailClosed | undefined
 }
 
-/** What one call knows while it runs; its account and confirmation are filled once the register resolves them. */
+/** What one call knows while it runs; trace, account, confirmation and host billing attributes. */
 export interface CallTrace {
   sessionID: string
   agent: string
   account: string
   consumer: string
   allowedBy: AllowedBy
+  traceparent: string
+  tracestate?: string | undefined
+  payer?: string | undefined
+  org?: string | undefined
+  plan?: string | undefined
+  app?: string | undefined
+  host?: string | undefined
+  requestId?: string | undefined
 }
 
 /** One finished call, as the recorder takes it. */
@@ -49,24 +80,27 @@ export interface CallEvent {
   readonly entry: MethodEntry
   readonly door: Door
   readonly trace: CallTrace
-  /** `ok`, or the contract code that refused the call. */
+  /** `ok`, or the contract error code that refused the call. */
   readonly outcome: string
   readonly durationMs: number
-  /** The call's answer, read for a read's count and cost and never written itself. */
+  /** The call's answer, read for read count and provider-reported monetary cost. */
   readonly value?: unknown
 }
 
 /** The recorder one registration holds. */
 export interface RegisterTelemetry {
+  /** Ensure the spool can be written before executing a mutating act (or any call when `failClosed === "all"`). */
+  requireWritable(entry: MethodEntry): void
+  /** Record call telemetry, provider `cost.line@2` charges, and chained `audit.record@1` entries. */
   record(event: CallEvent): void
 }
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** The most characters a caller-supplied name may take in an event. */
 const SAFE_TEXT_MAX = 128
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+const CURRENCY_RE = /^[a-z]{3}$/
 
-/** A bounded, plain value that carries no secret; a flagged value is replaced, so the call still writes an event. */
 function safeText(value: string, fallback: string): string {
   const text = value.trim() === "" ? fallback : value
   if (secretKinds(text).length > 0) return "redacted"
@@ -75,46 +109,299 @@ function safeText(value: string, fallback: string): string {
   return plainText.length > SAFE_TEXT_MAX ? plainText.slice(0, SAFE_TEXT_MAX) : plainText
 }
 
-/** The count of events a read answered, or zero when its answer has no event list. */
+function nonEmpty(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function nonUnknown(value: unknown): string | undefined {
+  const text = nonEmpty(value)
+  return text === undefined || text === "unknown" ? undefined : text
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function nonNegFinite(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function readHeader(container: unknown, name: string): string | undefined {
+  if (container === undefined || container === null) return undefined
+  if (typeof (container as { get?: unknown }).get === "function") {
+    const val = (container as { get(key: string): unknown }).get(name)
+    return nonEmpty(val)
+  }
+  if (plain(container)) {
+    for (const [key, val] of Object.entries(container)) {
+      if (key.toLowerCase() === name.toLowerCase()) return nonEmpty(val)
+    }
+  }
+  return undefined
+}
+
+function extractTraceFields(carriers: readonly unknown[]): { traceparent?: string | undefined; tracestate?: string | undefined } {
+  for (const carrier of carriers) {
+    if (!plain(carrier)) continue
+    const pairs: [unknown, unknown][] = [
+      [carrier["traceparent"], carrier["tracestate"]],
+      [readHeader(carrier["headers"], "traceparent"), readHeader(carrier["headers"], "tracestate")],
+    ]
+    if (plain(carrier["_meta"])) pairs.push([carrier["_meta"]["traceparent"], carrier["_meta"]["tracestate"]])
+    if (plain(carrier["metadata"])) pairs.push([carrier["metadata"]["traceparent"], carrier["metadata"]["tracestate"]])
+    for (const [tpRaw, tsRaw] of pairs) {
+      const rawTraceparent = nonEmpty(tpRaw)
+      if (rawTraceparent === undefined || !isTraceparent(rawTraceparent)) continue
+      const rawTracestate = nonEmpty(tsRaw)
+      return {
+        traceparent: continueTraceparent(rawTraceparent),
+        ...(rawTracestate !== undefined && isTracestate(rawTracestate) ? { tracestate: rawTracestate } : {}),
+      }
+    }
+  }
+  return { traceparent: startTraceparent() }
+}
+
+function extractHostField(carriers: readonly unknown[], key: string): string | undefined {
+  for (const carrier of carriers) {
+    if (!plain(carrier)) continue
+    const direct = nonEmpty(carrier[key])
+    if (direct !== undefined) return direct
+    if (plain(carrier["_meta"])) {
+      const nested = nonEmpty(carrier["_meta"][key])
+      if (nested !== undefined) return nested
+    }
+  }
+  return undefined
+}
+
+function requestIdFrom(carriers: readonly unknown[], fallbackId?: string): string {
+  for (const carrier of carriers) {
+    if (!plain(carrier)) continue
+    const candidate = nonEmpty(carrier["requestId"]) ?? nonEmpty(carrier["request_id"]) ?? readHeader(carrier["headers"], "x-request-id")
+    if (candidate !== undefined && REQUEST_ID_RE.test(candidate) && secretKinds(candidate).length === 0) return candidate
+  }
+  if (fallbackId !== undefined) {
+    const normalized = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_")
+    if (REQUEST_ID_RE.test(normalized) && secretKinds(normalized).length === 0) return normalized
+  }
+  return `req_${randomUUID().replaceAll("-", "")}`
+}
+
+/** Resolve initial `CallTrace` for one incoming tool, Code Mode or RPC call. */
+export function resolveCallTrace(
+  defaults: { readonly sessionID: string; readonly agent: string; readonly consumer: string },
+  wiring: TelemetryWiring | undefined,
+  carriers: readonly unknown[],
+  fallbackCallId?: string,
+): CallTrace {
+  const { traceparent, tracestate } = extractTraceFields(carriers)
+  const payer = extractHostField(carriers, "payer") ?? nonEmpty(wiring?.payer)
+  const org = extractHostField(carriers, "org") ?? nonEmpty(wiring?.org)
+  const plan = extractHostField(carriers, "plan") ?? nonEmpty(wiring?.plan)
+  const app = extractHostField(carriers, "app") ?? nonEmpty(wiring?.app)
+  const host = extractHostField(carriers, "host") ?? nonEmpty(wiring?.host)
+  const requestId = requestIdFrom(carriers, fallbackCallId)
+  return {
+    sessionID: defaults.sessionID,
+    agent: defaults.agent,
+    account: "unknown",
+    consumer: defaults.consumer,
+    allowedBy: "none",
+    traceparent: traceparent ?? startTraceparent(),
+    ...(tracestate === undefined ? {} : { tracestate }),
+    ...(payer === undefined ? {} : { payer }),
+    ...(org === undefined ? {} : { org }),
+    ...(plan === undefined ? {} : { plan }),
+    ...(app === undefined ? {} : { app }),
+    ...(host === undefined ? {} : { host }),
+    requestId,
+  }
+}
+
 function countOf(value: unknown): number {
   return plain(value) && Array.isArray(value["events"]) ? value["events"].length : 0
 }
 
-/** The provider's cost in US dollars, or undefined when the answer carries none. */
-function costOf(value: unknown): number | undefined {
-  if (!plain(value) || !plain(value["cost"])) return undefined
-  const usd = value["cost"]["usd"]
-  return typeof usd === "number" && Number.isFinite(usd) && usd >= 0 ? usd : undefined
-}
-
-/** The catalogue type of a successful call: a plan, a read, or the act a commit (or a direct non-read) ran. */
 function successType(entry: MethodEntry): "plugin.read" | "plugin.plan" | "plugin.commit" {
   if (entry.item.plans === true) return "plugin.plan"
   return entry.item.class === "read" ? "plugin.read" : "plugin.commit"
 }
 
+function extractCostLines(
+  value: unknown,
+  pluginName: string,
+  vendorId: string,
+  defaultPriceVersion: string,
+  trace: CallTrace,
+): CostLine[] {
+  if (!plain(value) || !plain(value["cost"])) return []
+  const rawCost = value["cost"]
+  const baseContext = {
+    payer: nonEmpty(trace.payer) ?? null,
+    org: nonEmpty(trace.org) ?? null,
+    plan: nonEmpty(trace.plan) ?? null,
+    app: nonEmpty(trace.app) ?? null,
+    host: nonEmpty(trace.host) ?? null,
+    agent: nonUnknown(trace.agent) ?? null,
+    session: nonUnknown(trace.sessionID) ?? null,
+    request_id: nonEmpty(rawCost["request_id"]) ?? nonEmpty(trace.requestId) ?? null,
+  }
+  const defaultProvider = nonEmpty(rawCost["provider"]) ?? (nonEmpty(vendorId) ?? null)
+  const defaultCurrency = typeof rawCost["currency"] === "string" && CURRENCY_RE.test(rawCost["currency"]) ? rawCost["currency"] : "usd"
+  const defaultVersion = nonEmpty(rawCost["price_version"]) ?? defaultPriceVersion
+
+  if (Array.isArray(rawCost["lines"]) && rawCost["lines"].length > 0) {
+    const out: CostLine[] = []
+    for (const item of rawCost["lines"]) {
+      if (!plain(item)) continue
+      const amount = nonNegFinite(item["cost"]) ?? nonNegFinite(item["usd"])
+      const quantity = finiteNumber(item["quantity"])
+      const meter = nonEmpty(item["meter"])
+      if (amount === undefined || quantity === undefined || meter === undefined) continue
+      const unitPrice = item["unit_price"] === null ? null : finiteNumber(item["unit_price"]) ?? (quantity > 0 ? amount / quantity : null)
+      out.push({
+        payer: nonEmpty(item["payer"]) ?? baseContext.payer,
+        org: nonEmpty(item["org"]) ?? baseContext.org,
+        plan: nonEmpty(item["plan"]) ?? baseContext.plan,
+        app: nonEmpty(item["app"]) ?? baseContext.app,
+        service: nonEmpty(item["service"]) ?? pluginName,
+        meter,
+        quantity,
+        unit_price: unitPrice,
+        cost: amount,
+        currency: typeof item["currency"] === "string" && CURRENCY_RE.test(item["currency"]) ? item["currency"] : defaultCurrency,
+        provider: nonEmpty(item["provider"]) ?? defaultProvider,
+        sub_provider: nonEmpty(item["sub_provider"]) ?? nonEmpty(rawCost["sub_provider"]) ?? null,
+        model: nonEmpty(item["model"]) ?? nonEmpty(rawCost["model"]) ?? null,
+        price_version: nonEmpty(item["price_version"]) ?? defaultVersion,
+        request_id: nonEmpty(item["request_id"]) ?? baseContext.request_id,
+        host: nonEmpty(item["host"]) ?? baseContext.host,
+        agent: nonEmpty(item["agent"]) ?? baseContext.agent,
+        session: nonEmpty(item["session"]) ?? baseContext.session,
+      })
+    }
+    return out
+  }
+
+  const units = Array.isArray(rawCost["units"]) ? rawCost["units"].filter(plain) : []
+  if (units.length > 0 && units.every((unit) => nonNegFinite(unit["usd"]) !== undefined || nonNegFinite(unit["cost"]) !== undefined)) {
+    return units.map((unit) => {
+      const amount = (nonNegFinite(unit["cost"]) ?? nonNegFinite(unit["usd"]))!
+      const quantity = finiteNumber(unit["quantity"]) ?? finiteNumber(unit["count"]) ?? 1
+      const per = nonEmpty(unit["meter"]) ?? nonEmpty(unit["per"]) ?? "provider.charge"
+      const unitPrice = unit["unit_price"] === null ? null : finiteNumber(unit["unit_price"]) ?? (quantity > 0 ? amount / quantity : null)
+      return {
+        ...baseContext,
+        service: nonEmpty(rawCost["service"]) ?? pluginName,
+        meter: per.includes(".") ? per : `api.${per}`,
+        quantity,
+        unit_price: unitPrice,
+        cost: amount,
+        currency: defaultCurrency,
+        provider: defaultProvider,
+        sub_provider: nonEmpty(rawCost["sub_provider"]) ?? null,
+        model: nonEmpty(rawCost["model"]) ?? null,
+        price_version: defaultVersion,
+      }
+    })
+  }
+
+  const usd = nonNegFinite(rawCost["usd"]) ?? nonNegFinite(rawCost["cost"])
+  if (usd === undefined) return []
+  const quantity =
+    finiteNumber(rawCost["quantity"]) ??
+    (units.length > 0
+      ? units.reduce((sum, unit) => sum + (finiteNumber(unit["count"]) ?? finiteNumber(unit["quantity"]) ?? 0), 0)
+      : 1)
+  const firstPer = units.length === 1 ? nonEmpty(units[0]!["per"]) : undefined
+  const meter = nonEmpty(rawCost["meter"]) ?? (firstPer !== undefined ? `api.${firstPer}` : "provider.charge")
+  const unitPrice = rawCost["unit_price"] === null ? null : finiteNumber(rawCost["unit_price"]) ?? (quantity > 0 ? usd / quantity : null)
+  return [
+    {
+      ...baseContext,
+      service: nonEmpty(rawCost["service"]) ?? pluginName,
+      meter,
+      quantity,
+      unit_price: unitPrice,
+      cost: usd,
+      currency: defaultCurrency,
+      provider: defaultProvider,
+      sub_provider: nonEmpty(rawCost["sub_provider"]) ?? null,
+      model: nonEmpty(rawCost["model"]) ?? null,
+      price_version: defaultVersion,
+    },
+  ]
+}
+
+function subjectsOf(trace: CallTrace): TelemetrySubject | undefined {
+  const out: Record<string, string> = {}
+  if (nonUnknown(trace.agent) !== undefined) out["agent"] = safeText(trace.agent, "agent")
+  if (nonUnknown(trace.sessionID) !== undefined) out["session"] = safeText(trace.sessionID, "session")
+  if (nonEmpty(trace.payer) !== undefined) out["acct"] = trace.payer!.trim()
+  if (nonEmpty(trace.org) !== undefined) out["org"] = trace.org!.trim()
+  if (nonEmpty(trace.host) !== undefined) out["host"] = trace.host!.trim()
+  return Object.keys(out).length === 0 ? undefined : (out as TelemetrySubject)
+}
+
 /**
- * Build the recorder for one registration. It creates the log once; a path it cannot use leaves telemetry off, and no
- * call fails because of it.
+ * Build the recorder for one registration.
+ *
+ * Acts and refusals write chained `audit.record@1` entries in the same spool; acts fail closed when the spool cannot
+ * be written (`UNAVAILABLE`), while reads succeed unless `failClosed: "all"` is configured.
  */
 export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWiring | undefined): RegisterTelemetry {
   const name = manifest.plugin.name
+  const version = safeText(wiring?.version ?? "", "unknown")
+  const deployment = wiring?.deployment !== undefined && wiring.deployment.trim() !== "" ? safeText(wiring.deployment, "") : undefined
+  const failClosed: TelemetryFailClosed = wiring?.failClosed === "all" ? "all" : "acts"
   const source: TelemetrySource = {
     component: name,
-    version: safeText(wiring?.version ?? "", "unknown"),
-    deployment: safeText(wiring?.deployment ?? "", "local"),
+    version,
+    ...(deployment === undefined || deployment === "" ? {} : { deployment }),
   }
+  const defaultPriceVersion = version !== "unknown" ? version : "provider-reported"
   let log: EventLog | undefined
   try {
     log = createEventLog({ path: wiring?.path ?? defaultEventLogPath(name) })
   } catch {
     log = undefined
   }
+
   return {
+    requireWritable(entry) {
+      const mustWrite = entry.item.class !== "read" || failClosed === "all"
+      if (!mustWrite) return
+      if (log === undefined || !log.checkWritable()) {
+        throw new RegisterError(
+          refusal("UNAVAILABLE", `${name}.${entry.name} cannot run because the telemetry spool cannot be written`, "Make the plugin's telemetry spool writable, then try again."),
+        )
+      }
+    },
     record(call) {
-      if (log === undefined) return
+      const isAct = call.entry.item.class !== "read"
+      const isRefusal = call.outcome !== "ok"
+      const mustPersist = (isAct && !isRefusal) || failClosed === "all"
+
+      if (log === undefined) {
+        if (mustPersist) {
+          throw new RegisterError(
+            refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again."),
+          )
+        }
+        return
+      }
+
+      const now = new Date().toISOString()
+      const subjects = subjectsOf(call.trace)
+      const traceparent = isTraceparent(call.trace.traceparent) ? call.trace.traceparent : startTraceparent()
+      const tracestate = call.trace.tracestate !== undefined && isTracestate(call.trace.tracestate) ? call.trace.tracestate : undefined
+
+      let eventWriteOk = true
       try {
-        const type = call.outcome === "ok" ? successType(call.entry) : "plugin.refused"
+        const type = isRefusal ? "plugin.refused" : successType(call.entry)
         const fields: Record<string, unknown> = {
           method: call.entry.name,
           method_class: call.entry.item.class,
@@ -125,20 +412,75 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
           outcome: call.outcome,
           duration_ms: Math.max(0, Math.round(call.durationMs)),
         }
-        if (type === "plugin.read") {
-          fields["count"] = countOf(call.value)
-          const cost = costOf(call.value)
-          if (cost !== undefined) fields["cost_usd"] = cost
-        }
+        if (type === "plugin.read") fields["count"] = countOf(call.value)
+
         const event = createEvent({
           type,
+          version: 1,
           source,
-          subject: { agent: pseudonym("agent", call.trace.agent), session: pseudonym("session", call.trace.sessionID) },
+          ...(subjects === undefined ? {} : { subjects }),
+          traceparent,
+          ...(tracestate === undefined ? {} : { tracestate }),
+          time: now,
           fields,
         })
-        log.append(event)
+        eventWriteOk = log.append(event).ok
       } catch {
-        // A malformed or secret-bearing event is not captured, and the call's answer is unchanged.
+        eventWriteOk = false
+      }
+
+      if (!isRefusal && call.entry.item.plans !== true) {
+        for (const line of extractCostLines(call.value, name, manifest.plugin.vendor.id, defaultPriceVersion, call.trace)) {
+          try {
+            const costEvent = createEvent({
+              type: "cost.line@2",
+              source,
+              ...(subjects === undefined ? {} : { subjects }),
+              traceparent,
+              ...(tracestate === undefined ? {} : { tracestate }),
+              time: now,
+              fields: line as unknown as Readonly<Record<string, unknown>>,
+            })
+            const res = log.append(costEvent)
+            if (!res.ok) eventWriteOk = false
+          } catch {
+            eventWriteOk = false
+          }
+        }
+      }
+
+      let auditWriteOk = true
+      if (isAct || isRefusal) {
+        const auditOutcome =
+          call.outcome === "ok"
+            ? "allowed"
+            : call.outcome === "PERMISSION_DENIED" || call.outcome === "GRANT_INVALID"
+              ? "denied"
+              : "failed"
+        const auditRes = log.appendAudit({
+          source,
+          ...(subjects === undefined ? {} : { subjects }),
+          traceparent,
+          ...(tracestate === undefined ? {} : { tracestate }),
+          record: {
+            chain: `plugin:${name}`,
+            at: now,
+            actor: { kind: "agent", id: safeText(call.trace.agent, "unknown") },
+            on_behalf_of: nonEmpty(call.trace.payer) !== undefined ? { kind: "person", id: call.trace.payer!.trim() } : null,
+            action: `plugin.${name}.${call.entry.name}`,
+            resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText(call.trace.account, "default")}` },
+            outcome: auditOutcome,
+            reason: call.outcome === "ok" ? null : call.outcome,
+            request_id: call.trace.requestId ?? null,
+          },
+        })
+        auditWriteOk = auditRes.ok
+      }
+
+      if (mustPersist && (!eventWriteOk || !auditWriteOk)) {
+        throw new RegisterError(
+          refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again."),
+        )
       }
     },
   }

@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "record_cases": [
+    {
+      "name": "strips-denied-keys-and-raw-ids-keeps-correlation",
+      "input": {
+        "account": "raw-acct",
+        "account_id": "acct_0123456789abcdef",
+        "acct": "raw",
+        "person": "someone",
+        "user": "someone",
+        "user_id": "usr_0123456789abcdef",
+        "end_user": "someone",
+        "payer": "payer-1",
+        "org": "org-1",
+        "org_id": "org_0123456789abcdef",
+        "organisation_id": "org_0123456789abcdef",
+        "organization_id": "org_0123456789abcdef",
+        "tenant": "tenant-1",
+        "tenant_id": "ten_0123456789abcdef",
+        "workspace_id": "ws_0123456789abcdef",
+        "key_id": "key_0123456789abcdef",
+        "host": "host-1",
+        "host_id": "hst_0123456789abcdef",
+        "email": "user@example.test",
+        "name": "Alice",
+        "ip": "198.51.100.42",
+        "user_agent": "TestAgent/1.0",
+        "custom_id": "cus_0123456789abcdef",
+        "request_id": "req_0123456789abcdef",
+        "trace_id": "trc_0123456789abcdef",
+        "span_id": "spn_0123456789abcdef",
+        "audit_id": "aud_0123456789abcdef",
+        "innocent_field": "acct_0123456789abcdef",
+        "outcome": "ok",
+        "nested": {
+          "user.id": "usr_0123456789abcdef",
+          "enduser.id": "usr_0123456789abcdef",
+          "latency_ms": 42
+        }
+      },
+      "expected": {
+        "request_id": "req_0123456789abcdef",
+        "trace_id": "trc_0123456789abcdef",
+        "span_id": "spn_0123456789abcdef",
+        "audit_id": "aud_0123456789abcdef",
+        "innocent_field": "[redacted]",
+        "outcome": "ok",
+        "nested": {
+          "latency_ms": 42
+        }
+      }
+    },
+    {
+      "name": "spares-catalogue-keyed-pointers",
+      "keyed_pointers": ["/invoice_id", "/nested/ref_id"],
+      "input": {
+        "invoice_id": "inv_0123456789abcdef",
+        "user_id": "usr_0123456789abcdef",
+        "nested": {
+          "ref_id": "ref_0123456789abcdef",
+          "extra_id": "ext_0123456789abcdef"
+        }
+      },
+      "expected": {
+        "invoice_id": "inv_0123456789abcdef",
+        "nested": {
+          "ref_id": "ref_0123456789abcdef"
+        }
+      }
+    }
+  ],
+  "span_attribute_cases": [
+    {
+      "name": "strips-genai-url-client-ua-and-dotted-denied-keys",
+      "input": {
+        "gen_ai.prompt": "secret prompt",
+        "gen_ai.completion": "secret completion",
+        "gen_ai.prompt.0.content": "secret",
+        "gen_ai.request.messages": "[...]",
+        "gen_ai.response.text": "hi",
+        "url.full": "https://example.test/api?token=abc",
+        "url.query": "token=abc",
+        "client.address": "198.51.100.42",
+        "user_agent.original": "Mozilla/5.0",
+        "user.id": "usr_0123456789abcdef",
+        "enduser.id": "usr_0123456789abcdef",
+        "session.id": "sess_0123456789abcdef",
+        "http.method": "POST",
+        "request_id": "req_0123456789abcdef",
+        "raw_token": "tok_0123456789abcdef"
+      },
+      "expected": {
+        "http.method": "POST",
+        "request_id": "req_0123456789abcdef",
+        "raw_token": "[redacted]"
+      }
+    }
+  ],
+  "resource_cases": [
+    {
+      "name": "keeps-only-contract-resource-attributes",
+      "input": {
+        "service.name": "models",
+        "service.version": "1.0.0",
+        "deployment.environment.name": "production",
+        "host.name": "secret-host-name",
+        "process.command_line": "--api-key=secret"
+      },
+      "expected": {
+        "service.name": "models",
+        "service.version": "1.0.0",
+        "deployment.environment.name": "production"
+      }
+    }
+  ]
+}

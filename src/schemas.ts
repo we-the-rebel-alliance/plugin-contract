@@ -10,7 +10,7 @@ import { jsonSchemaValidator } from "./internal/validator.ts"
 import { MANIFEST_SCHEMA } from "./manifest.ts"
 import { OUTPUTS } from "./outputs.ts"
 import { FACT_SCHEMAS } from "./internal/schema/facts.ts"
-import { TELEMETRY_EVENT_SCHEMA } from "./telemetry.ts"
+import { AUDIT_RECORD_SCHEMA, BRICK_CATALOGUE_SCHEMA, COST_LINE_SCHEMA, TELEMETRY_EVENT_SCHEMA } from "./telemetry.ts"
 
 export const SCHEMAS: readonly Validator<unknown>[] = [
   MANIFEST_SCHEMA,
@@ -22,4 +22,7 @@ export const SCHEMAS: readonly Validator<unknown>[] = [
   HINT_SCHEMA,
   AUDIT_SCHEMA,
   TELEMETRY_EVENT_SCHEMA,
+  AUDIT_RECORD_SCHEMA,
+  COST_LINE_SCHEMA,
+  BRICK_CATALOGUE_SCHEMA,
 ]

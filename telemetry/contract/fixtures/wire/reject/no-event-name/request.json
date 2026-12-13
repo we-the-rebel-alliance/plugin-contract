@@ -1,0 +1,76 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "legacy"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "legacy.events",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796314320000000000",
+              "body": {
+                "stringValue": "{\"outcome\":\"ok\"}"
+              },
+              "attributes": [
+                {
+                  "key": "specversion",
+                  "value": {
+                    "stringValue": "1.0"
+                  }
+                },
+                {
+                  "key": "id",
+                  "value": {
+                    "stringValue": "legacy-messaging-1"
+                  }
+                },
+                {
+                  "key": "type",
+                  "value": {
+                    "stringValue": "messaging.relay.line@1"
+                  }
+                },
+                {
+                  "key": "time",
+                  "value": {
+                    "stringValue": "2026-12-03T16:12:00Z"
+                  }
+                },
+                {
+                  "key": "source",
+                  "value": {
+                    "stringValue": "messaging://relay/0.9.9"
+                  }
+                },
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "messaging.relay.line.v1"
+                  }
+                },
+                {
+                  "key": "event.domain",
+                  "value": {
+                    "stringValue": "messaging"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

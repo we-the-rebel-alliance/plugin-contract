@@ -1,21 +1,24 @@
 # Telemetry
 
-Every plugin emits its events in one envelope, into a local and durable log, and each deployment chooses where they
-are exported (principles rule 1.4, decisions 0005 and 0017; contract §19). This module carries the envelope, the
-contract's catalogue of plugin event types and the log. It captures; it never exports.
+Every plugin captures its events in one CloudEvents 1.0 envelope into a local, durable spool, and only its host sends
+the spool to the deployment's collector (decision 0053 §§3, 5, 9, 10, 16). This module holds the envelope, the
+`plugin.*` and `account.*` catalogues, the shared core catalogue, chained `audit.record@1` hashing, 18-field
+`cost.line@2` validation, W3C trace propagation, OTLP/JSON encoding, contract rules and the local spool log. It captures;
+it never exports.
 
 ```ts
 import {
+  createBrickFetch,
   createEvent,
   createEventLog,
-  TELEMETRY_CATALOGUE,
+  toOtlpExportRequest,
   validateEvent,
 } from "@we-the-rebel-alliance/plugin-contract/telemetry"
 
 const event = createEvent({
-  type: "plugin.read",
+  type: "plugin.read@1",
   source: { component: "slack", version: "1.2.3", deployment: "work" },
-  subject: { person: "person_p_…", agent: "agent_p_…", session: "session_p_…" },
+  subjects: { acct: "acct_123", agent: "build", session: "ses_1" },
   fields: {
     method: "events_list",
     method_class: "read",
@@ -26,7 +29,6 @@ const event = createEvent({
     outcome: "ok",
     duration_ms: 42,
     count: 12,
-    cost_usd: 0.002,
   },
   traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
 })
@@ -37,119 +39,81 @@ log.append(event) // { ok: true, id } or a refusal
 
 ## The envelope
 
-An event is CloudEvents 1.0.
+An event, a cost line and an audit record are each one CloudEvents 1.0 record (sent over HTTP as OTLP/JSON or protobuf):
 
 | Field | What it holds |
 |---|---|
 | `specversion` | `1.0` |
-| `id` | A unique id, a fresh UUID when `createEvent` makes it |
-| `time` | When it happened, as an ISO 8601 UTC time |
-| `type` | The event's name and version in the catalogue, such as `plugin.read.v1` |
-| `source` | `plugin://<component>/<version>/<deployment>` |
-| `subject` | Pseudonymous ids, each `<kind>_…`, as `person=person_p_…;agent=agent_p_…;session=session_p_…;trace=…`; a part is left out when it is absent |
-| `traceparent` | The W3C trace context, when the work has a trace |
-| `datacontenttype` | `application/json` |
-| `data` | The event's fields. Each is `{ class, value }`, and the class comes from the catalogue |
+| `id` | A unique id, set once when the record enters the spool |
+| `time` | RFC 3339 instant with up to nine fractional digits inside signed 64-bit nanoseconds |
+| `type` | `<name>@<version>`, such as `plugin.read@1`, `audit.record@1`, `cost.line@2`, or `plugin.<plugin>.<event>@<version>` |
+| `source` | `plugin://<component>/<version>` or `plugin://<component>/<version>/<deployment>` |
+| `subjects` | Plain unhashed subject ids (`tenant`, `acct`, `org`, `host`, `agent`, `session`, `turn`, `call`, `routine`, `device`); the collector keys them |
+| `traceparent` | W3C trace context (`00-<32hex>-<16hex>-<2hex>`), when the work has a trace |
+| `tracestate` | Optional W3C trace state carried alongside `traceparent` |
+| `content` | Optional consent level (`none`, `metadata` or `content`) |
+| `data` | Plain JSON fields matching the catalogue, encoded as canonical JSON on OTLP wire |
 
-`subject.trace` and `traceparent` must name the same trace when both are present. A malformed `traceparent`, an all-zero
-trace or span id, and a version of `ff` are refused. Each person, agent and session id starts with its kind and an
-underscore, such as `person_p_…`, and holds only letters, digits, underscores and hyphens. The subject therefore carries
-pseudonyms only: a raw id, an email address, an account, a token or a provider's own identifier is refused.
+`createEvent` builds one CloudEvent and validates it against the catalogue. `toOtlpLogRecord`, `fromOtlpLogRecord` and
+`toOtlpExportRequest` convert between CloudEvents JSON and OTLP/JSON `ExportLogsServiceRequest`, preserving exact
+`BigInt` nanosecond timestamps (`parseTimeToUnixNano`) and rejecting the five legacy encodings (`legacyShape`).
 
-`createEvent` fills `id` and `time`, derives `source` from the component, its version and the deployment, and takes each
-field's class from the catalogue. It throws on a type the catalogue does not declare, a missing or extra field, a
-malformed trace and a value the secret screen refuses. `validateEvent` is the same check without the throw.
+## Trace propagation
 
-## The catalogue
+`register()` continues a valid host `traceparent` (`continueTraceparent`, preserving the 32-hex trace id with a child
+span id and `tracestate`) or starts a fresh trace (`startTraceparent`). Handlers receive `call.traceparent` and
+`call.tracestate`.
 
-Each catalogue entry declares its type, version, event class and every field's class:
+`createBrickFetch(trace, { brickOrigins, brickHosts })` wraps `fetch` so requests to first-party bricks carry
+`traceparent` and `tracestate`, while requests to external services strip `traceparent`, `tracestate`, `baggage` and
+`x-request-id` (`stripTraceHeaders`).
 
-```ts
-{
-  type: "plugin.read",
-  version: 1,
-  class: "audit",
-  fields: {
-    method: { class: "metadata" },
-    // …
-    cost_usd: { class: "metadata", optional: true },
-  },
-}
-```
+## Catalogues
 
-A field's class is one of:
+`plugin-contract` ships two v2 brick catalogues (`telemetry/catalogue.json` and `telemetry/account.catalogue.json`) plus a
+copy of the shared 17-entry core catalogue (`CORE_CATALOGUE`, copied from `telemetry/contract/`):
 
-| Class | Holds |
-|---|---|
-| `metadata` | A fact about the call, such as its method, account, outcome or duration |
-| `personal` | A person's data |
-| `content` | Text a person or a provider wrote |
+| Type | Stage | When |
+|---|---|---|
+| `plugin.read@1` | `s1` | A read returned, with call metadata and `count` |
+| `plugin.plan@1` | `s1` | A planning call returned a plan without writing anything |
+| `plugin.commit@1` | `s1` | An act or commit completed |
+| `plugin.refused@1` | `s1` | A call was refused with a contract error code |
+| `account.signed_in@1` | `s1` | An account became ready |
+| `account.signed_out@1` | `s1` | An account signed out |
+| `account.needs_sign_in@1` | `s1` | An account needs a person to sign in again |
 
-An event's class is `event`, or `audit` for what records who did what, with which rights. Every event in the contract's
-catalogue is an audit event. A class belongs to the catalogue, never to a caller, so an event cannot label content as
-metadata.
+Because `account` is a denied scrub key in `CONTRACT_RULES`, every `plugin.*@1` and `account.*@1` catalogue entry
+declares `/account` as `"class": "personal", "pseudonym": "ref"` so the collector keys it in place. Plugins that emit
+domain events declare `"telemetry": { "catalogue": "telemetry/catalogue.json" }` in `capabilities`, with namespace
+`plugin.<plugin>` and types `plugin.<plugin>.<event>@<version>`. `validateBrickCatalogue` checks schema, namespace,
+unique pointers, vendor neutrality and denied metadata keys.
 
-The contract's catalogue holds:
+## Audit chains and cost lines
 
-| Type | When |
-|---|---|
-| `plugin.read` | A read returned, with the count of events and, when the provider reports it, the cost |
-| `plugin.plan` | A planning call returned a plan, without writing anything |
-| `plugin.commit` | A commit ran the plan it was given |
-| `plugin.refused` | A call was refused before it reached the provider; `outcome` is the contract's error-table code that explains why |
-| `account.signed_in` | An account signed in and became ready |
-| `account.signed_out` | An account signed out |
-| `account.needs_sign_in` | An account needs a person to sign in again |
-
-For `plugin.refused`, `outcome` is the contract's error-table code, not a sentence. For `account.*`, `reason` is a short
-code or a one-line machine reason, never a provider's prose.
-
-A changed field, or a changed meaning, is a new version of the type. A reader never guesses which version it holds.
-
-## Validation
-
-`validateEvent(event, catalogue)` answers `{ ok: true, value }` or `{ ok: false, problems }`. It refuses:
-
-- a type the catalogue does not declare;
-- a field the catalogue declares but the event leaves out;
-- a field the event carries but the catalogue does not declare, so it has no class;
-- a field whose class differs from the catalogue's;
-- a subject id that is not a pseudonym of its kind;
-- a subject whose trace differs from `traceparent`;
-- any value the contract's secret screen flags, with the kind of secret and the field path, never the value.
-
-`TELEMETRY_EVENT_SCHEMA` is the envelope alone, as a `Validator<TelemetryEvent>`, and is published as
-`dist/schemas/telemetry.event.json`.
-
-## The log
-
-`createEventLog({ path })` writes one JSON line per event, and fsyncs the line before `append` answers. The log is local,
-append-only and durable. It validates and screens every event before writing, and `append` never throws into the caller:
-
-```ts
-log.append(event) // { ok: true, id: "…" }
-log.append(untrusted) // { ok: false, reason: "invalid", problems: ["…"] }
-log.append(event) // { ok: false, reason: "unavailable" } when the disk cannot be written
-```
-
-The directory is created when it is missing, the file is created with mode `0600`, and the log has no default path: the
-host gives the plugin one under its data directory. `read()` returns every complete event, oldest first; a torn last
-line from a crash is skipped. The log does not rotate, retain or export: those are the deployment's choices, and an
-exporter reads the file.
+- **Audit (`audit.record@1`):** Every act and refusal writes a chained `audit.record@1` row (`chain`, monotonic `seq`,
+  `at`, opaque `actor` and `on_behalf_of`, `action`, `resource`, `outcome`, `reason`, `request_id`, `prev_hash` and
+  `hash = sha256(canonicalJson(row without hash))`). `appendAudit` maintains chains across process restarts, and acts fail
+  closed when the spool cannot be written.
+- **Cost (`cost.line@2`):** Provider-reported monetary charges on completed reads and commits (`plans !== true`) emit
+  18-field `cost.line@2` records (`COST_LINE_FIELDS`), validated by `validateCostLine` and carrying plain `payer` from
+  the host context. Dry-run previews (`plans: true`) carry only estimated confirmation `cost` and never emit `cost.line@2`.
 
 ## Exports
 
 | Export | Does |
 |---|---|
-| `TELEMETRY_CATALOGUE` | the contract's catalogue of plugin events |
-| `PLUGIN_EVENT_TYPES`, `PluginEventType` | the catalogue's event names and their TypeScript type |
-| `TELEMETRY_FIELD_CLASSES`, `TelemetryFieldClass` | the three field classes and their TypeScript type |
-| `TELEMETRY_EVENT_CLASSES`, `TelemetryEventClass` | `event` and `audit`, and their TypeScript type |
-| `TelemetryEventDefinition`, `TelemetryField`, `TelemetryEvent`, `TelemetryFieldValue`, `TelemetryCatalogue` | the catalogue, field, envelope and catalogue-input shapes |
-| `TelemetrySubject`, `TelemetrySource` | the pseudonymous subject, and the component, version and deployment `source` names |
-| `eventType` | the CloudEvents type of a catalogue name and version, such as `plugin.read.v1` |
-| `catalogueEvent`, `catalogueEvents` | one declared event, or every event a catalogue holds |
-| `TELEMETRY_EVENT_SCHEMA` | the CloudEvents 1.0 envelope as a `Validator<TelemetryEvent>` |
-| `validateEvent` | one event against one catalogue: the parsed event, or every problem |
-| `CreateEventInput`, `createEvent` | build one valid event, with each field's class taken from the catalogue |
-| `EventLogOptions`, `EventLog`, `EventLogAppendResult`, `createEventLog` | the local JSON Lines log, what an append answers, and its reader |
+| `canonicalJson`, `parseJson` | canonical JSON serialisation and strict parsing |
+| `isEventTime`, `isUnixNanoText`, `parseTimeToUnixNano`, `unixNanoToTime` | RFC 3339 to exact `BigInt` nanosecond conversions |
+| `AUDIT_RECORD_SCHEMA`, `auditHashInput`, `computeAuditHash`, `GENESIS_PREV_HASH`, `sealAuditRecord`, `validateAuditRecord`, `verifyAuditChain` | `audit.record@1` schema, canonical SHA-256 chain sealing and verification |
+| `AuditPrincipal`, `AuditRecord`, `AuditRecordInput`, `AuditResource`, `AuditValidationResult` | types for chained `audit.record@1` rows |
+| `COST_LINE_FIELDS`, `COST_LINE_SCHEMA`, `validateCostLine`, `CostLine`, `CostLineValidationResult` | 18-field `cost.line@2` validator and types |
+| `ACCOUNT_CATALOGUE`, `BRICK_CATALOGUE_SCHEMA`, `catalogueEvent`, `catalogueEvents`, `CONTENT_LEVELS`, `CONTRACT_CATALOGUES`, `CORE_CATALOGUE`, `EVENT_STAGES`, `EVENT_TYPE_PATTERN`, `eventType`, `isEventType`, `parseEventType`, `PLUGIN_CATALOGUE`, `PLUGIN_EVENT_TYPES`, `TELEMETRY_CATALOGUE`, `TELEMETRY_FIELD_CLASSES`, `TELEMETRY_FIELD_TYPES`, `validateBrickCatalogue` | v2 brick catalogues, core/plugin/account catalogues and type parsers |
+| `BrickCatalogue`, `BrickCatalogueEvent`, `BrickCatalogueField`, `BrickCatalogueProblem`, `BrickCatalogueResult`, `BrickCatalogueRule`, `EventContentLevel`, `EventStage`, `ParsedEventType`, `PluginEventType`, `TelemetryCatalogue`, `TelemetryEvent`, `TelemetryFieldClass`, `TelemetryFieldType` | catalogue and CloudEvent TypeScript interfaces |
+| `createEvent`, `CreateEventInput`, `TelemetrySource` | build and validate one CloudEvent 1.0 record |
+| `createEventLog`, `AppendAuditInput`, `EventLog`, `EventLogAppendAuditResult`, `EventLogAppendResult`, `EventLogOptions` | durable fsynced JSON Lines spool with chained `appendAudit` and torn-tail repair |
+| `attributeMap`, `fromOtlpLogRecord`, `legacyShape`, `logRecords`, `textOf`, `toOtlpExportRequest`, `toOtlpLogRecord`, `DecodedOtlpRecord`, `LegacyWireShape`, `OtlpAnyValue`, `OtlpExportLogsServiceRequest`, `OtlpKeyValue`, `OtlpLogRecord` | OTLP/JSON encoder, decoder and legacy-encoding detector |
+| `CONTRACT_RULES`, `isCorrelationKey`, `isDeniedKey`, `isIdentifierShaped`, `isRawIdValue`, `normaliseScrubKey`, `reduceUnknownBody`, `scrubRecordValue`, `validateCollectorAddress`, `AddressResult`, `ContractRules`, `ReducedResult` | machine-readable contract scrub, reduction and collector-address rules |
+| `TELEMETRY_EVENT_SCHEMA` | CloudEvents 1.0 spool envelope validator (`dist/schemas/telemetry.event.json`) |
+| `continueTraceparent`, `createBrickFetch`, `formatTraceparent`, `isTraceparent`, `isTracestate`, `parseTraceparent`, `PSEUDONYM_KINDS`, `startTraceparent`, `stripTraceHeaders`, `SUBJECT_KINDS`, `traceHeaders`, `traceIdOf`, `BrickFetchOptions`, `PseudonymKind`, `SubjectKind`, `TelemetrySubject`, `TraceContext` | W3C trace propagation, external header stripping and plain subject types |
+| `validateEvent` | validate one event against one or more catalogues and screen it for secrets |

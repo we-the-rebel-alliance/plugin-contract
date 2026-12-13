@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "attribute": "telemetry.content",
+  "default": "none",
+  "values": [
+    {
+      "value": "none",
+      "keeps": "The envelope, the event's identifiers and timestamps, and every field outside the catalogue's content_fields. It removes every prompt, completion, tool argument, tool result, file path and free text.",
+      "content": false
+    },
+    {
+      "value": "metadata",
+      "keeps": "The fields outside the catalogue's content_fields, including counts and sizes derived from content, but no prompt, completion, tool argument, tool result, file path or free text.",
+      "content": false
+    },
+    {
+      "value": "content",
+      "keeps": "Every field of data, including the catalogue's content_fields, because the person consented to share the content.",
+      "content": true
+    }
+  ]
+}

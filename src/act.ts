@@ -42,6 +42,10 @@ export interface ActRequest {
   readonly planId?: string
   /** Commit only: the host-signed action grant `register` verifies. */
   readonly grantToken?: string
+  /** Optional W3C traceparent propagated onto the host call. */
+  readonly traceparent?: string
+  /** Optional W3C tracestate carried alongside `traceparent`. */
+  readonly tracestate?: string
   readonly signal?: AbortSignal
 }
 
@@ -242,6 +246,8 @@ export async function act(host: ActHost, request: ActRequest): Promise<ActOutcom
         input: { planId: values.planId },
         grant: values.grantToken,
         consumer: request.consumer,
+        ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
+        ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
         ...(request.signal ? { signal: request.signal } : {}),
       },
       `${request.consumer} commits ${declared.id}`,
@@ -266,6 +272,8 @@ export async function act(host: ActHost, request: ActRequest): Promise<ActOutcom
       method: declared.preview,
       // A plugin that declares no accounts is sent no `account` (#154); one that takes an account gets the granted one.
       input: { ...(request.input ?? {}), ...(preview.accounts === "optional" ? accountInput(installed, grant.account) : {}) },
+      ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
+      ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
       ...(request.signal ? { signal: request.signal } : {}),
     },
     `${request.consumer} previews ${declared.id}`,

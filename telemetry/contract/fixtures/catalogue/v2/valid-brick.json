@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "namespace": "billing",
+  "events": [
+    {
+      "type": "billing.invoice.created@1",
+      "stage": "s2",
+      "summary": "One billing invoice created for a tenant.",
+      "fields": [
+        { "pointer": "/amount_cents", "type": "number", "class": "metadata" },
+        { "pointer": "/currency", "type": "string", "class": "metadata" },
+        { "pointer": "/invoice_id", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/tax_note", "type": "string", "class": "personal" },
+        { "pointer": "/memo", "type": "string", "class": "content" }
+      ]
+    }
+  ]
+}

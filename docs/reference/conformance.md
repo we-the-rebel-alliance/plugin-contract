@@ -47,6 +47,7 @@ under `~/.local/share`), and judges only the lines the run appended, so an earli
 | `T0.skill-name` | every skill is `<name>` or `<name>-<topic>` |
 | `T0.tools` | no text names a tool the manifest does not declare (`tools.<name>.<method>`, and `<name>_<method>` in a skill), except a name in `guestTools` |
 | `T0.pinned` | a pinned method has session evidence declared in the fixture |
+| `T0.telemetry-catalogue` | the contract catalogues and any declared `capabilities.telemetry` brick catalogue (`plugin.<plugin>.*`) validate |
 | `T0.docs-*` | every generated doc section matches the manifest |
 
 T0 reads `AGENTS.md`, `README.md`, `SUPPORTED.md`, `docs/**/*.md` and `skills/**/*.md`. A file the plugin does not ship
@@ -69,7 +70,7 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | `T1.rpc-confirmation` | a non-`read` method over RPC with an allow rule and no grant is refused (LD-5); a commit is planned first, and an unplannable commit is a warning |
 | `T1.grant-alias` | a grant for one account alias allows that alias's MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that asks is a finding and never a hang; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a bare tool operation |
 | `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, and a cursor does not cross accounts |
-| `T1.telemetry` | every event the run wrote validates against the contract's catalogue (§19), every call the run made left its read, plan, commit or refusal event, a ready account left its sign-in event, and no line carries a secret or content |
+| `T1.telemetry` | every event the run wrote validates against the contract's and plugin's catalogues (§19), every call carries `traceparent` and left its `<name>@1` event, every act and refusal left a verified chained `audit.record@1`, a ready account left its `account.signed_in@1` event, and no line carries a secret |
 | `T1.unsupported-host` | a release outside `>=2.4.1 <2.5.0` is refused with `HOST_UNTESTED` and a next step |
 
 T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
