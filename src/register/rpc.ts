@@ -11,8 +11,8 @@ import type { JsonSchema } from "../manifest.ts"
 import { callEffect, gate } from "./assertions.ts"
 import { declined, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, prepareCall, type BusReader, type CallEnvironment } from "./invoke.ts"
-import { resolveCallTrace } from "./telemetry.ts"
+import { execute, prepareCall, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 import { validate } from "./validate.ts"
 
 const FAILED = {
@@ -228,6 +228,9 @@ async function invoke(
     const resolved = await rulesOf(context, sessionID)
     trace.agent = resolved.agent
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent
+    const messageID = "msg_rpc"
+    const hostPrincipal = await resolveHostPrincipal(environment, { sessionID, agent: resolved.agent, messageID })
+    applyHostPrincipal(trace, hostPrincipal)
     const nonRead = entry.item.class !== "read"
     if (entry.item.effect === "deny") {
       throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`))
@@ -286,7 +289,6 @@ async function invoke(
       }
     }
     environment.telemetry.requireWritable(entry)
-    const messageID = "msg_rpc"
     const id = `rpc:${randomUUID()}`
     const value = await execute(
       environment,
@@ -304,6 +306,7 @@ async function invoke(
         ...(trace.tracestate === undefined ? {} : { tracestate: trace.tracestate }),
       },
       bus,
+      hostPrincipal,
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true

@@ -116,6 +116,7 @@ nav:
           - telemetry: reference/telemetry.md
           - cursor: reference/cursor.md
           - bus: reference/bus.md
+          - credentials: reference/credentials.md
           - grant: reference/grant.md
           - sign-in: reference/sign-in.md
           - outputs: reference/outputs.md

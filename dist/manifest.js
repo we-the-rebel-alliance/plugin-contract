@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   MANIFEST_SCHEMA,
   canonicalJson,
@@ -14,16 +14,30 @@ import {
   methodAccounts,
   productOf,
   readInstalledManifest
-} from "./chunks/chunk-AID7VSIK.js";
-import "./chunks/chunk-VWCUGZ54.js";
+} from "./chunks/chunk-LRP6JOZX.js";
+import "./chunks/chunk-N6MPFKM2.js";
+import "./chunks/chunk-KNCORY2W.js";
+import {
+  SCHEME_QUALIFIED,
+  hostMatches,
+  ownerOrgProblems,
+  ownerProblems,
+  thumbnailUrlProblems
+} from "./chunks/chunk-JN5DW4SU.js";
+import "./chunks/chunk-7X5ATUPA.js";
+import "./chunks/chunk-DRHSU3LQ.js";
+import "./chunks/chunk-7RS3VU57.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
+  AUDIENCES_LIMIT,
+  AUDIENCE_NAME,
   BUS_EVENTS,
   COST_CLASSES,
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
+  FLOOR_OPENCODE,
   MANIFEST_VERSION,
   MAX_BYTES_DEFAULT,
   MAX_BYTES_LIMIT,
@@ -33,7 +47,6 @@ import {
   OPENCODE_RANGE,
   OWNER_ORGS_LIMIT,
   PLUGIN_NAME,
-  SCHEME_QUALIFIED,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
@@ -43,26 +56,21 @@ import {
   THUMBNAIL_URL_MAX,
   TOOL_LIST_EVENTS,
   hostInRange,
-  hostMatches,
-  isSharePreview,
-  ownerOrgProblems,
-  ownerProblems,
-  thumbnailUrlProblems
-} from "./chunks/chunk-SLGW2JRE.js";
-import "./chunks/chunk-CCZIVGZL.js";
-import "./chunks/chunk-LFPA2GIK.js";
-import "./chunks/chunk-LWGPV2QF.js";
-import "./chunks/chunk-QGBHBWMH.js";
-import "./chunks/chunk-QRRIK3CO.js";
-import "./chunks/chunk-XHLKZLCA.js";
+  isSharePreview
+} from "./chunks/chunk-SCC75W7U.js";
+import "./chunks/chunk-4K3SASVI.js";
+import "./chunks/chunk-FNUAQW3N.js";
 export {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
+  AUDIENCES_LIMIT,
+  AUDIENCE_NAME,
   BUS_EVENTS,
   COST_CLASSES,
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
+  FLOOR_OPENCODE,
   MANIFEST_SCHEMA,
   MANIFEST_VERSION,
   MAX_BYTES_DEFAULT,

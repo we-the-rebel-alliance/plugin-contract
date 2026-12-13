@@ -3,6 +3,7 @@
  */
 export { register } from "./register/register.js";
 export type { RegisterContext, RegisterWiring, Registration } from "./register/register.js";
+export type { HostPrincipalSource } from "./register/invoke.js";
 export type { AllowedBy, CallTrace, TelemetryFailClosed, TelemetryWiring } from "./register/telemetry.js";
 export { assertHost } from "./register/host.js";
 export type { HostContext } from "./register/host.js";

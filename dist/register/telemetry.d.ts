@@ -1,12 +1,14 @@
+import type { HostPrincipal } from "../credentials.js";
 import { defaultEventLogPath } from "../internal/data-path.js";
 import type { Manifest } from "../manifest.js";
+import { type AuditPrincipal } from "../telemetry.js";
 import type { Door, MethodEntry } from "./handlers.js";
 export { defaultEventLogPath };
 /** How a call was allowed. */
 export type AllowedBy = "grant" | "ask" | "rule" | "none";
 /** Fail-closed mode for spool writes: `"acts"` (default) refuses acts only; `"all"` refuses reads and plans too. */
 export type TelemetryFailClosed = "acts" | "all";
-/** The host's telemetry wiring: spool path, component version, optional deployment, payer context and fail-closed mode. */
+/** The telemetry spool wiring a plugin passes: spool path, component version, optional deployment and fail-closed mode. */
 export interface TelemetryWiring {
     /** The JSON Lines spool. Default: `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl`. */
     readonly path?: string | undefined;
@@ -14,20 +16,10 @@ export interface TelemetryWiring {
     readonly version?: string | undefined;
     /** Optional deployment label in the event's source. Omitted unless provided. */
     readonly deployment?: string | undefined;
-    /** Plain payer id from host context, carried onto `cost.line@2` and `audit.record@1` `on_behalf_of`. */
-    readonly payer?: string | undefined;
-    /** Plain organisation id from host context. */
-    readonly org?: string | undefined;
-    /** Plan name from host context. */
-    readonly plan?: string | undefined;
-    /** App name from host context. */
-    readonly app?: string | undefined;
-    /** Plain host id from host context. */
-    readonly host?: string | undefined;
     /** Whether reads fail when the spool is unwritable (`"acts"` by default). */
     readonly failClosed?: TelemetryFailClosed | undefined;
 }
-/** What one call knows while it runs; trace, account, confirmation and host billing attributes. */
+/** What one call knows while it runs; trace, account, confirmation and host-asserted principal attributes. */
 export interface CallTrace {
     sessionID: string;
     agent: string;
@@ -36,6 +28,11 @@ export interface CallTrace {
     allowedBy: AllowedBy;
     traceparent: string;
     tracestate?: string | undefined;
+    actor?: AuditPrincipal | undefined;
+    onBehalfOf?: {
+        readonly kind: "person";
+        readonly id: string;
+    } | null | undefined;
     payer?: string | undefined;
     org?: string | undefined;
     plan?: string | undefined;
@@ -66,7 +63,9 @@ export declare function resolveCallTrace(defaults: {
     readonly sessionID: string;
     readonly agent: string;
     readonly consumer: string;
-}, wiring: TelemetryWiring | undefined, carriers: readonly unknown[], fallbackCallId?: string): CallTrace;
+}, _wiring: TelemetryWiring | undefined, carriers: readonly unknown[], fallbackCallId?: string): CallTrace;
+/** Apply a host-asserted principal strictly from the host context onto `CallTrace`. */
+export declare function applyHostPrincipal(trace: CallTrace, principal: HostPrincipal | undefined): void;
 /**
  * Build the recorder for one registration.
  *

@@ -1,5 +1,5 @@
 /**
- * A synthetic OpenCode 2.4.5 context for the register's tests: agents, tools, sessions, permission asks and the real
+ * A synthetic OpenCode 2.5.1 context for the register's tests: agents, tools, sessions, permission asks and the real
  * RPC host fake from `rpc-host.ts`.
  *
  * It follows the host where the contract depends on it: a tool's effective id is `<namespace>_<tool>` with dots in the
@@ -8,6 +8,7 @@
  * host whose behaviour the tests assert.
  */
 import { evaluate, type PermissionRule } from "../../src/access.ts"
+import type { HostPrincipal } from "../../src/credentials.ts"
 import type { RegisterContext } from "../../src/register.ts"
 import { makeRpcHost, type RpcHost } from "./rpc-host.ts"
 
@@ -55,6 +56,8 @@ export interface HarnessOptions {
   readonly agents?: readonly TestAgent[]
   readonly sessions?: Readonly<Record<string, TestSession>>
   readonly options?: Readonly<Record<string, unknown>>
+  /** Host-asserted principal attached to `ctx.principal`. */
+  readonly principal?: HostPrincipal
   /** Whether an ask is answered yes. Default true; a test that proves the refusal sets it false. */
   readonly answerAsks?: boolean
   /** Whether an ask waits for `releaseAsks`. Default false; a test that re-records or aborts while the ask waits sets it true. */
@@ -106,6 +109,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
 
   const ctx: RegisterContext = {
     ...(options.options === undefined ? {} : { options: options.options }),
+    ...(options.principal === undefined ? {} : { principal: options.principal }),
     agent: {
       async list() {
         return { data: agents.map((agent) => ({ id: agent.id, permissions: [...agent.permissions] })) }

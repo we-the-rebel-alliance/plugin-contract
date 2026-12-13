@@ -31,7 +31,7 @@ from another across releases. `checks` names the T1 checks the run actually perf
 report shows what was proven and not only what failed. `ok` is false when any finding is an error. A warning names
 something the kit could not prove. `record: true` turns a missing recording into a warning while a fixture is being
 written. `hosts` defaults to the manifest's `plugin.host.tested`; when any host is requested, the first unsupported
-release (`2.5.0`) is run as well, for the clean refusal.
+release (`2.6.0`) is run as well, for the clean refusal.
 
 `t0` is static: it reads the namespace text recorded in `fixtures/conformance.json`. `runConformance` measures it live
 from T1 instead, so the CI gate always uses the registered text. `t1` loads the plugin on one OpenCode release. `runConformance` runs T0, the declaration and its recordings, and
@@ -58,29 +58,31 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | Check | Proves |
 |---|---|
 | `T1.load` | the package's server entry imports and exports `Plugin.define({ id, setup })` |
-| `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.4.5 are installed as the plugin repository's devDependencies |
+| `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.5.1 are installed as the plugin repository's devDependencies |
 | `T1.host-unavailable` | T1 ran on Node 24 or Bun; on Node 22 the embedded host cannot parse `await using`, and this is an error |
 | `T1.id` | the plugin's id is `capabilities.plugin.name` |
 | `T1.doors` | every non-MCP method is an agent tool with permission `<name>.<method>` and an RPC method under id `<name>`, and nothing else is registered |
 | `T1.methods` | on a register method, the declared `description` and `input` are the live agent tool's; `input` is the full tool input, including `account` and a commit's `{ planId }`. Pass-through MCP rows are the vendor's tools, which T1 does not load, so it does not check their claims. |
 | `T1.permissions` | the access matrix holds for every real primary agent at `all`, `ask-changes` and `read-only` (a plugin whose methods are all reads has one matrix, so only `all` is run), using the one `effectFor` from `./access` |
+| `T1.policies` | an operator OpenCode `policies` `deny` (`{ action: "tool.use", resource: "*", effect: "deny" }`) blocks every wired door (agent tool, Code Mode, RPC and MCP) even when session rules allow |
 | `T1.codemode` | every tool is exposed to Code Mode, and only a declared pinned method is pinned |
 | `T1.events` | the one RPC registration carries exactly the manifest's bus events |
 | `T1.pinned-budget` | a pinned tool's signature is within about 1,000 tokens |
 | `T1.rpc-confirmation` | a non-`read` method over RPC with an allow rule and no grant is refused (LD-5); a commit is planned first, and an unplannable commit is a warning |
+| `T1.replay-safe` | replaying a completed `planId` commit returns the first result idempotently without re-executing |
 | `T1.grant-alias` | a grant for one account alias allows that alias's MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that asks is a finding and never a hang; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a bare tool operation |
 | `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, and a cursor does not cross accounts |
-| `T1.telemetry` | every event the run wrote validates against the contract's and plugin's catalogues (§19), every call carries `traceparent` and left its `<name>@1` event, every act and refusal left a verified chained `audit.record@1`, a ready account left its `account.signed_in@1` event, and no line carries a secret |
-| `T1.unsupported-host` | a release outside `>=2.4.1 <2.5.0` is refused with `HOST_UNTESTED` and a next step |
+| `T1.telemetry` | every event the run wrote validates against the contract's and plugin's catalogues (§19), every record carries a valid W3C `traceparent`, every call left its `<name>@1` event, every act and refusal left a verified chained `audit.record@1` whose `actor` and `on_behalf_of` match the host-asserted principal, a ready account left its `account.signed_in@1` event, and no line carries a secret |
+| `T1.unsupported-host` | a release outside `>=2.4.5 <2.6.0` is refused with `HOST_UNTESTED` and a next step |
 
 T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
-`dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.4.5 host: it creates a session, prompts once so the
+`dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.5.1 host: it creates a session, prompts once so the
 plugin instance activates, waits for the plugin list, and records the real `ctx` registrations. It imports no private
 OpenCode code. The host harness lives in `src/internal/host/` and is owned by conformance; `plugin-kit` is to import this module rather than carry a copy. It
-handles the six 2.4 behaviours standard §8 lists: activation before the first RPC, the embedded host never running
+handles the six 2.4+ behaviours standard §8 lists: activation before the first RPC, the embedded host never running
 automations, no `experimental.schedule`, MCP `server/discover` with 401/403 final, nested Code Mode call ids, and a
 turn's first tool step arriving before the start. A plugin repository carries `@opencode/plugin` and `@opencode/sdk`
-2.4.5 as devDependencies (standard §3); `dist/` still bundles neither.
+2.5.1 as devDependencies (standard §3); `dist/` still bundles neither.
 
 ## The declaration
 

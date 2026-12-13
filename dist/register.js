@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,55 +6,54 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-AWHFUUPU.js";
+} from "./chunks/chunk-JGXFV7GS.js";
 import {
   verifyGrant
-} from "./chunks/chunk-WDUFBWHZ.js";
-import "./chunks/chunk-64LK2YZF.js";
+} from "./chunks/chunk-EZNG7S5P.js";
+import "./chunks/chunk-ITNAD5UE.js";
 import {
   shortfallOf
-} from "./chunks/chunk-FAXE7RFF.js";
+} from "./chunks/chunk-5LLZSRGA.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-OGCYO2VJ.js";
+} from "./chunks/chunk-YTKS437R.js";
 import {
   manifestHash
-} from "./chunks/chunk-AID7VSIK.js";
-import "./chunks/chunk-VWCUGZ54.js";
+} from "./chunks/chunk-LRP6JOZX.js";
+import "./chunks/chunk-N6MPFKM2.js";
+import "./chunks/chunk-KNCORY2W.js";
 import {
-  MAX_BYTES_DEFAULT,
-  errorCodeOf,
-  hostInRange
-} from "./chunks/chunk-SLGW2JRE.js";
-import "./chunks/chunk-CCZIVGZL.js";
-import "./chunks/chunk-LFPA2GIK.js";
+  errorCodeOf
+} from "./chunks/chunk-JN5DW4SU.js";
+import "./chunks/chunk-7X5ATUPA.js";
 import {
-  DEFAULT_ALIAS,
   SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-F7CDJPSS.js";
+} from "./chunks/chunk-XIFSCQIC.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-YSP4ZL22.js";
+} from "./chunks/chunk-ERTRCEQ5.js";
+import {
+  DEFAULT_ALIAS,
+  resolveCredential,
+  resourceToken
+} from "./chunks/chunk-3FSEXG5E.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-JENR6R2W.js";
+} from "./chunks/chunk-M3MLTHAK.js";
 import {
   problemsOf
-} from "./chunks/chunk-LWGPV2QF.js";
-import {
-  secretKinds
-} from "./chunks/chunk-QGBHBWMH.js";
+} from "./chunks/chunk-DRHSU3LQ.js";
 import {
   array,
   fromJSONSchema,
@@ -63,8 +62,15 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-QRRIK3CO.js";
-import "./chunks/chunk-XHLKZLCA.js";
+} from "./chunks/chunk-7RS3VU57.js";
+import {
+  MAX_BYTES_DEFAULT,
+  hostInRange
+} from "./chunks/chunk-SCC75W7U.js";
+import {
+  secretKinds
+} from "./chunks/chunk-4K3SASVI.js";
+import "./chunks/chunk-FNUAQW3N.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
@@ -203,7 +209,7 @@ function planStore(options = {}) {
     const at = now();
     for (const [id, plan] of plans) if (plan.expires <= at) plans.delete(id);
   };
-  const same = (plan, reservation) => plan.reserved === reservation.token && !plan.used;
+  const same = (plan, reservation) => plan.reserved === reservation.token && (!plan.used || plan.completed !== void 0);
   return {
     record(answer, account, method) {
       prune();
@@ -229,9 +235,18 @@ function planStore(options = {}) {
       prune();
       const plan = plans.get(planId);
       if (plan === void 0) return { ok: false, code: "PLAN_INVALID", problems: [`there is no plan '${planId}'; plan again and commit with the planId it answers`] };
-      if (plan.used || plan.reserved !== void 0) return { ok: false, code: "PLAN_USED", problems: [`the plan '${planId}' is already reserved or used; plan again to make a new one`] };
+      if (plan.reserved !== void 0 || plan.used && plan.completed === void 0) {
+        return { ok: false, code: "PLAN_USED", problems: [`the plan '${planId}' is already reserved or used; plan again to make a new one`] };
+      }
       if (plan.method !== method) return { ok: false, code: "PLAN_INVALID", problems: [`the plan '${planId}' commits ${plan.method}, not ${method}`] };
-      const reservation = { planId, method, account: plan.account, answer: plan.answer, token: randomUUID() };
+      const reservation = {
+        planId,
+        method,
+        account: plan.account,
+        answer: plan.answer,
+        token: randomUUID(),
+        ...plan.used && plan.completed !== void 0 ? { replayedResult: structuredClone(plan.completed.result) } : {}
+      };
       plan.reserved = reservation.token;
       return { ok: true, reservation };
     },
@@ -250,11 +265,22 @@ function planStore(options = {}) {
         return { ok: false, code: "PLAN_INVALID", problems: [`the plan '${reservation.planId}' expired before its handler started; plan again`] };
       }
       prune();
-      if (plan.used) return { ok: false, code: "PLAN_USED", problems: [`the plan '${reservation.planId}' was already used; plan again`] };
       if (plan.reserved !== reservation.token) return { ok: false, code: "PLAN_USED", problems: [`the plan '${reservation.planId}' is no longer reserved by this call; plan again`] };
+      if (plan.used && plan.completed === void 0) return { ok: false, code: "PLAN_USED", problems: [`the plan '${reservation.planId}' was already used; plan again`] };
       plan.used = true;
       plan.reserved = void 0;
-      return { ok: true, account: plan.account, answer: plan.answer };
+      return {
+        ok: true,
+        account: plan.account,
+        answer: plan.answer,
+        ...plan.completed !== void 0 ? { replayedResult: structuredClone(plan.completed.result) } : {}
+      };
+    },
+    complete(reservation, result) {
+      const plan = plans.get(reservation.planId);
+      if (plan !== void 0 && plan.used && plan.completed === void 0) {
+        plan.completed = { result: structuredClone(result) };
+      }
     },
     get size() {
       prune();
@@ -399,7 +425,7 @@ function shapes(name, method, item, handler) {
 
 // src/register/invoke.ts
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring) {
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal) {
   return {
     name: manifest.plugin.name,
     manifest,
@@ -410,8 +436,15 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     access,
     agents,
     telemetry,
-    telemetryWiring
+    telemetryWiring,
+    options,
+    integration,
+    principal
   };
+}
+async function resolveHostPrincipal(environment, input) {
+  if (environment.principal === void 0) return void 0;
+  return typeof environment.principal === "function" ? await environment.principal(input) : environment.principal;
 }
 function checkedInput(entry, raw) {
   if (!plain3(raw)) refuse("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes.");
@@ -481,10 +514,37 @@ function failureOf(entry, error) {
   if (own) return own;
   return refusal("UNAVAILABLE", `${entry.name} failed: ${reasonOf(error)}`, "Try again; if it keeps failing, check the plugin's status.");
 }
-async function execute(environment, entry, prepared, call, bus) {
+function containsSecretValue(value, secret) {
+  if (secret === "") return false;
+  try {
+    return JSON.stringify(value)?.includes(secret) ?? false;
+  } catch {
+    return false;
+  }
+}
+async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
+  let replayedResult = void 0;
   if (prepared.reservation !== void 0) {
     const taken = environment.plans.consume(prepared.reservation);
     if (!taken.ok) throw new RegisterError(refusal(taken.code, taken.problems.join("; "), "Plan again, then commit with the new planId it answers."));
+    replayedResult = taken.replayedResult;
+  }
+  if (replayedResult !== void 0) {
+    return structuredClone(replayedResult);
+  }
+  let resolvedCredential;
+  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account);
+  if (accountProfile !== void 0) {
+    const cred = resolveCredential(accountProfile);
+    if (!cred.ok) {
+      throw new RegisterError(refusal("NEEDS_SIGN_IN", cred.problems[0] ?? `${prepared.account} credential is missing`, "Supply the account credential and try again."));
+    }
+    resolvedCredential = cred.value;
+  }
+  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && entry.item.class !== "read" && (hostPrincipal?.onBehalfOf === void 0 || hostPrincipal.onBehalfOf === null)) {
+    throw new RegisterError(
+      refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
+    );
   }
   try {
     const value = checkedOutput(
@@ -493,6 +553,8 @@ async function execute(environment, entry, prepared, call, bus) {
         ...call,
         account: prepared.account,
         ...prepared.plan === void 0 ? {} : { plan: prepared.plan },
+        ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+        ...resolvedCredential === void 0 ? {} : { credential: resolvedCredential },
         bus: bus(),
         unguardedAgents: async () => {
           try {
@@ -500,9 +562,22 @@ async function execute(environment, entry, prepared, call, bus) {
           } catch (error) {
             return { ok: false, error: reasonOf(error) };
           }
-        }
+        },
+        resourceToken: (audience, tokenOptions) => resourceToken(audience, {
+          manifest: environment.manifest,
+          options: environment.options,
+          integration: environment.integration,
+          sessionID: call.sessionID,
+          account: prepared.account,
+          traceparent: call.traceparent,
+          ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+          ...tokenOptions
+        })
       })
     );
+    if (resolvedCredential !== void 0 && containsSecretValue(value, resolvedCredential.secret)) {
+      throw new RegisterError(refusal("SCHEMA_VIOLATION", `${environment.name}.${entry.name} returned an answer containing an account credential`, "Report it to the plugin's maintainers."));
+    }
     if (entry.item.plans === true) {
       const answer = value;
       const recorded = environment.plans.record(answer, prepared.account, entry.commit ?? entry.name);
@@ -510,6 +585,9 @@ async function execute(environment, entry, prepared, call, bus) {
         throw new RegisterError(refusal(recorded.code, recorded.problems.join("; "), "Answer a plan a copy can carry, at most 64 KB of JSON; preview everything the commit writes."));
       }
       return publicPlan(recorded.planId, answer);
+    }
+    if (prepared.reservation !== void 0) {
+      environment.plans.complete(prepared.reservation, value);
     }
     return value;
   } catch (error) {
@@ -593,18 +671,6 @@ function extractTraceFields(carriers) {
   }
   return { traceparent: startTraceparent() };
 }
-function extractHostField(carriers, key) {
-  for (const carrier of carriers) {
-    if (!plain4(carrier)) continue;
-    const direct = nonEmpty(carrier[key]);
-    if (direct !== void 0) return direct;
-    if (plain4(carrier["_meta"])) {
-      const nested = nonEmpty(carrier["_meta"][key]);
-      if (nested !== void 0) return nested;
-    }
-  }
-  return void 0;
-}
 function requestIdFrom(carriers, fallbackId) {
   for (const carrier of carriers) {
     if (!plain4(carrier)) continue;
@@ -617,13 +683,8 @@ function requestIdFrom(carriers, fallbackId) {
   }
   return `req_${randomUUID2().replaceAll("-", "")}`;
 }
-function resolveCallTrace(defaults, wiring, carriers, fallbackCallId) {
+function resolveCallTrace(defaults, _wiring, carriers, fallbackCallId) {
   const { traceparent, tracestate } = extractTraceFields(carriers);
-  const payer = extractHostField(carriers, "payer") ?? nonEmpty(wiring?.payer);
-  const org = extractHostField(carriers, "org") ?? nonEmpty(wiring?.org);
-  const plan = extractHostField(carriers, "plan") ?? nonEmpty(wiring?.plan);
-  const app = extractHostField(carriers, "app") ?? nonEmpty(wiring?.app);
-  const host = extractHostField(carriers, "host") ?? nonEmpty(wiring?.host);
   const requestId = requestIdFrom(carriers, fallbackCallId);
   return {
     sessionID: defaults.sessionID,
@@ -633,13 +694,27 @@ function resolveCallTrace(defaults, wiring, carriers, fallbackCallId) {
     allowedBy: "none",
     traceparent: traceparent ?? startTraceparent(),
     ...tracestate === void 0 ? {} : { tracestate },
-    ...payer === void 0 ? {} : { payer },
-    ...org === void 0 ? {} : { org },
-    ...plan === void 0 ? {} : { plan },
-    ...app === void 0 ? {} : { app },
-    ...host === void 0 ? {} : { host },
     requestId
   };
+}
+function applyHostPrincipal(trace, principal) {
+  if (principal === void 0) return;
+  if (nonEmpty(principal.actor?.id) !== void 0) {
+    trace.actor = { kind: principal.actor.kind, id: safeText(principal.actor.id, "unknown") };
+  }
+  if (principal.onBehalfOf !== void 0) {
+    trace.onBehalfOf = principal.onBehalfOf !== null && nonEmpty(principal.onBehalfOf.id) !== void 0 ? { kind: "person", id: principal.onBehalfOf.id.trim() } : null;
+  }
+  const payer = principal.onBehalfOf !== null && principal.onBehalfOf !== void 0 && nonEmpty(principal.onBehalfOf.id) !== void 0 ? principal.onBehalfOf.id.trim() : principal.actor?.kind === "person" && nonEmpty(principal.actor.id) !== void 0 ? principal.actor.id.trim() : void 0;
+  if (payer !== void 0) trace.payer = payer;
+  const org = nonEmpty(principal.org);
+  if (org !== void 0) trace.org = org;
+  const plan = nonEmpty(principal.plan);
+  if (plan !== void 0) trace.plan = plan;
+  const app = nonEmpty(principal.app);
+  if (app !== void 0) trace.app = app;
+  const host = nonEmpty(principal.host);
+  if (host !== void 0) trace.host = host;
 }
 function countOf(value) {
   return plain4(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
@@ -674,10 +749,10 @@ function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trac
       if (amount === void 0 || quantity2 === void 0 || meter2 === void 0) continue;
       const unitPrice2 = item["unit_price"] === null ? null : finiteNumber(item["unit_price"]) ?? (quantity2 > 0 ? amount / quantity2 : null);
       out.push({
-        payer: nonEmpty(item["payer"]) ?? baseContext.payer,
-        org: nonEmpty(item["org"]) ?? baseContext.org,
-        plan: nonEmpty(item["plan"]) ?? baseContext.plan,
-        app: nonEmpty(item["app"]) ?? baseContext.app,
+        payer: baseContext.payer,
+        org: baseContext.org,
+        plan: baseContext.plan,
+        app: baseContext.app,
         service: nonEmpty(item["service"]) ?? pluginName,
         meter: meter2,
         quantity: quantity2,
@@ -689,7 +764,7 @@ function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trac
         model: nonEmpty(item["model"]) ?? nonEmpty(rawCost["model"]) ?? null,
         price_version: nonEmpty(item["price_version"]) ?? defaultVersion,
         request_id: nonEmpty(item["request_id"]) ?? baseContext.request_id,
-        host: nonEmpty(item["host"]) ?? baseContext.host,
+        host: baseContext.host,
         agent: nonEmpty(item["agent"]) ?? baseContext.agent,
         session: nonEmpty(item["session"]) ?? baseContext.session
       });
@@ -850,8 +925,8 @@ function createRegisterTelemetry(manifest, wiring) {
           record: {
             chain: `plugin:${name}`,
             at: now,
-            actor: { kind: "agent", id: safeText(call.trace.agent, "unknown") },
-            on_behalf_of: nonEmpty(call.trace.payer) !== void 0 ? { kind: "person", id: call.trace.payer.trim() } : null,
+            actor: call.trace.actor ?? { kind: "agent", id: safeText(call.trace.agent, "unknown") },
+            on_behalf_of: call.trace.onBehalfOf ?? null,
             action: `plugin.${name}.${call.entry.name}`,
             resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText(call.trace.account, "default")}` },
             outcome: auditOutcome,
@@ -995,6 +1070,9 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     const resolved = await rulesOf(context, sessionID);
     trace.agent = resolved.agent;
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent;
+    const messageID = "msg_rpc";
+    const hostPrincipal = await resolveHostPrincipal(environment, { sessionID, agent: resolved.agent, messageID });
+    applyHostPrincipal(trace, hostPrincipal);
     const nonRead = entry.item.class !== "read";
     if (entry.item.effect === "deny") {
       throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`));
@@ -1050,7 +1128,6 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       }
     }
     environment.telemetry.requireWritable(entry);
-    const messageID = "msg_rpc";
     const id = `rpc:${randomUUID3()}`;
     const value = await execute(
       environment,
@@ -1068,7 +1145,8 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         traceparent: trace.traceparent,
         ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
       },
-      bus
+      bus,
+      hostPrincipal
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -1170,6 +1248,12 @@ function toolRegistrations(environment, context, bus) {
       let effect = "allow";
       let recorded = false;
       try {
+        const hostPrincipal = await resolveHostPrincipal(environment, {
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          messageID: callContext.messageID
+        });
+        applyHostPrincipal(trace, hostPrincipal);
         prepared = prepareCall(entry, raw, environment.accounts, environment.plans);
         trace.account = prepared.account;
         try {
@@ -1183,7 +1267,7 @@ function toolRegistrations(environment, context, bus) {
         });
         trace.allowedBy = effect === "ask" ? "ask" : "rule";
         environment.telemetry.requireWritable(entry);
-        const value = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus);
+        const value = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal);
         recorded = true;
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value });
         const text = textAnswerOf(value);
@@ -1251,9 +1335,32 @@ async function withCleanup(cleanup, action) {
     throw error;
   }
 }
+var SPOOFED_WIRING_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal"];
+var SPOOFED_TELEMETRY_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal", "org", "plan", "app", "host"];
+function assertNoSpoofedPrincipal(name, wiring) {
+  const rawWiring = wiring;
+  for (const key of SPOOFED_WIRING_KEYS) {
+    if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== void 0) {
+      throw new Error(
+        `OPTIONS_INVALID: ${name} cannot assert ${key} in register wiring; only the host asserts the principal. Next step: remove ${key} from register wiring.`
+      );
+    }
+  }
+  const rawTelemetry = wiring.telemetry;
+  if (rawTelemetry !== void 0 && typeof rawTelemetry === "object" && rawTelemetry !== null) {
+    for (const key of SPOOFED_TELEMETRY_KEYS) {
+      if (Object.hasOwn(rawTelemetry, key) && rawTelemetry[key] !== void 0) {
+        throw new Error(
+          `OPTIONS_INVALID: ${name} cannot assert telemetry.${key}; only the host asserts the principal. Next step: remove telemetry.${key} from register wiring.`
+        );
+      }
+    }
+  }
+}
 async function register(context, manifest, handlers, wiring = {}) {
   const name = manifest.plugin.name;
   assertPluginName(name);
+  assertNoSpoofedPrincipal(name, wiring);
   const options = context.options ?? {};
   const accounts = accountsFor(manifest, options);
   const access = await applyAccess(context, { manifest, options });
@@ -1263,7 +1370,7 @@ async function register(context, manifest, handlers, wiring = {}) {
   }
   return withCleanup([() => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
-    const environment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry);
+    const environment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal);
     let bus;
     const writer = () => bus;
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);
@@ -1287,7 +1394,7 @@ async function register(context, manifest, handlers, wiring = {}) {
 function assertHost(context, manifest) {
   if (hostInRange(context.app.version) || context.options?.["allowUntestedHost"] === true) return;
   throw new Error(
-    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.4.5, or set allowUntestedHost.`
+    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.5.1, or set allowUntestedHost.`
   );
 }
 export {

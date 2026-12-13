@@ -316,10 +316,11 @@ method and its declared operations for the granted account. A handler's inner ca
 the preview method. The plugin's `register` reserves the plan first, then verifies the grant, then runs the handler once
 with the plan handler's copied full answer as `call.plan`.
 
-**One plan, once.** A plan expires after 15 minutes and commits once. A second commit is `PLAN_USED`; a replayed grant is
+**Replay-safe commits.** A plan expires after 15 minutes and executes once. A repeated commit of a completed `planId`
+returns the first result idempotently without re-executing; an in-flight or failed commit is `PLAN_USED`; a replayed grant is
 `GRANT_INVALID`; an unknown or expired `planId` is `PLAN_INVALID`; a commit through another method is `PLAN_INVALID`. A
-refusal before the handler runs releases the plan; the handler's start consumes it, so a failed handler still used the
-plan. A `planId` from before a plugin reload is unknown to the new instance.
+refusal before the handler runs releases the plan; the handler's start consumes it. A `planId` from before a plugin
+reload is unknown to the new instance.
 
 The commit's answer is checked like a preview's: `trust`, its size, `output` against the act's output schema, and its
 account.
@@ -447,7 +448,7 @@ Every failure reads `CODE: What happened. Next step: What to do.` The one table 
 | `SOURCE_UNKNOWN` | the plugin itself reported no such source; check the source id against the installed manifest (`read` reports an undeclared source as `UNAVAILABLE`) |
 | `PERMISSION_DENIED` | the grant, consumer, scope, manifest hash or access level does not cover it, or the person declined the change. Show the next step as it is and stop: do not retry, do not widen the grant, and do not look for another tool, session or address for the same change (P0-4) |
 | `PLAN_INVALID` | the plan expired, is unknown, or does not belong to the commit method; preview again |
-| `PLAN_USED` | the plan was already committed; preview again, because a plan commits once |
+| `PLAN_USED` | the plan is already in flight or failed after starting; preview again |
 | `GRANT_INVALID` | the action grant did not verify; confirm again. The precise `GRANT_CODES` value is for logs |
 | `HOST_UNTESTED` | the plugin refused an OpenCode release outside its range; update or pin |
 | `OPTIONS_INVALID` | the plugin's options cannot be read; fix the configuration |

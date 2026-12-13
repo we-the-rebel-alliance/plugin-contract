@@ -148,7 +148,7 @@ export async function register(ctx: Plugin.Context, manifest: Manifest, options:
 ```
 
 - `registerAccounts(ctx, request)` takes any context with `integration.transform` and `mcp.transform` (the editors
-  from `@opencode/plugin` 2.4.5 are wider; the module's structural types are assignable to them).
+  from `@opencode/plugin` 2.5.1 are wider; the module's structural types are assignable to them).
 - It registers one integration or MCP server per alias, and the plugin's auth methods for integrations, with the
   integration id filled in.
 - It returns `{ mechanism, accounts: [{ alias, name }], problems }`. A transform that throws is recorded in `problems`
@@ -375,3 +375,4 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `statusAnswer`, `StatusInput`, `StatusAnswer` | the whole `status` answer from the manifest, the versions, the account states, the problems and the unguarded agents |
 | `signInPage`, `SignInPageInput`, `SignInBrand` | one self-contained callback page (neutral by default, or in the deployment's brand), its input, and its brand shape |
 | `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryTrace`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |
+| `resolveCredential`, `AccountCredentialValue`, `CredentialSource` | resolve an alias's hosted workspace credential (`env` or `pasted`) cleanly without storing secrets in manifests |

@@ -1,23 +1,25 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   AUDIT_SCHEMA,
   auditReport,
   renderAuditReport
-} from "./chunks/chunk-DECEUEBT.js";
-import "./chunks/chunk-64LK2YZF.js";
-import "./chunks/chunk-OGCYO2VJ.js";
-import "./chunks/chunk-AID7VSIK.js";
-import "./chunks/chunk-VWCUGZ54.js";
-import "./chunks/chunk-SLGW2JRE.js";
-import "./chunks/chunk-CCZIVGZL.js";
-import "./chunks/chunk-LFPA2GIK.js";
-import "./chunks/chunk-F7CDJPSS.js";
-import "./chunks/chunk-YSP4ZL22.js";
-import "./chunks/chunk-JENR6R2W.js";
-import "./chunks/chunk-LWGPV2QF.js";
-import "./chunks/chunk-QGBHBWMH.js";
-import "./chunks/chunk-QRRIK3CO.js";
-import "./chunks/chunk-XHLKZLCA.js";
+} from "./chunks/chunk-RSBHJVRU.js";
+import "./chunks/chunk-ITNAD5UE.js";
+import "./chunks/chunk-YTKS437R.js";
+import "./chunks/chunk-LRP6JOZX.js";
+import "./chunks/chunk-N6MPFKM2.js";
+import "./chunks/chunk-KNCORY2W.js";
+import "./chunks/chunk-JN5DW4SU.js";
+import "./chunks/chunk-7X5ATUPA.js";
+import "./chunks/chunk-XIFSCQIC.js";
+import "./chunks/chunk-ERTRCEQ5.js";
+import "./chunks/chunk-3FSEXG5E.js";
+import "./chunks/chunk-M3MLTHAK.js";
+import "./chunks/chunk-DRHSU3LQ.js";
+import "./chunks/chunk-7RS3VU57.js";
+import "./chunks/chunk-SCC75W7U.js";
+import "./chunks/chunk-4K3SASVI.js";
+import "./chunks/chunk-FNUAQW3N.js";
 export {
   AUDIT_SCHEMA,
   auditReport,

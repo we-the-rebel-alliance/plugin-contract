@@ -263,13 +263,15 @@ describe("register: input, account and output", () => {
     assert.deepEqual(planned, { method: "send_message", note: "private" }, "the commit receives the plan handler's full answer as call.plan")
   })
 
-  test("a commit's own input schema is not used: the contract's { planId } is", async () => {
+  test("a commit's own input schema is not used: the contract's { planId } is, and replay returns the first result without re-executing", async () => {
     const h = makeHarness()
-    await register(h.ctx, demo, handlers({ send_message: handler({ input: {}, output: SENT, run: async () => ({ sent: true }) }) }))
+    let calls = 0
+    await register(h.ctx, demo, handlers({ send_message: handler({ input: {}, output: SENT, run: async () => { calls += 1; return { sent: true } } }) }))
     const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context())
     const planId = (plan.output as { planId: string }).planId
     assert.deepEqual((await h.tools.get("demo_send_message")!.tool.execute({ planId }, context())).output, { sent: true })
-    await assert.rejects(h.tools.get("demo_send_message")!.tool.execute({ planId }, context()), /PLAN_USED/)
+    assert.deepEqual((await h.tools.get("demo_send_message")!.tool.execute({ planId }, context())).output, { sent: true })
+    assert.equal(calls, 1)
   })
 
   test("a commit runs as the plan's account: a deny on personal is not skipped", async () => {
@@ -303,23 +305,25 @@ describe("register: input, account and output", () => {
     await assert.rejects(h.tools.get("demo_send_message")!.tool.execute({ planId: "not-a-plan" }, context()), /PLAN_INVALID: .*no plan/)
   })
 
-  test("a plan commits once, and only through the method its plan named", async () => {
+  test("a plan replays idempotently, and only through the method its plan named", async () => {
     const own = value((m) => {
       m.methods["plan_archive"] = { class: "read", accounts: "none", plans: true }
       m.methods["archive_message"] = { class: "write", accounts: "none", commits: "plan_archive" }
     })
     const h = makeHarness()
+    let sent = 0
     await register(h.ctx, own, handlers({
       plan_send: handler({ run: async () => ({ method: "send_message" }) }),
       plan_archive: handler({ run: async () => ({ method: "archive_message" }) }),
-      send_message: handler({ output: SENT, run: async () => ({ sent: true }) }),
+      send_message: handler({ output: SENT, run: async () => { sent += 1; return { sent: true } } }),
       archive_message: handler({ input: EMPTY, output: OBJECT, run: async () => ({ archived: true }) }),
     }))
     const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context())
     const sentPlan = (plan.output as { planId: string }).planId
     await assert.rejects(h.tools.get("demo_archive_message")!.tool.execute({ planId: sentPlan }, context()), /PLAN_INVALID: .*commits send_message/)
     assert.deepEqual((await h.tools.get("demo_send_message")!.tool.execute({ planId: sentPlan }, context())).output, { sent: true })
-    await assert.rejects(h.tools.get("demo_send_message")!.tool.execute({ planId: sentPlan }, context()), /PLAN_USED/)
+    assert.deepEqual((await h.tools.get("demo_send_message")!.tool.execute({ planId: sentPlan }, context())).output, { sent: true })
+    assert.equal(sent, 1)
   })
 
   test("a plan is refused when it names a method that does not commit it", async () => {
@@ -697,7 +701,10 @@ describe("register: door 3", () => {
     h.setHoldAsks(false)
     assert.deepEqual(await h.rpc.call("demo", "send_message", { sessionID: "s1", input: second }), { sent: true })
     assert.equal(sent, 2)
-    await assert.rejects(h.rpc.call("demo", "send_message", { sessionID: "s1", input: first }), /PLAN_USED/)
+    h.releaseAsks()
+    const replaying = h.rpc.call("demo", "send_message", { sessionID: "s1", input: first })
+    assert.deepEqual(await replaying, { sent: true })
+    assert.equal(sent, 2, "replaying the first planId over RPC returns the first result without re-executing")
   })
 
   test("an aborted ask releases the plan and the abandoned call never runs the handler", async () => {
@@ -840,14 +847,16 @@ describe("register: door 3", () => {
 
 describe("register: the host gate", () => {
   test("a supported host starts; an unsupported one refuses with HOST_UNTESTED unless allowUntestedHost is set", () => {
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.4.5" }, options: {} }, demo))
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.4.9" } }, demo))
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.5.1" }, options: {} }, demo))
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.5.9" } }, demo))
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.4.5" } }, demo), "2.4.5 is retained as a temporary 1-release compatibility floor")
     assert.throws(
-      () => assertHost({ app: { version: "2.5.0" }, options: {} }, demo),
-      /^Error: HOST_UNTESTED: demo supports >=2\.4\.1 <2\.5\.0, and OpenCode 2\.5\.0 is outside it\. Next step: install OpenCode 2\.4\.5, or set allowUntestedHost\.$/,
+      () => assertHost({ app: { version: "2.6.0" }, options: {} }, demo),
+      /^Error: HOST_UNTESTED: demo supports >=2\.4\.5 <2\.6\.0, and OpenCode 2\.6\.0 is outside it\. Next step: install OpenCode 2\.5\.1, or set allowUntestedHost\.$/,
     )
-    assert.throws(() => assertHost({ app: { version: "2.4.0" } }, demo), /HOST_UNTESTED/)
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.5.0" }, options: { allowUntestedHost: true } }, demo))
+    assert.throws(() => assertHost({ app: { version: "2.5.0" } }, demo), /HOST_UNTESTED/)
+    assert.throws(() => assertHost({ app: { version: "2.4.4" } }, demo), /HOST_UNTESTED/)
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.6.0" }, options: { allowUntestedHost: true } }, demo))
   })
 })
 

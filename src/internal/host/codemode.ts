@@ -3,11 +3,27 @@
  *
  * The outer call's id is the tool call's id; every tool a Code Mode script calls from inside gets a fresh one, so a log
  * or a permission ask can be traced to the inner call and its input. The harness hands out contexts in the shape
- * `Tool.Context` has in 2.4.5 (`id`, `sessionID`, `agent`, `messageID`, `codemode`), with strings where the host brands
+ * `Tool.Context` has in 2.5.1 (`id`, `sessionID`, `agent`, `messageID`, `codemode`), with strings where the host brands
  * them.
  */
 
-/** The fields of a tool call the harness reads, matching `Tool.Context` in 2.4.5. */
+/** Pinned Psychoscript runtime versions for confined Code Mode execution (`#186`). */
+export const PSYCHOSCRIPT_PIN = Object.freeze({
+  npm: "0.16.0",
+  rust: "0.9.0",
+  opencode: "2.5.1",
+} as const)
+
+/** Confined scripting invariants enforced by Psychoscript: no ambient network, filesystem or eval. */
+export const PSYCHOSCRIPT_CONFINEMENT: {
+  readonly blockedGlobals: readonly string[]
+  readonly hostFunctionsOnly: true
+} = Object.freeze({
+  blockedGlobals: Object.freeze("fetch fs process Bun require import eval Function globalThis".split(" ")),
+  hostFunctionsOnly: true,
+})
+
+/** The fields of a tool call the harness reads, matching `Tool.Context` in 2.5.1. */
 export interface ToolCallLike {
   readonly id: string
   readonly sessionID: string

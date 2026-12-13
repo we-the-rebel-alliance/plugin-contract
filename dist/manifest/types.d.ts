@@ -7,16 +7,22 @@
  */
 /** The manifest's wire version. Independent of the package's semver (contract §4). */
 export declare const MANIFEST_VERSION: 1;
-/** The OpenCode range a v0 manifest declares (D7). A plugin outside it refuses to start with `HOST_UNTESTED`. */
-export declare const OPENCODE_RANGE: ">=2.4.1 <2.5.0";
-/** The release the v0 contract is built and tested against (D7). */
-export declare const TESTED_OPENCODE: "2.4.5";
+/** The OpenCode range a v0 manifest declares (D7, #184, #186). Allows 2.5.1+ target and temporary 2.4.5 1-release floor. */
+export declare const OPENCODE_RANGE: ">=2.4.5 <2.6.0";
+/** The primary OpenCode release the v0 contract is built and tested against (D8, #184). */
+export declare const TESTED_OPENCODE: "2.5.1";
+/** Temporary 1-release compatibility floor retained while host master transitions to v0.1.0 (#186). Removed in v0.7.0. */
+export declare const FLOOR_OPENCODE: "2.4.5";
 /**
- * True when `version` is inside the v0 OpenCode range (`>=2.4.1 <2.5.0`). A plugin refuses to start outside it with
- * `HOST_UNTESTED`, unless `allowUntestedHost` is set. The conformance kit's unsupported-host check and `register`'s
- * `assertHost` both read this one predicate.
+ * True when `version` is inside the v0 OpenCode range (`>=2.5.1 <2.6.0`, plus the temporary `2.4.5` 1-release floor).
+ * A plugin refuses to start outside it with `HOST_UNTESTED`, unless `allowUntestedHost` is set. The conformance kit's
+ * unsupported-host check and `register`'s `assertHost` both read this one predicate.
  */
 export declare function hostInRange(version: string): boolean;
+/** A service audience a plugin requests short-lived resource tokens for (decision 0055). */
+export declare const AUDIENCE_NAME: RegExp;
+/** The most service audiences one plugin manifest may declare. */
+export declare const AUDIENCES_LIMIT: 16;
 /** A plugin's name: 1–31 lowercase letters or digits, no hyphen, which separates an account alias (§3). */
 export declare const PLUGIN_NAME: RegExp;
 /** An app-only key: `x-<app>`, lowercase, ignored by every other app. */
@@ -106,9 +112,9 @@ export interface Icon {
 }
 /** The OpenCode range and the releases the plugin was tested on (§4, D7). */
 export interface HostRange {
-    /** Exactly `>=2.4.1 <2.5.0` in v0. */
+    /** Exactly `>=2.4.5 <2.6.0` in v0.6 (2.5.1 primary target plus temporary 2.4.5 1-release floor). */
     readonly opencode: typeof OPENCODE_RANGE;
-    /** The releases CI ran. It includes `2.4.5`. */
+    /** The releases CI ran. It includes `2.5.1`. */
     readonly tested: readonly string[];
 }
 /** A plugin's identity (§3, §4). */
@@ -124,6 +130,11 @@ export interface PluginInfo {
     readonly icons: readonly Icon[];
     readonly host: HostRange;
 }
+/** Per-user write attribution declaration for an account-taking plugin (#172, #186). */
+export interface AccountAttribution {
+    readonly kind: "none" | "on_behalf_of";
+    readonly header?: string | undefined;
+}
 /** How accounts work for a plugin that signs in (§5). */
 export interface AccountsInfo {
     /** Where the credentials live. */
@@ -134,6 +145,8 @@ export interface AccountsInfo {
     } | undefined;
     /** The scheme a probe's owner id uses, such as `mailto`. */
     readonly owner: string;
+    /** Optional per-user attribution requirement, satisfied strictly by the host-asserted principal. */
+    readonly attribution?: AccountAttribution | undefined;
 }
 /**
  * The hosts a plugin contacts (§4): the endpoints it reads from and acts on, and the OAuth authorisation server and
@@ -388,6 +401,8 @@ export interface Manifest {
     readonly plugin: PluginInfo;
     /** How accounts work. Absent: the plugin signs in to nothing. */
     readonly accounts?: AccountsInfo | undefined;
+    /** Service audiences this plugin requests short-lived resource tokens for via `resourceToken(audience)`. */
+    readonly audiences?: readonly string[] | undefined;
     /** The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none. */
     readonly egress?: Egress | undefined;
     /** JSON Schema 2020-12 of the plugin's options. It must include `access`. */

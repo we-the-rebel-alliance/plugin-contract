@@ -33,10 +33,10 @@ ten cells. A row whose `Status` is `supported` must also have a Release at that 
 `"ok": true` and `SHA256SUMS`. A mismatch fails with `SUPPORTED.row` and the plugin and cell, and a missing Release file
 fails with `SUPPORTED.release`. The requests are public and read only; `GITHUB_TOKEN` raises GitHub's rate limit.
 
-A tag released before this contract's tested release lists the release it ran on, such as `2.4.1`. The script validates
+A tag released before this contract's tested release lists the release it ran on, such as `2.4.5`. The script validates
 each manifest with `checkManifest(..., { allowHistoricalTested: true })`, so every `tested` entry must be a release
-inside `OPENCODE_RANGE`, but none need be `2.4.5`; every other rule still applies. That lets the matrix pass while Wave 2
-bumps each plugin to the `2.4.5` baseline.
+inside its declared prior or current range, and every other rule still applies. That lets the matrix pass while
+plugins upgrade onto the `2.5.1` baseline.
 
 A private repository cannot be read with that token. A row whose repository is named in
 `.github/supported-private.json`, with a reason, is skipped with a `SUPPORTED.private` warning. The file currently names

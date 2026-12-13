@@ -28,3 +28,5 @@ export { ACCOUNT_STATES, accountStatus, accountStatuses, IDENTITY_MAX, NO_ACCOUN
 export type { AccountCredential, AccountIdentity, AccountSignal, AccountState, AccountStatus, Shortfall, ShortfallFix, StatusAnswer, StatusInput } from "./accounts/status.js";
 export { createAccountTelemetry } from "./accounts/telemetry.js";
 export type { AccountEventType, AccountTelemetry, AccountTelemetryTrace, AccountTelemetryWiring } from "./accounts/telemetry.js";
+export { resolveCredential } from "./credentials.js";
+export type { AccountCredentialValue, CredentialSource } from "./credentials.js";

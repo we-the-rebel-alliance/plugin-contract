@@ -83,10 +83,19 @@ const eventsOf = (path: string): TelemetryEvent[] => createEventLog({ path }).re
 
 describe("register: decision 0053 spool events, trace propagation, audit chains, and cost lines", () => {
   test("read, plan, and commit emit <name>@1 with plain subjects, traceparent, chained audit.record@1, and 18-field cost.line@2", async () => {
-    const h = makeHarness()
+    const h = makeHarness({
+      principal: {
+        actor: { kind: "agent", id: "build" },
+        onBehalfOf: { kind: "person", id: "acct_payer_1" },
+        org: "org_1",
+        plan: "pro",
+        app: "notes",
+        host: "host_1",
+      },
+    })
     const path = logPath()
     await register(h.ctx, demo(), handlers(), {
-      telemetry: { path, version: "1.2.3", deployment: "test", payer: "acct_payer_1", org: "org_1", plan: "pro", app: "notes", host: "host_1" },
+      telemetry: { path, version: "1.2.3", deployment: "test" },
     })
 
     const input = { cursor: "ghp_abcdefghijklmnop1234" }
@@ -350,7 +359,9 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
   })
 
   test("dry-run plans: true preview does not emit cost.line@2 and trace/requestId carriers isolate safely", async () => {
-    const h = makeHarness()
+    const h = makeHarness({
+      principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "acct_1" } },
+    })
     const path = logPath()
     await register(
       h.ctx,
@@ -363,7 +374,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
           run: async () => ({ sent: true, cost: { usd: 0.75 } }),
         }),
       }),
-      { telemetry: { path, version: "1.2.3", payer: "acct_1" } },
+      { telemetry: { path, version: "1.2.3" } },
     )
 
     const validTrace = "00-abcdef0123456789abcdef0123456789-1111222233334444-01"
@@ -394,5 +405,41 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     assert.equal(events[0]!.tracestate, "good=1")
     const audit = events[3]!.data as unknown as AuditRecord
     assert.match(audit.request_id ?? "", /^req_/)
+  })
+
+  test("refuses plugin-supplied payer, actor or on_behalf_of in register wiring and ignores handler-supplied cost payer", async () => {
+    const h = makeHarness({
+      principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "acct_real_host" } },
+    })
+    const path = logPath()
+    await assert.rejects(
+      register(h.ctx, demo(), handlers(), { telemetry: { path, payer: "acct_spoofed" } } as never),
+      /OPTIONS_INVALID: .*cannot assert telemetry\.payer/,
+    )
+    await assert.rejects(
+      register(h.ctx, demo(), handlers(), { principal: { actor: { kind: "person", id: "spoof" } } } as never),
+      /OPTIONS_INVALID: .*cannot assert principal/,
+    )
+    await register(
+      h.ctx,
+      demo(),
+      handlers({
+        events_list: handler({
+          run: async (_input, call) => {
+            assert.deepEqual(call.principal?.onBehalfOf, { kind: "person", id: "acct_real_host" })
+            return {
+              account: "default",
+              events: [],
+              cost: { lines: [{ payer: "acct_spoofed_by_handler", meter: "api.read", quantity: 1, cost: 0.1 }] },
+            }
+          },
+        }),
+      }),
+      { telemetry: { path, version: "1.2.3" } },
+    )
+    await h.tools.get("demo_events_list")!.tool.execute({}, context())
+    const costEvent = eventsOf(path).find((e) => e.type === "cost.line@2")
+    assert.ok(costEvent)
+    assert.equal((costEvent.data as { payer?: unknown }).payer, "acct_real_host")
   })
 })

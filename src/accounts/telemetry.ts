@@ -19,6 +19,7 @@ import {
   createEventLog,
   isTraceparent,
   isTracestate,
+  startTraceparent,
   type EventLog,
   type TelemetryEvent,
   type TelemetrySource,
@@ -98,8 +99,8 @@ export function createAccountTelemetry(manifest: Manifest, wiring?: AccountTelem
   return {
     record(statuses, trace) {
       if (log === undefined) return
-      const traceparent = trace?.traceparent !== undefined && isTraceparent(trace.traceparent) ? trace.traceparent : undefined
-      const tracestate = traceparent !== undefined && trace?.tracestate !== undefined && isTracestate(trace.tracestate) ? trace.tracestate : undefined
+      const traceparent = trace?.traceparent !== undefined && isTraceparent(trace.traceparent) ? trace.traceparent : startTraceparent()
+      const tracestate = trace?.traceparent !== undefined && isTraceparent(trace.traceparent) && trace?.tracestate !== undefined && isTracestate(trace.tracestate) ? trace.tracestate : undefined
       for (const status of statuses) {
         if (!isAlias(status.alias)) continue
         const previous = seen.get(status.alias)

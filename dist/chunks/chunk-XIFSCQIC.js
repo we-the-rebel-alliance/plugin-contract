@@ -1,18 +1,26 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   createEvent,
   createEventLog
-} from "./chunk-YSP4ZL22.js";
+} from "./chunk-ERTRCEQ5.js";
+import {
+  DEFAULT_ALIAS,
+  accountLabel,
+  accountName,
+  aliasProblem,
+  isAlias
+} from "./chunk-3FSEXG5E.js";
 import {
   isTraceparent,
-  isTracestate
-} from "./chunk-JENR6R2W.js";
-import {
-  secretKinds
-} from "./chunk-QGBHBWMH.js";
+  isTracestate,
+  startTraceparent
+} from "./chunk-M3MLTHAK.js";
 import {
   fromJSONSchema
-} from "./chunk-QRRIK3CO.js";
+} from "./chunk-7RS3VU57.js";
+import {
+  secretKinds
+} from "./chunk-4K3SASVI.js";
 
 // src/accounts/sign-in-page.ts
 var HTML_ESCAPES = {
@@ -67,27 +75,6 @@ ${brandBlock}<h1>${title}</h1>
 </body>
 </html>
 `;
-}
-
-// src/accounts/alias.ts
-var DEFAULT_ALIAS = "default";
-var ALIAS_PATTERN = /^[a-z][a-z0-9]{0,31}$/;
-function isAlias(value) {
-  return typeof value === "string" && ALIAS_PATTERN.test(value);
-}
-function aliasProblem(value, where = "the account alias") {
-  if (typeof value !== "string") return `${where} must be a string`;
-  if (!ALIAS_PATTERN.test(value)) return `${where} must match ${ALIAS_PATTERN.source}: one lowercase letter, then up to 31 lowercase letters or digits`;
-  return void 0;
-}
-
-// src/accounts/names.ts
-function accountName(plugin, alias) {
-  if (!isAlias(alias)) throw new Error(`accounts: "${alias}" is not an account alias`);
-  return alias === DEFAULT_ALIAS ? plugin : `${plugin}-${alias}`;
-}
-function accountLabel(title, alias) {
-  return alias === DEFAULT_ALIAS ? title : `${title} (${alias})`;
 }
 
 // src/accounts/profiles.ts
@@ -447,8 +434,8 @@ function createAccountTelemetry(manifest, wiring) {
   return {
     record(statuses, trace) {
       if (log === void 0) return;
-      const traceparent = trace?.traceparent !== void 0 && isTraceparent(trace.traceparent) ? trace.traceparent : void 0;
-      const tracestate = traceparent !== void 0 && trace?.tracestate !== void 0 && isTracestate(trace.tracestate) ? trace.tracestate : void 0;
+      const traceparent = trace?.traceparent !== void 0 && isTraceparent(trace.traceparent) ? trace.traceparent : startTraceparent();
+      const tracestate = trace?.traceparent !== void 0 && isTraceparent(trace.traceparent) && trace?.tracestate !== void 0 && isTracestate(trace.tracestate) ? trace.tracestate : void 0;
       for (const status of statuses) {
         if (!isAlias(status.alias)) continue;
         const previous = seen.get(status.alias);
@@ -481,13 +468,7 @@ function createAccountTelemetry(manifest, wiring) {
 }
 
 export {
-  DEFAULT_ALIAS,
-  ALIAS_PATTERN,
-  isAlias,
-  aliasProblem,
   signInPage,
-  accountName,
-  accountLabel,
   localIdentity,
   accountsOf,
   hasAccount,

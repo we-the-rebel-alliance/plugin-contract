@@ -37,7 +37,7 @@ function stubRun(status: unknown): HostRun {
   const calls: { method: string; ok: boolean }[] = [{ method: "status", ok: true }]
   return {
     host: "embedded-sdk",
-    version: "2.4.5",
+    version: "2.5.1",
     tools: [],
     agents: [],
     asks: [],
@@ -45,6 +45,9 @@ function stubRun(status: unknown): HostRun {
     async call(method: string): Promise<RpcAnswer> {
       calls.push({ method, ok: true })
       return { ok: true, output: status }
+    },
+    async invokeTool(permission: string): Promise<RpcAnswer> {
+      return { ok: true, output: { permission } }
     },
     async session() {
       return "ses_telemetry"
@@ -81,9 +84,21 @@ describe("T1.telemetry: accounts and audit chains", () => {
     rmSync(path, { force: true })
     const start = telemetryStart(manifest)
     append(path, createEvent({ type: "plugin.read@1", source: SOURCE, traceparent: TRACEPARENT, fields: CALL_DATA }))
-    append(path, createEvent({ type: "account.signed_in@1", source: SOURCE, subjects: { acct: "mailto:work@example.test" }, fields: { account: "work", state: "ready" } }))
+    append(path, createEvent({ type: "account.signed_in@1", source: SOURCE, traceparent: TRACEPARENT, subjects: { acct: "mailto:work@example.test" }, fields: { account: "work", state: "ready" } }))
 
     assert.deepEqual(await telemetryFindings(manifest, stubRun({ accounts: [{ alias: "work", state: "ready" }] }), start), [])
+  })
+
+  test("an event without W3C traceparent in the spool is refused", async () => {
+    const manifest = manifestOf()
+    const path = defaultEventLogPath(manifest.plugin.name)
+    rmSync(path, { force: true })
+    const start = telemetryStart(manifest)
+    append(path, createEvent({ type: "plugin.read@1", source: SOURCE, traceparent: TRACEPARENT, fields: CALL_DATA }))
+    append(path, createEvent({ type: "account.signed_in@1", source: SOURCE, subjects: { acct: "mailto:work@example.test" }, fields: { account: "work", state: "ready" } }))
+
+    const findings = await telemetryFindings(manifest, stubRun({ accounts: [{ alias: "work", state: "ready" }] }), start)
+    assert.ok(findings.some((f) => f.id === "T1.telemetry" && f.message.includes("missing a valid W3C traceparent")))
   })
 
   test("a broken audit.record@1 chain is refused", async () => {
@@ -123,5 +138,35 @@ describe("T1.telemetry: accounts and audit chains", () => {
 
     const findings = await telemetryFindings(manifest, stubRun({ accounts: [] }), start)
     assert.ok(findings.some((f) => f.id === "T1.telemetry" && f.message.includes("failed verification")))
+  })
+
+  test("audit.record@1 that spoofs actor or on_behalf_of against host-asserted principal is refused", async () => {
+    const manifest = manifestOf()
+    const path = defaultEventLogPath(manifest.plugin.name)
+    rmSync(path, { force: true })
+    const start = telemetryStart(manifest)
+    append(path, createEvent({ type: "plugin.read@1", source: SOURCE, traceparent: TRACEPARENT, fields: CALL_DATA }))
+    const spoofed = sealAuditRecord({
+      chain: "plugin:fixture",
+      seq: 1,
+      at: "2026-12-03T16:12:00Z",
+      actor: { kind: "person", id: "acct_spoofed_actor" },
+      on_behalf_of: { kind: "person", id: "acct_spoofed_person" },
+      action: "plugin.fixture.send_message",
+      resource: { type: "plugin_method", id: "fixture.send_message:work" },
+      outcome: "allowed",
+      reason: null,
+      request_id: "req_12345678",
+      prev_hash: GENESIS_PREV_HASH,
+    })
+    append(path, createEvent({ type: "audit.record@1", source: SOURCE, traceparent: TRACEPARENT, fields: spoofed as unknown as Record<string, unknown> }))
+
+    const runWithPrincipal: HostRun = {
+      ...stubRun({ accounts: [] }),
+      principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "acct_host_truth" } },
+    }
+    const findings = await telemetryFindings(manifest, runWithPrincipal, start)
+    assert.ok(findings.some((f) => f.id === "T1.telemetry" && f.message.includes("actor")))
+    assert.ok(findings.some((f) => f.id === "T1.telemetry" && f.message.includes("on_behalf_of")))
   })
 })

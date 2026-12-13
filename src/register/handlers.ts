@@ -8,6 +8,7 @@
  */
 import type { UnguardedAgentsResult } from "../access/agents.ts"
 import type { Bus } from "../bus.ts"
+import type { AccountCredentialValue, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.ts"
 import type { JsonSchema, Manifest, MethodItem } from "../manifest.ts"
 import { refuse } from "./errors.ts"
 import { inputSchemaProblems, outputSchemaProblems, PLAN_OUTPUT, toolInputSchema } from "./validate.ts"
@@ -39,6 +40,12 @@ export interface MethodCall {
   readonly bus: Bus
   /** The agents whose own rules are wider than a generated rule, asked when the call needs them. */
   unguardedAgents(): Promise<UnguardedAgentsResult>
+  /** Host-asserted principal for this call; absent when the host did not supply one. Never settable by a plugin. */
+  readonly principal?: HostPrincipal | undefined
+  /** Resolved hosted workspace credential for the call's account alias, when configured (#172). */
+  readonly credential?: AccountCredentialValue | undefined
+  /** Host-neutral short-lived `resource+jwt` token accessor for an audience declared in `capabilities.audiences`. */
+  readonly resourceToken?: ((audience: string, options?: ResourceTokenCallOptions) => Promise<ResourceTokenResult>) | undefined
   readonly door: Door
 }
 

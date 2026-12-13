@@ -1,8 +1,8 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   traceHeaders
-} from "./chunks/chunk-JENR6R2W.js";
-import "./chunks/chunk-XHLKZLCA.js";
+} from "./chunks/chunk-M3MLTHAK.js";
+import "./chunks/chunk-FNUAQW3N.js";
 
 // src/sign-in/methods.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -115,7 +115,7 @@ function readData(answer) {
     return {
       refused: refused(
         "OpenCode answered without a data envelope",
-        "Check that this is an OpenCode 2.4.5 server, then try again."
+        "Check that this is an OpenCode 2.5.1 server, then try again."
       )
     };
   }
@@ -266,7 +266,7 @@ function createSignIn(options) {
       const read = readData(answered);
       if ("refused" in read) return read.refused;
       if (!Array.isArray(read.data)) {
-        return refused("OpenCode answered the integration list with no list", "Check that this is an OpenCode 2.4.5 server, then try again.");
+        return refused("OpenCode answered the integration list with no list", "Check that this is an OpenCode 2.5.1 server, then try again.");
       }
       const found = read.data.find((entry) => plain2(entry) && entry["id"] === integration);
       if (found === void 0) {

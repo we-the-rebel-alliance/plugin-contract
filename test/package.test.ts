@@ -2,20 +2,29 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS } from "../src/index.ts"
+import { PSYCHOSCRIPT_PIN } from "../src/internal/host/codemode.ts"
 import { validator } from "../src/internal/validator.ts"
 import * as z from "zod"
 
 describe("the package", () => {
-  test("is @we-the-rebel-alliance/plugin-contract at 0.5.0, and exports outputs rather than registry", () => {
+  test("is @we-the-rebel-alliance/plugin-contract at 0.6.0, and exports outputs and credentials", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
     assert.equal(pkg.name, "@we-the-rebel-alliance/plugin-contract")
-    assert.equal(pkg.version, "0.5.0")
+    assert.equal(pkg.version, "0.6.0")
     assert.equal(pkg.repository.url, "git+https://github.com/we-the-rebel-alliance/plugin-contract.git")
     assert.deepEqual(pkg.exports["./outputs"], { types: "./dist/outputs.d.ts", default: "./dist/outputs.js" })
     assert.deepEqual(pkg.exports["./catalog"], { types: "./dist/catalog.d.ts", default: "./dist/catalog.js" })
+    assert.deepEqual(pkg.exports["./credentials"], { types: "./dist/credentials.d.ts", default: "./dist/credentials.js" })
     assert.equal(pkg.exports["./registry"], undefined)
     assert.equal(pkg.exports["./list"], undefined)
     assert.equal(pkg.exports["./broker-client"], undefined)
+  })
+
+  test("pins Psychoscript 0.16.0 matching OpenCode 2.5.1 @opencode/codemode", () => {
+    const psycho = JSON.parse(readFileSync(new URL("../node_modules/psychoscript/package.json", import.meta.url), "utf8"))
+    const codemode = JSON.parse(readFileSync(new URL("../node_modules/@opencode/codemode/package.json", import.meta.url), "utf8"))
+    assert.equal(psycho.version, PSYCHOSCRIPT_PIN.npm)
+    assert.equal(codemode.dependencies.psychoscript, PSYCHOSCRIPT_PIN.npm)
   })
 
   test("implements contract version 1 and reads it", () => {

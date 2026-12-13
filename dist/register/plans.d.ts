@@ -20,6 +20,8 @@ export interface PlanReservation {
     /** The plan handler's full answer, which the commit handler receives as `call.plan`. */
     readonly answer: unknown;
     readonly token: string;
+    /** Present when replaying an already-completed planId; returns without re-executing the handler. */
+    readonly replayedResult?: unknown;
 }
 /** A recorded plan's minted id, or why the handler's answer cannot be stored. */
 export type PlanRecord = {
@@ -36,6 +38,7 @@ export type PlanConsume = {
     readonly ok: true;
     readonly account: string;
     readonly answer: unknown;
+    readonly replayedResult?: unknown;
 } | PlanRefusal;
 /** The per-instance plan ledger. */
 export interface PlanStore {
@@ -45,12 +48,14 @@ export interface PlanStore {
      * JSON is over {@link PLAN_MAX_BYTES}, is refused with `PLAN_INVALID` and nothing is stored.
      */
     record(answer: unknown, account: string, method: string): PlanRecord;
-    /** Reserve a live, available plan for `method`. A reserved or used plan is refused; the reservation is synchronous. */
+    /** Reserve a live, available (or idempotently completed) plan for `method`. Concurrent or failed plans are refused. */
     reserve(planId: string, method: string): PlanReserve;
     /** Release a reservation after a refusal before the handler runs. Another call's handle is ignored. */
     release(reservation: PlanReservation): void;
     /** Mark a reservation used immediately before its handler runs, answering its account and the plan's answer. */
     consume(reservation: PlanReservation): PlanConsume;
+    /** Record the validated output of a completed commit so replays return it without re-executing. */
+    complete(reservation: PlanReservation, result: unknown): void;
     /** The number of live plans, for tests and diagnostics. */
     readonly size: number;
 }

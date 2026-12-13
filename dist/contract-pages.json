@@ -28,6 +28,7 @@
   "docs/reference/catalog.md",
   "docs/reference/conformance.md",
   "docs/reference/contract.md",
+  "docs/reference/credentials.md",
   "docs/reference/cursor.md",
   "docs/reference/events.md",
   "docs/reference/grant.md",

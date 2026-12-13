@@ -1,18 +1,18 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   ALIAS_PATTERN
-} from "./chunk-F7CDJPSS.js";
+} from "./chunk-3FSEXG5E.js";
 import {
   validator
-} from "./chunk-LWGPV2QF.js";
-import {
-  secretKinds
-} from "./chunk-QGBHBWMH.js";
+} from "./chunk-DRHSU3LQ.js";
 import {
   _enum,
   object,
   string
-} from "./chunk-QRRIK3CO.js";
+} from "./chunk-7RS3VU57.js";
+import {
+  secretKinds
+} from "./chunk-4K3SASVI.js";
 
 // src/bus/definition.ts
 var BUS_EVENTS = ["changed", "status", "account"];

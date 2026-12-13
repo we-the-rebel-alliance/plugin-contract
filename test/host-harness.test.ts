@@ -5,7 +5,7 @@ import type { Tool } from "@opencode/schema/tool"
 import { automationApi, createAutomation, runAutomation, type AutomationApi, type AutomationSpec } from "../src/internal/host/automation.ts"
 import type { ToolCallLike } from "../src/internal/host/codemode.ts"
 import { waitForActivation } from "../src/internal/host/activation.ts"
-import { createCodeMode } from "../src/internal/host/codemode.ts"
+import { createCodeMode, PSYCHOSCRIPT_CONFINEMENT, PSYCHOSCRIPT_PIN } from "../src/internal/host/codemode.ts"
 import { assertFailure } from "../src/internal/host/index.ts"
 import { connectMcpServer } from "../src/internal/host/mcp.ts"
 import { TurnLog } from "../src/internal/host/turn.ts"
@@ -148,5 +148,35 @@ describe("the host harness's real 2.4 types", () => {
     // automation's own; the harness accepts that call structurally as `run?(id) => { id }`.
     const withRun: AutomationApi = { create, run: async (id: string) => ({ id }) }
     assert.equal(typeof withRun.run, "function")
+  })
+})
+
+describe("Psychoscript confinement (#186)", () => {
+  test("pinned Psychoscript script can call only declared host functions and cannot reach network, fs, process, or eval", async () => {
+    assert.equal(PSYCHOSCRIPT_PIN.npm, "0.16.0")
+    assert.equal(PSYCHOSCRIPT_PIN.rust, "0.9.0")
+    const { Host, Runtime } = await import("psychoscript")
+    const runtime = Runtime.make({
+      globals: () => ({
+        tools: {
+          demo: {
+            ping: Host.fn((args) => ({ pong: args[0] ?? null }), { type: "sync" }),
+          },
+        },
+      }),
+    })
+    const allowed = await runtime.execute("tools.demo.ping('ok')")
+    assert.equal(allowed.ok, true)
+    if (allowed.ok) assert.deepEqual(allowed.value, { pong: "ok" })
+
+    for (const globalName of ["fetch", "fs", "process", "Bun", "globalThis"]) {
+      const probe = await runtime.execute(`typeof ${globalName}`)
+      assert.equal(probe.ok, true, `${globalName} probe evaluates cleanly`)
+      if (probe.ok) assert.equal(probe.value, "undefined", `${globalName} is confined (undefined)`)
+    }
+    for (const blocked of ["eval('1')", "Function('return 1')()", "require('node:fs')", "require('node:http')", "import('node:fs')", "fetch('https://example.test')"]) {
+      const result = await runtime.execute(blocked)
+      assert.equal(result.ok, false, `${blocked} is refused in Psychoscript`)
+    }
   })
 })
