@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
 import {
   ACCOUNT_STATES,
   ALIAS_PATTERN,
@@ -24,13 +24,13 @@ import {
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-QAVCXDPC.js";
-import "./chunks/chunk-CGNSOG7B.js";
-import "./chunks/chunk-IIVZAWQ7.js";
-import "./chunks/chunk-4RNXXYWX.js";
-import "./chunks/chunk-PLIGXT35.js";
-import "./chunks/chunk-WCYLXFXK.js";
-import "./chunks/chunk-Z2HZIRBK.js";
+} from "./chunks/chunk-F7CDJPSS.js";
+import "./chunks/chunk-YSP4ZL22.js";
+import "./chunks/chunk-JENR6R2W.js";
+import "./chunks/chunk-LWGPV2QF.js";
+import "./chunks/chunk-QGBHBWMH.js";
+import "./chunks/chunk-QRRIK3CO.js";
+import "./chunks/chunk-XHLKZLCA.js";
 export {
   ACCOUNT_STATES,
   ALIAS_PATTERN,
