@@ -1,54 +1,48 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-WDUFBWHZ.js";
+} from "./chunk-EZNG7S5P.js";
 import {
   acceptAnswer
-} from "./chunk-S2DCYQ7W.js";
+} from "./chunk-L6VRTKXS.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-OGCYO2VJ.js";
+} from "./chunk-HTDCFARX.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-AID7VSIK.js";
+} from "./chunk-LRP6JOZX.js";
+import {
+  paramSchemaProblems
+} from "./chunk-N6MPFKM2.js";
 import {
   checkOutput
-} from "./chunk-VWCUGZ54.js";
+} from "./chunk-KNCORY2W.js";
 import {
-  BUS_EVENTS,
   ERROR_CODES,
   GAP_REASONS,
-  METHOD_CLASSES,
-  OPENCODE_RANGE,
   PAGE,
   REFUSAL_REASONS,
   eventHash,
-  hostInRange,
   isEventKindIn,
   ownerProblems,
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-SLGW2JRE.js";
-import {
-  paramSchemaProblems
-} from "./chunk-LFPA2GIK.js";
+} from "./chunk-JN5DW4SU.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
-  aliasProblem,
-  defaultEventLogPath,
-  isAlias
-} from "./chunk-F7CDJPSS.js";
+  defaultEventLogPath
+} from "./chunk-RWO4SPLJ.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -57,16 +51,26 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-YSP4ZL22.js";
+} from "./chunk-ERTRCEQ5.js";
+import {
+  aliasProblem,
+  isAlias
+} from "./chunk-R2IIDSOU.js";
 import {
   isTraceparent
-} from "./chunk-JENR6R2W.js";
-import {
-  secretKinds
-} from "./chunk-QGBHBWMH.js";
+} from "./chunk-M3MLTHAK.js";
 import {
   fromJSONSchema
-} from "./chunk-QRRIK3CO.js";
+} from "./chunk-7RS3VU57.js";
+import {
+  BUS_EVENTS,
+  METHOD_CLASSES,
+  OPENCODE_RANGE,
+  hostInRange
+} from "./chunk-SCC75W7U.js";
+import {
+  secretKinds
+} from "./chunk-4K3SASVI.js";
 
 // src/conformance.ts
 import { resolve as resolve2 } from "node:path";
@@ -11147,6 +11151,15 @@ async function waitForActivation(options) {
 }
 
 // src/internal/host/codemode.ts
+var PSYCHOSCRIPT_PIN = Object.freeze({
+  npm: "0.16.0",
+  rust: "0.9.0",
+  opencode: "2.5.1"
+});
+var PSYCHOSCRIPT_CONFINEMENT = Object.freeze({
+  blockedGlobals: Object.freeze("fetch fs process Bun require import eval Function globalThis".split(" ")),
+  hostFunctionsOnly: true
+});
 function createCodeMode(session, options = {}) {
   let counter = 0;
   const used = /* @__PURE__ */ new Set();
@@ -11327,7 +11340,7 @@ async function load(specifier) {
 }
 async function pluginEntry(directory) {
   const host = await load(PLUGIN_HOST);
-  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.4.5 as a devDependency, and run T1 again");
+  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.5.1 as a devDependency, and run T1 again");
   const resolved = host.resolve({ directory });
   if (resolved.server === void 0) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, 'add an exports["./server"] entry or an index.js to the plugin');
   return { entry: resolved.server, module: await host.load(resolved.server) };
@@ -11368,9 +11381,10 @@ async function createHost(options) {
   }
   const sdk = await load(SDK);
   if (sdk === void 0) {
-    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.4.5");
+    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.5.1");
   }
   const tools = [];
+  const toolExecutors = /* @__PURE__ */ new Map();
   let namespace;
   let rpc;
   let assertAction;
@@ -11379,6 +11393,10 @@ async function createHost(options) {
   let setupError;
   let setupDone = false;
   const pluginOptions = options.options ?? {};
+  const hostPrincipal = options.principal === null ? void 0 : options.principal ?? {
+    actor: { kind: "agent", id: options.agent ?? "build" },
+    onBehalfOf: { kind: "person", id: "acct_conformance_host" }
+  };
   const wrapper = {
     id: definition.id,
     async setup(context) {
@@ -11404,6 +11422,9 @@ async function createHost(options) {
                       const at = tools.findIndex((tool) => tool.permission === recorded.permission);
                       if (at === -1) tools.push(recorded);
                       else tools[at] = recorded;
+                      if (typeof registration["execute"] === "function" && recorded.permission !== "") {
+                        toolExecutors.set(recorded.permission, registration["execute"]);
+                      }
                       return editorTarget["add"](registration);
                     };
                   }
@@ -11450,6 +11471,7 @@ async function createHost(options) {
       const proxy = new Proxy(real, {
         get(target, property) {
           if (property === "options") return pluginOptions;
+          if (property === "principal" && hostPrincipal !== void 0) return hostPrincipal;
           if (property === "tool") return toolProxy;
           if (property === "rpc") return rpcProxy;
           if (property === "permission") return permissionProxy;
@@ -11474,7 +11496,10 @@ async function createHost(options) {
   try {
     host = await sdk.OpenCode.create({
       plugins: [wrapper],
-      config: { directory: options.directory },
+      config: {
+        directory: options.directory,
+        ...options.policies === void 0 ? {} : { content: JSON.stringify({ policies: options.policies }) }
+      },
       app: { name: "opencode", version: options.version },
       log: { level: "error", emit: () => void 0 }
     });
@@ -11519,6 +11544,7 @@ async function createHost(options) {
     agents,
     asks,
     calls,
+    ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
     ...refusal === void 0 ? {} : { refusal },
     ...failure === void 0 ? {} : { failure },
     ...sessionID === void 0 ? {} : { sessionID },
@@ -11533,6 +11559,32 @@ async function createHost(options) {
         const code = error2.data?.code ?? error2.type ?? "UNAVAILABLE";
         calls.push({ method, ok: false });
         return { ok: false, code, message: error2.message ?? String(cause) };
+      }
+    },
+    async invokeTool(permission, input, invokeOptions = {}) {
+      const executor = toolExecutors.get(permission);
+      if (executor === void 0) {
+        return { ok: false, code: "UNAVAILABLE", message: `no tool executor registered for ${permission}` };
+      }
+      const id = invokeOptions.sessionID ?? (await host.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: invokeOptions.rules ?? [] })).id;
+      const method = permission.startsWith(`${definition.id}.`) ? permission.slice(definition.id.length + 1) : permission;
+      try {
+        const raw = await executor(input, {
+          sessionID: id,
+          agent: options.agent ?? "build",
+          messageID: "msg_conformance_tool",
+          id: `call_conformance_${Date.now()}`,
+          signal: new AbortController().signal,
+          codemode: invokeOptions.codemode ?? false,
+          progress: async () => void 0
+        });
+        const output = raw !== null && typeof raw === "object" && "output" in raw ? raw.output : raw;
+        calls.push({ method, ok: true });
+        return { ok: true, output };
+      } catch (cause) {
+        const failure2 = assertFailure(cause);
+        calls.push({ method, ok: false });
+        return { ok: false, code: failure2.ok ? "UNAVAILABLE" : failure2.code, message: failure2.ok ? "" : failure2.message };
       }
     },
     async session(rules) {
@@ -11566,6 +11618,9 @@ function emptyRun(options, entry, failure) {
     calls: [],
     failure,
     async call() {
+      return { ok: false, code: "UNAVAILABLE", message: failure };
+    },
+    async invokeTool() {
       return { ok: false, code: "UNAVAILABLE", message: failure };
     },
     async session() {
@@ -11614,7 +11669,7 @@ var CODE_MEANING = {
   SCHEMA_VIOLATION: "an answer does not keep the contract's shape",
   PERMISSION_DENIED: "the person's grant does not cover the call, or the person declined the change",
   PLAN_INVALID: "the plan is missing, or belongs to another method",
-  PLAN_USED: "the plan was already used by an earlier commit",
+  PLAN_USED: "the plan is already in flight or failed after starting",
   GRANT_INVALID: "the action grant did not verify, or was already spent",
   HOST_UNTESTED: "OpenCode is outside the plugin's tested range",
   OPTIONS_INVALID: "the plugin's options do not match their schema",
@@ -12090,7 +12145,7 @@ function coverageFindings(manifest, run, events) {
   }
   return findings;
 }
-function auditCoverageFindings(manifest, events) {
+function auditCoverageFindings(manifest, events, principal) {
   const findings = [];
   const audits = [];
   const chains = /* @__PURE__ */ new Map();
@@ -12101,6 +12156,28 @@ function auditCoverageFindings(manifest, events) {
     const list2 = chains.get(row.chain) ?? [];
     list2.push(row);
     chains.set(row.chain, list2);
+    if (principal !== void 0) {
+      if (row.actor.kind !== principal.actor.kind || row.actor.id !== principal.actor.id) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 actor (${row.actor.kind}:${row.actor.id}) does not match the host-asserted principal (${principal.actor.kind}:${principal.actor.id})`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 actor strictly from the host-asserted principal on register; never let a plugin set its own actor."
+          })
+        );
+      }
+      const expectedKind = principal.onBehalfOf?.kind ?? null;
+      const expectedId = principal.onBehalfOf?.id ?? null;
+      const actualKind = row.on_behalf_of?.kind ?? null;
+      const actualId = row.on_behalf_of?.id ?? null;
+      if (actualKind !== expectedKind || actualId !== expectedId) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 on_behalf_of does not match the host-asserted principal`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 on_behalf_of strictly from the host-asserted principal; never set payer or on_behalf_of from plugin wiring."
+          })
+        );
+      }
+    }
   }
   for (const [chain, rows] of chains) {
     const verified = verifyAuditChain(rows);
@@ -12196,24 +12273,24 @@ async function telemetryFindings(manifest, run, start, directory) {
       );
       continue;
     }
-    if (checked.value.type.startsWith("plugin.") && !isTraceparent(checked.value.traceparent)) {
+    if (!isTraceparent(checked.value.traceparent)) {
       findings.push(
         error("T1.telemetry", `${checked.value.type} is missing a valid W3C traceparent`, {
           path: start.path,
-          fix: "Let register continue or start a W3C traceparent on every plugin call."
+          fix: "Include a valid W3C traceparent on every spooled CloudEvents record."
         })
       );
     }
     events.push(checked.value);
   }
   findings.push(...coverageFindings(manifest, run, events));
-  findings.push(...auditCoverageFindings(manifest, events));
+  findings.push(...auditCoverageFindings(manifest, events, run.principal));
   findings.push(...accountFindings2(manifest, status.ok ? status.output : void 0, events));
   return findings;
 }
 
 // src/internal/conformance/host.ts
-var UNSUPPORTED_HOST = "2.5.0";
+var UNSUPPORTED_HOST = "2.6.0";
 var nodeMajor = Number(process.versions.node.split(".")[0]);
 function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = process.versions.bun ?? null) {
   if (bunVersion !== null) return void 0;
@@ -12263,7 +12340,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
       return {
         run,
         findings: [
-          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.4.5 as a devDependency and run T1 again.` })
+          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.5.1 as a devDependency and run T1 again.` })
         ]
       };
     }
@@ -12278,12 +12355,15 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...eventFindings(manifest, run));
     findings.push(...pinnedFindings(manifest, run));
     findings.push(...await permissionFindings(directory, manifest, host, run, pluginOptions, options.accounts ?? []));
+    findings.push(...await policyFindings(directory, manifest, host, pluginOptions, options.accounts ?? []));
     findings.push(...await rpcFindings(manifest, run, options.inputs ?? {}, options.accounts ?? []));
+    findings.push(...await replayFindings(manifest, run, options.inputs ?? {}, options.accounts ?? []));
     findings.push(...await grantAliasFindings(manifest, run, options.accounts ?? []));
     if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor));
     if (run.rpc !== void 0) findings.push(...await telemetryFindings(manifest, run, telemetry, directory));
-    const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions"];
+    const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions", "T1.policies"];
     if (run.rpc !== void 0) checks.push("T1.rpc-confirmation", "T1.telemetry");
+    if (Object.values(manifest.methods).some((item) => item.commits !== void 0)) checks.push("T1.replay-safe");
     if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias");
     if (options.realAccounts === true && manifest.accounts !== void 0 && (options.accounts ?? []).length >= 2) checks.push("T1.accounts");
     return { run, findings, checks };
@@ -12422,6 +12502,119 @@ async function permissionFindings(directory, manifest, host, all, options, alias
   }
   return findings;
 }
+async function policyFindings(directory, manifest, host, options, aliases) {
+  const run = await createHost({
+    directory,
+    version: host,
+    pluginId: manifest.plugin.name,
+    options,
+    policies: [{ action: "tool.use", resource: "*", effect: "deny" }]
+  });
+  try {
+    if (run.failure !== void 0 || run.refusal !== void 0) {
+      return [
+        error(
+          "T1.policies",
+          `plugin failed to start under OpenCode policies deny (${run.failure ?? run.refusal})`,
+          {
+            path: "capabilities.plugin",
+            fix: "Ensure plugin setup succeeds when operator OpenCode policies deny tool execution."
+          }
+        )
+      ];
+    }
+    const findings = [];
+    const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }]);
+    const name = manifest.plugin.name;
+    const method = manifest.methods["status"] !== void 0 ? "status" : Object.keys(manifest.methods).find((candidate) => !candidate.startsWith("mcp:"));
+    if (method !== void 0) {
+      const action = `${name}.${method}`;
+      const input = manifest.methods[method]?.accounts === "optional" && aliases[0] !== void 0 ? { account: aliases[0] } : {};
+      const tool = await run.invokeTool(action, input, { sessionID, codemode: false });
+      if (tool.ok || tool.code !== "PERMISSION_DENIED") {
+        findings.push(
+          error("T1.policies", `OpenCode policies deny did not block agent tool ${action} (${tool.ok ? "succeeded" : tool.code})`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Gate every tool execution through ctx.permission.assert so OpenCode policies deny takes effect."
+          })
+        );
+      }
+      const codemode = await run.invokeTool(action, input, { sessionID, codemode: true });
+      if (codemode.ok || codemode.code !== "PERMISSION_DENIED") {
+        findings.push(
+          error("T1.policies", `OpenCode policies deny did not block Code Mode ${action} (${codemode.ok ? "succeeded" : codemode.code})`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Gate every Code Mode execution through ctx.permission.assert so OpenCode policies deny takes effect."
+          })
+        );
+      }
+      if (run.rpc !== void 0) {
+        const rpc = await run.call(method, input, { sessionID });
+        if (rpc.ok || rpc.code !== "PERMISSION_DENIED") {
+          findings.push(
+            error("T1.policies", `OpenCode policies deny did not block RPC ${action} (${rpc.ok ? "succeeded" : rpc.code})`, {
+              path: `capabilities.methods.${method}`,
+              fix: "Gate every RPC call through ctx.permission.assert so OpenCode policies deny takes effect."
+            })
+          );
+        }
+      }
+    }
+    const mcpMethod = Object.entries(manifest.methods).find(([key]) => key.startsWith("mcp:"));
+    if (mcpMethod !== void 0) {
+      const bare = mcpMethod[0].slice("mcp:".length);
+      const toolName = bare === "*" ? "probe" : bare;
+      const actions = mcpActions(name, toolName, aliases);
+      if (actions[0] !== void 0) {
+        const mcpAssert = await run.assert({ sessionID, action: actions[0], resources: ["*"] });
+        if (mcpAssert.ok || mcpAssert.code !== "PERMISSION_DENIED") {
+          findings.push(
+            error("T1.policies", `OpenCode policies deny did not block MCP action ${actions[0]} (${mcpAssert.ok ? "allowed" : mcpAssert.code})`, {
+              path: `capabilities.methods.${mcpMethod[0]}`,
+              fix: "Assert MCP actions through ctx.permission.assert so OpenCode policies deny takes effect."
+            })
+          );
+        }
+      }
+    }
+    return findings;
+  } finally {
+    await run.close();
+  }
+}
+async function replayFindings(manifest, run, inputs, aliases) {
+  const findings = [];
+  const account = aliases[0];
+  const name = manifest.plugin.name;
+  const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }]);
+  for (const [method, item] of Object.entries(manifest.methods)) {
+    if (item.commits === void 0 || method.startsWith("mcp:")) continue;
+    const planMethod = item.commits;
+    const planInput = {
+      ...inputs[planMethod] ?? {},
+      ...account !== void 0 && manifest.methods[planMethod]?.accounts !== "none" ? { account } : {}
+    };
+    const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true });
+    const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? planned.output.planId : void 0;
+    if (typeof planId !== "string" || planId === "") continue;
+    const first = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true });
+    if (!first.ok) continue;
+    const second = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true });
+    if (!second.ok || !sameJson(first.output, second.output)) {
+      findings.push(
+        error(
+          "T1.replay-safe",
+          `${method} replayed with the same planId ${second.ok ? "returned a different answer" : `failed with ${second.code}`}`,
+          {
+            path: `capabilities.methods.${method}`,
+            fix: "Register commit methods through contract.register so repeated planId commits return the first result idempotently."
+          }
+        )
+      );
+    }
+  }
+  return findings;
+}
 async function rpcFindings(manifest, run, inputs, aliases) {
   if (run.rpc === void 0) return [];
   const findings = [];
@@ -12431,7 +12624,11 @@ async function rpcFindings(manifest, run, inputs, aliases) {
     if (item.class === "read" || method.startsWith("mcp:")) continue;
     let input = { ...inputs[method] ?? {} };
     if (item.commits !== void 0) {
-      const planned = await run.call(item.commits, { ...inputs[item.commits] ?? {}, ...account === void 0 ? {} : { account } }, { rules });
+      const planInput = {
+        ...inputs[item.commits] ?? {},
+        ...account !== void 0 && manifest.methods[item.commits]?.accounts !== "none" ? { account } : {}
+      };
+      const planned = await run.call(item.commits, planInput, { rules });
       const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? planned.output.planId : void 0;
       if (typeof planId !== "string") {
         findings.push(warning("T1.rpc-confirmation", `${method} commits ${item.commits}, whose plan did not answer a planId, so LD-5 is unproven for it`, { path: `capabilities.methods.${method}` }));
@@ -13080,7 +13277,7 @@ async function runConformance(pluginDir, options = {}) {
   findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc, { record }));
   const hosts = options.hosts ?? manifest.plugin.host.tested;
   if (hosts.length === 0) {
-    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.4.5"], or run plugin-kit hosts.' }));
+    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.5.1"], or run plugin-kit hosts.' }));
   }
   let namespace;
   for (const host of hosts) {

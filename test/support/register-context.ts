@@ -1,5 +1,5 @@
 /**
- * A synthetic OpenCode 2.4.5 context for the register's tests: agents, tools, sessions, permission asks and the real
+ * A synthetic OpenCode 2.5.1 context for the register's tests: agents, tools, sessions, permission asks and the real
  * RPC host fake from `rpc-host.ts`.
  *
  * It follows the host where the contract depends on it: a tool's effective id is `<namespace>_<tool>` with dots in the
@@ -8,6 +8,7 @@
  * host whose behaviour the tests assert.
  */
 import { evaluate, type PermissionRule } from "../../src/access.ts"
+import type { HostPrincipal } from "../../src/credentials.ts"
 import type { RegisterContext } from "../../src/register.ts"
 import { makeRpcHost, type RpcHost } from "./rpc-host.ts"
 
@@ -55,6 +56,10 @@ export interface HarnessOptions {
   readonly agents?: readonly TestAgent[]
   readonly sessions?: Readonly<Record<string, TestSession>>
   readonly options?: Readonly<Record<string, unknown>>
+  /** Host-asserted principal attached to `ctx.principal`. */
+  readonly principal?: HostPrincipal
+  /** Operator policies evaluated before permission.evaluate hooks, mirroring OpenCode 2.5.1 toolPolicy2. */
+  readonly policies?: readonly PermissionRule[]
   /** Whether an ask is answered yes. Default true; a test that proves the refusal sets it false. */
   readonly answerAsks?: boolean
   /** Whether an ask waits for `releaseAsks`. Default false; a test that re-records or aborts while the ask waits sets it true. */
@@ -96,6 +101,8 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
   const heldAsks = new Map<string, { ask: PendingAsk; resolve: () => void; reject: (error: unknown) => void }>()
   let askCount = 0
   const rpc = makeRpcHost()
+  const evaluateHooks = new Set<(event: { effect: "allow" | "deny" | "ask"; source?: { readonly id: string } }) => void | Promise<void>>()
+  const policies = options.policies ?? []
 
   const rulesFor = (sessionID: string, agentID?: string): readonly PermissionRule[] => {
     const session = sessions.get(sessionID)
@@ -106,6 +113,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
 
   const ctx: RegisterContext = {
     ...(options.options === undefined ? {} : { options: options.options }),
+    ...(options.principal === undefined ? {} : { principal: options.principal }),
     agent: {
       async list() {
         return { data: agents.map((agent) => ({ id: agent.id, permissions: [...agent.permissions] })) }
@@ -156,8 +164,14 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
       },
     },
     permission: {
-      async hook() {
-        return { dispose: async () => {} }
+      async hook(name, callback) {
+        if (name !== "evaluate") return { dispose: async () => {} }
+        evaluateHooks.add(callback)
+        return {
+          dispose: async () => {
+            evaluateHooks.delete(callback)
+          },
+        }
       },
       async assert(input) {
         assertions.push({
@@ -168,7 +182,6 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
           ...(input.save === undefined ? {} : { save: input.save }),
           ...(input.source === undefined ? {} : { source: input.source }),
         })
-        for (const listener of askListeners.splice(0)) listener()
         const rules = rulesFor(input.sessionID, input.agent)
         let effect: PermissionRule["effect"] = "allow"
         for (const resource of input.resources.length === 0 ? ["*"] : input.resources) {
@@ -176,8 +189,31 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
           if (found === "deny") throw askRefusal(input.action)
           if (found === "ask") effect = "ask"
         }
-        if (effect === "ask" && !answerAsks) throw askRefusal(input.action)
-        if (effect === "ask" && holdAsks) {
+        const policyEffect = policies.reduce<PermissionRule["effect"] | undefined>((acc, rule) => {
+          const matchesAction = rule.action === "tool.use" || rule.action === input.action || rule.action === "*"
+          const matchesResource = rule.resource === "*" || rule.resource === `${input.action}:*` || rule.resource === `${input.action.replaceAll(".", "_")}:*`
+          if (!matchesAction || !matchesResource) return acc
+          return rule.effect
+        }, undefined)
+        if (policyEffect === "deny") {
+          for (const listener of askListeners.splice(0)) listener()
+          throw askRefusal(input.action)
+        }
+        const event: { effect: "allow" | "deny" | "ask"; source?: { readonly id: string } } = {
+          effect,
+          ...(input.source === undefined ? {} : { source: input.source }),
+        }
+        for (const callback of evaluateHooks) await callback(event)
+        if (event.effect === "deny") {
+          for (const listener of askListeners.splice(0)) listener()
+          throw askRefusal(input.action)
+        }
+        const settled: PermissionRule["effect"] = policyEffect === "ask" ? "ask" : event.effect
+        if (settled === "ask" && !answerAsks) {
+          for (const listener of askListeners.splice(0)) listener()
+          throw askRefusal(input.action)
+        }
+        if (settled === "ask" && holdAsks) {
           const ask: PendingAsk = {
             id: `ask_${++askCount}`,
             sessionID: input.sessionID,
@@ -185,8 +221,13 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
             resources: input.resources,
             ...(input.source === undefined ? {} : { source: input.source }),
           }
-          await new Promise<void>((resolve, reject) => heldAsks.set(ask.id, { ask, resolve, reject }))
+          await new Promise<void>((resolve, reject) => {
+            heldAsks.set(ask.id, { ask, resolve, reject })
+            for (const listener of askListeners.splice(0)) listener()
+          })
+          return
         }
+        for (const listener of askListeners.splice(0)) listener()
       },
       async list(input) {
         return [...heldAsks.values()].map((held) => held.ask).filter((ask) => ask.sessionID === input.sessionID)

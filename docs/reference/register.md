@@ -96,7 +96,7 @@ POST /api/rpc/<name>/<method>
 The call runs as the session and agent it names, under the agent's rules followed by the session's (the order OpenCode
 uses). The envelope is strict: an unknown key is `rpc.invalid_input`, not silently dropped.
 
-Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.4.5 `PermissionDomain.assert`,
+Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.5.1 `PermissionDomain.assert`,
 `@opencode/plugin/dist/promise/permission.d.ts`). A tool's `permission` option only hides a fully denied tool and
 `tool.add` adds no ask, so the register calls the gate itself for every door. A **read** runs when the rules
 allow it, or asks when they say `ask`; a `deny` refuses it. The plugin's own `access` level is final: a method
@@ -180,13 +180,14 @@ A `commits: "<plan>"` method accepts exactly `{ planId }` from that plan, with n
 handler's full answer as `call.plan`; its answer is checked against the handler's own output schema, and an app's `act`
 expects `{ output, trust }` and checks `output` against the action's `output`. The register stores each
 plan's account (and expiry, 15 minutes) in the plugin instance: a commit runs as that account, and its permission gate
-names that account. A `planId` commits once, only through the method its plan named; a second commit is `PLAN_USED` and
-another method is `PLAN_INVALID`. A commit reserves the plan before its permission ask or grant check; a refusal
-releases it, and the handler's start consumes it, so a failed handler still uses the plan. A handler starts only when
-its reservation still holds a live plan; an expired plan refuses the call (`PLAN_INVALID`) and the handler does not run.
-An unknown or expired `planId` is `PLAN_INVALID`, and a `planId` from before a reload is unknown to the new plugin
-instance. A grant for a commit must name the plan's account; another account is `ACCOUNT_MISMATCH`. The handler's own
-input schema is not used for a commit.
+names that account. A `planId` commits through the method its plan named, and a repeated commit of a completed `planId`
+returns the first result idempotently without re-executing (`PLAN_USED` applies only while a commit is in flight or
+failed after starting); another method is `PLAN_INVALID`. A commit reserves the plan before its permission ask or
+grant check; a refusal releases it, and the handler's start consumes it, so a failed handler still uses the plan. A
+handler starts only when its reservation still holds a live plan; an expired plan refuses the call (`PLAN_INVALID`) and
+the handler does not run. An unknown or expired `planId` is `PLAN_INVALID`, and a `planId` from before a reload is
+unknown to the new plugin instance. A grant for a commit must name the plan's account; another account is
+`ACCOUNT_MISMATCH`. The handler's own input schema is not used for a commit.
 
 ## Permissions on operations
 
@@ -204,7 +205,7 @@ Every failure reads `CODE: What happened. Next step: What to do.` (contract §12
 | `INPUT_INVALID` | The input is not an object, breaks the handler's schema, or names an account a `none` method cannot take. |
 | `SCHEMA_VIOLATION` | The answer breaks the handler's output schema. |
 | `PLAN_INVALID` | A plan or commit does not carry the contract's shape, names the wrong committing method, or is unknown/expired. |
-| `PLAN_USED` | The plan was already committed once. |
+| `PLAN_USED` | The plan is already in flight or failed after starting. |
 | `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN` | The account cannot be resolved through `accounts`. |
 | `PERMISSION_DENIED` | A rule denies the call, an ask is rejected, or a non-read RPC call has no ask or grant. |
 | `GRANT_INVALID` | A grant did not verify, for any reason the verifier publishes. |
@@ -262,7 +263,7 @@ The event carries the method, its class and effect, the resolved account alias (
 before it resolved), the consumer, `allowed_by` (`grant`, `ask`, `rule` or `none`), the outcome (`ok` or the code), and
 the duration. A `plugin.read@1` also carries the number of events the page returned (zero when the answer has no page).
 Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool, carrying plain `payer` from
-the host context.
+the host-asserted principal (`ctx.principal`). Plugins cannot supply `payer`, `actor` or `on_behalf_of` in `wiring`.
 
 Every act and every refusal also writes a chained `audit.record@1` in the same spool. Acts check spool writability before
 running the handler and fail closed (`UNAVAILABLE`) when the spool or audit record cannot be written; reads succeed on an
@@ -280,13 +281,13 @@ when `XDG_DATA_HOME` is unset. The source names the plugin, `wiring.telemetry.ve
 
 ```ts
 const registration = await register(ctx, manifest, handlers, {
-  telemetry: { path: "/var/lib/slack-plugin/events.jsonl", version: packageVersion, deployment: "work", payer: "acct_123" },
+  telemetry: { path: "/var/lib/slack-plugin/events.jsonl", version: packageVersion, deployment: "work" },
 })
 ```
 
-## OpenCode 2.4.5 types
+## OpenCode 2.5.1 types
 
-The register uses only the public plugin context (`@opencode/plugin` 2.4.5): `Plugin.Context.agent`, `.tool`, `.rpc`,
+The register uses only the public plugin context (`@opencode/plugin` 2.5.1): `Plugin.Context.agent`, `.tool`, `.rpc`,
 `.session`, `.permission` and `.options` (`dist/promise/plugin.d.ts`); `setup` returns a cleanup function or nothing. The structural declarations in
 `src/register/*.ts` keep those types out of the published `.d.ts`; the compile-time checks name the host types. The tool
 registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise/tool.d.ts`,
@@ -300,7 +301,7 @@ registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise
 |---|---|
 | `register` | doors 1 to 3 from one handler table, a manifest and the optional grant wiring; the registration carries the bus writer |
 | `assertHost`, `HostContext` | the host gate: `ctx.app.version` against the manifest's range, refusing `HOST_UNTESTED` |
-| `RegisterContext`, `RegisterWiring`, `Registration`, `GrantWiring`, `TelemetryWiring`, `TelemetryFailClosed`, `AllowedBy`, `CallTrace` | the context it takes, grant and telemetry wiring, call trace state and registration result |
+| `RegisterContext`, `RegisterWiring`, `Registration`, `GrantWiring`, `HostPrincipalSource`, `TelemetryWiring`, `TelemetryFailClosed`, `AllowedBy`, `CallTrace` | the context it takes, host-asserted principal source, grant and telemetry wiring, call trace state and registration result |
 | `methodEntries`, `Door`, `HandlerTable`, `MethodCall`, `MethodEntry`, `MethodHandler` | the handler table and one call's context: `account`, `traceparent`, `tracestate`, `bus` and `unguardedAgents()` |
 | `COMMIT_INPUT`, `PLAN_OUTPUT`, `PLAN_MAX_BYTES` | the shapes a planning method answers and a commit takes, and the most bytes of JSON a stored plan may take |
 | `refusal`, `refusalOf`, `RegisterError`, `Refusal` | a handler's own refusal, in the contract's form |

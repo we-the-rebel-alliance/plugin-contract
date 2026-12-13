@@ -227,7 +227,16 @@ describe("Gate C1: golden wire parity and in-repo stub collector", () => {
     }
     assert.equal(validateBrickCatalogue(customCatalogue).ok, true)
 
-    const h = makeHarness()
+    const h = makeHarness({
+      principal: {
+        actor: { kind: "agent", id: "build" },
+        onBehalfOf: { kind: "person", id: "acct_p1" },
+        org: "org_1",
+        plan: "pro",
+        app: "notes",
+        host: "host_1",
+      },
+    })
     const spoolPath = join(temp, "c1-events.jsonl")
     const baseManifest = manifest()
     baseManifest.methods = {
@@ -262,7 +271,7 @@ describe("Gate C1: golden wire parity and in-repo stub collector", () => {
     }
 
     await register(h.ctx, baseManifest as unknown as Manifest, handlers, {
-      telemetry: { path: spoolPath, version: "1.0.0", payer: "acct_p1", org: "org_1", plan: "pro", app: "notes", host: "host_1" },
+      telemetry: { path: spoolPath, version: "1.0.0" },
     })
     const ctx = { sessionID: "s1", agent: "build", messageID: "m1", id: "c1", signal: new AbortController().signal, progress: async () => {} }
     await h.tools.get("demo_events_list")!.tool.execute({}, ctx)

@@ -1,40 +1,18 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+import {
+  paramSchemaProblems
+} from "./chunk-N6MPFKM2.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-VWCUGZ54.js";
+} from "./chunk-KNCORY2W.js";
 import {
-  ACCOUNT_MECHANISMS,
-  ACTION_EFFECTS,
-  COST_CLASSES,
-  DETAIL_FIELDS,
   ERROR_CODES,
-  ERROR_SURFACES,
   EVENT_KINDS,
-  EXTENSION_KEY,
   FACT_TYPES,
-  MANIFEST_VERSION,
-  MAX_BYTES_DEFAULT,
-  MAX_BYTES_LIMIT,
-  METHOD_ACCOUNTS,
-  METHOD_CLASSES,
-  METHOD_EFFECTS,
-  OPENCODE_RANGE,
-  PLUGIN_NAME,
-  SERVICE_ID_MAX,
-  SERVICE_LABEL_MAX,
-  SERVICE_NAME_MAX,
-  SOURCE_SIGNALS,
-  TESTED_OPENCODE,
-  TOOL_LIST_EVENTS,
-  hostInRange,
-  isEventKindIn,
-  isSharePreview
-} from "./chunk-SLGW2JRE.js";
-import {
-  paramSchemaProblems
-} from "./chunk-LFPA2GIK.js";
+  isEventKindIn
+} from "./chunk-JN5DW4SU.js";
 import {
   _enum,
   array,
@@ -50,7 +28,33 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-QRRIK3CO.js";
+} from "./chunk-7RS3VU57.js";
+import {
+  ACCOUNT_MECHANISMS,
+  ACTION_EFFECTS,
+  AUDIENCES_LIMIT,
+  AUDIENCE_NAME,
+  COST_CLASSES,
+  DETAIL_FIELDS,
+  ERROR_SURFACES,
+  EXTENSION_KEY,
+  MANIFEST_VERSION,
+  MAX_BYTES_DEFAULT,
+  MAX_BYTES_LIMIT,
+  METHOD_ACCOUNTS,
+  METHOD_CLASSES,
+  METHOD_EFFECTS,
+  OPENCODE_RANGE,
+  PLUGIN_NAME,
+  SERVICE_ID_MAX,
+  SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
+  SOURCE_SIGNALS,
+  TESTED_OPENCODE,
+  TOOL_LIST_EVENTS,
+  hostInRange,
+  isSharePreview
+} from "./chunk-SCC75W7U.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -140,15 +144,36 @@ var host = strictObject({
   tested: array(string().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran. It includes ${TESTED_OPENCODE}.`)
 }).superRefine((value, context) => {
   if (!value.tested.includes(TESTED_OPENCODE)) context.addIssue({ code: "custom", path: ["tested"], message: `must include ${TESTED_OPENCODE}, the release this contract is tested on` });
+  for (const release of value.tested) {
+    if (!RELEASE.test(release) || !hostInRange(release)) {
+      context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` });
+    }
+  }
   if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" });
 }).describe("The OpenCode range, and the releases the plugin was tested on.");
 var RELEASE = /^\d+\.\d+\.\d+$/;
+var HISTORICAL_OPENCODE_RANGES = [">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"];
+function hostInDeclaredRange(range, version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version));
+  if (match === null) return false;
+  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (range === OPENCODE_RANGE) return hostInRange(version);
+  if (range === ">=2.5.1 <2.6.0") return major === 2 && minor === 5 && patch >= 1;
+  if (range === ">=2.4.1 <2.5.0") return major === 2 && minor === 4 && patch >= 1;
+  return false;
+}
 var hostHistorical = strictObject({
-  opencode: literal(OPENCODE_RANGE, { error: `must be exactly "${OPENCODE_RANGE}" in version 1 of the contract` }),
-  tested: array(string().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran, each inside ${OPENCODE_RANGE}.`)
+  opencode: union([
+    literal(OPENCODE_RANGE),
+    literal(HISTORICAL_OPENCODE_RANGES[0]),
+    literal(HISTORICAL_OPENCODE_RANGES[1])
+  ], { error: `must be "${OPENCODE_RANGE}" or a prior contract range` }),
+  tested: array(string().min(1).max(40)).min(1).describe("The OpenCode releases CI ran, each inside the declared range.")
 }).superRefine((value, context) => {
   for (const release of value.tested) {
-    if (!RELEASE.test(release) || !hostInRange(release)) context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` });
+    if (!RELEASE.test(release) || !hostInDeclaredRange(value.opencode, release)) {
+      context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${value.opencode}` });
+    }
   }
   if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" });
 }).describe("The OpenCode range, and the releases the plugin was tested on.");
@@ -162,10 +187,20 @@ var pluginOn = (hostSchema) => strictObject({
 }).describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.");
 var plugin = pluginOn(host);
 var pluginHistorical = pluginOn(hostHistorical);
+var ATTRIBUTION_HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
+var accountsAttribution = strictObject({
+  kind: _enum(["none", "on_behalf_of"]),
+  header: string().regex(ATTRIBUTION_HEADER, { error: "must be an HTTP header name such as X-On-Behalf-Of" }).optional()
+}).superRefine((value, context) => {
+  if (value.kind === "none" && value.header !== void 0) {
+    context.addIssue({ code: "custom", path: ["header"], message: 'cannot declare header when attribution.kind is "none"' });
+  }
+});
 var accountsInfo = strictObject({
   via: _enum(ACCOUNT_MECHANISMS),
   profile: strictObject({ $ref: literal(PROFILE_REF, { error: `must be { "$ref": "${PROFILE_REF}" }` }) }).describe("A JSON-Schema $ref to the profile schema in options.").optional(),
-  owner: string().regex(SCHEME, { error: "must be a scheme such as mailto" })
+  owner: string().regex(SCHEME, { error: "must be a scheme such as mailto" }),
+  attribution: accountsAttribution.optional()
 }).describe("How accounts work. Absent: the plugin signs in to nothing.");
 var EGRESS_HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 var egressHost = string().min(1).max(253, { error: "must be at most 253 characters, the longest a DNS name may be" }).regex(EGRESS_HOST, {
@@ -366,6 +401,11 @@ function optionProblems(schema) {
 }
 var versionField = literal(MANIFEST_VERSION);
 var optionsField = record(string(), unknown()).describe("JSON Schema 2020-12 of the plugin's options. It must include access.");
+var audiencesField = array(
+  string().regex(AUDIENCE_NAME, { error: "must be a lowercase service audience such as artifacts or models" })
+).min(1).max(AUDIENCES_LIMIT, { error: `must declare at most ${AUDIENCES_LIMIT} audiences` }).superRefine((values, context) => {
+  if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat an audience" });
+}).describe("Service audiences this plugin requests short-lived resource tokens for via resourceToken(audience). Absent: it requests none.");
 var normalizedMCPTool = (tool) => tool.replace(/[^A-Za-z0-9_-]/g, "_").toLowerCase();
 var guestToolsField = array(string().regex(METHOD_NAME, { error: "must be a tool name such as done" })).max(64).describe("Tools a plugin's helper adds on another machine, such as the guest's done tool. They are names for T0, not methods this plugin registers.");
 var methodsField = record(methodName, methodItem).superRefine((methods, context) => {
@@ -419,6 +459,7 @@ var fieldsOf = (pluginSchema) => ({
   version: { schema: versionField, required: true },
   plugin: { schema: pluginSchema, required: true },
   accounts: { schema: accountsInfo, required: false },
+  audiences: { schema: audiencesField, required: false },
   egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
@@ -435,6 +476,7 @@ var top = looseObject({
   version: versionField,
   plugin,
   accounts: accountsInfo.optional(),
+  audiences: audiencesField.optional(),
   egress: egress.optional(),
   options: optionsField,
   methods: methodsField,

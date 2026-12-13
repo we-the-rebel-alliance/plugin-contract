@@ -121,7 +121,7 @@ const cells = supportedCells(value, "acme-plugin", "0.0.1", { wave: "pilot", sta
 
 /** The same package whose manifest was tested on an earlier release inside the range, as a pre-Wave 2 tag declares. */
 function historicalPackage(tested: string[]): typeof pkg {
-  const changed = manifest({ plugin: { ...manifest().plugin, name: "acme", host: { opencode: ">=2.4.1 <2.5.0", tested } } })
+  const changed = manifest({ plugin: { ...manifest().plugin, name: "acme", host: { opencode: ">=2.4.1 <2.5.0" as never, tested } } })
   return { ...pkg, capabilities: changed }
 }
 

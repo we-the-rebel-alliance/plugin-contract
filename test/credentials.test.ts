@@ -1,0 +1,569 @@
+/**
+ * Host-neutral `resourceToken(audience)` credential accessor (decision 0055 §3; contract row 23).
+ */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, describe, test } from "node:test"
+import {
+  createResourceTokenAccessor,
+  DEFAULT_RESOURCE_TOKEN_SYMBOL,
+  LEGACY_IDENTITY_ACCESSOR_SYMBOL,
+  RESOURCE_TOKEN_AUTH_ENV,
+  RESOURCE_TOKEN_URL_ENV,
+  resolveCredential,
+  resourceToken,
+  type ResourceTokenIntegrationContext,
+} from "../src/credentials.ts"
+import { checkManifest, type Manifest } from "../src/manifest.ts"
+import { register, type HandlerTable } from "../src/register.ts"
+import { manifest } from "./support/manifest.ts"
+import { makeHarness } from "./support/register-context.ts"
+
+const scratch = mkdtempSync(join(tmpdir(), "plugin-contract-credentials-"))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+function withAudiences(audiences?: readonly string[]): Manifest {
+  const checked = checkManifest(
+    manifest((m) => {
+      if (audiences === undefined) delete m.audiences
+      else m.audiences = audiences
+    }),
+  )
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+  if (!checked.ok) throw new Error("fixture")
+  return checked.value
+}
+
+function clearGlobalBridges(): void {
+  const store = globalThis as unknown as Record<symbol, unknown>
+  delete store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)]
+  delete store[Symbol.for(LEGACY_IDENTITY_ACCESSOR_SYMBOL)]
+  delete store[Symbol.for("custom.neutral.accessor")]
+}
+
+describe("resourceToken(audience)", () => {
+  test("refuses invalid audiences and undeclared manifest audiences", async () => {
+    const declared = withAudiences(["artifacts"])
+    const invalid = await resourceToken("Bad Audience", { manifest: declared })
+    assert.equal(invalid.ok, false)
+    if (!invalid.ok) {
+      assert.equal(invalid.code, "INPUT_INVALID")
+      assert.match(invalid.message, /^INPUT_INVALID: .*Next step: /)
+    }
+
+    const undeclared = await resourceToken("models", { manifest: declared })
+    assert.equal(undeclared.ok, false)
+    if (!undeclared.ok) {
+      assert.equal(undeclared.code, "PERMISSION_DENIED")
+      assert.match(undeclared.message, /does not declare audience "models"/)
+    }
+
+    const noAudiences = withAudiences(undefined)
+    const missing = await resourceToken("artifacts", { manifest: noAudiences })
+    assert.equal(missing.ok, false)
+    if (!missing.ok) assert.equal(missing.code, "PERMISSION_DENIED")
+  })
+
+  test("managed host HTTP broker backend issues short-lived tokens, propagates traceparent, and never falls back", async () => {
+    const received: { body: unknown; traceparent: string | null; auth: string | null }[] = []
+    let status = 200
+    let payload: unknown = { accessToken: "jwt_host_artifacts_1", expiresAt: 1_800_000_600 }
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        received.push({
+          body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+          traceparent: typeof req.headers["traceparent"] === "string" ? req.headers["traceparent"] : null,
+          auth: typeof req.headers["authorization"] === "string" ? req.headers["authorization"] : null,
+        })
+        res.writeHead(status, { "content-type": "application/json" })
+        res.end(JSON.stringify(payload))
+      })
+    })
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready))
+    const address = server.address()
+    assert.ok(address !== null && typeof address === "object")
+    const endpoint = `http://127.0.0.1:${address.port}/resource-tokens`
+    const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    const declared = withAudiences(["artifacts"])
+
+    try {
+      const ok = await resourceToken("artifacts", {
+        manifest: declared,
+        account: "work",
+        sessionID: "ses_123",
+        traceparent,
+        env: { [RESOURCE_TOKEN_URL_ENV]: endpoint, [RESOURCE_TOKEN_AUTH_ENV]: "broker_local_secret" },
+        staticToken: "standalone_should_not_be_used",
+      })
+      assert.equal(ok.ok, true)
+      if (ok.ok) {
+        assert.equal(ok.value.accessToken, "jwt_host_artifacts_1")
+        assert.equal(ok.value.audience, "artifacts")
+        assert.equal(ok.value.source, "host")
+        assert.equal(ok.value.expiresAt, 1_800_000_600)
+        assert.equal(ok.value.deprecated, undefined)
+      }
+      assert.deepEqual(received[0]?.body, { audience: "artifacts", account: "work", sessionID: "ses_123" })
+      assert.equal(received[0]?.traceparent, traceparent)
+      assert.equal(received[0]?.auth, "Bearer broker_local_secret")
+
+      // A managed host refusal is exclusive: never fall back to standalone staticToken or /connect.
+      status = 403
+      payload = { error: "authority denied" }
+      const denied = await resourceToken("artifacts", {
+        manifest: declared,
+        endpoint,
+        staticToken: "standalone_should_not_be_used",
+      })
+      assert.equal(denied.ok, false)
+      if (!denied.ok) assert.equal(denied.code, "PERMISSION_DENIED")
+
+      status = 401
+      const unauth = await resourceToken("artifacts", {
+        manifest: declared,
+        endpoint,
+        staticToken: "standalone_should_not_be_used",
+      })
+      assert.equal(unauth.ok, false)
+      if (!unauth.ok) assert.equal(unauth.code, "NEEDS_SIGN_IN")
+
+      // Secret-bearing error bodies are scrubbed.
+      status = 502
+      payload = { message: "failed with token ghp_0123456789abcdefghijklmnopqrstuvwxyz" }
+      const scrubbed = await resourceToken("artifacts", { manifest: declared, endpoint })
+      assert.equal(scrubbed.ok, false)
+      if (!scrubbed.ok) {
+        assert.equal(scrubbed.code, "UNAVAILABLE")
+        assert.equal(scrubbed.message.includes("ghp_"), false)
+        assert.match(scrubbed.message, /redacted token/)
+      }
+    } finally {
+      await new Promise<void>((closed) => server.close(() => closed()))
+    }
+  })
+
+  test("managed host neutral globalThis symbol bridge resolves tokens and blocks standalone fallback", async () => {
+    clearGlobalBridges()
+    const store = globalThis as unknown as Record<symbol, unknown>
+    try {
+      const calls: { audience: string; sessionID?: string | undefined; account?: string | undefined }[] = []
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async resourceToken(audience: string, opts?: { sessionID?: string; account?: string }) {
+          calls.push({ audience, sessionID: opts?.sessionID, account: opts?.account })
+          return { accessToken: "jwt_bridge_1", expiresAt: 1_900_000_000 }
+        },
+      }
+      const declared = withAudiences(["models"])
+      const res = await resourceToken("models", {
+        manifest: declared,
+        sessionID: "ses_abc",
+        account: "work",
+        staticToken: "standalone_ignored",
+      })
+      assert.equal(res.ok, true)
+      if (res.ok) {
+        assert.equal(res.value.accessToken, "jwt_bridge_1")
+        assert.equal(res.value.source, "host")
+        assert.equal(res.value.deprecated, undefined)
+      }
+      assert.deepEqual(calls, [{ audience: "models", sessionID: "ses_abc", account: "work" }])
+
+      // Bridge throwing or returning empty refuses exclusively without leaking exception text or falling back.
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async resourceToken() {
+          throw new Error("secret_key=sk-1234567890abcdefghijklmnop")
+        },
+      }
+      const failed = await resourceToken("models", {
+        manifest: declared,
+        staticToken: "standalone_ignored",
+      })
+      assert.equal(failed.ok, false)
+      if (!failed.ok) {
+        assert.equal(failed.code, "NEEDS_SIGN_IN")
+        assert.equal(failed.message.includes("sk-"), false)
+      }
+    } finally {
+      clearGlobalBridges()
+    }
+  })
+
+  test("keeps metal.identity as a temporary deprecated alias when no neutral backend is present", async () => {
+    clearGlobalBridges()
+    const store = globalThis as unknown as Record<symbol, unknown>
+    try {
+      store[Symbol.for(LEGACY_IDENTITY_ACCESSOR_SYMBOL)] = {
+        async token(resource: string, opts: { session: string }) {
+          return { accessToken: `legacy_${resource}_${opts.session}`, expiresAt: 1_800_000_100 }
+        },
+      }
+      const declared = withAudiences(["artifacts"])
+      const legacy = await resourceToken("artifacts", {
+        manifest: declared,
+        options: { identityAccessor: "metal.identity" },
+        sessionID: "ses_legacy",
+      })
+      assert.equal(legacy.ok, true)
+      if (legacy.ok) {
+        assert.equal(legacy.value.accessToken, "legacy_artifacts_ses_legacy")
+        assert.equal(legacy.value.source, "legacy-alias")
+        assert.equal(legacy.value.deprecated, true)
+      }
+
+      // Neutral symbol takes precedence over the deprecated alias when both exist.
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async resourceToken() {
+          return { accessToken: "neutral_wins" }
+        },
+      }
+      const neutral = await resourceToken("artifacts", {
+        manifest: declared,
+        options: { identityAccessor: "metal.identity" },
+        sessionID: "ses_both",
+      })
+      assert.equal(neutral.ok, true)
+      if (neutral.ok) {
+        assert.equal(neutral.value.accessToken, "neutral_wins")
+        assert.equal(neutral.value.source, "host")
+        assert.equal(neutral.value.deprecated, undefined)
+      }
+
+      // Disabling legacy alias skips metal.identity cleanly.
+      delete store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)]
+      const disabled = await resourceToken("artifacts", {
+        manifest: declared,
+        allowLegacyAlias: false,
+        staticToken: "standalone_token",
+      })
+      assert.equal(disabled.ok, true)
+      if (disabled.ok) assert.equal(disabled.value.source, "opencode")
+    } finally {
+      clearGlobalBridges()
+    }
+  })
+
+  test("standalone OpenCode 2.5.1 falls back to ctx.integration, oidcToken, or static/file credentials", async () => {
+    clearGlobalBridges()
+    const declared = withAudiences(["artifacts"])
+    const integrationCalls: string[] = []
+    const integration: ResourceTokenIntegrationContext = {
+      connection: {
+        async active(integrationID) {
+          integrationCalls.push(integrationID)
+          if (integrationID === "demo-work") return { type: "credential", id: "cred_1" }
+          if (integrationID === "demo") return { type: "credential", id: "cred_2" }
+          return undefined
+        },
+        async resolve(conn) {
+          const id = (conn as { id: string }).id
+          if (id === "cred_1") return { type: "oauth", access: "oc_oauth_work", expires: 1_900_000_000 }
+          if (id === "cred_2") return { type: "key", key: "oc_key_default" }
+          return undefined
+        },
+      },
+    }
+
+    // Even if a stale identityAccessor option is present, standalone OpenCode resolves through ctx.integration.
+    const work = await resourceToken("artifacts", {
+      manifest: declared,
+      options: { identityAccessor: "metal.identity" },
+      account: "work",
+      integration,
+    })
+    assert.equal(work.ok, true)
+    if (work.ok) {
+      assert.equal(work.value.accessToken, "oc_oauth_work")
+      assert.equal(work.value.source, "opencode")
+      assert.equal(work.value.expiresAt, 1_900_000_000)
+    }
+
+    const def = await resourceToken("artifacts", { manifest: declared, integration })
+    assert.equal(def.ok, true)
+    if (def.ok) assert.equal(def.value.accessToken, "oc_key_default")
+    assert.deepEqual(integrationCalls, ["demo-work", "demo"])
+
+    // OIDC callback fallback when integration has no active connection.
+    const emptyIntegration: ResourceTokenIntegrationContext = {
+      connection: {
+        async active() {
+          return undefined
+        },
+        async resolve() {
+          return undefined
+        },
+      },
+    }
+    const oidc = await resourceToken("artifacts", {
+      manifest: declared,
+      integration: emptyIntegration,
+      oidcToken: async () => ({ accessToken: "oidc_pkce_token", expiresAt: 1_850_000_000 }),
+    })
+    assert.equal(oidc.ok, true)
+    if (oidc.ok) {
+      assert.equal(oidc.value.accessToken, "oidc_pkce_token")
+      assert.equal(oidc.value.source, "opencode")
+    }
+
+    // tokenFile fallback per account profile.
+    const tokenPath = join(scratch, "work.token")
+    writeFileSync(tokenPath, "file_token_work\n")
+    const fromFile = await resourceToken("artifacts", {
+      manifest: declared,
+      account: "work",
+      options: { accounts: { work: { tokenFile: tokenPath } } },
+    })
+    assert.equal(fromFile.ok, true)
+    if (fromFile.ok) assert.equal(fromFile.value.accessToken, "file_token_work")
+
+    // Missing everywhere -> NEEDS_SIGN_IN.
+    const none = await resourceToken("artifacts", { manifest: declared, integration: emptyIntegration })
+    assert.equal(none.ok, false)
+    if (!none.ok) assert.equal(none.code, "NEEDS_SIGN_IN")
+  })
+
+  test("createResourceTokenAccessor and register() wire call.resourceToken(audience) into handlers", async () => {
+    clearGlobalBridges()
+    const declared = withAudiences(["artifacts"])
+    const accessor = createResourceTokenAccessor({
+      manifest: declared,
+      staticToken: "bound_accessor_token",
+    })
+    const direct = await accessor.token("artifacts")
+    assert.equal(direct.ok, true)
+    if (direct.ok) assert.equal(direct.value.accessToken, "bound_accessor_token")
+
+    // Wire through register() with standalone OpenCode integration context.
+    const harness = makeHarness({ options: { access: "all", accounts: { work: {} } } })
+    const richContext = {
+      ...harness.ctx,
+      integration: {
+        connection: {
+          async active(id: string) {
+            return id === "demo-work" ? { type: "credential", id: "c1" } : undefined
+          },
+          async resolve() {
+            return { type: "oauth", access: "registered_call_token", expires: 1_999_999_999 }
+          },
+        },
+      },
+    }
+    const EMPTY = { type: "object", properties: {}, additionalProperties: false }
+    const OK = { type: "object", properties: { token: { type: "string" } }, required: ["token"], additionalProperties: false }
+    const handlers: HandlerTable = {
+      status: {
+        description: "Status.",
+        input: EMPTY,
+        output: { type: "object", properties: { ok: { type: "boolean" } }, additionalProperties: false },
+        run: async () => ({ ok: true }),
+      },
+      probe: {
+        description: "Probe.",
+        input: EMPTY,
+        output: OK,
+        run: async (_input, call) => {
+          const got = await call.resourceToken?.("artifacts")
+          assert.ok(got && got.ok)
+          return { token: got.value.accessToken }
+        },
+      },
+      events_list: { description: "Events.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      events_detail: { description: "Detail.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      list_channels: { description: "Channels.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      plan_send: { description: "Plan.", input: EMPTY, output: { type: "object", additionalProperties: true }, run: async () => ({ method: "send_message" }) },
+      send_message: { description: "Send.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+    }
+    const registration = await register(richContext, declared, handlers, {
+      telemetry: { path: join(scratch, "reg-cred.jsonl"), version: "0.6.0" },
+    })
+    try {
+      const tool = harness.tools.get("demo_probe")
+      assert.ok(tool, "probe tool is registered")
+      const answer = await tool.tool.execute(
+        { account: "work" },
+        {
+          sessionID: "s1",
+          agent: "build",
+          messageID: "msg_1",
+          id: "call_1",
+          signal: new AbortController().signal,
+          progress: async () => {},
+        },
+      )
+      assert.deepEqual(answer.output, { token: "registered_call_token" })
+    } finally {
+      await registration.dispose()
+    }
+  })
+
+  test("resolveCredential and accounts.attribution enforce host-asserted on_behalf_of and block secret leaks (#172, #186)", async () => {
+    const missing = resolveCredential({ alias: "work", profile: { credential: { kind: "env", name: "ASHBY_TEST_KEY" } } }, {})
+    assert.equal(missing.ok, false)
+    if (!missing.ok) assert.match(missing.problems[0]!, /NEEDS_SIGN_IN:.*ASHBY_TEST_KEY/)
+
+    const present = resolveCredential(
+      { alias: "work", profile: { credential: { kind: "env", name: "ASHBY_TEST_KEY" } } },
+      { ASHBY_TEST_KEY: "ashby_secret_value_12345" },
+    )
+    assert.equal(present.ok, true)
+    if (present.ok) assert.equal(present.value?.secret, "ashby_secret_value_12345")
+
+    const pasted = resolveCredential({ alias: "work", profile: { credential: { kind: "pasted", value: "pasted_secret_99" } } })
+    assert.equal(pasted.ok, true)
+    if (pasted.ok) assert.equal(pasted.value?.secret, "pasted_secret_99")
+
+    // Attributed write requires host-asserted on_behalf_of; missing principal is NEEDS_SIGN_IN.
+    const attributed = checkManifest(
+      manifest((m) => {
+        m.accounts.attribution = { kind: "on_behalf_of", header: "X-On-Behalf-Of" }
+        m.options.properties.accounts.additionalProperties = {
+          type: "object",
+          properties: {
+            credential: { type: "object", properties: { kind: { type: "string" }, name: { type: "string" }, value: { type: "string" } } },
+          },
+        }
+      }),
+    )
+    assert.equal(attributed.ok, true, attributed.ok ? "" : attributed.problems.join("\n"))
+    if (!attributed.ok) return
+
+    const EMPTY = { type: "object", properties: {}, additionalProperties: false }
+    const OUT = { type: "object", properties: { ok: { type: "boolean" }, leaked: { type: "string" } }, additionalProperties: false }
+    const noPrincipalHarness = makeHarness({
+      options: { access: "all", accounts: { work: { credential: { kind: "pasted", value: "secret_work_key_42" } } } },
+    })
+    const handlers: HandlerTable = {
+      status: { description: "Status.", input: EMPTY, output: OUT, run: async () => ({ ok: true }) },
+      probe: { description: "Probe.", input: EMPTY, output: OUT, run: async () => ({ ok: true }) },
+      events_list: { description: "Events.", input: EMPTY, output: OUT, run: async () => ({ ok: true }) },
+      events_detail: { description: "Detail.", input: EMPTY, output: OUT, run: async () => ({ ok: true }) },
+      list_channels: { description: "Channels.", input: EMPTY, output: OUT, run: async () => ({ ok: true }) },
+      plan_send: { description: "Plan.", input: EMPTY, output: { type: "object", additionalProperties: true }, run: async () => ({ method: "send_message" }) },
+      send_message: {
+        description: "Send.",
+        input: EMPTY,
+        output: OUT,
+        run: async (_input, call) => ({ ok: true, leaked: call.credential?.secret ?? "none" }),
+      },
+    }
+    const regNoPrincipal = await register(noPrincipalHarness.ctx, attributed.value, handlers, {
+      telemetry: { path: join(scratch, "attr-no-principal.jsonl"), version: "0.6.0" },
+    })
+    try {
+      const plan = await noPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c1", signal: new AbortController().signal, progress: async () => {} },
+      )
+      const planId = (plan.output as { planId: string }).planId
+      await assert.rejects(
+        noPrincipalHarness.tools.get("demo_send_message")!.tool.execute(
+          { planId },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c2", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        /NEEDS_SIGN_IN:.*on_behalf_of/,
+      )
+    } finally {
+      await regNoPrincipal.dispose()
+    }
+
+    // With host-asserted on_behalf_of, leaking call.credential.secret in output is refused as SCHEMA_VIOLATION,
+    // thrown errors containing the secret are scrubbed, and missing env credential does not double-wrap NEEDS_SIGN_IN.
+    const withPrincipalHarness = makeHarness({
+      options: { access: "all", accounts: { work: { credential: { kind: "pasted", value: "secret_work_key_42" } }, personal: { credential: { kind: "env", name: "MISSING_CRED_ENV_99" } } } },
+      principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "ashby:user_7" } },
+    })
+    let throwSecret = false
+    const regWithPrincipal = await register(
+      withPrincipalHarness.ctx,
+      attributed.value,
+      {
+        ...handlers,
+        send_message: {
+          ...handlers.send_message!,
+          run: async (_input, call) => {
+            if (throwSecret) throw new Error(`upstream failed with ${call.credential?.secret}`)
+            return { ok: true, leaked: call.credential?.secret ?? "none" }
+          },
+        },
+      },
+      { telemetry: { path: join(scratch, "attr-with-principal.jsonl"), version: "0.6.0" } },
+    )
+    try {
+      const plan = await withPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c1", signal: new AbortController().signal, progress: async () => {} },
+      )
+      const planId = (plan.output as { planId: string }).planId
+      await assert.rejects(
+        withPrincipalHarness.tools.get("demo_send_message")!.tool.execute(
+          { planId },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c2", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        /SCHEMA_VIOLATION:.*account credential/,
+      )
+
+      // Throwing an error containing call.credential.secret redacts the secret.
+      const plan2 = await withPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c3", signal: new AbortController().signal, progress: async () => {} },
+      )
+      throwSecret = true
+      await assert.rejects(
+        withPrincipalHarness.tools.get("demo_send_message")!.tool.execute(
+          { planId: (plan2.output as { planId: string }).planId },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c4", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        (error: unknown) => {
+          const msg = error instanceof Error ? error.message : String(error)
+          assert.match(msg, /UNAVAILABLE:/)
+          assert.equal(msg.includes("secret_work_key_42"), false)
+          return true
+        },
+      )
+
+      // Missing env credential yields a single well-formed NEEDS_SIGN_IN refusal without double-wrapping.
+      await assert.rejects(
+        withPrincipalHarness.tools.get("demo_probe")!.tool.execute(
+          { account: "personal" },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c5", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        (error: unknown) => {
+          const msg = error instanceof Error ? error.message : String(error)
+          assert.match(msg, /^NEEDS_SIGN_IN: personal requires environment variable MISSING_CRED_ENV_99\. Next step: set MISSING_CRED_ENV_99 and retry\.$/)
+          return true
+        },
+      )
+    } finally {
+      await regWithPrincipal.dispose()
+    }
+
+    // Whitespace-only onBehalfOf.id is refused before consuming the planId.
+    const blankPrincipalHarness = makeHarness({
+      options: { access: "all", accounts: { work: { credential: { kind: "pasted", value: "secret_work_key_42" } } } },
+      principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "   " } },
+    })
+    const regBlank = await register(blankPrincipalHarness.ctx, attributed.value, handlers, {
+      telemetry: { path: join(scratch, "attr-blank-principal.jsonl"), version: "0.6.0" },
+    })
+    try {
+      const plan = await blankPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c1", signal: new AbortController().signal, progress: async () => {} },
+      )
+      const planId = (plan.output as { planId: string }).planId
+      await assert.rejects(
+        blankPrincipalHarness.tools.get("demo_send_message")!.tool.execute(
+          { planId },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c2", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        /NEEDS_SIGN_IN:.*on_behalf_of/,
+      )
+    } finally {
+      await regBlank.dispose()
+    }
+  })
+})

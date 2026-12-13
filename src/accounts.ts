@@ -37,3 +37,5 @@ export { ACCOUNT_STATES, accountStatus, accountStatuses, IDENTITY_MAX, NO_ACCOUN
 export type { AccountCredential, AccountIdentity, AccountSignal, AccountState, AccountStatus, Shortfall, ShortfallFix, StatusAnswer, StatusInput } from "./accounts/status.ts"
 export { createAccountTelemetry } from "./accounts/telemetry.ts"
 export type { AccountEventType, AccountTelemetry, AccountTelemetryTrace, AccountTelemetryWiring } from "./accounts/telemetry.ts"
+export { resolveCredential } from "./credentials.ts"
+export type { AccountCredentialValue, CredentialSource } from "./credentials.ts"

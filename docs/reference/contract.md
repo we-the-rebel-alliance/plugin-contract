@@ -26,14 +26,14 @@ publishes.
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.5.0` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.6.0` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from <https://publicsuffix.org/list/public_suffix_list.dat> on 2026-11-13 with no version pin. Its build and tests use
-  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.4.5, the host API it targets, pinned exactly in `devDependencies`
+  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, the host API it targets, pinned exactly in `devDependencies`
   and `package-lock.json` with their integrity digests, and the rest of its toolchain from npm, pinned the same way. Its
   workflows pin every action by commit and actionlint 1.7.12 by version, checked against its release's SHA-256
   checksums.
@@ -44,14 +44,14 @@ publishes.
 
 ### The line in code
 
-From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.4.5 host API, and the conformance kit
+From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.5.1 host API, and the conformance kit
 loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin or
 app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
 Node built-ins.
 
 The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
-`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.4.1`.
+`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.4.5 <2.6.0` (`2.5.1` primary target, with `2.4.5` retained as a temporary 1-release compatibility floor).
 
 ## 1. Principles
 
@@ -61,7 +61,7 @@ use them. It is greenfield at v0: no compatibility shims, no legacy aliases, not
 2. **Declare meaning, never placement.** A manifest says what a plugin reads and does, how risky each call is, and which accounts it serves.
    It never names an app. An app-only hint is allowed only as an `x-<app>` key, which every other app ignores and no
    app may require.
-3. **One implementation, five doors.** Every method is written once and is reachable through every door (§9).
+3. **One implementation, wired doors.** Every method is written once and exposed through the wired doors (`register` wires agent tool, Code Mode, RPC and bus events; `accounts` wires vendor MCP servers, and OpenCode `2.5.1` handles MCP Events natively) (§9).
 4. **Consent is the unit of trust; OpenCode enforces it.** A grant compiles to OpenCode session rules. The plugin's
    `access` option is the ceiling. Hosts and brokers may only narrow.
    - A host shows a person's sign-in choice and may preselect it. It never answers it for them; its own settings answer
@@ -130,7 +130,7 @@ again. Nothing said over RPC is trusted as a manifest.
     "summary": "Gmail, Calendar, Drive, Docs and Sheets.",
     "vendor": { "id": "google", "name": "Google", "domain": "google.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.4.1 <2.5.0", "tested": ["2.4.1"] }
+    "host": { "opencode": ">=2.4.5 <2.6.0", "tested": ["2.5.1"] }
   },
   "accounts": {
     "via": "integration",
@@ -174,6 +174,7 @@ again. Nothing said over RPC is trusted as a manifest.
 | `version` | The manifest's wire version, `1`. Independent of the package's semver. |
 | `plugin` | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. Replaces the old `opencode` and app-specific keys. |
 | `accounts` | How accounts work (§5). Absent: the plugin signs in to nothing. |
+| `audiences` | Optional. Up to 16 target audience names (`^[a-z][a-z0-9-]{0,31}$`) that `call.resourceToken(audience)` may request. |
 | `egress` | Optional. The hosts the plugin calls, and the authorisation server a sign-in uses, for a host to review and later enforce. Absent: the plugin declares none. |
 | `options` | JSON Schema of the plugin's options. Titles and descriptions double as form labels. Must include `access`; must include `accounts` when `accounts` is declared; may include `allowUntestedHost`. |
 | `methods` | Every callable: contract methods, plugin tools and pass-through MCP tools (`mcp:<tool>` or `mcp:*`) (§6). |
@@ -228,6 +229,8 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   that matches no alias cannot be tied to a server, so the host keeps the default: it clears every listing for that
   plugin and lists them again, as it does for a plugin that declares nothing. An event on another plugin clears no
   listing here.
+- **Attribution** (`accounts.attribution`): optional `{ kind: "on_behalf_of", header?: "<header>" }`. When declared,
+  non-read calls require a host-asserted `onBehalfOf` principal and refuse with `NEEDS_SIGN_IN` if absent.
 - **Permissions:** resources are `<alias>:<operation>`; MCP tools are `<name>-<alias>_<tool>`. Default rules from
   `access` cover every alias with `<name>-*`.
 - **Cursors** are bound to plugin, capability, account and scope.
@@ -363,8 +366,7 @@ cost?, trust }`. The register mints the plan's `planId` with 128 random bits and
 `{ planId, method, output?, … }`, so a person's consent binds to a value no handler and no caller can guess or choose;
 the handler's full answer reaches the commit as `call.plan`, as a copy bounded to 64 KB of JSON. The preview carries
 everything the commit will write in the fields the person sees; private plan data is only for what the preview cannot
-show, and the commit must not trust a value the person could not review. That commit takes exactly `{ planId }` and runs
-once per plan. **Confirmation** of a non-`local` commit:
+show, and the commit must not trust a value the person could not review. That commit takes exactly `{ planId }` and replays idempotently once completed, returning the first result without re-executing. **Confirmation** of a non-`local` commit:
 - **In an agent session:** an OpenCode permission ask, which any client can answer.
 - **From an app's UI, with no agent:** a host-signed, single-use action grant bound to the commit method and the exact
   `{ planId }` digest, carried in the commit's RPC envelope with the consumer it was issued to, and verified by the
@@ -391,10 +393,10 @@ is how a person and a reviewer read it.
 | 2 | Code Mode and automations | scripts, automations | `tools.<name>.<method>(…)` |
 | 3 | RPC | apps, scripts, the catalogue | `POST /api/rpc/<name>/<method>` with `{ sessionID, input }`, run under that session's rules |
 | 4 | Bus | apps | `rpc.<name>.<event>` on `/api/event` (§10) |
-| 5 | MCP Events | event automations | optional `mcp-events` adapter: a local server per plugin, registered as `<name>-events` |
+| 5 | MCP & MCP Events | agents, event automations | `accounts` (`ctx.mcp.transform`) registers vendor MCP servers; OpenCode `2.5.1` delivers `experimental.mcp.event` natively |
 
-`register(ctx, manifest, handlers)` in the library wires doors 1 to 3 from one handler table. It checks input and output
-against the manifest, resolves the account, asserts permissions on `<alias>:<operation>`, and maps errors. No plugin writes door code.
+`register(ctx, manifest, handlers)` in the library wires doors 1 to 3 (agent tool, Code Mode and RPC) plus the bus writer (door 4) from one handler table. It checks input and output
+against the manifest, resolves the account, asserts permissions on `<alias>:<operation>` (so OpenCode `policies` and session rules apply across every door), and maps errors. No plugin writes door code. There is no separate contract policy vocabulary: OpenCode's native `policies` statements are the vocabulary. Confined Code Mode scripts run on pinned `psychoscript` (`0.16.0`, Rust `0.9.0`) with host functions only.
 A handler may answer `{ content, metadata? }`: the tool shows `content` as its text and keeps `metadata` as the tool's
 metadata, while every other answer keeps the default text, itself for a string and its JSON otherwise. The answer still
 passes the same gate, access rules and grants, and over RPC it comes back as the same object.
@@ -509,6 +511,7 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 | `telemetry` | plugin | the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool |
 | `cursor` | plugin | bound cursor codec |
 | `bus` | plugin | typed `changed`, `status`, `account` emitters |
+| `credentials` | plugin | host-neutral `resourceToken(audience)`, host-asserted principal types and hosted workspace credentials |
 | `grant` | plugin | action-grant verifier (#40) |
 | `sign-in` | app | the five-call client over OpenCode's `/api/integration`: methods, attempts, device code and the fake OpenCode |
 | `read`, `act` | app | fenced reads and actions, through the catalogue or embedded |
@@ -518,7 +521,6 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 | `catalog` | app, catalogue | installed manifests |
 | `conformance` | CI | the kit (§16) |
 | `kit` | dev | the `plugin-kit` binary: `check`, `docs`, `record`, `conformance`, `hosts`, `release`, `supported`, `forbidden`; a devDependency, never bundled |
-| `mcp-events` | plugin | optional; MCP Events adapter over events sources (later) |
 
 ## 16. Conformance (`plugin-kit conformance`)
 
@@ -615,7 +617,7 @@ trace headers to first-party bricks while stripping them on external services (`
 `register` writes `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` with plain `agent` and
 `session` subjects; for every act and refusal it appends a chained `audit.record@1` in the same spool, failing closed
 (`UNAVAILABLE`) before running an act or if writing its audit record fails. Provider-reported monetary charges emit
-18-field `cost.line@2` records carrying plain `payer` from the host context. Reads succeed on an unwritable spool
+18-field `cost.line@2` records carrying plain `payer` from the host-asserted principal (`ctx.principal`); audit `actor` and `on_behalf_of` derive strictly from `ctx.principal` and cannot be set by a plugin. Reads succeed on an unwritable spool
 unless `telemetry.failClosed: "all"` is configured.
 
 `accounts` writes an account's event when the plugin gives its status list to `createAccountTelemetry(...).record`.

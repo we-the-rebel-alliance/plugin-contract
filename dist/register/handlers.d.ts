@@ -8,6 +8,7 @@
  */
 import type { UnguardedAgentsResult } from "../access/agents.js";
 import type { Bus } from "../bus.js";
+import type { AccountCredentialValue, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.js";
 import type { JsonSchema, Manifest, MethodItem } from "../manifest.js";
 /** Which door a call came through. */
 export type Door = "tool" | "codemode" | "rpc";
@@ -35,6 +36,12 @@ export interface MethodCall {
     readonly bus: Bus;
     /** The agents whose own rules are wider than a generated rule, asked when the call needs them. */
     unguardedAgents(): Promise<UnguardedAgentsResult>;
+    /** Host-asserted principal for this call; absent when the host did not supply one. Never settable by a plugin. */
+    readonly principal?: HostPrincipal | undefined;
+    /** Resolved hosted workspace credential for the call's account alias, when configured (#172). */
+    readonly credential?: AccountCredentialValue | undefined;
+    /** Host-neutral short-lived `resource+jwt` token accessor for an audience declared in `capabilities.audiences`. */
+    readonly resourceToken?: ((audience: string, options?: ResourceTokenCallOptions) => Promise<ResourceTokenResult>) | undefined;
     readonly door: Door;
 }
 /** One method's handler: its shapes, its description and its work. */

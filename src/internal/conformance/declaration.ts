@@ -1,7 +1,7 @@
 /**
  * The declaration checks: what a v0 manifest must say about itself, beyond the schema.
  *
- * `readInstalledManifest` already refuses names that break §3, a host range other than `>=2.4.1 <2.5.0`, a stray
+ * `readInstalledManifest` already refuses names that break §3, a host range other than `>=2.4.5 <2.6.0`, a stray
  * top-level key, a `delete_*`/`send_*`/`share_*` method whose class disagrees, a commit that does not plan, and a
  * source or action outside the plugin's namespace. This module carries the rules the schema cannot state alone:
  *

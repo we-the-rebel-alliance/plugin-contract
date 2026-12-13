@@ -10,6 +10,7 @@
  * - Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool.
  */
 import { randomUUID } from "node:crypto"
+import type { HostPrincipal } from "../credentials.ts"
 import { defaultEventLogPath } from "../internal/data-path.ts"
 import { secretKinds } from "../internal/secrets.ts"
 import type { Manifest } from "../manifest.ts"
@@ -20,6 +21,7 @@ import {
   isTraceparent,
   isTracestate,
   startTraceparent,
+  type AuditPrincipal,
   type CostLine,
   type EventLog,
   type TelemetrySource,
@@ -36,7 +38,7 @@ export type AllowedBy = "grant" | "ask" | "rule" | "none"
 /** Fail-closed mode for spool writes: `"acts"` (default) refuses acts only; `"all"` refuses reads and plans too. */
 export type TelemetryFailClosed = "acts" | "all"
 
-/** The host's telemetry wiring: spool path, component version, optional deployment, payer context and fail-closed mode. */
+/** The telemetry spool wiring a plugin passes: spool path, component version, optional deployment and fail-closed mode. */
 export interface TelemetryWiring {
   /** The JSON Lines spool. Default: `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl`. */
   readonly path?: string | undefined
@@ -44,21 +46,11 @@ export interface TelemetryWiring {
   readonly version?: string | undefined
   /** Optional deployment label in the event's source. Omitted unless provided. */
   readonly deployment?: string | undefined
-  /** Plain payer id from host context, carried onto `cost.line@2` and `audit.record@1` `on_behalf_of`. */
-  readonly payer?: string | undefined
-  /** Plain organisation id from host context. */
-  readonly org?: string | undefined
-  /** Plan name from host context. */
-  readonly plan?: string | undefined
-  /** App name from host context. */
-  readonly app?: string | undefined
-  /** Plain host id from host context. */
-  readonly host?: string | undefined
   /** Whether reads fail when the spool is unwritable (`"acts"` by default). */
   readonly failClosed?: TelemetryFailClosed | undefined
 }
 
-/** What one call knows while it runs; trace, account, confirmation and host billing attributes. */
+/** What one call knows while it runs; trace, account, confirmation and host-asserted principal attributes. */
 export interface CallTrace {
   sessionID: string
   agent: string
@@ -67,6 +59,8 @@ export interface CallTrace {
   allowedBy: AllowedBy
   traceparent: string
   tracestate?: string | undefined
+  actor?: AuditPrincipal | undefined
+  onBehalfOf?: { readonly kind: "person"; readonly id: string } | null | undefined
   payer?: string | undefined
   org?: string | undefined
   plan?: string | undefined
@@ -85,6 +79,8 @@ export interface CallEvent {
   readonly durationMs: number
   /** The call's answer, read for read count and provider-reported monetary cost. */
   readonly value?: unknown
+  /** True when returning a cached idempotent replay of an already-completed commit. */
+  readonly replayed?: boolean | undefined
 }
 
 /** The recorder one registration holds. */
@@ -164,19 +160,6 @@ function extractTraceFields(carriers: readonly unknown[]): { traceparent?: strin
   return { traceparent: startTraceparent() }
 }
 
-function extractHostField(carriers: readonly unknown[], key: string): string | undefined {
-  for (const carrier of carriers) {
-    if (!plain(carrier)) continue
-    const direct = nonEmpty(carrier[key])
-    if (direct !== undefined) return direct
-    if (plain(carrier["_meta"])) {
-      const nested = nonEmpty(carrier["_meta"][key])
-      if (nested !== undefined) return nested
-    }
-  }
-  return undefined
-}
-
 function requestIdFrom(carriers: readonly unknown[], fallbackId?: string): string {
   for (const carrier of carriers) {
     if (!plain(carrier)) continue
@@ -193,16 +176,11 @@ function requestIdFrom(carriers: readonly unknown[], fallbackId?: string): strin
 /** Resolve initial `CallTrace` for one incoming tool, Code Mode or RPC call. */
 export function resolveCallTrace(
   defaults: { readonly sessionID: string; readonly agent: string; readonly consumer: string },
-  wiring: TelemetryWiring | undefined,
+  _wiring: TelemetryWiring | undefined,
   carriers: readonly unknown[],
   fallbackCallId?: string,
 ): CallTrace {
   const { traceparent, tracestate } = extractTraceFields(carriers)
-  const payer = extractHostField(carriers, "payer") ?? nonEmpty(wiring?.payer)
-  const org = extractHostField(carriers, "org") ?? nonEmpty(wiring?.org)
-  const plan = extractHostField(carriers, "plan") ?? nonEmpty(wiring?.plan)
-  const app = extractHostField(carriers, "app") ?? nonEmpty(wiring?.app)
-  const host = extractHostField(carriers, "host") ?? nonEmpty(wiring?.host)
   const requestId = requestIdFrom(carriers, fallbackCallId)
   return {
     sessionID: defaults.sessionID,
@@ -212,13 +190,37 @@ export function resolveCallTrace(
     allowedBy: "none",
     traceparent: traceparent ?? startTraceparent(),
     ...(tracestate === undefined ? {} : { tracestate }),
-    ...(payer === undefined ? {} : { payer }),
-    ...(org === undefined ? {} : { org }),
-    ...(plan === undefined ? {} : { plan }),
-    ...(app === undefined ? {} : { app }),
-    ...(host === undefined ? {} : { host }),
     requestId,
   }
+}
+
+/** Apply a host-asserted principal strictly from the host context onto `CallTrace`. */
+export function applyHostPrincipal(trace: CallTrace, principal: HostPrincipal | undefined): void {
+  if (principal === undefined) return
+  if (nonEmpty(principal.actor?.id) !== undefined) {
+    trace.actor = { kind: principal.actor.kind, id: safeText(principal.actor.id, "unknown") }
+  }
+  if (principal.onBehalfOf !== undefined) {
+    trace.onBehalfOf =
+      principal.onBehalfOf !== null && nonEmpty(principal.onBehalfOf.id) !== undefined
+        ? { kind: "person", id: principal.onBehalfOf.id.trim() }
+        : null
+  }
+  const payer =
+    principal.onBehalfOf !== null && principal.onBehalfOf !== undefined && nonEmpty(principal.onBehalfOf.id) !== undefined
+      ? principal.onBehalfOf.id.trim()
+      : principal.actor?.kind === "person" && nonEmpty(principal.actor.id) !== undefined
+        ? principal.actor.id.trim()
+        : undefined
+  if (payer !== undefined) trace.payer = payer
+  const org = nonEmpty(principal.org)
+  if (org !== undefined) trace.org = org
+  const plan = nonEmpty(principal.plan)
+  if (plan !== undefined) trace.plan = plan
+  const app = nonEmpty(principal.app)
+  if (app !== undefined) trace.app = app
+  const host = nonEmpty(principal.host)
+  if (host !== undefined) trace.host = host
 }
 
 function countOf(value: unknown): number {
@@ -263,10 +265,10 @@ function extractCostLines(
       if (amount === undefined || quantity === undefined || meter === undefined) continue
       const unitPrice = item["unit_price"] === null ? null : finiteNumber(item["unit_price"]) ?? (quantity > 0 ? amount / quantity : null)
       out.push({
-        payer: nonEmpty(item["payer"]) ?? baseContext.payer,
-        org: nonEmpty(item["org"]) ?? baseContext.org,
-        plan: nonEmpty(item["plan"]) ?? baseContext.plan,
-        app: nonEmpty(item["app"]) ?? baseContext.app,
+        payer: baseContext.payer,
+        org: baseContext.org,
+        plan: baseContext.plan,
+        app: baseContext.app,
         service: nonEmpty(item["service"]) ?? pluginName,
         meter,
         quantity,
@@ -278,7 +280,7 @@ function extractCostLines(
         model: nonEmpty(item["model"]) ?? nonEmpty(rawCost["model"]) ?? null,
         price_version: nonEmpty(item["price_version"]) ?? defaultVersion,
         request_id: nonEmpty(item["request_id"]) ?? baseContext.request_id,
-        host: nonEmpty(item["host"]) ?? baseContext.host,
+        host: baseContext.host,
         agent: nonEmpty(item["agent"]) ?? baseContext.agent,
         session: nonEmpty(item["session"]) ?? baseContext.session,
       })
@@ -429,7 +431,7 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
         eventWriteOk = false
       }
 
-      if (!isRefusal && call.entry.item.plans !== true) {
+      if (!isRefusal && call.replayed !== true && call.entry.item.plans !== true) {
         for (const line of extractCostLines(call.value, name, manifest.plugin.vendor.id, defaultPriceVersion, call.trace)) {
           try {
             const costEvent = createEvent({
@@ -465,8 +467,8 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
           record: {
             chain: `plugin:${name}`,
             at: now,
-            actor: { kind: "agent", id: safeText(call.trace.agent, "unknown") },
-            on_behalf_of: nonEmpty(call.trace.payer) !== undefined ? { kind: "person", id: call.trace.payer!.trim() } : null,
+            actor: call.trace.actor ?? { kind: "agent", id: safeText(call.trace.agent, "unknown") },
+            on_behalf_of: call.trace.onBehalfOf ?? null,
             action: `plugin.${name}.${call.entry.name}`,
             resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText(call.trace.account, "default")}` },
             outcome: auditOutcome,

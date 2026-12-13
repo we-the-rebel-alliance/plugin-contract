@@ -21,9 +21,10 @@ import type { Plugin } from "@opencode/plugin"
 import { accountsOf, type AccountProfile } from "../accounts.ts"
 import type { Manifest } from "../manifest.ts"
 import { applyAccess, type AccessContext, type AgentLike } from "../access/agents.ts"
+import type { ResourceTokenIntegrationContext } from "../credentials.ts"
 import { installRpc, type GrantWiring, type RpcContext } from "./rpc.ts"
 import { installTools, type ToolContext } from "./tools.ts"
-import { prepare, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { prepare, type BusReader, type CallEnvironment, type HostPrincipalSource } from "./invoke.ts"
 import type { HandlerTable } from "./handlers.ts"
 import { createRegisterTelemetry, type TelemetryWiring } from "./telemetry.ts"
 import { assertPluginName, type Bus } from "../bus.ts"
@@ -38,6 +39,9 @@ export interface RegisterContext {
   readonly session: RpcContext["session"]
   readonly permission: RpcContext["permission"]
   readonly rpc: RpcContext["rpc"]
+  readonly integration?: ResourceTokenIntegrationContext | undefined
+  /** Host-asserted principal or per-call resolver supplied by the host; never settable by a plugin. */
+  readonly principal?: HostPrincipalSource | undefined
 }
 
 /** What a plugin may wire into the register beyond the host context: the action-grant verifier and the event log. */
@@ -59,7 +63,7 @@ export interface Registration {
  * The host's context is assignable to this module's: checked at compile time, so a plugin passes `ctx` as it is, and
  * the host types stay out of the published declaration (`npm run check:dist`).
  */
-const hostContextIsRegisterContext = (context: Pick<Plugin.Context, "agent" | "tool" | "session" | "permission" | "rpc" | "options">): RegisterContext => context
+const hostContextIsRegisterContext = (context: Pick<Plugin.Context, "agent" | "tool" | "session" | "permission" | "rpc" | "options" | "integration">): RegisterContext => context
 void hostContextIsRegisterContext
 
 /** The accounts the manifest and options declare, refused as `OPTIONS_INVALID` when they cannot be read. */
@@ -81,6 +85,30 @@ async function withCleanup<T>(cleanup: readonly (() => Promise<void>)[], action:
   }
 }
 
+const SPOOFED_WIRING_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal"] as const
+const SPOOFED_TELEMETRY_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal", "org", "plan", "app", "host"] as const
+
+function assertNoSpoofedPrincipal(name: string, wiring: RegisterWiring): void {
+  const rawWiring = wiring as unknown as Record<string, unknown>
+  for (const key of SPOOFED_WIRING_KEYS) {
+    if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== undefined) {
+      throw new Error(
+        `OPTIONS_INVALID: ${name} cannot assert ${key} in register wiring; only the host asserts the principal. Next step: remove ${key} from register wiring.`,
+      )
+    }
+  }
+  const rawTelemetry = wiring.telemetry as unknown as Record<string, unknown> | undefined
+  if (rawTelemetry !== undefined && typeof rawTelemetry === "object" && rawTelemetry !== null) {
+    for (const key of SPOOFED_TELEMETRY_KEYS) {
+      if (Object.hasOwn(rawTelemetry, key) && rawTelemetry[key] !== undefined) {
+        throw new Error(
+          `OPTIONS_INVALID: ${name} cannot assert telemetry.${key}; only the host asserts the principal. Next step: remove telemetry.${key} from register wiring.`,
+        )
+      }
+    }
+  }
+}
+
 /**
  * Wire the plugin's methods through doors 1–3 and generate its access rules.
  *
@@ -91,6 +119,7 @@ async function withCleanup<T>(cleanup: readonly (() => Promise<void>)[], action:
 export async function register(context: RegisterContext, manifest: Manifest, handlers: HandlerTable, wiring: RegisterWiring = {}): Promise<Registration> {
   const name = manifest.plugin.name
   assertPluginName(name)
+  assertNoSpoofedPrincipal(name, wiring)
   const options = context.options ?? {}
   const accounts = accountsFor(manifest, options)
   const access = await applyAccess(context, { manifest, options })
@@ -100,7 +129,7 @@ export async function register(context: RegisterContext, manifest: Manifest, han
   }
   return withCleanup([() => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry)
-    const environment: CallEnvironment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry)
+    const environment: CallEnvironment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal)
     // The RPC registration comes first: the bus wraps its events emitter, and every door reads the one writer. The
     // reader is filled before `register` returns, and no door can run before `setup` returns.
     let bus!: Bus

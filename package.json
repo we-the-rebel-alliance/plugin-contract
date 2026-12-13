@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/plugin-contract",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "The contract between OpenCode plugins and the apps that use them: one manifest, one data model, one error table, and the library that reads all three.",
   "license": "MIT",
   "bin": {
@@ -57,6 +57,10 @@
     "./conformance": {
       "types": "./dist/conformance.d.ts",
       "default": "./dist/conformance.js"
+    },
+    "./credentials": {
+      "types": "./dist/credentials.d.ts",
+      "default": "./dist/credentials.js"
     },
     "./cursor": {
       "types": "./dist/cursor.d.ts",
@@ -128,12 +132,13 @@
     "check": "npm run typecheck && npm run build && npm run check:dist && npm test && npm run test:sign-in-host && npm run conformance:self-test"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.5",
-    "@opencode/sdk": "2.4.5",
-    "@opencode/server": "2.4.5",
+    "@opencode/plugin": "2.5.1",
+    "@opencode/sdk": "2.5.1",
+    "@opencode/server": "2.5.1",
     "@types/node": "24.19.2",
     "effect": "4.1.0",
     "esbuild": "0.28.2",
+    "psychoscript": "0.16.0",
     "typescript": "5.9.3",
     "zod": "4.6.7"
   },

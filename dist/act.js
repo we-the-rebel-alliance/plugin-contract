@@ -1,37 +1,39 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   accountInput,
   failure,
   failureFromError,
   statusAliases
-} from "./chunks/chunk-S2DCYQ7W.js";
-import "./chunks/chunk-V3CYG2H2.js";
-import "./chunks/chunk-FAXE7RFF.js";
-import "./chunks/chunk-QOKOG67V.js";
+} from "./chunks/chunk-L6VRTKXS.js";
+import "./chunks/chunk-ZCWTHY4C.js";
+import "./chunks/chunk-FS755GRV.js";
+import "./chunks/chunk-SPVUUPG7.js";
 import {
   actSessionRules
-} from "./chunks/chunk-OGCYO2VJ.js";
+} from "./chunks/chunk-HTDCFARX.js";
 import {
   findAction,
   findMethod
-} from "./chunks/chunk-AID7VSIK.js";
-import "./chunks/chunk-VWCUGZ54.js";
-import {
-  MAX_BYTES_DEFAULT
-} from "./chunks/chunk-SLGW2JRE.js";
-import "./chunks/chunk-CCZIVGZL.js";
-import "./chunks/chunk-LFPA2GIK.js";
-import "./chunks/chunk-F7CDJPSS.js";
-import "./chunks/chunk-YSP4ZL22.js";
-import "./chunks/chunk-JENR6R2W.js";
+} from "./chunks/chunk-LRP6JOZX.js";
+import "./chunks/chunk-N6MPFKM2.js";
+import "./chunks/chunk-KNCORY2W.js";
+import "./chunks/chunk-JN5DW4SU.js";
+import "./chunks/chunk-7X5ATUPA.js";
+import "./chunks/chunk-RWO4SPLJ.js";
+import "./chunks/chunk-ERTRCEQ5.js";
+import "./chunks/chunk-R2IIDSOU.js";
+import "./chunks/chunk-M3MLTHAK.js";
 import {
   problemsOf
-} from "./chunks/chunk-LWGPV2QF.js";
-import "./chunks/chunk-QGBHBWMH.js";
+} from "./chunks/chunk-DRHSU3LQ.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-QRRIK3CO.js";
-import "./chunks/chunk-XHLKZLCA.js";
+} from "./chunks/chunk-7RS3VU57.js";
+import {
+  MAX_BYTES_DEFAULT
+} from "./chunks/chunk-SCC75W7U.js";
+import "./chunks/chunk-4K3SASVI.js";
+import "./chunks/chunk-FNUAQW3N.js";
 
 // src/act.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

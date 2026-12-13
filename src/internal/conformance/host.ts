@@ -1,5 +1,5 @@
 /**
- * T1, the host gate on the real embedded OpenCode 2.4.5 host.
+ * T1, the host gate on the real embedded OpenCode 2.5.1 host.
  *
  * The plugin is loaded by OpenCode's own resolver and run in the embedded `@opencode/sdk` host (`../host`). T1 does not
  * invent a context: it records what the real `ctx` registered and then checks the record:
@@ -26,13 +26,16 @@ import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { telemetryFindings, telemetryStart } from "./telemetry.ts"
 
-/** The release the contract is built and tested against. */
-export const SUPPORTED_HOST = "2.4.5"
+/** The primary release the contract is built and tested against. */
+export const SUPPORTED_HOST = "2.5.1"
+
+/** Temporary 1-release compatibility floor while host master cuts over to v0.1.0 (#186). */
+export const FLOOR_HOST = "2.4.5"
 
 /** The first release outside the v0 range, for the unsupported-host check. */
-export const UNSUPPORTED_HOST = "2.5.0"
+export const UNSUPPORTED_HOST = "2.6.0"
 
-/** The Node major a real host needs: `@opencode/sdk` 2.4.5 uses `await using`. */
+/** The Node major a real host needs: `@opencode/sdk` 2.5.1 uses `await using`. */
 const nodeMajor = Number(process.versions.node.split(".")[0])
 
 /** The runtime's real-host problem, or undefined when T1 can run. Bun parses `await using` too. */
@@ -97,7 +100,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
         findings: [
           dependency === undefined
             ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." })
-            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.4.5 as a devDependency and run T1 again.` }),
+            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.5.1 as a devDependency and run T1 again.` }),
         ],
       }
     }
@@ -113,12 +116,15 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...eventFindings(manifest, run))
     findings.push(...pinnedFindings(manifest, run))
     findings.push(...(await permissionFindings(directory, manifest, host, run, pluginOptions, options.accounts ?? [])))
+    findings.push(...(await policyFindings(directory, manifest, host, pluginOptions, options.accounts ?? [])))
     findings.push(...(await rpcFindings(manifest, run, options.inputs ?? {}, options.accounts ?? [])))
+    findings.push(...(await replayFindings(manifest, run, options.inputs ?? {}, options.accounts ?? [])))
     findings.push(...(await grantAliasFindings(manifest, run, options.accounts ?? [])))
     if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor)))
     if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry, directory)))
-    const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions"]
+    const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions", "T1.policies"]
     if (run.rpc !== undefined) checks.push("T1.rpc-confirmation", "T1.telemetry")
+    if (Object.values(manifest.methods).some((item) => item.commits !== undefined)) checks.push("T1.replay-safe")
     if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias")
     if (options.realAccounts === true && manifest.accounts !== undefined && (options.accounts ?? []).length >= 2) checks.push("T1.accounts")
     return { run, findings, checks }
@@ -296,6 +302,140 @@ async function permissionFindings(directory: string, manifest: Manifest, host: s
   return findings
 }
 
+/**
+ * Operator OpenCode `policies` conformance (`#186`): a host `policies` `deny` (`{ action: "tool.use", resource: "*", effect: "deny" }`)
+ * must block every wired door (agent tool, Code Mode, RPC and MCP assert), even when session rules say `allow`.
+ */
+async function policyFindings(
+  directory: string,
+  manifest: Manifest,
+  host: string,
+  options: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+): Promise<Finding[]> {
+  const run = await createHost({
+    directory,
+    version: host,
+    pluginId: manifest.plugin.name,
+    options,
+    policies: [{ action: "tool.use", resource: "*", effect: "deny" }],
+  })
+  try {
+    if (run.failure !== undefined || run.refusal !== undefined) {
+      return [
+        error(
+          "T1.policies",
+          `plugin failed to start under OpenCode policies deny (${run.failure ?? run.refusal})`,
+          {
+            path: "capabilities.plugin",
+            fix: "Ensure plugin setup succeeds when operator OpenCode policies deny tool execution.",
+          },
+        ),
+      ]
+    }
+    const findings: Finding[] = []
+    const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }])
+    const name = manifest.plugin.name
+    const method = manifest.methods["status"] !== undefined ? "status" : Object.keys(manifest.methods).find((candidate) => !candidate.startsWith("mcp:"))
+    if (method !== undefined) {
+      const action = `${name}.${method}`
+      const input = manifest.methods[method]?.accounts === "optional" && aliases[0] !== undefined ? { account: aliases[0] } : {}
+      const tool = await run.invokeTool(action, input, { sessionID, codemode: false })
+      if (tool.ok || tool.code !== "PERMISSION_DENIED") {
+        findings.push(
+          error("T1.policies", `OpenCode policies deny did not block agent tool ${action} (${tool.ok ? "succeeded" : tool.code})`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Gate every tool execution through ctx.permission.assert so OpenCode policies deny takes effect.",
+          }),
+        )
+      }
+      const codemode = await run.invokeTool(action, input, { sessionID, codemode: true })
+      if (codemode.ok || codemode.code !== "PERMISSION_DENIED") {
+        findings.push(
+          error("T1.policies", `OpenCode policies deny did not block Code Mode ${action} (${codemode.ok ? "succeeded" : codemode.code})`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Gate every Code Mode execution through ctx.permission.assert so OpenCode policies deny takes effect.",
+          }),
+        )
+      }
+      if (run.rpc !== undefined) {
+        const rpc = await run.call(method, input, { sessionID })
+        if (rpc.ok || rpc.code !== "PERMISSION_DENIED") {
+          findings.push(
+            error("T1.policies", `OpenCode policies deny did not block RPC ${action} (${rpc.ok ? "succeeded" : rpc.code})`, {
+              path: `capabilities.methods.${method}`,
+              fix: "Gate every RPC call through ctx.permission.assert so OpenCode policies deny takes effect.",
+            }),
+          )
+        }
+      }
+    }
+    const mcpMethod = Object.entries(manifest.methods).find(([key]) => key.startsWith("mcp:"))
+    if (mcpMethod !== undefined) {
+      const bare = mcpMethod[0].slice("mcp:".length)
+      const toolName = bare === "*" ? "probe" : bare
+      const actions = mcpActions(name, toolName, aliases)
+      if (actions[0] !== undefined) {
+        const mcpAssert = await run.assert({ sessionID, action: actions[0], resources: ["*"] })
+        if (mcpAssert.ok || mcpAssert.code !== "PERMISSION_DENIED") {
+          findings.push(
+            error("T1.policies", `OpenCode policies deny did not block MCP action ${actions[0]} (${mcpAssert.ok ? "allowed" : mcpAssert.code})`, {
+              path: `capabilities.methods.${mcpMethod[0]}`,
+              fix: "Assert MCP actions through ctx.permission.assert so OpenCode policies deny takes effect.",
+            }),
+          )
+        }
+      }
+    }
+    return findings
+  } finally {
+    await run.close()
+  }
+}
+
+/**
+ * Replay-safe commit idempotency (`#186`): replaying a completed commit with the same `planId` returns the first
+ * result without re-executing or failing with `PLAN_USED`.
+ */
+async function replayFindings(
+  manifest: Manifest,
+  run: HostRun,
+  inputs: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+): Promise<Finding[]> {
+  const findings: Finding[] = []
+  const account = aliases[0]
+  const name = manifest.plugin.name
+  const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }])
+  for (const [method, item] of Object.entries(manifest.methods)) {
+    if (item.commits === undefined || method.startsWith("mcp:")) continue
+    const planMethod = item.commits
+    const planInput = {
+      ...(inputs[planMethod] ?? {}),
+      ...(account !== undefined && manifest.methods[planMethod]?.accounts !== "none" ? { account } : {}),
+    }
+    const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true })
+    const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { planId?: unknown }).planId : undefined
+    if (typeof planId !== "string" || planId === "") continue
+    const first = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true })
+    if (!first.ok) continue
+    const second = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true })
+    if (!second.ok || !sameJson(first.output, second.output)) {
+      findings.push(
+        error(
+          "T1.replay-safe",
+          `${method} replayed with the same planId ${second.ok ? "returned a different answer" : `failed with ${second.code}`}`,
+          {
+            path: `capabilities.methods.${method}`,
+            fix: "Register commit methods through contract.register so repeated planId commits return the first result idempotently.",
+          },
+        ),
+      )
+    }
+  }
+  return findings
+}
+
 /** LD-5: a non-read RPC method with an allow rule and no grant is refused; with no permission check it runs. */
 async function rpcFindings(manifest: Manifest, run: HostRun, inputs: Readonly<Record<string, unknown>>, aliases: readonly string[]): Promise<Finding[]> {
   if (run.rpc === undefined) return []
@@ -307,7 +447,11 @@ async function rpcFindings(manifest: Manifest, run: HostRun, inputs: Readonly<Re
     let input = { ...(inputs[method] ?? {}) } as Record<string, unknown>
     if (item.commits !== undefined) {
       // A commit takes only the planId its planning method answered; plan first, as a person would.
-      const planned = await run.call(item.commits, { ...(inputs[item.commits] ?? {}), ...(account === undefined ? {} : { account }) }, { rules })
+      const planInput = {
+        ...(inputs[item.commits] ?? {}),
+        ...(account !== undefined && manifest.methods[item.commits]?.accounts !== "none" ? { account } : {}),
+      }
+      const planned = await run.call(item.commits, planInput, { rules })
       const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { planId?: unknown }).planId : undefined
       if (typeof planId !== "string") {
         findings.push(warning("T1.rpc-confirmation", `${method} commits ${item.commits}, whose plan did not answer a planId, so LD-5 is unproven for it`, { path: `capabilities.methods.${method}` }))

@@ -1,7 +1,9 @@
 import type { Manifest } from "../manifest.js";
 import { type AccessContext, type AgentLike } from "../access/agents.js";
+import type { ResourceTokenIntegrationContext } from "../credentials.js";
 import { type GrantWiring, type RpcContext } from "./rpc.js";
 import { type ToolContext } from "./tools.js";
+import { type HostPrincipalSource } from "./invoke.js";
 import type { HandlerTable } from "./handlers.js";
 import { type TelemetryWiring } from "./telemetry.js";
 import { type Bus } from "../bus.js";
@@ -18,6 +20,9 @@ export interface RegisterContext {
     readonly session: RpcContext["session"];
     readonly permission: RpcContext["permission"];
     readonly rpc: RpcContext["rpc"];
+    readonly integration?: ResourceTokenIntegrationContext | undefined;
+    /** Host-asserted principal or per-call resolver supplied by the host; never settable by a plugin. */
+    readonly principal?: HostPrincipalSource | undefined;
 }
 /** What a plugin may wire into the register beyond the host context: the action-grant verifier and the event log. */
 export interface RegisterWiring {

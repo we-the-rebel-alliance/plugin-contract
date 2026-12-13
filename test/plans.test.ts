@@ -28,12 +28,19 @@ describe("the plan store", () => {
     assert.ok(reserved.ok)
     assert.deepEqual(reserved.reservation.answer, answer, "the reservation carries the handler's answer")
     assert.deepEqual(plans.consume(reserved.reservation), { ok: true, account: "personal", answer })
+    // Before complete() is called (failed or abandoned mid-flight), replay is still PLAN_USED.
+    const incomplete = plans.reserve(first, "send_message")
+    assert.equal(incomplete.ok, false)
+    if (!incomplete.ok) assert.equal(incomplete.code, "PLAN_USED")
+    // After complete(), replay returns the first result idempotently without re-executing.
+    plans.complete(reserved.reservation, { sent: true, id: "msg_1" })
     const replay = plans.reserve(first, "send_message")
-    assert.equal(replay.ok, false)
-    if (!replay.ok) assert.equal(replay.code, "PLAN_USED")
+    assert.ok(replay.ok)
+    assert.deepEqual(replay.reservation.replayedResult, { sent: true, id: "msg_1" })
+    assert.deepEqual(plans.consume(replay.reservation), { ok: true, account: "personal", answer, replayedResult: { sent: true, id: "msg_1" } })
   })
 
-  test("reserve, release and consume: a refusal leaves the plan committable, a handler start spends it", () => {
+  test("reserve, release and consume: a refusal leaves the plan committable, a handler start spends it and complete enables replay", () => {
     let now = 1_000
     const plans = planStore({ now: () => now, ttlMs: 50 })
     const id = record(plans, answer, "personal")
@@ -49,9 +56,14 @@ describe("the plan store", () => {
     const retry = plans.reserve(id, "send_message")
     assert.ok(retry.ok)
     assert.deepEqual(plans.consume(retry.reservation), { ok: true, account: "personal", answer })
-    const replay = plans.reserve(id, "send_message")
-    assert.equal(replay.ok, false)
-    if (!replay.ok) assert.equal(replay.code, "PLAN_USED")
+    const failedReplay = plans.reserve(id, "send_message")
+    assert.equal(failedReplay.ok, false)
+    if (!failedReplay.ok) assert.equal(failedReplay.code, "PLAN_USED")
+    plans.complete(retry.reservation, { ok: true })
+    const idempotent = plans.reserve(id, "send_message")
+    assert.ok(idempotent.ok)
+    assert.deepEqual(idempotent.reservation.replayedResult, { ok: true })
+    plans.release(idempotent.reservation)
     assert.equal(plans.reserve("no-such-plan", "send_message").ok, false)
     const other = record(plans, answer, "work")
     assert.equal(plans.reserve(other, "archive_message").ok, false, "another commit method cannot reserve it")

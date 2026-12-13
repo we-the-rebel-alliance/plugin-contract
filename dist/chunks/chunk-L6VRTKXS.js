@@ -1,44 +1,44 @@
-// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
-import {
-  pick,
-  pickProblemsForOutput
-} from "./chunk-V3CYG2H2.js";
-import {
-  shortfallOf
-} from "./chunk-FAXE7RFF.js";
+// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
 import {
   resolveParams,
   resolveSince
-} from "./chunk-QOKOG67V.js";
+} from "./chunk-ZCWTHY4C.js";
+import {
+  pick,
+  pickProblemsForOutput
+} from "./chunk-FS755GRV.js";
+import {
+  shortfallOf
+} from "./chunk-SPVUUPG7.js";
 import {
   detailRules,
   grantCovers,
   methodAction,
   probeRules,
   sessionRules
-} from "./chunk-OGCYO2VJ.js";
+} from "./chunk-HTDCFARX.js";
 import {
   findMethod,
   findSource,
   maxBytesOf
-} from "./chunk-AID7VSIK.js";
+} from "./chunk-LRP6JOZX.js";
 import {
   checkOutput,
   isOutputName
-} from "./chunk-VWCUGZ54.js";
+} from "./chunk-KNCORY2W.js";
 import {
   ERROR_CODES,
   PAGE,
   errorCodeOf,
   probeResultProblems,
   resultProblems
-} from "./chunk-SLGW2JRE.js";
+} from "./chunk-JN5DW4SU.js";
 import {
   canonicalScope
-} from "./chunk-CCZIVGZL.js";
+} from "./chunk-7X5ATUPA.js";
 import {
   DEFAULT_ALIAS
-} from "./chunk-F7CDJPSS.js";
+} from "./chunk-R2IIDSOU.js";
 
 // src/internal/account-input.ts
 function accountInput(installed, account) {

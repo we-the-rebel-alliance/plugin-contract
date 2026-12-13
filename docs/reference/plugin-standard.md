@@ -106,8 +106,8 @@ fetch, and the kit checks that none of it duplicates the kit.
   "repository": "github:we-the-rebel-alliance/<name>-plugin",
   "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
-    "@opencode/plugin": "2.4.5", "@opencode/sdk": "2.4.5", "@opencode/client": "2.4.5",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.5.0",
+    "@opencode/plugin": "2.5.1", "@opencode/sdk": "2.5.1", "@opencode/client": "2.5.1",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.6.0",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -119,10 +119,10 @@ fetch, and the kit checks that none of it duplicates the kit.
 
 ## 4. Runtime rules
 
-1. **Public API only:** `@opencode/plugin` 2.4.5. The kit's `forbidden` check bans internal APIs. One documented
+1. **Public API only:** `@opencode/plugin` 2.5.1. The kit's `forbidden` check bans internal APIs. One documented
    exception: utilities' `utilities_sessions_grep` stopgap reads OpenCode's SQLite database over a read-only connection,
    refuses cleanly on an unknown schema, keeps a pinned host range, and is deleted when OpenCode ships exact-text search.
-2. **Host range:** `capabilities.plugin.host.opencode` is `>=2.4.1 <2.5.0`, and `tested` lists the releases CI runs. Outside the
+2. **Host range:** `capabilities.plugin.host.opencode` is `>=2.4.5 <2.6.0` (`2.5.1` primary target, with `2.4.5` retained as a temporary 1-release compatibility floor), and `tested` lists the releases CI runs. Outside the
    range the plugin refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set.
 3. **One `register` call** wires every method through doors 1 to 3. Handlers never touch tools, RPC or permissions directly.
 4. **Accounts** through the contract's `accounts` module: profiles in `options.accounts`, names per contract §3, `account` on

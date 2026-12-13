@@ -38,7 +38,7 @@ on it under a person's grant.
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from publicsuffix.org with no version pin. Its build and tests use OpenCode's `@opencode/plugin` and `@opencode/sdk`
-  2.4.5, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
+  2.5.1, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
   pinned the same way. Its workflows pin every action by commit and actionlint 1.7.12 by version, checked against its
   release's SHA-256 checksums.
 - **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
@@ -47,8 +47,7 @@ on it under a person's grant.
 
 ## Highlights
 
-- **Five doors, one implementation.** A method is written once and reached as an agent tool, in Code Mode, over RPC, on
-  the bus and through MCP Events. A plugin writes no door code.
+- **Wired doors from one handler table.** `register` wires the agent tool, Code Mode and RPC doors plus the typed bus writer (`rpc.<name>.<event>`); `accounts` wires vendor MCP servers, and OpenCode `2.5.1` handles MCP Events natively. A plugin writes no door code.
 - **No runtime dependencies.** `dist/` imports only Node built-ins, and a published declaration names nothing outside the
   package. A plugin bundles what it imports.
 - **Host-neutral.** No module, page or test names an app. An app-only hint is an `x-<app>` key that every other app
@@ -65,13 +64,13 @@ on it under a person's grant.
 Node 22 or later. Install the latest published tag and ask the kit for its tested hosts:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.5.0
+npm install github:we-the-rebel-alliance/plugin-contract#v0.6.0
 npx plugin-kit hosts
 ```
 
-It prints `[2.4.5]`. A plugin adds the package as a `devDependency`, starts from
+It prints `[2.5.1, 2.4.5]` (`2.5.1` is the primary target and `2.4.5` is the temporary 1-release compatibility floor). A plugin adds the package as a `devDependency`, starts from
 [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. The latest
-published release is `v0.5.0`; pin the exact tag you test.
+published release is `v0.6.0`; pin the exact tag you test.
 
 ## Documentation
 
@@ -100,6 +99,7 @@ bundles only what it imports.
 | `telemetry` | plugin | the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool | [telemetry](docs/reference/telemetry.md) |
 | `cursor` | plugin | the opaque cursor, bound to plugin, source, account and scope | [cursor](docs/reference/cursor.md) |
 | `bus` | plugin | typed `changed`, `status` and `account` nudges, and the reader that decodes them | [bus](docs/reference/bus.md) |
+| `credentials` | plugin | host-neutral `resourceToken(audience)` credential access across managed hosts and standalone OpenCode | [credentials](docs/reference/credentials.md) |
 | `grant` | plugin | the host-signed, single-use action grant: signer, verifier and codes | [grant](docs/reference/grant.md) |
 | `sign-in` | app | the five-call client over OpenCode's sign-in routes, its device code and its fake OpenCode | [sign-in](docs/reference/sign-in.md) |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas | [outputs](docs/reference/outputs.md) |
@@ -112,7 +112,7 @@ bundles only what it imports.
 | `hints` | plugin | the generic hint file: frontmatter, limits and checks | [hints](docs/reference/hints.md) |
 | `schemas` | both | every published JSON Schema, by name | [schemas](docs/reference/schemas.md) |
 | `conformance` | CI | T0, T1 and every recorded check, as one report | [conformance](docs/reference/conformance.md) |
-| `kit` | dev | the `plugin-kit` binary and the shared OpenCode 2.4 host harness | [kit](docs/reference/kit.md) |
+| `kit` | dev | the `plugin-kit` binary and the shared OpenCode 2.5 host harness | [kit](docs/reference/kit.md) |
 
 The [contract](docs/reference/contract.md) is the authority; [how an app uses the contract](docs/guides/consumers.md) is
 the app's end-to-end guide; the event and cursor model is in [events](docs/reference/events.md) and
@@ -130,8 +130,8 @@ when a finding is an error, and `2` for a usage mistake.
 | `npx plugin-kit check` | everything a pull request needs: the conformance report, the doc file set, forbidden patterns, no bundled kit |
 | `npx plugin-kit docs --check` | every generated doc section matches the manifest |
 | `npx plugin-kit record --account work` | the record pass, then redact `fixtures/conformance.json` |
-| `npx plugin-kit conformance --host 2.4.5` | the whole report; `--record` while a fixture is being written |
-| `npx plugin-kit hosts` | the OpenCode release matrix: `[2.4.5]` |
+| `npx plugin-kit conformance --host 2.5.1` | the whole report; `--record` while a fixture is being written |
+| `npx plugin-kit hosts` | the OpenCode release matrix: `[2.5.1, 2.4.5]` |
 | `npx plugin-kit release 0.0.0 --dry-run` | the release guard and the tag plan; the owner pushes the tag |
 | `npx plugin-kit supported --wave A --status planned` | this plugin's `SUPPORTED.md` row |
 | `npx plugin-kit forbidden` | app identifiers, `main`-branch links and secrets |

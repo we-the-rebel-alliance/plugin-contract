@@ -11,7 +11,11 @@ contract version in its `package.json`, and ships `conformance.json` and `SHA256
 not reach `supported` is not listed as supported under this contract version.
 
 
-Contract: `plugin-contract` **v0.4.3**. OpenCode: **2.4.5** (`>=2.4.1 <2.5.0`; `tested: [2.4.5]`).
+Every existing row below was released on OpenCode 2.4.5 and names `tested: ["2.4.5"]` (inside `>=2.4.1 <2.5.0`)
+in its manifest at that tag. `supported-check` accepts prior contract ranges while each plugin upgrades onto the
+OpenCode `2.5.1` primary target (`>=2.4.5 <2.6.0`; `tested: ["2.5.1"]`; `2.4.5` retained as a temporary 1-release compatibility floor).
+
+Contract: `plugin-contract` **v0.6.0**. OpenCode: **2.5.1** primary target (`>=2.4.5 <2.6.0`; `tested: ["2.5.1"]`; `2.4.5` retained as a temporary 1-release compatibility floor).
 
 Legend:
 - **Tag:** the plugin's released tag the row was read at: `v<version>` from its `package.json`.
@@ -80,6 +84,8 @@ Legend:
 | catalog | `catalog-plugin` | v0.0.4 | none | none | write | none | none | 6 | supported |
 | computer | `computer-plugin` | v0.0.1 | none | none | write | none | none | core | supported |
 | model | `model-plugin` | v0.0.4 | integration (profile per alias) | none | delete, admin | none | none | core | supported |
+| baku | `baku-plugin` | v0.0.2 | none | none | write, delete, export, admin | none | none | C | supported |
+| nova | `nova-plugin` | v0.0.6 | mcp (profile per alias) | none | write, admin | none | none | core | supported |
 
 ## Built on the company's MCP server
 
@@ -121,6 +127,8 @@ Legend:
 | messaging | none (ours) | none | **no server to build on**: our own code |
 | computer | none (ours) | none | **no server to build on**: our own code |
 | model | none (ours) | none | **no server to build on**: our own code |
+| baku | none (ours) | none | **no server to build on**: our own code |
+| nova | none (ours) | none | **no server to build on**: our own code |
 
 ## Not on the contract
 | Repository (today) | Why |

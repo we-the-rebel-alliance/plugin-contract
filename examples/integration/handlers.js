@@ -93,7 +93,7 @@ export function createHandlers({ provider, manifest, options = {}, version, host
       async run(_input, call) {
         const { profiles, signals } = await ownersByAlias()
         const statuses = profiles.length === 0 ? [] : accountStatuses(profiles, signals)
-        accountEvents.record(statuses)
+        accountEvents.record(statuses, { traceparent: call.traceparent, ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }) })
         return statusAnswer({
           manifest,
           version,

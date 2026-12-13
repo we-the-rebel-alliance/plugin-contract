@@ -95,9 +95,9 @@ unique pointers, vendor neutrality and denied metadata keys.
   `at`, opaque `actor` and `on_behalf_of`, `action`, `resource`, `outcome`, `reason`, `request_id`, `prev_hash` and
   `hash = sha256(canonicalJson(row without hash))`). `appendAudit` maintains chains across process restarts, and acts fail
   closed when the spool cannot be written.
-- **Cost (`cost.line@2`):** Provider-reported monetary charges on completed reads and commits (`plans !== true`) emit
+- **Cost (`cost.line@2`):** Provider-reported monetary charges on completed reads and commits (`plans !== true`, excluding idempotent replays) emit
   18-field `cost.line@2` records (`COST_LINE_FIELDS`), validated by `validateCostLine` and carrying plain `payer` from
-  the host context. Dry-run previews (`plans: true`) carry only estimated confirmation `cost` and never emit `cost.line@2`.
+  the host-asserted principal (`ctx.principal`). Dry-run previews (`plans: true`) carry only estimated confirmation `cost` and never emit `cost.line@2`.
 
 ## Exports
 

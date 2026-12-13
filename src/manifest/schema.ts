@@ -18,6 +18,8 @@ import { canonicalJson, manifestHash } from "./canonical.ts"
 import {
   ACTION_EFFECTS,
   ACCOUNT_MECHANISMS,
+  AUDIENCE_NAME,
+  AUDIENCES_LIMIT,
   COST_CLASSES,
   DETAIL_FIELDS,
   ERROR_SURFACES,
@@ -99,27 +101,50 @@ const host = z
   })
   .superRefine((value, context) => {
     if (!value.tested.includes(TESTED_OPENCODE)) context.addIssue({ code: "custom", path: ["tested"], message: `must include ${TESTED_OPENCODE}, the release this contract is tested on` })
+    for (const release of value.tested) {
+      if (!RELEASE.test(release) || !hostInRange(release)) {
+        context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` })
+      }
+    }
     if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" })
   })
   .describe("The OpenCode range, and the releases the plugin was tested on.")
 
-/** A released OpenCode version, such as `2.4.1`: three numbers, no pre-release suffix. */
+/** A released OpenCode version, such as `2.5.1`: three numbers, no pre-release suffix. */
 const RELEASE = /^\d+\.\d+\.\d+$/
+const HISTORICAL_OPENCODE_RANGES = [">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"] as const
+
+function hostInDeclaredRange(range: string, version: string): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version))
+  if (match === null) return false
+  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  if (range === OPENCODE_RANGE) return hostInRange(version)
+  if (range === ">=2.5.1 <2.6.0") return major === 2 && minor === 5 && patch >= 1
+  if (range === ">=2.4.1 <2.5.0") return major === 2 && minor === 4 && patch >= 1
+  return false
+}
 
 /**
  * The host field a released tag may declare, when `allowHistoricalTested` is set: every tested entry is a release
- * inside `OPENCODE_RANGE`, but none need be `TESTED_OPENCODE`. `scripts/supported-check.mjs` reads tags released
- * before this contract's tested release and would otherwise fail on each one until its Wave 2 bump. A manifest read by
- * a consumer, by `plugin-kit check` or by the conformance kit still uses `host`, which requires `TESTED_OPENCODE`.
+ * inside the tag's declared range (`OPENCODE_RANGE` or a prior contract range), and none need be `TESTED_OPENCODE`.
+ * `scripts/supported-check.mjs` reads tags released before this contract's tested release and would otherwise fail on
+ * each one until its upgrade bump. A manifest read by a consumer, by `plugin-kit check` or by the conformance kit
+ * still uses `host`, which requires `OPENCODE_RANGE` and `TESTED_OPENCODE`.
  */
 const hostHistorical = z
   .strictObject({
-    opencode: z.literal(OPENCODE_RANGE, { error: `must be exactly "${OPENCODE_RANGE}" in version 1 of the contract` }),
-    tested: z.array(z.string().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran, each inside ${OPENCODE_RANGE}.`),
+    opencode: z.union([
+      z.literal(OPENCODE_RANGE),
+      z.literal(HISTORICAL_OPENCODE_RANGES[0]),
+      z.literal(HISTORICAL_OPENCODE_RANGES[1]),
+    ], { error: `must be "${OPENCODE_RANGE}" or a prior contract range` }),
+    tested: z.array(z.string().min(1).max(40)).min(1).describe("The OpenCode releases CI ran, each inside the declared range."),
   })
   .superRefine((value, context) => {
     for (const release of value.tested) {
-      if (!RELEASE.test(release) || !hostInRange(release)) context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` })
+      if (!RELEASE.test(release) || !hostInDeclaredRange(value.opencode, release)) {
+        context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${value.opencode}` })
+      }
     }
     if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" })
   })
@@ -141,6 +166,22 @@ const pluginOn = <H extends z.ZodType>(hostSchema: H) =>
 const plugin = pluginOn(host)
 const pluginHistorical = pluginOn(hostHistorical)
 
+const ATTRIBUTION_HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/
+
+const accountsAttribution = z
+  .strictObject({
+    kind: z.enum(["none", "on_behalf_of"]),
+    header: z
+      .string()
+      .regex(ATTRIBUTION_HEADER, { error: "must be an HTTP header name such as X-On-Behalf-Of" })
+      .optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.kind === "none" && value.header !== undefined) {
+      context.addIssue({ code: "custom", path: ["header"], message: 'cannot declare header when attribution.kind is "none"' })
+    }
+  })
+
 const accountsInfo = z
   .strictObject({
     via: z.enum(ACCOUNT_MECHANISMS),
@@ -149,6 +190,7 @@ const accountsInfo = z
       .describe("A JSON-Schema $ref to the profile schema in options.")
       .optional(),
     owner: z.string().regex(SCHEME, { error: "must be a scheme such as mailto" }),
+    attribution: accountsAttribution.optional(),
   })
   .describe("How accounts work. Absent: the plugin signs in to nothing.")
 
@@ -489,8 +531,21 @@ function optionProblems(schema: unknown): { path: string[]; message: string }[] 
 
 const versionField = z.literal(MANIFEST_VERSION)
 const optionsField = z.record(z.string(), z.unknown()).describe("JSON Schema 2020-12 of the plugin's options. It must include access.")
+const audiencesField = z
+  .array(
+    z
+      .string()
+      .regex(AUDIENCE_NAME, { error: "must be a lowercase service audience such as artifacts or models" }),
+  )
+  .min(1)
+  .max(AUDIENCES_LIMIT, { error: `must declare at most ${AUDIENCES_LIMIT} audiences` })
+  .superRefine((values, context) => {
+    if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat an audience" })
+  })
+  .describe("Service audiences this plugin requests short-lived resource tokens for via resourceToken(audience). Absent: it requests none.")
+
 /**
- * OpenCode 2.4.5's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
+ * OpenCode 2.5.1's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
  * `_` and `-` becomes `_`. Two MCP tool names that normalise to the same effective action would collide on the host, so
  * a manifest refuses both, at both declared names. The comparison folds case because OpenCode's permission matcher is
  * case-insensitive on Windows (`core/src/util/wildcard.ts`; the installed `chunks/model-resolver-rv14dqc6.js:17` adds
@@ -565,10 +620,11 @@ const toolListField = z
   .describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.")
 
 /** The manifest's own keys, each with its schema and whether it is required, on the plugin schema the caller validates with. */
-const fieldsOf = (pluginSchema: typeof plugin) => ({
+const fieldsOf = <P extends z.ZodType>(pluginSchema: P) => ({
   version: { schema: versionField, required: true },
   plugin: { schema: pluginSchema, required: true },
   accounts: { schema: accountsInfo, required: false },
+  audiences: { schema: audiencesField, required: false },
   egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
@@ -588,6 +644,7 @@ const top = z.looseObject({
   version: versionField,
   plugin,
   accounts: accountsInfo.optional(),
+  audiences: audiencesField.optional(),
   egress: egress.optional(),
   options: optionsField,
   methods: methodsField,
@@ -778,7 +835,7 @@ export interface CheckManifestOptions {
 /** The `capabilities` value checked; problems name their path, such as `capabilities.methods.send.class`. */
 export function checkManifest(value: unknown, options: CheckManifestOptions = {}): Checked<Manifest> {
   if (!plain(value)) return { ok: false, problems: ["capabilities: must be an object"] }
-  const fields = options.allowHistoricalTested === true ? fieldsOf(pluginHistorical) : FIELDS
+  const fields: Record<string, { readonly schema: z.ZodType; readonly required: boolean }> = options.allowHistoricalTested === true ? fieldsOf(pluginHistorical) : FIELDS
   const problems: string[] = []
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(fields, key) && !EXTENSION_KEY.test(key)) {

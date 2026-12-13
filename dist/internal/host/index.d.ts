@@ -1,5 +1,5 @@
 /**
- * The real OpenCode 2.4.5 host, owned by conformance and used by `plugin-kit`.
+ * The real OpenCode 2.5.1 host, owned by conformance and used by `plugin-kit`.
  *
  * T1 never invents a host context. It loads the plugin with the real `@opencode/plugin` resolver, puts it in the
  * embedded `@opencode/sdk` host, creates a session, prompts once so the SDK acquires the location's plugin instance,
@@ -18,6 +18,7 @@
  * free of runtime dependencies.
  */
 import type { PermissionRule } from "../../access.js";
+import type { HostPrincipal } from "../../credentials.js";
 export { waitForActivation, type ActivationOptions } from "./activation.js";
 export { createCodeMode, type CodeModeHarness, type CodeModeSession, type ToolCall, type ToolCallInput, type ToolCallLike } from "./codemode.js";
 export { connectMcpServer, mcpAddress, type McpConnection, type McpProtocol, type McpServerConfig, type McpTransport } from "./mcp.js";
@@ -80,6 +81,8 @@ export interface HostRun {
     }[];
     /** Every RPC call the run made, in order. */
     readonly calls: readonly HostCall[];
+    /** Host-asserted principal attached to the host context during this run. */
+    readonly principal?: HostPrincipal | undefined;
     /** A clean `HOST_UNTESTED` refusal, when the host is outside the plugin's range. */
     readonly refusal?: string | undefined;
     /** Any other error `setup` threw, or the host failed with. */
@@ -90,6 +93,12 @@ export interface HostRun {
     call(method: string, input: unknown, options?: {
         readonly sessionID?: string | undefined;
         readonly rules?: readonly PermissionRule[] | undefined;
+    }): Promise<RpcAnswer>;
+    /** Invoke a registered tool directly through Door 1 (`codemode: false`) or Door 2 (`codemode: true`). */
+    invokeTool(permission: string, input: unknown, options?: {
+        readonly sessionID?: string | undefined;
+        readonly rules?: readonly PermissionRule[] | undefined;
+        readonly codemode?: boolean | undefined;
     }): Promise<RpcAnswer>;
     /** A session whose rules are exactly `rules`; the plugin's own rules still apply through its agents. */
     session(rules: readonly PermissionRule[]): Promise<string>;
@@ -135,6 +144,14 @@ export interface HostOptions {
     readonly sessionRules?: readonly PermissionRule[] | undefined;
     /** The agent the activation session names. Default: `build`. */
     readonly agent?: string | undefined;
+    /** OpenCode `policies` statements configured on the embedded host. */
+    readonly policies?: readonly {
+        readonly action: string;
+        readonly resource: string;
+        readonly effect: "allow" | "deny";
+    }[] | undefined;
+    /** Host-asserted principal attached to `ctx.principal`. Default: conformance agent + person principal. */
+    readonly principal?: HostPrincipal | null | undefined;
     readonly timeoutMs?: number | undefined;
 }
 /** The entry the real OpenCode resolver names, or a refusal: `./server` then `.`, never `main` or `dist/index.js`. */

@@ -115,7 +115,7 @@ function coverageFindings(manifest: Manifest, run: HostRun, events: readonly Tel
   return findings
 }
 
-function auditCoverageFindings(manifest: Manifest, events: readonly TelemetryEvent[]): Finding[] {
+function auditCoverageFindings(manifest: Manifest, events: readonly TelemetryEvent[], principal: HostRun["principal"]): Finding[] {
   const findings: Finding[] = []
   const audits: AuditRecord[] = []
   const chains = new Map<string, AuditRecord[]>()
@@ -127,6 +127,28 @@ function auditCoverageFindings(manifest: Manifest, events: readonly TelemetryEve
     const list = chains.get(row.chain) ?? []
     list.push(row)
     chains.set(row.chain, list)
+    if (principal !== undefined) {
+      if (row.actor.kind !== principal.actor.kind || row.actor.id !== principal.actor.id) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 actor (${row.actor.kind}:${row.actor.id}) does not match the host-asserted principal (${principal.actor.kind}:${principal.actor.id})`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 actor strictly from the host-asserted principal on register; never let a plugin set its own actor.",
+          }),
+        )
+      }
+      const expectedKind = principal.onBehalfOf?.kind ?? null
+      const expectedId = principal.onBehalfOf?.id ?? null
+      const actualKind = row.on_behalf_of?.kind ?? null
+      const actualId = row.on_behalf_of?.id ?? null
+      if (actualKind !== expectedKind || actualId !== expectedId) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 on_behalf_of does not match the host-asserted principal`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 on_behalf_of strictly from the host-asserted principal; never set payer or on_behalf_of from plugin wiring.",
+          }),
+        )
+      }
+    }
   }
 
   for (const [chain, rows] of chains) {
@@ -232,11 +254,11 @@ export async function telemetryFindings(manifest: Manifest, run: HostRun, start:
       )
       continue
     }
-    if (checked.value.type.startsWith("plugin.") && !isTraceparent(checked.value.traceparent)) {
+    if (!isTraceparent(checked.value.traceparent)) {
       findings.push(
         error("T1.telemetry", `${checked.value.type} is missing a valid W3C traceparent`, {
           path: start.path,
-          fix: "Let register continue or start a W3C traceparent on every plugin call.",
+          fix: "Include a valid W3C traceparent on every spooled CloudEvents record.",
         }),
       )
     }
@@ -244,7 +266,7 @@ export async function telemetryFindings(manifest: Manifest, run: HostRun, start:
   }
 
   findings.push(...coverageFindings(manifest, run, events))
-  findings.push(...auditCoverageFindings(manifest, events))
+  findings.push(...auditCoverageFindings(manifest, events, run.principal))
   findings.push(...accountFindings(manifest, status.ok ? status.output : undefined, events))
   return findings
 }

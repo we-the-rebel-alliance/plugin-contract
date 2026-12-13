@@ -5,9 +5,9 @@ import type { Plugin } from "@opencode/plugin"
 import { callEffect, gate } from "./assertions.ts"
 import { permissionRefusal, RegisterError } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, prepareCall, toolCall, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { execute, prepareCall, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
-import { resolveCallTrace } from "./telemetry.ts"
+import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 
 /** The tool context an executor receives, as much of OpenCode's `ToolContext` as this module uses. */
 export interface ToolCallContext {
@@ -117,6 +117,12 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
       let effect: "allow" | "deny" | "ask" = "allow"
       let recorded = false
       try {
+        const hostPrincipal = await resolveHostPrincipal(environment, {
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          messageID: callContext.messageID,
+        })
+        applyHostPrincipal(trace, hostPrincipal)
         prepared = prepareCall(entry, raw, environment.accounts, environment.plans)
         trace.account = prepared.account
         try {
@@ -132,9 +138,9 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         trace.allowedBy = effect === "ask" ? "ask" : "rule"
         // Check spool writability before executing a mutating act (or any call when failClosed === "all").
         environment.telemetry.requireWritable(entry)
-        const value = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus)
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal)
         recorded = true
-        environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value })
+        environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed })
         const text = textAnswerOf(value)
         return text === undefined
           ? { output: value, content: textOf(value) }

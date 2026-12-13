@@ -4,6 +4,7 @@
 import { DEFAULT_ALIAS } from "../accounts/alias.ts"
 import { resolveAccount, type AccountProfile } from "../accounts.ts"
 import { unguardedAgents, type AccessRegistration, type AgentLike } from "../access/agents.ts"
+import { resolveCredential, resourceToken, type AccountCredentialValue, type HostPrincipal, type ResourceTokenIntegrationContext } from "../credentials.ts"
 import type { Bus } from "../bus.ts"
 import { manifestHash, type Manifest } from "../manifest.ts"
 import { planStore, type PlanReservation, type PlanStore } from "./plans.ts"
@@ -13,6 +14,11 @@ import type { CallTrace, RegisterTelemetry } from "./telemetry.ts"
 import { validate, validateCommitInput, validatePlanAnswer } from "./validate.ts"
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** Host-asserted principal or per-call resolver passed on `RegisterContext` by the host. */
+export type HostPrincipalSource =
+  | HostPrincipal
+  | ((input: { readonly sessionID: string; readonly agent: string; readonly messageID: string }) => HostPrincipal | undefined | Promise<HostPrincipal | undefined>)
 
 /** The environment one call runs in, resolved once by `register`. */
 export interface CallEnvironment {
@@ -30,8 +36,14 @@ export interface CallEnvironment {
   readonly agents: () => Promise<readonly AgentLike[]>
   /** The one recorder every door writes its call's events, cost lines and audit records through. */
   readonly telemetry: RegisterTelemetry
-  /** Static telemetry wiring from setup, used to populate host billing/trace defaults on each call. */
+  /** Static telemetry wiring from setup. */
   readonly telemetryWiring?: import("./telemetry.ts").TelemetryWiring | undefined
+  /** Setup-time plugin options, forwarded to `call.resourceToken`. */
+  readonly options?: Readonly<Record<string, unknown>> | undefined
+  /** Setup-time OpenCode integration context for standalone `call.resourceToken` resolution. */
+  readonly integration?: ResourceTokenIntegrationContext | undefined
+  /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
+  readonly principal?: HostPrincipalSource | undefined
 }
 
 export type BusReader = () => Bus
@@ -45,6 +57,9 @@ export function prepare(
   agents: () => Promise<readonly AgentLike[]>,
   telemetry: RegisterTelemetry,
   telemetryWiring?: import("./telemetry.ts").TelemetryWiring | undefined,
+  options?: Readonly<Record<string, unknown>> | undefined,
+  integration?: ResourceTokenIntegrationContext | undefined,
+  principal?: HostPrincipalSource | undefined,
 ): CallEnvironment {
   return {
     name: manifest.plugin.name,
@@ -57,7 +72,19 @@ export function prepare(
     agents,
     telemetry,
     telemetryWiring,
+    options,
+    integration,
+    principal,
   }
+}
+
+/** Resolve the host-asserted principal for a call, strictly from the host context. */
+export async function resolveHostPrincipal(
+  environment: CallEnvironment,
+  input: { readonly sessionID: string; readonly agent: string; readonly messageID: string },
+): Promise<HostPrincipal | undefined> {
+  if (environment.principal === undefined) return undefined
+  return typeof environment.principal === "function" ? await environment.principal(input) : environment.principal
 }
 
 function checkedInput(entry: MethodEntry, raw: unknown): { readonly input: Record<string, unknown>; readonly account: unknown } {
@@ -136,10 +163,40 @@ function publicPlan(planId: string, answer: Readonly<Record<string, unknown>>): 
   return value
 }
 
-function failureOf(entry: MethodEntry, error: unknown): Refusal {
+function failureOf(entry: MethodEntry, error: unknown, secret?: string | undefined): Refusal {
   const own = refusalOf(error)
-  if (own) return own
-  return refusal("UNAVAILABLE", `${entry.name} failed: ${reasonOf(error)}`, "Try again; if it keeps failing, check the plugin's status.")
+  if (own !== undefined) {
+    if (secret !== undefined && secret !== "" && own.message.includes(secret)) {
+      const safeWhat = own.what.split(secret).join("redacted")
+      return refusal(own.code, safeWhat, own.next, own.account === undefined && own.shortfall === undefined ? undefined : { account: own.account, shortfall: own.shortfall })
+    }
+    return own
+  }
+  let reason = reasonOf(error)
+  if (secret !== undefined && secret !== "" && reason.includes(secret)) reason = reason.split(secret).join("redacted")
+  return refusal("UNAVAILABLE", `${entry.name} failed: ${reason}`, "Try again; if it keeps failing, check the plugin's status.")
+}
+
+function containsSecretValue(value: unknown, secret: string): boolean {
+  if (secret === "") return false
+  try {
+    return JSON.stringify(value)?.includes(secret) ?? false
+  } catch {
+    return false
+  }
+}
+
+function credentialRefusal(problem: string): Refusal {
+  const stripped = problem.replace(/^NEEDS_SIGN_IN:\s*/, "")
+  const nextMatch = /\.\s*Next step:\s*(.+)$/s.exec(stripped)
+  const what = (nextMatch ? stripped.slice(0, nextMatch.index) : stripped).replace(/\.$/, "")
+  const next = nextMatch?.[1] ?? "Supply the account credential and try again."
+  return refusal("NEEDS_SIGN_IN", what, next)
+}
+
+export interface ExecuteResult {
+  readonly value: unknown
+  readonly replayed: boolean
 }
 
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
@@ -147,13 +204,40 @@ export async function execute(
   environment: CallEnvironment,
   entry: MethodEntry,
   prepared: PreparedCall,
-  call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents">,
+  call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken">,
   bus: BusReader,
-): Promise<unknown> {
+  hostPrincipal?: HostPrincipal | undefined,
+): Promise<ExecuteResult> {
+  let resolvedCredential: AccountCredentialValue | undefined
+  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account)
+  if (accountProfile !== undefined) {
+    const cred = resolveCredential(accountProfile)
+    if (!cred.ok) {
+      throw new RegisterError(credentialRefusal(cred.problems[0] ?? `${prepared.account} credential is missing`))
+    }
+    resolvedCredential = cred.value
+  }
+
+  if (
+    environment.manifest.accounts?.attribution?.kind === "on_behalf_of" &&
+    entry.item.class !== "read" &&
+    (hostPrincipal?.onBehalfOf === undefined || hostPrincipal.onBehalfOf === null || hostPrincipal.onBehalfOf.id.trim() === "")
+  ) {
+    throw new RegisterError(
+      refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal."),
+    )
+  }
+
+  let replayedResult: unknown = undefined
   if (prepared.reservation !== undefined) {
     const taken = environment.plans.consume(prepared.reservation)
     if (!taken.ok) throw new RegisterError(refusal(taken.code, taken.problems.join("; "), "Plan again, then commit with the new planId it answers."))
+    replayedResult = taken.replayedResult
   }
+  if (replayedResult !== undefined) {
+    return { value: structuredClone(replayedResult), replayed: true }
+  }
+
   try {
     const value = checkedOutput(
       entry,
@@ -161,6 +245,8 @@ export async function execute(
         ...call,
         account: prepared.account,
         ...(prepared.plan === undefined ? {} : { plan: prepared.plan }),
+        ...(hostPrincipal === undefined ? {} : { principal: hostPrincipal }),
+        ...(resolvedCredential === undefined ? {} : { credential: resolvedCredential }),
         bus: bus(),
         unguardedAgents: async () => {
           try {
@@ -169,20 +255,37 @@ export async function execute(
             return { ok: false, error: reasonOf(error) }
           }
         },
+        resourceToken: (audience, tokenOptions) =>
+          resourceToken(audience, {
+            manifest: environment.manifest,
+            options: environment.options,
+            integration: environment.integration,
+            sessionID: tokenOptions?.sessionID ?? call.sessionID,
+            account: tokenOptions?.account ?? prepared.account,
+            traceparent: tokenOptions?.traceparent ?? call.traceparent,
+            ...(tokenOptions?.tracestate !== undefined ? { tracestate: tokenOptions.tracestate } : call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
+            ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
+          }),
       }),
     )
+    if (resolvedCredential !== undefined && containsSecretValue(value, resolvedCredential.secret)) {
+      throw new RegisterError(refusal("SCHEMA_VIOLATION", `${environment.name}.${entry.name} returned an answer containing an account credential`, "Report it to the plugin's maintainers."))
+    }
     if (entry.item.plans === true) {
       const answer = value as Record<string, unknown>
       const recorded = environment.plans.record(answer, prepared.account, entry.commit ?? entry.name)
       if (!recorded.ok) {
         throw new RegisterError(refusal(recorded.code, recorded.problems.join("; "), "Answer a plan a copy can carry, at most 64 KB of JSON; preview everything the commit writes."))
       }
-      return publicPlan(recorded.planId, answer)
+      return { value: publicPlan(recorded.planId, answer), replayed: false }
     }
-    return value
+    if (prepared.reservation !== undefined) {
+      environment.plans.complete(prepared.reservation, value)
+    }
+    return { value, replayed: false }
   } catch (error) {
-    if (error instanceof RegisterError) throw error
-    throw new RegisterError(failureOf(entry, error))
+    if (error instanceof RegisterError && resolvedCredential === undefined) throw error
+    throw new RegisterError(failureOf(entry, error, resolvedCredential?.secret))
   }
 }
 
@@ -198,7 +301,7 @@ export function toolCall(
   },
   door: Exclude<Door, "rpc">,
   trace: CallTrace,
-): Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents"> {
+): Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken"> {
   return {
     sessionID: context.sessionID,
     agent: context.agent,

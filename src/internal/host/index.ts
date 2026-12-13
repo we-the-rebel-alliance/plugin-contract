@@ -1,5 +1,5 @@
 /**
- * The real OpenCode 2.4.5 host, owned by conformance and used by `plugin-kit`.
+ * The real OpenCode 2.5.1 host, owned by conformance and used by `plugin-kit`.
  *
  * T1 never invents a host context. It loads the plugin with the real `@opencode/plugin` resolver, puts it in the
  * embedded `@opencode/sdk` host, creates a session, prompts once so the SDK acquires the location's plugin instance,
@@ -18,6 +18,7 @@
  * free of runtime dependencies.
  */
 import type { PermissionRule } from "../../access.ts"
+import type { HostPrincipal } from "../../credentials.ts"
 import { secretKinds } from "../secrets.ts"
 import { waitForActivation } from "./activation.ts"
 import { HostError } from "./errors.ts"
@@ -79,6 +80,8 @@ export interface HostRun {
   readonly asks: readonly { readonly action: string; readonly resources: readonly string[] }[]
   /** Every RPC call the run made, in order. */
   readonly calls: readonly HostCall[]
+  /** Host-asserted principal attached to the host context during this run. */
+  readonly principal?: HostPrincipal | undefined
   /** A clean `HOST_UNTESTED` refusal, when the host is outside the plugin's range. */
   readonly refusal?: string | undefined
   /** Any other error `setup` threw, or the host failed with. */
@@ -87,6 +90,8 @@ export interface HostRun {
   readonly sessionID?: string | undefined
   /** Call one RPC method under a session; a refusal is returned, not thrown. */
   call(method: string, input: unknown, options?: { readonly sessionID?: string | undefined; readonly rules?: readonly PermissionRule[] | undefined }): Promise<RpcAnswer>
+  /** Invoke a registered tool directly through Door 1 (`codemode: false`) or Door 2 (`codemode: true`). */
+  invokeTool(permission: string, input: unknown, options?: { readonly sessionID?: string | undefined; readonly rules?: readonly PermissionRule[] | undefined; readonly codemode?: boolean | undefined }): Promise<RpcAnswer>
   /** A session whose rules are exactly `rules`; the plugin's own rules still apply through its agents. */
   session(rules: readonly PermissionRule[]): Promise<string>
   /**
@@ -153,6 +158,10 @@ export interface HostOptions {
   readonly sessionRules?: readonly PermissionRule[] | undefined
   /** The agent the activation session names. Default: `build`. */
   readonly agent?: string | undefined
+  /** OpenCode `policies` statements configured on the embedded host. */
+  readonly policies?: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" }[] | undefined
+  /** Host-asserted principal attached to `ctx.principal`. Default: conformance agent + person principal. */
+  readonly principal?: HostPrincipal | null | undefined
   readonly timeoutMs?: number | undefined
 }
 
@@ -191,7 +200,7 @@ interface PluginHostModule {
 /** The entry the real OpenCode resolver names, or a refusal: `./server` then `.`, never `main` or `dist/index.js`. */
 export async function pluginEntry(directory: string): Promise<{ readonly entry: string; readonly module: unknown }> {
   const host = await load<PluginHostModule>(PLUGIN_HOST)
-  if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.4.5 as a devDependency, and run T1 again")
+  if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.5.1 as a devDependency, and run T1 again")
   const resolved = host.resolve({ directory })
   if (resolved.server === undefined) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, "add an exports[\"./server\"] entry or an index.js to the plugin")
   return { entry: resolved.server, module: await host.load(resolved.server) }
@@ -238,10 +247,11 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   }
   const sdk = await load<SdkModule>(SDK)
   if (sdk === undefined) {
-    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.4.5")
+    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.5.1")
   }
 
   const tools: RecordedTool[] = []
+  const toolExecutors = new Map<string, (input: unknown, context: Record<string, unknown>) => Promise<unknown>>()
   let namespace: { name: string; description: string } | undefined
   let rpc: RecordedRpc | undefined
   let assertAction: ((input: { sessionID: string; action: string; resources: readonly string[] }) => Promise<void>) | undefined
@@ -250,6 +260,13 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   let setupError: string | undefined
   let setupDone = false
   const pluginOptions = options.options ?? {}
+  const hostPrincipal: HostPrincipal | undefined =
+    options.principal === null
+      ? undefined
+      : options.principal ?? {
+          actor: { kind: "agent", id: options.agent ?? "build" },
+          onBehalfOf: { kind: "person", id: "acct_conformance_host" },
+        }
 
   const wrapper: PluginDefinition = {
     id: definition.id,
@@ -277,6 +294,9 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
                         const at = tools.findIndex((tool) => tool.permission === recorded.permission)
                         if (at === -1) tools.push(recorded)
                         else tools[at] = recorded
+                        if (typeof registration["execute"] === "function" && recorded.permission !== "") {
+                          toolExecutors.set(recorded.permission, registration["execute"] as (input: unknown, context: Record<string, unknown>) => Promise<unknown>)
+                        }
                         return (editorTarget["add"] as (value: unknown) => unknown)(registration)
                       }
                     }
@@ -323,6 +343,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
       const proxy = new Proxy(real, {
         get(target, property) {
           if (property === "options") return pluginOptions
+          if (property === "principal" && hostPrincipal !== undefined) return hostPrincipal
           if (property === "tool") return toolProxy
           if (property === "rpc") return rpcProxy
           if (property === "permission") return permissionProxy
@@ -348,7 +369,10 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   try {
     host = await sdk.OpenCode.create({
       plugins: [wrapper],
-      config: { directory: options.directory },
+      config: {
+        directory: options.directory,
+        ...(options.policies === undefined ? {} : { content: JSON.stringify({ policies: options.policies }) }),
+      },
       app: { name: "opencode", version: options.version },
       log: { level: "error", emit: () => undefined },
     })
@@ -397,6 +421,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
     agents,
     asks,
     calls,
+    ...(hostPrincipal === undefined ? {} : { principal: hostPrincipal }),
     ...(refusal === undefined ? {} : { refusal }),
     ...(failure === undefined ? {} : { failure }),
     ...(sessionID === undefined ? {} : { sessionID }),
@@ -411,6 +436,32 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
         const code = error.data?.code ?? error.type ?? "UNAVAILABLE"
         calls.push({ method, ok: false })
         return { ok: false, code, message: error.message ?? String(cause) }
+      }
+    },
+    async invokeTool(permission, input, invokeOptions = {}) {
+      const executor = toolExecutors.get(permission)
+      if (executor === undefined) {
+        return { ok: false, code: "UNAVAILABLE", message: `no tool executor registered for ${permission}` }
+      }
+      const id = invokeOptions.sessionID ?? (await host.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: invokeOptions.rules ?? [] })).id
+      const method = permission.startsWith(`${definition.id}.`) ? permission.slice(definition.id.length + 1) : permission
+      try {
+        const raw = await executor(input, {
+          sessionID: id,
+          agent: options.agent ?? "build",
+          messageID: "msg_conformance_tool",
+          id: `call_conformance_${Date.now()}`,
+          signal: new AbortController().signal,
+          codemode: invokeOptions.codemode ?? false,
+          progress: async () => undefined,
+        })
+        const output = raw !== null && typeof raw === "object" && "output" in raw ? (raw as { output: unknown }).output : raw
+        calls.push({ method, ok: true })
+        return { ok: true, output }
+      } catch (cause) {
+        const failure = assertFailure(cause)
+        calls.push({ method, ok: false })
+        return { ok: false, code: failure.ok ? "UNAVAILABLE" : failure.code, message: failure.ok ? "" : failure.message }
       }
     },
     async session(rules) {
@@ -445,6 +496,9 @@ function emptyRun(options: HostOptions, entry: string | undefined, failure: stri
     calls: [],
     failure,
     async call() {
+      return { ok: false, code: "UNAVAILABLE", message: failure }
+    },
+    async invokeTool() {
       return { ok: false, code: "UNAVAILABLE", message: failure }
     },
     async session() {

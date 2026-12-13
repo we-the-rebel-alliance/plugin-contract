@@ -43,6 +43,7 @@ app ignores and no app may require.
 | `version` | yes | The wire version. Exactly `1` in v0. Independent of the package's semver. |
 | `plugin` | yes | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. |
 | `accounts` | no | How accounts work (§5). Absent: the plugin signs in to nothing. |
+| `audiences` | no | Declared `resourceToken(audience)` target services for host credential brokering. |
 | `egress` | no | The hosts the plugin calls, and the authorisation server a sign-in uses (§4). Absent: it declares none. |
 | `options` | yes | JSON Schema 2020-12 of the plugin's options. Must include `access`. |
 | `methods` | yes | Every callable, including pass-through MCP tools. |
@@ -64,7 +65,7 @@ app ignores and no app may require.
   "summary": "Messages, channels and files.",
   "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
   "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-  "host": { "opencode": ">=2.4.1 <2.5.0", "tested": ["2.4.1"] }
+  "host": { "opencode": ">=2.4.5 <2.6.0", "tested": ["2.5.1"] }
 }
 ```
 
@@ -74,7 +75,7 @@ app ignores and no app may require.
 - `title`, `summary`: what a person reads.
 - `vendor`: the provider's stable id, name and main domain. No scheme or path in `domain`.
 - `icons`: at least one; `src` is a path inside the installed package.
-- `host`: `opencode` is exactly `>=2.4.1 <2.5.0` in v0, and `tested` includes `2.4.1` (D7). Outside the range a plugin
+- `host`: `opencode` is `>=2.4.5 <2.6.0` in v0.6 (`2.5.1` primary target, with `2.4.5` retained as a temporary 1-release compatibility floor while host master cuts over to `v0.1.0`), and `tested` includes `2.5.1` (D8). Outside the range a plugin
   refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set. `hostInRange(version)` is the one predicate;
   `assertHost(ctx, manifest)` in `register` reads it and throws the refusal.
 
@@ -92,9 +93,15 @@ app ignores and no app may require.
   OAuth) or `local` (one account, the machine's identity).
 - `profile`: a JSON-Schema `$ref` into `options`, pointing at the profile schema every alias is checked against. Optional.
 - `owner`: the scheme a probe's owner id uses, such as `mailto`.
+- `attribution`: optional `{ kind: "on_behalf_of", header?: "<header>" }`. When set, non-read calls require a host-asserted `onBehalfOf` principal (`NEEDS_SIGN_IN` otherwise).
 
 When `accounts` is present, `options` must declare `accounts` with an `additionalProperties` schema and must include
 `access`. See [accounts](accounts.md).
+
+### `audiences`
+
+An optional array of up to `16` distinct audience names (`^[a-z][a-z0-9-]{0,31}$`) that the plugin requests via
+`call.resourceToken(audience)` (`#185`). `resourceToken` refuses any undeclared audience before contacting the host.
 
 ### `egress`
 
@@ -527,7 +534,7 @@ that a URL is:
     "summary": "Messages, channels and files.",
     "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.4.1 <2.5.0", "tested": ["2.4.1"] }
+    "host": { "opencode": ">=2.4.5 <2.6.0", "tested": ["2.5.1"] }
   },
   "accounts": {
     "via": "integration",
@@ -610,8 +617,8 @@ that a URL is:
 
 | Export | Does |
 |---|---|
-| `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
+| `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `FLOOR_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
 | `CheckManifestOptions` | the options for `checkManifest`: `{ allowHistoricalTested }` relaxes only the `tested` membership rule, for `scripts/supported-check.mjs` reading a tag released before the tested release |
-| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, the host-range predicate, the share-preview class predicate and the published limits |
+| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, the host-range predicate, the share-preview class predicate and the published limits |
 | `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
-| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
+| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountAttribution`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
