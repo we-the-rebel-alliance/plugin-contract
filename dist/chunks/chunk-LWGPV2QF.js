@@ -1,8 +1,8 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
 import {
   fromJSONSchema,
   toJSONSchema
-} from "./chunk-WCYLXFXK.js";
+} from "./chunk-QRRIK3CO.js";
 
 // src/internal/validator.ts
 function pathText(path) {

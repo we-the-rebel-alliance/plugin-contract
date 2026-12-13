@@ -4,11 +4,9 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-13
 
-Names the identity service a source's actors belong to, so a consumer can resolve a person without guessing the
-provider tenant. Additive in JSON: a manifest that declares the `{ id, label }` form stays valid and address-only. It is
-a **TypeScript type break**: `service` is now `Service | string`, so a reader of `source.service.id` must narrow.
+Names the identity service a source's actors belong to (`#175`) and implements Decision 0053 §16 telemetry (`#176`–`#181`). Breaking minor under `0.x`: plugins and apps pin exact tags and upgrade together.
 
 - **A source may declare `service` as a bare name:** the identity service its actor ids belong to, such as `slack` or
   `google`. Lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64 characters.
@@ -51,7 +49,7 @@ a **TypeScript type break**: `service` is now `Service | string`, so a reader of
   - **OTLP wire & rules:** exports `toOtlpLogRecord`, `fromOtlpLogRecord`, `toOtlpExportRequest`, `legacyShape`,
     `CONTRACT_RULES`, `scrubRecordValue`, `reduceUnknownBody`, and `validateCollectorAddress`, with new published JSON
     Schemas `telemetry.audit-record.json`, `telemetry.cost-line.json`, and `telemetry.catalogue.json`.
-- **Version:** `0.4.3` stays the tested release; this change is unreleased until the next tag.
+- **Version:** `0.5.0` in `package.json`, `package-lock.json`, `test/package.test.ts` and the install pins; `SUPPORTED.md` keeps the prior `v0.4.3` plugin tags until plugins release on `v0.5.0`.
 
 ## [0.4.3] - 2026-12-07
 

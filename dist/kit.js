@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-NIOB7KH6.js";
+// @we-the-rebel-alliance/plugin-contract 0.5.0. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-PFNAKMNG.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -13,35 +13,35 @@ import {
   renderGeneratedDocs,
   runAutomation,
   waitForActivation
-} from "./chunks/chunk-G2KHFNZC.js";
-import "./chunks/chunk-Q55VFAHJ.js";
-import "./chunks/chunk-O33HPFHP.js";
-import "./chunks/chunk-T3ATJPSU.js";
-import "./chunks/chunk-7MBY5OJD.js";
-import "./chunks/chunk-Z7VX2ZQJ.js";
-import "./chunks/chunk-2K222PPX.js";
-import "./chunks/chunk-K5TWLODG.js";
+} from "./chunks/chunk-PHZXTZOB.js";
+import "./chunks/chunk-WDUFBWHZ.js";
+import "./chunks/chunk-64LK2YZF.js";
+import "./chunks/chunk-S2DCYQ7W.js";
+import "./chunks/chunk-V3CYG2H2.js";
+import "./chunks/chunk-FAXE7RFF.js";
+import "./chunks/chunk-QOKOG67V.js";
+import "./chunks/chunk-OGCYO2VJ.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-DEHNSXJ2.js";
-import "./chunks/chunk-JBOKKEEE.js";
+} from "./chunks/chunk-AID7VSIK.js";
+import "./chunks/chunk-VWCUGZ54.js";
 import {
   TESTED_OPENCODE,
   eventHash
-} from "./chunks/chunk-KZRQH4VB.js";
-import "./chunks/chunk-23XGCXP4.js";
-import "./chunks/chunk-X3AUPBKL.js";
-import "./chunks/chunk-QAVCXDPC.js";
-import "./chunks/chunk-CGNSOG7B.js";
-import "./chunks/chunk-IIVZAWQ7.js";
-import "./chunks/chunk-4RNXXYWX.js";
+} from "./chunks/chunk-SLGW2JRE.js";
+import "./chunks/chunk-CCZIVGZL.js";
+import "./chunks/chunk-LFPA2GIK.js";
+import "./chunks/chunk-F7CDJPSS.js";
+import "./chunks/chunk-YSP4ZL22.js";
+import "./chunks/chunk-JENR6R2W.js";
+import "./chunks/chunk-LWGPV2QF.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-PLIGXT35.js";
-import "./chunks/chunk-WCYLXFXK.js";
-import "./chunks/chunk-Z2HZIRBK.js";
+} from "./chunks/chunk-QGBHBWMH.js";
+import "./chunks/chunk-QRRIK3CO.js";
+import "./chunks/chunk-XHLKZLCA.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
