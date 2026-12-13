@@ -243,6 +243,6 @@ is how this package's tests run every command without a network or a repository.
 | `SUPPORTED_HEADERS`, `supportedCells`, `supportedRow` | the `SUPPORTED.md` columns and the row `supported` prints, as a program builds it |
 | `redactText`, `redactValue` | the fixture redaction `record` applies |
 | `KIT_BUNDLE_MARKER` | the marker that catches the kit bundled into a plugin |
-| `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.4 host harness |
+| `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.5.1 host harness |
 | `ActivationOptions`, `AssertResult`, `AutomationAction`, `AutomationApi`, `AutomationClient`, `AutomationHost`, `AutomationResult`, `AutomationRunResult`, `AutomationSpec`, `AutomationTrigger`, `CodeModeHarness`, `CodeModeSession`, `HostKind`, `HostOptions`, `HostRun`, `McpConnection`, `McpProtocol`, `McpServerConfig`, `McpTransport`, `ToolCall`, `ToolCallInput`, `ToolCallLike`, `TurnEvent` | the harness's structural types |
 | `Git`, `GitResult`, `Io` | the git and output calls `main` takes |

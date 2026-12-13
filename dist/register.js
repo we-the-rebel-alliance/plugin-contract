@@ -6,20 +6,20 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-JGXFV7GS.js";
+} from "./chunks/chunk-624DEA4Y.js";
 import {
   verifyGrant
 } from "./chunks/chunk-EZNG7S5P.js";
 import "./chunks/chunk-ITNAD5UE.js";
 import {
   shortfallOf
-} from "./chunks/chunk-5LLZSRGA.js";
+} from "./chunks/chunk-SPVUUPG7.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-YTKS437R.js";
+} from "./chunks/chunk-HTDCFARX.js";
 import {
   manifestHash
 } from "./chunks/chunk-LRP6JOZX.js";
@@ -35,7 +35,7 @@ import {
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-XIFSCQIC.js";
+} from "./chunks/chunk-RWO4SPLJ.js";
 import {
   createEvent,
   createEventLog
@@ -44,7 +44,7 @@ import {
   DEFAULT_ALIAS,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-3FSEXG5E.js";
+} from "./chunks/chunk-R2IIDSOU.js";
 import {
   continueTraceparent,
   isTraceparent,
@@ -509,10 +509,18 @@ function publicPlan(planId, answer) {
   for (const field of PLAN_FIELDS) if (Object.hasOwn(answer, field)) value[field] = answer[field];
   return value;
 }
-function failureOf(entry, error) {
+function failureOf(entry, error, secret) {
   const own = refusalOf(error);
-  if (own) return own;
-  return refusal("UNAVAILABLE", `${entry.name} failed: ${reasonOf(error)}`, "Try again; if it keeps failing, check the plugin's status.");
+  if (own !== void 0) {
+    if (secret !== void 0 && secret !== "" && own.message.includes(secret)) {
+      const safeWhat = own.what.split(secret).join("redacted");
+      return refusal(own.code, safeWhat, own.next, own.account === void 0 && own.shortfall === void 0 ? void 0 : { account: own.account, shortfall: own.shortfall });
+    }
+    return own;
+  }
+  let reason = reasonOf(error);
+  if (secret !== void 0 && secret !== "" && reason.includes(secret)) reason = reason.split(secret).join("redacted");
+  return refusal("UNAVAILABLE", `${entry.name} failed: ${reason}`, "Try again; if it keeps failing, check the plugin's status.");
 }
 function containsSecretValue(value, secret) {
   if (secret === "") return false;
@@ -522,7 +530,28 @@ function containsSecretValue(value, secret) {
     return false;
   }
 }
+function credentialRefusal(problem) {
+  const stripped = problem.replace(/^NEEDS_SIGN_IN:\s*/, "");
+  const nextMatch = /\.\s*Next step:\s*(.+)$/s.exec(stripped);
+  const what = (nextMatch ? stripped.slice(0, nextMatch.index) : stripped).replace(/\.$/, "");
+  const next = nextMatch?.[1] ?? "Supply the account credential and try again.";
+  return refusal("NEEDS_SIGN_IN", what, next);
+}
 async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
+  let resolvedCredential;
+  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account);
+  if (accountProfile !== void 0) {
+    const cred = resolveCredential(accountProfile);
+    if (!cred.ok) {
+      throw new RegisterError(credentialRefusal(cred.problems[0] ?? `${prepared.account} credential is missing`));
+    }
+    resolvedCredential = cred.value;
+  }
+  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && entry.item.class !== "read" && (hostPrincipal?.onBehalfOf === void 0 || hostPrincipal.onBehalfOf === null || hostPrincipal.onBehalfOf.id.trim() === "")) {
+    throw new RegisterError(
+      refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
+    );
+  }
   let replayedResult = void 0;
   if (prepared.reservation !== void 0) {
     const taken = environment.plans.consume(prepared.reservation);
@@ -530,21 +559,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
     replayedResult = taken.replayedResult;
   }
   if (replayedResult !== void 0) {
-    return structuredClone(replayedResult);
-  }
-  let resolvedCredential;
-  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account);
-  if (accountProfile !== void 0) {
-    const cred = resolveCredential(accountProfile);
-    if (!cred.ok) {
-      throw new RegisterError(refusal("NEEDS_SIGN_IN", cred.problems[0] ?? `${prepared.account} credential is missing`, "Supply the account credential and try again."));
-    }
-    resolvedCredential = cred.value;
-  }
-  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && entry.item.class !== "read" && (hostPrincipal?.onBehalfOf === void 0 || hostPrincipal.onBehalfOf === null)) {
-    throw new RegisterError(
-      refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
-    );
+    return { value: structuredClone(replayedResult), replayed: true };
   }
   try {
     const value = checkedOutput(
@@ -567,11 +582,11 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
           manifest: environment.manifest,
           options: environment.options,
           integration: environment.integration,
-          sessionID: call.sessionID,
-          account: prepared.account,
-          traceparent: call.traceparent,
-          ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
-          ...tokenOptions
+          sessionID: tokenOptions?.sessionID ?? call.sessionID,
+          account: tokenOptions?.account ?? prepared.account,
+          traceparent: tokenOptions?.traceparent ?? call.traceparent,
+          ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+          ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
         })
       })
     );
@@ -584,15 +599,15 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
       if (!recorded.ok) {
         throw new RegisterError(refusal(recorded.code, recorded.problems.join("; "), "Answer a plan a copy can carry, at most 64 KB of JSON; preview everything the commit writes."));
       }
-      return publicPlan(recorded.planId, answer);
+      return { value: publicPlan(recorded.planId, answer), replayed: false };
     }
     if (prepared.reservation !== void 0) {
       environment.plans.complete(prepared.reservation, value);
     }
-    return value;
+    return { value, replayed: false };
   } catch (error) {
-    if (error instanceof RegisterError) throw error;
-    throw new RegisterError(failureOf(entry, error));
+    if (error instanceof RegisterError && resolvedCredential === void 0) throw error;
+    throw new RegisterError(failureOf(entry, error, resolvedCredential?.secret));
   }
 }
 function toolCall(context, door, trace) {
@@ -895,7 +910,7 @@ function createRegisterTelemetry(manifest, wiring) {
       } catch {
         eventWriteOk = false;
       }
-      if (!isRefusal && call.entry.item.plans !== true) {
+      if (!isRefusal && call.replayed !== true && call.entry.item.plans !== true) {
         for (const line of extractCostLines(call.value, name, manifest.plugin.vendor.id, defaultPriceVersion, call.trace)) {
           try {
             const costEvent = createEvent({
@@ -1045,7 +1060,7 @@ async function verify(environment, wiring, request, entry, account) {
   });
   return checked.ok ? { ok: true, account: checked.claims.account } : { ok: false, refusal: refusal("GRANT_INVALID", checked.reason, "Ask the host to issue a fresh grant for this action and input."), code: checked.code };
 }
-async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, bus) {
+async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, grantedCalls, bus) {
   let prepared;
   const callUUID = randomUUID3();
   const callID = `rpc:${callUUID}`;
@@ -1079,6 +1094,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     }
     let gated = false;
     let fresh = false;
+    let granted = false;
     let readAllowedBy = "rule";
     if (nonRead) {
       if (level === "read-only") {
@@ -1097,7 +1113,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
           throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
         }
         trace.allowedBy = "grant";
-        gated = true;
+        granted = true;
       } else {
         prepared = prepareCall(entry, input, environment.accounts, environment.plans);
         trace.account = prepared.account;
@@ -1118,18 +1134,20 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     if (!gated) {
       const source = { type: "tool", messageID: "msg_rpc", id: callID };
       if (fresh) freshAsks.add(callID);
+      if (granted) grantedCalls.add(callID);
       try {
         await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false, source });
-        trace.allowedBy = nonRead ? "ask" : readAllowedBy;
+        if (!granted) trace.allowedBy = nonRead ? "ask" : readAllowedBy;
       } catch (error) {
         throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`));
       } finally {
         if (fresh) freshAsks.delete(callID);
+        if (granted) grantedCalls.delete(callID);
       }
     }
     environment.telemetry.requireWritable(entry);
     const id = `rpc:${randomUUID3()}`;
-    const value = await execute(
+    const { value, replayed } = await execute(
       environment,
       entry,
       prepared,
@@ -1150,7 +1168,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
-    environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer });
+    environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error) {
     if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
@@ -1173,15 +1191,18 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
 async function installRpc(context, environment, level, wiring, bus) {
   const methods = {};
   const handlers = {};
+  const freshAsks = /* @__PURE__ */ new Set();
+  const grantedCalls = /* @__PURE__ */ new Set();
   for (const entry of environment.entries) {
     methods[entry.name] = { input: strictEnvelope(entry.input), output: trustedSchema(entry.output), errors: { failed: FAILED } };
-    handlers[entry.name] = (raw, call) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, bus);
+    handlers[entry.name] = (raw, call) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, grantedCalls, bus);
   }
   const events = Object.fromEntries(Object.entries(busEvents(environment.name)).filter(([event]) => Object.hasOwn(environment.manifest.events, event)));
   const definition = { id: environment.name, methods, events };
-  const freshAsks = /* @__PURE__ */ new Set();
   const hook = await context.permission.hook("evaluate", (event) => {
-    if (event.source !== void 0 && freshAsks.has(event.source.id) && event.effect !== "deny") event.effect = "ask";
+    if (event.source === void 0) return;
+    if (freshAsks.has(event.source.id) && event.effect !== "deny") event.effect = "ask";
+    else if (grantedCalls.has(event.source.id) && event.effect !== "deny") event.effect = "allow";
   });
   let registration;
   try {
@@ -1267,9 +1288,9 @@ function toolRegistrations(environment, context, bus) {
         });
         trace.allowedBy = effect === "ask" ? "ask" : "rule";
         environment.telemetry.requireWritable(entry);
-        const value = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal);
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal);
         recorded = true;
-        environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value });
+        environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
         const text = textAnswerOf(value);
         return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
       } catch (error) {

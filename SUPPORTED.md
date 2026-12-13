@@ -13,7 +13,7 @@ not reach `supported` is not listed as supported under this contract version.
 
 Every existing row below was released on OpenCode 2.4.5 and names `tested: ["2.4.5"]` (inside `>=2.4.1 <2.5.0`)
 in its manifest at that tag. `supported-check` accepts prior contract ranges while each plugin upgrades onto the
-OpenCode `2.5.1` (`>=2.5.1 <2.6.0`) baseline.
+OpenCode `2.5.1` primary target (`>=2.4.5 <2.6.0`; `tested: ["2.5.1"]`; `2.4.5` retained as a temporary 1-release compatibility floor).
 
 Contract: `plugin-contract` **v0.6.0**. OpenCode: **2.5.1** primary target (`>=2.4.5 <2.6.0`; `tested: ["2.5.1"]`; `2.4.5` retained as a temporary 1-release compatibility floor).
 

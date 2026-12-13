@@ -202,6 +202,7 @@ async function invoke(
   raw: unknown,
   rpc: RpcCallContext,
   freshAsks: Set<string>,
+  grantedCalls: Set<string>,
   bus: BusReader,
 ): Promise<unknown> {
   let prepared: Awaited<ReturnType<typeof prepareCall>> | undefined
@@ -237,6 +238,7 @@ async function invoke(
     }
     let gated = false
     let fresh = false
+    let granted = false
     let readAllowedBy: "ask" | "rule" = "rule"
     if (nonRead) {
       if (level === "read-only") {
@@ -258,7 +260,9 @@ async function invoke(
           throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
         }
         trace.allowedBy = "grant"
-        gated = true
+        // Still run ctx.permission.assert so operator OpenCode policies deny/ask apply; the evaluate hook turns
+        // non-denied session asks into allow for this verified grant callID.
+        granted = true
       } else {
         prepared = prepareCall(entry, input, environment.accounts, environment.plans)
         trace.account = prepared.account
@@ -279,18 +283,20 @@ async function invoke(
     if (!gated) {
       const source = { type: "tool" as const, messageID: "msg_rpc", id: callID }
       if (fresh) freshAsks.add(callID)
+      if (granted) grantedCalls.add(callID)
       try {
         await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false, source })
-        trace.allowedBy = nonRead ? "ask" : readAllowedBy
+        if (!granted) trace.allowedBy = nonRead ? "ask" : readAllowedBy
       } catch (error) {
         throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`))
       } finally {
         if (fresh) freshAsks.delete(callID)
+        if (granted) grantedCalls.delete(callID)
       }
     }
     environment.telemetry.requireWritable(entry)
     const id = `rpc:${randomUUID()}`
-    const value = await execute(
+    const { value, replayed } = await execute(
       environment,
       entry,
       prepared,
@@ -310,7 +316,7 @@ async function invoke(
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true
-    environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer })
+    environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed })
     return answer
   } catch (error) {
     if (prepared?.reservation !== undefined) environment.plans.release(prepared.reservation)
@@ -335,15 +341,18 @@ async function invoke(
 export async function installRpc(context: RpcContext, environment: CallEnvironment, level: AccessLevel, wiring: GrantWiring | undefined, bus: BusReader): Promise<RpcRegistration> {
   const methods: Record<string, unknown> = {}
   const handlers: Record<string, (input: unknown, call: RpcCallContext) => Promise<unknown>> = {}
+  const freshAsks = new Set<string>()
+  const grantedCalls = new Set<string>()
   for (const entry of environment.entries) {
     methods[entry.name] = { input: strictEnvelope(entry.input), output: trustedSchema(entry.output), errors: { failed: FAILED } }
-    handlers[entry.name] = (raw: unknown, call: RpcCallContext) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, bus)
+    handlers[entry.name] = (raw: unknown, call: RpcCallContext) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, grantedCalls, bus)
   }
   const events = Object.fromEntries(Object.entries(busEvents(environment.name)).filter(([event]) => Object.hasOwn(environment.manifest.events, event)))
   const definition = { id: environment.name, methods, events }
-  const freshAsks = new Set<string>()
   const hook = await context.permission.hook("evaluate", (event) => {
-    if (event.source !== undefined && freshAsks.has(event.source.id) && event.effect !== "deny") event.effect = "ask"
+    if (event.source === undefined) return
+    if (freshAsks.has(event.source.id) && event.effect !== "deny") event.effect = "ask"
+    else if (grantedCalls.has(event.source.id) && event.effect !== "deny") event.effect = "allow"
   })
   let registration: RpcRegistration
   try {

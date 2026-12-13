@@ -4,14 +4,14 @@ import {
 } from "./chunk-EZNG7S5P.js";
 import {
   acceptAnswer
-} from "./chunk-LIU7EVLZ.js";
+} from "./chunk-L6VRTKXS.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-YTKS437R.js";
+} from "./chunk-HTDCFARX.js";
 import {
   canonicalJson,
   maxBytesOf,
@@ -42,7 +42,7 @@ import {
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-XIFSCQIC.js";
+} from "./chunk-RWO4SPLJ.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -55,7 +55,7 @@ import {
 import {
   aliasProblem,
   isAlias
-} from "./chunk-3FSEXG5E.js";
+} from "./chunk-R2IIDSOU.js";
 import {
   isTraceparent
 } from "./chunk-M3MLTHAK.js";
@@ -11669,7 +11669,7 @@ var CODE_MEANING = {
   SCHEMA_VIOLATION: "an answer does not keep the contract's shape",
   PERMISSION_DENIED: "the person's grant does not cover the call, or the person declined the change",
   PLAN_INVALID: "the plan is missing, or belongs to another method",
-  PLAN_USED: "the plan was already used by an earlier commit",
+  PLAN_USED: "the plan is already in flight or failed after starting",
   GRANT_INVALID: "the action grant did not verify, or was already spent",
   HOST_UNTESTED: "OpenCode is outside the plugin's tested range",
   OPTIONS_INVALID: "the plugin's options do not match their schema",
@@ -12511,7 +12511,18 @@ async function policyFindings(directory, manifest, host, options, aliases) {
     policies: [{ action: "tool.use", resource: "*", effect: "deny" }]
   });
   try {
-    if (run.failure !== void 0 || run.refusal !== void 0) return [];
+    if (run.failure !== void 0 || run.refusal !== void 0) {
+      return [
+        error(
+          "T1.policies",
+          `plugin failed to start under OpenCode policies deny (${run.failure ?? run.refusal})`,
+          {
+            path: "capabilities.plugin",
+            fix: "Ensure plugin setup succeeds when operator OpenCode policies deny tool execution."
+          }
+        )
+      ];
+    }
     const findings = [];
     const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }]);
     const name = manifest.plugin.name;
@@ -12579,7 +12590,10 @@ async function replayFindings(manifest, run, inputs, aliases) {
   for (const [method, item] of Object.entries(manifest.methods)) {
     if (item.commits === void 0 || method.startsWith("mcp:")) continue;
     const planMethod = item.commits;
-    const planInput = { ...inputs[planMethod] ?? {}, ...account === void 0 ? {} : { account } };
+    const planInput = {
+      ...inputs[planMethod] ?? {},
+      ...account !== void 0 && manifest.methods[planMethod]?.accounts !== "none" ? { account } : {}
+    };
     const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true });
     const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? planned.output.planId : void 0;
     if (typeof planId !== "string" || planId === "") continue;
@@ -12610,7 +12624,11 @@ async function rpcFindings(manifest, run, inputs, aliases) {
     if (item.class === "read" || method.startsWith("mcp:")) continue;
     let input = { ...inputs[method] ?? {} };
     if (item.commits !== void 0) {
-      const planned = await run.call(item.commits, { ...inputs[item.commits] ?? {}, ...account === void 0 ? {} : { account } }, { rules });
+      const planInput = {
+        ...inputs[item.commits] ?? {},
+        ...account !== void 0 && manifest.methods[item.commits]?.accounts !== "none" ? { account } : {}
+      };
+      const planned = await run.call(item.commits, planInput, { rules });
       const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? planned.output.planId : void 0;
       if (typeof planId !== "string") {
         findings.push(warning("T1.rpc-confirmation", `${method} commits ${item.commits}, whose plan did not answer a planId, so LD-5 is unproven for it`, { path: `capabilities.methods.${method}` }));

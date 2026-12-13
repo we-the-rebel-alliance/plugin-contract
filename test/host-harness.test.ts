@@ -169,6 +169,11 @@ describe("Psychoscript confinement (#186)", () => {
     assert.equal(allowed.ok, true)
     if (allowed.ok) assert.deepEqual(allowed.value, { pong: "ok" })
 
+    assert.equal(PSYCHOSCRIPT_PIN.npm, "0.16.0")
+    assert.equal(PSYCHOSCRIPT_CONFINEMENT.hostFunctionsOnly, true)
+    for (const blockedGlobal of PSYCHOSCRIPT_CONFINEMENT.blockedGlobals) {
+      assert.equal(typeof blockedGlobal, "string")
+    }
     for (const globalName of ["fetch", "fs", "process", "Bun", "globalThis"]) {
       const probe = await runtime.execute(`typeof ${globalName}`)
       assert.equal(probe.ok, true, `${globalName} probe evaluates cleanly`)

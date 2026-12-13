@@ -174,6 +174,7 @@ again. Nothing said over RPC is trusted as a manifest.
 | `version` | The manifest's wire version, `1`. Independent of the package's semver. |
 | `plugin` | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. Replaces the old `opencode` and app-specific keys. |
 | `accounts` | How accounts work (§5). Absent: the plugin signs in to nothing. |
+| `audiences` | Optional. Up to 16 target audience names (`^[a-z][a-z0-9-]{0,31}$`) that `call.resourceToken(audience)` may request. |
 | `egress` | Optional. The hosts the plugin calls, and the authorisation server a sign-in uses, for a host to review and later enforce. Absent: the plugin declares none. |
 | `options` | JSON Schema of the plugin's options. Titles and descriptions double as form labels. Must include `access`; must include `accounts` when `accounts` is declared; may include `allowUntestedHost`. |
 | `methods` | Every callable: contract methods, plugin tools and pass-through MCP tools (`mcp:<tool>` or `mcp:*`) (§6). |
@@ -228,6 +229,8 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   that matches no alias cannot be tied to a server, so the host keeps the default: it clears every listing for that
   plugin and lists them again, as it does for a plugin that declares nothing. An event on another plugin clears no
   listing here.
+- **Attribution** (`accounts.attribution`): optional `{ kind: "on_behalf_of", header?: "<header>" }`. When declared,
+  non-read calls require a host-asserted `onBehalfOf` principal and refuse with `NEEDS_SIGN_IN` if absent.
 - **Permissions:** resources are `<alias>:<operation>`; MCP tools are `<name>-<alias>_<tool>`. Default rules from
   `access` cover every alias with `<name>-*`.
 - **Cursors** are bound to plugin, capability, account and scope.

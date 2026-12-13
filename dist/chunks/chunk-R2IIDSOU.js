@@ -329,7 +329,7 @@ async function resourceToken(audience, options = {}) {
     return resolveFromBridge(defaultNeutralBridge, audience, account, options, "host");
   }
   if (options.allowLegacyAlias !== false) {
-    const legacyName = optionValue(options.options, account, "identityAccessor") ?? (configuredNeutralSymbol === LEGACY_IDENTITY_ACCESSOR_SYMBOL ? LEGACY_IDENTITY_ACCESSOR_SYMBOL : LEGACY_IDENTITY_ACCESSOR_SYMBOL);
+    const legacyName = optionValue(options.options, account, "identityAccessor") ?? LEGACY_IDENTITY_ACCESSOR_SYMBOL;
     const legacyBridge = readSymbolBridge(legacyName);
     if (legacyBridge !== void 0) {
       return resolveFromBridge(legacyBridge, audience, account, options, "legacy-alias", true);

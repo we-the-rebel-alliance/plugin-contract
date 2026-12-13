@@ -43,6 +43,7 @@ app ignores and no app may require.
 | `version` | yes | The wire version. Exactly `1` in v0. Independent of the package's semver. |
 | `plugin` | yes | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. |
 | `accounts` | no | How accounts work (§5). Absent: the plugin signs in to nothing. |
+| `audiences` | no | Declared `resourceToken(audience)` target services for host credential brokering. |
 | `egress` | no | The hosts the plugin calls, and the authorisation server a sign-in uses (§4). Absent: it declares none. |
 | `options` | yes | JSON Schema 2020-12 of the plugin's options. Must include `access`. |
 | `methods` | yes | Every callable, including pass-through MCP tools. |
@@ -64,7 +65,7 @@ app ignores and no app may require.
   "summary": "Messages, channels and files.",
   "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
   "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-  "host": { "opencode": ">=2.4.1 <2.5.0", "tested": ["2.4.1"] }
+  "host": { "opencode": ">=2.4.5 <2.6.0", "tested": ["2.5.1"] }
 }
 ```
 
@@ -92,9 +93,15 @@ app ignores and no app may require.
   OAuth) or `local` (one account, the machine's identity).
 - `profile`: a JSON-Schema `$ref` into `options`, pointing at the profile schema every alias is checked against. Optional.
 - `owner`: the scheme a probe's owner id uses, such as `mailto`.
+- `attribution`: optional `{ kind: "on_behalf_of", header?: "<header>" }`. When set, non-read calls require a host-asserted `onBehalfOf` principal (`NEEDS_SIGN_IN` otherwise).
 
 When `accounts` is present, `options` must declare `accounts` with an `additionalProperties` schema and must include
 `access`. See [accounts](accounts.md).
+
+### `audiences`
+
+An optional array of up to `16` distinct audience names (`^[a-z][a-z0-9-]{0,31}$`) that the plugin requests via
+`call.resourceToken(audience)` (`#185`). `resourceToken` refuses any undeclared audience before contacting the host.
 
 ### `egress`
 

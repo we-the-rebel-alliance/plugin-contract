@@ -138,9 +138,9 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         trace.allowedBy = effect === "ask" ? "ask" : "rule"
         // Check spool writability before executing a mutating act (or any call when failClosed === "all").
         environment.telemetry.requireWritable(entry)
-        const value = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal)
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal)
         recorded = true
-        environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value })
+        environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed })
         const text = textAnswerOf(value)
         return text === undefined
           ? { output: value, content: textOf(value) }

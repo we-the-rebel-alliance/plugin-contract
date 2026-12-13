@@ -470,14 +470,28 @@ describe("resourceToken(audience)", () => {
       await regNoPrincipal.dispose()
     }
 
-    // With host-asserted on_behalf_of, leaking call.credential.secret in output is refused as SCHEMA_VIOLATION.
+    // With host-asserted on_behalf_of, leaking call.credential.secret in output is refused as SCHEMA_VIOLATION,
+    // thrown errors containing the secret are scrubbed, and missing env credential does not double-wrap NEEDS_SIGN_IN.
     const withPrincipalHarness = makeHarness({
-      options: { access: "all", accounts: { work: { credential: { kind: "pasted", value: "secret_work_key_42" } } } },
+      options: { access: "all", accounts: { work: { credential: { kind: "pasted", value: "secret_work_key_42" } }, personal: { credential: { kind: "env", name: "MISSING_CRED_ENV_99" } } } },
       principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "ashby:user_7" } },
     })
-    const regWithPrincipal = await register(withPrincipalHarness.ctx, attributed.value, handlers, {
-      telemetry: { path: join(scratch, "attr-with-principal.jsonl"), version: "0.6.0" },
-    })
+    let throwSecret = false
+    const regWithPrincipal = await register(
+      withPrincipalHarness.ctx,
+      attributed.value,
+      {
+        ...handlers,
+        send_message: {
+          ...handlers.send_message!,
+          run: async (_input, call) => {
+            if (throwSecret) throw new Error(`upstream failed with ${call.credential?.secret}`)
+            return { ok: true, leaked: call.credential?.secret ?? "none" }
+          },
+        },
+      },
+      { telemetry: { path: join(scratch, "attr-with-principal.jsonl"), version: "0.6.0" } },
+    )
     try {
       const plan = await withPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
         { account: "work" },
@@ -491,8 +505,65 @@ describe("resourceToken(audience)", () => {
         ),
         /SCHEMA_VIOLATION:.*account credential/,
       )
+
+      // Throwing an error containing call.credential.secret redacts the secret.
+      const plan2 = await withPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c3", signal: new AbortController().signal, progress: async () => {} },
+      )
+      throwSecret = true
+      await assert.rejects(
+        withPrincipalHarness.tools.get("demo_send_message")!.tool.execute(
+          { planId: (plan2.output as { planId: string }).planId },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c4", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        (error: unknown) => {
+          const msg = error instanceof Error ? error.message : String(error)
+          assert.match(msg, /UNAVAILABLE:/)
+          assert.equal(msg.includes("secret_work_key_42"), false)
+          return true
+        },
+      )
+
+      // Missing env credential yields a single well-formed NEEDS_SIGN_IN refusal without double-wrapping.
+      await assert.rejects(
+        withPrincipalHarness.tools.get("demo_probe")!.tool.execute(
+          { account: "personal" },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c5", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        (error: unknown) => {
+          const msg = error instanceof Error ? error.message : String(error)
+          assert.match(msg, /^NEEDS_SIGN_IN: personal requires environment variable MISSING_CRED_ENV_99\. Next step: set MISSING_CRED_ENV_99 and retry\.$/)
+          return true
+        },
+      )
     } finally {
       await regWithPrincipal.dispose()
+    }
+
+    // Whitespace-only onBehalfOf.id is refused before consuming the planId.
+    const blankPrincipalHarness = makeHarness({
+      options: { access: "all", accounts: { work: { credential: { kind: "pasted", value: "secret_work_key_42" } } } },
+      principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "   " } },
+    })
+    const regBlank = await register(blankPrincipalHarness.ctx, attributed.value, handlers, {
+      telemetry: { path: join(scratch, "attr-blank-principal.jsonl"), version: "0.6.0" },
+    })
+    try {
+      const plan = await blankPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c1", signal: new AbortController().signal, progress: async () => {} },
+      )
+      const planId = (plan.output as { planId: string }).planId
+      await assert.rejects(
+        blankPrincipalHarness.tools.get("demo_send_message")!.tool.execute(
+          { planId },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c2", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        /NEEDS_SIGN_IN:.*on_behalf_of/,
+      )
+    } finally {
+      await regBlank.dispose()
     }
   })
 })

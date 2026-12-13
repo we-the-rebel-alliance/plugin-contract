@@ -442,4 +442,31 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     assert.ok(costEvent)
     assert.equal((costEvent.data as { payer?: unknown }).payer, "acct_real_host")
   })
+
+  test("idempotent replay of a completed commit does not duplicate cost.line@2 charges", async () => {
+    const h = makeHarness({
+      principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "acct_real_host" } },
+    })
+    const path = logPath()
+    await register(
+      h.ctx,
+      demo(),
+      handlers({
+        send_message: handler({
+          output: { type: "object", additionalProperties: true },
+          run: async () => ({ sent: true, cost: { usd: 0.42 } }),
+        }),
+      }),
+      { telemetry: { path, version: "1.2.3" } },
+    )
+    const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context())
+    const planId = (plan.output as { planId: string }).planId
+    const first = await h.tools.get("demo_send_message")!.tool.execute({ planId }, context())
+    const second = await h.tools.get("demo_send_message")!.tool.execute({ planId }, context())
+    assert.deepEqual(second.output, first.output)
+    const events = eventsOf(path)
+    assert.equal(events.filter((e) => e.type === "plugin.commit@1").length, 2)
+    assert.equal(events.filter((e) => e.type === "audit.record@1").length, 2)
+    assert.equal(events.filter((e) => e.type === "cost.line@2").length, 1, "replaying a completed commit must not emit a duplicate cost.line@2")
+  })
 })

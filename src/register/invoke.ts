@@ -163,10 +163,18 @@ function publicPlan(planId: string, answer: Readonly<Record<string, unknown>>): 
   return value
 }
 
-function failureOf(entry: MethodEntry, error: unknown): Refusal {
+function failureOf(entry: MethodEntry, error: unknown, secret?: string | undefined): Refusal {
   const own = refusalOf(error)
-  if (own) return own
-  return refusal("UNAVAILABLE", `${entry.name} failed: ${reasonOf(error)}`, "Try again; if it keeps failing, check the plugin's status.")
+  if (own !== undefined) {
+    if (secret !== undefined && secret !== "" && own.message.includes(secret)) {
+      const safeWhat = own.what.split(secret).join("redacted")
+      return refusal(own.code, safeWhat, own.next, own.account === undefined && own.shortfall === undefined ? undefined : { account: own.account, shortfall: own.shortfall })
+    }
+    return own
+  }
+  let reason = reasonOf(error)
+  if (secret !== undefined && secret !== "" && reason.includes(secret)) reason = reason.split(secret).join("redacted")
+  return refusal("UNAVAILABLE", `${entry.name} failed: ${reason}`, "Try again; if it keeps failing, check the plugin's status.")
 }
 
 function containsSecretValue(value: unknown, secret: string): boolean {
@@ -178,6 +186,19 @@ function containsSecretValue(value: unknown, secret: string): boolean {
   }
 }
 
+function credentialRefusal(problem: string): Refusal {
+  const stripped = problem.replace(/^NEEDS_SIGN_IN:\s*/, "")
+  const nextMatch = /\.\s*Next step:\s*(.+)$/s.exec(stripped)
+  const what = (nextMatch ? stripped.slice(0, nextMatch.index) : stripped).replace(/\.$/, "")
+  const next = nextMatch?.[1] ?? "Supply the account credential and try again."
+  return refusal("NEEDS_SIGN_IN", what, next)
+}
+
+export interface ExecuteResult {
+  readonly value: unknown
+  readonly replayed: boolean
+}
+
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
 export async function execute(
   environment: CallEnvironment,
@@ -186,7 +207,27 @@ export async function execute(
   call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken">,
   bus: BusReader,
   hostPrincipal?: HostPrincipal | undefined,
-): Promise<unknown> {
+): Promise<ExecuteResult> {
+  let resolvedCredential: AccountCredentialValue | undefined
+  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account)
+  if (accountProfile !== undefined) {
+    const cred = resolveCredential(accountProfile)
+    if (!cred.ok) {
+      throw new RegisterError(credentialRefusal(cred.problems[0] ?? `${prepared.account} credential is missing`))
+    }
+    resolvedCredential = cred.value
+  }
+
+  if (
+    environment.manifest.accounts?.attribution?.kind === "on_behalf_of" &&
+    entry.item.class !== "read" &&
+    (hostPrincipal?.onBehalfOf === undefined || hostPrincipal.onBehalfOf === null || hostPrincipal.onBehalfOf.id.trim() === "")
+  ) {
+    throw new RegisterError(
+      refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal."),
+    )
+  }
+
   let replayedResult: unknown = undefined
   if (prepared.reservation !== undefined) {
     const taken = environment.plans.consume(prepared.reservation)
@@ -194,23 +235,7 @@ export async function execute(
     replayedResult = taken.replayedResult
   }
   if (replayedResult !== undefined) {
-    return structuredClone(replayedResult)
-  }
-
-  let resolvedCredential: AccountCredentialValue | undefined
-  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account)
-  if (accountProfile !== undefined) {
-    const cred = resolveCredential(accountProfile)
-    if (!cred.ok) {
-      throw new RegisterError(refusal("NEEDS_SIGN_IN", cred.problems[0] ?? `${prepared.account} credential is missing`, "Supply the account credential and try again."))
-    }
-    resolvedCredential = cred.value
-  }
-
-  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && entry.item.class !== "read" && (hostPrincipal?.onBehalfOf === undefined || hostPrincipal.onBehalfOf === null)) {
-    throw new RegisterError(
-      refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal."),
-    )
+    return { value: structuredClone(replayedResult), replayed: true }
   }
 
   try {
@@ -235,11 +260,11 @@ export async function execute(
             manifest: environment.manifest,
             options: environment.options,
             integration: environment.integration,
-            sessionID: call.sessionID,
-            account: prepared.account,
-            traceparent: call.traceparent,
-            ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
-            ...tokenOptions,
+            sessionID: tokenOptions?.sessionID ?? call.sessionID,
+            account: tokenOptions?.account ?? prepared.account,
+            traceparent: tokenOptions?.traceparent ?? call.traceparent,
+            ...(tokenOptions?.tracestate !== undefined ? { tracestate: tokenOptions.tracestate } : call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
+            ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
           }),
       }),
     )
@@ -252,15 +277,15 @@ export async function execute(
       if (!recorded.ok) {
         throw new RegisterError(refusal(recorded.code, recorded.problems.join("; "), "Answer a plan a copy can carry, at most 64 KB of JSON; preview everything the commit writes."))
       }
-      return publicPlan(recorded.planId, answer)
+      return { value: publicPlan(recorded.planId, answer), replayed: false }
     }
     if (prepared.reservation !== undefined) {
       environment.plans.complete(prepared.reservation, value)
     }
-    return value
+    return { value, replayed: false }
   } catch (error) {
-    if (error instanceof RegisterError) throw error
-    throw new RegisterError(failureOf(entry, error))
+    if (error instanceof RegisterError && resolvedCredential === undefined) throw error
+    throw new RegisterError(failureOf(entry, error, resolvedCredential?.secret))
   }
 }
 

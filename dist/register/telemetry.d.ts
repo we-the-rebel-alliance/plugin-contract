@@ -50,6 +50,8 @@ export interface CallEvent {
     readonly durationMs: number;
     /** The call's answer, read for read count and provider-reported monetary cost. */
     readonly value?: unknown;
+    /** True when returning a cached idempotent replay of an already-completed commit. */
+    readonly replayed?: boolean | undefined;
 }
 /** The recorder one registration holds. */
 export interface RegisterTelemetry {

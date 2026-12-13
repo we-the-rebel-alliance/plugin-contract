@@ -581,6 +581,29 @@ describe("register: door 3", () => {
       assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
       return true
     })
+
+    // A valid grant cannot bypass an operator OpenCode policies deny either (#186).
+    const hPolicy = makeHarness({ options: { access: "all" }, policies: [{ action: "tool.use", resource: "*", effect: "deny" }] })
+    await register(hPolicy.ctx, demo, handlers(), {
+      grant: { keys: { keys: { host_test: publicKey } }, audience: "@we-the-rebel-alliance/demo-plugin", store: { consume: async () => true }, now: () => now },
+    })
+    // Plan directly via handler-independent minting or read allowed before policy check: test with allow on plan_send by scoping policy to send_message.
+    const hScopedPolicy = makeHarness({
+      options: { access: "all" },
+      policies: [{ action: "tool.use", resource: "demo.send_message:*", effect: "deny" }],
+    })
+    await register(hScopedPolicy.ctx, demo, handlers(), {
+      grant: { keys: { keys: { host_test: publicKey } }, audience: "@we-the-rebel-alliance/demo-plugin", store: { consume: async () => true }, now: () => now },
+    })
+    const policyPlan = { planId: await planId(hScopedPolicy) }
+    await assert.rejects(
+      hScopedPolicy.rpc.call("demo", "send_message", { sessionID: "s1", input: policyPlan, grant: tokenFor(policyPlan), consumer: "consumer:demo" }),
+      (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        return true
+      },
+    )
   })
 
   test("a non-read with an allow rule and no ask or grant is refused (LD-5), and the plan survives", async () => {

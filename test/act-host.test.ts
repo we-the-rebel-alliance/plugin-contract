@@ -116,9 +116,16 @@ type HostContext = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0]
 type Host = OpenCodeSdk.Interface
 type RpcCall = (input: unknown, options?: { readonly location?: { readonly directory: string } }) => Promise<unknown>
 
-async function startHost(plugin: ReturnType<typeof Plugin.define>, directory: string): Promise<Host> {
+async function startHost(plugin: ReturnType<typeof Plugin.define>, directory: string, policies?: readonly { action: string; resource: string; effect: "allow" | "deny" | "ask" }[]): Promise<Host> {
   const { OpenCode } = await import("@opencode/sdk")
-  const opencode = await OpenCode.create({ plugins: [plugin], log: { level: "error", emit: () => {} } })
+  const opencode = await OpenCode.create({
+    plugins: [plugin],
+    config: {
+      directory,
+      ...(policies === undefined ? {} : { content: JSON.stringify({ policies }) }),
+    },
+    log: { level: "error", emit: () => {} },
+  })
   await opencode.sessions.create({ location: { directory }, agent: "build" })
   await opencode.sessions.prompt({ sessionID: (await opencode.sessions.list({ location: { directory } })).data[0]!.id, text: "activate", delivery: "queue" })
   await waitFor(async () => {
@@ -337,6 +344,18 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
       if (reloaded.ok) return
       assert.equal(reloaded.failure.code, "PLAN_INVALID")
       assert.match(reloaded.failure.message, /no plan/)
+
+      // 8. A valid grant over RPC cannot bypass an operator OpenCode policies deny (#186).
+      await opencode.close()
+      opencode = await startHost(makePlugin(), directory, [{ action: "tool.use", resource: "actdemo.save_note:*", effect: "deny" }])
+      host = actHost(opencode, directory)
+      const policyPlanId = await plan()
+      const policyDenied = await commit(policyPlanId, token(policyPlanId))
+      assert.equal(policyDenied.ok, false, "policies deny must block even a valid grant over RPC")
+      if (!policyDenied.ok) {
+        assert.equal(policyDenied.failure.code, "PERMISSION_DENIED")
+      }
+      assert.equal(ran.length, 2, "policies deny blocked handler execution")
     } finally {
       await opencode.close().catch(() => undefined)
       await rm(directory, { recursive: true, force: true })

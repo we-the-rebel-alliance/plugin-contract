@@ -4,11 +4,11 @@ import {
 } from "./chunk-LRP6JOZX.js";
 import {
   accountsOf
-} from "./chunk-XIFSCQIC.js";
+} from "./chunk-RWO4SPLJ.js";
 import {
   DEFAULT_ALIAS,
   isAlias
-} from "./chunk-3FSEXG5E.js";
+} from "./chunk-R2IIDSOU.js";
 
 // src/access/rules.ts
 var ACCESS_LEVELS = ["all", "ask-changes", "read-only"];

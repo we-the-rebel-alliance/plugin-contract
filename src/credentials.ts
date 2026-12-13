@@ -504,9 +504,7 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
 
   // 3. Temporary deprecated migration alias (`metal.identity`).
   if (options.allowLegacyAlias !== false) {
-    const legacyName =
-      optionValue(options.options, account, "identityAccessor") ??
-      (configuredNeutralSymbol === LEGACY_IDENTITY_ACCESSOR_SYMBOL ? LEGACY_IDENTITY_ACCESSOR_SYMBOL : LEGACY_IDENTITY_ACCESSOR_SYMBOL)
+    const legacyName = optionValue(options.options, account, "identityAccessor") ?? LEGACY_IDENTITY_ACCESSOR_SYMBOL
     const legacyBridge = readSymbolBridge(legacyName)
     if (legacyBridge !== undefined) {
       return resolveFromBridge(legacyBridge, audience, account, options, "legacy-alias", true)

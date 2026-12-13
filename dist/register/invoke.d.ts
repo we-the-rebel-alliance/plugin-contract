@@ -55,8 +55,12 @@ export interface PreparedCall {
 }
 export declare function prepareCall(entry: MethodEntry, raw: unknown, accounts: readonly AccountProfile[], plans: PlanStore): PreparedCall;
 export declare function checkedOutput(entry: MethodEntry, value: unknown): unknown;
+export interface ExecuteResult {
+    readonly value: unknown;
+    readonly replayed: boolean;
+}
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
-export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken">, bus: BusReader, hostPrincipal?: HostPrincipal | undefined): Promise<unknown>;
+export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken">, bus: BusReader, hostPrincipal?: HostPrincipal | undefined): Promise<ExecuteResult>;
 /** The door's call context from an OpenCode tool context and resolved CallTrace. */
 export declare function toolCall(context: {
     readonly sessionID: string;

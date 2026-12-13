@@ -321,7 +321,18 @@ async function policyFindings(
     policies: [{ action: "tool.use", resource: "*", effect: "deny" }],
   })
   try {
-    if (run.failure !== undefined || run.refusal !== undefined) return []
+    if (run.failure !== undefined || run.refusal !== undefined) {
+      return [
+        error(
+          "T1.policies",
+          `plugin failed to start under OpenCode policies deny (${run.failure ?? run.refusal})`,
+          {
+            path: "capabilities.plugin",
+            fix: "Ensure plugin setup succeeds when operator OpenCode policies deny tool execution.",
+          },
+        ),
+      ]
+    }
     const findings: Finding[] = []
     const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }])
     const name = manifest.plugin.name
@@ -399,7 +410,10 @@ async function replayFindings(
   for (const [method, item] of Object.entries(manifest.methods)) {
     if (item.commits === undefined || method.startsWith("mcp:")) continue
     const planMethod = item.commits
-    const planInput = { ...(inputs[planMethod] ?? {}), ...(account === undefined ? {} : { account }) }
+    const planInput = {
+      ...(inputs[planMethod] ?? {}),
+      ...(account !== undefined && manifest.methods[planMethod]?.accounts !== "none" ? { account } : {}),
+    }
     const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true })
     const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { planId?: unknown }).planId : undefined
     if (typeof planId !== "string" || planId === "") continue
@@ -433,7 +447,11 @@ async function rpcFindings(manifest: Manifest, run: HostRun, inputs: Readonly<Re
     let input = { ...(inputs[method] ?? {}) } as Record<string, unknown>
     if (item.commits !== undefined) {
       // A commit takes only the planId its planning method answered; plan first, as a person would.
-      const planned = await run.call(item.commits, { ...(inputs[item.commits] ?? {}), ...(account === undefined ? {} : { account }) }, { rules })
+      const planInput = {
+        ...(inputs[item.commits] ?? {}),
+        ...(account !== undefined && manifest.methods[item.commits]?.accounts !== "none" ? { account } : {}),
+      }
+      const planned = await run.call(item.commits, planInput, { rules })
       const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { planId?: unknown }).planId : undefined
       if (typeof planId !== "string") {
         findings.push(warning("T1.rpc-confirmation", `${method} commits ${item.commits}, whose plan did not answer a planId, so LD-5 is unproven for it`, { path: `capabilities.methods.${method}` }))

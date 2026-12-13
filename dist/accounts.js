@@ -18,7 +18,7 @@ import {
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-XIFSCQIC.js";
+} from "./chunks/chunk-RWO4SPLJ.js";
 import "./chunks/chunk-ERTRCEQ5.js";
 import {
   ALIAS_PATTERN,
@@ -28,7 +28,7 @@ import {
   aliasProblem,
   isAlias,
   resolveCredential
-} from "./chunks/chunk-3FSEXG5E.js";
+} from "./chunks/chunk-R2IIDSOU.js";
 import "./chunks/chunk-M3MLTHAK.js";
 import "./chunks/chunk-DRHSU3LQ.js";
 import "./chunks/chunk-7RS3VU57.js";
