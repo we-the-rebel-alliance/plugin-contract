@@ -506,7 +506,7 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 | `access` | plugin | default rules from `access` and `methods` |
 | `register` | plugin | doors 1 to 3 from one handler table |
 | `events` | plugin | event normaliser, hash, screening, page building |
-| `telemetry` | plugin | the CloudEvents event envelope, the plugin catalogue and the local event log |
+| `telemetry` | plugin | the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool |
 | `cursor` | plugin | bound cursor codec |
 | `bus` | plugin | typed `changed`, `status`, `account` emitters |
 | `grant` | plugin | action-grant verifier (#40) |
@@ -542,9 +542,11 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
   without evidence.
 - **T1 (host), a hard gate on every pull request:** the plugin loads on every supported host; its permissions hold; an
   unsupported host gets a clean refusal (`HOST_UNTESTED`).
-- **T1.telemetry, part of T1:** every event written during the run validates against §19's catalogue; every method the
-  run called leaves its read, plan, commit or refusal event; a ready account leaves its sign-in event; and no event
-  carries a secret or content where the catalogue allows only metadata.
+- **T1.telemetry, part of T1:** every event written during the run validates against §19's catalogues (and any declared
+  `capabilities.telemetry` brick catalogue); every method call carries a W3C `traceparent` and leaves its
+  `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` event; every act and refusal leaves a
+  chained `audit.record@1`; a ready account leaves its `account.signed_in@1` event; and no event carries a secret or
+  undeclared field.
 
 ## 17. Versions
 
@@ -569,60 +571,55 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 
 ## 19. Telemetry
 
-Every plugin captures its events in the one envelope, into a local and durable log first (rule 1.4, decision 0005,
-decision 0017). The `telemetry` module carries the envelope, the contract's catalogue and the log. It captures; it does
-not export: each deployment chooses where the events go.
+Every plugin captures its events in the one CloudEvents 1.0 envelope, into a local and durable spool first (rule 1.4,
+decisions 0005, 0017 and 0053). The `telemetry` module carries the envelope, the `plugin.*` and `account.*` catalogues,
+the shared core catalogue, chained `audit.record@1` hashing, 18-field `cost.line@2` validation, trace propagation,
+OTLP/JSON encoding, contract rules and the local spool. It captures; only the host exports it.
 
-The envelope is CloudEvents 1.0:
+The envelope is CloudEvents 1.0 (OTLP/JSON `ExportLogsServiceRequest` on the wire):
 
 | Field | Holds |
 |---|---|
 | `specversion` | `1.0` |
-| `id` | a unique id |
-| `time` | when it happened, as an ISO 8601 UTC time |
-| `type` | the event's name and version in the catalogue, such as `plugin.read.v1` |
-| `source` | `plugin://<component>/<version>/<deployment>` |
-| `subject` | pseudonymous ids, each `<kind>_…`, as `person=person_p_…;agent=agent_p_…;session=session_p_…;trace=…` |
-| `traceparent` | the W3C trace context, when the work has a trace |
-| `datacontenttype` | `application/json` |
-| `data` | the event's fields, each `{ class, value }` |
+| `id` | a unique id, set once when the record enters the spool |
+| `time` | when it happened, as an RFC 3339 instant within signed 64-bit nanoseconds |
+| `type` | `<name>@<version>`, such as `plugin.read@1`, `audit.record@1`, `cost.line@2` or `plugin.<plugin>.<event>@<version>` |
+| `source` | `plugin://<component>/<version>` or `plugin://<component>/<version>/<deployment>` |
+| `subjects` | plain unhashed ids (`tenant`, `acct`, `org`, `host`, `agent`, `session`, `turn`, `call`, `routine`, `device`), keyed by the collector |
+| `traceparent` | W3C trace context (`00-<32hex>-<16hex>-<2hex>`), when the work has a trace |
+| `tracestate` | optional W3C trace state carried alongside `traceparent` |
+| `content` | optional consent level (`none`, `metadata` or `content`) |
+| `data` | plain JSON fields matching the catalogue (canonical JSON on OTLP wire) |
 
-A field's class is `metadata` (a fact about the call), `personal` (a person's data) or `content` (text a person or a
-provider wrote). An event's class is `event`, or `audit` for what records who did what, with which rights. The catalogue
-declares both, never the caller:
+Every catalogue entry declares its stage (`s1` to `s4`) and each field's JSON Pointer, JSON type, class (`metadata`,
+`personal`, `content`) and optional pseudonym kind. Because `account` is a denied scrub key in the contract rules,
+`plugin.*@1` and `account.*@1` declare `/account` as `"class": "personal", "pseudonym": "ref"`. A plugin's own events
+use `plugin.<plugin>.<event>@<version>` in a catalogue named under `capabilities.telemetry`; `capabilities.events`
+remains the host bus.
 
 | Type | When |
 |---|---|
-| `plugin.read` | a read returned, with the count of events and, when the provider reports it, the cost |
-| `plugin.plan` | a planning call returned a plan, without writing anything |
-| `plugin.commit` | a commit ran the plan it was given |
-| `plugin.refused` | a call was refused before it reached the provider; `outcome` is the contract's error-table code that explains why |
-| `account.signed_in` | an account signed in and became ready |
-| `account.signed_out` | an account signed out |
-| `account.needs_sign_in` | an account needs a person to sign in again |
+| `plugin.read@1` | a read returned, with the count of events |
+| `plugin.plan@1` | a planning call returned a plan, without writing anything |
+| `plugin.commit@1` | an act or commit completed |
+| `plugin.refused@1` | a call was refused; `outcome` is the contract's error-table code |
+| `account.signed_in@1` | an account signed in and became ready |
+| `account.signed_out@1` | an account signed out |
+| `account.needs_sign_in@1` | an account needs a person to sign in again |
+| `audit.record@1` | hash-chained audit row written for every act and refusal |
+| `cost.line@2` | 18-field cost line emitted for provider-reported monetary charges |
 
-For `plugin.refused`, `outcome` is the contract's error-table code, not a sentence. For `account.*`, `reason` is a short
-code or a one-line machine reason, never a provider's prose. Each person, agent and session id starts with its kind and
-an underscore, such as `person_p_…`, and holds only letters, digits, underscores and hyphens, so a raw id or an email
-address is refused.
-
-Every type is versioned. A changed field or meaning is a new version, so a reader never guesses. `validateEvent(event,
-catalogue)` refuses an unknown type, a missing field, a field the catalogue does not declare (so it has no class), a
-field whose class differs from the catalogue's, a malformed `traceparent` or a subject trace that differs from it, and
-any value the secret screen flags. `createEventLog({ path })` appends and fsyncs one JSON line per event, screens every
-event before writing, and never throws into the caller; a log that cannot be written leaves the plugin's call unchanged.
-The log does not rotate, retain or export: those are the deployment's choices, and the deployment's exporter reads it.
-
-`register` writes one event for every call through doors 1 and 3: `plugin.read` for a read, `plugin.plan` for a
-planning call, `plugin.commit` for an act that ran, and `plugin.refused` for a call that did not return. Its fields are
-the method, its class and effect, the account, the consumer, `allowed_by` (`grant`, `ask`, `rule` or `none`), the
-outcome and the duration, with the read's `count` and, when reported, `cost_usd`. The host may give the log's path on
-`register`'s fourth argument as `telemetry.path`; otherwise it is under the plugin's data directory. A log that cannot
-be written never changes the call's answer.
+`register` continues any valid W3C `traceparent` and `tracestate` from the host context (or starts a fresh trace), writes
+it onto every spooled record, hands `call.traceparent` and `call.tracestate` to the handler, and lets clients propagate
+trace headers to first-party bricks while stripping them on external services (`createBrickFetch`). For every call,
+`register` writes `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` with plain `agent` and
+`session` subjects; for every act and refusal it appends a chained `audit.record@1` in the same spool, failing closed
+(`UNAVAILABLE`) before running an act or if writing its audit record fails. Provider-reported monetary charges emit
+18-field `cost.line@2` records carrying plain `payer` from the host context. Reads succeed on an unwritable spool
+unless `telemetry.failClosed: "all"` is configured.
 
 `accounts` writes an account's event when the plugin gives its status list to `createAccountTelemetry(...).record`.
-A `ready` state writes `account.signed_in`; a `needs_sign_in` state after a ready one writes `account.signed_out`, and
-otherwise `account.needs_sign_in`. The alias, the new state and the redacted reason are `metadata`, and an owner id is
-only a pseudonymous `subject.person`. A state that has not changed since the last record writes nothing, and an `error`
-state has no account event. Its log is the same local log as `register`'s, with the same default path, and a log that
-cannot be written leaves the status answer unchanged.
+A `ready` state writes `account.signed_in@1`; a `needs_sign_in` state after a ready one writes `account.signed_out@1`,
+and otherwise `account.needs_sign_in@1`. `data.account`, `data.state` and redacted `data.reason` are carried in `data`,
+with plain owner id in `subjects.acct`. A state that has not changed since the last record writes nothing, an `error`
+state has no account event, and a log that cannot be written leaves the status answer unchanged.

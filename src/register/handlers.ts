@@ -1,5 +1,5 @@
 /**
- * The one handler table the register wires every door from (contract §9).
+ * The one handler table the register wires every door from (contract §9; decision 0053 §16).
  *
  * A handler is written once: its input schema, its answer schema, a description for the agent tool, and the function
  * that does the work. The manifest says how risky the method is; the handler says what it looks like. The register
@@ -15,7 +15,7 @@ import { inputSchemaProblems, outputSchemaProblems, PLAN_OUTPUT, toolInputSchema
 /** Which door a call came through. */
 export type Door = "tool" | "codemode" | "rpc"
 
-/** What a handler knows about the call it runs: the session and agent, the resolved account, the bus and the door. */
+/** What a handler knows about the call it runs: the session, agent, resolved account, W3C trace, bus and door. */
 export interface MethodCall {
   readonly sessionID: string
   readonly agent: string
@@ -26,6 +26,10 @@ export interface MethodCall {
   progress(update?: Readonly<Record<string, unknown>>): Promise<void>
   /** The account alias resolved through `accounts`, always one the plugin declares. */
   readonly account: string
+  /** W3C traceparent for this call, continued from the host or started by `register`. */
+  readonly traceparent: string
+  /** Optional W3C tracestate carried alongside `traceparent`. */
+  readonly tracestate?: string | undefined
   /**
    * A commit's plan: the plan handler's full answer, as the register kept it. Absent on every other call. A planId is
    * never part of it; the register mints the id the commit was called with.

@@ -1,17 +1,17 @@
 /**
- * One event against one catalogue: the envelope, then the catalogue's exact fields and classes, then the secret screen.
+ * Validate one telemetry event against a catalogue (decision 0053 §§3, 5, 9, 10, 16).
  *
- * `validateEvent` is the gate every event passes before a log writes it and before a test compares it with its
- * catalogue. It refuses an unknown type, a field the catalogue declares but the event leaves out, a field the event
- * carries but the catalogue does not declare (so it has no class), a field whose class differs from the catalogue, a
- * malformed or mismatched trace, and any value the contract's secret screen flags. A refusal names paths and kinds,
- * never a value, so it cannot echo a secret.
+ * Checks:
+ * - the CloudEvents 1.0 envelope (`TELEMETRY_EVENT_SCHEMA`), including `<name>@<version>`, RFC 3339 time, plain subjects and W3C trace context;
+ * - membership in the supplied catalogue (defaulting to `CONTRACT_CATALOGUES`: `plugin.*`, `account.*`, `core.*`);
+ * - dedicated strict schemas for `audit.record@1` (including SHA-256 hash) and `cost.line@2` (18 fields);
+ * - declared field types, required call/account fields, and rejection of undeclared fields;
+ * - secret screening across `id`, `source`, `subjects` and `data`, naming only paths and kinds, never secret values.
  */
 import type { Checked } from "../internal/checked.js";
 import { type TelemetryCatalogue, type TelemetryEvent } from "./definition.js";
 /**
- * Validate one event against one catalogue (the contract's by default).
- *
- * The answer is the parsed event, or every problem, one sentence each. It never throws.
+ * Validate one telemetry event against `catalogue` (`CONTRACT_CATALOGUES` by default).
+ * Returns `{ ok: true, value }` or `{ ok: false, problems }` without throwing.
  */
 export declare function validateEvent(event: unknown, catalogue?: TelemetryCatalogue): Checked<TelemetryEvent>;

@@ -39,7 +39,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 - [register](reference/register.md): doors 1 to 3 from one handler table, with input, account, permission and output
   checks.
 - [events](reference/events.md): the event and page model, the normaliser, hash, secret screening and the error table.
-- [telemetry](reference/telemetry.md): the CloudEvents envelope, the plugin event catalogue and the local event log.
+- [telemetry](reference/telemetry.md): the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool.
 - [cursor](reference/cursor.md): the opaque cursor, bound to plugin, source, account and scope.
 - [bus](reference/bus.md): typed `changed`, `status` and `account` nudges, and the reader that decodes them.
 - [grant](reference/grant.md): the host-signed, single-use action grant, its signer, verifier and codes.

@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "chain": "tenant_fixture_0001:identity",
+      "seq": 1,
+      "at": "2026-12-03T16:12:00.000000000Z",
+      "actor": {
+        "kind": "person",
+        "id": "acct_fixture_0001"
+      },
+      "on_behalf_of": null,
+      "action": "grant.created",
+      "resource": {
+        "type": "role_binding",
+        "id": "rb_fixture_0001"
+      },
+      "outcome": "allowed",
+      "reason": null,
+      "request_id": "req_fixture_0001",
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "hash": "2a5185015287fca5fb72233ffe38c215cd828b5c8983221fc4db042574ca37c3"
+    },
+    {
+      "chain": "tenant_fixture_0001:identity",
+      "seq": 2,
+      "at": "2026-12-03T16:12:01.250000000Z",
+      "actor": {
+        "kind": "agent",
+        "id": "agent_fixture_0001"
+      },
+      "on_behalf_of": {
+        "kind": "person",
+        "id": "acct_fixture_0001"
+      },
+      "action": "token.exchanged",
+      "resource": {
+        "type": "service",
+        "id": "svc_models"
+      },
+      "outcome": "allowed",
+      "reason": "audience_scoped",
+      "request_id": "req_fixture_0002",
+      "prev_hash": "2a5185015287fca5fb72233ffe38c215cd828b5c8983221fc4db042574ca37c3",
+      "hash": "f670d7024e0e0d70b6c89eeb59dc18ebdeccb7d1a0d0b212c5ab8b03b1a8153a"
+    },
+    {
+      "chain": "tenant_fixture_0001:identity",
+      "seq": 3,
+      "at": "2026-12-03T16:12:02.500000000Z",
+      "actor": {
+        "kind": "operator",
+        "id": "op_fixture_0001"
+      },
+      "on_behalf_of": null,
+      "action": "account.erased",
+      "resource": {
+        "type": "account",
+        "id": "acct_fixture_0002"
+      },
+      "outcome": "allowed",
+      "reason": "user_request",
+      "request_id": "req_fixture_0003",
+      "prev_hash": "f670d7024e0e0d70b6c89eeb59dc18ebdeccb7d1a0d0b212c5ab8b03b1a8153a",
+      "hash": "85d4f93828672256ca42542fab0dd40bcaa0e416270994796924d144d9e6c994"
+    }
+  ],
+  "request": {
+    "resourceLogs": [
+      {
+        "resource": {
+          "attributes": [{ "key": "service.name", "value": { "stringValue": "identity" } }]
+        },
+        "scopeLogs": [
+          {
+            "scope": { "name": "identity.audit", "version": "1.0.0" },
+            "logRecords": [
+              {
+                "timeUnixNano": "1796314320000000000",
+                "eventName": "audit.record@1",
+                "body": {
+                  "stringValue": "{\"action\":\"grant.created\",\"actor\":{\"id\":\"acct_fixture_0001\",\"kind\":\"person\"},\"at\":\"2026-12-03T16:12:00.000000000Z\",\"chain\":\"tenant_fixture_0001:identity\",\"hash\":\"2a5185015287fca5fb72233ffe38c215cd828b5c8983221fc4db042574ca37c3\",\"on_behalf_of\":null,\"outcome\":\"allowed\",\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"reason\":null,\"request_id\":\"req_fixture_0001\",\"resource\":{\"id\":\"rb_fixture_0001\",\"type\":\"role_binding\"},\"seq\":1}"
+                },
+                "attributes": [
+                  { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+                  { "key": "cloudevents.id", "value": { "stringValue": "0190sender-audit-1" } },
+                  {
+                    "key": "cloudevents.source",
+                    "value": { "stringValue": "service://identity/0.1.0" }
+                  },
+                  { "key": "cloudevents.type", "value": { "stringValue": "audit.record@1" } },
+                  {
+                    "key": "cloudevents.time",
+                    "value": { "stringValue": "2026-12-03T16:12:00.000000000Z" }
+                  },
+                  { "key": "tenant", "value": { "stringValue": "tenant_fixture_0001" } }
+                ]
+              },
+              {
+                "timeUnixNano": "1796314321250000000",
+                "eventName": "audit.record@1",
+                "body": {
+                  "stringValue": "{\"action\":\"token.exchanged\",\"actor\":{\"id\":\"agent_fixture_0001\",\"kind\":\"agent\"},\"at\":\"2026-12-03T16:12:01.250000000Z\",\"chain\":\"tenant_fixture_0001:identity\",\"hash\":\"f670d7024e0e0d70b6c89eeb59dc18ebdeccb7d1a0d0b212c5ab8b03b1a8153a\",\"on_behalf_of\":{\"id\":\"acct_fixture_0001\",\"kind\":\"person\"},\"outcome\":\"allowed\",\"prev_hash\":\"2a5185015287fca5fb72233ffe38c215cd828b5c8983221fc4db042574ca37c3\",\"reason\":\"audience_scoped\",\"request_id\":\"req_fixture_0002\",\"resource\":{\"id\":\"svc_models\",\"type\":\"service\"},\"seq\":2}"
+                },
+                "attributes": [
+                  { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+                  { "key": "cloudevents.id", "value": { "stringValue": "0190sender-audit-2" } },
+                  {
+                    "key": "cloudevents.source",
+                    "value": { "stringValue": "service://identity/0.1.0" }
+                  },
+                  { "key": "cloudevents.type", "value": { "stringValue": "audit.record@1" } },
+                  {
+                    "key": "cloudevents.time",
+                    "value": { "stringValue": "2026-12-03T16:12:01.250000000Z" }
+                  },
+                  { "key": "tenant", "value": { "stringValue": "tenant_fixture_0001" } }
+                ]
+              },
+              {
+                "timeUnixNano": "1796314322500000000",
+                "eventName": "audit.record@1",
+                "body": {
+                  "stringValue": "{\"action\":\"account.erased\",\"actor\":{\"id\":\"op_fixture_0001\",\"kind\":\"operator\"},\"at\":\"2026-12-03T16:12:02.500000000Z\",\"chain\":\"tenant_fixture_0001:identity\",\"hash\":\"85d4f93828672256ca42542fab0dd40bcaa0e416270994796924d144d9e6c994\",\"on_behalf_of\":null,\"outcome\":\"allowed\",\"prev_hash\":\"f670d7024e0e0d70b6c89eeb59dc18ebdeccb7d1a0d0b212c5ab8b03b1a8153a\",\"reason\":\"user_request\",\"request_id\":\"req_fixture_0003\",\"resource\":{\"id\":\"acct_fixture_0002\",\"type\":\"account\"},\"seq\":3}"
+                },
+                "attributes": [
+                  { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+                  { "key": "cloudevents.id", "value": { "stringValue": "0190sender-audit-3" } },
+                  {
+                    "key": "cloudevents.source",
+                    "value": { "stringValue": "service://identity/0.1.0" }
+                  },
+                  { "key": "cloudevents.type", "value": { "stringValue": "audit.record@1" } },
+                  {
+                    "key": "cloudevents.time",
+                    "value": { "stringValue": "2026-12-03T16:12:02.500000000Z" }
+                  },
+                  { "key": "tenant", "value": { "stringValue": "tenant_fixture_0001" } }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

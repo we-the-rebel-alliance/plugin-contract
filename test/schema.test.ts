@@ -21,7 +21,7 @@ describe("the published schema bundle", () => {
     }
   })
 
-  test("the manifest, the events, the output shapes, the facts, the hint file, the audit report and the telemetry envelope are the bundle", () => {
+  test("the manifest, the events, the output shapes, the facts, the hint file, the audit report and the telemetry schemas are the bundle", () => {
     const names = new Set(SCHEMAS.map((schema) => schema.name))
     assert.ok(names.has("events.event"))
     assert.ok(names.has("events.page"))
@@ -30,6 +30,9 @@ describe("the published schema bundle", () => {
     assert.ok(names.has(HINT_SCHEMA.name))
     assert.ok(names.has(AUDIT_SCHEMA.name))
     assert.ok(names.has(TELEMETRY_EVENT_SCHEMA.name))
+    assert.ok(names.has("telemetry.audit-record"))
+    assert.ok(names.has("telemetry.cost-line"))
+    assert.ok(names.has("telemetry.catalogue"))
     for (const output of Object.values(OUTPUTS)) assert.ok(names.has(output.name), output.name)
     for (const fact of Object.values(FACT_SCHEMAS)) assert.ok(names.has(fact.name), fact.name)
     // The old v0.3 `sources` block is gone: capabilities is the one manifest.

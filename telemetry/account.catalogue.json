@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "namespace": "account",
+  "events": [
+    {
+      "type": "account.signed_in@1",
+      "stage": "s1",
+      "summary": "One plugin account became ready.",
+      "fields": [
+        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/state", "type": "string", "class": "metadata" },
+        { "pointer": "/reason", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "account.signed_out@1",
+      "stage": "s1",
+      "summary": "One plugin account signed out.",
+      "fields": [
+        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/state", "type": "string", "class": "metadata" },
+        { "pointer": "/reason", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "account.needs_sign_in@1",
+      "stage": "s1",
+      "summary": "One plugin account needs a person to sign in again.",
+      "fields": [
+        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/state", "type": "string", "class": "metadata" },
+        { "pointer": "/reason", "type": "string", "class": "metadata" }
+      ]
+    }
+  ]
+}

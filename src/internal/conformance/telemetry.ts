@@ -1,41 +1,41 @@
 /**
- * T1.telemetry, the catalogue test of decision 0005 (contract §16 and §19).
+ * T1.telemetry, the catalogue, audit-chain, and trace conformance check (decision 0053 §§3, 5, 10, 16).
  *
- * The check reads what the plugin appended to its local event log while T1 ran it, and refuses:
- *
- * - an event that does not validate against the contract's catalogue, including an unknown type, a field with no class,
- *   a malformed trace and any value the secret screen flags;
- * - a method the run called that left no event of its call type (`plugin.read`, `plugin.plan`, `plugin.commit` or
- *   `plugin.refused`);
- * - an account the live status answer says is ready without an `account.signed_in` event, or that needs sign-in without
- *   its sign-out or needs-sign-in event;
- * - a line that is not JSON.
- *
- * The log is the default `register` and `accounts` path for the plugin: `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl`,
- * or `~/.local/share/...` when `XDG_DATA_HOME` is unset. The bytes a previous run wrote are the start, so a run is
- * judged by its own events. A plugin that hard-codes another path cannot be checked and fails every call it makes.
+ * Reads every event written to the plugin's spool during T1 (`events.jsonl`) and verifies:
+ * - contract catalogues (`plugin.*`, `account.*`, `core.*`) and any plugin-owned catalogue (`capabilities.telemetry`) validate;
+ * - every spool line is valid JSON matching the CloudEvents 1.0 `<name>@<version>` envelope and catalogue (no secrets, plain subjects);
+ * - every call event carries a W3C `traceparent`;
+ * - every called method left its `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` event;
+ * - every act (`plugin.commit@1`) and refusal (`plugin.refused@1`) left a matching `audit.record@1` with a valid hash chain;
+ * - every ready or `needs_sign_in` account left its `account.signed_in@1` / `account.signed_out@1` / `account.needs_sign_in@1` event.
  */
 import { readFileSync } from "node:fs"
 import { isAlias } from "../../accounts/alias.ts"
 import type { Manifest } from "../../manifest.ts"
-import { validateEvent, type TelemetryEvent } from "../../telemetry.ts"
+import {
+  CONTRACT_CATALOGUES,
+  isTraceparent,
+  validateEvent,
+  verifyAuditChain,
+  type AuditRecord,
+  type BrickCatalogue,
+  type TelemetryEvent,
+} from "../../telemetry.ts"
 import { defaultEventLogPath } from "../data-path.ts"
 import type { HostRun } from "../host/index.ts"
 import { error, type Finding } from "./report.ts"
+import { loadPluginTelemetryCatalogue } from "./static.ts"
 
-/** Where the run's log starts: its path, and the bytes of complete lines already written. */
 export interface TelemetryStart {
   readonly path: string
   readonly from: number
 }
 
-/** The length of the complete lines in a log, so a torn tail is not read twice. */
 function completeBytes(text: string): number {
   const last = text.lastIndexOf("\n")
   return last + 1
 }
 
-/** The default log's position before the run. A log that does not exist starts at zero. */
 export function telemetryStart(manifest: Manifest): TelemetryStart {
   const path = defaultEventLogPath(manifest.plugin.name)
   try {
@@ -45,7 +45,6 @@ export function telemetryStart(manifest: Manifest): TelemetryStart {
   }
 }
 
-/** The lines appended since `from`; a file that is shorter is read from its start. */
 function appended(path: string, from: number): readonly string[] {
   let text: string
   try {
@@ -59,28 +58,24 @@ function appended(path: string, from: number): readonly string[] {
     .filter((line) => line.trim() !== "")
 }
 
-/** The event type a call must leave: its outcome, or its success kind. */
 function expectedType(manifest: Manifest, method: string, ok: boolean): string | undefined {
   const item = manifest.methods[method]
   if (item === undefined) return undefined
-  if (!ok) return "plugin.refused"
-  if (item.plans === true) return "plugin.plan"
-  return item.class === "read" ? "plugin.read" : "plugin.commit"
+  if (!ok) return "plugin.refused@1"
+  if (item.plans === true) return "plugin.plan@1"
+  return item.class === "read" ? "plugin.read@1" : "plugin.commit@1"
 }
 
-/** The method one catalogue event names, when it names one. */
 function methodOf(event: TelemetryEvent): string | undefined {
-  const method = event.data["method"]?.value
+  const method = event.data["method"]
   return typeof method === "string" ? method : undefined
 }
 
-/** The account one catalogue event names, when it names one. */
 function accountOf(event: TelemetryEvent): string | undefined {
-  const account = event.data["account"]?.value
+  const account = event.data["account"]
   return typeof account === "string" ? account : undefined
 }
 
-/** The live status answer's aliases and states, when it is the status shape; an error state has no account event. */
 function statusAccounts(answer: unknown): readonly { readonly alias: string; readonly state: "ready" | "needs_sign_in" }[] {
   if (typeof answer !== "object" || answer === null) return []
   const accounts = (answer as { readonly accounts?: unknown }).accounts
@@ -94,7 +89,6 @@ function statusAccounts(answer: unknown): readonly { readonly alias: string; rea
   })
 }
 
-/** One finding per method and call type, even when the run called the method more than once. */
 function coverageFindings(manifest: Manifest, run: HostRun, events: readonly TelemetryEvent[]): Finding[] {
   const found = new Set<string>()
   for (const event of events) {
@@ -109,35 +103,88 @@ function coverageFindings(manifest: Manifest, run: HostRun, events: readonly Tel
     const key = `${call.method}:${type}`
     if (judged.has(key)) continue
     judged.add(key)
-    if (found.has(`${call.method}:${type}.v1`)) continue
+    if (found.has(key)) continue
     const outcome = call.ok ? "returned" : "was refused"
     findings.push(
-      error("T1.telemetry", `the run called ${call.method}, which ${outcome}, and the log holds no ${type}.v1 event for it`, {
+      error("T1.telemetry", `the run called ${call.method}, which ${outcome}, and the log holds no ${type} event for it`, {
         path: `capabilities.methods.${call.method}`,
-        fix: "Let register write every call's event, and give the plugin a writable event log.",
+        fix: "Let register write every call's event, and give the plugin a writable event spool.",
       }),
     )
   }
   return findings
 }
 
-/** A ready account left its sign-in event, and an account that needs sign-in left its own. */
+function auditCoverageFindings(manifest: Manifest, events: readonly TelemetryEvent[]): Finding[] {
+  const findings: Finding[] = []
+  const audits: AuditRecord[] = []
+  const chains = new Map<string, AuditRecord[]>()
+
+  for (const event of events) {
+    if (event.type !== "audit.record@1") continue
+    const row = event.data as unknown as AuditRecord
+    audits.push(row)
+    const list = chains.get(row.chain) ?? []
+    list.push(row)
+    chains.set(row.chain, list)
+  }
+
+  for (const [chain, rows] of chains) {
+    const verified = verifyAuditChain(rows)
+    if (!verified.ok) {
+      findings.push(
+        error("T1.telemetry", `audit chain "${chain}" failed verification at ${verified.field}: ${verified.message}`, {
+          path: "telemetry",
+          fix: "Write audit.record@1 entries through register / EventLog.appendAudit so prev_hash and seq stay chained.",
+        }),
+      )
+    }
+  }
+
+  const auditedActions = new Set(audits.map((row) => `${row.action}:${row.outcome}`))
+  for (const event of events) {
+    if (event.type !== "plugin.commit@1" && event.type !== "plugin.refused@1") continue
+    const method = methodOf(event)
+    if (method === undefined) continue
+    const action = `plugin.${manifest.plugin.name}.${method}`
+    if (event.type === "plugin.commit@1") {
+      if (!auditedActions.has(`${action}:allowed`)) {
+        findings.push(
+          error("T1.telemetry", `the run committed ${method} (${event.type}) without a chained audit.record@1`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Let register write a chained audit.record@1 for every act.",
+          }),
+        )
+      }
+    } else if (!auditedActions.has(`${action}:denied`) && !auditedActions.has(`${action}:failed`)) {
+      findings.push(
+        error("T1.telemetry", `the run refused ${method} (${event.type}) without a chained audit.record@1`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Let register write a chained audit.record@1 for every refusal.",
+        }),
+      )
+    }
+  }
+
+  return findings
+}
+
 function accountFindings(manifest: Manifest, status: unknown, events: readonly TelemetryEvent[]): Finding[] {
   if (manifest.accounts === undefined) return []
   const findings: Finding[] = []
   for (const account of statusAccounts(status)) {
     const types = new Set(events.filter((event) => accountOf(event) === account.alias).map((event) => event.type))
-    if (account.state === "ready" && !types.has("account.signed_in.v1")) {
+    if (account.state === "ready" && !types.has("account.signed_in@1")) {
       findings.push(
-        error("T1.telemetry", `the status says ${account.alias} is ready, and the run wrote no account.signed_in event for it`, {
+        error("T1.telemetry", `the status says ${account.alias} is ready, and the run wrote no account.signed_in@1 event for it`, {
           path: "capabilities.accounts",
           fix: "Give the status list to createAccountTelemetry(...).record, so an account that becomes ready writes its sign-in event.",
         }),
       )
     }
-    if (account.state === "needs_sign_in" && !types.has("account.signed_out.v1") && !types.has("account.needs_sign_in.v1")) {
+    if (account.state === "needs_sign_in" && !types.has("account.signed_out@1") && !types.has("account.needs_sign_in@1")) {
       findings.push(
-        error("T1.telemetry", `the status says ${account.alias} needs sign-in, and the run wrote no account.signed_out or account.needs_sign_in event for it`, {
+        error("T1.telemetry", `the status says ${account.alias} needs sign-in, and the run wrote no account.signed_out@1 or account.needs_sign_in@1 event for it`, {
           path: "capabilities.accounts",
           fix: "Give the status list to createAccountTelemetry(...).record, so a changed account writes its event.",
         }),
@@ -148,16 +195,20 @@ function accountFindings(manifest: Manifest, status: unknown, events: readonly T
 }
 
 /**
- * Read the status answer, then judge every event and every call of the run.
- *
- * The status read is part of the check: it is the live account state, and it is itself a read whose event the run must
- * write. A plugin with no status method is already refused by the manifest's own schema.
+ * Read the status answer, then judge every event, trace, audit record, and call of the run.
  */
-export async function telemetryFindings(manifest: Manifest, run: HostRun, start: TelemetryStart): Promise<Finding[]> {
+export async function telemetryFindings(manifest: Manifest, run: HostRun, start: TelemetryStart, directory?: string): Promise<Finding[]> {
   const status = await run.call("status", {})
   const findings: Finding[] = []
-  const events: TelemetryEvent[] = []
+  const catalogues: BrickCatalogue[] = [...CONTRACT_CATALOGUES]
 
+  if (directory !== undefined) {
+    const pluginCat = loadPluginTelemetryCatalogue(directory, manifest)
+    findings.push(...pluginCat.findings)
+    if (pluginCat.catalogue !== undefined) catalogues.push(pluginCat.catalogue)
+  }
+
+  const events: TelemetryEvent[] = []
   for (const line of appended(start.path, start.from)) {
     let value: unknown
     try {
@@ -171,20 +222,29 @@ export async function telemetryFindings(manifest: Manifest, run: HostRun, start:
       )
       continue
     }
-    const checked = validateEvent(value)
+    const checked = validateEvent(value, catalogues)
     if (!checked.ok) {
       findings.push(
         error("T1.telemetry", `the log holds an event written during the run that does not validate: ${checked.problems.join("; ")}`, {
           path: start.path,
-          fix: "Emit every event through createEvent, which takes its fields and classes from the contract's catalogue, and write it through createEventLog.",
+          fix: "Emit every event through createEvent, which takes its fields from the catalogue, and write it through createEventLog.",
         }),
       )
       continue
+    }
+    if (checked.value.type.startsWith("plugin.") && !isTraceparent(checked.value.traceparent)) {
+      findings.push(
+        error("T1.telemetry", `${checked.value.type} is missing a valid W3C traceparent`, {
+          path: start.path,
+          fix: "Let register continue or start a W3C traceparent on every plugin call.",
+        }),
+      )
     }
     events.push(checked.value)
   }
 
   findings.push(...coverageFindings(manifest, run, events))
+  findings.push(...auditCoverageFindings(manifest, events))
   findings.push(...accountFindings(manifest, status.ok ? status.output : undefined, events))
   return findings
 }

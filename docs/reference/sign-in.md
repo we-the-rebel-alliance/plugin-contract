@@ -20,7 +20,8 @@ if (started.value.status === "pending") {
 
 The five calls are `methods`, `start`, `wait`, `submit` and `cancel`. Every one answers a value; a refusal, a malformed
 answer or an unreachable server never throws. `url` is the OpenCode server and `directory` the folder whose engine
-answers.
+answers. `SignInOptions` also accepts optional W3C `traceparent` and `tracestate` headers and forwards them on every
+`/api/integration` request.
 
 ## Methods
 

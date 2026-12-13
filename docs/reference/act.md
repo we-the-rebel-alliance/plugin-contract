@@ -81,7 +81,8 @@ if (!commit.ok) throw new Error(commit.failure.message)
 ```
 
 `ActRequest.action` names the write on both calls. A commit without a plan id and a grant is refused before any call:
-the preview and the host's signature are the two steps that make a write happen.
+the preview and the host's signature are the two steps that make a write happen. `ActRequest` also accepts optional
+`traceparent` and `tracestate` and forwards them through `ActHost.call` on both preview and commit.
 
 ## The plan's `method` and the commit's name
 

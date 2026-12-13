@@ -280,17 +280,18 @@ const events = createAccountTelemetry(manifest, { path: "/var/lib/example-plugin
 events.record(accountStatuses(profiles, signals))
 ```
 
-- `account.signed_in` when an account becomes `ready`.
-- `account.signed_out` when an account that was `ready` reports `needs_sign_in`.
-- `account.needs_sign_in` when an account that was not `ready` reports `needs_sign_in`.
-- An `error` state has no account event in the catalogue: the failure is the call's `plugin.refused` event, or the
+- `account.signed_in@1` when an account becomes `ready`.
+- `account.signed_out@1` when an account that was `ready` reports `needs_sign_in`.
+- `account.needs_sign_in@1` when an account that was not `ready` reports `needs_sign_in`.
+- An `error` state has no account event in the catalogue: the failure is the call's `plugin.refused@1` event, or the
   status answer.
 - A state that has not changed since the last `record` writes nothing, so reading status often adds no noise. Each alias
   is tracked on its own.
-- `data.account` is the alias, `data.state` the new state, and `data.reason` the status answer's reason, cut to one line
-  and redacted. A reason that still holds a secret becomes `redacted`; no token, code or profile text reaches the log.
-- `subject.person` is a pseudonym derived from the owner id when the status names an owner. The owner's label, the
-  profile and every credential stay out of the event.
+- `data.account` is the alias (keyed by the collector as `ref`), `data.state` the new state, and `data.reason` the status
+  answer's reason, cut to one line and redacted. A reason that still holds a secret becomes `redacted`; no token, code
+  or profile text reaches the log.
+- `subjects.acct` carries the plain owner id when the status names an owner (the collector keys it). The owner's label,
+  the profile and every credential stay out of the event.
 - The log defaults to `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or
   `~/.local/share/opencode/plugin-data/<name>/events.jsonl`), the same path `register` uses. Pass the same `path` as
   `register`'s `telemetry` wiring to keep one log. A log that cannot be written leaves `record` silent and the status
@@ -373,4 +374,4 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `SHORTFALL_FIXES`, `Shortfall`, `ShortfallFix` | what an account cannot do yet, what would allow it, and the four `fix` values (`sign_in`, `settings`, `provider_admin`, `none`) |
 | `statusAnswer`, `StatusInput`, `StatusAnswer` | the whole `status` answer from the manifest, the versions, the account states, the problems and the unguarded agents |
 | `signInPage`, `SignInPageInput`, `SignInBrand` | one self-contained callback page (neutral by default, or in the deployment's brand), its input, and its brand shape |
-| `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |
+| `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryTrace`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |

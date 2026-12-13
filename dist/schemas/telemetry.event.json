@@ -12,55 +12,84 @@
       "maxLength": 200
     },
     "time": {
-      "type": "string",
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+      "type": "string"
     },
     "type": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+\\.v[1-9][0-9]*$"
+      "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+@[1-9][0-9]*$"
     },
     "source": {
       "type": "string",
-      "pattern": "^plugin:\\/\\/[^/\\s?#]+\\/[^/\\s?#]+\\/[^/\\s?#]+$"
+      "pattern": "^(?:plugin|host|service|client):\\/\\/[^/\\s?#]+\\/[^/\\s?#]+(?:\\/[^/\\s?#]+)?$"
     },
-    "subject": {
-      "type": "string",
-      "pattern": "^(?:person|agent|session|trace)=[^;=\\s]+(?:;(?:person|agent|session|trace)=[^;=\\s]+)*$"
+    "subjects": {
+      "type": "object",
+      "properties": {
+        "tenant": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acct": {
+          "type": "string",
+          "minLength": 1
+        },
+        "org": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turn": {
+          "type": "string",
+          "minLength": 1
+        },
+        "call": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
     },
     "traceparent": {
       "type": "string",
       "pattern": "^[\\da-f]{2}-[\\da-f]{32}-[\\da-f]{16}-[\\da-f]{2}$"
     },
-    "datacontenttype": {
+    "tracestate": {
+      "type": "string"
+    },
+    "content": {
       "type": "string",
-      "const": "application/json"
+      "enum": [
+        "none",
+        "metadata",
+        "content"
+      ]
     },
     "data": {
       "type": "object",
       "propertyNames": {
-        "type": "string",
-        "pattern": "^[a-z][a-z0-9_]*$"
+        "type": "string"
       },
       "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "class": {
-            "type": "string",
-            "enum": [
-              "metadata",
-              "personal",
-              "content"
-            ]
-          },
-          "value": {
-            "$ref": "#/$defs/__schema0"
-          }
-        },
-        "required": [
-          "class",
-          "value"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/__schema0"
       }
     }
   },
@@ -70,7 +99,6 @@
     "time",
     "type",
     "source",
-    "datacontenttype",
     "data"
   ],
   "additionalProperties": false,

@@ -14,7 +14,7 @@ import {
   methodAccounts,
   productOf,
   readInstalledManifest
-} from "./chunks/chunk-ZBXHIROR.js";
+} from "./chunks/chunk-DEHNSXJ2.js";
 import "./chunks/chunk-JBOKKEEE.js";
 import {
   ACCOUNT_MECHANISMS,

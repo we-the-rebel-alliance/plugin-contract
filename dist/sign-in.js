@@ -1,4 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.4.3. Built by scripts/build.mjs; do not edit.
+import {
+  traceHeaders
+} from "./chunks/chunk-IIVZAWQ7.js";
 import "./chunks/chunk-Z2HZIRBK.js";
 
 // src/sign-in/methods.ts
@@ -207,7 +210,14 @@ function stopped(status) {
   return failure("refused", status.message, "Read OpenCode's log for the sign-in, then try again.");
 }
 function createSignIn(options) {
-  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const rawFetch = options.fetch ?? globalThis.fetch;
+  const trace = traceHeaders(options);
+  const fetchImpl = Object.keys(trace).length === 0 ? rawFetch : (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (trace["traceparent"] !== void 0 && !headers.has("traceparent")) headers.set("traceparent", trace["traceparent"]);
+    if (trace["tracestate"] !== void 0 && !headers.has("tracestate")) headers.set("tracestate", trace["tracestate"]);
+    return rawFetch(input, { ...init, headers });
+  };
   const interval = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? defaultSleep;

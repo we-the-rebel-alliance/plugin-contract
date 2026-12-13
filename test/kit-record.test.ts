@@ -377,7 +377,7 @@ describe("plugin-kit record", () => {
     assert.equal(value.grants.cases[1].request.password, "<redacted:secret>")
   })
 
-  test("runs end to end against #59's fixture plugin, with two aliases", { timeout: 60000 }, async () => {
+  test("runs end to end against #59's fixture plugin, with two aliases", { timeout: 120_000 }, async () => {
     const root = mkdtempSync(join(process.cwd(), "test", ".tmp-record-"))
     const directory = join(root, "fixture-plugin")
     try {

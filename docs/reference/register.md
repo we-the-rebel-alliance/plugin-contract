@@ -248,32 +248,39 @@ A shortfall's `what` is redacted and cut to one line of 160 characters, and a `f
 
 ## Telemetry
 
-Every call through doors 1 and 3 writes one event in the contract's envelope (§19), before the door answers:
+Every call through doors 1 and 3 writes one event in the contract's CloudEvents 1.0 envelope (§19), before the door
+answers:
 
 | Event | When |
 |---|---|
-| `plugin.read` | a read returned |
-| `plugin.plan` | a planning call returned a plan |
-| `plugin.commit` | a commit, or another non-read method, ran |
-| `plugin.refused` | the call did not return, with the contract code that refused it |
+| `plugin.read@1` | a read returned |
+| `plugin.plan@1` | a planning call returned a plan |
+| `plugin.commit@1` | a commit, or another non-read method, ran |
+| `plugin.refused@1` | the call did not return, with the contract code that refused it |
 
 The event carries the method, its class and effect, the resolved account alias (`unknown` when the call was refused
 before it resolved), the consumer, `allowed_by` (`grant`, `ask`, `rule` or `none`), the outcome (`ok` or the code), and
-the duration. A `plugin.read` also carries the number of events the page returned (zero when the answer has no page) and,
-when the provider reports it, its `cost.usd`.
+the duration. A `plugin.read@1` also carries the number of events the page returned (zero when the answer has no page).
+Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool, carrying plain `payer` from
+the host context.
 
-`register` never writes a tool's input or answer, provider text, a credential or a grant. Caller-supplied names are
-bounded and screened, and the subject holds pseudonymous agent and session ids, never the raw ids.
+Every act and every refusal also writes a chained `audit.record@1` in the same spool. Acts check spool writability before
+running the handler and fail closed (`UNAVAILABLE`) when the spool or audit record cannot be written; reads succeed on an
+unwritable spool unless `telemetry.failClosed: "all"` is configured.
+
+`register` continues any valid W3C `traceparent` and `tracestate` from the host context (or starts a fresh trace), writes
+it onto every spooled record and hands `call.traceparent` and `call.tracestate` to the handler. Subjects carry plain
+`agent`, `session`, and host context ids rather than plugin-side hashes, and `register` never writes a tool's input or
+answer, provider text, a credential or a grant.
 
 The log is local JSON Lines: `wiring.telemetry.path` when the host gives one, otherwise
 `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl`, or `~/.local/share/opencode/plugin-data/<name>/events.jsonl`
-when `XDG_DATA_HOME` is unset. The source names the plugin, `wiring.telemetry.version` (default `unknown`) and
-`wiring.telemetry.deployment` (default `local`). A log that cannot be written is skipped, and the call's answer is
-unchanged:
+when `XDG_DATA_HOME` is unset. The source names the plugin, `wiring.telemetry.version` (default `unknown`), and optional
+`wiring.telemetry.deployment`:
 
 ```ts
 const registration = await register(ctx, manifest, handlers, {
-  telemetry: { path: "/var/lib/slack-plugin/events.jsonl", version: packageVersion, deployment: "work" },
+  telemetry: { path: "/var/lib/slack-plugin/events.jsonl", version: packageVersion, deployment: "work", payer: "acct_123" },
 })
 ```
 
@@ -293,8 +300,8 @@ registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise
 |---|---|
 | `register` | doors 1 to 3 from one handler table, a manifest and the optional grant wiring; the registration carries the bus writer |
 | `assertHost`, `HostContext` | the host gate: `ctx.app.version` against the manifest's range, refusing `HOST_UNTESTED` |
-| `RegisterContext`, `RegisterWiring`, `Registration`, `GrantWiring`, `TelemetryWiring` | the context it takes, the grant and telemetry wiring, and what it returns (its `bus` and its disposer) |
-| `methodEntries`, `Door`, `HandlerTable`, `MethodCall`, `MethodEntry`, `MethodHandler` | the handler table and one call's context: `account`, `bus` and `unguardedAgents()` |
+| `RegisterContext`, `RegisterWiring`, `Registration`, `GrantWiring`, `TelemetryWiring`, `TelemetryFailClosed`, `AllowedBy`, `CallTrace` | the context it takes, grant and telemetry wiring, call trace state and registration result |
+| `methodEntries`, `Door`, `HandlerTable`, `MethodCall`, `MethodEntry`, `MethodHandler` | the handler table and one call's context: `account`, `traceparent`, `tracestate`, `bus` and `unguardedAgents()` |
 | `COMMIT_INPUT`, `PLAN_OUTPUT`, `PLAN_MAX_BYTES` | the shapes a planning method answers and a commit takes, and the most bytes of JSON a stored plan may take |
 | `refusal`, `refusalOf`, `RegisterError`, `Refusal` | a handler's own refusal, in the contract's form |
 | `declined`, `DECLINED_NEXT_STEP` | the final `PERMISSION_DENIED` a declined change answers, and its one next-step sentence (P0-4): it never offers another session, tool or address |

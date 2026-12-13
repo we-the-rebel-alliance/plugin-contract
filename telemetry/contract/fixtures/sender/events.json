@@ -1,0 +1,250 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "agent-turn-with-trace-and-consent",
+      "event": {
+        "specversion": "1.0",
+        "id": "0190sender-fixture-agent-turn",
+        "source": "host://runner/0.1.0",
+        "type": "agent.turn@1",
+        "time": "2026-12-03T16:12:00.123456789Z",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "tracestate": "congo=t61rcWkgMzE",
+        "subjects": {
+          "tenant": "tenant_fixture_0001",
+          "acct": "acct_fixture_0001",
+          "org": "org_fixture_0001",
+          "host": "host_fixture_0001",
+          "agent": "agent_fixture_0001",
+          "session": "session_fixture_0001",
+          "turn": "turn_fixture_0001"
+        },
+        "content": "metadata",
+        "data": {
+          "duration_ms": 4200,
+          "model": "model_fixture_a",
+          "outcome": "ok",
+          "tokens": { "cached": 120, "input": 1000, "output": 250, "reasoning": 30 }
+        }
+      },
+      "request": {
+        "resourceLogs": [
+          {
+            "resource": {
+              "attributes": [{ "key": "service.name", "value": { "stringValue": "runner" } }]
+            },
+            "scopeLogs": [
+              {
+                "scope": { "name": "runner.events", "version": "1.0.0" },
+                "logRecords": [
+                  {
+                    "timeUnixNano": "1796314320123456789",
+                    "eventName": "agent.turn@1",
+                    "body": {
+                      "stringValue": "{\"duration_ms\":4200,\"model\":\"model_fixture_a\",\"outcome\":\"ok\",\"tokens\":{\"cached\":120,\"input\":1000,\"output\":250,\"reasoning\":30}}"
+                    },
+                    "attributes": [
+                      { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+                      {
+                        "key": "cloudevents.id",
+                        "value": { "stringValue": "0190sender-fixture-agent-turn" }
+                      },
+                      {
+                        "key": "cloudevents.source",
+                        "value": { "stringValue": "host://runner/0.1.0" }
+                      },
+                      { "key": "cloudevents.type", "value": { "stringValue": "agent.turn@1" } },
+                      {
+                        "key": "cloudevents.time",
+                        "value": { "stringValue": "2026-12-03T16:12:00.123456789Z" }
+                      },
+                      {
+                        "key": "traceparent",
+                        "value": {
+                          "stringValue": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+                        }
+                      },
+                      { "key": "tracestate", "value": { "stringValue": "congo=t61rcWkgMzE" } },
+                      { "key": "tenant", "value": { "stringValue": "tenant_fixture_0001" } },
+                      { "key": "acct", "value": { "stringValue": "acct_fixture_0001" } },
+                      { "key": "org", "value": { "stringValue": "org_fixture_0001" } },
+                      { "key": "host", "value": { "stringValue": "host_fixture_0001" } },
+                      { "key": "agent", "value": { "stringValue": "agent_fixture_0001" } },
+                      { "key": "session", "value": { "stringValue": "session_fixture_0001" } },
+                      { "key": "turn", "value": { "stringValue": "turn_fixture_0001" } },
+                      { "key": "telemetry.content", "value": { "stringValue": "metadata" } }
+                    ],
+                    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+                    "spanId": "00f067aa0ba902b7",
+                    "flags": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "tool-call-with-session-turn-call",
+      "event": {
+        "specversion": "1.0",
+        "id": "0190sender-fixture-tool-call",
+        "source": "plugin://filesystem/0.1.0",
+        "type": "tool.call@1",
+        "time": "2026-12-03T16:12:01.000000000Z",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-1111111111111111-01",
+        "subjects": {
+          "tenant": "tenant_fixture_0001",
+          "acct": "acct_fixture_0001",
+          "org": "org_fixture_0001",
+          "host": "host_fixture_0001",
+          "agent": "agent_fixture_0001",
+          "session": "session_fixture_0001",
+          "turn": "turn_fixture_0001",
+          "call": "call_fixture_0001"
+        },
+        "content": "none",
+        "data": {
+          "arguments": { "path": "fixture/path" },
+          "duration_ms": 37,
+          "outcome": "ok",
+          "result": "fixture result",
+          "tool": "read"
+        }
+      },
+      "request": {
+        "resourceLogs": [
+          {
+            "resource": {
+              "attributes": [{ "key": "service.name", "value": { "stringValue": "runner" } }]
+            },
+            "scopeLogs": [
+              {
+                "scope": { "name": "plugin.filesystem", "version": "0.1.0" },
+                "logRecords": [
+                  {
+                    "timeUnixNano": "1796314321000000000",
+                    "eventName": "tool.call@1",
+                    "body": {
+                      "stringValue": "{\"arguments\":{\"path\":\"fixture/path\"},\"duration_ms\":37,\"outcome\":\"ok\",\"result\":\"fixture result\",\"tool\":\"read\"}"
+                    },
+                    "attributes": [
+                      { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+                      {
+                        "key": "cloudevents.id",
+                        "value": { "stringValue": "0190sender-fixture-tool-call" }
+                      },
+                      {
+                        "key": "cloudevents.source",
+                        "value": { "stringValue": "plugin://filesystem/0.1.0" }
+                      },
+                      { "key": "cloudevents.type", "value": { "stringValue": "tool.call@1" } },
+                      {
+                        "key": "cloudevents.time",
+                        "value": { "stringValue": "2026-12-03T16:12:01.000000000Z" }
+                      },
+                      {
+                        "key": "traceparent",
+                        "value": {
+                          "stringValue": "00-4bf92f3577b34da6a3ce929d0e0e4736-1111111111111111-01"
+                        }
+                      },
+                      { "key": "tenant", "value": { "stringValue": "tenant_fixture_0001" } },
+                      { "key": "acct", "value": { "stringValue": "acct_fixture_0001" } },
+                      { "key": "org", "value": { "stringValue": "org_fixture_0001" } },
+                      { "key": "host", "value": { "stringValue": "host_fixture_0001" } },
+                      { "key": "agent", "value": { "stringValue": "agent_fixture_0001" } },
+                      { "key": "session", "value": { "stringValue": "session_fixture_0001" } },
+                      { "key": "turn", "value": { "stringValue": "turn_fixture_0001" } },
+                      { "key": "call", "value": { "stringValue": "call_fixture_0001" } },
+                      { "key": "telemetry.content", "value": { "stringValue": "none" } }
+                    ],
+                    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+                    "spanId": "1111111111111111",
+                    "flags": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "rpc-call-with-session-turn-routine",
+      "event": {
+        "specversion": "1.0",
+        "id": "0190sender-fixture-rpc-call",
+        "source": "service://gateway/1.0.0",
+        "type": "rpc.call@1",
+        "time": "2026-12-03T16:12:02.000000000Z",
+        "subjects": {
+          "tenant": "tenant_fixture_0001",
+          "acct": "acct_fixture_0001",
+          "org": "org_fixture_0001",
+          "session": "session_fixture_0001",
+          "turn": "turn_fixture_0001",
+          "call": "call_fixture_0002",
+          "routine": "routine_fixture_0001",
+          "device": "device_fixture_0001"
+        },
+        "data": {
+          "arguments": ["fixture"],
+          "duration_ms": 12,
+          "method": "fixture.method",
+          "outcome": "ok",
+          "result": null
+        }
+      },
+      "request": {
+        "resourceLogs": [
+          {
+            "resource": {
+              "attributes": [{ "key": "service.name", "value": { "stringValue": "gateway" } }]
+            },
+            "scopeLogs": [
+              {
+                "scope": { "name": "gateway.rpc", "version": "1.0.0" },
+                "logRecords": [
+                  {
+                    "timeUnixNano": "1796314322000000000",
+                    "eventName": "rpc.call@1",
+                    "body": {
+                      "stringValue": "{\"arguments\":[\"fixture\"],\"duration_ms\":12,\"method\":\"fixture.method\",\"outcome\":\"ok\",\"result\":null}"
+                    },
+                    "attributes": [
+                      { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+                      {
+                        "key": "cloudevents.id",
+                        "value": { "stringValue": "0190sender-fixture-rpc-call" }
+                      },
+                      {
+                        "key": "cloudevents.source",
+                        "value": { "stringValue": "service://gateway/1.0.0" }
+                      },
+                      { "key": "cloudevents.type", "value": { "stringValue": "rpc.call@1" } },
+                      {
+                        "key": "cloudevents.time",
+                        "value": { "stringValue": "2026-12-03T16:12:02.000000000Z" }
+                      },
+                      { "key": "tenant", "value": { "stringValue": "tenant_fixture_0001" } },
+                      { "key": "acct", "value": { "stringValue": "acct_fixture_0001" } },
+                      { "key": "org", "value": { "stringValue": "org_fixture_0001" } },
+                      { "key": "session", "value": { "stringValue": "session_fixture_0001" } },
+                      { "key": "turn", "value": { "stringValue": "turn_fixture_0001" } },
+                      { "key": "call", "value": { "stringValue": "call_fixture_0002" } },
+                      { "key": "routine", "value": { "stringValue": "routine_fixture_0001" } },
+                      { "key": "device", "value": { "stringValue": "device_fixture_0001" } }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

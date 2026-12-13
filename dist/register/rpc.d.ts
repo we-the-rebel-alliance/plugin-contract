@@ -1,28 +1,24 @@
 import { type AccessLevel } from "../access.js";
 import { type GrantKeys, type GrantScope, type GrantStore } from "../grant.js";
 import { type BusReader, type CallEnvironment } from "./invoke.js";
-/** What the plugin wires into the grant verifier: the host's keys, the audience and the durable ledger. */
 export interface GrantWiring {
-    /** The public keys the host signs with, by `kid`, and revoked ids. */
     readonly keys: GrantKeys;
-    /** The plugin's package name, which the grant's `aud` must name. */
     readonly audience: string;
-    /** Where single use is recorded; the plugin backs it with durable storage. */
     readonly store: GrantStore;
-    /** The scope the grant must name; `{}` (the whole method) when absent. */
     readonly scope?: GrantScope;
-    /** The current time in seconds; the real clock when absent. */
     readonly now?: () => number;
 }
-/** A context that can answer a refusal, as OpenCode's RPC call context does. */
 export interface RpcCallContext {
     readonly signal: AbortSignal;
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+    readonly _meta?: Readonly<Record<string, unknown>> | undefined;
+    readonly headers?: Readonly<Record<string, string | undefined>> | Headers | undefined;
     error(type: "failed", message: string, data: {
         readonly code: string;
         readonly next: string;
     }): unknown;
 }
-/** The part of the plugin context the RPC uses. */
 export interface RpcContext {
     readonly session: {
         get(input: {
@@ -70,7 +66,6 @@ export interface RpcContext {
         }) => void | Promise<void>): Promise<{
             dispose(): Promise<void>;
         }>;
-        /** The session's pending asks, so a cancelled call can reject its own. */
         list?(input: {
             readonly sessionID: string;
         }): Promise<readonly {
@@ -81,7 +76,6 @@ export interface RpcContext {
                 readonly id: string;
             } | undefined;
         }[]>;
-        /** Answer a pending ask; a cancellation answers `reject`. */
         reply?(input: {
             readonly sessionID: string;
             readonly requestID: string;
@@ -93,19 +87,16 @@ export interface RpcContext {
         register(definition: unknown, handlers: Readonly<Record<string, (input: unknown, context: RpcCallContext) => Promise<unknown>>>): Promise<RpcRegistration>;
     };
 }
-/** One live registration, as OpenCode returns it: a disposer and the events emitter. */
 export interface RpcRegistration {
     readonly events: {
         emit(name: string, data: unknown): Promise<void>;
     };
     dispose(): Promise<void>;
 }
-/** The part of a context the rule lookup reads: both doors have it, and the gate stays the authority. */
 export interface RulesContext {
     readonly session: RpcContext["session"];
     readonly agent: RpcContext["agent"];
 }
-/** The session's agent and rules: the agent's, then the session's, as OpenCode reads them. */
 export declare function rulesOf(context: RulesContext, sessionID: string): Promise<{
     readonly agent: string;
     readonly rules: readonly {
@@ -114,5 +105,4 @@ export declare function rulesOf(context: RulesContext, sessionID: string): Promi
         readonly effect: "allow" | "deny" | "ask";
     }[];
 }>;
-/** The RPC definition and handlers, and the one registration that carries the bus events. */
 export declare function installRpc(context: RpcContext, environment: CallEnvironment, level: AccessLevel, wiring: GrantWiring | undefined, bus: BusReader): Promise<RpcRegistration>;

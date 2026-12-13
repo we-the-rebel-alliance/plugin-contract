@@ -28,6 +28,29 @@ a **TypeScript type break**: `service` is now `Service | string`, so a reader of
 - **One link, held by Identity:** `(service, issuer, subject)` to an `acc_`. A consumer never infers a tenant from the
   account alias and never parses an actor id into a person key; the observed address stays primary, and no binding
   backs membership, coverage or an access list.
+- **Decision 0053 plugin telemetry contract (`#176`–`#181`):** breaking wire and telemetry module update aligned with
+  `principles@cf5b907` and `telemetry@2f8cb6d`:
+  - **Envelope and event types (`#178`):** `plugin.<kind>@1` (`plugin.read@1`, `plugin.plan@1`, `plugin.commit@1`,
+    `plugin.refused@1`) and `account.<state>@1` (`account.signed_in@1`, `account.signed_out@1`, `account.needs_sign_in@1`)
+    replace `.v1` types; `data` carries plain JSON values instead of `{ class, value }` wrappers; `subjects` carries
+    plain unhashed IDs (`tenant`, `acct`, `org`, `host`, `agent`, `session`, `turn`, `call`, `routine`, `device`),
+    removing `src/internal/pseudonym.ts`.
+  - **Trace propagation (`#177`):** `register()` continues valid host `traceparent`/`tracestate` onto `CallTrace`,
+    `MethodCall`, and emitted events (or starts a root trace); `read`, `act`, and `createSignIn` forward optional
+    `traceparent`/`tracestate`; `createBrickFetch` injects trace headers on first-party brick calls and strips
+    `traceparent`, `tracestate`, `baggage`, and `x-request-id` on external services (`stripTraceHeaders`).
+  - **Chained audit and fail-closed acts (`#179`):** every act and refusal writes a SHA-256 hash-chained `audit.record@1`
+    row via `EventLog.appendAudit`; acts verify spool writability before running and refuse (`UNAVAILABLE`) if writing
+    fails (`telemetry.failClosed: "acts"` default, `"all"` optional).
+  - **Catalogues and manifest stanza (`#180`):** ships `telemetry/catalogue.json`, `telemetry/account.catalogue.json`,
+    and copied-by-value golden contract assets under `telemetry/contract/` (`SOURCE.md`), supports optional
+    `capabilities.telemetry` (`{ catalogue, sha256? }`) validated at T0/T1 (`validateBrickCatalogue`), and keeps
+    `capabilities.events` for the host bus.
+  - **Cost lines (`#181`):** monetary provider charges (`cost.usd`, `cost.lines`, priced `cost.units`) emit 18-field
+    `cost.line@2` records validated by `validateCostLine`, carrying plain `payer` from host/telemetry context.
+  - **OTLP wire & rules:** exports `toOtlpLogRecord`, `fromOtlpLogRecord`, `toOtlpExportRequest`, `legacyShape`,
+    `CONTRACT_RULES`, `scrubRecordValue`, `reduceUnknownBody`, and `validateCollectorAddress`, with new published JSON
+    Schemas `telemetry.audit-record.json`, `telemetry.cost-line.json`, and `telemetry.catalogue.json`.
 - **Version:** `0.4.3` stays the tested release; this change is unreleased until the next tag.
 
 ## [0.4.3] - 2026-12-07

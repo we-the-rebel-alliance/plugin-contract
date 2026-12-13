@@ -50,11 +50,13 @@ the contract ships under `docs/`. The kit compares it with the list `scripts/bui
 `DOCS.contract-link`; its next step names the right path when the file name exists elsewhere under `docs/`, such as
 `docs/reference/plugin-standard.md`.
 
-`T1.telemetry` reads the plugin's default event log,
+`T1.telemetry` reads the plugin's default event spool,
 `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or under `~/.local/share` when `XDG_DATA_HOME` is unset),
-from the position the run started at. It refuses an event that does not validate against the contract's catalogue, a
-call with no event of its type, a ready account with no sign-in event, a secret and a content field. A plugin that sends
-`register` another `telemetry.path` is not checked, so keep the host's default path.
+from the position the run started at. It validates every record against the contract's catalogues and any declared
+`capabilities.telemetry` brick catalogue, requires every call to carry a valid W3C `traceparent` and emit its
+`plugin.<kind>@1` event, requires every act and refusal to append a verified chained `audit.record@1`, requires a ready
+account to emit `account.signed_in@1`, validates any emitted `cost.line@2`, and refuses secrets or undeclared fields. A
+plugin that passes `register` another `telemetry.path` is not checked, so keep the host's default path.
 
 The finding ids are the conformance module's, such as `T0.namespace-length` and `T1.host`. The kit's own ids are stable
 and start with `KIT.`, `DOCS.`, `FORBIDDEN.` or `RECORD.`.

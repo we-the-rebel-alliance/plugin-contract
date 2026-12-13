@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/we-the-rebel-alliance/telemetry/packages/contract/schemas/cost-line.v2.schema.json",
+  "title": "cost.line@2",
+  "description": "One cost line: the quantity of one meter, priced once, in one currency, by one provider, under one version of the price list (principles decision 0039 section 2). service, meter, quantity, cost, currency and price_version are required; every other field is optional and may be null. cost is not negative; a refund or a credit is its own meter.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "meter", "quantity", "cost", "currency", "price_version"],
+  "properties": {
+    "payer": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Who pays: an account or an organisation id, before the collector keys it."
+    },
+    "org": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The organisation the payer belongs to."
+    },
+    "plan": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The plan held when the act happened."
+    },
+    "app": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The app that acted."
+    },
+    "service": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The service that priced the act."
+    },
+    "meter": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The meter, such as tokens.input, speech.minute, machine.hour, storage.gib_day or refund."
+    },
+    "quantity": {
+      "type": "number",
+      "description": "How much of the meter, a finite number."
+    },
+    "unit_price": {
+      "type": ["number", "null"],
+      "description": "The price of one unit, a finite number."
+    },
+    "cost": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The line's cost, a finite number that is not negative."
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[a-z]{3}$",
+      "description": "Three lower-case letters, such as usd or eur."
+    },
+    "provider": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The provider the act is bought from, such as a model provider or a cloud."
+    },
+    "sub_provider": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The provider's own sub-provider, when it has one."
+    },
+    "model": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The model the act ran on, when it is a model call."
+    },
+    "price_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The price list's version, so a line reconciles after a price change."
+    },
+    "request_id": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The provider's request id, so a bill line and a product line join."
+    },
+    "host": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The host the act ran on."
+    },
+    "agent": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The agent that acted."
+    },
+    "session": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The session the act belongs to."
+    }
+  }
+}

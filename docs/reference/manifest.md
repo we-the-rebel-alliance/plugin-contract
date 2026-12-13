@@ -50,6 +50,7 @@ app ignores and no app may require.
 | `guestTools` | no | Tools a plugin's helper adds on another machine, such as the guest's `done` tool. Names for T0, not methods this plugin registers. |
 | `sources` | yes | The reads an app can bind to. May be empty for a tools-only plugin. |
 | `actions` | yes | The writes an app can offer a person. May be empty. |
+| `telemetry` | no | Optional brick telemetry catalogue (`catalogue`, optional `sha256`) for `plugin.<plugin>.<event>@<version>` events. |
 | `events` | yes | The bus events the plugin emits. |
 | `errors` | no | The plugin's own error codes, beyond the contract's table (§12). Absent: only the contract's codes. |
 | `x-<app>` | no | App-only hints. Never required, never read by another app. |
@@ -398,6 +399,24 @@ object; the data's shape is the contract's.
 { "changed": {}, "status": {}, "account": {} }
 ```
 
+### `telemetry`
+
+Optional declaration of a plugin's own brick telemetry catalogue (`decision 0053 §16`) for domain events named
+`plugin.<plugin>.<event>@<version>`:
+
+```json
+"telemetry": {
+  "catalogue": "telemetry/catalogue.json",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+- `catalogue` is a relative POSIX JSON path inside the installed package (no `..` segments).
+- `sha256` is optional (64 lower-case hex digits); when set, conformance verifies the file digest matches.
+- The catalogue document must satisfy `catalogue.v2` (`format: 1`), set `namespace` to `"plugin." + plugin.name`, and
+  declare every field's pointer, JSON type and class (`metadata`, `personal` with optional `pseudonym`, or `content`).
+- `capabilities.events` remains the host bus declaration (`changed`, `status`, `account`) and is separate from telemetry.
+
 ### `errors`
 
 A plugin may answer a code outside the contract's table when the answer is not a failure of a call. The usual case is a
@@ -595,4 +614,4 @@ that a URL is:
 | `CheckManifestOptions` | the options for `checkManifest`: `{ allowHistoricalTested }` relaxes only the `tested` membership rule, for `scripts/supported-check.mjs` reading a tag released before the tested release |
 | `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, the host-range predicate, the share-preview class predicate and the published limits |
 | `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
-| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
+| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

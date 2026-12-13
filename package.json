@@ -18,6 +18,9 @@
   "files": [
     "dist",
     "bin",
+    "telemetry/catalogue.json",
+    "telemetry/account.catalogue.json",
+    "telemetry/contract",
     "LICENSE",
     "NOTICE",
     "README.md"

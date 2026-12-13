@@ -1048,6 +1048,28 @@
         "description": "One write an app can offer a person."
       }
     },
+    "telemetry": {
+      "type": "object",
+      "properties": {
+        "catalogue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[a-z0-9][a-z0-9._-]*(?:\\/[a-z0-9][a-z0-9._-]*)*\\.json$",
+          "description": "Relative path inside the package to the plugin's brick telemetry catalogue."
+        },
+        "sha256": {
+          "description": "Optional SHA-256 hex digest of the catalogue file.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "catalogue"
+      ],
+      "additionalProperties": false,
+      "description": "Optional telemetry catalogue declaration for plugin.<plugin>.<event>@<version> events."
+    },
     "events": {
       "type": "object",
       "properties": {

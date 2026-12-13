@@ -452,6 +452,17 @@ describe("the manifest", () => {
     )
   })
 
+  test("telemetry declares an optional brick catalogue stanza, refusing traversal or invalid digests", () => {
+    const valid = manifest((m) => {
+      m.telemetry = { catalogue: "telemetry/catalogue.json", sha256: "a".repeat(64) }
+    })
+    assert.deepEqual(problems(valid), [])
+    assert.deepEqual(problems(manifest((m) => (m.telemetry = { catalogue: "telemetry/catalogue.json" }))), [])
+    has(manifest((m) => (m.telemetry = { catalogue: "../escape.json" })), "capabilities.telemetry.catalogue")
+    has(manifest((m) => (m.telemetry = { catalogue: "telemetry/catalogue.yaml" })), "capabilities.telemetry.catalogue")
+    has(manifest((m) => (m.telemetry = { catalogue: "telemetry/catalogue.json", sha256: "bad" })), "capabilities.telemetry.sha256")
+  })
+
   test("events declares only changed, status and account, each an empty object", () => {
     has(manifest((m) => (m.events = { changed: {}, status: {}, account: {}, other: {} })), "capabilities.events.other")
     has(manifest((m) => (m.events.status = { type: "object" })), "capabilities.events.status")

@@ -1,0 +1,101 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "metal"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "metal.events",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796314323000000000",
+              "eventName": "cost.line@2",
+              "body": {
+                "stringValue": "{\"agent\":\"agent_p_lvFQ-0uoJ9zjKPFBBU0Lsb\",\"app\":\"metal\",\"cost\":0.09,\"currency\":\"usd\",\"host\":\"host_p_Sll-NR-h2l9T8hIr7p9Ipt\",\"meter\":\"machine.hour\",\"org\":\"org_p_nGkNMXEkGLGhMtoysV6M0J\",\"payer\":\"acct_p_dzYI7t38pqZVpMpwnYn5cZ\",\"plan\":\"pro\",\"price_version\":\"2026-12-01\",\"provider\":\"boxd\",\"quantity\":1,\"service\":\"metal\",\"session\":\"session_p_rTXCm6zIcWRxT2zI7417qz\"}"
+              },
+              "attributes": [
+                {
+                  "key": "cloudevents.specversion",
+                  "value": {
+                    "stringValue": "1.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.id",
+                  "value": {
+                    "stringValue": "0190f1rst-fixture-host-cost-line"
+                  }
+                },
+                {
+                  "key": "cloudevents.source",
+                  "value": {
+                    "stringValue": "host://metal/0.9.9"
+                  }
+                },
+                {
+                  "key": "cloudevents.type",
+                  "value": {
+                    "stringValue": "cost.line@2"
+                  }
+                },
+                {
+                  "key": "cloudevents.time",
+                  "value": {
+                    "stringValue": "2026-12-03T16:12:03Z"
+                  }
+                },
+                {
+                  "key": "acct_p",
+                  "value": {
+                    "stringValue": "acct_p_dzYI7t38pqZVpMpwnYn5cZ"
+                  }
+                },
+                {
+                  "key": "org_p",
+                  "value": {
+                    "stringValue": "org_p_nGkNMXEkGLGhMtoysV6M0J"
+                  }
+                },
+                {
+                  "key": "host_p",
+                  "value": {
+                    "stringValue": "host_p_Sll-NR-h2l9T8hIr7p9Ipt"
+                  }
+                },
+                {
+                  "key": "stage",
+                  "value": {
+                    "stringValue": "s2"
+                  }
+                },
+                {
+                  "key": "release",
+                  "value": {
+                    "stringValue": "0.9.9"
+                  }
+                },
+                {
+                  "key": "plan",
+                  "value": {
+                    "stringValue": "pro"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

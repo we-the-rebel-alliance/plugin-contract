@@ -50,6 +50,10 @@ export interface ReadHost {
     readonly grant?: string
     /** The consumer the grant was issued to, in the envelope's `consumer`, beside `grant`. */
     readonly consumer?: string
+    /** Optional W3C traceparent propagated onto the brick/plugin RPC call. */
+    readonly traceparent?: string
+    /** Optional W3C tracestate carried alongside `traceparent`. */
+    readonly tracestate?: string
     readonly signal?: AbortSignal
   }): Promise<unknown>
 }
@@ -74,6 +78,10 @@ export interface ReadRequest {
   /** A snapshot read. */
   readonly pick?: readonly string[]
   readonly context: ParamsContext
+  /** Optional W3C traceparent propagated onto the host call. */
+  readonly traceparent?: string
+  /** Optional W3C tracestate carried alongside `traceparent`. */
+  readonly tracestate?: string
   readonly signal?: AbortSignal
 }
 
@@ -241,7 +249,14 @@ export async function read(host: ReadHost, request: ReadRequest): Promise<ReadOu
   const called = await fencedCall(
     host,
     sessionRules(source, request.grant, accounts.value),
-    { package: request.installed.package, method: source.method, input, ...(request.signal ? { signal: request.signal } : {}) },
+    {
+      package: request.installed.package,
+      method: source.method,
+      input,
+      ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
+      ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
+      ...(request.signal ? { signal: request.signal } : {}),
+    },
     `${request.consumer} reads ${source.id}`,
   )
   if (!called.ok) return { ok: false, failure: called.failure }
@@ -303,6 +318,8 @@ export interface DetailRequest {
   readonly consumer: string
   /** The event the detail is read for, as the source listed it. Inputs come only from its API fields. */
   readonly event: Readonly<Record<string, unknown>>
+  readonly traceparent?: string
+  readonly tracestate?: string
   readonly signal?: AbortSignal
 }
 
@@ -347,7 +364,14 @@ export async function readDetail(host: ReadHost, request: DetailRequest): Promis
   const called = await fencedCall(
     host,
     detailRules(source, request.detail, grant, accounts.value),
-    { package: installed.package, method: detail.method, input: { ...accountInput(installed, grant.account), scope, fields: fields.value }, ...(request.signal ? { signal: request.signal } : {}) },
+    {
+      package: installed.package,
+      method: detail.method,
+      input: { ...accountInput(installed, grant.account), scope, fields: fields.value },
+      ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
+      ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
+      ...(request.signal ? { signal: request.signal } : {}),
+    },
     `${request.consumer} reads ${request.detail}`,
   )
   if (!called.ok) return called
@@ -375,7 +399,7 @@ export interface ProbeAnswer {
  * widen them. The source's own method action fences a read; `probe` adds no content. The call is `probe` with
  * `{ source?, account }`, and the answer's owner id is `owner.id`.
  */
-export async function probe(host: ReadHost, request: { readonly installed: InstalledManifest; readonly source: string; readonly account: string; readonly signal?: AbortSignal }): Promise<{ readonly ok: true; readonly answer: ProbeAnswer } | { readonly ok: false; readonly failure: ReadFailure }> {
+export async function probe(host: ReadHost, request: { readonly installed: InstalledManifest; readonly source: string; readonly account: string; readonly traceparent?: string; readonly tracestate?: string; readonly signal?: AbortSignal }): Promise<{ readonly ok: true; readonly answer: ProbeAnswer } | { readonly ok: false; readonly failure: ReadFailure }> {
   const source = findSource(request.installed.manifest, request.source)
   if (!source) return { ok: false, failure: failure("UNAVAILABLE", `${request.installed.package} declares no source ${request.source}`, "Check the source id.") }
   const method = findMethod(request.installed.manifest, "probe")
@@ -387,7 +411,14 @@ export async function probe(host: ReadHost, request: { readonly installed: Insta
   const called = await fencedCall(
     host,
     probeRules(source, request.account, operations, methodAction(request.installed.manifest.plugin.name, "probe"), accounts.value),
-    { package: request.installed.package, method: "probe", input: { ...name, account: request.account }, ...(request.signal ? { signal: request.signal } : {}) },
+    {
+      package: request.installed.package,
+      method: "probe",
+      input: { ...name, account: request.account },
+      ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
+      ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
+      ...(request.signal ? { signal: request.signal } : {}),
+    },
     `probe ${source.id}`,
   )
   if (!called.ok) return called

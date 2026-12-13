@@ -63,7 +63,7 @@ describe("the examples", () => {
     }
   })
 
-  test("the manifest and the kit accept every example", { timeout: 60_000 }, async () => {
+  test("the manifest and the kit accept every example", { timeout: 180_000 }, async () => {
     for (const name of exampleNames) {
       const report = await runConformance(join(root, "examples", name))
       if (hostRuntimeProblem() === undefined) {
@@ -77,7 +77,7 @@ describe("the examples", () => {
     }
   })
 
-  test("T0 is clean, and T1 loads each plugin on 2.4.5 and refuses 2.5.0 cleanly", { skip: skipHost, timeout: 60_000 }, async () => {
+  test("T0 is clean, and T1 loads each plugin on 2.4.5 and refuses 2.5.0 cleanly", { skip: skipHost, timeout: 180_000 }, async () => {
     for (const name of exampleNames) {
       const directory = join(root, "examples", name)
       assert.deepEqual(await t0(directory), [], name)

@@ -50,6 +50,10 @@ export interface ReadHost {
         readonly grant?: string;
         /** The consumer the grant was issued to, in the envelope's `consumer`, beside `grant`. */
         readonly consumer?: string;
+        /** Optional W3C traceparent propagated onto the brick/plugin RPC call. */
+        readonly traceparent?: string;
+        /** Optional W3C tracestate carried alongside `traceparent`. */
+        readonly tracestate?: string;
         readonly signal?: AbortSignal;
     }): Promise<unknown>;
 }
@@ -73,6 +77,10 @@ export interface ReadRequest {
     /** A snapshot read. */
     readonly pick?: readonly string[];
     readonly context: ParamsContext;
+    /** Optional W3C traceparent propagated onto the host call. */
+    readonly traceparent?: string;
+    /** Optional W3C tracestate carried alongside `traceparent`. */
+    readonly tracestate?: string;
     readonly signal?: AbortSignal;
 }
 /** An events page, as the plugin answered it (design §2.1). */
@@ -157,6 +165,8 @@ export interface DetailRequest {
     readonly consumer: string;
     /** The event the detail is read for, as the source listed it. Inputs come only from its API fields. */
     readonly event: Readonly<Record<string, unknown>>;
+    readonly traceparent?: string;
+    readonly tracestate?: string;
     readonly signal?: AbortSignal;
 }
 /**
@@ -204,6 +214,8 @@ export declare function probe(host: ReadHost, request: {
     readonly installed: InstalledManifest;
     readonly source: string;
     readonly account: string;
+    readonly traceparent?: string;
+    readonly tracestate?: string;
     readonly signal?: AbortSignal;
 }): Promise<{
     readonly ok: true;

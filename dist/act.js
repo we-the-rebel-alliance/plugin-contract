@@ -4,25 +4,26 @@ import {
   failure,
   failureFromError,
   statusAliases
-} from "./chunks/chunk-F65VKFSI.js";
+} from "./chunks/chunk-T3ATJPSU.js";
 import "./chunks/chunk-7MBY5OJD.js";
-import "./chunks/chunk-H4TLNUM5.js";
+import "./chunks/chunk-Z7VX2ZQJ.js";
 import "./chunks/chunk-2K222PPX.js";
 import {
   actSessionRules
-} from "./chunks/chunk-3MOSEY6W.js";
+} from "./chunks/chunk-K5TWLODG.js";
 import {
   findAction,
   findMethod
-} from "./chunks/chunk-ZBXHIROR.js";
+} from "./chunks/chunk-DEHNSXJ2.js";
 import "./chunks/chunk-JBOKKEEE.js";
 import {
   MAX_BYTES_DEFAULT
 } from "./chunks/chunk-KZRQH4VB.js";
 import "./chunks/chunk-23XGCXP4.js";
 import "./chunks/chunk-X3AUPBKL.js";
-import "./chunks/chunk-5T6HLVLS.js";
-import "./chunks/chunk-RYXFJ53Z.js";
+import "./chunks/chunk-QAVCXDPC.js";
+import "./chunks/chunk-CGNSOG7B.js";
+import "./chunks/chunk-IIVZAWQ7.js";
 import {
   problemsOf
 } from "./chunks/chunk-4RNXXYWX.js";
@@ -180,6 +181,8 @@ async function act(host, request) {
         input: { planId: values.planId },
         grant: values.grantToken,
         consumer: request.consumer,
+        ...request.traceparent === void 0 ? {} : { traceparent: request.traceparent },
+        ...request.tracestate === void 0 ? {} : { tracestate: request.tracestate },
         ...request.signal ? { signal: request.signal } : {}
       },
       `${request.consumer} commits ${declared.id}`
@@ -204,6 +207,8 @@ async function act(host, request) {
       method: declared.preview,
       // A plugin that declares no accounts is sent no `account` (#154); one that takes an account gets the granted one.
       input: { ...request.input ?? {}, ...preview.accounts === "optional" ? accountInput(installed, grant.account) : {} },
+      ...request.traceparent === void 0 ? {} : { traceparent: request.traceparent },
+      ...request.tracestate === void 0 ? {} : { tracestate: request.tracestate },
       ...request.signal ? { signal: request.signal } : {}
     },
     `${request.consumer} previews ${declared.id}`

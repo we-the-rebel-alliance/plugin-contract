@@ -55,10 +55,15 @@ const host: ReadHost = {
     // The plugin's own status method (contract §11): its accounts are the aliases a fence may name.
     return app.pluginStatus(packageName)
   },
-  async call({ package: packageName, method, sessionID, input, grant, consumer, signal }) {
+  async call({ package: packageName, method, sessionID, input, grant, consumer, traceparent, tracestate, signal }) {
     // The host maps the package to its plugin id. The wire call is POST /api/rpc/<name>/<method>
     // with { sessionID, input }; an act commit adds grant and consumer. This app's client owns the URL and auth.
-    return app.rpc(packageName, method, { sessionID, input, ...(grant === undefined ? {} : { grant, consumer }) }, signal)
+    return app.rpc(
+      packageName,
+      method,
+      { sessionID, input, ...(grant === undefined ? {} : { grant, consumer }) },
+      { traceparent, tracestate, signal },
+    )
   },
 }
 ```
