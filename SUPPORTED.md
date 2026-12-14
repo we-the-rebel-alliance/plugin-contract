@@ -54,7 +54,7 @@ Legend:
 | affinity | `affinity-plugin` | v0.0.3 | mcp (profile per alias) | affinity.meetings (events: meeting), affinity.companies (snapshot: list) | write, send, share, delete, export | none | 2 min | A | supported |
 | elevenlabs | `elevenlabs-plugin` | v0.0.9 | mcp (profile per alias) | elevenlabs.conversations (events: session), elevenlabs.conversations.list (snapshot: list) | write, send, delete, export | none | 2 min | A | supported |
 | specter | `specter-plugin` | v0.0.4 | mcp (profile per alias) | specter.saved (events: x-specter/company) | write | none | 10 min | A | supported |
-| docusign | `docusign-plugin` | v0.0.2 | mcp (profile per alias) | docusign.envelopes (events: x-docusign/envelope) | write, send, delete, admin | bus | 15 min | A | supported |
+| docusign | `docusign-plugin` | v0.0.3 | mcp (profile per alias) | docusign.envelopes (events: x-docusign/envelope) | write, send, delete, admin | bus | 15 min | A | supported |
 | bigquery | `bigquery-plugin` | v0.0.4 | integration (profile per alias) | bigquery.jobs (events: x-bigquery/job), bigquery.saved (snapshot: table), bigquery.query (snapshot: table) | write, share, delete, export, admin | bus | 5 min | B | supported |
 | databricks | `databricks-plugin` | v0.0.3 | integration (profile per alias) | databricks.queries (events: x-databricks/query), databricks.runs (events: x-databricks/run), databricks.saved (snapshot: table) | write, share, delete, export, admin | bus | 2 min | B | supported |
 | colab | `colab-plugin` | v0.0.4 | mcp (profile per alias) | colab.runs (events: x-colab/run), colab.runtimes (snapshot: table) | write, delete, export | bus | none | B | supported |
