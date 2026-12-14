@@ -204,13 +204,13 @@ There is no doc about any one app. App guides live in each app's own repository.
 
 Fixtures are recorded from real accounts with `plugin-kit record`, which redacts them before commit.
 
-**The host harness and OpenCode 2.4.** `plugin-kit`'s host harness must handle six behaviour changes found in the 2.4
-migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3):
+**The host harness and OpenCode 2.5.1.** `plugin-kit`'s host harness handles the host behaviour established since
+the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried forward on OpenCode `2.5.1`:
 
 1. Plugins load in the background: wait, with a bound, for the plugin to be active before the first RPC.
 2. The embedded `@opencode/sdk` host never runs automations; only `@opencode/server` starts the scheduler. Tests that
    need a scheduled run use the server host or a scheduler override.
-3. `experimental.schedule` is gone from the 2.4 client; automations are under `/api/experimental/automation`, and 2.4.5 adds `run` at
+3. `experimental.schedule` is gone; automations live under `/api/experimental/automation`, including `run` at
    `/api/experimental/automation/:automationID/run`.
 4. MCP servers with no `protocol` are probed with `server/discover` first, and a 401 ends the attempt (no `initialize`
    follows).
