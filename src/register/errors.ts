@@ -112,6 +112,51 @@ export function permissionRefusal(error: unknown, what: string): Refusal {
   return declined(`${what} was refused: ${redactReason(message)}`)
 }
 
+/** Structured input-validation details carried internally on a `Refusal` for `plugin.refused@1` (decision 0060). */
+export interface InputProblem {
+  readonly code: string
+  readonly path: string
+  readonly count: number
+  readonly unknownKeys?: readonly string[] | undefined
+}
+
+const inputProblems = new WeakMap<Refusal, InputProblem>()
+
+/** Attach sanitized Zod/contract validation details to a `Refusal` without changing its public shape. */
+export function attachInputProblem(target: Refusal, problem: InputProblem): Refusal {
+  inputProblems.set(target, problem)
+  return target
+}
+
+/** Read attached input validation details from a `Refusal`, if any. */
+export function inputProblemOf(target: Refusal): InputProblem | undefined {
+  return inputProblems.get(target)
+}
+
+/** Concise (~15-token) friction nudge appended only after consecutive `INPUT_INVALID` refusals. */
+export const FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction."
+
+/**
+ * Append `FRICTION_NUDGE` to an `INPUT_INVALID` refusal's `Next step`.
+ * Never modifies `PERMISSION_DENIED` or any other code.
+ */
+export function withFrictionNudge(target: Refusal): Refusal {
+  if (target.code !== "INPUT_INVALID") return target
+  if (target.next.includes("report_friction")) return target
+  const trimmedNext = target.next.trimEnd()
+  const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". "
+  const next = `${trimmedNext}${separator}${FRICTION_NUDGE}`
+  const updated = refusal(
+    target.code,
+    target.what,
+    next,
+    target.account === undefined && target.shortfall === undefined ? {} : { account: target.account, shortfall: target.shortfall },
+  )
+  const problem = inputProblems.get(target)
+  if (problem !== undefined) inputProblems.set(updated, problem)
+  return updated
+}
+
 /** The one-line reason of an unknown failure, redacted and cut to 160 characters. */
 export function reasonOf(error: unknown): string {
   return redactReason(error instanceof Error ? error.message : String(error))

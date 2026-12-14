@@ -78,7 +78,7 @@ copy of the shared 17-entry core catalogue (`CORE_CATALOGUE`, copied from `telem
 | `plugin.read@1` | `s1` | A read returned, with call metadata and `count` |
 | `plugin.plan@1` | `s1` | A planning call returned a plan without writing anything |
 | `plugin.commit@1` | `s1` | An act or commit completed |
-| `plugin.refused@1` | `s1` | A call was refused with a contract error code |
+| `plugin.refused@1` | `s1` | A call was refused with a contract error code; input validation refusals include `problem_code`, schema-declared `problem_path`, `problem_count` and content-class `unknown_keys` |
 | `account.signed_in@1` | `s1` | An account became ready |
 | `account.signed_out@1` | `s1` | An account signed out |
 | `account.needs_sign_in@1` | `s1` | An account needs a person to sign in again |
@@ -87,7 +87,12 @@ Because `account` is a denied scrub key in `CONTRACT_RULES`, every `plugin.*@1` 
 declares `/account` as `"class": "personal", "pseudonym": "ref"` so the collector keys it in place. Plugins that emit
 domain events declare `"telemetry": { "catalogue": "telemetry/catalogue.json" }` in `capabilities`, with namespace
 `plugin.<plugin>` and types `plugin.<plugin>.<event>@<version>`. `validateBrickCatalogue` checks schema, namespace,
-unique pointers, vendor neutrality and denied metadata keys.
+unique pointers, vendor neutrality, denied metadata keys and optional `enum`/`pattern` constraints on `metadata` string
+fields (enforced by `validateEvent`).
+
+`createEventLog` enforces a hard byte limit (`options.maxBytes`, then `TELEMETRY_SPOOL_MAX_BYTES`, defaulting to
+`DEFAULT_SPOOL_MAX_BYTES` = 256 MiB), evicting the oldest non-protected records and recording `telemetry.dropped@1`
+(`reason: "spool_max_bytes"`) while never dropping `audit.record@1` or `cost.line@2`.
 
 ## Audit chains and cost lines
 
@@ -111,7 +116,7 @@ unique pointers, vendor neutrality and denied metadata keys.
 | `ACCOUNT_CATALOGUE`, `BRICK_CATALOGUE_SCHEMA`, `catalogueEvent`, `catalogueEvents`, `CONTENT_LEVELS`, `CONTRACT_CATALOGUES`, `CORE_CATALOGUE`, `EVENT_STAGES`, `EVENT_TYPE_PATTERN`, `eventType`, `isEventType`, `parseEventType`, `PLUGIN_CATALOGUE`, `PLUGIN_EVENT_TYPES`, `TELEMETRY_CATALOGUE`, `TELEMETRY_FIELD_CLASSES`, `TELEMETRY_FIELD_TYPES`, `validateBrickCatalogue` | v2 brick catalogues, core/plugin/account catalogues and type parsers |
 | `BrickCatalogue`, `BrickCatalogueEvent`, `BrickCatalogueField`, `BrickCatalogueProblem`, `BrickCatalogueResult`, `BrickCatalogueRule`, `EventContentLevel`, `EventStage`, `ParsedEventType`, `PluginEventType`, `TelemetryCatalogue`, `TelemetryEvent`, `TelemetryFieldClass`, `TelemetryFieldType` | catalogue and CloudEvent TypeScript interfaces |
 | `createEvent`, `CreateEventInput`, `TelemetrySource` | build and validate one CloudEvent 1.0 record |
-| `createEventLog`, `AppendAuditInput`, `EventLog`, `EventLogAppendAuditResult`, `EventLogAppendResult`, `EventLogOptions` | durable fsynced JSON Lines spool with chained `appendAudit` and torn-tail repair |
+| `createEventLog`, `DEFAULT_SPOOL_MAX_BYTES`, `AppendAuditInput`, `EventLog`, `EventLogAppendAuditResult`, `EventLogAppendResult`, `EventLogOptions` | durable bounded fsynced JSON Lines spool with chained `appendAudit` and torn-tail repair |
 | `attributeMap`, `fromOtlpLogRecord`, `legacyShape`, `logRecords`, `textOf`, `toOtlpExportRequest`, `toOtlpLogRecord`, `DecodedOtlpRecord`, `LegacyWireShape`, `OtlpAnyValue`, `OtlpExportLogsServiceRequest`, `OtlpKeyValue`, `OtlpLogRecord` | OTLP/JSON encoder, decoder and legacy-encoding detector |
 | `CONTRACT_RULES`, `isCorrelationKey`, `isDeniedKey`, `isIdentifierShaped`, `isRawIdValue`, `normaliseScrubKey`, `reduceUnknownBody`, `scrubRecordValue`, `validateCollectorAddress`, `AddressResult`, `ContractRules`, `ReducedResult` | machine-readable contract scrub, reduction and collector-address rules |
 | `TELEMETRY_EVENT_SCHEMA` | CloudEvents 1.0 spool envelope validator (`dist/schemas/telemetry.event.json`) |

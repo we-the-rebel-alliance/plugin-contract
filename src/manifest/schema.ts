@@ -245,9 +245,11 @@ const methodItem = z
     commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
     effect: z.enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
     pinned: z.literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
+    intent: z.literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string."),
   })
   .superRefine((value, context) => {
     if (value.plans === true && value.commits !== undefined) context.addIssue({ code: "custom", path: ["commits"], message: "a method either plans a change or commits one, not both" })
+    if (value.commits !== undefined && value.intent === true) context.addIssue({ code: "custom", path: ["intent"], message: "a commit method takes only { planId } and cannot declare intent" })
     if (value.commits !== undefined && !METHOD_NAME.test(value.commits)) {
       context.addIssue({ code: "custom", path: ["commits"], message: "must name a declared method" })
     }
@@ -563,12 +565,12 @@ const methodsField = z
   .record(methodName, methodItem)
   .superRefine((methods, context) => {
     const wildcard = methods["mcp:*"]
-    for (const field of ["description", "input"] as const) {
+    for (const field of ["description", "input", "intent"] as const) {
       if (wildcard?.[field] === undefined) continue
       context.addIssue({
         code: "custom",
         path: ["mcp:*", field],
-        message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field === "description" ? "description" : "input schema"}; put it on an mcp:<tool> row`,
+        message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field === "description" ? "description" : field === "input" ? "input schema" : "intent flag"}; put it on an mcp:<tool> row`,
       })
     }
     const groups = new Map<string, string[]>()

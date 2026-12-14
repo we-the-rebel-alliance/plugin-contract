@@ -152,7 +152,11 @@ The register resolves the account through the `accounts` module before the handl
 - The handler receives the resolved alias as `call.account`, and the input without the selector.
 
 The input is checked against the handler's schema (`INPUT_INVALID`), the answer against its output schema
-(`SCHEMA_VIOLATION`). A schema with `additionalProperties: false` also refuses an unknown key. A plugin reuses the
+(`SCHEMA_VIOLATION`). A schema with `additionalProperties: false` also refuses an unknown key. After a second consecutive
+`INPUT_INVALID` on the same `(session, method)`, `register` appends a concise `Next step` nudge noting that
+`report_friction` is available if the schema or docs are unclear; `PERMISSION_DENIED` never receives any friction nudge.
+A method declared `intent: true` adds an optional `intent` string to its input schema and records it strictly in the
+`content` class of `plugin.*@1` telemetry. A plugin reuses the
 package's output schemas instead of copying them: `STATUS_SCHEMA` from `accounts` for `status`, `PAGE_SCHEMA`
 and `LIST_OPTIONS_SCHEMA` from `events` for an events source's `events_list` and its `list_*` scope suggest, and
 `PROBE_SCHEMA` for any plugin's `probe` (its `source` is optional, so a plugin with no source uses it too).

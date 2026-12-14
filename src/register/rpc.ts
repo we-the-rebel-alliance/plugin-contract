@@ -9,9 +9,9 @@ import { busEvents } from "../bus.ts"
 import { verifyGrant, type GrantKeys, type GrantScope, type GrantStore } from "../grant.ts"
 import type { JsonSchema } from "../manifest.ts"
 import { callEffect, gate } from "./assertions.ts"
-import { declined, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
+import { attachInputProblem, declined, inputProblemOf, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, prepareCall, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { execute, prepareCall, recordCallOutcome, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
 import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 import { validate } from "./validate.ts"
 
@@ -220,12 +220,36 @@ async function invoke(
   const started = performance.now()
   let recorded = false
   try {
-    if (!plain(raw)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope must be an object", 'Pass {"sessionID":"<session>","input":<the method\'s input>}.'))
+    if (!plain(raw)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope must be an object", 'Pass {"sessionID":"<session>","input":<the method\'s input>}.'), {
+          code: "invalid_type",
+          path: "/",
+          count: 1,
+        }),
+      )
+    }
     const sessionID = raw["sessionID"]
-    if (typeof sessionID !== "string" || sessionID === "") throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."))
+    if (typeof sessionID !== "string" || sessionID === "") {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."), {
+          code: typeof sessionID !== "string" ? "invalid_type" : "too_small",
+          path: "/sessionID",
+          count: 1,
+        }),
+      )
+    }
     trace.sessionID = sessionID
     const input = raw["input"]
-    if (!plain(input)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."))
+    if (!plain(input)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."), {
+          code: "invalid_type",
+          path: "/input",
+          count: 1,
+        }),
+      )
+    }
     const resolved = await rulesOf(context, sessionID)
     trace.agent = resolved.agent
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent
@@ -248,6 +272,7 @@ async function invoke(
         if (wiring === undefined) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."))
         prepared = prepareCall(entry, input, environment.accounts, environment.plans)
         trace.account = prepared.account
+        if (prepared.intent !== undefined) trace.intent = prepared.intent
         const checked = await verify(environment, wiring, raw, entry, prepared.account)
         if (!checked.ok) {
           const failure =
@@ -266,6 +291,7 @@ async function invoke(
       } else {
         prepared = prepareCall(entry, input, environment.accounts, environment.plans)
         trace.account = prepared.account
+        if (prepared.intent !== undefined) trace.intent = prepared.intent
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
         if (effect === "allow") {
           await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false })
@@ -277,6 +303,7 @@ async function invoke(
     } else {
       prepared = prepareCall(entry, input, environment.accounts, environment.plans)
       trace.account = prepared.account
+      if (prepared.intent !== undefined) trace.intent = prepared.intent
       readAllowedBy = callEffect(environment.name, entry, prepared.account, resolved.rules) === "ask" ? "ask" : "rule"
     }
     if (prepared === undefined) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."))
@@ -316,15 +343,25 @@ async function invoke(
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true
+    recordCallOutcome(environment, trace.sessionID, entry.name, undefined)
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed })
     return answer
   } catch (error) {
     if (prepared?.reservation !== undefined) environment.plans.release(prepared.reservation)
     const own = refusalOf(error)
-    const failure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.")
+    const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.")
+    const problem = inputProblemOf(rawFailure)
+    const failure = recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure)
     if (!recorded) {
       try {
-        environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure.code, durationMs: performance.now() - started })
+        environment.telemetry.record({
+          entry,
+          door: "rpc",
+          trace,
+          outcome: failure.code,
+          durationMs: performance.now() - started,
+          ...(problem === undefined ? {} : { problem }),
+        })
       } catch {
         // Preserve the original contract refusal if recording a refusal event fails on an unwritable spool.
       }

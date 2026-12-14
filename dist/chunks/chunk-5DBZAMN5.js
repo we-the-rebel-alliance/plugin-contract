@@ -1,13 +1,13 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   traceHeaders
-} from "./chunk-M3MLTHAK.js";
+} from "./chunk-MZ4EC5PL.js";
 import {
   AUDIENCE_NAME
-} from "./chunk-SCC75W7U.js";
+} from "./chunk-GMS36M74.js";
 import {
   secretKinds
-} from "./chunk-4K3SASVI.js";
+} from "./chunk-TFYGHWKR.js";
 
 // src/credentials.ts
 import { readFileSync } from "node:fs";

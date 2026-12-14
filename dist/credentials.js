@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
   LEGACY_IDENTITY_ACCESSOR_SYMBOL,
@@ -7,11 +7,11 @@ import {
   createResourceTokenAccessor,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-R2IIDSOU.js";
-import "./chunks/chunk-M3MLTHAK.js";
-import "./chunks/chunk-SCC75W7U.js";
-import "./chunks/chunk-4K3SASVI.js";
-import "./chunks/chunk-FNUAQW3N.js";
+} from "./chunks/chunk-5DBZAMN5.js";
+import "./chunks/chunk-MZ4EC5PL.js";
+import "./chunks/chunk-GMS36M74.js";
+import "./chunks/chunk-TFYGHWKR.js";
+import "./chunks/chunk-3QWWYJFQ.js";
 export {
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
   LEGACY_IDENTITY_ACCESSOR_SYMBOL,

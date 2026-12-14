@@ -2,12 +2,16 @@ import { type AuditRecord, type AuditRecordInput } from "./audit.js";
 import { type EventContentLevel, type TelemetryCatalogue, type TelemetryEvent } from "./definition.js";
 import { type TelemetrySource } from "./envelope.js";
 import type { TelemetrySubject } from "./subject.js";
+/** Default local spool size cap (256 MiB, per `TELEMETRY_SPOOL_MAX_BYTES`). */
+export declare const DEFAULT_SPOOL_MAX_BYTES: number;
 /** Where the spool lives and which catalogue(s) it validates against. */
 export interface EventLogOptions {
     /** The JSON Lines spool file. Its parent directory is created when missing. */
     readonly path: string;
     /** Catalogue(s) to validate against; `CONTRACT_CATALOGUES` by default. */
     readonly catalogue?: TelemetryCatalogue | undefined;
+    /** Hard byte limit for the spool file. Defaults to `TELEMETRY_SPOOL_MAX_BYTES` env var or 256 MiB. */
+    readonly maxBytes?: number | undefined;
 }
 /** Input to `appendAudit`: one unsealed audit entry (its `seq`, `prev_hash` and `hash` are filled by the log). */
 export interface AppendAuditInput {

@@ -1,14 +1,14 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   PSEUDONYM_KINDS,
   SUBJECT_KINDS,
   isTraceparent,
   isTracestate,
   parseTraceparent
-} from "./chunk-M3MLTHAK.js";
+} from "./chunk-MZ4EC5PL.js";
 import {
   validator
-} from "./chunk-DRHSU3LQ.js";
+} from "./chunk-VCHBUJ74.js";
 import {
   _enum,
   array,
@@ -19,10 +19,10 @@ import {
   record,
   strictObject,
   string
-} from "./chunk-7RS3VU57.js";
+} from "./chunk-EQFFIINW.js";
 import {
   secretKinds
-} from "./chunk-4K3SASVI.js";
+} from "./chunk-TFYGHWKR.js";
 
 // src/telemetry/canonical.ts
 function canonicalJson(value) {
@@ -734,10 +734,31 @@ var fieldSchema = strictObject({
   pointer: string().regex(POINTER_PATTERN, { error: "must be a JSON Pointer starting with /" }),
   type: _enum(TELEMETRY_FIELD_TYPES),
   class: _enum(TELEMETRY_FIELD_CLASSES),
-  pseudonym: _enum(PSEUDONYM_KINDS).optional()
+  pseudonym: _enum(PSEUDONYM_KINDS).optional(),
+  enum: array(string().min(1)).min(1).optional(),
+  pattern: string().min(1).optional()
 }).superRefine((field, context) => {
   if (field.class !== "personal" && field.pseudonym !== void 0) {
     context.addIssue({ code: "custom", path: ["pseudonym"], message: "pseudonym may only be set on a personal field" });
+  }
+  if (field.enum !== void 0) {
+    if (field.class !== "metadata" || field.type !== "string") {
+      context.addIssue({ code: "custom", path: ["enum"], message: "enum may only be set on a metadata string field" });
+    }
+    if (new Set(field.enum).size !== field.enum.length) {
+      context.addIssue({ code: "custom", path: ["enum"], message: "enum must not repeat a value" });
+    }
+  }
+  if (field.pattern !== void 0) {
+    if (field.class !== "metadata" || field.type !== "string") {
+      context.addIssue({ code: "custom", path: ["pattern"], message: "pattern may only be set on a metadata string field" });
+    } else {
+      try {
+        new RegExp(field.pattern, "u");
+      } catch {
+        context.addIssue({ code: "custom", path: ["pattern"], message: "pattern must be a valid regular expression" });
+      }
+    }
   }
 });
 var catalogueEventZod = strictObject({
@@ -866,7 +887,8 @@ var CALL_FIELDS = [
   { pointer: "/consumer", type: "string", class: "metadata" },
   { pointer: "/allowed_by", type: "string", class: "metadata" },
   { pointer: "/outcome", type: "string", class: "metadata" },
-  { pointer: "/duration_ms", type: "number", class: "metadata" }
+  { pointer: "/duration_ms", type: "number", class: "metadata" },
+  { pointer: "/intent", type: "string", class: "content" }
 ];
 var ACCOUNT_FIELDS = [
   { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
@@ -899,7 +921,13 @@ var PLUGIN_CATALOGUE = freezeCatalogue({
       type: "plugin.refused@1",
       stage: "s1",
       summary: "One plugin call was refused with a contract error code.",
-      fields: CALL_FIELDS
+      fields: [
+        ...CALL_FIELDS,
+        { pointer: "/problem_code", type: "string", class: "metadata", pattern: "^[a-z0-9_]{1,48}$" },
+        { pointer: "/problem_path", type: "string", class: "metadata" },
+        { pointer: "/problem_count", type: "number", class: "metadata" },
+        { pointer: "/unknown_keys", type: "array", class: "content" }
+      ]
     }
   ]
 });
@@ -1311,6 +1339,23 @@ function validateDeclaredFields(data, declared, problems) {
           problems.push(`${dotPath}: must be ${field.type}`);
           return;
         }
+        if (field.type === "string" && typeof node === "string") {
+          if (field.enum !== void 0 && !field.enum.includes(node)) {
+            problems.push(`${dotPath}: must be one of ${field.enum.join(", ")}`);
+            return;
+          }
+          if (field.pattern !== void 0) {
+            try {
+              if (!new RegExp(field.pattern, "u").test(node)) {
+                problems.push(`${dotPath}: does not match pattern ${field.pattern}`);
+                return;
+              }
+            } catch {
+              problems.push(`${dotPath}: field declares an invalid pattern`);
+              return;
+            }
+          }
+        }
         if (!hasChildren.has(pointer) || field.type !== "object") return;
       }
     }
@@ -1457,8 +1502,9 @@ function createEvent(input) {
 
 // src/telemetry/log.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+var DEFAULT_SPOOL_MAX_BYTES = 256 * 1024 * 1024;
 function syncDirectory(directory) {
   let fd;
   try {
@@ -1544,26 +1590,165 @@ function createEventLog(options) {
       }
     }
   }
-  function writeLine(line) {
+  function resolveMaxBytes() {
+    if (typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0) {
+      return Math.floor(options.maxBytes);
+    }
+    const raw = process.env["TELEMETRY_SPOOL_MAX_BYTES"];
+    if (raw !== void 0 && raw.trim() !== "") {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+    }
+    return DEFAULT_SPOOL_MAX_BYTES;
+  }
+  function isProtected(type) {
+    return type === "audit.record@1" || type === "cost.line@2";
+  }
+  function isSpoolDroppedEvent(event) {
+    return event.type === "telemetry.dropped@1" && event.data["reason"] === "spool_max_bytes";
+  }
+  function droppedLineFor(source, count) {
+    const candidate = {
+      specversion: "1.0",
+      id: randomUUID2(),
+      time: (/* @__PURE__ */ new Date()).toISOString(),
+      type: "telemetry.dropped@1",
+      source,
+      data: { count, reason: "spool_max_bytes" }
+    };
+    const checked = validateEvent(candidate, catalogue);
+    if (!checked.ok) return void 0;
+    const line = `${JSON.stringify(checked.value)}
+`;
+    return { line, bytes: Buffer.byteLength(line, "utf8") };
+  }
+  function writeAtomic(lines) {
+    const tmpPath = `${path}.tmp.${process.pid}.${randomUUID2()}`;
+    let fd;
+    try {
+      const existed = existsSync(path);
+      fd = openSync(tmpPath, "w", 384);
+      try {
+        fchmodSync(fd, 384);
+      } catch {
+      }
+      const bytes = Buffer.from(lines.join(""), "utf8");
+      let offset = 0;
+      while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = void 0;
+      renameSync(tmpPath, path);
+      if (!existed) syncDirectory(dirname(path));
+      return true;
+    } catch {
+      if (fd !== void 0) {
+        try {
+          closeSync(fd);
+        } catch {
+        }
+      }
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+      }
+      return false;
+    }
+  }
+  function appendLineDirect(line) {
+    const created = !existsSync(path);
+    const fd = openSync(path, "a", 384);
+    try {
+      try {
+        fchmodSync(fd, 384);
+      } catch {
+      }
+      const bytes = Buffer.from(line, "utf8");
+      let offset = 0;
+      while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    if (created) syncDirectory(dirname(path));
+    return true;
+  }
+  function writeBounded(event, line) {
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 448 });
       repairTornTail(path);
-      const created = !existsSync(path);
-      const fd = openSync(path, "a", 384);
-      try {
-        try {
-          fchmodSync(fd, 384);
-        } catch {
-        }
-        const bytes = Buffer.from(line);
-        let offset = 0;
-        while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
+      const maxBytes = resolveMaxBytes();
+      const lineBytes = Buffer.byteLength(line, "utf8");
+      const currentSize = existsSync(path) ? statSync(path).size : 0;
+      if (currentSize + lineBytes <= maxBytes) {
+        return appendLineDirect(line);
       }
-      if (created) syncDirectory(dirname(path));
-      return true;
+      const existing = readAll();
+      const entries = [];
+      let priorDropped = 0;
+      for (const item of existing) {
+        if (isSpoolDroppedEvent(item)) {
+          const prevCount = typeof item.data["count"] === "number" && Number.isFinite(item.data["count"]) ? item.data["count"] : 1;
+          priorDropped += prevCount;
+          continue;
+        }
+        const itemLine = `${JSON.stringify(item)}
+`;
+        entries.push({ index: entries.length, event: item, line: itemLine, bytes: Buffer.byteLength(itemLine, "utf8") });
+      }
+      const protectedEntries = entries.filter((item) => isProtected(item.event.type));
+      const evictableEntries = entries.filter((item) => !isProtected(item.event.type));
+      const protectedBytes = protectedEntries.reduce((sum, item) => sum + item.bytes, 0);
+      const newIsProtected = isProtected(event.type);
+      let keepNew = newIsProtected;
+      let newlyDropped = 0;
+      if (!newIsProtected) {
+        const minMarker = droppedLineFor(event.source, priorDropped + evictableEntries.length + 1);
+        const minMarkerBytes = minMarker?.bytes ?? 0;
+        if (protectedBytes + lineBytes + minMarkerBytes <= maxBytes || protectedBytes + lineBytes <= maxBytes) {
+          keepNew = true;
+        } else {
+          keepNew = false;
+          newlyDropped += 1;
+        }
+      }
+      const keptEvictable = [...evictableEntries];
+      let evictableBytes = keptEvictable.reduce((sum, item) => sum + item.bytes, 0);
+      const newBytes = keepNew ? lineBytes : 0;
+      while (keptEvictable.length > 0) {
+        const totalDropped2 = priorDropped + newlyDropped;
+        const marker2 = totalDropped2 > 0 ? droppedLineFor(event.source, totalDropped2) : void 0;
+        const markerBytes = marker2?.bytes ?? 0;
+        if (protectedBytes + evictableBytes + newBytes + markerBytes <= maxBytes) break;
+        const oldest = keptEvictable.shift();
+        evictableBytes -= oldest.bytes;
+        newlyDropped += 1;
+      }
+      let totalDropped = priorDropped + newlyDropped;
+      let marker = totalDropped > 0 ? droppedLineFor(event.source, totalDropped) : void 0;
+      if (!newIsProtected && keepNew && marker !== void 0 && protectedBytes + evictableBytes + newBytes + marker.bytes > maxBytes) {
+        if (keptEvictable.length === 0) {
+          keepNew = false;
+          newlyDropped += 1;
+          totalDropped = priorDropped + newlyDropped;
+          marker = droppedLineFor(event.source, totalDropped);
+        }
+      }
+      const keptSet = new Set(keptEvictable.map((item) => item.index));
+      const outLines = [];
+      for (const item of entries) {
+        if (isProtected(item.event.type) || keptSet.has(item.index)) {
+          outLines.push(item.line);
+        }
+      }
+      if (keepNew) outLines.push(line);
+      if (marker !== void 0) {
+        const currentTotal = outLines.reduce((sum, item) => sum + Buffer.byteLength(item, "utf8"), 0);
+        if (currentTotal + marker.bytes <= maxBytes || newIsProtected) {
+          if (currentTotal + marker.bytes <= maxBytes) outLines.push(marker.line);
+        }
+      }
+      return writeAtomic(outLines);
     } catch {
       return false;
     }
@@ -1595,7 +1780,7 @@ function createEventLog(options) {
       } catch {
         return { ok: false, reason: "invalid", problems: ["the event is not JSON"] };
       }
-      if (!writeLine(line)) return { ok: false, reason: "unavailable" };
+      if (!writeBounded(checked.value, line)) return { ok: false, reason: "unavailable" };
       if (checked.value.type === "audit.record@1") {
         loadChains();
         const row = checked.value.data;
@@ -1634,7 +1819,7 @@ function createEventLog(options) {
       } catch {
         return { ok: false, reason: "invalid", problems: ["the audit event is not JSON"] };
       }
-      if (!writeLine(line)) return { ok: false, reason: "unavailable" };
+      if (!writeBounded(event, line)) return { ok: false, reason: "unavailable" };
       chains.set(sealed.chain, { seq: sealed.seq, hash: sealed.hash });
       return { ok: true, id: event.id, record: sealed };
     },
@@ -1880,6 +2065,7 @@ export {
   TELEMETRY_EVENT_SCHEMA,
   validateEvent,
   createEvent,
+  DEFAULT_SPOOL_MAX_BYTES,
   createEventLog,
   attributeMap,
   textOf,

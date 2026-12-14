@@ -21,6 +21,8 @@ export interface BrickCatalogueField {
     readonly type: TelemetryFieldType;
     readonly class: TelemetryFieldClass;
     readonly pseudonym?: PseudonymKind | undefined;
+    readonly enum?: readonly string[] | undefined;
+    readonly pattern?: string | undefined;
 }
 /** One event entry in a v2 brick catalogue (`telemetry/catalogue.json`). */
 export interface BrickCatalogueEvent {

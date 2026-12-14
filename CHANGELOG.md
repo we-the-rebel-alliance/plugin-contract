@@ -4,6 +4,17 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.6.1] - 2026-12-14
+
+Implements Decision `0060` Phase 0 and Phase 1 (`#189`):
+
+- **Enriched `plugin.refused@1` (`#189`):** extracts Zod and input validation details inside `register()` into `metadata` fields `problem_code`, schema-declared `problem_path` (stopping at the first undeclared segment so agent-invented keys never enter metadata) and `problem_count`, while placing undeclared keys strictly in `unknown_keys` (`content` class, with secret redaction).
+- **Catalogue constraints (`#189`):** supports optional `enum` and `pattern` constraints on `BrickCatalogueField` for `metadata` string fields and enforces them in `validateEvent`.
+- **Bounded spool (`#189`):** `createEventLog` enforces a hard byte cap (`options.maxBytes`, then `TELEMETRY_SPOOL_MAX_BYTES`, defaulting to `DEFAULT_SPOOL_MAX_BYTES` = 256 MiB), evicting the oldest non-protected events and recording `telemetry.dropped@1` (`reason: "spool_max_bytes"`) while never dropping `audit.record@1` or `cost.line@2`.
+- **Point-of-failure elicitation (`#189`):** tracks consecutive `INPUT_INVALID` refusals per `(session, method)` in memory and appends a concise `report_friction` `Next step` nudge only after a second consecutive `INPUT_INVALID`, never on `PERMISSION_DENIED`.
+- **Evidence-gated `intent: true` (`#189`):** supports optional per-method `intent: true` in `capabilities.methods`, adds an optional `intent` string to the live tool schema, strips it before calling handlers, and records it strictly in the `content` class of `plugin.*@1` telemetry.
+- **`plugin-kit friction` (`#189`):** adds `plugin-kit friction` (`summarizeFriction`, `formatFrictionSummary`) to scan `$XDG_DATA_HOME/opencode/plugin-data/<plugin>/events.jsonl` spools and print a PII-free Markdown or JSON summary of top `plugin.refused@1` and `tool.friction@1` clusters.
+
 ## [0.6.0] - 2026-12-13
 
 Upgrades the host matrix and SDK pins to stock OpenCode `2.5.1` with a temporary 1-release `2.4.5` compatibility floor (`#184`), adds the host-neutral `resourceToken(audience)` credential accessor with `traceparent` verification (`#185`), and delivers the 13 December Fable service-assessment fixes (`#186`, reconciling `#172`):

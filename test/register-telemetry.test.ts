@@ -469,4 +469,132 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     assert.equal(events.filter((e) => e.type === "audit.record@1").length, 2)
     assert.equal(events.filter((e) => e.type === "cost.line@2").length, 1, "replaying a completed commit must not emit a duplicate cost.line@2")
   })
+
+  test("enriches plugin.refused@1 with schema-declared problem_path and isolates undeclared canary keys into content-only unknown_keys", async () => {
+    const h = makeHarness()
+    const path = logPath()
+    const own = demo()
+    own.methods["query"] = { class: "read", accounts: "none" }
+    await register(
+      h.ctx,
+      own,
+      handlers({
+        query: handler({
+          input: {
+            type: "object",
+            properties: {
+              filter: {
+                type: "object",
+                properties: { status: { type: "string" } },
+                additionalProperties: {
+                  type: "object",
+                  properties: { decoy: { type: "string" } },
+                },
+              },
+            },
+            additionalProperties: false,
+          },
+          run: async () => ({ ok: true }),
+        }),
+      }),
+      { telemetry: { path, version: "1.2.3" } },
+    )
+
+    const canary = "CANARY_AGENT_KEY_9911"
+    await assert.rejects(
+      h.tools.get("demo_query")!.tool.execute({ filter: { [canary]: { decoy: 123 } }, ghp_abcdefghijklmnopqrstuvwxyz0123456789: 1 }, context()),
+      /INPUT_INVALID/,
+    )
+
+    const refused = eventsOf(path).filter((e) => e.type === "plugin.refused@1").at(-1)!
+    assert.ok(refused)
+    assert.equal(refused.data["problem_code"], "invalid_type")
+    assert.equal(refused.data["problem_path"], "/filter")
+    assert.equal(typeof refused.data["problem_count"], "number")
+    assert.ok(Number(refused.data["problem_count"]) >= 2)
+    assert.equal(String(refused.data["problem_path"]).includes(canary), false, "undeclared canary key must never reach metadata problem_path")
+    const unknownKeys = refused.data["unknown_keys"] as string[]
+    assert.ok(Array.isArray(unknownKeys))
+    assert.ok(unknownKeys.includes(canary))
+    assert.ok(unknownKeys.includes("redacted"))
+  })
+
+  test("appends report_friction nudge only after second consecutive INPUT_INVALID and never on PERMISSION_DENIED", async () => {
+    const h = makeHarness()
+    const path = logPath()
+    const own = demo()
+    own.methods["send_direct"] = { class: "send", accounts: "none", effect: "deny" }
+    await register(
+      h.ctx,
+      own,
+      handlers({
+        send_direct: handler({ run: async () => ({ sent: true }) }),
+      }),
+      { telemetry: { path, version: "1.2.3" } },
+    )
+
+    // 1st INPUT_INVALID on s1 -> no nudge
+    await assert.rejects(
+      h.tools.get("demo_events_list")!.tool.execute({ cursor: 1 }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && !err.message.includes("report_friction"),
+    )
+    // 2nd consecutive INPUT_INVALID on (s1, events_list) -> includes concise report_friction nudge
+    await assert.rejects(
+      h.tools.get("demo_events_list")!.tool.execute({ cursor: 2 }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && err.message.includes("report_friction"),
+    )
+    // Separate session s2 starts fresh -> no nudge on 1st failure
+    await assert.rejects(
+      h.tools.get("demo_events_list")!.tool.execute({ cursor: 3 }, context({ sessionID: "s2" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && !err.message.includes("report_friction"),
+    )
+    // Success on s1 resets consecutive counter
+    await h.tools.get("demo_events_list")!.tool.execute({ cursor: "ok" }, context({ sessionID: "s1" }))
+    await assert.rejects(
+      h.tools.get("demo_events_list")!.tool.execute({ cursor: 4 }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && !err.message.includes("report_friction"),
+    )
+
+    // PERMISSION_DENIED never receives a friction nudge even when repeated
+    for (let i = 0; i < 3; i += 1) {
+      await assert.rejects(
+        h.tools.get("demo_send_direct")!.tool.execute({}, context({ sessionID: "s1" })),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.message.startsWith("PERMISSION_DENIED:") &&
+          !err.message.includes("report_friction") &&
+          err.message.endsWith("Tell the person it was not done."),
+      )
+    }
+  })
+
+  test("intent: true adds optional intent stripped from handler input and captured as content-class telemetry", async () => {
+    const h = makeHarness()
+    const path = logPath()
+    const own = demo()
+    own.methods["raw_query"] = { class: "read", accounts: "none", intent: true }
+    let seenInput: Record<string, unknown> | undefined
+    await register(
+      h.ctx,
+      own,
+      handlers({
+        raw_query: handler({
+          input: { type: "object", properties: { sql: { type: "string" } }, required: ["sql"], additionalProperties: false },
+          run: async (input) => {
+            seenInput = input
+            return { rows: [] }
+          },
+        }),
+      }),
+      { telemetry: { path, version: "1.2.3" } },
+    )
+
+    const tool = h.tools.get("demo_raw_query")!.tool
+    assert.ok((tool.input["properties"] as Record<string, unknown>)["intent"])
+    await tool.execute({ sql: "SELECT 1", intent: "Verify row count" }, context())
+    assert.deepEqual(seenInput, { sql: "SELECT 1" })
+
+    const readEvent = eventsOf(path).find((e) => e.type === "plugin.read@1")!
+    assert.equal(readEvent.data["intent"], "Verify row count")
+  })
 })

@@ -1,19 +1,19 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   HINT_SCHEMA
-} from "./chunks/chunk-EWTFD5L7.js";
+} from "./chunks/chunk-2GJMQGPU.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-LVI2MRUG.js";
-import "./chunks/chunk-ITNAD5UE.js";
-import "./chunks/chunk-HTDCFARX.js";
+} from "./chunks/chunk-QFXRS23X.js";
+import "./chunks/chunk-NW6INXUY.js";
+import "./chunks/chunk-INF3JSUS.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-LRP6JOZX.js";
-import "./chunks/chunk-N6MPFKM2.js";
+} from "./chunks/chunk-CRKWQGT4.js";
+import "./chunks/chunk-WXFY7NWY.js";
 import {
   OUTPUTS
-} from "./chunks/chunk-KNCORY2W.js";
+} from "./chunks/chunk-2IFEUSWB.js";
 import {
   ATTENDANCE_RESPONSES,
   COMMITMENT_STATES,
@@ -21,31 +21,31 @@ import {
   EVENT_SCHEMA,
   PAGE_SCHEMA,
   REMOVAL_SCHEMA
-} from "./chunks/chunk-JN5DW4SU.js";
-import "./chunks/chunk-7X5ATUPA.js";
-import "./chunks/chunk-RWO4SPLJ.js";
+} from "./chunks/chunk-J4AW6BTH.js";
+import "./chunks/chunk-MZ7ZHIDB.js";
+import "./chunks/chunk-5554D5C7.js";
 import {
   AUDIT_RECORD_SCHEMA,
   BRICK_CATALOGUE_SCHEMA,
   COST_LINE_SCHEMA,
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-ERTRCEQ5.js";
-import "./chunks/chunk-R2IIDSOU.js";
-import "./chunks/chunk-M3MLTHAK.js";
+} from "./chunks/chunk-C6YQQ5FR.js";
+import "./chunks/chunk-5DBZAMN5.js";
+import "./chunks/chunk-MZ4EC5PL.js";
 import {
   jsonSchemaValidator,
   validator
-} from "./chunks/chunk-DRHSU3LQ.js";
+} from "./chunks/chunk-VCHBUJ74.js";
 import {
   _enum,
   boolean,
   literal,
   object,
   string
-} from "./chunks/chunk-7RS3VU57.js";
-import "./chunks/chunk-SCC75W7U.js";
-import "./chunks/chunk-4K3SASVI.js";
-import "./chunks/chunk-FNUAQW3N.js";
+} from "./chunks/chunk-EQFFIINW.js";
+import "./chunks/chunk-GMS36M74.js";
+import "./chunks/chunk-TFYGHWKR.js";
+import "./chunks/chunk-3QWWYJFQ.js";
 
 // src/internal/schema/facts.ts
 var actorId = string().min(1).max(EVENT_LIMITS.actorId).describe("An actor id on the same event.");
