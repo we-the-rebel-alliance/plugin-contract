@@ -80,3 +80,14 @@ with an `## Exports` table that `test/docs.test.ts` checks, and a link from `REA
 3. Add a page under `docs/reference/` with its `## Exports` table, and link it from `README.md`, `docs/index.md` and
    `mkdocs.yml`.
 4. Run `npm run check` and commit `dist/`. `test/docs.test.ts` fails when the page and the module disagree.
+
+<!-- org-baseline:start -->
+## Organisation baseline
+
+- **House style:** British English, short sentences, zero contractions and zero em or en dashes in prose.
+- **Brand neutrality:** standalone platforms, services, plugins and contracts never name a client brand.
+- **Pull requests:** branch from `master`, keep one concern per pull request and pass `ci` before merge.
+- **No direct pushes or unapproved tags:** never push directly to `master` and never tag a release without approval.
+- **Secrets:** never commit, log or print credentials, tokens or private keys.
+- **Standards:** [repository-style.md](https://github.com/we-the-rebel-alliance/principles/blob/master/how-we-work/repository-style.md).
+<!-- org-baseline:end -->

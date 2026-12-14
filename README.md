@@ -1,9 +1,40 @@
 # plugin-contract
 
-[![ci](https://github.com/we-the-rebel-alliance/plugin-contract/actions/workflows/ci.yml/badge.svg)](https://github.com/we-the-rebel-alliance/plugin-contract/actions/workflows/ci.yml)
-[![docs](https://img.shields.io/badge/docs-mkdocs%20material-blue.svg?logo=materialformkdocs&logoColor=white)](https://we-the-rebel-alliance.github.io/plugin-contract/)
-[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/plugin-contract?label=release&logo=github)](https://github.com/we-the-rebel-alliance/plugin-contract/releases/latest)
-[![licence: MIT](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
+<!-- header:start -->
+<!-- header:meta {"title":"Plugin Contract","tagline_1":"The contract between OpenCode plugins and the apps that use them.","tagline_2":"One manifest, one data model, one error table, one conformance kit.","strip":"wire v1 \u00b7 5 doors \u00b7 Decision 0053 telemetry \u00b7 T0/T1 kit","licence":"MIT","lang":"TypeScript","has_release":true} -->
+
+<div align="center">
+
+[![ci](https://github.com/we-the-rebel-alliance/plugin-contract/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/we-the-rebel-alliance/plugin-contract/actions/workflows/ci.yml)
+[![docs](https://img.shields.io/badge/docs-mkdocs%20material-blue.svg)](https://we-the-rebel-alliance.github.io/plugin-contract/)
+[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/plugin-contract?include_prereleases&label=release&logo=github)](https://github.com/we-the-rebel-alliance/plugin-contract/releases)
+[![licence](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
+[![runtime](https://img.shields.io/badge/runtime-TypeScript-orange.svg)](#development)
+
+</div>
+
+```text
+ ____  _             _          ____            _                  _
+|  _ \| |_   _  __ _(_)_ __    / ___|___  _ __ | |_ _ __ __ _  ___| |_
+| |_) | | | | |/ _` | | '_ \  | |   / _ \| '_ \| __| '__/ _` |/ __| __|
+|  __/| | |_| | (_| | | | | | | |__| (_) | | | | |_| | | (_| | (__| |_
+|_|   |_|\__,_|\__, |_|_| |_|  \____\___/|_| |_|\__|_|  \__,_|\___|\__|
+               |___/
+
+   The contract between OpenCode plugins and the apps that use them.
+   One manifest, one data model, one error table, one conformance kit.
+```
+
+<div align="center">
+
+**The contract between OpenCode plugins and the apps that use them. One manifest, one data model, one error table, one conformance kit.**
+wire v1 · 5 doors · Decision 0053 telemetry · T0/T1 kit
+
+[Docs](https://we-the-rebel-alliance.github.io/plugin-contract/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/plugin-contract/security/policy)
+
+</div>
+
+<!-- header:end -->
 
 The contract between OpenCode plugins and the apps that use them: one manifest, one data model, one error table, and the
 library that reads all three. A plugin declares once what it reads, what it does and how risky each call is; any app can

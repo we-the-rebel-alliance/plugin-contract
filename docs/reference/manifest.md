@@ -100,7 +100,7 @@ When `accounts` is present, `options` must declare `accounts` with an `additiona
 
 ### `audiences`
 
-An optional array of up to `16` distinct audience names (`^[a-z][a-z0-9-]{0,31}$`) that the plugin requests via
+An optional array of up to `16` distinct audience names (`^[a-z][a-z0-9._-]{0,63}$`) that the plugin requests via
 `call.resourceToken(audience)` (`#185`). `resourceToken` refuses any undeclared audience before contacting the host.
 
 ### `egress`

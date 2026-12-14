@@ -1,7 +1,4 @@
-# Who reviews what (contract §15). The last matching line wins.
-#
-# The contract maintainers own the repository: the contract and the kit, the manifest and accounts, access and
-# register, the bus and grant, read and act, params and pick, outputs, schema, events, cursor, tools-rpc and
-# conformance.
-
-*                         @we-the-rebel-alliance/contract-maintainers
+* @we-the-rebel-alliance/plugin-maintainers
+/package.json @we-the-rebel-alliance/contract-maintainers
+/AGENTS.md @we-the-rebel-alliance/contract-maintainers
+/docs/ @we-the-rebel-alliance/contract-maintainers
