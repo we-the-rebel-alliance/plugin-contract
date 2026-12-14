@@ -3,9 +3,9 @@
  */
 import type { Plugin } from "@opencode/plugin"
 import { callEffect, gate } from "./assertions.ts"
-import { permissionRefusal, RegisterError } from "./errors.ts"
+import { inputProblemOf, permissionRefusal, RegisterError } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, prepareCall, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { execute, prepareCall, recordCallOutcome, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
 import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 
@@ -125,6 +125,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         applyHostPrincipal(trace, hostPrincipal)
         prepared = prepareCall(entry, raw, environment.accounts, environment.plans)
         trace.account = prepared.account
+        if (prepared.intent !== undefined) trace.intent = prepared.intent
         try {
           const resolved = await rulesOf(context, callContext.sessionID)
           effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
@@ -140,6 +141,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         environment.telemetry.requireWritable(entry)
         const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal)
         recorded = true
+        recordCallOutcome(environment, callContext.sessionID, entry.name, undefined)
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed })
         const text = textAnswerOf(value)
         return text === undefined
@@ -147,10 +149,19 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
           : { output: value, content: text.content, ...(text.metadata === undefined ? {} : { metadata: text.metadata }) }
       } catch (error) {
         if (prepared?.reservation !== undefined) environment.plans.release(prepared.reservation)
-        const failure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`)
+        const rawFailure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`)
+        const problem = inputProblemOf(rawFailure)
+        const failure = recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure)
         if (!recorded) {
           try {
-            environment.telemetry.record({ entry, door, trace, outcome: failure.code, durationMs: performance.now() - started })
+            environment.telemetry.record({
+              entry,
+              door,
+              trace,
+              outcome: failure.code,
+              durationMs: performance.now() - started,
+              ...(problem === undefined ? {} : { problem }),
+            })
           } catch {
             // Preserve the call refusal when recording a refusal event fails on an unwritable spool.
           }

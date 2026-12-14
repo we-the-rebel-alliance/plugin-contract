@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,54 +6,54 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-624DEA4Y.js";
+} from "./chunks/chunk-HHLGQBQJ.js";
 import {
   verifyGrant
-} from "./chunks/chunk-EZNG7S5P.js";
-import "./chunks/chunk-ITNAD5UE.js";
+} from "./chunks/chunk-EXUXA465.js";
+import "./chunks/chunk-NW6INXUY.js";
 import {
   shortfallOf
-} from "./chunks/chunk-SPVUUPG7.js";
+} from "./chunks/chunk-MNCLJUZT.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-HTDCFARX.js";
+} from "./chunks/chunk-INF3JSUS.js";
 import {
   manifestHash
-} from "./chunks/chunk-LRP6JOZX.js";
-import "./chunks/chunk-N6MPFKM2.js";
-import "./chunks/chunk-KNCORY2W.js";
+} from "./chunks/chunk-CRKWQGT4.js";
+import "./chunks/chunk-WXFY7NWY.js";
+import "./chunks/chunk-2IFEUSWB.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-JN5DW4SU.js";
-import "./chunks/chunk-7X5ATUPA.js";
+} from "./chunks/chunk-J4AW6BTH.js";
+import "./chunks/chunk-MZ7ZHIDB.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-RWO4SPLJ.js";
+} from "./chunks/chunk-5554D5C7.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-ERTRCEQ5.js";
+} from "./chunks/chunk-C6YQQ5FR.js";
 import {
   DEFAULT_ALIAS,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-R2IIDSOU.js";
+} from "./chunks/chunk-5DBZAMN5.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-M3MLTHAK.js";
+} from "./chunks/chunk-MZ4EC5PL.js";
 import {
   problemsOf
-} from "./chunks/chunk-DRHSU3LQ.js";
+} from "./chunks/chunk-VCHBUJ74.js";
 import {
   array,
   fromJSONSchema,
@@ -62,15 +62,15 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-7RS3VU57.js";
+} from "./chunks/chunk-EQFFIINW.js";
 import {
   MAX_BYTES_DEFAULT,
   hostInRange
-} from "./chunks/chunk-SCC75W7U.js";
+} from "./chunks/chunk-GMS36M74.js";
 import {
   secretKinds
-} from "./chunks/chunk-4K3SASVI.js";
-import "./chunks/chunk-FNUAQW3N.js";
+} from "./chunks/chunk-TFYGHWKR.js";
+import "./chunks/chunk-3QWWYJFQ.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
@@ -126,6 +126,31 @@ function permissionRefusal(error, what) {
   if (own) return own;
   const message = (error instanceof Error ? error.message.split(/\r?\n/, 1)[0] : String(error)) ?? String(error);
   return declined(`${what} was refused: ${redactReason(message)}`);
+}
+var inputProblems = /* @__PURE__ */ new WeakMap();
+function attachInputProblem(target, problem) {
+  inputProblems.set(target, problem);
+  return target;
+}
+function inputProblemOf(target) {
+  return inputProblems.get(target);
+}
+var FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
+function withFrictionNudge(target) {
+  if (target.code !== "INPUT_INVALID") return target;
+  if (target.next.includes("report_friction")) return target;
+  const trimmedNext = target.next.trimEnd();
+  const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
+  const next = `${trimmedNext}${separator}${FRICTION_NUDGE}`;
+  const updated = refusal(
+    target.code,
+    target.what,
+    next,
+    target.account === void 0 && target.shortfall === void 0 ? {} : { account: target.account, shortfall: target.shortfall }
+  );
+  const problem = inputProblems.get(target);
+  if (problem !== void 0) inputProblems.set(updated, problem);
+  return updated;
 }
 function reasonOf(error) {
   return redactReason(error instanceof Error ? error.message : String(error));
@@ -354,6 +379,164 @@ function validate(schema, value) {
   const result = codec.codec.safeParse(value);
   return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
 }
+var KNOWN_PROBLEM_CODES = /* @__PURE__ */ new Set([
+  "invalid_type",
+  "too_big",
+  "too_small",
+  "invalid_format",
+  "not_multiple_of",
+  "unrecognized_keys",
+  "invalid_union",
+  "invalid_key",
+  "invalid_element",
+  "invalid_value",
+  "custom"
+]);
+var UNKNOWN_KEYS_LIMIT = 20;
+var UNKNOWN_KEY_MAX_CHARS = 128;
+function sanitizeUnknownKey(raw) {
+  if (secretKinds(raw).length > 0) return "redacted";
+  const clean = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (clean === "") return "redacted";
+  return clean.length > UNKNOWN_KEY_MAX_CHARS ? clean.slice(0, UNKNOWN_KEY_MAX_CHARS) : clean;
+}
+function escapePathSegment(segment) {
+  return segment.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+function resolvePointer(root, pointer) {
+  if (!pointer.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of pointer.slice(2).split("/")) {
+    if (!plain2(current)) return void 0;
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return plain2(current) ? current : void 0;
+}
+function expandSchemas(root, schemas, seen = /* @__PURE__ */ new Set()) {
+  const out = [];
+  for (const schema of schemas) {
+    if (seen.has(schema)) continue;
+    seen.add(schema);
+    if (typeof schema["$ref"] === "string") {
+      const target = resolvePointer(root, schema["$ref"]);
+      if (target !== void 0) out.push(...expandSchemas(root, [target], seen));
+    }
+    let hasComposite = false;
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = schema[key];
+      if (!Array.isArray(branches)) continue;
+      hasComposite = true;
+      const subSchemas = branches.filter(plain2);
+      out.push(...expandSchemas(root, subSchemas, seen));
+    }
+    if (!hasComposite || plain2(schema["properties"]) || plain2(schema["items"]) || Array.isArray(schema["prefixItems"])) {
+      out.push(schema);
+    }
+  }
+  return out;
+}
+function stepDeclaredProperty(root, current, key) {
+  const next = [];
+  for (const schema of expandSchemas(root, current)) {
+    const props = schema["properties"];
+    if (plain2(props) && Object.hasOwn(props, key)) {
+      const child = props[key];
+      if (plain2(child)) next.push(child);
+    }
+  }
+  return next;
+}
+function stepArrayIndex(root, current, index) {
+  let matched = false;
+  const next = [];
+  for (const schema of expandSchemas(root, current)) {
+    const isArray = schema["type"] === "array" || Array.isArray(schema["type"]) && schema["type"].includes("array") || plain2(schema["items"]) || Array.isArray(schema["prefixItems"]);
+    if (!isArray) continue;
+    matched = true;
+    const prefix = schema["prefixItems"];
+    if (Array.isArray(prefix) && index >= 0 && index < prefix.length && plain2(prefix[index])) {
+      next.push(prefix[index]);
+    } else if (plain2(schema["items"])) {
+      next.push(schema["items"]);
+    }
+  }
+  return { matched, next };
+}
+function extractInputProblem(schema, issues) {
+  const unknownSet = /* @__PURE__ */ new Set();
+  const addUnknown = (raw) => {
+    if (unknownSet.size >= UNKNOWN_KEYS_LIMIT) return;
+    unknownSet.add(sanitizeUnknownKey(raw));
+  };
+  let firstPath = "/";
+  for (let i = 0; i < issues.length; i += 1) {
+    const issue = issues[i];
+    const safeSegments = [];
+    let current = [schema];
+    let stopped = false;
+    for (const segment of issue.path) {
+      if (typeof segment === "number") {
+        const stepped = stepArrayIndex(schema, current, segment);
+        if (!stepped.matched) {
+          stopped = true;
+          break;
+        }
+        safeSegments.push(String(segment));
+        current = stepped.next;
+        continue;
+      }
+      if (typeof segment === "string") {
+        const next = stepDeclaredProperty(schema, current, segment);
+        if (next.length === 0) {
+          addUnknown(segment);
+          stopped = true;
+          break;
+        }
+        safeSegments.push(escapePathSegment(segment));
+        current = next;
+        continue;
+      }
+      stopped = true;
+      break;
+    }
+    if (!stopped && issue.code === "unrecognized_keys" && "keys" in issue && Array.isArray(issue.keys)) {
+      for (const key of issue.keys) {
+        if (typeof key === "string") addUnknown(key);
+      }
+    }
+    if (i === 0) {
+      firstPath = safeSegments.length === 0 ? "/" : `/${safeSegments.join("/")}`;
+    }
+  }
+  const rawCode = issues[0]?.code ?? "invalid_value";
+  const code = KNOWN_PROBLEM_CODES.has(rawCode) ? rawCode : "invalid_value";
+  const unknownKeys = unknownSet.size > 0 ? [...unknownSet] : void 0;
+  return {
+    code,
+    path: firstPath,
+    count: Math.max(1, issues.length),
+    ...unknownKeys === void 0 ? {} : { unknownKeys }
+  };
+}
+function validateWithDetails(schema, value) {
+  const codec = codecOf(schema);
+  if (!codec.ok) {
+    return {
+      ok: false,
+      problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`],
+      problem: { code: "custom", path: "/", count: 1 }
+    };
+  }
+  const result = codec.codec.safeParse(value);
+  if (result.success) return { ok: true, value: result.data };
+  return {
+    ok: false,
+    problems: problemsOf(result.error),
+    problem: extractInputProblem(schema, result.error.issues)
+  };
+}
 function validatePlanAnswer(value) {
   if (plain2(value) && Object.hasOwn(value, "planId")) {
     return { ok: false, problems: ["a plan handler must not answer a planId; the register mints it and adds it to the plan"] };
@@ -363,7 +546,7 @@ function validatePlanAnswer(value) {
 }
 function validateCommitInput(value) {
   const result = commit.safeParse(value);
-  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
+  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error), problem: extractInputProblem(COMMIT_INPUT, result.error.issues) };
 }
 function toolInputSchema(item, handlerInput) {
   if (item.commits !== void 0) return COMMIT_INPUT;
@@ -376,6 +559,11 @@ function toolInputSchema(item, handlerInput) {
     properties["account"] = { type: "string", description: "The account alias, such as work; omit it when the plugin has one account." };
   } else if (declaresAccount) {
     throw new Error("register: a method with accounts: none cannot take an account; remove account from the handler's input schema");
+  }
+  const declaresIntent = Object.hasOwn(properties, "intent") || required.includes("intent");
+  if (item.intent === true) {
+    if (declaresIntent) throw new Error("register: a method with intent: true gets intent from the register; remove it from the handler's input schema");
+    properties["intent"] = { type: "string", minLength: 1, maxLength: 200, description: "Short statement of the goal for this escape-hatch call." };
   }
   return { ...base, type: "object", properties, ...required.length === 0 ? {} : { required } };
 }
@@ -408,9 +596,9 @@ function methodEntries(manifest, handlers) {
   return entries;
 }
 function shapes(name, method, item, handler) {
-  const inputProblems = item.commits === void 0 ? inputSchemaProblems(handler.input) : [];
-  if (inputProblems.length > 0) {
-    refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems.join("; ")}`, "Give the handler a JSON Schema object for its input.");
+  const inputProblems2 = item.commits === void 0 ? inputSchemaProblems(handler.input) : [];
+  if (inputProblems2.length > 0) {
+    refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems2.join("; ")}`, "Give the handler a JSON Schema object for its input.");
   }
   const outputProblems = outputSchemaProblems(handler.output);
   if (outputProblems.length > 0) {
@@ -439,35 +627,94 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     telemetryWiring,
     options,
     integration,
-    principal
+    principal,
+    consecutiveInputInvalid: /* @__PURE__ */ new Map()
   };
+}
+var INPUT_INVALID_TRACK_LIMIT = 1e3;
+function recordCallOutcome(environment, sessionID, method, failure) {
+  if (sessionID === "" || sessionID === "unknown") return failure;
+  const key = `${sessionID}\0${method}`;
+  if (failure === void 0 || failure.code !== "INPUT_INVALID") {
+    environment.consecutiveInputInvalid.delete(key);
+    return failure;
+  }
+  const next = (environment.consecutiveInputInvalid.get(key) ?? 0) + 1;
+  if (!environment.consecutiveInputInvalid.has(key) && environment.consecutiveInputInvalid.size >= INPUT_INVALID_TRACK_LIMIT) {
+    const oldest = environment.consecutiveInputInvalid.keys().next().value;
+    if (oldest !== void 0) environment.consecutiveInputInvalid.delete(oldest);
+  }
+  environment.consecutiveInputInvalid.set(key, next);
+  return next >= 2 ? withFrictionNudge(failure) : failure;
 }
 async function resolveHostPrincipal(environment, input) {
   if (environment.principal === void 0) return void 0;
   return typeof environment.principal === "function" ? await environment.principal(input) : environment.principal;
 }
 function checkedInput(entry, raw) {
-  if (!plain3(raw)) refuse("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes.");
+  if (!plain3(raw)) {
+    throw new RegisterError(
+      attachInputProblem(refusal("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes."), {
+        code: "invalid_type",
+        path: "/",
+        count: 1
+      })
+    );
+  }
   const input = { ...raw };
   const account = input["account"];
   if (entry.item.commits !== void 0) {
     if (Object.hasOwn(input, "account")) {
-      throw new RegisterError(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }; the grant names the account`, "Remove account from the commit input."));
+      throw new RegisterError(
+        attachInputProblem(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }; the grant names the account`, "Remove account from the commit input."), {
+          code: "unrecognized_keys",
+          path: "/",
+          count: 1,
+          unknownKeys: ["account"]
+        })
+      );
     }
     const checked2 = validateCommitInput(input);
-    if (!checked2.ok) throw new RegisterError(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }: ${checked2.problems.join("; ")}`, "Call the planning method, then pass the planId it answers."));
+    if (!checked2.ok) {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }: ${checked2.problems.join("; ")}`, "Call the planning method, then pass the planId it answers."),
+          checked2.problem
+        )
+      );
+    }
     return { input: checked2.value, account: void 0 };
   }
   if (Object.hasOwn(input, "account")) {
-    if (entry.item.accounts !== "optional") refuse("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one.");
+    if (entry.item.accounts !== "optional") {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one."),
+          { code: "unrecognized_keys", path: "/", count: 1, unknownKeys: ["account"] }
+        )
+      );
+    }
     delete input["account"];
   }
-  const checked = validate(entry.input, input);
-  if (!checked.ok) throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s input breaks its schema: ${checked.problems.join("; ")}`, "Pass only the input the method's schema describes."));
-  return { input: checked.value, account };
+  const checked = validateWithDetails(entry.input, input);
+  if (!checked.ok) {
+    throw new RegisterError(
+      attachInputProblem(
+        refusal("INPUT_INVALID", `${entry.name}'s input breaks its schema: ${checked.problems.join("; ")}`, "Pass only the input the method's schema describes."),
+        checked.problem
+      )
+    );
+  }
+  const parsed = { ...checked.value };
+  let intent;
+  if (entry.item.intent === true && typeof parsed["intent"] === "string") {
+    intent = parsed["intent"];
+    delete parsed["intent"];
+  }
+  return { input: parsed, account, ...intent === void 0 ? {} : { intent } };
 }
 function prepareCall(entry, raw, accounts, plans) {
-  const { input, account } = checkedInput(entry, raw);
+  const { input, account, intent } = checkedInput(entry, raw);
   if (entry.item.commits !== void 0) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : "";
     const plan = plans.reserve(planId, entry.name);
@@ -483,7 +730,7 @@ function prepareCall(entry, raw, accounts, plans) {
   }
   const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
-  return { input, account: resolved.alias };
+  return { input, account: resolved.alias, ...intent === void 0 ? {} : { intent } };
 }
 function checkedOutput(entry, value) {
   if (entry.item.plans === true) {
@@ -628,6 +875,7 @@ function toolCall(context, door, trace) {
 import { randomUUID as randomUUID2 } from "node:crypto";
 var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var SAFE_TEXT_MAX = 128;
+var INTENT_MAX = 200;
 var REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 var CURRENCY_RE = /^[a-z]{3}$/;
 function safeText(value, fallback) {
@@ -636,6 +884,13 @@ function safeText(value, fallback) {
   const plainText = text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   if (plainText === "") return fallback;
   return plainText.length > SAFE_TEXT_MAX ? plainText.slice(0, SAFE_TEXT_MAX) : plainText;
+}
+function safeIntent(value) {
+  if (value === void 0) return void 0;
+  if (secretKinds(value).length > 0) return "redacted";
+  const plainText = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (plainText === "") return void 0;
+  return plainText.length > INTENT_MAX ? plainText.slice(0, INTENT_MAX) : plainText;
 }
 function nonEmpty(value) {
   if (typeof value !== "string") return void 0;
@@ -895,7 +1150,17 @@ function createRegisterTelemetry(manifest, wiring) {
           outcome: call.outcome,
           duration_ms: Math.max(0, Math.round(call.durationMs))
         };
+        const intent = safeIntent(call.trace.intent);
+        if (intent !== void 0) fields["intent"] = intent;
         if (type === "plugin.read") fields["count"] = countOf(call.value);
+        if (isRefusal && call.problem !== void 0) {
+          fields["problem_code"] = call.problem.code;
+          fields["problem_path"] = call.problem.path;
+          fields["problem_count"] = call.problem.count;
+          if (call.problem.unknownKeys !== void 0 && call.problem.unknownKeys.length > 0) {
+            fields["unknown_keys"] = call.problem.unknownKeys;
+          }
+        }
         const event = createEvent({
           type,
           version: 1,
@@ -1076,12 +1341,36 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
   const started = performance.now();
   let recorded = false;
   try {
-    if (!plain5(raw)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`));
+    if (!plain5(raw)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`), {
+          code: "invalid_type",
+          path: "/",
+          count: 1
+        })
+      );
+    }
     const sessionID = raw["sessionID"];
-    if (typeof sessionID !== "string" || sessionID === "") throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."));
+    if (typeof sessionID !== "string" || sessionID === "") {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."), {
+          code: typeof sessionID !== "string" ? "invalid_type" : "too_small",
+          path: "/sessionID",
+          count: 1
+        })
+      );
+    }
     trace.sessionID = sessionID;
     const input = raw["input"];
-    if (!plain5(input)) throw new RegisterError(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."));
+    if (!plain5(input)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."), {
+          code: "invalid_type",
+          path: "/input",
+          count: 1
+        })
+      );
+    }
     const resolved = await rulesOf(context, sessionID);
     trace.agent = resolved.agent;
     trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent;
@@ -1104,6 +1393,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         if (wiring === void 0) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."));
         prepared = prepareCall(entry, input, environment.accounts, environment.plans);
         trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
         const checked = await verify(environment, wiring, raw, entry, prepared.account);
         if (!checked.ok) {
           const failure = entry.item.commits !== void 0 && checked.code === "GRANT_ACCOUNT_MISMATCH" ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.") : checked.refusal;
@@ -1117,6 +1407,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       } else {
         prepared = prepareCall(entry, input, environment.accounts, environment.plans);
         trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
         if (effect === "allow") {
           await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false });
@@ -1128,6 +1419,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     } else {
       prepared = prepareCall(entry, input, environment.accounts, environment.plans);
       trace.account = prepared.account;
+      if (prepared.intent !== void 0) trace.intent = prepared.intent;
       readAllowedBy = callEffect(environment.name, entry, prepared.account, resolved.rules) === "ask" ? "ask" : "rule";
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
@@ -1168,15 +1460,25 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
+    recordCallOutcome(environment, trace.sessionID, entry.name, void 0);
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error) {
     if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
     const own = refusalOf(error);
-    const failure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
+    const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
+    const problem = inputProblemOf(rawFailure);
+    const failure = recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure);
     if (!recorded) {
       try {
-        environment.telemetry.record({ entry, door: "rpc", trace, outcome: failure.code, durationMs: performance.now() - started });
+        environment.telemetry.record({
+          entry,
+          door: "rpc",
+          trace,
+          outcome: failure.code,
+          durationMs: performance.now() - started,
+          ...problem === void 0 ? {} : { problem }
+        });
       } catch {
       }
     }
@@ -1277,6 +1579,7 @@ function toolRegistrations(environment, context, bus) {
         applyHostPrincipal(trace, hostPrincipal);
         prepared = prepareCall(entry, raw, environment.accounts, environment.plans);
         trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
         try {
           const resolved = await rulesOf(context, callContext.sessionID);
           effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
@@ -1290,15 +1593,25 @@ function toolRegistrations(environment, context, bus) {
         environment.telemetry.requireWritable(entry);
         const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal);
         recorded = true;
+        recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
         const text = textAnswerOf(value);
         return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
       } catch (error) {
         if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
-        const failure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`);
+        const rawFailure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`);
+        const problem = inputProblemOf(rawFailure);
+        const failure = recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure);
         if (!recorded) {
           try {
-            environment.telemetry.record({ entry, door, trace, outcome: failure.code, durationMs: performance.now() - started });
+            environment.telemetry.record({
+              entry,
+              door,
+              trace,
+              outcome: failure.code,
+              durationMs: performance.now() - started,
+              ...problem === void 0 ? {} : { problem }
+            });
           } catch {
           }
         }

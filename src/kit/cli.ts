@@ -9,6 +9,7 @@
  *   plugin-kit release <v>    checks, changelog, version, one commit, one tag; CI publishes it
  *   plugin-kit supported      this plugin's SUPPORTED.md row
  *   plugin-kit forbidden      app names, main-branch links, secrets, grant emails
+ *   plugin-kit friction       summarise local plugin.refused@1 and tool.friction@1 spools
  *
  * Every command runs from a plugin directory, or with --dir. The kit is a devDependency: it is never bundled into a
  * plugin, and it calls `src/conformance.ts` for every check instead of keeping a check of its own.
@@ -19,6 +20,7 @@ import { runCheck } from "./check.ts"
 import { loadConformance, runConformance } from "./conformance.ts"
 import { runDocs } from "./docs.ts"
 import { runForbidden } from "./forbidden.ts"
+import { runFriction } from "./friction.ts"
 import { runHosts } from "./hosts.ts"
 import { runRecord } from "./record.ts"
 import { runRelease } from "./release.ts"
@@ -27,7 +29,7 @@ import type { CommandContext, ConformanceRunner, Git } from "./types.ts"
 import { KitError } from "./types.ts"
 
 /** The commands, for help and for a typo's next step. */
-export const COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden"] as const
+export const COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction"] as const
 export type Command = (typeof COMMANDS)[number]
 
 /** The process's `git`: its exit code, stdout and stderr, never a throw for a failing command. */
@@ -64,6 +66,7 @@ Commands:
   release <version>         checks, changelog section, version, one commit and one tag
   supported                 print this plugin's SUPPORTED.md row
   forbidden                 check app names, main-branch links, secrets and grant emails
+  friction                  summarise local plugin.refused@1 and tool.friction@1 spools
 
 Options:
   --dir <path>              the plugin directory (default: the working directory)
@@ -194,6 +197,8 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
         return await runSupported(context, { wave: flag(parsed, "wave"), status: flag(parsed, "status") })
       case "forbidden":
         return await runForbidden(context)
+      case "friction":
+        return await runFriction(context)
     }
   } catch (error) {
     if (context.json) io.stdout(`${JSON.stringify(errorObject(error), null, 2)}\n`)

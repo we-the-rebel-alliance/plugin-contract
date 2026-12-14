@@ -29,6 +29,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 | `release <version>` | checks, then a local 0.0.x tag; CI publishes the GitHub release | `--dry-run`, `--json` |
 | `supported` | this plugin's row for `SUPPORTED.md` | `--wave <name>`, `--status <state>`, `--json` |
 | `forbidden` | app identifiers, `main`-branch links, secrets and real emails in verified grant cases | `--json` |
+| `friction` | summarise local `$XDG_DATA_HOME/opencode/plugin-data/<plugin>/events.jsonl` spools without PII | `--json` |
 
 `check` does not typecheck, build or run the plugin's unit tests: those are the plugin's own commands, and its CI runs
 them beside the kit. T0 and T1 are hard gates (plugin standard §0.2 rule 8); a conformance call that throws becomes a
@@ -241,6 +242,7 @@ is how this package's tests run every command without a network or a repository.
 | `COMMANDS`, `HELP`, `main`, `Command`, `MainOptions`, `KitError` | the binary's command table, its help, and the programmatic entry |
 | `checkPlugin`, `forbiddenFindings`, `ForbiddenOptions`, `loadConformance`, `ConformanceOptions`, `ConformanceReport`, `ConformanceRunner`, `Finding` | the checks the kit runs without spawning a process |
 | `SUPPORTED_HEADERS`, `supportedCells`, `supportedRow` | the `SUPPORTED.md` columns and the row `supported` prints, as a program builds it |
+| `defaultPluginDataDir`, `formatFrictionSummary`, `summarizeFriction`, `FrictionCluster`, `FrictionSummary`, `RefusalCluster` | local PII-free spool summary for `plugin.refused@1` and `tool.friction@1` |
 | `redactText`, `redactValue` | the fixture redaction `record` applies |
 | `KIT_BUNDLE_MARKER` | the marker that catches the kit bundled into a plugin |
 | `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.5.1 host harness |

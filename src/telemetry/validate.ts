@@ -95,6 +95,23 @@ function validateDeclaredFields(data: Readonly<Record<string, unknown>>, declare
           problems.push(`${dotPath}: must be ${field.type}`)
           return
         }
+        if (field.type === "string" && typeof node === "string") {
+          if (field.enum !== undefined && !field.enum.includes(node)) {
+            problems.push(`${dotPath}: must be one of ${field.enum.join(", ")}`)
+            return
+          }
+          if (field.pattern !== undefined) {
+            try {
+              if (!new RegExp(field.pattern, "u").test(node)) {
+                problems.push(`${dotPath}: does not match pattern ${field.pattern}`)
+                return
+              }
+            } catch {
+              problems.push(`${dotPath}: field declares an invalid pattern`)
+              return
+            }
+          }
+        }
         if (!hasChildren.has(pointer) || field.type !== "object") return
       }
     }

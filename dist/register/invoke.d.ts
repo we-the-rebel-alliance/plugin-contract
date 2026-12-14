@@ -4,6 +4,7 @@ import { type HostPrincipal, type ResourceTokenIntegrationContext } from "../cre
 import type { Bus } from "../bus.js";
 import { type Manifest } from "../manifest.js";
 import { type PlanReservation, type PlanStore } from "./plans.js";
+import { type Refusal } from "./errors.js";
 import { type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.js";
 import type { CallTrace, RegisterTelemetry } from "./telemetry.js";
 /** Host-asserted principal or per-call resolver passed on `RegisterContext` by the host. */
@@ -36,10 +37,18 @@ export interface CallEnvironment {
     readonly integration?: ResourceTokenIntegrationContext | undefined;
     /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
     readonly principal?: HostPrincipalSource | undefined;
+    /** Consecutive `INPUT_INVALID` count per `(session, method)` for second-error friction nudges. */
+    readonly consecutiveInputInvalid: Map<string, number>;
 }
 export type BusReader = () => Bus;
 /** The handler table and account set, validated once at setup. */
 export declare function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry, telemetryWiring?: import("./telemetry.js").TelemetryWiring | undefined, options?: Readonly<Record<string, unknown>> | undefined, integration?: ResourceTokenIntegrationContext | undefined, principal?: HostPrincipalSource | undefined): CallEnvironment;
+/**
+ * Track consecutive `INPUT_INVALID` refusals per `(session, method)` and append the concise friction nudge on the
+ * second consecutive `INPUT_INVALID`. Never modifies `PERMISSION_DENIED`.
+ */
+export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): undefined;
+export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Refusal;
 /** Resolve the host-asserted principal for a call, strictly from the host context. */
 export declare function resolveHostPrincipal(environment: CallEnvironment, input: {
     readonly sessionID: string;
@@ -50,6 +59,7 @@ export declare function resolveHostPrincipal(environment: CallEnvironment, input
 export interface PreparedCall {
     readonly input: Record<string, unknown>;
     readonly account: string;
+    readonly intent?: string | undefined;
     readonly reservation?: PlanReservation;
     readonly plan?: unknown;
 }

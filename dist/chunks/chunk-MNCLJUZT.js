@@ -1,8 +1,8 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   SHORTFALL_FIXES,
   redactReason
-} from "./chunk-RWO4SPLJ.js";
+} from "./chunk-5554D5C7.js";
 
 // src/internal/shortfall.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

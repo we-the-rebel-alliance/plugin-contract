@@ -290,6 +290,11 @@
             "description": "The one method Code Mode sends on every turn. None by default.",
             "type": "boolean",
             "const": true
+          },
+          "intent": {
+            "description": "True for an evidence-gated escape-hatch method that accepts a short intent string.",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [

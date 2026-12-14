@@ -54,7 +54,7 @@ export type {
 } from "./telemetry/definition.ts"
 export { createEvent } from "./telemetry/envelope.ts"
 export type { CreateEventInput, TelemetrySource } from "./telemetry/envelope.ts"
-export { createEventLog } from "./telemetry/log.ts"
+export { createEventLog, DEFAULT_SPOOL_MAX_BYTES } from "./telemetry/log.ts"
 export type {
   AppendAuditInput,
   EventLog,

@@ -1,44 +1,44 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   resolveParams,
   resolveSince
-} from "./chunk-ZCWTHY4C.js";
+} from "./chunk-WFYKRSSN.js";
 import {
   pick,
   pickProblemsForOutput
-} from "./chunk-FS755GRV.js";
+} from "./chunk-AGV2JYD6.js";
 import {
   shortfallOf
-} from "./chunk-SPVUUPG7.js";
+} from "./chunk-MNCLJUZT.js";
 import {
   detailRules,
   grantCovers,
   methodAction,
   probeRules,
   sessionRules
-} from "./chunk-HTDCFARX.js";
+} from "./chunk-INF3JSUS.js";
 import {
   findMethod,
   findSource,
   maxBytesOf
-} from "./chunk-LRP6JOZX.js";
+} from "./chunk-CRKWQGT4.js";
 import {
   checkOutput,
   isOutputName
-} from "./chunk-KNCORY2W.js";
+} from "./chunk-2IFEUSWB.js";
 import {
   ERROR_CODES,
   PAGE,
   errorCodeOf,
   probeResultProblems,
   resultProblems
-} from "./chunk-JN5DW4SU.js";
+} from "./chunk-J4AW6BTH.js";
 import {
   canonicalScope
-} from "./chunk-7X5ATUPA.js";
+} from "./chunk-MZ7ZHIDB.js";
 import {
   DEFAULT_ALIAS
-} from "./chunk-R2IIDSOU.js";
+} from "./chunk-5DBZAMN5.js";
 
 // src/internal/account-input.ts
 function accountInput(installed, account) {

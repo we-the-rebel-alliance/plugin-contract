@@ -1,18 +1,18 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-N6MPFKM2.js";
+} from "./chunk-WXFY7NWY.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-KNCORY2W.js";
+} from "./chunk-2IFEUSWB.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
   FACT_TYPES,
   isEventKindIn
-} from "./chunk-JN5DW4SU.js";
+} from "./chunk-J4AW6BTH.js";
 import {
   _enum,
   array,
@@ -28,7 +28,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-7RS3VU57.js";
+} from "./chunk-EQFFIINW.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -54,7 +54,7 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunk-SCC75W7U.js";
+} from "./chunk-GMS36M74.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -228,9 +228,11 @@ var methodItem = strictObject({
   plans: literal(true).optional().describe("The method dry-runs a change and answers { planId, method }."),
   commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
   effect: _enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
-  pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default.")
+  pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
+  intent: literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string.")
 }).superRefine((value, context) => {
   if (value.plans === true && value.commits !== void 0) context.addIssue({ code: "custom", path: ["commits"], message: "a method either plans a change or commits one, not both" });
+  if (value.commits !== void 0 && value.intent === true) context.addIssue({ code: "custom", path: ["intent"], message: "a commit method takes only { planId } and cannot declare intent" });
   if (value.commits !== void 0 && !METHOD_NAME.test(value.commits)) {
     context.addIssue({ code: "custom", path: ["commits"], message: "must name a declared method" });
   }
@@ -410,12 +412,12 @@ var normalizedMCPTool = (tool) => tool.replace(/[^A-Za-z0-9_-]/g, "_").toLowerCa
 var guestToolsField = array(string().regex(METHOD_NAME, { error: "must be a tool name such as done" })).max(64).describe("Tools a plugin's helper adds on another machine, such as the guest's done tool. They are names for T0, not methods this plugin registers.");
 var methodsField = record(methodName, methodItem).superRefine((methods, context) => {
   const wildcard = methods["mcp:*"];
-  for (const field of ["description", "input"]) {
+  for (const field of ["description", "input", "intent"]) {
     if (wildcard?.[field] === void 0) continue;
     context.addIssue({
       code: "custom",
       path: ["mcp:*", field],
-      message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field === "description" ? "description" : "input schema"}; put it on an mcp:<tool> row`
+      message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field === "description" ? "description" : field === "input" ? "input schema" : "intent flag"}; put it on an mcp:<tool> row`
     });
   }
   const groups = /* @__PURE__ */ new Map();

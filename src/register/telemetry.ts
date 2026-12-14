@@ -27,7 +27,7 @@ import {
   type TelemetrySource,
   type TelemetrySubject,
 } from "../telemetry.ts"
-import { refusal, RegisterError } from "./errors.ts"
+import { refusal, RegisterError, type InputProblem } from "./errors.ts"
 import type { Door, MethodEntry } from "./handlers.ts"
 
 export { defaultEventLogPath }
@@ -67,6 +67,7 @@ export interface CallTrace {
   app?: string | undefined
   host?: string | undefined
   requestId?: string | undefined
+  intent?: string | undefined
 }
 
 /** One finished call, as the recorder takes it. */
@@ -81,6 +82,8 @@ export interface CallEvent {
   readonly value?: unknown
   /** True when returning a cached idempotent replay of an already-completed commit. */
   readonly replayed?: boolean | undefined
+  /** Sanitized Zod/contract input validation details when `outcome` is an input refusal. */
+  readonly problem?: InputProblem | undefined
 }
 
 /** The recorder one registration holds. */
@@ -94,6 +97,7 @@ export interface RegisterTelemetry {
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
 const SAFE_TEXT_MAX = 128
+const INTENT_MAX = 200
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 const CURRENCY_RE = /^[a-z]{3}$/
 
@@ -103,6 +107,14 @@ function safeText(value: string, fallback: string): string {
   const plainText = text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
   if (plainText === "") return fallback
   return plainText.length > SAFE_TEXT_MAX ? plainText.slice(0, SAFE_TEXT_MAX) : plainText
+}
+
+function safeIntent(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  if (secretKinds(value).length > 0) return "redacted"
+  const plainText = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
+  if (plainText === "") return undefined
+  return plainText.length > INTENT_MAX ? plainText.slice(0, INTENT_MAX) : plainText
 }
 
 function nonEmpty(value: unknown): string | undefined {
@@ -414,7 +426,17 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
           outcome: call.outcome,
           duration_ms: Math.max(0, Math.round(call.durationMs)),
         }
+        const intent = safeIntent(call.trace.intent)
+        if (intent !== undefined) fields["intent"] = intent
         if (type === "plugin.read") fields["count"] = countOf(call.value)
+        if (isRefusal && call.problem !== undefined) {
+          fields["problem_code"] = call.problem.code
+          fields["problem_path"] = call.problem.path
+          fields["problem_count"] = call.problem.count
+          if (call.problem.unknownKeys !== undefined && call.problem.unknownKeys.length > 0) {
+            fields["unknown_keys"] = call.problem.unknownKeys
+          }
+        }
 
         const event = createEvent({
           type,

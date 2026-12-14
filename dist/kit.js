@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-QO2YE4JE.js";
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-E43I6Q5C.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -13,39 +13,41 @@ import {
   renderGeneratedDocs,
   runAutomation,
   waitForActivation
-} from "./chunks/chunk-XYRYGZIX.js";
-import "./chunks/chunk-EZNG7S5P.js";
-import "./chunks/chunk-ITNAD5UE.js";
-import "./chunks/chunk-L6VRTKXS.js";
-import "./chunks/chunk-ZCWTHY4C.js";
-import "./chunks/chunk-FS755GRV.js";
-import "./chunks/chunk-SPVUUPG7.js";
-import "./chunks/chunk-HTDCFARX.js";
+} from "./chunks/chunk-IB5F2XER.js";
+import "./chunks/chunk-EXUXA465.js";
+import "./chunks/chunk-NW6INXUY.js";
+import "./chunks/chunk-RU6DYIBM.js";
+import "./chunks/chunk-WFYKRSSN.js";
+import "./chunks/chunk-AGV2JYD6.js";
+import "./chunks/chunk-MNCLJUZT.js";
+import "./chunks/chunk-INF3JSUS.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-LRP6JOZX.js";
-import "./chunks/chunk-N6MPFKM2.js";
-import "./chunks/chunk-KNCORY2W.js";
+} from "./chunks/chunk-CRKWQGT4.js";
+import "./chunks/chunk-WXFY7NWY.js";
+import "./chunks/chunk-2IFEUSWB.js";
 import {
   eventHash
-} from "./chunks/chunk-JN5DW4SU.js";
-import "./chunks/chunk-7X5ATUPA.js";
-import "./chunks/chunk-RWO4SPLJ.js";
-import "./chunks/chunk-ERTRCEQ5.js";
-import "./chunks/chunk-R2IIDSOU.js";
-import "./chunks/chunk-M3MLTHAK.js";
-import "./chunks/chunk-DRHSU3LQ.js";
-import "./chunks/chunk-7RS3VU57.js";
+} from "./chunks/chunk-J4AW6BTH.js";
+import "./chunks/chunk-MZ7ZHIDB.js";
+import "./chunks/chunk-5554D5C7.js";
+import {
+  TELEMETRY_EVENT_SCHEMA
+} from "./chunks/chunk-C6YQQ5FR.js";
+import "./chunks/chunk-5DBZAMN5.js";
+import "./chunks/chunk-MZ4EC5PL.js";
+import "./chunks/chunk-VCHBUJ74.js";
+import "./chunks/chunk-EQFFIINW.js";
 import {
   FLOOR_OPENCODE,
   TESTED_OPENCODE
-} from "./chunks/chunk-SCC75W7U.js";
+} from "./chunks/chunk-GMS36M74.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-4K3SASVI.js";
-import "./chunks/chunk-FNUAQW3N.js";
+} from "./chunks/chunk-TFYGHWKR.js";
+import "./chunks/chunk-3QWWYJFQ.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
@@ -1078,6 +1080,143 @@ async function runConformance(context, options = {}) {
   return report.ok ? 0 : 1;
 }
 
+// src/kit/friction.ts
+import { existsSync as existsSync3, readdirSync as readdirSync4, readFileSync as readFileSync4 } from "node:fs";
+import { homedir } from "node:os";
+import { join as join8 } from "node:path";
+var MAX_CLUSTER_ROWS = 20;
+var SAFE_CELL_MAX = 64;
+function defaultPluginDataDir() {
+  const data = process.env["XDG_DATA_HOME"] || join8(homedir(), ".local", "share");
+  return join8(data, "opencode", "plugin-data");
+}
+function safeCell(value, fallback = "-") {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.replace(/[\u0000-\u001f\u007f|]+/g, " ").trim();
+  if (trimmed === "") return fallback;
+  if (secretKinds(trimmed).length > 0) return "redacted";
+  return trimmed.length > SAFE_CELL_MAX ? trimmed.slice(0, SAFE_CELL_MAX) : trimmed;
+}
+function pluginFromSource(source, fallbackDir) {
+  const match = /^(?:plugin|host|service|client):\/\/([^/]+)/.exec(source);
+  if (match?.[1] !== void 0) {
+    try {
+      return safeCell(decodeURIComponent(match[1]), fallbackDir);
+    } catch {
+      return safeCell(match[1], fallbackDir);
+    }
+  }
+  return safeCell(fallbackDir, "unknown");
+}
+function summarizeFriction(dataDir = defaultPluginDataDir()) {
+  if (!existsSync3(dataDir)) {
+    return { filesRead: 0, refusalEvents: 0, frictionEvents: 0, refusals: [], friction: [] };
+  }
+  const refusalMap = /* @__PURE__ */ new Map();
+  const frictionMap = /* @__PURE__ */ new Map();
+  let filesRead = 0;
+  let refusalEvents = 0;
+  let frictionEvents = 0;
+  let entries;
+  try {
+    entries = readdirSync4(dataDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch {
+    return { filesRead: 0, refusalEvents: 0, frictionEvents: 0, refusals: [], friction: [] };
+  }
+  for (const dirName of entries) {
+    const spoolPath = join8(dataDir, dirName, "events.jsonl");
+    if (!existsSync3(spoolPath)) continue;
+    let raw;
+    try {
+      raw = readFileSync4(spoolPath, "utf8");
+    } catch {
+      continue;
+    }
+    filesRead += 1;
+    const lines = raw.split("\n");
+    for (const line of lines) {
+      if (line.trim() === "") continue;
+      let parsed;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const checked = TELEMETRY_EVENT_SCHEMA.check(parsed);
+      if (!checked.ok) continue;
+      const event = checked.value;
+      if (event.type === "plugin.refused@1") {
+        refusalEvents += 1;
+        const plugin = pluginFromSource(event.source, dirName);
+        const method = safeCell(event.data["method"]);
+        const outcome = safeCell(event.data["outcome"]);
+        const problem_code = safeCell(event.data["problem_code"]);
+        const problem_path = safeCell(event.data["problem_path"]);
+        const key = `${plugin}\0${method}\0${outcome}\0${problem_code}\0${problem_path}`;
+        const existing = refusalMap.get(key);
+        if (existing !== void 0) existing.count += 1;
+        else refusalMap.set(key, { plugin, method, outcome, problem_code, problem_path, count: 1 });
+      } else if (event.type === "tool.friction@1") {
+        frictionEvents += 1;
+        const plugin = safeCell(event.data["plugin"], safeCell(event.data["service"], pluginFromSource(event.source, dirName)));
+        const tool = safeCell(event.data["tool"]);
+        const category = safeCell(event.data["category"]);
+        const operation = safeCell(event.data["operation"]);
+        const param = safeCell(event.data["param"]);
+        const error_code = safeCell(event.data["error_code"]);
+        const key = `${plugin}\0${tool}\0${category}\0${operation}\0${param}\0${error_code}`;
+        const existing = frictionMap.get(key);
+        if (existing !== void 0) existing.count += 1;
+        else frictionMap.set(key, { plugin, tool, category, operation, param, error_code, count: 1 });
+      }
+    }
+  }
+  const refusals = [...refusalMap.values()].sort((a, b) => b.count - a.count || a.plugin.localeCompare(b.plugin) || a.method.localeCompare(b.method) || a.outcome.localeCompare(b.outcome) || a.problem_code.localeCompare(b.problem_code) || a.problem_path.localeCompare(b.problem_path)).slice(0, MAX_CLUSTER_ROWS);
+  const friction = [...frictionMap.values()].sort((a, b) => b.count - a.count || a.plugin.localeCompare(b.plugin) || a.tool.localeCompare(b.tool) || a.category.localeCompare(b.category) || a.operation.localeCompare(b.operation) || a.param.localeCompare(b.param) || a.error_code.localeCompare(b.error_code)).slice(0, MAX_CLUSTER_ROWS);
+  return { filesRead, refusalEvents, frictionEvents, refusals, friction };
+}
+function formatFrictionSummary(summary) {
+  if (summary.refusals.length === 0 && summary.friction.length === 0) {
+    return `No plugin.refused@1 or tool.friction@1 clusters found (${summary.filesRead} spool file(s) scanned).
+`;
+  }
+  const lines = [
+    `Local tool friction summary (${summary.filesRead} spool file(s), ${summary.refusalEvents} refusal(s), ${summary.frictionEvents} friction report(s)):`
+  ];
+  if (summary.refusals.length > 0) {
+    lines.push(
+      "",
+      "### Top plugin.refused@1 clusters",
+      "",
+      "| Plugin | Method | Outcome | Problem code | Problem path | Count |",
+      "|---|---|---|---|---|---:|"
+    );
+    for (const row of summary.refusals) {
+      lines.push(`| ${row.plugin} | ${row.method} | ${row.outcome} | ${row.problem_code} | ${row.problem_path} | ${row.count} |`);
+    }
+  }
+  if (summary.friction.length > 0) {
+    lines.push(
+      "",
+      "### Top tool.friction@1 clusters",
+      "",
+      "| Plugin | Tool | Category | Operation | Param | Error code | Count |",
+      "|---|---|---|---|---|---|---:|"
+    );
+    for (const row of summary.friction) {
+      lines.push(`| ${row.plugin} | ${row.tool} | ${row.category} | ${row.operation} | ${row.param} | ${row.error_code} | ${row.count} |`);
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+async function runFriction(context, options = {}) {
+  const summary = summarizeFriction(options.dataDir);
+  context.io.stdout(context.json ? `${JSON.stringify(summary, null, 2)}
+` : formatFrictionSummary(summary));
+  return 0;
+}
+
 // src/kit/hosts.ts
 var HOSTS = Object.freeze([TESTED_OPENCODE, FLOOR_OPENCODE]);
 function formatHosts(hosts2 = HOSTS) {
@@ -1091,7 +1230,7 @@ async function runHosts(context) {
 }
 
 // src/kit/record.ts
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 var PLACEHOLDER = {
   secret: "<redacted:secret>",
   email: "<redacted:email>",
@@ -1265,7 +1404,7 @@ function fixtureAliases(value) {
   return Array.isArray(aliases) ? aliases.filter((alias) => typeof alias === "string") : [];
 }
 async function runRecord(context, options) {
-  const file = join8(context.dir, FIXTURE_FILE);
+  const file = join9(context.dir, FIXTURE_FILE);
   const report = recordReport(options.check ? { ok: true, findings: [] } : await (await context.conformance()).runConformance(context.dir, { record: true }));
   const display = relativePath(context.dir, file);
   const read = fixtureAt(file, display);
@@ -1300,7 +1439,7 @@ function printResult(context, findings, options, file, changed, report, state) {
 }
 
 // src/kit/release.ts
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 var VERSION = /^0\.0\.\d+$/;
 var tagOf = (version) => `v${version}`;
 function isReleaseVersion(version) {
@@ -1320,7 +1459,7 @@ function prepared(plugin, version) {
       fix: `Prepare the release in its pull request: set package.json and package-lock.json to ${version}, then run release again.`
     });
   }
-  const changelog = readText(join9(plugin.dir, "CHANGELOG.md"));
+  const changelog = readText(join10(plugin.dir, "CHANGELOG.md"));
   if (changelog === void 0) {
     findings.push({ id: "KIT_RELEASE.changelog", level: "error", path: "CHANGELOG.md", message: "CHANGELOG.md is missing", fix: `Add a "## [${version}]" section in the release pull request.` });
   } else if (!hasChangelogSection(changelog, version)) {
@@ -1451,7 +1590,7 @@ async function runSupported(context, options = {}) {
 }
 
 // src/kit/cli.ts
-var COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden"];
+var COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction"];
 var defaultGit = (args, directory) => new Promise((done) => {
   execFile("git", [...args], { cwd: directory, encoding: "utf8" }, (error, stdout, stderr) => {
     const numeric = error === null ? 0 : Number(error.code);
@@ -1472,6 +1611,7 @@ Commands:
   release <version>         checks, changelog section, version, one commit and one tag
   supported                 print this plugin's SUPPORTED.md row
   forbidden                 check app names, main-branch links, secrets and grant emails
+  friction                  summarise local plugin.refused@1 and tool.friction@1 spools
 
 Options:
   --dir <path>              the plugin directory (default: the working directory)
@@ -1590,6 +1730,8 @@ async function main(argv, options = {}) {
         return await runSupported(context, { wave: flag(parsed, "wave"), status: flag(parsed, "status") });
       case "forbidden":
         return await runForbidden(context);
+      case "friction":
+        return await runFriction(context);
     }
   } catch (error) {
     if (context.json) io.stdout(`${JSON.stringify(errorObject(error), null, 2)}
@@ -1625,13 +1767,16 @@ export {
   createAutomation,
   createCodeMode,
   createHost,
+  defaultPluginDataDir,
   forbiddenFindings,
+  formatFrictionSummary,
   loadConformance,
   main,
   mcpAddress,
   redactText,
   redactValue,
   runAutomation,
+  summarizeFriction,
   supportedCells,
   supportedRow,
   waitForActivation

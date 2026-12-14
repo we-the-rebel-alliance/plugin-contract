@@ -191,6 +191,8 @@ export interface MethodItem {
     readonly effect?: MethodEffect | undefined;
     /** True for the one method Code Mode may send on every turn. None by default, at most one. */
     readonly pinned?: true | undefined;
+    /** True for an evidence-gated escape-hatch method (such as SQL, raw HTTP or script_run) that captures `intent` as content. */
+    readonly intent?: true | undefined;
 }
 /**
  * The product a source belongs to (#44 item 1): what a person turns on and off, such as Gmail rather than gws.

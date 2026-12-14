@@ -24,7 +24,7 @@ describe("plugin-kit's command line", () => {
   test("prints the commands for --help, and names the next step for a typo", async () => {
     const help = await run(["--help"])
     assert.equal(help.code, 0)
-    for (const command of ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden"]) assert.match(help.out, new RegExp(command))
+    for (const command of ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction"]) assert.match(help.out, new RegExp(command))
     const typo = await run(["chek"])
     assert.equal(typo.code, 2)
     assert.match(typo.err, /KIT_USAGE: "chek" is not a command\. Next step: /)
@@ -306,5 +306,81 @@ describe("the plugin-kit package entry", () => {
     assert.match(readFileSync(bin, "utf8"), /from "\.\.\/dist\/kit\.js"/)
     assert.notEqual(statSync(bin).mode & 0o111, 0, "bin/plugin-kit.js is executable")
     assert.equal(execFileSync(process.execPath, [bin, "hosts"], { encoding: "utf8" }), "[2.5.1, 2.4.5]\n")
+  })
+
+  test("friction summarises local plugin.refused@1 and tool.friction@1 spools without PII", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const dataHome = mkdtempSync(join(tmpdir(), "plugin-kit-friction-"))
+    const previous = process.env["XDG_DATA_HOME"]
+    process.env["XDG_DATA_HOME"] = dataHome
+    try {
+      const demoDir = join(dataHome, "opencode", "plugin-data", "demo")
+      mkdirSync(demoDir, { recursive: true })
+      const lines = [
+        JSON.stringify({
+          specversion: "1.0",
+          id: "00000000-0000-4000-8000-000000000001",
+          time: "2026-12-14T10:00:00.000Z",
+          type: "plugin.refused@1",
+          source: "plugin://demo/0.1.0",
+          subjects: { acct: "mailto:secret@example.test", session: "ses_private_1" },
+          data: {
+            method: "events_list",
+            method_class: "read",
+            effect: "none",
+            account: "work",
+            consumer: "build",
+            allowed_by: "rule",
+            outcome: "INPUT_INVALID",
+            duration_ms: 4,
+            problem_code: "invalid_type",
+            problem_path: "/cursor",
+            problem_count: 1,
+            unknown_keys: ["CANARY_PRIVATE_KEY"],
+          },
+        }),
+        JSON.stringify({
+          specversion: "1.0",
+          id: "00000000-0000-4000-8000-000000000002",
+          time: "2026-12-14T10:01:00.000Z",
+          type: "tool.friction@1",
+          source: "plugin://nova/0.1.0",
+          subjects: { acct: "mailto:secret@example.test" },
+          data: {
+            service: "demo",
+            plugin: "demo",
+            tool: "demo_events_list",
+            category: "confusing_schema",
+            operation: "search",
+            param: "cursor",
+            error_code: "INPUT_INVALID",
+            note: "CANARY_FREE_TEXT_NOTE",
+          },
+        }),
+      ]
+      writeFileSync(join(demoDir, "events.jsonl"), `${lines.join("\n")}\n`)
+
+      const textRes = await run(["friction"])
+      assert.equal(textRes.code, 0)
+      assert.match(textRes.out, /### Top plugin\.refused@1 clusters/)
+      assert.match(textRes.out, /\| demo \| events_list \| INPUT_INVALID \| invalid_type \| \/cursor \| 1 \|/)
+      assert.match(textRes.out, /### Top tool\.friction@1 clusters/)
+      assert.match(textRes.out, /\| demo \| demo_events_list \| confusing_schema \| search \| cursor \| INPUT_INVALID \| 1 \|/)
+      assert.equal(textRes.out.includes("secret@example.test"), false)
+      assert.equal(textRes.out.includes("CANARY_PRIVATE_KEY"), false)
+      assert.equal(textRes.out.includes("CANARY_FREE_TEXT_NOTE"), false)
+
+      const jsonRes = await run(["friction", "--json"])
+      assert.equal(jsonRes.code, 0)
+      const parsed = JSON.parse(jsonRes.out) as { filesRead: number; refusals: { count: number }[]; friction: { count: number }[] }
+      assert.equal(parsed.filesRead, 1)
+      assert.equal(parsed.refusals[0]?.count, 1)
+      assert.equal(parsed.friction[0]?.count, 1)
+    } finally {
+      if (previous === undefined) delete process.env["XDG_DATA_HOME"]
+      else process.env["XDG_DATA_HOME"] = previous
+      rmSync(dataHome, { recursive: true, force: true })
+    }
   })
 })

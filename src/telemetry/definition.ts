@@ -48,6 +48,8 @@ export interface BrickCatalogueField {
   readonly type: TelemetryFieldType
   readonly class: TelemetryFieldClass
   readonly pseudonym?: PseudonymKind | undefined
+  readonly enum?: readonly string[] | undefined
+  readonly pattern?: string | undefined
 }
 
 /** One event entry in a v2 brick catalogue (`telemetry/catalogue.json`). */
@@ -160,10 +162,31 @@ const fieldSchema = z
     type: z.enum(TELEMETRY_FIELD_TYPES),
     class: z.enum(TELEMETRY_FIELD_CLASSES),
     pseudonym: z.enum(PSEUDONYM_KINDS).optional(),
+    enum: z.array(z.string().min(1)).min(1).optional(),
+    pattern: z.string().min(1).optional(),
   })
   .superRefine((field, context) => {
     if (field.class !== "personal" && field.pseudonym !== undefined) {
       context.addIssue({ code: "custom", path: ["pseudonym"], message: "pseudonym may only be set on a personal field" })
+    }
+    if (field.enum !== undefined) {
+      if (field.class !== "metadata" || field.type !== "string") {
+        context.addIssue({ code: "custom", path: ["enum"], message: "enum may only be set on a metadata string field" })
+      }
+      if (new Set(field.enum).size !== field.enum.length) {
+        context.addIssue({ code: "custom", path: ["enum"], message: "enum must not repeat a value" })
+      }
+    }
+    if (field.pattern !== undefined) {
+      if (field.class !== "metadata" || field.type !== "string") {
+        context.addIssue({ code: "custom", path: ["pattern"], message: "pattern may only be set on a metadata string field" })
+      } else {
+        try {
+          new RegExp(field.pattern, "u")
+        } catch {
+          context.addIssue({ code: "custom", path: ["pattern"], message: "pattern must be a valid regular expression" })
+        }
+      }
     }
   })
 
@@ -342,6 +365,7 @@ const CALL_FIELDS: readonly BrickCatalogueField[] = [
   { pointer: "/allowed_by", type: "string", class: "metadata" },
   { pointer: "/outcome", type: "string", class: "metadata" },
   { pointer: "/duration_ms", type: "number", class: "metadata" },
+  { pointer: "/intent", type: "string", class: "content" },
 ]
 
 const ACCOUNT_FIELDS: readonly BrickCatalogueField[] = [
@@ -377,7 +401,13 @@ export const PLUGIN_CATALOGUE: BrickCatalogue = freezeCatalogue({
       type: "plugin.refused@1",
       stage: "s1",
       summary: "One plugin call was refused with a contract error code.",
-      fields: CALL_FIELDS,
+      fields: [
+        ...CALL_FIELDS,
+        { pointer: "/problem_code", type: "string", class: "metadata", pattern: "^[a-z0-9_]{1,48}$" },
+        { pointer: "/problem_path", type: "string", class: "metadata" },
+        { pointer: "/problem_count", type: "number", class: "metadata" },
+        { pointer: "/unknown_keys", type: "array", class: "content" },
+      ],
     },
   ],
 })

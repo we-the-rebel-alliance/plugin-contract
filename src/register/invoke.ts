@@ -8,10 +8,10 @@ import { resolveCredential, resourceToken, type AccountCredentialValue, type Hos
 import type { Bus } from "../bus.ts"
 import { manifestHash, type Manifest } from "../manifest.ts"
 import { planStore, type PlanReservation, type PlanStore } from "./plans.ts"
-import { refusal, refusalOf, refuse, RegisterError, reasonOf, type Refusal } from "./errors.ts"
+import { attachInputProblem, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
 import { methodEntries, type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.ts"
 import type { CallTrace, RegisterTelemetry } from "./telemetry.ts"
-import { validate, validateCommitInput, validatePlanAnswer } from "./validate.ts"
+import { validate, validateCommitInput, validatePlanAnswer, validateWithDetails } from "./validate.ts"
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -44,6 +44,8 @@ export interface CallEnvironment {
   readonly integration?: ResourceTokenIntegrationContext | undefined
   /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
   readonly principal?: HostPrincipalSource | undefined
+  /** Consecutive `INPUT_INVALID` count per `(session, method)` for second-error friction nudges. */
+  readonly consecutiveInputInvalid: Map<string, number>
 }
 
 export type BusReader = () => Bus
@@ -75,7 +77,32 @@ export function prepare(
     options,
     integration,
     principal,
+    consecutiveInputInvalid: new Map(),
   }
+}
+
+const INPUT_INVALID_TRACK_LIMIT = 1000
+
+/**
+ * Track consecutive `INPUT_INVALID` refusals per `(session, method)` and append the concise friction nudge on the
+ * second consecutive `INPUT_INVALID`. Never modifies `PERMISSION_DENIED`.
+ */
+export function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): undefined
+export function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Refusal
+export function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal | undefined): Refusal | undefined {
+  if (sessionID === "" || sessionID === "unknown") return failure
+  const key = `${sessionID}\0${method}`
+  if (failure === undefined || failure.code !== "INPUT_INVALID") {
+    environment.consecutiveInputInvalid.delete(key)
+    return failure
+  }
+  const next = (environment.consecutiveInputInvalid.get(key) ?? 0) + 1
+  if (!environment.consecutiveInputInvalid.has(key) && environment.consecutiveInputInvalid.size >= INPUT_INVALID_TRACK_LIMIT) {
+    const oldest = environment.consecutiveInputInvalid.keys().next().value
+    if (oldest !== undefined) environment.consecutiveInputInvalid.delete(oldest)
+  }
+  environment.consecutiveInputInvalid.set(key, next)
+  return next >= 2 ? withFrictionNudge(failure) : failure
 }
 
 /** Resolve the host-asserted principal for a call, strictly from the host context. */
@@ -87,37 +114,80 @@ export async function resolveHostPrincipal(
   return typeof environment.principal === "function" ? await environment.principal(input) : environment.principal
 }
 
-function checkedInput(entry: MethodEntry, raw: unknown): { readonly input: Record<string, unknown>; readonly account: unknown } {
-  if (!plain(raw)) refuse("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes.")
+function checkedInput(entry: MethodEntry, raw: unknown): { readonly input: Record<string, unknown>; readonly account: unknown; readonly intent?: string | undefined } {
+  if (!plain(raw)) {
+    throw new RegisterError(
+      attachInputProblem(refusal("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes."), {
+        code: "invalid_type",
+        path: "/",
+        count: 1,
+      }),
+    )
+  }
   const input = { ...raw }
   const account = input["account"]
   if (entry.item.commits !== undefined) {
     if (Object.hasOwn(input, "account")) {
-      throw new RegisterError(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }; the grant names the account`, "Remove account from the commit input."))
+      throw new RegisterError(
+        attachInputProblem(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }; the grant names the account`, "Remove account from the commit input."), {
+          code: "unrecognized_keys",
+          path: "/",
+          count: 1,
+          unknownKeys: ["account"],
+        }),
+      )
     }
     const checked = validateCommitInput(input)
-    if (!checked.ok) throw new RegisterError(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }: ${checked.problems.join("; ")}`, "Call the planning method, then pass the planId it answers."))
+    if (!checked.ok) {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }: ${checked.problems.join("; ")}`, "Call the planning method, then pass the planId it answers."),
+          checked.problem,
+        ),
+      )
+    }
     return { input: checked.value, account: undefined }
   }
   if (Object.hasOwn(input, "account")) {
-    if (entry.item.accounts !== "optional") refuse("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one.")
+    if (entry.item.accounts !== "optional") {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one."),
+          { code: "unrecognized_keys", path: "/", count: 1, unknownKeys: ["account"] },
+        ),
+      )
+    }
     delete input["account"]
   }
-  const checked = validate(entry.input, input)
-  if (!checked.ok) throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s input breaks its schema: ${checked.problems.join("; ")}`, "Pass only the input the method's schema describes."))
-  return { input: checked.value as Record<string, unknown>, account }
+  const checked = validateWithDetails(entry.input, input)
+  if (!checked.ok) {
+    throw new RegisterError(
+      attachInputProblem(
+        refusal("INPUT_INVALID", `${entry.name}'s input breaks its schema: ${checked.problems.join("; ")}`, "Pass only the input the method's schema describes."),
+        checked.problem,
+      ),
+    )
+  }
+  const parsed = { ...(checked.value as Record<string, unknown>) }
+  let intent: string | undefined
+  if (entry.item.intent === true && typeof parsed["intent"] === "string") {
+    intent = parsed["intent"]
+    delete parsed["intent"]
+  }
+  return { input: parsed, account, ...(intent === undefined ? {} : { intent }) }
 }
 
 /** A call's input and the account it resolves to, before any handler runs. */
 export interface PreparedCall {
   readonly input: Record<string, unknown>
   readonly account: string
+  readonly intent?: string | undefined
   readonly reservation?: PlanReservation
   readonly plan?: unknown
 }
 
 export function prepareCall(entry: MethodEntry, raw: unknown, accounts: readonly AccountProfile[], plans: PlanStore): PreparedCall {
-  const { input, account } = checkedInput(entry, raw)
+  const { input, account, intent } = checkedInput(entry, raw)
   if (entry.item.commits !== undefined) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : ""
     const plan = plans.reserve(planId, entry.name)
@@ -133,7 +203,7 @@ export function prepareCall(entry: MethodEntry, raw: unknown, accounts: readonly
   }
   const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true as const, alias: DEFAULT_ALIAS }
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next))
-  return { input, account: resolved.alias }
+  return { input, account: resolved.alias, ...(intent === undefined ? {} : { intent }) }
 }
 
 export function checkedOutput(entry: MethodEntry, value: unknown): unknown {

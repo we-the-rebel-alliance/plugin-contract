@@ -518,6 +518,13 @@ describe("the manifest", () => {
     has(manifest((m) => (m.guestTools = ["status"])), "also a declared method")
   })
 
+  test("methods may declare intent: true, except on commits and mcp:*", () => {
+    assert.deepEqual(problems(manifest((m) => (m.methods.list_channels.intent = true))), [])
+    assert.deepEqual(problems(manifest((m) => (m.methods["mcp:sql"] = { class: "read", intent: true }))), [])
+    has(manifest((m) => (m.methods.send_message.intent = true)), "capabilities.methods.send_message.intent")
+    has(manifest((m) => (m.methods["mcp:*"] = { class: "read", intent: true })), "capabilities.methods.mcp:*.intent")
+  })
+
   test("every problem names its path from capabilities, and manifestProblems returns them", () => {
     const found = problems(manifest((m) => (m.methods.send_message.class = "nope")))
     assert.ok(found.every((problem) => problem.startsWith("capabilities.")), found.join("\n"))

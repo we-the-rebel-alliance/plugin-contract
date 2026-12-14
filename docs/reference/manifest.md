@@ -180,6 +180,7 @@ One table covers every callable, so a consumer knows how risky a call is before 
 | `commits` | The planning method this method commits. It then takes only `{ planId }`. |
 | `effect` | A narrowing of `access`: `ask` or `deny`, never `allow`. |
 | `pinned` | `true` for the one method Code Mode sends on every turn. |
+| `intent` | `true` for an evidence-gated escape-hatch method (such as SQL, raw HTTP or `script_run`) that accepts a short `intent` string captured only in `content`. |
 
 A plugin fills `description` and `input` from its tool definitions at build time, so an app can show how to call a method
 before the provider is connected. On a register method, `T1.methods` checks each declared value against the live tool.

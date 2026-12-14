@@ -12,7 +12,7 @@ export { ACCOUNT_CATALOGUE, BRICK_CATALOGUE_SCHEMA, catalogueEvent, catalogueEve
 export type { BrickCatalogue, BrickCatalogueEvent, BrickCatalogueField, BrickCatalogueProblem, BrickCatalogueResult, BrickCatalogueRule, EventContentLevel, EventStage, ParsedEventType, PluginEventType, TelemetryCatalogue, TelemetryEvent, TelemetryFieldClass, TelemetryFieldType, } from "./telemetry/definition.js";
 export { createEvent } from "./telemetry/envelope.js";
 export type { CreateEventInput, TelemetrySource } from "./telemetry/envelope.js";
-export { createEventLog } from "./telemetry/log.js";
+export { createEventLog, DEFAULT_SPOOL_MAX_BYTES } from "./telemetry/log.js";
 export type { AppendAuditInput, EventLog, EventLogAppendAuditResult, EventLogAppendResult, EventLogOptions, } from "./telemetry/log.js";
 export { attributeMap, fromOtlpLogRecord, legacyShape, logRecords, textOf, toOtlpExportRequest, toOtlpLogRecord, } from "./telemetry/otlp.js";
 export type { DecodedOtlpRecord, LegacyWireShape, OtlpAnyValue, OtlpExportLogsServiceRequest, OtlpKeyValue, OtlpLogRecord, } from "./telemetry/otlp.js";

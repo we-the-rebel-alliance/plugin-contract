@@ -64,6 +64,11 @@ const SAMPLE: Readonly<Record<string, unknown>> = {
   outcome: "ok",
   duration_ms: 42,
   count: 12,
+  intent: "read recent messages",
+  problem_code: "invalid_type",
+  problem_path: "/cursor",
+  problem_count: 1,
+  unknown_keys: ["extra"],
   state: "ready",
   reason: "the provider answered",
 }
@@ -463,5 +468,114 @@ describe("the local spool log", () => {
     const second = eventOf(catalogueEvents(TELEMETRY_CATALOGUE)[1]!)
     assert.equal(log.append(second).ok, true)
     assert.deepEqual(createEventLog({ path }).read(), [first, second])
+  })
+
+  test("enforces enum and pattern constraints on metadata string fields in catalogue and validateEvent", () => {
+    const constrained: BrickCatalogue = {
+      format: 1,
+      namespace: "plugin.slack",
+      events: [
+        {
+          type: "plugin.slack.friction_check@1",
+          stage: "s2",
+          fields: [
+            { pointer: "/category", type: "string", class: "metadata", enum: ["confusing_schema", "misleading_error"] },
+            { pointer: "/tool", type: "string", class: "metadata", pattern: "^[a-z0-9_]{1,48}$" },
+          ],
+        },
+      ],
+    }
+    assert.deepEqual(validateBrickCatalogue(constrained), { ok: true })
+    const validConstrained = createEvent({
+      type: "plugin.slack.friction_check@1",
+      source: source(),
+      fields: { category: "confusing_schema", tool: "events_list" },
+      traceparent: TRACEPARENT,
+      catalogue: constrained,
+    })
+    assert.equal(validateEvent(validConstrained, constrained).ok, true)
+
+    assert.equal(
+      validateEvent({ ...validConstrained, data: { category: "arbitrary_canary", tool: "events_list" } }, constrained).ok,
+      false,
+    )
+    assert.equal(
+      validateEvent({ ...validConstrained, data: { category: "confusing_schema", tool: "Bad Tool!" } }, constrained).ok,
+      false,
+    )
+    assert.equal(
+      validateBrickCatalogue({
+        format: 1,
+        namespace: "plugin.slack",
+        events: [
+          {
+            type: "plugin.slack.bad@1",
+            stage: "s1",
+            fields: [{ pointer: "/note", type: "string", class: "content", enum: ["a"] }],
+          },
+        ],
+      }).ok,
+      false,
+    )
+    assert.equal(
+      validateBrickCatalogue({
+        format: 1,
+        namespace: "plugin.slack",
+        events: [
+          {
+            type: "plugin.slack.bad@1",
+            stage: "s1",
+            fields: [{ pointer: "/tool", type: "string", class: "metadata", pattern: "[" }],
+          },
+        ],
+      }).ok,
+      false,
+    )
+  })
+
+  test("enforces maxBytes spool cap, emits telemetry.dropped@1, and never evicts audit.record@1 or cost.line@2", (t) => {
+    const path = join(temporary(t), "bounded.jsonl")
+    const costFixture = JSON.parse(readFileSync(join(ROOT, "telemetry", "contract", "fixtures", "sender", "cost-line.json"), "utf8"))
+    const log = createEventLog({ path, maxBytes: 2600 })
+
+    const audit = log.appendAudit({
+      source: source(),
+      traceparent: TRACEPARENT,
+      record: {
+        chain: "plugin:slack",
+        at: "2026-12-03T16:12:01.000Z",
+        actor: { kind: "agent", id: "build" },
+        on_behalf_of: null,
+        action: "plugin.slack.send_message",
+        resource: { type: "plugin_method", id: "slack.send_message:work" },
+        outcome: "allowed",
+        reason: null,
+        request_id: "req_bounded_0001",
+      },
+    })
+    assert.equal(audit.ok, true)
+    assert.equal(log.append(costFixture.event).ok, true)
+
+    const template = eventOf(catalogueEvents(TELEMETRY_CATALOGUE)[0]!)
+    for (let i = 0; i < 12; i += 1) {
+      assert.equal(
+        log.append({
+          ...template,
+          id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+          data: { ...template.data, count: i },
+        }).ok,
+        true,
+      )
+    }
+
+    const size = readFileSync(path).byteLength
+    assert.ok(size <= 2600, `spool size ${size} exceeded 2600`)
+    const events = createEventLog({ path, maxBytes: 2600 }).read()
+    assert.ok(events.some((e) => e.type === "audit.record@1"), "audit.record@1 is never evicted")
+    assert.ok(events.some((e) => e.type === "cost.line@2"), "cost.line@2 is never evicted")
+    const dropped = events.filter((e) => e.type === "telemetry.dropped@1")
+    assert.equal(dropped.length, 1)
+    assert.equal(dropped[0]!.data["reason"], "spool_max_bytes")
+    assert.ok(Number(dropped[0]!.data["count"]) >= 1)
   })
 })

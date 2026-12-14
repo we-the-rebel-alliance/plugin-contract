@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
 import {
   ACCOUNT_CATALOGUE,
   AUDIT_RECORD_SCHEMA,
@@ -9,6 +9,7 @@ import {
   CORE_CATALOGUE,
   COST_LINE_FIELDS,
   COST_LINE_SCHEMA,
+  DEFAULT_SPOOL_MAX_BYTES,
   EVENT_STAGES,
   EVENT_TYPE_PATTERN,
   GENESIS_PREV_HASH,
@@ -54,7 +55,7 @@ import {
   validateCostLine,
   validateEvent,
   verifyAuditChain
-} from "./chunks/chunk-ERTRCEQ5.js";
+} from "./chunks/chunk-C6YQQ5FR.js";
 import {
   PSEUDONYM_KINDS,
   SUBJECT_KINDS,
@@ -68,11 +69,11 @@ import {
   stripTraceHeaders,
   traceHeaders,
   traceIdOf
-} from "./chunks/chunk-M3MLTHAK.js";
-import "./chunks/chunk-DRHSU3LQ.js";
-import "./chunks/chunk-7RS3VU57.js";
-import "./chunks/chunk-4K3SASVI.js";
-import "./chunks/chunk-FNUAQW3N.js";
+} from "./chunks/chunk-MZ4EC5PL.js";
+import "./chunks/chunk-VCHBUJ74.js";
+import "./chunks/chunk-EQFFIINW.js";
+import "./chunks/chunk-TFYGHWKR.js";
+import "./chunks/chunk-3QWWYJFQ.js";
 export {
   ACCOUNT_CATALOGUE,
   AUDIT_RECORD_SCHEMA,
@@ -83,6 +84,7 @@ export {
   CORE_CATALOGUE,
   COST_LINE_FIELDS,
   COST_LINE_SCHEMA,
+  DEFAULT_SPOOL_MAX_BYTES,
   EVENT_STAGES,
   EVENT_TYPE_PATTERN,
   GENESIS_PREV_HASH,

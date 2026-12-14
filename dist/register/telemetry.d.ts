@@ -2,6 +2,7 @@ import type { HostPrincipal } from "../credentials.js";
 import { defaultEventLogPath } from "../internal/data-path.js";
 import type { Manifest } from "../manifest.js";
 import { type AuditPrincipal } from "../telemetry.js";
+import { type InputProblem } from "./errors.js";
 import type { Door, MethodEntry } from "./handlers.js";
 export { defaultEventLogPath };
 /** How a call was allowed. */
@@ -39,6 +40,7 @@ export interface CallTrace {
     app?: string | undefined;
     host?: string | undefined;
     requestId?: string | undefined;
+    intent?: string | undefined;
 }
 /** One finished call, as the recorder takes it. */
 export interface CallEvent {
@@ -52,6 +54,8 @@ export interface CallEvent {
     readonly value?: unknown;
     /** True when returning a cached idempotent replay of an already-completed commit. */
     readonly replayed?: boolean | undefined;
+    /** Sanitized Zod/contract input validation details when `outcome` is an input refusal. */
+    readonly problem?: InputProblem | undefined;
 }
 /** The recorder one registration holds. */
 export interface RegisterTelemetry {

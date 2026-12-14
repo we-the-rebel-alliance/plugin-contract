@@ -6,7 +6,7 @@
  * `sha256(canonical_json(row without hash))` and failing closed when the spool cannot be written.
  */
 import { randomUUID } from "node:crypto"
-import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, writeSync } from "node:fs"
+import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { GENESIS_PREV_HASH, sealAuditRecord, type AuditRecord, type AuditRecordInput } from "./audit.ts"
 import { CONTRACT_CATALOGUES, type EventContentLevel, type TelemetryCatalogue, type TelemetryEvent } from "./definition.ts"
@@ -14,12 +14,17 @@ import { createEvent, type TelemetrySource } from "./envelope.ts"
 import type { TelemetrySubject } from "./subject.ts"
 import { validateEvent } from "./validate.ts"
 
+/** Default local spool size cap (256 MiB, per `TELEMETRY_SPOOL_MAX_BYTES`). */
+export const DEFAULT_SPOOL_MAX_BYTES = 256 * 1024 * 1024
+
 /** Where the spool lives and which catalogue(s) it validates against. */
 export interface EventLogOptions {
   /** The JSON Lines spool file. Its parent directory is created when missing. */
   readonly path: string
   /** Catalogue(s) to validate against; `CONTRACT_CATALOGUES` by default. */
   readonly catalogue?: TelemetryCatalogue | undefined
+  /** Hard byte limit for the spool file. Defaults to `TELEMETRY_SPOOL_MAX_BYTES` env var or 256 MiB. */
+  readonly maxBytes?: number | undefined
 }
 
 /** Input to `appendAudit`: one unsealed audit entry (its `seq`, `prev_hash` and `hash` are filled by the log). */
@@ -157,27 +162,184 @@ export function createEventLog(options: EventLogOptions): EventLog {
     }
   }
 
-  function writeLine(line: string): boolean {
+  function resolveMaxBytes(): number {
+    if (typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0) {
+      return Math.floor(options.maxBytes)
+    }
+    const raw = process.env["TELEMETRY_SPOOL_MAX_BYTES"]
+    if (raw !== undefined && raw.trim() !== "") {
+      const parsed = Number(raw)
+      if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed)
+    }
+    return DEFAULT_SPOOL_MAX_BYTES
+  }
+
+  function isProtected(type: string): boolean {
+    return type === "audit.record@1" || type === "cost.line@2"
+  }
+
+  function isSpoolDroppedEvent(event: TelemetryEvent): boolean {
+    return event.type === "telemetry.dropped@1" && event.data["reason"] === "spool_max_bytes"
+  }
+
+  function droppedLineFor(source: string, count: number): { readonly line: string; readonly bytes: number } | undefined {
+    const candidate: TelemetryEvent = {
+      specversion: "1.0",
+      id: randomUUID(),
+      time: new Date().toISOString(),
+      type: "telemetry.dropped@1",
+      source,
+      data: { count, reason: "spool_max_bytes" },
+    }
+    const checked = validateEvent(candidate, catalogue)
+    if (!checked.ok) return undefined
+    const line = `${JSON.stringify(checked.value)}\n`
+    return { line, bytes: Buffer.byteLength(line, "utf8") }
+  }
+
+  function writeAtomic(lines: readonly string[]): boolean {
+    const tmpPath = `${path}.tmp.${process.pid}.${randomUUID()}`
+    let fd: number | undefined
+    try {
+      const existed = existsSync(path)
+      fd = openSync(tmpPath, "w", 0o600)
+      try {
+        fchmodSync(fd, 0o600)
+      } catch {
+        // Non-POSIX filesystems may omit fchmod.
+      }
+      const bytes = Buffer.from(lines.join(""), "utf8")
+      let offset = 0
+      while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset)
+      fsyncSync(fd)
+      closeSync(fd)
+      fd = undefined
+      renameSync(tmpPath, path)
+      if (!existed) syncDirectory(dirname(path))
+      return true
+    } catch {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd)
+        } catch {
+          // Ignore close failure on error cleanup.
+        }
+      }
+      try {
+        rmSync(tmpPath, { force: true })
+      } catch {
+        // Ignore temp cleanup failure.
+      }
+      return false
+    }
+  }
+
+  function appendLineDirect(line: string): boolean {
+    const created = !existsSync(path)
+    const fd = openSync(path, "a", 0o600)
+    try {
+      try {
+        fchmodSync(fd, 0o600)
+      } catch {
+        // Non-POSIX filesystems may omit fchmod.
+      }
+      const bytes = Buffer.from(line, "utf8")
+      let offset = 0
+      while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    if (created) syncDirectory(dirname(path))
+    return true
+  }
+
+  function writeBounded(event: TelemetryEvent, line: string): boolean {
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
       repairTornTail(path)
-      const created = !existsSync(path)
-      const fd = openSync(path, "a", 0o600)
-      try {
-        try {
-          fchmodSync(fd, 0o600)
-        } catch {
-          // Non-POSIX filesystems may omit fchmod.
-        }
-        const bytes = Buffer.from(line)
-        let offset = 0
-        while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset)
-        fsyncSync(fd)
-      } finally {
-        closeSync(fd)
+      const maxBytes = resolveMaxBytes()
+      const lineBytes = Buffer.byteLength(line, "utf8")
+      const currentSize = existsSync(path) ? statSync(path).size : 0
+      if (currentSize + lineBytes <= maxBytes) {
+        return appendLineDirect(line)
       }
-      if (created) syncDirectory(dirname(path))
-      return true
+
+      const existing = readAll()
+      const entries: { readonly index: number; readonly event: TelemetryEvent; readonly line: string; readonly bytes: number }[] = []
+      let priorDropped = 0
+      for (const item of existing) {
+        if (isSpoolDroppedEvent(item)) {
+          const prevCount = typeof item.data["count"] === "number" && Number.isFinite(item.data["count"]) ? item.data["count"] : 1
+          priorDropped += prevCount
+          continue
+        }
+        const itemLine = `${JSON.stringify(item)}\n`
+        entries.push({ index: entries.length, event: item, line: itemLine, bytes: Buffer.byteLength(itemLine, "utf8") })
+      }
+
+      const protectedEntries = entries.filter((item) => isProtected(item.event.type))
+      const evictableEntries = entries.filter((item) => !isProtected(item.event.type))
+      const protectedBytes = protectedEntries.reduce((sum, item) => sum + item.bytes, 0)
+
+      const newIsProtected = isProtected(event.type)
+      let keepNew = newIsProtected
+      let newlyDropped = 0
+
+      if (!newIsProtected) {
+        const minMarker = droppedLineFor(event.source, priorDropped + evictableEntries.length + 1)
+        const minMarkerBytes = minMarker?.bytes ?? 0
+        if (protectedBytes + lineBytes + minMarkerBytes <= maxBytes || protectedBytes + lineBytes <= maxBytes) {
+          keepNew = true
+        } else {
+          keepNew = false
+          newlyDropped += 1
+        }
+      }
+
+      // Keep newest evictable entries that fit alongside protected entries, new entry (if kept), and dropped marker.
+      const keptEvictable = [...evictableEntries]
+      let evictableBytes = keptEvictable.reduce((sum, item) => sum + item.bytes, 0)
+      const newBytes = keepNew ? lineBytes : 0
+
+      while (keptEvictable.length > 0) {
+        const totalDropped = priorDropped + newlyDropped
+        const marker = totalDropped > 0 ? droppedLineFor(event.source, totalDropped) : undefined
+        const markerBytes = marker?.bytes ?? 0
+        if (protectedBytes + evictableBytes + newBytes + markerBytes <= maxBytes) break
+        const oldest = keptEvictable.shift()!
+        evictableBytes -= oldest.bytes
+        newlyDropped += 1
+      }
+
+      // Check once more if adding the dropped marker pushes a non-protected new event over maxBytes.
+      let totalDropped = priorDropped + newlyDropped
+      let marker = totalDropped > 0 ? droppedLineFor(event.source, totalDropped) : undefined
+      if (!newIsProtected && keepNew && marker !== undefined && protectedBytes + evictableBytes + newBytes + marker.bytes > maxBytes) {
+        if (keptEvictable.length === 0) {
+          keepNew = false
+          newlyDropped += 1
+          totalDropped = priorDropped + newlyDropped
+          marker = droppedLineFor(event.source, totalDropped)
+        }
+      }
+
+      const keptSet = new Set(keptEvictable.map((item) => item.index))
+      const outLines: string[] = []
+      for (const item of entries) {
+        if (isProtected(item.event.type) || keptSet.has(item.index)) {
+          outLines.push(item.line)
+        }
+      }
+      if (keepNew) outLines.push(line)
+      if (marker !== undefined) {
+        const currentTotal = outLines.reduce((sum, item) => sum + Buffer.byteLength(item, "utf8"), 0)
+        if (currentTotal + marker.bytes <= maxBytes || newIsProtected) {
+          if (currentTotal + marker.bytes <= maxBytes) outLines.push(marker.line)
+        }
+      }
+
+      return writeAtomic(outLines)
     } catch {
       return false
     }
@@ -210,7 +372,7 @@ export function createEventLog(options: EventLogOptions): EventLog {
       } catch {
         return { ok: false, reason: "invalid", problems: ["the event is not JSON"] }
       }
-      if (!writeLine(line)) return { ok: false, reason: "unavailable" }
+      if (!writeBounded(checked.value, line)) return { ok: false, reason: "unavailable" }
       if (checked.value.type === "audit.record@1") {
         loadChains()
         const row = checked.value.data as unknown as AuditRecord
@@ -248,7 +410,7 @@ export function createEventLog(options: EventLogOptions): EventLog {
       } catch {
         return { ok: false, reason: "invalid", problems: ["the audit event is not JSON"] }
       }
-      if (!writeLine(line)) return { ok: false, reason: "unavailable" }
+      if (!writeBounded(event, line)) return { ok: false, reason: "unavailable" }
       chains.set(sealed.chain, { seq: sealed.seq, hash: sealed.hash })
       return { ok: true, id: event.id, record: sealed }
     },

@@ -11,8 +11,10 @@
  */
 import * as z from "zod"
 import type { Checked } from "../internal/checked.ts"
+import { secretKinds } from "../internal/secrets.ts"
 import type { JsonSchema } from "../manifest.ts"
 import { problemsOf } from "../internal/validator.ts"
+import type { InputProblem } from "./errors.ts"
 
 /**
  * The public plan answer (contract §6 and §8): the `planId` the register minted, the method that commits it, and the
@@ -102,6 +104,198 @@ export function validate(schema: JsonSchema, value: unknown): Checked<unknown> {
   return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) }
 }
 
+const KNOWN_PROBLEM_CODES = new Set([
+  "invalid_type",
+  "too_big",
+  "too_small",
+  "invalid_format",
+  "not_multiple_of",
+  "unrecognized_keys",
+  "invalid_union",
+  "invalid_key",
+  "invalid_element",
+  "invalid_value",
+  "custom",
+])
+
+const UNKNOWN_KEYS_LIMIT = 20
+const UNKNOWN_KEY_MAX_CHARS = 128
+
+function sanitizeUnknownKey(raw: string): string {
+  if (secretKinds(raw).length > 0) return "redacted"
+  const clean = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
+  if (clean === "") return "redacted"
+  return clean.length > UNKNOWN_KEY_MAX_CHARS ? clean.slice(0, UNKNOWN_KEY_MAX_CHARS) : clean
+}
+
+function escapePathSegment(segment: string): string {
+  return segment.replaceAll("~", "~0").replaceAll("/", "~1")
+}
+
+function resolvePointer(root: JsonSchema, pointer: string): JsonSchema | undefined {
+  if (!pointer.startsWith("#/")) return undefined
+  let current: unknown = root
+  for (const part of pointer.slice(2).split("/")) {
+    if (!plain(current)) return undefined
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~")
+    if (!Object.hasOwn(current, decoded)) return undefined
+    current = current[decoded]
+  }
+  return plain(current) ? current : undefined
+}
+
+function expandSchemas(root: JsonSchema, schemas: readonly JsonSchema[], seen: Set<JsonSchema> = new Set()): JsonSchema[] {
+  const out: JsonSchema[] = []
+  for (const schema of schemas) {
+    if (seen.has(schema)) continue
+    seen.add(schema)
+    if (typeof schema["$ref"] === "string") {
+      const target = resolvePointer(root, schema["$ref"])
+      if (target !== undefined) out.push(...expandSchemas(root, [target], seen))
+    }
+    let hasComposite = false
+    for (const key of ["allOf", "anyOf", "oneOf"] as const) {
+      const branches = schema[key]
+      if (!Array.isArray(branches)) continue
+      hasComposite = true
+      const subSchemas = branches.filter(plain)
+      out.push(...expandSchemas(root, subSchemas, seen))
+    }
+    if (!hasComposite || plain(schema["properties"]) || plain(schema["items"]) || Array.isArray(schema["prefixItems"])) {
+      out.push(schema)
+    }
+  }
+  return out
+}
+
+function stepDeclaredProperty(root: JsonSchema, current: readonly JsonSchema[], key: string): JsonSchema[] {
+  const next: JsonSchema[] = []
+  for (const schema of expandSchemas(root, current)) {
+    const props = schema["properties"]
+    if (plain(props) && Object.hasOwn(props, key)) {
+      const child = props[key]
+      if (plain(child)) next.push(child)
+    }
+  }
+  return next
+}
+
+function stepArrayIndex(root: JsonSchema, current: readonly JsonSchema[], index: number): { readonly matched: boolean; readonly next: JsonSchema[] } {
+  let matched = false
+  const next: JsonSchema[] = []
+  for (const schema of expandSchemas(root, current)) {
+    const isArray =
+      schema["type"] === "array" ||
+      (Array.isArray(schema["type"]) && schema["type"].includes("array")) ||
+      plain(schema["items"]) ||
+      Array.isArray(schema["prefixItems"])
+    if (!isArray) continue
+    matched = true
+    const prefix = schema["prefixItems"]
+    if (Array.isArray(prefix) && index >= 0 && index < prefix.length && plain(prefix[index])) {
+      next.push(prefix[index] as JsonSchema)
+    } else if (plain(schema["items"])) {
+      next.push(schema["items"] as JsonSchema)
+    }
+  }
+  return { matched, next }
+}
+
+/** Plain issue shape extracted from zod without exposing zod types in `.d.ts`. */
+export interface ValidationIssue {
+  readonly code: string
+  readonly path: readonly PropertyKey[]
+  readonly keys?: readonly unknown[] | undefined
+}
+
+/**
+ * Extract closed `problem_code`, schema-declared `problem_path`, `problem_count`, and content-only `unknown_keys`
+ * from Zod issues against a JSON Schema. Never leaks agent-invented keys into `problem_path`.
+ */
+export function extractInputProblem(schema: JsonSchema, issues: readonly ValidationIssue[]): InputProblem {
+  const unknownSet = new Set<string>()
+  const addUnknown = (raw: string): void => {
+    if (unknownSet.size >= UNKNOWN_KEYS_LIMIT) return
+    unknownSet.add(sanitizeUnknownKey(raw))
+  }
+
+  let firstPath = "/"
+  for (let i = 0; i < issues.length; i += 1) {
+    const issue = issues[i]!
+    const safeSegments: string[] = []
+    let current: JsonSchema[] = [schema]
+    let stopped = false
+
+    for (const segment of issue.path) {
+      if (typeof segment === "number") {
+        const stepped = stepArrayIndex(schema, current, segment)
+        if (!stepped.matched) {
+          stopped = true
+          break
+        }
+        safeSegments.push(String(segment))
+        current = stepped.next
+        continue
+      }
+      if (typeof segment === "string") {
+        const next = stepDeclaredProperty(schema, current, segment)
+        if (next.length === 0) {
+          addUnknown(segment)
+          stopped = true
+          break
+        }
+        safeSegments.push(escapePathSegment(segment))
+        current = next
+        continue
+      }
+      stopped = true
+      break
+    }
+
+    if (!stopped && issue.code === "unrecognized_keys" && "keys" in issue && Array.isArray(issue.keys)) {
+      for (const key of issue.keys) {
+        if (typeof key === "string") addUnknown(key)
+      }
+    }
+
+    if (i === 0) {
+      firstPath = safeSegments.length === 0 ? "/" : `/${safeSegments.join("/")}`
+    }
+  }
+
+  const rawCode = issues[0]?.code ?? "invalid_value"
+  const code = KNOWN_PROBLEM_CODES.has(rawCode) ? rawCode : "invalid_value"
+  const unknownKeys = unknownSet.size > 0 ? [...unknownSet] : undefined
+  return {
+    code,
+    path: firstPath,
+    count: Math.max(1, issues.length),
+    ...(unknownKeys === undefined ? {} : { unknownKeys }),
+  }
+}
+
+/** Validate `value` against `schema`, returning sanitized `InputProblem` details on failure. */
+export function validateWithDetails(
+  schema: JsonSchema,
+  value: unknown,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly problems: string[]; readonly problem: InputProblem } {
+  const codec = codecOf(schema)
+  if (!codec.ok) {
+    return {
+      ok: false,
+      problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`],
+      problem: { code: "custom", path: "/", count: 1 },
+    }
+  }
+  const result = codec.codec.safeParse(value)
+  if (result.success) return { ok: true, value: result.data }
+  return {
+    ok: false,
+    problems: problemsOf(result.error),
+    problem: extractInputProblem(schema, result.error.issues),
+  }
+}
+
 /**
  * The plan handler's answer, checked: a committing method, the preview fields it carries, and no `planId`. Private
  * plan data is kept, because the commit handler receives the whole answer as `call.plan`.
@@ -115,16 +309,23 @@ export function validatePlanAnswer(value: unknown): Checked<Record<string, unkno
 }
 
 /** A commit's input, checked: exactly `{ planId }`. */
-export function validateCommitInput(value: unknown): Checked<{ planId: string }> {
+export function validateCommitInput(
+  value: unknown,
+): { readonly ok: true; readonly value: { planId: string } } | { readonly ok: false; readonly problems: string[]; readonly problem: InputProblem } {
   const result = commit.safeParse(value)
-  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) }
+  return result.success
+    ? { ok: true, value: result.data }
+    : { ok: false, problems: problemsOf(result.error), problem: extractInputProblem(COMMIT_INPUT, result.error.issues) }
 }
 
 /**
- * The tool's input schema: the handler's own, with `account` added for a method declared `accounts: "optional"`. A
- * method declared `accounts: "none"` must not declare one.
+ * The tool's input schema: the handler's own, with `account` added for a method declared `accounts: "optional"` and
+ * `intent` added for an escape-hatch method declared `intent: true`.
  */
-export function toolInputSchema(item: { readonly accounts?: "optional" | "none" | undefined; readonly commits?: string | undefined }, handlerInput: JsonSchema): JsonSchema {
+export function toolInputSchema(
+  item: { readonly accounts?: "optional" | "none" | undefined; readonly commits?: string | undefined; readonly intent?: true | undefined },
+  handlerInput: JsonSchema,
+): JsonSchema {
   // A commit takes exactly { planId }; the grant names the account, so no account property is added.
   if (item.commits !== undefined) return COMMIT_INPUT
   const base = handlerInput
@@ -138,6 +339,11 @@ export function toolInputSchema(item: { readonly accounts?: "optional" | "none" 
     properties["account"] = { type: "string", description: "The account alias, such as work; omit it when the plugin has one account." }
   } else if (declaresAccount) {
     throw new Error('register: a method with accounts: none cannot take an account; remove account from the handler\'s input schema')
+  }
+  const declaresIntent = Object.hasOwn(properties, "intent") || required.includes("intent")
+  if (item.intent === true) {
+    if (declaresIntent) throw new Error("register: a method with intent: true gets intent from the register; remove it from the handler's input schema")
+    properties["intent"] = { type: "string", minLength: 1, maxLength: 200, description: "Short statement of the goal for this escape-hatch call." }
   }
   return { ...base, type: "object", properties, ...(required.length === 0 ? {} : { required }) }
 }
