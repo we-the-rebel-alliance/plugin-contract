@@ -176,12 +176,18 @@ jobs:
       - run: node scripts/brand-guard.mjs --self-test
       - run: node scripts/brand-guard.mjs
 
+  repo-check:
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-repository-check.yml@master
+    with:
+      runner: boxd-public
+      kind: contract
+
   ci:
     name: ci
     # The required aggregate. It runs even when a job it needs failed or was cancelled, and fails unless every one of
     # them succeeded, so a skipped dependency can never pass the required check.
     if: always()
-    needs: [check, docs, supported, brand]
+    needs: [check, docs, supported, brand, repo-check]
     runs-on: boxd-public
     timeout-minutes: 5
     steps:
@@ -192,3 +198,4 @@ jobs:
           test "${{ needs.docs.result }}" = "success"
           test "${{ needs.supported.result }}" = "success"
           test "${{ needs.brand.result }}" = "success"
+          test "${{ needs.repo-check.result }}" = "success"
