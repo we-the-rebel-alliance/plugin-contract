@@ -50,7 +50,7 @@ interface App {
 interface PlanOracle {
   readonly account: string
   readonly method: string
-  readonly expiresAt: number
+  readonly maxExpiresAt: number
   executedCount: number
   completedResult?: unknown
 }
@@ -70,19 +70,27 @@ const appHost = host<App, Act, Reply, Snap>({
     let seq = 0
     const now = () => Number(ctx.clock!.nowMs())
     const store = planStore({ now, ttlMs: TTL_MS, mint: () => `plan_${++seq}` })
+    const recorded = new Map<string, { readonly account: string; readonly method: string }>()
     if (ctx.bug === "allow-concurrent-double-consume") {
-      // Planted mutant: reserve overlooks an active in-flight reservation when two commits race in the same tick.
+      // Planted mutant: reserve overlooks an active in-flight reservation while still checking method and account.
+      const originalRecord = store.record.bind(store)
       const originalReserve = store.reserve.bind(store)
-      const seen = new Set<string>()
+      const activeReserved = new Set<string>()
+      ;(store as { record: PlanStore["record"] }).record = (answer, account, method) => {
+        const res = originalRecord(answer, account, method)
+        if (res.ok) recorded.set(res.planId, { account, method })
+        return res
+      }
       ;(store as { reserve: PlanStore["reserve"] }).reserve = (planId, method) => {
-        if (seen.has(planId)) {
+        const meta = recorded.get(planId)
+        if (activeReserved.has(planId) && meta !== undefined && meta.method === method) {
           return {
             ok: true,
-            reservation: { planId, method, account: "work", answer: { method }, token: `bug-${++seq}` },
+            reservation: { planId, method, account: meta.account, answer: { method }, token: `bug-${++seq}` },
           }
         }
         const res = originalReserve(planId, method)
-        if (res.ok) seen.add(planId)
+        if (res.ok) activeReserved.add(planId)
         return res
       }
     }
@@ -96,7 +104,7 @@ const appHost = host<App, Act, Reply, Snap>({
       consumedHandles: new Map(),
     }
   },
-  act(app, a, ctx) {
+  async act(app, a, ctx) {
     if (a.op === "record") {
       const payload = a.oversized ? { method: a.method, blob: "x".repeat(PLAN_MAX_BYTES) } : { method: a.method, step: ++app.seq }
       const res = app.store.record(payload, a.account, a.method)
@@ -125,8 +133,11 @@ const appHost = host<App, Act, Reply, Snap>({
       if (handle === undefined) return { ok: false, code: "PLAN_INVALID" }
       const reservation = app.openHandles.get(handle)!
       const res = app.store.consume(reservation)
+      if (!res.ok) {
+        if (res.code === "PLAN_INVALID") app.openHandles.delete(handle)
+        return { ok: false, code: res.code, planId: reservation.planId, handle }
+      }
       app.openHandles.delete(handle)
-      if (!res.ok) return { ok: false, code: res.code }
       const replayed = res.replayedResult !== undefined
       app.consumedHandles.set(handle, { reservation, replayed })
       return {
@@ -157,7 +168,7 @@ const appHost = host<App, Act, Reply, Snap>({
       app.openHandles.delete(handle)
       return { ok: true, planId: reservation.planId, handle }
     }
-    ctx.clock!.advanceMs(a.ms)
+    await ctx.clock!.advanceMs(a.ms)
     return { ok: true }
   },
   observe(app) {
@@ -223,7 +234,7 @@ export default test<Act, State, { store: typeof appHost }>({
         w.state.plans[r.planId] = {
           account: a.account,
           method: a.method,
-          expiresAt: w.state.nowBeforeStep + TTL_MS,
+          maxExpiresAt: w.snapshots.store.nowMs + TTL_MS,
           executedCount: 0,
         }
       }
@@ -234,7 +245,7 @@ export default test<Act, State, { store: typeof appHost }>({
       const oracle = planId === undefined ? undefined : w.state.plans[planId]
       if (r.ok && r.handle !== undefined && planId !== undefined && oracle !== undefined) {
         // Source: src/register/plans.ts:132 (already-expired plan cannot be reserved)
-        assert(w.state.nowBeforeStep < oracle.expiresAt, "ttl-enforced", `expired ${planId} reserved at ${w.state.nowBeforeStep} >= ${oracle.expiresAt}`)
+        assert(w.state.nowBeforeStep < oracle.maxExpiresAt, "ttl-enforced", `expired ${planId} reserved at ${w.state.nowBeforeStep} >= ${oracle.maxExpiresAt}`)
         // Source: src/register/plans.ts:136 (method binding)
         assert(a.method === oracle.method, "method-and-account-bound", `reserved ${planId} for ${a.method}, expected ${oracle.method}`)
         assert(r.account === oracle.account, "method-and-account-bound", `account ${r.account} != ${oracle.account}`)
@@ -243,7 +254,7 @@ export default test<Act, State, { store: typeof appHost }>({
         assert(oracle.completedResult !== undefined || existingOpen === 0, "single-active-reservation", `double reservation on ${planId}`)
         w.state.handles[r.handle] = { planId, replayed: r.replayed === true }
       } else if (!r.ok && oracle !== undefined) {
-        if (w.state.nowBeforeStep >= oracle.expiresAt) {
+        if (w.state.nowBeforeStep >= oracle.maxExpiresAt) {
           // Source: src/register/plans.ts:102-105,132 (expired plan before step refuses PLAN_INVALID)
           assert(r.code === "PLAN_INVALID", "ttl-enforced", `expired plan returned ${r.code}`)
         }
@@ -253,13 +264,23 @@ export default test<Act, State, { store: typeof appHost }>({
     if (a.op === "consume") {
       if (r.ok && r.handle !== undefined && r.planId !== undefined) {
         const oracle = w.state.plans[r.planId]!
+        assert(w.state.nowBeforeStep < oracle.maxExpiresAt, "ttl-enforced", `consumed expired ${r.planId}`)
         if (r.replayed) {
           assert(oracle.completedResult !== undefined, "single-execution", `replayed ${r.planId} before completion`)
           assert(JSON.stringify(r.result) === JSON.stringify(oracle.completedResult), "single-execution", "replay mismatch")
         } else {
-          // Source: src/register/plans.ts:13-18 (plan executes at most once)
+          // Source: src/register/plans.ts:152-173 (plan executes at most once)
           oracle.executedCount += 1
           assert(oracle.executedCount === 1, "single-execution", `plan ${r.planId} executed ${oracle.executedCount} times`)
+        }
+      } else if (!r.ok && r.planId !== undefined) {
+        const oracle = w.state.plans[r.planId]
+        if (oracle !== undefined && w.state.nowBeforeStep >= oracle.maxExpiresAt) {
+          // Source: src/register/plans.ts:158-161 (expired reservation refuses PLAN_INVALID)
+          assert(r.code === "PLAN_INVALID", "ttl-enforced", `expired consume returned ${r.code}`)
+        }
+        if (r.code === "PLAN_INVALID" && r.handle !== undefined) {
+          delete w.state.handles[r.handle]
         }
       }
       return

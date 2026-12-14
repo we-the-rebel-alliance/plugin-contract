@@ -51,4 +51,5 @@ prove_model "verify-grant"
 prove_model "event-log"
 
 rm -rf target/tear/prove-*
+rmdir target/tear target 2>/dev/null || true
 git diff --exit-code

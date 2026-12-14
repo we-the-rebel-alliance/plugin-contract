@@ -4,7 +4,7 @@
  * Proves:
  * - `assert:audit-never-evicted`: committed `audit.record@1` and `cost.line@2` entries survive bounded compaction and reopens;
  * - `assert:audit-chain-valid`: `verifyAuditChain` passes with monotonic `seq` across torn-tail repairs and reopens;
- * - `assert:spool-bounded`: spool file stays within `maxBytes` when non-protected events trigger compaction.
+ * - `assert:spool-bounded`: spool file stays within `maxBytes` (or contains only protected audit/cost/dropped entries) whenever no unrepaired torn tail sits on disk.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -46,20 +46,21 @@ interface App {
   readonly bug?: string | undefined
   log: EventLog
   seq: number
-  readonly committedAudits: number[]
-  readonly committedCosts: string[]
 }
 
 interface State {
+  lastStep: number
+  corruptInStep: boolean
+  wroteInStep: boolean
+  tailDirty: boolean
   readonly expectedAudits: number[]
   readonly expectedCosts: string[]
   readonly maxBytes: number
-  compactedNonProtected: boolean
 }
 
 const SOURCE = { component: "demo", version: "1.0.0" }
 const TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
-const MAX_BYTES = 2400
+const MAX_BYTES = 3600
 
 function deterministicUuid(n: number): string {
   return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -78,8 +79,6 @@ const appHost = host<App, Act, Reply, Snap>({
       bug: ctx.bug,
       log,
       seq: 0,
-      committedAudits: [],
-      committedCosts: [],
     }
   },
   close(app) {
@@ -138,7 +137,6 @@ const appHost = host<App, Act, Reply, Snap>({
         },
       })
       if (!res.ok) return { ok: false }
-      app.committedAudits.push(res.record.seq)
       return { ok: true, seq: res.record.seq, id: res.id }
     }
     if (a.op === "appendCost") {
@@ -168,7 +166,6 @@ const appHost = host<App, Act, Reply, Snap>({
       const event = createEvent({ id, time: at, type: "cost.line@2", source: SOURCE, traceparent: TRACEPARENT, fields })
       const res = app.log.append(event)
       if (!res.ok) return { ok: false }
-      app.committedCosts.push(id)
       return { ok: true, id }
     }
     if (a.op === "corruptTail") {
@@ -201,11 +198,19 @@ export default test<Act, State, { spool: typeof appHost }>({
   concurrency: 2,
   bug: "drop-audit-on-compaction",
   hosts: { spool: appHost },
-  state: () => ({ expectedAudits: [], expectedCosts: [], maxBytes: MAX_BYTES, compactedNonProtected: false }),
+  state: () => ({
+    lastStep: 0,
+    corruptInStep: false,
+    wroteInStep: false,
+    tailDirty: false,
+    expectedAudits: [],
+    expectedCosts: [],
+    maxBytes: MAX_BYTES,
+  }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.spool
     const list: Choice<Act>[] = [
-      choice<Act>({ op: "appendRead" }, 4),
+      choice<Act>({ op: "appendRead" }, 5),
       choice<Act>({ op: "reopen" }),
       choice<Act>({ op: "corruptTail" }),
     ]
@@ -214,8 +219,16 @@ export default test<Act, State, { spool: typeof appHost }>({
     return list
   },
   act(w, a) {
-    if (a.op === "appendRead" && w.snapshots.spool.fileBytes + 300 > w.state.maxBytes) {
-      w.state.compactedNonProtected = true
+    if (w.state.lastStep !== w.step) {
+      w.state.lastStep = w.step
+      w.state.corruptInStep = false
+      w.state.wroteInStep = false
+    }
+    if (a.op === "corruptTail") {
+      w.state.corruptInStep = true
+      w.state.tailDirty = true
+    } else if (a.op === "appendRead" || a.op === "appendAudit" || a.op === "appendCost") {
+      w.state.wroteInStep = true
     }
     w.hosts.spool.send(a)
   },
@@ -224,10 +237,14 @@ export default test<Act, State, { spool: typeof appHost }>({
     if (!r.ok) return
     if (sent.action.op === "appendAudit" && r.seq !== undefined) w.state.expectedAudits.push(r.seq)
     if (sent.action.op === "appendCost" && r.id !== undefined) w.state.expectedCosts.push(r.id)
+    if (w.state.wroteInStep && !w.state.corruptInStep) {
+      // An append without a concurrent corruptTail repairs any prior torn tail before writing.
+      w.state.tailDirty = false
+    }
   },
   check(w) {
     const snap = w.snapshots.spool
-    // Source: src/telemetry/log.ts:174-176,307-339 (audit.record@1 and cost.line@2 are never evicted)
+    // Source: src/telemetry/log.ts:177-179,307-339 (audit.record@1 and cost.line@2 are never evicted)
     for (const seq of w.state.expectedAudits) {
       assert(snap.auditSeqs.includes(seq), "audit-never-evicted", `audit seq ${seq} missing from ${JSON.stringify(snap.auditSeqs)}`)
     }
@@ -236,9 +253,13 @@ export default test<Act, State, { spool: typeof appHost }>({
     }
     // Source: src/telemetry/audit.ts (verifyAuditChain holds across torn-tail repair & reopens)
     assert(snap.chainOk, "audit-chain-valid", "audit chain verification failed")
-    // Source: src/telemetry/log.ts:264-340 (bounded spool size)
-    if (w.state.compactedNonProtected && snap.droppedSeen) {
-      assert(snap.fileBytes <= w.state.maxBytes, "spool-bounded", `spool ${snap.fileBytes} > ${w.state.maxBytes}`)
+    // Source: src/telemetry/log.ts:264-340 (bounded spool size whenever no unrepaired torn tail sits on disk)
+    if (!w.state.tailDirty) {
+      assert(
+        snap.fileBytes <= w.state.maxBytes || snap.readsCount === 0,
+        "spool-bounded",
+        `spool ${snap.fileBytes} > ${w.state.maxBytes} with ${snap.readsCount} non-protected reads`,
+      )
     }
   },
 })

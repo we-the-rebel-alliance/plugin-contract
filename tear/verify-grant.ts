@@ -3,7 +3,7 @@
  *
  * Proves:
  * - `assert:single-use-jti`: two concurrent `verifyGrant` calls for the same `jti` accept at most once (`GRANT_REPLAYED` thereafter);
- * - `assert:expiry-enforced`: advancing past `exp + clockSkewSec` before a step begins rejects with `GRANT_EXPIRED`;
+ * - `assert:expiry-enforced`: advancing past `exp` before a step begins rejects with `GRANT_EXPIRED`;
  * - `assert:revoked-key-rejected`: revoking the signing `kid` before a step begins rejects with `GRANT_KEY_UNKNOWN`.
  */
 import { generateKeyPairSync, type KeyObject } from "node:crypto"
@@ -128,7 +128,7 @@ const appHost = host<App, Act, Reply, Snap>({
       app.revoked = true
       return { ok: true }
     }
-    ctx.clock!.advanceMs(a.sec * 1000)
+    await ctx.clock!.advanceMs(a.sec * 1000)
     return { ok: true }
   },
   observe(app) {
@@ -191,10 +191,10 @@ export default test<Act, State, { verifier: typeof appHost }>({
         assert(w.state.nowSecBeforeStep < meta.exp, "expiry-enforced", `expired ${r.jti} accepted at ${w.state.nowSecBeforeStep} >= ${meta.exp}`)
       }
     } else if (w.state.revokedBeforeStep) {
-      // Source: src/grant/verify.ts:34,274 (revoked kid refused before signature and expiry)
+      // Source: src/grant/verify.ts:301 (revoked kid refused before signature and expiry)
       assert(r.code === "GRANT_KEY_UNKNOWN", "revoked-key-rejected", `expected GRANT_KEY_UNKNOWN, got ${r.code}`)
     } else if (meta !== undefined && w.state.nowSecBeforeStep >= meta.exp) {
-      // Source: src/grant/verify.ts:318 (expired grant refused unless concurrent revoke ran first)
+      // Source: src/grant/verify.ts:330 (expired grant refused unless concurrent revoke ran first)
       const allowed = w.state.revokedInStep === w.step ? (r.code === "GRANT_EXPIRED" || r.code === "GRANT_KEY_UNKNOWN") : r.code === "GRANT_EXPIRED"
       assert(allowed, "expiry-enforced", `expected GRANT_EXPIRED, got ${r.code}`)
     }
