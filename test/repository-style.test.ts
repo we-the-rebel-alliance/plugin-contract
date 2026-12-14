@@ -195,13 +195,14 @@ describe("the repository style", () => {
     const ci = job(workflow, "ci")
     assert.ok(ci, "the ci workflow has the required aggregate")
     assert.match(ci, /^ {4}if: always\(\)$/m)
-    assert.match(ci, /^ {4}needs: \[check, docs, supported, brand, repo-check\]$/m)
+    assert.match(ci, /^ {4}needs: \[check, docs, supported, brand, repo-check, tear\]$/m)
     assert.match(ci, /needs\.check\.result/, "ci reads the gate's result")
     assert.match(ci, /needs\.docs\.result/, "ci reads the docs job's result")
     assert.match(ci, /needs\.supported\.result/, "ci reads the supported job's result")
     assert.match(ci, /needs\.brand\.result/, "ci reads the brand job's result")
     assert.match(ci, /needs\.repo-check\.result/, "ci reads the repo-check job's result")
-    assert.equal(ci.match(/= "success"/g)?.length, 5, "ci requires success from all five jobs")
+    assert.match(ci, /needs\.tear\.result/, "ci reads the tear job's result")
+    assert.equal(ci.match(/= "success"/g)?.length, 6, "ci requires success from all six jobs")
   })
 
   test("the docs site bundles OpenMono and Inter with font: false, and actionlint knows every runner label", () => {

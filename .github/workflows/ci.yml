@@ -1,12 +1,13 @@
 name: CI
 
-# Five jobs. `check` runs the whole gate: typecheck, build, the committed dist/, Node 24 and Node 22 tests, Bun loading
+# Six jobs before `ci`. `check` runs the whole gate: typecheck, build, the committed dist/, Node 24 and Node 22 tests, Bun loading
 # and tests, the conformance self-test, the kit on every example, the release files and actionlint. `docs` builds the
 # site with mkdocs. `supported` reads every SUPPORTED.md row against the plugin's manifest and Release at its tag, on a
 # pull request that touches the matrix, its row builder or the check itself, on a master push that does, and every day.
 # `brand` runs the brand guard self-test and scans tracked runtime files against scripts/brand-allowlist.json.
-# `ci` is the one check the org ruleset requires: it runs even when a job it needs failed, and fails unless every one of
-# them succeeded, so a skipped job can never pass the required check.
+# `repo-check` verifies the organisation's repository baseline. `tear` runs the pinned Tear model-based test gate and
+# planted-mutant proofs. `ci` is the one check the org ruleset requires: it runs even when a job it needs failed, and
+# fails unless every one of them succeeded, so a skipped job can never pass the required check.
 #
 # They run locally too: npm ci --ignore-scripts && npm run check; and the docs commands under `docs`.
 #
@@ -182,12 +183,20 @@ jobs:
       runner: boxd-public
       kind: contract
 
+  tear:
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-tear.yml@master
+    with:
+      runner: boxd-public
+      kind: ts
+      target: tear/contract.tear.ts
+      prove-command: ./tear/prove.sh
+
   ci:
     name: ci
     # The required aggregate. It runs even when a job it needs failed or was cancelled, and fails unless every one of
     # them succeeded, so a skipped dependency can never pass the required check.
     if: always()
-    needs: [check, docs, supported, brand, repo-check]
+    needs: [check, docs, supported, brand, repo-check, tear]
     runs-on: boxd-public
     timeout-minutes: 5
     steps:
@@ -199,3 +208,4 @@ jobs:
           test "${{ needs.supported.result }}" = "success"
           test "${{ needs.brand.result }}" = "success"
           test "${{ needs.repo-check.result }}" = "success"
+          test "${{ needs.tear.result }}" = "success"
