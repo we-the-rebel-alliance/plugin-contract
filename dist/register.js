@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,54 +6,55 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-HHLGQBQJ.js";
+} from "./chunks/chunk-I67Y6BBQ.js";
 import {
   verifyGrant
-} from "./chunks/chunk-EXUXA465.js";
-import "./chunks/chunk-NW6INXUY.js";
+} from "./chunks/chunk-2LQDGQ5H.js";
+import "./chunks/chunk-4LS6CVNO.js";
 import {
   shortfallOf
-} from "./chunks/chunk-MNCLJUZT.js";
+} from "./chunks/chunk-E7FAJ3J3.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-INF3JSUS.js";
+} from "./chunks/chunk-5PFVZVZS.js";
 import {
   manifestHash
-} from "./chunks/chunk-CRKWQGT4.js";
-import "./chunks/chunk-WXFY7NWY.js";
-import "./chunks/chunk-2IFEUSWB.js";
+} from "./chunks/chunk-CTEWSFEV.js";
+import "./chunks/chunk-M3JD2FFA.js";
+import "./chunks/chunk-XEQ6VQW4.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-J4AW6BTH.js";
-import "./chunks/chunk-MZ7ZHIDB.js";
+} from "./chunks/chunk-KQFKHUSQ.js";
+import "./chunks/chunk-4ZX45D2O.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-5554D5C7.js";
+} from "./chunks/chunk-6AT7UVVH.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-C6YQQ5FR.js";
+} from "./chunks/chunk-7T2FEMVK.js";
 import {
   DEFAULT_ALIAS,
+  connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-5DBZAMN5.js";
+} from "./chunks/chunk-RT5K33KH.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-MZ4EC5PL.js";
+} from "./chunks/chunk-7HAVKPVU.js";
 import {
   problemsOf
-} from "./chunks/chunk-VCHBUJ74.js";
+} from "./chunks/chunk-PTAHQI42.js";
 import {
   array,
   fromJSONSchema,
@@ -62,15 +63,15 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-EQFFIINW.js";
+} from "./chunks/chunk-AGMGUBPS.js";
 import {
   MAX_BYTES_DEFAULT,
   hostInRange
-} from "./chunks/chunk-GMS36M74.js";
+} from "./chunks/chunk-JJZRLYWT.js";
 import {
   secretKinds
-} from "./chunks/chunk-TFYGHWKR.js";
-import "./chunks/chunk-3QWWYJFQ.js";
+} from "./chunks/chunk-56ZQCDWT.js";
+import "./chunks/chunk-D23LRXLZ.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
@@ -831,6 +832,20 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
           integration: environment.integration,
           sessionID: tokenOptions?.sessionID ?? call.sessionID,
           account: tokenOptions?.account ?? prepared.account,
+          traceparent: tokenOptions?.traceparent ?? call.traceparent,
+          ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+          ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
+        }),
+        connectorToken: (kind, tokenOptions) => connectorToken(kind, {
+          manifest: environment.manifest,
+          options: environment.options,
+          integration: environment.integration,
+          sessionID: tokenOptions?.sessionID ?? call.sessionID,
+          account: tokenOptions?.account ?? prepared.account,
+          ...tokenOptions?.orgId === void 0 ? {} : { orgId: tokenOptions.orgId },
+          ...tokenOptions?.scope === void 0 ? {} : { scope: tokenOptions.scope },
+          ...tokenOptions?.scopes === void 0 ? {} : { scopes: tokenOptions.scopes },
+          ...tokenOptions?.forceRefresh === void 0 ? {} : { forceRefresh: tokenOptions.forceRefresh },
           traceparent: tokenOptions?.traceparent ?? call.traceparent,
           ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
           ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }

@@ -8,7 +8,7 @@
  */
 import type { UnguardedAgentsResult } from "../access/agents.js";
 import type { Bus } from "../bus.js";
-import type { AccountCredentialValue, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.js";
+import type { AccountCredentialValue, ConnectorTokenCallOptions, ConnectorTokenResult, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.js";
 import type { JsonSchema, Manifest, MethodItem } from "../manifest.js";
 /** Which door a call came through. */
 export type Door = "tool" | "codemode" | "rpc";
@@ -42,6 +42,8 @@ export interface MethodCall {
     readonly credential?: AccountCredentialValue | undefined;
     /** Host-neutral short-lived `resource+jwt` token accessor for an audience declared in `capabilities.audiences`. */
     readonly resourceToken?: ((audience: string, options?: ResourceTokenCallOptions) => Promise<ResourceTokenResult>) | undefined;
+    /** Host-neutral short-lived third-party OAuth connector token accessor (`connectorToken(kind, options)`). */
+    readonly connectorToken?: ((kind: string, options?: ConnectorTokenCallOptions) => Promise<ConnectorTokenResult>) | undefined;
     readonly door: Door;
 }
 /** One method's handler: its shapes, its description and its work. */

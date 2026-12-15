@@ -4,7 +4,7 @@
 import { DEFAULT_ALIAS } from "../accounts/alias.ts"
 import { resolveAccount, type AccountProfile } from "../accounts.ts"
 import { unguardedAgents, type AccessRegistration, type AgentLike } from "../access/agents.ts"
-import { resolveCredential, resourceToken, type AccountCredentialValue, type HostPrincipal, type ResourceTokenIntegrationContext } from "../credentials.ts"
+import { connectorToken, resolveCredential, resourceToken, type AccountCredentialValue, type HostPrincipal, type ResourceTokenIntegrationContext } from "../credentials.ts"
 import type { Bus } from "../bus.ts"
 import { manifestHash, type Manifest } from "../manifest.ts"
 import { planStore, type PlanReservation, type PlanStore } from "./plans.ts"
@@ -274,7 +274,7 @@ export async function execute(
   environment: CallEnvironment,
   entry: MethodEntry,
   prepared: PreparedCall,
-  call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken">,
+  call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken">,
   bus: BusReader,
   hostPrincipal?: HostPrincipal | undefined,
 ): Promise<ExecuteResult> {
@@ -336,6 +336,21 @@ export async function execute(
             ...(tokenOptions?.tracestate !== undefined ? { tracestate: tokenOptions.tracestate } : call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
           }),
+        connectorToken: (kind, tokenOptions) =>
+          connectorToken(kind, {
+            manifest: environment.manifest,
+            options: environment.options,
+            integration: environment.integration,
+            sessionID: tokenOptions?.sessionID ?? call.sessionID,
+            account: tokenOptions?.account ?? prepared.account,
+            ...(tokenOptions?.orgId === undefined ? {} : { orgId: tokenOptions.orgId }),
+            ...(tokenOptions?.scope === undefined ? {} : { scope: tokenOptions.scope }),
+            ...(tokenOptions?.scopes === undefined ? {} : { scopes: tokenOptions.scopes }),
+            ...(tokenOptions?.forceRefresh === undefined ? {} : { forceRefresh: tokenOptions.forceRefresh }),
+            traceparent: tokenOptions?.traceparent ?? call.traceparent,
+            ...(tokenOptions?.tracestate !== undefined ? { tracestate: tokenOptions.tracestate } : call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
+            ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
+          }),
       }),
     )
     if (resolvedCredential !== undefined && containsSecretValue(value, resolvedCredential.secret)) {
@@ -371,7 +386,7 @@ export function toolCall(
   },
   door: Exclude<Door, "rpc">,
   trace: CallTrace,
-): Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken"> {
+): Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken"> {
   return {
     sessionID: context.sessionID,
     agent: context.agent,

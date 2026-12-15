@@ -1,22 +1,32 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
+  CONNECTOR_TOKEN_AUTH_ENV,
+  CONNECTOR_TOKEN_URL_ENV,
+  DEFAULT_CONNECTOR_TOKEN_SYMBOL,
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
   LEGACY_IDENTITY_ACCESSOR_SYMBOL,
   RESOURCE_TOKEN_AUTH_ENV,
   RESOURCE_TOKEN_URL_ENV,
+  connectorToken,
+  createConnectorTokenAccessor,
   createResourceTokenAccessor,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-5DBZAMN5.js";
-import "./chunks/chunk-MZ4EC5PL.js";
-import "./chunks/chunk-GMS36M74.js";
-import "./chunks/chunk-TFYGHWKR.js";
-import "./chunks/chunk-3QWWYJFQ.js";
+} from "./chunks/chunk-RT5K33KH.js";
+import "./chunks/chunk-7HAVKPVU.js";
+import "./chunks/chunk-JJZRLYWT.js";
+import "./chunks/chunk-56ZQCDWT.js";
+import "./chunks/chunk-D23LRXLZ.js";
 export {
+  CONNECTOR_TOKEN_AUTH_ENV,
+  CONNECTOR_TOKEN_URL_ENV,
+  DEFAULT_CONNECTOR_TOKEN_SYMBOL,
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
   LEGACY_IDENTITY_ACCESSOR_SYMBOL,
   RESOURCE_TOKEN_AUTH_ENV,
   RESOURCE_TOKEN_URL_ENV,
+  connectorToken,
+  createConnectorTokenAccessor,
   createResourceTokenAccessor,
   resolveCredential,
   resourceToken

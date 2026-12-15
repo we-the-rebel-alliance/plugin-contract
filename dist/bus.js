@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   BUS_STATES,
@@ -9,16 +9,16 @@ import {
   capabilityPattern,
   isPluginName,
   readBusEvent
-} from "./chunks/chunk-HHLGQBQJ.js";
-import "./chunks/chunk-5554D5C7.js";
-import "./chunks/chunk-C6YQQ5FR.js";
-import "./chunks/chunk-5DBZAMN5.js";
-import "./chunks/chunk-MZ4EC5PL.js";
-import "./chunks/chunk-VCHBUJ74.js";
-import "./chunks/chunk-EQFFIINW.js";
-import "./chunks/chunk-GMS36M74.js";
-import "./chunks/chunk-TFYGHWKR.js";
-import "./chunks/chunk-3QWWYJFQ.js";
+} from "./chunks/chunk-I67Y6BBQ.js";
+import "./chunks/chunk-6AT7UVVH.js";
+import "./chunks/chunk-7T2FEMVK.js";
+import "./chunks/chunk-RT5K33KH.js";
+import "./chunks/chunk-7HAVKPVU.js";
+import "./chunks/chunk-PTAHQI42.js";
+import "./chunks/chunk-AGMGUBPS.js";
+import "./chunks/chunk-JJZRLYWT.js";
+import "./chunks/chunk-56ZQCDWT.js";
+import "./chunks/chunk-D23LRXLZ.js";
 export {
   BUS_EVENTS,
   BUS_STATES,

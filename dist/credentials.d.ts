@@ -9,6 +9,12 @@ export declare const LEGACY_IDENTITY_ACCESSOR_SYMBOL: "metal.identity";
 export declare const RESOURCE_TOKEN_URL_ENV: "OPENCODE_RESOURCE_TOKEN_URL";
 /** Host-neutral environment variable carrying an optional short-lived engine token for the local broker. */
 export declare const RESOURCE_TOKEN_AUTH_ENV: "OPENCODE_RESOURCE_TOKEN_AUTH";
+/** The host-neutral `globalThis` symbol name a managed host bridge registers connector tokens under. */
+export declare const DEFAULT_CONNECTOR_TOKEN_SYMBOL: "opencode.plugin.connectorToken";
+/** Host-neutral environment variable naming a local host connector-token broker HTTP endpoint. */
+export declare const CONNECTOR_TOKEN_URL_ENV: "OPENCODE_CONNECTOR_TOKEN_URL";
+/** Host-neutral environment variable carrying an optional short-lived engine token for the connector broker. */
+export declare const CONNECTOR_TOKEN_AUTH_ENV: "OPENCODE_CONNECTOR_TOKEN_AUTH";
 /** Error codes `resourceToken` returns in `CODE: What happened. Next step: What to do.` form. */
 export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "UNAVAILABLE";
 /** Which backend supplied the token. */
@@ -117,6 +123,99 @@ export interface ResourceTokenAccessor {
 export declare function resourceToken(audience: string, options?: ResourceTokenOptions): Promise<ResourceTokenResult>;
 /** Create a reusable accessor bound to setup-time manifest, options and OpenCode integration context. */
 export declare function createResourceTokenAccessor(defaults?: ResourceTokenOptions): ResourceTokenAccessor;
+/** Error codes `connectorToken` returns in `CODE: What happened. Next step: What to do.` form. */
+export type ConnectorTokenCode = ResourceTokenCode;
+/** Which backend supplied the connector token. */
+export type ConnectorTokenSource = "host" | "opencode";
+/** One resolved short-lived third-party OAuth connector access token. */
+export interface ConnectorToken {
+    readonly accessToken: string;
+    readonly tokenType: "Bearer";
+    readonly kind: string;
+    readonly source: ConnectorTokenSource;
+    readonly expiresAt?: number | undefined;
+    readonly expiresIn?: number | undefined;
+    readonly orgId?: string | undefined;
+    readonly scope?: string | undefined;
+    readonly grantedScopes?: readonly string[] | undefined;
+    readonly email?: string | undefined;
+    readonly domain?: string | undefined;
+}
+/** Result of `connectorToken(kind, options)`. Never throws for missing credentials or host refusals. */
+export type ConnectorTokenResult = {
+    readonly ok: true;
+    readonly value: ConnectorToken;
+} | {
+    readonly ok: false;
+    readonly code: ConnectorTokenCode;
+    readonly what: string;
+    readonly next: string;
+    readonly message: string;
+};
+/** Shape a host-injected `globalThis` connector-token bridge implements. */
+export interface HostConnectorTokenBridge {
+    connectorToken?(kind: string, options?: {
+        readonly orgId?: string | undefined;
+        readonly scope?: string | undefined;
+        readonly scopes?: readonly string[] | undefined;
+        readonly account?: string | undefined;
+        readonly sessionID?: string | undefined;
+        readonly forceRefresh?: boolean | undefined;
+        readonly traceparent?: string | undefined;
+        readonly tracestate?: string | undefined;
+    }): Promise<unknown>;
+    token?(kind: string, options?: {
+        readonly orgId?: string | undefined;
+        readonly scope?: string | undefined;
+        readonly scopes?: readonly string[] | undefined;
+        readonly account?: string | undefined;
+        readonly session?: string | undefined;
+        readonly sessionID?: string | undefined;
+        readonly forceRefresh?: boolean | undefined;
+        readonly traceparent?: string | undefined;
+        readonly tracestate?: string | undefined;
+    }): Promise<unknown>;
+}
+/** Per-call overrides accepted by `connectorToken`, `ConnectorTokenAccessor` or `call.connectorToken`. */
+export interface ConnectorTokenCallOptions {
+    readonly account?: string | undefined;
+    readonly orgId?: string | undefined;
+    readonly scope?: string | undefined;
+    readonly scopes?: readonly string[] | undefined;
+    readonly sessionID?: string | undefined;
+    readonly forceRefresh?: boolean | undefined;
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+    readonly signal?: AbortSignal | undefined;
+}
+/** Options for `connectorToken(kind, options)` and `createConnectorTokenAccessor(defaults)`. */
+export interface ConnectorTokenOptions extends ConnectorTokenCallOptions {
+    readonly manifest?: Manifest | undefined;
+    readonly options?: Readonly<Record<string, unknown>> | undefined;
+    readonly plugin?: string | undefined;
+    readonly endpoint?: string | undefined;
+    readonly brokerToken?: string | undefined;
+    readonly accessorSymbol?: string | undefined;
+    readonly integration?: ResourceTokenIntegrationContext | undefined;
+    readonly fetch?: typeof fetch | undefined;
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+    readonly timeoutMs?: number | undefined;
+}
+/** Reusable bound connector-token accessor created by `createConnectorTokenAccessor`. */
+export interface ConnectorTokenAccessor {
+    token(kind: string, callOptions?: ConnectorTokenCallOptions): Promise<ConnectorTokenResult>;
+}
+/**
+ * Resolve a short-lived third-party OAuth connector access token for `kind` (such as `"slack"` or `"gws"`).
+ *
+ * When a managed host connector bridge (`Symbol.for("opencode.plugin.connectorToken")` or `.connectorToken` on
+ * `Symbol.for("opencode.plugin.resourceToken")`) or HTTP broker (`OPENCODE_CONNECTOR_TOKEN_URL`) is active, the host
+ * holds the `client_secret` and refresh token and issues short-lived (`<= 600`s) access tokens exclusively, never
+ * falling back to OpenCode's local credential store on refusal. Standalone OpenCode falls back to `ctx.integration`.
+ */
+export declare function connectorToken(kind: string, options?: ConnectorTokenOptions): Promise<ConnectorTokenResult>;
+/** Create a reusable connector-token accessor bound to setup-time manifest, options and OpenCode integration context. */
+export declare function createConnectorTokenAccessor(defaults?: ConnectorTokenOptions): ConnectorTokenAccessor;
 /** Allowed actor kinds on a host-asserted principal (matching `AuditPrincipal`). */
 export type PrincipalActorKind = "person" | "agent" | "service" | "operator";
 /** The acting principal asserted by the host, never invented by a plugin. */

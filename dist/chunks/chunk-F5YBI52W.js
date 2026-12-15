@@ -1,9 +1,9 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   inlineOutputSchema,
   isExtensionOutput,
   outputValidator
-} from "./chunk-2IFEUSWB.js";
+} from "./chunk-XEQ6VQW4.js";
 
 // src/pick.ts
 var MAX_PICK_PATHS = 50;

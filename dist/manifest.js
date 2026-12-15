@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   MANIFEST_SCHEMA,
   canonicalJson,
@@ -14,19 +14,19 @@ import {
   methodAccounts,
   productOf,
   readInstalledManifest
-} from "./chunks/chunk-CRKWQGT4.js";
-import "./chunks/chunk-WXFY7NWY.js";
-import "./chunks/chunk-2IFEUSWB.js";
+} from "./chunks/chunk-CTEWSFEV.js";
+import "./chunks/chunk-M3JD2FFA.js";
+import "./chunks/chunk-XEQ6VQW4.js";
 import {
   SCHEME_QUALIFIED,
   hostMatches,
   ownerOrgProblems,
   ownerProblems,
   thumbnailUrlProblems
-} from "./chunks/chunk-J4AW6BTH.js";
-import "./chunks/chunk-MZ7ZHIDB.js";
-import "./chunks/chunk-VCHBUJ74.js";
-import "./chunks/chunk-EQFFIINW.js";
+} from "./chunks/chunk-KQFKHUSQ.js";
+import "./chunks/chunk-4ZX45D2O.js";
+import "./chunks/chunk-PTAHQI42.js";
+import "./chunks/chunk-AGMGUBPS.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -57,9 +57,9 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunks/chunk-GMS36M74.js";
-import "./chunks/chunk-TFYGHWKR.js";
-import "./chunks/chunk-3QWWYJFQ.js";
+} from "./chunks/chunk-JJZRLYWT.js";
+import "./chunks/chunk-56ZQCDWT.js";
+import "./chunks/chunk-D23LRXLZ.js";
 export {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,

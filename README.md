@@ -95,13 +95,13 @@ on it under a person's grant.
 Node 22 or later. Install the latest published tag and ask the kit for its tested hosts:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.6.1
+npm install github:we-the-rebel-alliance/plugin-contract#v0.7.0
 npx plugin-kit hosts
 ```
 
 It prints `[2.5.1, 2.4.5]` (`2.5.1` is the primary target and `2.4.5` is the temporary 1-release compatibility floor). A plugin adds the package as a `devDependency`, starts from
 [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. The latest
-published release is `v0.6.1`; pin the exact tag you test.
+published release is `v0.7.0`; pin the exact tag you test.
 
 ## Documentation
 
@@ -130,7 +130,7 @@ bundles only what it imports.
 | `telemetry` | plugin | the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool | [telemetry](docs/reference/telemetry.md) |
 | `cursor` | plugin | the opaque cursor, bound to plugin, source, account and scope | [cursor](docs/reference/cursor.md) |
 | `bus` | plugin | typed `changed`, `status` and `account` nudges, and the reader that decodes them | [bus](docs/reference/bus.md) |
-| `credentials` | plugin | host-neutral `resourceToken(audience)` credential access across managed hosts and standalone OpenCode | [credentials](docs/reference/credentials.md) |
+| `credentials` | plugin | host-neutral `resourceToken(audience)`, `connectorToken(kind)`, host-asserted principal types and hosted workspace credentials | [credentials](docs/reference/credentials.md) |
 | `grant` | plugin | the host-signed, single-use action grant: signer, verifier and codes | [grant](docs/reference/grant.md) |
 | `sign-in` | app | the five-call client over OpenCode's sign-in routes, its device code and its fake OpenCode | [sign-in](docs/reference/sign-in.md) |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas | [outputs](docs/reference/outputs.md) |
