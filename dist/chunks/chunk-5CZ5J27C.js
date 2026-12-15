@@ -1,29 +1,29 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-EXUXA465.js";
+} from "./chunk-2LQDGQ5H.js";
 import {
   acceptAnswer
-} from "./chunk-RU6DYIBM.js";
+} from "./chunk-BGVQYWXK.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-INF3JSUS.js";
+} from "./chunk-5PFVZVZS.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-CRKWQGT4.js";
+} from "./chunk-CTEWSFEV.js";
 import {
   paramSchemaProblems
-} from "./chunk-WXFY7NWY.js";
+} from "./chunk-M3JD2FFA.js";
 import {
   checkOutput
-} from "./chunk-2IFEUSWB.js";
+} from "./chunk-XEQ6VQW4.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -35,14 +35,14 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-J4AW6BTH.js";
+} from "./chunk-KQFKHUSQ.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-5554D5C7.js";
+} from "./chunk-6AT7UVVH.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -51,26 +51,26 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-C6YQQ5FR.js";
+} from "./chunk-7T2FEMVK.js";
 import {
   aliasProblem,
   isAlias
-} from "./chunk-5DBZAMN5.js";
+} from "./chunk-RT5K33KH.js";
 import {
   isTraceparent
-} from "./chunk-MZ4EC5PL.js";
+} from "./chunk-7HAVKPVU.js";
 import {
   fromJSONSchema
-} from "./chunk-EQFFIINW.js";
+} from "./chunk-AGMGUBPS.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
   OPENCODE_RANGE,
   hostInRange
-} from "./chunk-GMS36M74.js";
+} from "./chunk-JJZRLYWT.js";
 import {
   secretKinds
-} from "./chunk-TFYGHWKR.js";
+} from "./chunk-56ZQCDWT.js";
 
 // src/conformance.ts
 import { resolve as resolve2 } from "node:path";

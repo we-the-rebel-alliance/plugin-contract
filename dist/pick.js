@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   MAX_PICK_PATHS,
   MAX_PICK_PATH_LENGTH,
@@ -7,15 +7,15 @@ import {
   pick,
   pickProblems,
   pickProblemsForOutput
-} from "./chunks/chunk-AGV2JYD6.js";
-import "./chunks/chunk-2IFEUSWB.js";
-import "./chunks/chunk-J4AW6BTH.js";
-import "./chunks/chunk-MZ7ZHIDB.js";
-import "./chunks/chunk-VCHBUJ74.js";
-import "./chunks/chunk-EQFFIINW.js";
-import "./chunks/chunk-GMS36M74.js";
-import "./chunks/chunk-TFYGHWKR.js";
-import "./chunks/chunk-3QWWYJFQ.js";
+} from "./chunks/chunk-F5YBI52W.js";
+import "./chunks/chunk-XEQ6VQW4.js";
+import "./chunks/chunk-KQFKHUSQ.js";
+import "./chunks/chunk-4ZX45D2O.js";
+import "./chunks/chunk-PTAHQI42.js";
+import "./chunks/chunk-AGMGUBPS.js";
+import "./chunks/chunk-JJZRLYWT.js";
+import "./chunks/chunk-56ZQCDWT.js";
+import "./chunks/chunk-D23LRXLZ.js";
 export {
   MAX_PICK_PATHS,
   MAX_PICK_PATH_LENGTH,

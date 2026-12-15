@@ -26,7 +26,7 @@ publishes.
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.6.1` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.7.0` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
@@ -511,7 +511,7 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 | `telemetry` | plugin | the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool |
 | `cursor` | plugin | bound cursor codec |
 | `bus` | plugin | typed `changed`, `status`, `account` emitters |
-| `credentials` | plugin | host-neutral `resourceToken(audience)`, host-asserted principal types and hosted workspace credentials |
+| `credentials` | plugin | host-neutral `resourceToken(audience)`, `connectorToken(kind)`, host-asserted principal types and hosted workspace credentials |
 | `grant` | plugin | action-grant verifier (#40) |
 | `sign-in` | app | the five-call client over OpenCode's `/api/integration`: methods, attempts, device code and the fake OpenCode |
 | `read`, `act` | app | fenced reads and actions, through the catalogue or embedded |

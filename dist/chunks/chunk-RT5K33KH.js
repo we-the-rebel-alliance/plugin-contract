@@ -1,13 +1,13 @@
-// @we-the-rebel-alliance/plugin-contract 0.6.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   traceHeaders
-} from "./chunk-MZ4EC5PL.js";
+} from "./chunk-7HAVKPVU.js";
 import {
   AUDIENCE_NAME
-} from "./chunk-GMS36M74.js";
+} from "./chunk-JJZRLYWT.js";
 import {
   secretKinds
-} from "./chunk-TFYGHWKR.js";
+} from "./chunk-56ZQCDWT.js";
 
 // src/credentials.ts
 import { readFileSync } from "node:fs";
@@ -40,8 +40,12 @@ var DEFAULT_RESOURCE_TOKEN_SYMBOL = "opencode.plugin.resourceToken";
 var LEGACY_IDENTITY_ACCESSOR_SYMBOL = "metal.identity";
 var RESOURCE_TOKEN_URL_ENV = "OPENCODE_RESOURCE_TOKEN_URL";
 var RESOURCE_TOKEN_AUTH_ENV = "OPENCODE_RESOURCE_TOKEN_AUTH";
+var DEFAULT_CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken";
+var CONNECTOR_TOKEN_URL_ENV = "OPENCODE_CONNECTOR_TOKEN_URL";
+var CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH";
 var DEFAULT_TIMEOUT_MS = 1e4;
 var MAX_ERROR_TEXT = 200;
+var CONNECTOR_KIND = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function fail(code, what, next) {
   const cleanWhat = what.replace(/[.\s]+$/u, "");
@@ -382,6 +386,315 @@ function createResourceTokenAccessor(defaults = {}) {
     }
   };
 }
+function connectorScopeString(options) {
+  const explicit = nonEmptyString(options.scope);
+  if (explicit !== void 0) return explicit;
+  if (Array.isArray(options.scopes) && options.scopes.length > 0) {
+    const joined = options.scopes.map((item) => item.trim()).filter(Boolean).join(" ");
+    return joined === "" ? void 0 : joined;
+  }
+  return void 0;
+}
+function connectorBrokerEndpoint(options, account) {
+  if (options === void 0) return void 0;
+  const accounts = options["accounts"];
+  if (plain(accounts) && plain(accounts[account])) {
+    const broker = accounts[account]["broker"];
+    if (plain(broker)) {
+      const endpoint = nonEmptyString(broker["endpoint"]);
+      if (endpoint !== void 0) return endpoint;
+    }
+  }
+  return nonEmptyString(options["connectorTokenEndpoint"]);
+}
+function parseConnectorPayload(payload, kind, source, nowMs) {
+  if (typeof payload === "string") {
+    const token = payload.trim();
+    if (token === "") return void 0;
+    return { ok: true, value: { accessToken: token, tokenType: "Bearer", kind, source } };
+  }
+  if (!plain(payload)) return void 0;
+  const rawToken = nonEmptyString(payload["accessToken"]) ?? nonEmptyString(payload["access_token"]) ?? nonEmptyString(payload["token"]);
+  if (rawToken === void 0) return void 0;
+  const nowSec = Math.floor(nowMs / 1e3);
+  let expiresAt;
+  let expiresIn;
+  if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
+    expiresAt = payload["expiresAt"];
+  } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
+    expiresAt = payload["expires_at"];
+  }
+  if (typeof payload["expiresIn"] === "number" && Number.isFinite(payload["expiresIn"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expiresIn"]));
+  } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expires_in"]));
+  }
+  if (expiresAt === void 0 && expiresIn !== void 0) {
+    expiresAt = nowSec + expiresIn;
+  } else if (expiresAt !== void 0 && expiresIn === void 0) {
+    const expiresSec = expiresAt > 1e12 ? Math.floor(expiresAt / 1e3) : expiresAt;
+    expiresIn = Math.max(0, Math.floor(expiresSec - nowSec));
+  }
+  const orgId = nonEmptyString(payload["orgId"]) ?? nonEmptyString(payload["org_id"]);
+  const scope = nonEmptyString(payload["scope"]);
+  const rawScopes = Array.isArray(payload["grantedScopes"]) ? payload["grantedScopes"] : Array.isArray(payload["scopes"]) ? payload["scopes"] : void 0;
+  const grantedScopes = rawScopes !== void 0 ? rawScopes.filter((item) => typeof item === "string" && item.trim() !== "") : scope !== void 0 ? scope.split(/[,\s]+/).map((item) => item.trim()).filter(Boolean) : void 0;
+  const email = nonEmptyString(payload["email"]);
+  const domain = nonEmptyString(payload["domain"]);
+  return {
+    ok: true,
+    value: {
+      accessToken: rawToken,
+      tokenType: "Bearer",
+      kind,
+      source,
+      ...expiresAt === void 0 ? {} : { expiresAt },
+      ...expiresIn === void 0 ? {} : { expiresIn },
+      ...orgId === void 0 ? {} : { orgId },
+      ...scope === void 0 ? {} : { scope },
+      ...grantedScopes === void 0 ? {} : { grantedScopes },
+      ...email === void 0 ? {} : { email },
+      ...domain === void 0 ? {} : { domain }
+    }
+  };
+}
+function readConnectorBridge(name) {
+  try {
+    const found = globalThis[Symbol.for(name)];
+    if (typeof found === "function") return found;
+    if (!plain(found)) return void 0;
+    if (typeof found["connectorToken"] !== "function" && typeof found["token"] !== "function") return void 0;
+    return found;
+  } catch {
+    return void 0;
+  }
+}
+function classifyConnectorError(error, kind) {
+  const codeField = plain(error) && typeof error["code"] === "string" ? error["code"] : void 0;
+  const detail = safeDetail(error);
+  const lower = detail.toLowerCase();
+  const prefix = codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN" ? codeField : detail.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403") ? "PERMISSION_DENIED" : detail.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400") ? "INPUT_INVALID" : detail.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503") ? "UNAVAILABLE" : "NEEDS_SIGN_IN";
+  switch (prefix) {
+    case "PERMISSION_DENIED":
+      return fail("PERMISSION_DENIED", detail === "" ? `the host denied a connector token for ${kind}` : detail, "Ask your workspace administrator to allow this connector.");
+    case "INPUT_INVALID":
+      return fail("INPUT_INVALID", detail === "" ? `the connector token request for ${kind} was invalid` : detail, "Check the connector kind and requested scopes.");
+    case "UNAVAILABLE":
+      return fail("UNAVAILABLE", detail === "" ? `the host connector token service is unavailable for ${kind}` : detail, "Try again; if it keeps failing, check the host connector broker.");
+    case "NEEDS_SIGN_IN":
+      return fail(
+        "NEEDS_SIGN_IN",
+        detail === "" ? `the host could not issue a connector token for ${kind}` : detail,
+        `Authorize ${kind} in your workspace connector settings, then try again.`
+      );
+  }
+}
+async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
+  let url;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return fail("UNAVAILABLE", `the host connector token endpoint is not a valid URL`, "Configure a valid http:// or https:// connector token URL.");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return fail("UNAVAILABLE", `the host connector token endpoint uses unsupported scheme ${url.protocol}`, "Use http:// or https:// for the connector token endpoint.");
+  }
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(new Error("timeout")), timeoutMs);
+  const signal = options.signal === void 0 ? timeoutController.signal : AbortSignal.any([options.signal, timeoutController.signal]);
+  const env = options.env ?? process.env;
+  const brokerToken = options.brokerToken ?? nonEmptyString(env[CONNECTOR_TOKEN_AUTH_ENV]);
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json",
+    ...traceHeaders(options)
+  };
+  if (brokerToken !== void 0) headers["authorization"] = `Bearer ${brokerToken}`;
+  const scope = connectorScopeString(options);
+  try {
+    const response = await fetchImpl(url.toString(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        kind,
+        connector: kind,
+        account,
+        ...options.orgId === void 0 ? {} : { orgId: options.orgId },
+        ...scope === void 0 ? {} : { scope },
+        ...options.scopes === void 0 ? {} : { scopes: options.scopes },
+        ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+        ...options.forceRefresh === true ? { forceRefresh: true } : {}
+      }),
+      redirect: "error",
+      signal
+    });
+    const text = await response.text().catch(() => "");
+    let body = void 0;
+    if (text.trim() !== "") {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = text;
+      }
+    }
+    if (response.status === 401) {
+      return fail("NEEDS_SIGN_IN", `the host could not authenticate the connector request for ${kind}`, `Authorize ${kind} in your workspace connector settings, then try again.`);
+    }
+    if (response.status === 403) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "PERMISSION_DENIED",
+        detail === "" ? `the host denied a connector token for ${kind}` : `the host denied a connector token for ${kind}: ${detail}`,
+        "Ask your workspace administrator to allow this connector."
+      );
+    }
+    if (response.status === 400 || response.status === 422) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
+      return fail("INPUT_INVALID", detail === "" ? `the host rejected the connector token request for ${kind}` : detail, "Check the connector kind and requested scopes.");
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "UNAVAILABLE",
+        detail === "" ? `the host connector token endpoint answered ${response.status}` : `the host connector token endpoint answered ${response.status}: ${detail}`,
+        "Check the host connector token service and try again."
+      );
+    }
+    const parsed = parseConnectorPayload(body, kind, "host", Date.now());
+    if (parsed === void 0) {
+      return fail("UNAVAILABLE", `the host connector token endpoint returned no access token for ${kind}`, "Check the host connector token response format and try again.");
+    }
+    return parsed;
+  } catch (error) {
+    if (options.signal?.aborted) {
+      return fail("UNAVAILABLE", `the connector token request for ${kind} was cancelled`, "Try again.");
+    }
+    const detail = safeDetail(error);
+    return fail(
+      "UNAVAILABLE",
+      detail === "" ? `the host connector token endpoint could not be reached` : `the host connector token endpoint could not be reached: ${detail}`,
+      "Check that the host connector token service is running, then try again."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function resolveConnectorFromBridge(bridge, kind, account, options) {
+  const scope = connectorScopeString(options);
+  const callInput = {
+    ...options.orgId === void 0 ? {} : { orgId: options.orgId },
+    ...scope === void 0 ? {} : { scope },
+    ...options.scopes === void 0 ? {} : { scopes: options.scopes },
+    account,
+    ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+    ...options.forceRefresh === true ? { forceRefresh: true } : {},
+    traceparent: options.traceparent,
+    tracestate: options.tracestate
+  };
+  try {
+    let raw;
+    if (typeof bridge === "function") {
+      raw = await bridge(kind, callInput);
+    } else if (typeof bridge.connectorToken === "function") {
+      raw = await bridge.connectorToken(kind, callInput);
+    } else if (typeof bridge.token === "function") {
+      raw = await bridge.token(kind, { ...callInput, session: options.sessionID });
+    }
+    if (plain(raw) && raw["ok"] === false) {
+      const code = raw["code"];
+      const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
+      const next = safeDetail(raw["next"]) || `Authorize ${kind} in your workspace connector settings, then try again.`;
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+        return fail(code, detail === "" ? `the host could not issue a connector token for ${kind}` : detail, next);
+      }
+      return classifyConnectorError({ code, message: detail }, kind);
+    }
+    const parsed = parseConnectorPayload(raw, kind, "host", Date.now());
+    if (parsed !== void 0) return parsed;
+    return fail(
+      "NEEDS_SIGN_IN",
+      `the host could not issue a connector token for ${kind}`,
+      `Authorize ${kind} in your workspace connector settings, then try again.`
+    );
+  } catch (error) {
+    return classifyConnectorError(error, kind);
+  }
+}
+async function connectorToken(kind, options = {}) {
+  if (typeof kind !== "string" || !CONNECTOR_KIND.test(kind)) {
+    return fail(
+      "INPUT_INVALID",
+      `connector kind ${JSON.stringify(kind)} is not valid`,
+      "Pass a lowercase connector kind such as slack or gws."
+    );
+  }
+  const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
+  if (!isAlias(account)) {
+    return fail(
+      "INPUT_INVALID",
+      `account ${JSON.stringify(account)} is not valid`,
+      "Pass a lowercase account alias such as default or work."
+    );
+  }
+  const env = options.env ?? process.env;
+  const endpoint = nonEmptyString(options.endpoint) ?? connectorBrokerEndpoint(options.options, account) ?? nonEmptyString(env[CONNECTOR_TOKEN_URL_ENV]);
+  if (endpoint !== void 0) {
+    return resolveConnectorFromEndpoint(endpoint, kind, account, options);
+  }
+  const configuredSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "connectorTokenAccessor");
+  if (configuredSymbol !== void 0) {
+    const bridge = readConnectorBridge(configuredSymbol);
+    if (bridge === void 0) {
+      return fail(
+        "NEEDS_SIGN_IN",
+        `the configured host connector token accessor is unavailable for ${kind}`,
+        `Check that the host registered its connector token bridge, or authorize ${kind} in your workspace settings.`
+      );
+    }
+    return resolveConnectorFromBridge(bridge, kind, account, options);
+  }
+  const defaultBridge = readConnectorBridge(DEFAULT_CONNECTOR_TOKEN_SYMBOL);
+  if (defaultBridge !== void 0) {
+    return resolveConnectorFromBridge(defaultBridge, kind, account, options);
+  }
+  const sharedBridge = readConnectorBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL);
+  if (sharedBridge !== void 0 && !isFunctionOnly(sharedBridge) && typeof sharedBridge.connectorToken === "function") {
+    return resolveConnectorFromBridge(sharedBridge, kind, account, options);
+  }
+  const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? kind;
+  if (options.integration !== void 0) {
+    const fromIntegration = await resolveFromIntegration(options.integration, pluginName, account, kind);
+    if (fromIntegration !== void 0 && fromIntegration.ok) {
+      return {
+        ok: true,
+        value: {
+          accessToken: fromIntegration.value.accessToken,
+          tokenType: "Bearer",
+          kind,
+          source: "opencode",
+          ...fromIntegration.value.expiresAt === void 0 ? {} : { expiresAt: fromIntegration.value.expiresAt }
+        }
+      };
+    }
+  }
+  return fail(
+    "NEEDS_SIGN_IN",
+    `${kind} connector is not authorized for account ${account}`,
+    `Authorize ${kind} in your workspace connector settings, or configure a host connector token bridge.`
+  );
+}
+function isFunctionOnly(value) {
+  return typeof value === "function";
+}
+function createConnectorTokenAccessor(defaults = {}) {
+  return {
+    token(kind, callOptions = {}) {
+      return connectorToken(kind, { ...defaults, ...callOptions });
+    }
+  };
+}
 var ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 function resolveCredential(profile, env = process.env) {
   const rawProfile = profile.profile;
@@ -423,7 +736,12 @@ export {
   LEGACY_IDENTITY_ACCESSOR_SYMBOL,
   RESOURCE_TOKEN_URL_ENV,
   RESOURCE_TOKEN_AUTH_ENV,
+  DEFAULT_CONNECTOR_TOKEN_SYMBOL,
+  CONNECTOR_TOKEN_URL_ENV,
+  CONNECTOR_TOKEN_AUTH_ENV,
   resourceToken,
   createResourceTokenAccessor,
+  connectorToken,
+  createConnectorTokenAccessor,
   resolveCredential
 };

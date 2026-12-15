@@ -19,7 +19,7 @@
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
-import { DEFAULT_ALIAS } from "./accounts/alias.ts"
+import { DEFAULT_ALIAS, isAlias } from "./accounts/alias.ts"
 import { accountName } from "./accounts/names.ts"
 import type { AccountProfile } from "./accounts/profiles.ts"
 import type { Checked } from "./internal/checked.ts"
@@ -39,8 +39,18 @@ export const RESOURCE_TOKEN_URL_ENV = "OPENCODE_RESOURCE_TOKEN_URL" as const
 /** Host-neutral environment variable carrying an optional short-lived engine token for the local broker. */
 export const RESOURCE_TOKEN_AUTH_ENV = "OPENCODE_RESOURCE_TOKEN_AUTH" as const
 
+/** The host-neutral `globalThis` symbol name a managed host bridge registers connector tokens under. */
+export const DEFAULT_CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken" as const
+
+/** Host-neutral environment variable naming a local host connector-token broker HTTP endpoint. */
+export const CONNECTOR_TOKEN_URL_ENV = "OPENCODE_CONNECTOR_TOKEN_URL" as const
+
+/** Host-neutral environment variable carrying an optional short-lived engine token for the connector broker. */
+export const CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH" as const
+
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_ERROR_TEXT = 200
+const CONNECTOR_KIND = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 const plain = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -159,7 +169,17 @@ export interface ResourceTokenAccessor {
   token(audience: string, callOptions?: ResourceTokenCallOptions): Promise<ResourceTokenResult>
 }
 
-function fail(code: ResourceTokenCode, what: string, next: string): ResourceTokenResult {
+function fail(
+  code: ResourceTokenCode,
+  what: string,
+  next: string,
+): {
+  readonly ok: false
+  readonly code: ResourceTokenCode
+  readonly what: string
+  readonly next: string
+  readonly message: string
+} {
   const cleanWhat = what.replace(/[.\s]+$/u, "")
   return {
     ok: false,
@@ -564,6 +584,495 @@ export function createResourceTokenAccessor(defaults: ResourceTokenOptions = {})
   return {
     token(audience, callOptions = {}) {
       return resourceToken(audience, { ...defaults, ...callOptions })
+    },
+  }
+}
+
+/** Error codes `connectorToken` returns in `CODE: What happened. Next step: What to do.` form. */
+export type ConnectorTokenCode = ResourceTokenCode
+
+/** Which backend supplied the connector token. */
+export type ConnectorTokenSource = "host" | "opencode"
+
+/** One resolved short-lived third-party OAuth connector access token. */
+export interface ConnectorToken {
+  readonly accessToken: string
+  readonly tokenType: "Bearer"
+  readonly kind: string
+  readonly source: ConnectorTokenSource
+  readonly expiresAt?: number | undefined
+  readonly expiresIn?: number | undefined
+  readonly orgId?: string | undefined
+  readonly scope?: string | undefined
+  readonly grantedScopes?: readonly string[] | undefined
+  readonly email?: string | undefined
+  readonly domain?: string | undefined
+}
+
+/** Result of `connectorToken(kind, options)`. Never throws for missing credentials or host refusals. */
+export type ConnectorTokenResult =
+  | { readonly ok: true; readonly value: ConnectorToken }
+  | {
+      readonly ok: false
+      readonly code: ConnectorTokenCode
+      readonly what: string
+      readonly next: string
+      readonly message: string
+    }
+
+/** Shape a host-injected `globalThis` connector-token bridge implements. */
+export interface HostConnectorTokenBridge {
+  connectorToken?(
+    kind: string,
+    options?: {
+      readonly orgId?: string | undefined
+      readonly scope?: string | undefined
+      readonly scopes?: readonly string[] | undefined
+      readonly account?: string | undefined
+      readonly sessionID?: string | undefined
+      readonly forceRefresh?: boolean | undefined
+      readonly traceparent?: string | undefined
+      readonly tracestate?: string | undefined
+    },
+  ): Promise<unknown>
+  token?(
+    kind: string,
+    options?: {
+      readonly orgId?: string | undefined
+      readonly scope?: string | undefined
+      readonly scopes?: readonly string[] | undefined
+      readonly account?: string | undefined
+      readonly session?: string | undefined
+      readonly sessionID?: string | undefined
+      readonly forceRefresh?: boolean | undefined
+      readonly traceparent?: string | undefined
+      readonly tracestate?: string | undefined
+    },
+  ): Promise<unknown>
+}
+
+/** Per-call overrides accepted by `connectorToken`, `ConnectorTokenAccessor` or `call.connectorToken`. */
+export interface ConnectorTokenCallOptions {
+  readonly account?: string | undefined
+  readonly orgId?: string | undefined
+  readonly scope?: string | undefined
+  readonly scopes?: readonly string[] | undefined
+  readonly sessionID?: string | undefined
+  readonly forceRefresh?: boolean | undefined
+  readonly traceparent?: string | undefined
+  readonly tracestate?: string | undefined
+  readonly signal?: AbortSignal | undefined
+}
+
+/** Options for `connectorToken(kind, options)` and `createConnectorTokenAccessor(defaults)`. */
+export interface ConnectorTokenOptions extends ConnectorTokenCallOptions {
+  readonly manifest?: Manifest | undefined
+  readonly options?: Readonly<Record<string, unknown>> | undefined
+  readonly plugin?: string | undefined
+  readonly endpoint?: string | undefined
+  readonly brokerToken?: string | undefined
+  readonly accessorSymbol?: string | undefined
+  readonly integration?: ResourceTokenIntegrationContext | undefined
+  readonly fetch?: typeof fetch | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly timeoutMs?: number | undefined
+}
+
+/** Reusable bound connector-token accessor created by `createConnectorTokenAccessor`. */
+export interface ConnectorTokenAccessor {
+  token(kind: string, callOptions?: ConnectorTokenCallOptions): Promise<ConnectorTokenResult>
+}
+
+function connectorScopeString(options: ConnectorTokenCallOptions): string | undefined {
+  const explicit = nonEmptyString(options.scope)
+  if (explicit !== undefined) return explicit
+  if (Array.isArray(options.scopes) && options.scopes.length > 0) {
+    const joined = options.scopes.map((item) => item.trim()).filter(Boolean).join(" ")
+    return joined === "" ? undefined : joined
+  }
+  return undefined
+}
+
+function connectorBrokerEndpoint(options: Readonly<Record<string, unknown>> | undefined, account: string): string | undefined {
+  if (options === undefined) return undefined
+  const accounts = options["accounts"]
+  if (plain(accounts) && plain(accounts[account])) {
+    const broker = accounts[account]["broker"]
+    if (plain(broker)) {
+      const endpoint = nonEmptyString(broker["endpoint"])
+      if (endpoint !== undefined) return endpoint
+    }
+  }
+  return nonEmptyString(options["connectorTokenEndpoint"])
+}
+
+function parseConnectorPayload(
+  payload: unknown,
+  kind: string,
+  source: ConnectorTokenSource,
+  nowMs: number,
+): ConnectorTokenResult | undefined {
+  if (typeof payload === "string") {
+    const token = payload.trim()
+    if (token === "") return undefined
+    return { ok: true, value: { accessToken: token, tokenType: "Bearer", kind, source } }
+  }
+  if (!plain(payload)) return undefined
+  const rawToken = nonEmptyString(payload["accessToken"]) ?? nonEmptyString(payload["access_token"]) ?? nonEmptyString(payload["token"])
+  if (rawToken === undefined) return undefined
+  const nowSec = Math.floor(nowMs / 1000)
+  let expiresAt: number | undefined
+  let expiresIn: number | undefined
+  if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
+    expiresAt = payload["expiresAt"]
+  } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
+    expiresAt = payload["expires_at"]
+  }
+  if (typeof payload["expiresIn"] === "number" && Number.isFinite(payload["expiresIn"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expiresIn"]))
+  } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expires_in"]))
+  }
+  if (expiresAt === undefined && expiresIn !== undefined) {
+    expiresAt = nowSec + expiresIn
+  } else if (expiresAt !== undefined && expiresIn === undefined) {
+    const expiresSec = expiresAt > 1e12 ? Math.floor(expiresAt / 1000) : expiresAt
+    expiresIn = Math.max(0, Math.floor(expiresSec - nowSec))
+  }
+  const orgId = nonEmptyString(payload["orgId"]) ?? nonEmptyString(payload["org_id"])
+  const scope = nonEmptyString(payload["scope"])
+  const rawScopes = Array.isArray(payload["grantedScopes"])
+    ? payload["grantedScopes"]
+    : Array.isArray(payload["scopes"])
+      ? payload["scopes"]
+      : undefined
+  const grantedScopes =
+    rawScopes !== undefined
+      ? rawScopes.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+      : scope !== undefined
+        ? scope.split(/[,\s]+/).map((item) => item.trim()).filter(Boolean)
+        : undefined
+  const email = nonEmptyString(payload["email"])
+  const domain = nonEmptyString(payload["domain"])
+  return {
+    ok: true,
+    value: {
+      accessToken: rawToken,
+      tokenType: "Bearer",
+      kind,
+      source,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+      ...(expiresIn === undefined ? {} : { expiresIn }),
+      ...(orgId === undefined ? {} : { orgId }),
+      ...(scope === undefined ? {} : { scope }),
+      ...(grantedScopes === undefined ? {} : { grantedScopes }),
+      ...(email === undefined ? {} : { email }),
+      ...(domain === undefined ? {} : { domain }),
+    },
+  }
+}
+
+type CallableConnectorBridge =
+  | HostConnectorTokenBridge
+  | ((
+      kind: string,
+      options?: {
+        readonly orgId?: string | undefined
+        readonly scope?: string | undefined
+        readonly scopes?: readonly string[] | undefined
+        readonly account?: string | undefined
+        readonly sessionID?: string | undefined
+        readonly forceRefresh?: boolean | undefined
+        readonly traceparent?: string | undefined
+        readonly tracestate?: string | undefined
+      },
+    ) => Promise<unknown>)
+
+function readConnectorBridge(name: string): CallableConnectorBridge | undefined {
+  try {
+    const found = (globalThis as unknown as Record<symbol, unknown>)[Symbol.for(name)]
+    if (typeof found === "function") return found as CallableConnectorBridge
+    if (!plain(found)) return undefined
+    if (typeof found["connectorToken"] !== "function" && typeof found["token"] !== "function") return undefined
+    return found as unknown as HostConnectorTokenBridge
+  } catch {
+    return undefined
+  }
+}
+
+function classifyConnectorError(error: unknown, kind: string): ConnectorTokenResult {
+  const codeField = plain(error) && typeof error["code"] === "string" ? error["code"] : undefined
+  const detail = safeDetail(error)
+  const lower = detail.toLowerCase()
+  const prefix =
+    codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN"
+      ? codeField
+      : detail.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403")
+        ? "PERMISSION_DENIED"
+        : detail.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400")
+          ? "INPUT_INVALID"
+          : detail.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503")
+            ? "UNAVAILABLE"
+            : "NEEDS_SIGN_IN"
+  switch (prefix) {
+    case "PERMISSION_DENIED":
+      return fail("PERMISSION_DENIED", detail === "" ? `the host denied a connector token for ${kind}` : detail, "Ask your workspace administrator to allow this connector.")
+    case "INPUT_INVALID":
+      return fail("INPUT_INVALID", detail === "" ? `the connector token request for ${kind} was invalid` : detail, "Check the connector kind and requested scopes.")
+    case "UNAVAILABLE":
+      return fail("UNAVAILABLE", detail === "" ? `the host connector token service is unavailable for ${kind}` : detail, "Try again; if it keeps failing, check the host connector broker.")
+    case "NEEDS_SIGN_IN":
+      return fail(
+        "NEEDS_SIGN_IN",
+        detail === "" ? `the host could not issue a connector token for ${kind}` : detail,
+        `Authorize ${kind} in your workspace connector settings, then try again.`,
+      )
+  }
+}
+
+async function resolveConnectorFromEndpoint(
+  endpoint: string,
+  kind: string,
+  account: string,
+  options: ConnectorTokenOptions,
+): Promise<ConnectorTokenResult> {
+  let url: URL
+  try {
+    url = new URL(endpoint)
+  } catch {
+    return fail("UNAVAILABLE", `the host connector token endpoint is not a valid URL`, "Configure a valid http:// or https:// connector token URL.")
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return fail("UNAVAILABLE", `the host connector token endpoint uses unsupported scheme ${url.protocol}`, "Use http:// or https:// for the connector token endpoint.")
+  }
+
+  const fetchImpl = options.fetch ?? globalThis.fetch
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const timeoutController = new AbortController()
+  const timer = setTimeout(() => timeoutController.abort(new Error("timeout")), timeoutMs)
+  const signal =
+    options.signal === undefined
+      ? timeoutController.signal
+      : AbortSignal.any([options.signal, timeoutController.signal])
+
+  const env = options.env ?? process.env
+  const brokerToken = options.brokerToken ?? nonEmptyString(env[CONNECTOR_TOKEN_AUTH_ENV])
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "application/json",
+    ...traceHeaders(options),
+  }
+  if (brokerToken !== undefined) headers["authorization"] = `Bearer ${brokerToken}`
+
+  const scope = connectorScopeString(options)
+  try {
+    const response = await fetchImpl(url.toString(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        kind,
+        connector: kind,
+        account,
+        ...(options.orgId === undefined ? {} : { orgId: options.orgId }),
+        ...(scope === undefined ? {} : { scope }),
+        ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
+        ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
+        ...(options.forceRefresh === true ? { forceRefresh: true } : {}),
+      }),
+      redirect: "error",
+      signal,
+    })
+    const text = await response.text().catch(() => "")
+    let body: unknown = undefined
+    if (text.trim() !== "") {
+      try {
+        body = JSON.parse(text) as unknown
+      } catch {
+        body = text
+      }
+    }
+    if (response.status === 401) {
+      return fail("NEEDS_SIGN_IN", `the host could not authenticate the connector request for ${kind}`, `Authorize ${kind} in your workspace connector settings, then try again.`)
+    }
+    if (response.status === 403) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      return fail(
+        "PERMISSION_DENIED",
+        detail === "" ? `the host denied a connector token for ${kind}` : `the host denied a connector token for ${kind}: ${detail}`,
+        "Ask your workspace administrator to allow this connector.",
+      )
+    }
+    if (response.status === 400 || response.status === 422) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      return fail("INPUT_INVALID", detail === "" ? `the host rejected the connector token request for ${kind}` : detail, "Check the connector kind and requested scopes.")
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      return fail(
+        "UNAVAILABLE",
+        detail === "" ? `the host connector token endpoint answered ${response.status}` : `the host connector token endpoint answered ${response.status}: ${detail}`,
+        "Check the host connector token service and try again.",
+      )
+    }
+    const parsed = parseConnectorPayload(body, kind, "host", Date.now())
+    if (parsed === undefined) {
+      return fail("UNAVAILABLE", `the host connector token endpoint returned no access token for ${kind}`, "Check the host connector token response format and try again.")
+    }
+    return parsed
+  } catch (error) {
+    if (options.signal?.aborted) {
+      return fail("UNAVAILABLE", `the connector token request for ${kind} was cancelled`, "Try again.")
+    }
+    const detail = safeDetail(error)
+    return fail(
+      "UNAVAILABLE",
+      detail === "" ? `the host connector token endpoint could not be reached` : `the host connector token endpoint could not be reached: ${detail}`,
+      "Check that the host connector token service is running, then try again.",
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function resolveConnectorFromBridge(
+  bridge: CallableConnectorBridge,
+  kind: string,
+  account: string,
+  options: ConnectorTokenOptions,
+): Promise<ConnectorTokenResult> {
+  const scope = connectorScopeString(options)
+  const callInput = {
+    ...(options.orgId === undefined ? {} : { orgId: options.orgId }),
+    ...(scope === undefined ? {} : { scope }),
+    ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
+    account,
+    ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
+    ...(options.forceRefresh === true ? { forceRefresh: true } : {}),
+    traceparent: options.traceparent,
+    tracestate: options.tracestate,
+  }
+  try {
+    let raw: unknown
+    if (typeof bridge === "function") {
+      raw = await bridge(kind, callInput)
+    } else if (typeof bridge.connectorToken === "function") {
+      raw = await bridge.connectorToken(kind, callInput)
+    } else if (typeof bridge.token === "function") {
+      raw = await bridge.token(kind, { ...callInput, session: options.sessionID })
+    }
+    if (plain(raw) && raw["ok"] === false) {
+      const code = raw["code"]
+      const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"])
+      const next = safeDetail(raw["next"]) || `Authorize ${kind} in your workspace connector settings, then try again.`
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+        return fail(code, detail === "" ? `the host could not issue a connector token for ${kind}` : detail, next)
+      }
+      return classifyConnectorError({ code, message: detail }, kind)
+    }
+    const parsed = parseConnectorPayload(raw, kind, "host", Date.now())
+    if (parsed !== undefined) return parsed
+    return fail(
+      "NEEDS_SIGN_IN",
+      `the host could not issue a connector token for ${kind}`,
+      `Authorize ${kind} in your workspace connector settings, then try again.`,
+    )
+  } catch (error) {
+    return classifyConnectorError(error, kind)
+  }
+}
+
+/**
+ * Resolve a short-lived third-party OAuth connector access token for `kind` (such as `"slack"` or `"gws"`).
+ *
+ * When a managed host connector bridge (`Symbol.for("opencode.plugin.connectorToken")` or `.connectorToken` on
+ * `Symbol.for("opencode.plugin.resourceToken")`) or HTTP broker (`OPENCODE_CONNECTOR_TOKEN_URL`) is active, the host
+ * holds the `client_secret` and refresh token and issues short-lived (`<= 600`s) access tokens exclusively, never
+ * falling back to OpenCode's local credential store on refusal. Standalone OpenCode falls back to `ctx.integration`.
+ */
+export async function connectorToken(kind: string, options: ConnectorTokenOptions = {}): Promise<ConnectorTokenResult> {
+  if (typeof kind !== "string" || !CONNECTOR_KIND.test(kind)) {
+    return fail(
+      "INPUT_INVALID",
+      `connector kind ${JSON.stringify(kind)} is not valid`,
+      "Pass a lowercase connector kind such as slack or gws.",
+    )
+  }
+
+  const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS
+  if (!isAlias(account)) {
+    return fail(
+      "INPUT_INVALID",
+      `account ${JSON.stringify(account)} is not valid`,
+      "Pass a lowercase account alias such as default or work.",
+    )
+  }
+  const env = options.env ?? process.env
+
+  // 1. Managed host backend (neutral HTTP connector-token broker).
+  const endpoint =
+    nonEmptyString(options.endpoint) ??
+    connectorBrokerEndpoint(options.options, account) ??
+    nonEmptyString(env[CONNECTOR_TOKEN_URL_ENV])
+  if (endpoint !== undefined) {
+    return resolveConnectorFromEndpoint(endpoint, kind, account, options)
+  }
+
+  // 2. Managed host backend (neutral globalThis symbol bridge).
+  const configuredSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "connectorTokenAccessor")
+  if (configuredSymbol !== undefined) {
+    const bridge = readConnectorBridge(configuredSymbol)
+    if (bridge === undefined) {
+      return fail(
+        "NEEDS_SIGN_IN",
+        `the configured host connector token accessor is unavailable for ${kind}`,
+        `Check that the host registered its connector token bridge, or authorize ${kind} in your workspace settings.`,
+      )
+    }
+    return resolveConnectorFromBridge(bridge, kind, account, options)
+  }
+  const defaultBridge = readConnectorBridge(DEFAULT_CONNECTOR_TOKEN_SYMBOL)
+  if (defaultBridge !== undefined) {
+    return resolveConnectorFromBridge(defaultBridge, kind, account, options)
+  }
+  const sharedBridge = readConnectorBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL)
+  if (sharedBridge !== undefined && !isFunctionOnly(sharedBridge) && typeof sharedBridge.connectorToken === "function") {
+    return resolveConnectorFromBridge(sharedBridge, kind, account, options)
+  }
+
+  // 3. Standalone OpenCode fallback when no host connector bridge is active.
+  const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? kind
+  if (options.integration !== undefined) {
+    const fromIntegration = await resolveFromIntegration(options.integration, pluginName, account, kind)
+    if (fromIntegration !== undefined && fromIntegration.ok) {
+      return {
+        ok: true,
+        value: {
+          accessToken: fromIntegration.value.accessToken,
+          tokenType: "Bearer",
+          kind,
+          source: "opencode",
+          ...(fromIntegration.value.expiresAt === undefined ? {} : { expiresAt: fromIntegration.value.expiresAt }),
+        },
+      }
+    }
+  }
+
+  return fail(
+    "NEEDS_SIGN_IN",
+    `${kind} connector is not authorized for account ${account}`,
+    `Authorize ${kind} in your workspace connector settings, or configure a host connector token bridge.`,
+  )
+}
+
+function isFunctionOnly(value: CallableConnectorBridge): value is Extract<CallableConnectorBridge, (...args: never[]) => unknown> {
+  return typeof value === "function"
+}
+
+/** Create a reusable connector-token accessor bound to setup-time manifest, options and OpenCode integration context. */
+export function createConnectorTokenAccessor(defaults: ConnectorTokenOptions = {}): ConnectorTokenAccessor {
+  return {
+    token(kind, callOptions = {}) {
+      return connectorToken(kind, { ...defaults, ...callOptions })
     },
   }
 }

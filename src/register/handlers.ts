@@ -8,7 +8,7 @@
  */
 import type { UnguardedAgentsResult } from "../access/agents.ts"
 import type { Bus } from "../bus.ts"
-import type { AccountCredentialValue, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.ts"
+import type { AccountCredentialValue, ConnectorTokenCallOptions, ConnectorTokenResult, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.ts"
 import type { JsonSchema, Manifest, MethodItem } from "../manifest.ts"
 import { refuse } from "./errors.ts"
 import { inputSchemaProblems, outputSchemaProblems, PLAN_OUTPUT, toolInputSchema } from "./validate.ts"
@@ -46,6 +46,8 @@ export interface MethodCall {
   readonly credential?: AccountCredentialValue | undefined
   /** Host-neutral short-lived `resource+jwt` token accessor for an audience declared in `capabilities.audiences`. */
   readonly resourceToken?: ((audience: string, options?: ResourceTokenCallOptions) => Promise<ResourceTokenResult>) | undefined
+  /** Host-neutral short-lived third-party OAuth connector token accessor (`connectorToken(kind, options)`). */
+  readonly connectorToken?: ((kind: string, options?: ConnectorTokenCallOptions) => Promise<ConnectorTokenResult>) | undefined
   readonly door: Door
 }
 

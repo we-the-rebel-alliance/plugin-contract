@@ -70,7 +70,7 @@ export interface ExecuteResult {
     readonly replayed: boolean;
 }
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
-export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken">, bus: BusReader, hostPrincipal?: HostPrincipal | undefined): Promise<ExecuteResult>;
+export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken">, bus: BusReader, hostPrincipal?: HostPrincipal | undefined): Promise<ExecuteResult>;
 /** The door's call context from an OpenCode tool context and resolved CallTrace. */
 export declare function toolCall(context: {
     readonly sessionID: string;
@@ -79,4 +79,4 @@ export declare function toolCall(context: {
     readonly id: string;
     readonly signal: AbortSignal;
     readonly progress: (update: Readonly<Record<string, unknown>>) => Promise<void>;
-}, door: Exclude<Door, "rpc">, trace: CallTrace): Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken">;
+}, door: Exclude<Door, "rpc">, trace: CallTrace): Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken">;

@@ -4,6 +4,10 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.7.0] - 2026-12-15
+
+- **Host-neutral `connectorToken(kind, options)` (`./credentials` & `call.connectorToken`):** adds `connectorToken`, `createConnectorTokenAccessor`, `DEFAULT_CONNECTOR_TOKEN_SYMBOL` (`Symbol.for("opencode.plugin.connectorToken")`), `CONNECTOR_TOKEN_URL_ENV`, `CONNECTOR_TOKEN_AUTH_ENV`, and `call.connectorToken` inside `register()` handlers, enabling broker-mode plugins such as `slack-plugin` and `gws-plugin` to mint short-lived third-party OAuth access tokens without storing `client_secret` or `refresh_token` material inside the VM.
+
 ## [0.6.1] - 2026-12-14
 
 Implements Decision `0060` Phase 0 and Phase 1 (`#189`):

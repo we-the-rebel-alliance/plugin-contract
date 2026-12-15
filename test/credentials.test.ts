@@ -8,7 +8,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
 import {
+  CONNECTOR_TOKEN_AUTH_ENV,
+  CONNECTOR_TOKEN_URL_ENV,
+  connectorToken,
+  createConnectorTokenAccessor,
   createResourceTokenAccessor,
+  DEFAULT_CONNECTOR_TOKEN_SYMBOL,
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
   LEGACY_IDENTITY_ACCESSOR_SYMBOL,
   RESOURCE_TOKEN_AUTH_ENV,
@@ -40,8 +45,10 @@ function withAudiences(audiences?: readonly string[]): Manifest {
 function clearGlobalBridges(): void {
   const store = globalThis as unknown as Record<symbol, unknown>
   delete store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)]
+  delete store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)]
   delete store[Symbol.for(LEGACY_IDENTITY_ACCESSOR_SYMBOL)]
   delete store[Symbol.for("custom.neutral.accessor")]
+  delete store[Symbol.for("custom.connector.accessor")]
 }
 
 describe("resourceToken(audience)", () => {
@@ -564,6 +571,284 @@ describe("resourceToken(audience)", () => {
       )
     } finally {
       await regBlank.dispose()
+    }
+  })
+})
+
+describe("connectorToken(kind)", () => {
+  test("refuses invalid connector kinds with INPUT_INVALID", async () => {
+    const invalid = await connectorToken("Bad Kind!")
+    assert.equal(invalid.ok, false)
+    if (!invalid.ok) {
+      assert.equal(invalid.code, "INPUT_INVALID")
+      assert.match(invalid.message, /^INPUT_INVALID: .*Next step: /)
+    }
+  })
+
+  test("resolves frozen Symbol.for(opencode.plugin.connectorToken) bridge and classifies failures crisply", async () => {
+    clearGlobalBridges()
+    const calls: { kind: string; opts: unknown }[] = []
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const integration: ResourceTokenIntegrationContext = {
+      connection: {
+        active: async () => {
+          throw new Error("standalone must not be reached when host bridge is active")
+        },
+        resolve: async () => {
+          throw new Error("standalone must not be reached")
+        },
+      },
+    }
+
+    const tok1 = ["xoxp", "connector", "one"].join("-")
+    store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = Object.freeze({
+      connectorToken: async (kind: string, opts?: unknown) => {
+        calls.push({ kind, opts })
+        return { accessToken: tok1, expiresAt: 1_900_000_600, orgId: "org_prosus", scope: "channels:read" }
+      },
+    })
+    try {
+      const ok = await connectorToken("slack", {
+        orgId: "org_prosus",
+        scope: "channels:read",
+        account: "corp",
+        sessionID: "ses_1",
+        forceRefresh: true,
+        integration,
+      })
+      assert.equal(ok.ok, true)
+      if (ok.ok) {
+        assert.equal(ok.value.accessToken, tok1)
+        assert.equal(ok.value.tokenType, "Bearer")
+        assert.equal(ok.value.kind, "slack")
+        assert.equal(ok.value.source, "host")
+        assert.equal(ok.value.orgId, "org_prosus")
+        assert.equal(ok.value.scope, "channels:read")
+        assert.equal(ok.value.expiresAt, 1_900_000_600)
+        assert.equal(typeof ok.value.expiresIn, "number")
+      }
+      assert.equal(calls[0]?.kind, "slack")
+      assert.deepEqual(calls[0]?.opts, {
+        orgId: "org_prosus",
+        scope: "channels:read",
+        account: "corp",
+        sessionID: "ses_1",
+        forceRefresh: true,
+        traceparent: undefined,
+        tracestate: undefined,
+      })
+
+      // Thrown PERMISSION_DENIED / UNAVAILABLE errors are classified crisply and scrub secrets; never fall back to standalone.
+      const leakedSecret = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_")
+      store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = Object.freeze({
+        connectorToken: async () => {
+          throw Object.assign(new Error(`forbidden scope_not_allowed with ${leakedSecret}`), { code: "PERMISSION_DENIED" })
+        },
+      })
+      const denied = await connectorToken("gws", { integration })
+      assert.equal(denied.ok, false)
+      if (!denied.ok) {
+        assert.equal(denied.code, "PERMISSION_DENIED")
+        assert.equal(denied.message.includes("ghp_"), false)
+      }
+
+      store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = Object.freeze({
+        connectorToken: async () => {
+          throw new Error("ECONNREFUSED 127.0.0.1:4099")
+        },
+      })
+      const unavail = await connectorToken("gws", { integration })
+      assert.equal(unavail.ok, false)
+      if (!unavail.ok) assert.equal(unavail.code, "UNAVAILABLE")
+
+      // Also supports .connectorToken on shared DEFAULT_RESOURCE_TOKEN_SYMBOL bridge
+      delete store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)]
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = Object.freeze({
+        resourceToken: async () => "unused",
+        connectorToken: async () => ({ accessToken: tok1, expiresIn: 300, orgId: "org_2" }),
+      })
+      const shared = await connectorToken("gws", { account: "corp" })
+      assert.equal(shared.ok, true)
+      if (shared.ok) {
+        assert.equal(shared.value.kind, "gws")
+        assert.equal(shared.value.expiresIn, 300)
+        assert.equal(shared.value.orgId, "org_2")
+      }
+    } finally {
+      clearGlobalBridges()
+    }
+  })
+
+  test("resolves HTTP broker endpoint, classifies 401/403/400/502, and falls back to integration when absent", async () => {
+    clearGlobalBridges()
+    let status = 200
+    let body: unknown = { access_token: "ya29.host_gws_1", expires_in: 600, scope: "https://www.googleapis.com/auth/gmail.readonly" }
+    const seen: { auth: string | null; payload: unknown }[] = []
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        seen.push({
+          auth: typeof req.headers["authorization"] === "string" ? req.headers["authorization"] : null,
+          payload: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+        })
+        res.writeHead(status, { "content-type": "application/json" })
+        res.end(JSON.stringify(body))
+      })
+    })
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready))
+    const addr = server.address()
+    assert.ok(addr !== null && typeof addr === "object")
+    const endpoint = `http://127.0.0.1:${addr.port}/connector-tokens`
+
+    try {
+      const ok = await connectorToken("gws", {
+        account: "corp",
+        scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+        env: { [CONNECTOR_TOKEN_URL_ENV]: endpoint, [CONNECTOR_TOKEN_AUTH_ENV]: "engine_auth_1" },
+      })
+      assert.equal(ok.ok, true)
+      if (ok.ok) {
+        assert.equal(ok.value.accessToken, "ya29.host_gws_1")
+        assert.equal(ok.value.expiresIn, 600)
+        assert.deepEqual(ok.value.grantedScopes, ["https://www.googleapis.com/auth/gmail.readonly"])
+      }
+      assert.equal(seen[0]?.auth, "Bearer engine_auth_1")
+
+      status = 401
+      const unauth = await connectorToken("gws", { endpoint })
+      assert.equal(unauth.ok, false)
+      if (!unauth.ok) assert.equal(unauth.code, "NEEDS_SIGN_IN")
+
+      status = 403
+      const forbidden = await connectorToken("gws", { endpoint })
+      assert.equal(forbidden.ok, false)
+      if (!forbidden.ok) assert.equal(forbidden.code, "PERMISSION_DENIED")
+
+      status = 400
+      const badReq = await connectorToken("gws", { endpoint })
+      assert.equal(badReq.ok, false)
+      if (!badReq.ok) assert.equal(badReq.code, "INPUT_INVALID")
+
+      status = 502
+      const badGw = await connectorToken("gws", { endpoint })
+      assert.equal(badGw.ok, false)
+      if (!badGw.ok) assert.equal(badGw.code, "UNAVAILABLE")
+    } finally {
+      await new Promise<void>((closed) => server.close(() => closed()))
+    }
+
+    // Standalone OpenCode fallback when no host bridge or endpoint is active
+    const accessor = createConnectorTokenAccessor({
+      plugin: "slack",
+      integration: {
+        connection: {
+          active: async (id) => (id === "slack-work" ? { type: "credential", id: "c1" } : undefined),
+          resolve: async () => ({ type: "oauth", access: "standalone_slack_tok", expires: 1_900_000_000 }),
+        },
+      },
+    })
+    const standalone = await accessor.token("slack", { account: "work" })
+    assert.equal(standalone.ok, true)
+    if (standalone.ok) {
+      assert.equal(standalone.value.source, "opencode")
+      assert.equal(standalone.value.accessToken, "standalone_slack_tok")
+    }
+
+    // Absent bridge and integration -> crisp NEEDS_SIGN_IN
+    const absent = await connectorToken("slack", { account: "corp" })
+    assert.equal(absent.ok, false)
+    if (!absent.ok) {
+      assert.equal(absent.code, "NEEDS_SIGN_IN")
+      assert.match(absent.message, /^NEEDS_SIGN_IN: slack connector is not authorized for account corp\./)
+    }
+
+    // Invalid account alias returns INPUT_INVALID rather than throwing
+    const badAccount = await connectorToken("slack", { account: "Bad_Alias" })
+    assert.equal(badAccount.ok, false)
+    if (!badAccount.ok) assert.equal(badAccount.code, "INPUT_INVALID")
+
+    // Custom accessorSymbol missing -> NEEDS_SIGN_IN; structured { ok: false } bridge refusal honored
+    const missingSym = await connectorToken("slack", { accessorSymbol: "custom.connector.accessor" })
+    assert.equal(missingSym.ok, false)
+    if (!missingSym.ok) assert.equal(missingSym.code, "NEEDS_SIGN_IN")
+
+    const store = globalThis as unknown as Record<symbol, unknown>
+    store[Symbol.for("custom.connector.accessor")] = Object.freeze({
+      connectorToken: async () => ({
+        ok: false,
+        code: "PERMISSION_DENIED",
+        what: "org connector disabled",
+        next: "Enable Slack connector in org settings.",
+      }),
+    })
+    try {
+      const structuredRefusal = await connectorToken("slack", { accessorSymbol: "custom.connector.accessor" })
+      assert.equal(structuredRefusal.ok, false)
+      if (!structuredRefusal.ok) {
+        assert.equal(structuredRefusal.code, "PERMISSION_DENIED")
+        assert.match(structuredRefusal.message, /org connector disabled/)
+      }
+    } finally {
+      clearGlobalBridges()
+    }
+  })
+
+  test("register() wires call.connectorToken forwarding account, sessionID, traceparent, and options", async () => {
+    clearGlobalBridges()
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const recorded: { kind: string; opts: unknown }[] = []
+    const tok = ["xoxp", "registered", "conn"].join("-")
+    store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = Object.freeze({
+      connectorToken: async (kind: string, opts?: unknown) => {
+        recorded.push({ kind, opts })
+        return { accessToken: tok, expiresIn: 300, orgId: "org_reg" }
+      },
+    })
+
+    const declared = withAudiences(["artifacts"])
+    const harness = makeHarness({ options: { access: "all", accounts: { work: {}, personal: {} } } })
+    const EMPTY = { type: "object", properties: {}, additionalProperties: false }
+    const OK = { type: "object", properties: { token: { type: "string" } }, required: ["token"], additionalProperties: false }
+    const handlers: HandlerTable = {
+      status: { description: "Status.", input: EMPTY, output: { type: "object", properties: { ok: { type: "boolean" } }, additionalProperties: false }, run: async () => ({ ok: true }) },
+      probe: {
+        description: "Probe.",
+        input: EMPTY,
+        output: OK,
+        run: async (_input, call) => {
+          const got = await call.connectorToken?.("slack", { orgId: "org_reg", scope: "channels:read" })
+          assert.ok(got && got.ok)
+          return { token: got.value.accessToken }
+        },
+      },
+      events_list: { description: "Events.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      events_detail: { description: "Detail.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      list_channels: { description: "Channels.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      plan_send: { description: "Plan.", input: EMPTY, output: { type: "object", additionalProperties: true }, run: async () => ({ method: "send_message" }) },
+      send_message: { description: "Send.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+    }
+    const reg = await register(harness.ctx, declared, handlers, {
+      telemetry: { path: join(scratch, "reg-conn.jsonl"), version: "0.7.0" },
+    })
+    try {
+      const tool = harness.tools.get("demo_probe")
+      assert.ok(tool)
+      const answer = await tool.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "msg_1", id: "call_1", signal: new AbortController().signal, progress: async () => {} },
+      )
+      assert.deepEqual(answer.output, { token: tok })
+      assert.equal(recorded[0]?.kind, "slack")
+      const opts = recorded[0]?.opts as Record<string, unknown>
+      assert.equal(opts["account"], "work")
+      assert.equal(opts["sessionID"], "s1")
+      assert.equal(opts["orgId"], "org_reg")
+      assert.equal(opts["scope"], "channels:read")
+      assert.equal(typeof opts["traceparent"], "string")
+    } finally {
+      clearGlobalBridges()
+      await reg.dispose()
     }
   })
 })
