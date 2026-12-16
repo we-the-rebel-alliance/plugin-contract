@@ -312,11 +312,17 @@ async function resourceToken(audience, options = {}) {
   }
   const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
   const env = options.env ?? process.env;
-  const endpoint = nonEmptyString(options.endpoint) ?? optionValue(options.options, account, "resourceTokenEndpoint") ?? nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
+  const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor");
+  const hasConfiguredNeutralBridge = configuredNeutralSymbol !== void 0 && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL && readSymbolBridge(configuredNeutralSymbol) !== void 0;
+  const hasDefaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL) !== void 0;
+  const hasNeutralBridge = configuredNeutralSymbol !== void 0 && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL ? hasConfiguredNeutralBridge : hasDefaultNeutralBridge;
+  const explicitEndpoint = nonEmptyString(options.endpoint) ?? optionValue(options.options, account, "resourceTokenEndpoint");
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
+  const brokerToken = nonEmptyString(options.brokerToken) ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]);
+  const endpoint = explicitEndpoint ?? (envEndpoint !== void 0 && (brokerToken !== void 0 || !hasNeutralBridge) ? envEndpoint : void 0);
   if (endpoint !== void 0) {
     return resolveFromEndpoint(endpoint, audience, account, options);
   }
-  const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor");
   if (configuredNeutralSymbol !== void 0 && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL) {
     const bridge = readSymbolBridge(configuredNeutralSymbol);
     if (bridge === void 0) {

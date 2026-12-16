@@ -13,14 +13,14 @@ import {
   renderGeneratedDocs,
   runAutomation,
   waitForActivation
-} from "./chunks/chunk-5CZ5J27C.js";
+} from "./chunks/chunk-EELLNIPB.js";
 import "./chunks/chunk-2LQDGQ5H.js";
 import "./chunks/chunk-4LS6CVNO.js";
-import "./chunks/chunk-BGVQYWXK.js";
+import "./chunks/chunk-KK34UZIG.js";
 import "./chunks/chunk-7A3QV3QR.js";
 import "./chunks/chunk-F5YBI52W.js";
-import "./chunks/chunk-E7FAJ3J3.js";
-import "./chunks/chunk-5PFVZVZS.js";
+import "./chunks/chunk-GV47NECF.js";
+import "./chunks/chunk-5YQ7TTGE.js";
 import {
   checkManifest,
   readInstalledManifest
@@ -31,11 +31,11 @@ import {
   eventHash
 } from "./chunks/chunk-KQFKHUSQ.js";
 import "./chunks/chunk-4ZX45D2O.js";
-import "./chunks/chunk-6AT7UVVH.js";
+import "./chunks/chunk-L4JETIYW.js";
 import {
   TELEMETRY_EVENT_SCHEMA
 } from "./chunks/chunk-7T2FEMVK.js";
-import "./chunks/chunk-RT5K33KH.js";
+import "./chunks/chunk-2CTEICD2.js";
 import "./chunks/chunk-7HAVKPVU.js";
 import "./chunks/chunk-PTAHQI42.js";
 import "./chunks/chunk-AGMGUBPS.js";
