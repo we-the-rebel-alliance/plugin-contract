@@ -36,6 +36,7 @@ import {
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SOURCE_CATEGORIES,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
@@ -327,6 +328,7 @@ const detail = z
 
 const sourceBase = {
   id: z.string().regex(SOURCE_ID, { error: "must be a dotted, lowercase source id such as gws.gmail" }),
+  category: z.enum(SOURCE_CATEGORIES).optional().describe("The semantic category of what the source reads, such as email, chat or document."),
   method: methodName.describe("The declared method that reads this source."),
   input: z.record(z.string(), z.unknown()).optional().describe("The fixed input that selects this source."),
   service: service.optional(),

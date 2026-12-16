@@ -72,6 +72,40 @@ export type AccountMechanism = (typeof ACCOUNT_MECHANISMS)[number]
 export const SOURCE_KINDS = ["events", "snapshot"] as const
 export type SourceKind = (typeof SOURCE_KINDS)[number]
 
+/**
+ * The semantic medium or system a source reads from (§7, #197).
+ * Host-neutral and vendor-neutral: consumers map this closed set to their own internal kinds without hardcoding
+ * plugin package names or vendor ids.
+ */
+export const SOURCE_CATEGORIES = [
+  "email",
+  "chat",
+  "meeting",
+  "calendar",
+  "session",
+  "document",
+  "file",
+  "web",
+  "work",
+  "code",
+  "social",
+] as const
+export type SourceCategory = (typeof SOURCE_CATEGORIES)[number]
+
+/** How `resolveSourceCategory` settled a source's category (#197). */
+export type SourceCategoryVia = "declared" | "reads" | "output" | "id" | "service"
+
+/** The result of `resolveSourceCategory`: one settled category with its provenance, or why none could be settled. */
+export type SourceCategoryResolution =
+  | { readonly ok: true; readonly category: SourceCategory; readonly via: SourceCategoryVia }
+  | {
+      readonly ok: false
+      readonly reason: "ambiguous"
+      readonly candidates: readonly SourceCategory[]
+      readonly via: "id" | "service"
+    }
+  | { readonly ok: false; readonly reason: "unmatched" }
+
 /** How a source can nudge a consumer (§7). */
 export const SOURCE_SIGNALS = ["bus", "mcp-events", "webhook"] as const
 export type SourceSignal = (typeof SOURCE_SIGNALS)[number]
@@ -319,6 +353,8 @@ export interface ParamSpec {
 export interface SourceCommon {
   /** `<name>.<capability>`, such as `gws.gmail`. */
   readonly id: string
+  /** Optional semantic category of what this source reads (§7, #197), such as `email`, `chat` or `document`. */
+  readonly category?: SourceCategory | undefined
   /** The declared method that reads this source. */
   readonly method: string
   /** The fixed input that selects this source, such as `{ source: "gmail" }`. */

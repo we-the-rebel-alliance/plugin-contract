@@ -36,6 +36,11 @@ never a manifest that arrived over RPC.
 `plugin.hash` is the manifest's hash. Store it with the person's consent; a changed manifest changes the hash, and
 `read` and `act` refuse a grant for another hash until the person consents again.
 
+To classify a discovered source into an app's own domain kinds without hardcoding plugin package names or source ids,
+call `sourceCategoryOf(source)` or `resolveSourceCategory(source)` from `@we-the-rebel-alliance/plugin-contract/manifest`.
+Declared `source.category` wins, followed by unambiguous `reads` / `output`, then vendor-neutral domain tokens in `id`
+and `service`, failing closed on unknown or ambiguous sources.
+
 ## 2. Read a source
 
 A read runs under a grant: one consumer, one source, one account, one scope and one manifest hash. The app supplies a

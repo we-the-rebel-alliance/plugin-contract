@@ -52,6 +52,7 @@
       {
         "id": "trellis.messages",
         "kind": "events",
+        "category": "chat",
         "reads": "message",
         "method": "events_list",
         "input": { "source": "messages" },

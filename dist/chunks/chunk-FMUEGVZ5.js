@@ -6,13 +6,13 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-XEQ6VQW4.js";
+} from "./chunk-2KY5GXWV.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
   FACT_TYPES,
   isEventKindIn
-} from "./chunk-KQFKHUSQ.js";
+} from "./chunk-EV5LZ7IQ.js";
 import {
   _enum,
   array,
@@ -49,12 +49,13 @@ import {
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SOURCE_CATEGORIES,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunk-JJZRLYWT.js";
+} from "./chunk-QP2FHNUV.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -97,6 +98,97 @@ function write(value, seen) {
 }
 function manifestHash(value) {
   return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
+}
+
+// src/manifest/category.ts
+var SOURCE_CATEGORY_TOKENS = {
+  email: ["email", "emails", "mail", "mails", "mailbox", "mailboxes", "imap", "smtp"],
+  chat: ["chat", "chats", "channel", "channels", "dm", "dms", "messaging"],
+  meeting: ["meeting", "meetings", "interview", "interviews", "recording", "recordings", "call", "calls", "transcript", "transcripts"],
+  calendar: ["calendar", "calendars", "agenda", "agendas", "schedule", "schedules"],
+  session: ["session", "sessions"],
+  document: ["doc", "docs", "document", "documents", "page", "pages", "note", "notes", "wiki", "wikis", "envelope", "envelopes"],
+  file: ["file", "files", "drive", "drives", "folder", "folders", "attachment", "attachments"],
+  web: ["url", "urls", "web", "webpage", "webpages", "site", "sites", "link", "links", "bookmark", "bookmarks"],
+  work: ["issue", "issues", "ticket", "tickets", "task", "tasks", "todo", "todos", "crm", "deal", "deals", "pipeline", "pipelines"],
+  code: ["code", "repo", "repos", "repository", "repositories", "commit", "commits", "pr", "prs"],
+  social: ["social", "post", "posts", "timeline", "timelines"]
+};
+var READS_CATEGORY = {
+  meeting: "meeting",
+  session: "session",
+  bookmark: "web",
+  issue: "work",
+  task: "work",
+  pr: "code",
+  commit: "code",
+  doc: "document",
+  file: "file"
+};
+var OUTPUT_CATEGORY = {
+  agenda: "calendar",
+  links: "web",
+  note: "document",
+  image: "file"
+};
+var TOKEN_TO_CATEGORY = (() => {
+  const map = /* @__PURE__ */ new Map();
+  for (const category of SOURCE_CATEGORIES) {
+    for (const token of SOURCE_CATEGORY_TOKENS[category]) {
+      map.set(token, category);
+    }
+  }
+  return map;
+})();
+function isSourceCategory(value) {
+  return typeof value === "string" && SOURCE_CATEGORIES.includes(value);
+}
+function tokensOf(text) {
+  return text.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length > 0);
+}
+function capabilityTokens(id) {
+  const dot = id.indexOf(".");
+  if (dot < 0) return [];
+  return tokensOf(id.slice(dot + 1));
+}
+function serviceTokens(service2) {
+  if (typeof service2 === "string") return tokensOf(service2);
+  if (service2 !== void 0 && typeof service2 === "object") {
+    return [...tokensOf(service2.id), ...tokensOf(service2.label)];
+  }
+  return [];
+}
+function matchTokens(tokens, via) {
+  const found = /* @__PURE__ */ new Set();
+  for (const token of tokens) {
+    const category = TOKEN_TO_CATEGORY.get(token);
+    if (category !== void 0) found.add(category);
+  }
+  if (found.size === 0) return void 0;
+  const candidates = SOURCE_CATEGORIES.filter((category) => found.has(category));
+  if (candidates.length === 1) return { ok: true, category: candidates[0], via };
+  return { ok: false, reason: "ambiguous", candidates, via };
+}
+function resolveSourceCategory(source2) {
+  if (isSourceCategory(source2.category)) {
+    return { ok: true, category: source2.category, via: "declared" };
+  }
+  if (source2.kind === "events") {
+    const fromReads = READS_CATEGORY[source2.reads];
+    if (fromReads !== void 0) return { ok: true, category: fromReads, via: "reads" };
+  } else {
+    const fromOutput = OUTPUT_CATEGORY[source2.output];
+    if (fromOutput !== void 0) return { ok: true, category: fromOutput, via: "output" };
+  }
+  const fromId = matchTokens(capabilityTokens(source2.id), "id");
+  if (fromId !== void 0) return fromId;
+  const fromService = matchTokens(serviceTokens(source2.service), "service");
+  if (fromService !== void 0) return fromService;
+  return { ok: false, reason: "unmatched" };
+}
+function sourceCategoryOf(source2) {
+  const resolved = resolveSourceCategory(source2);
+  return resolved.ok ? resolved.category : void 0;
 }
 
 // src/manifest/service.ts
@@ -275,6 +367,7 @@ var detail = strictObject({
 }).describe("One follow-up read of an event's detail.");
 var sourceBase = {
   id: string().regex(SOURCE_ID, { error: "must be a dotted, lowercase source id such as gws.gmail" }),
+  category: _enum(SOURCE_CATEGORIES).optional().describe("The semantic category of what the source reads, such as email, chat or document."),
   method: methodName.describe("The declared method that reads this source."),
   input: record(string(), unknown()).optional().describe("The fixed input that selects this source."),
   service: service.optional(),
@@ -731,6 +824,9 @@ function maxBytesOf(source2) {
 export {
   canonicalJson,
   manifestHash,
+  SOURCE_CATEGORY_TOKENS,
+  resolveSourceCategory,
+  sourceCategoryOf,
   productOf,
   identityServiceOf,
   checkManifest,

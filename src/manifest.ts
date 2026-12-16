@@ -10,6 +10,7 @@
  */
 export { canonicalJson, manifestHash } from "./manifest/canonical.ts"
 export { ownerOrgProblems, ownerProblems, SCHEME_QUALIFIED } from "./manifest/owner.ts"
+export { resolveSourceCategory, SOURCE_CATEGORY_TOKENS, sourceCategoryOf } from "./manifest/category.ts"
 export { identityServiceOf, productOf } from "./manifest/service.ts"
 export { hostInRange } from "./manifest/types.ts"
 export { hostMatches, thumbnailUrlProblems } from "./manifest/thumbnail.ts"
@@ -48,6 +49,7 @@ export {
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SOURCE_CATEGORIES,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
@@ -88,6 +90,9 @@ export type {
   Price,
   Scope,
   Service,
+  SourceCategory,
+  SourceCategoryResolution,
+  SourceCategoryVia,
   SourceEvents,
   SourceItem,
   SourceKind,

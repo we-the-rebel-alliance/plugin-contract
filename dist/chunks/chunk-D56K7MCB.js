@@ -4,26 +4,27 @@ import {
 } from "./chunk-2LQDGQ5H.js";
 import {
   acceptAnswer
-} from "./chunk-JZISQU4S.js";
+} from "./chunk-2JE57ZWA.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-AE2O4H2M.js";
+} from "./chunk-YFDO5SO6.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
-  readInstalledManifest
-} from "./chunk-CTEWSFEV.js";
+  readInstalledManifest,
+  resolveSourceCategory
+} from "./chunk-FMUEGVZ5.js";
 import {
   paramSchemaProblems
 } from "./chunk-M3JD2FFA.js";
 import {
   checkOutput
-} from "./chunk-XEQ6VQW4.js";
+} from "./chunk-2KY5GXWV.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -35,14 +36,14 @@ import {
   removalProblems,
   sourceNamespace,
   thumbnailUrlProblems
-} from "./chunk-KQFKHUSQ.js";
+} from "./chunk-EV5LZ7IQ.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-AJUUAO6M.js";
+} from "./chunk-JUVVFPWR.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -55,7 +56,7 @@ import {
 import {
   aliasProblem,
   isAlias
-} from "./chunk-SO77OWUI.js";
+} from "./chunk-Y4QR53PC.js";
 import {
   isTraceparent
 } from "./chunk-7HAVKPVU.js";
@@ -66,8 +67,9 @@ import {
   BUS_EVENTS,
   METHOD_CLASSES,
   OPENCODE_RANGE,
+  SOURCE_CATEGORIES,
   hostInRange
-} from "./chunk-JJZRLYWT.js";
+} from "./chunk-QP2FHNUV.js";
 import {
   secretKinds
 } from "./chunk-56ZQCDWT.js";
@@ -10907,6 +10909,41 @@ function declarationFindings(installed) {
     for (const host of source.urlHosts ?? []) {
       const problem = urlHostProblem(host);
       if (problem !== null) findings.push(error("sources.urlHosts", `${source.id}'s urlHost ${JSON.stringify(host)} ${problem}`, { path: `capabilities.sources.${source.id}.urlHosts` }));
+    }
+    if (source.category !== void 0) {
+      if (SOURCE_CATEGORIES.includes(source.category) === false) {
+        findings.push(
+          error("sources.category", `${source.id} declares category ${JSON.stringify(source.category)}, which the contract does not define`, {
+            path: `capabilities.sources.${source.id}.category`,
+            fix: `Set category to one of ${SOURCE_CATEGORIES.join(", ")}.`
+          })
+        );
+      }
+    } else {
+      const resolved = resolveSourceCategory(source);
+      if (!resolved.ok && resolved.reason === "ambiguous") {
+        findings.push(
+          warning(
+            "sources.category",
+            `${source.id} matches multiple categories (${resolved.candidates.join(", ")}) and declares no category`,
+            {
+              path: `capabilities.sources.${source.id}.category`,
+              fix: `Declare category explicitly on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`
+            }
+          )
+        );
+      } else if (!resolved.ok && source.kind === "events") {
+        findings.push(
+          warning(
+            "sources.category",
+            `${source.id} reads ${source.reads} and has no declared or derivable category`,
+            {
+              path: `capabilities.sources.${source.id}.category`,
+              fix: `Declare category on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`
+            }
+          )
+        );
+      }
     }
   }
   for (const action of manifest.actions) previewFindings(manifest, action, findings);

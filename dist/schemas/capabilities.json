@@ -351,6 +351,23 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$"
               },
+              "category": {
+                "description": "The semantic category of what the source reads, such as email, chat or document.",
+                "type": "string",
+                "enum": [
+                  "email",
+                  "chat",
+                  "meeting",
+                  "calendar",
+                  "session",
+                  "document",
+                  "file",
+                  "web",
+                  "work",
+                  "code",
+                  "social"
+                ]
+              },
               "method": {
                 "type": "string",
                 "description": "The declared method that reads this source."
@@ -628,6 +645,23 @@
               "id": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$"
+              },
+              "category": {
+                "description": "The semantic category of what the source reads, such as email, chat or document.",
+                "type": "string",
+                "enum": [
+                  "email",
+                  "chat",
+                  "meeting",
+                  "calendar",
+                  "session",
+                  "document",
+                  "file",
+                  "web",
+                  "work",
+                  "code",
+                  "social"
+                ]
               },
               "method": {
                 "type": "string",

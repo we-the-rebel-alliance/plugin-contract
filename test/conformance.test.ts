@@ -495,6 +495,35 @@ describe("the declaration", () => {
     const { installed } = fixture()
     assert.ok(ids(declarationFindings({ ...installed, package: "@example/other-plugin" })).includes("names.package"))
   })
+
+  test("source category: warns when an events source cannot be categorised, and refuses an unknown category (#197)", () => {
+    const { installed } = fixture()
+    // Fixture declares category: "chat" on fixture.messages, so declarationFindings produces no sources.category finding.
+    assert.equal(declarationFindings(installed).some((finding) => finding.id === "sources.category"), false)
+
+    // Removing category on reads: "message" with generic "Messages" label produces a non-blocking warning.
+    const uncategorised = clone(installed.manifest) as any
+    delete uncategorised.sources[0].category
+    const warnFindings = declarationFindings({ ...installed, manifest: uncategorised }).filter((finding) => finding.id === "sources.category")
+    assert.equal(warnFindings.length, 1)
+    assert.equal(warnFindings[0]!.level, "warning")
+
+    // Ambiguous capability tokens produce a warning naming the colliding candidates.
+    const ambiguous = clone(installed.manifest) as any
+    delete ambiguous.sources[0].category
+    ambiguous.sources[0].id = "fixture.mail-chat"
+    const ambFindings = declarationFindings({ ...installed, manifest: ambiguous }).filter((finding) => finding.id === "sources.category")
+    assert.equal(ambFindings.length, 1)
+    assert.equal(ambFindings[0]!.level, "warning")
+    assert.match(ambFindings[0]!.message, /email, chat/)
+
+    // An out-of-enum category passed directly to declarationFindings is an error.
+    const invalid = clone(installed.manifest) as any
+    invalid.sources[0].category = "gmail"
+    const errFindings = declarationFindings({ ...installed, manifest: invalid }).filter((finding) => finding.id === "sources.category")
+    assert.equal(errFindings.length, 1)
+    assert.equal(errFindings[0]!.level, "error")
+  })
 })
 
 describe("recorded sources, accounts, status, actions and grants", () => {

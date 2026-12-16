@@ -12,7 +12,16 @@
  * - the package is `@we-the-rebel-alliance/<name>-plugin`;
  * - a specific pass-through tool is not a copy of `mcp:*`; one that classifies the tool differently is kept.
  */
-import { METHOD_CLASSES, type ActionItem, type Manifest, type MethodClass, type MethodItem, type SourceItem } from "../../manifest.ts"
+import {
+  METHOD_CLASSES,
+  resolveSourceCategory,
+  SOURCE_CATEGORIES,
+  type ActionItem,
+  type Manifest,
+  type MethodClass,
+  type MethodItem,
+  type SourceItem,
+} from "../../manifest.ts"
 import * as z from "zod"
 import { paramSchemaProblems } from "../param-schema.ts"
 import { error, warning, type Finding } from "./report.ts"
@@ -197,6 +206,41 @@ export function declarationFindings(installed: { readonly package: string; reado
     for (const host of source.urlHosts ?? []) {
       const problem = urlHostProblem(host)
       if (problem !== null) findings.push(error("sources.urlHosts", `${source.id}'s urlHost ${JSON.stringify(host)} ${problem}`, { path: `capabilities.sources.${source.id}.urlHosts` }))
+    }
+    if (source.category !== undefined) {
+      if ((SOURCE_CATEGORIES as readonly string[]).includes(source.category) === false) {
+        findings.push(
+          error("sources.category", `${source.id} declares category ${JSON.stringify(source.category)}, which the contract does not define`, {
+            path: `capabilities.sources.${source.id}.category`,
+            fix: `Set category to one of ${SOURCE_CATEGORIES.join(", ")}.`,
+          }),
+        )
+      }
+    } else {
+      const resolved = resolveSourceCategory(source)
+      if (!resolved.ok && resolved.reason === "ambiguous") {
+        findings.push(
+          warning(
+            "sources.category",
+            `${source.id} matches multiple categories (${resolved.candidates.join(", ")}) and declares no category`,
+            {
+              path: `capabilities.sources.${source.id}.category`,
+              fix: `Declare category explicitly on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`,
+            },
+          ),
+        )
+      } else if (!resolved.ok && source.kind === "events") {
+        findings.push(
+          warning(
+            "sources.category",
+            `${source.id} reads ${source.reads} and has no declared or derivable category`,
+            {
+              path: `capabilities.sources.${source.id}.category`,
+              fix: `Declare category on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`,
+            },
+          ),
+        )
+      }
     }
   }
 
