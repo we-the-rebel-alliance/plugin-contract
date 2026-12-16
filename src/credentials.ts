@@ -276,6 +276,7 @@ async function resolveFromEndpoint(
   audience: string,
   account: string,
   options: ResourceTokenOptions,
+  isExplicitOverride = false,
 ): Promise<ResourceTokenResult> {
   let url: URL
   try {
@@ -297,7 +298,19 @@ async function resolveFromEndpoint(
       : AbortSignal.any([options.signal, timeoutController.signal])
 
   const env = options.env ?? process.env
-  const brokerToken = options.brokerToken ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV])
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV])
+  const sameEnvOrigin = (() => {
+    if (!isExplicitOverride) return true
+    if (envEndpoint === undefined) return false
+    try {
+      return new URL(envEndpoint).origin === url.origin
+    } catch {
+      return false
+    }
+  })()
+  const brokerToken =
+    nonEmptyString(options.brokerToken) ??
+    (sameEnvOrigin ? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]) : undefined)
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json",
@@ -314,6 +327,7 @@ async function resolveFromEndpoint(
         account,
         ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
       }),
+      redirect: "error",
       signal,
     })
     const text = await response.text().catch(() => "")
@@ -518,7 +532,7 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
     explicitEndpoint ??
     (envEndpoint !== undefined && (brokerToken !== undefined || !hasNeutralBridge) ? envEndpoint : undefined)
   if (endpoint !== undefined) {
-    return resolveFromEndpoint(endpoint, audience, account, options)
+    return resolveFromEndpoint(endpoint, audience, account, options, explicitEndpoint !== undefined)
   }
 
   // 2. Managed host backend (neutral globalThis symbol bridge).

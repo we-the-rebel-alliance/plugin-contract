@@ -275,6 +275,52 @@ describe("resourceToken(audience)", () => {
       if (!noBridge.ok) assert.equal(noBridge.code, "NEEDS_SIGN_IN")
       assert.equal(httpCalls.length, 2)
       assert.equal(httpCalls[1]?.auth, null)
+
+      // Different-origin explicit endpoint / resourceTokenEndpoint must never receive env[RESOURCE_TOKEN_AUTH_ENV]
+      const foreign = await resourceToken("decisions", {
+        manifest: declared,
+        endpoint,
+        env: {
+          [RESOURCE_TOKEN_URL_ENV]: "http://127.0.0.1:9999/other-origin",
+          [RESOURCE_TOKEN_AUTH_ENV]: "do_not_leak_to_foreign_origin",
+        },
+      })
+      assert.equal(foreign.ok, false)
+      if (!foreign.ok) assert.equal(foreign.code, "NEEDS_SIGN_IN")
+      assert.equal(httpCalls.length, 3)
+      assert.equal(httpCalls[2]?.auth, null)
+
+      const foreignOption = await resourceToken("decisions", {
+        manifest: declared,
+        options: { resourceTokenEndpoint: endpoint },
+        brokerToken: "   ",
+        env: {
+          [RESOURCE_TOKEN_URL_ENV]: "http://127.0.0.1:9999/other-origin",
+          [RESOURCE_TOKEN_AUTH_ENV]: "do_not_leak_to_foreign_origin",
+        },
+      })
+      assert.equal(foreignOption.ok, false)
+      if (!foreignOption.ok) assert.equal(foreignOption.code, "NEEDS_SIGN_IN")
+      assert.equal(httpCalls.length, 4)
+      assert.equal(httpCalls[3]?.auth, null)
+
+      // Same-origin explicit endpoint override still receives env[RESOURCE_TOKEN_AUTH_ENV] and passes redirect: "error"
+      const sameOriginCalls: { redirect?: string | undefined; auth: string | null }[] = []
+      const sameOrigin = await resourceToken("decisions", {
+        manifest: declared,
+        endpoint: `${new URL(endpoint).origin}/custom-path`,
+        env: {
+          [RESOURCE_TOKEN_URL_ENV]: endpoint,
+          [RESOURCE_TOKEN_AUTH_ENV]: "same_origin_bearer",
+        },
+        fetch: (async (_url, init) => {
+          const h = (init?.headers ?? {}) as Record<string, string>
+          sameOriginCalls.push({ redirect: init?.redirect, auth: h["authorization"] ?? null })
+          return new Response(JSON.stringify({ accessToken: "jwt_same_origin" }), { status: 200 })
+        }) as typeof fetch,
+      })
+      assert.equal(sameOrigin.ok, true)
+      assert.deepEqual(sameOriginCalls, [{ redirect: "error", auth: "Bearer same_origin_bearer" }])
     } finally {
       clearGlobalBridges()
       await new Promise<void>((closed) => server.close(() => closed()))
