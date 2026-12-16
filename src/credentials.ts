@@ -276,6 +276,7 @@ async function resolveFromEndpoint(
   audience: string,
   account: string,
   options: ResourceTokenOptions,
+  isExplicitOverride = false,
 ): Promise<ResourceTokenResult> {
   let url: URL
   try {
@@ -297,7 +298,19 @@ async function resolveFromEndpoint(
       : AbortSignal.any([options.signal, timeoutController.signal])
 
   const env = options.env ?? process.env
-  const brokerToken = options.brokerToken ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV])
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV])
+  const sameEnvOrigin = (() => {
+    if (!isExplicitOverride) return true
+    if (envEndpoint === undefined) return false
+    try {
+      return new URL(envEndpoint).origin === url.origin
+    } catch {
+      return false
+    }
+  })()
+  const brokerToken =
+    nonEmptyString(options.brokerToken) ??
+    (sameEnvOrigin ? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]) : undefined)
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json",
@@ -314,6 +327,7 @@ async function resolveFromEndpoint(
         account,
         ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
       }),
+      redirect: "error",
       signal,
     })
     const text = await response.text().catch(() => "")
@@ -495,17 +509,33 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
   const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS
   const env = options.env ?? process.env
 
+  const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor")
+  const hasConfiguredNeutralBridge =
+    configuredNeutralSymbol !== undefined &&
+    configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL &&
+    readSymbolBridge(configuredNeutralSymbol) !== undefined
+  const hasDefaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL) !== undefined
+  const hasNeutralBridge =
+    configuredNeutralSymbol !== undefined && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL
+      ? hasConfiguredNeutralBridge
+      : hasDefaultNeutralBridge
+
   // 1. Managed host backend (neutral HTTP token broker).
-  const endpoint =
+  // When OPENCODE_RESOURCE_TOKEN_URL is set in env without OPENCODE_RESOURCE_TOKEN_AUTH and a sealed neutral
+  // globalThis bridge is present, prefer the neutral bridge instead of sending an unauthenticated HTTP POST.
+  const explicitEndpoint =
     nonEmptyString(options.endpoint) ??
-    optionValue(options.options, account, "resourceTokenEndpoint") ??
-    nonEmptyString(env[RESOURCE_TOKEN_URL_ENV])
+    optionValue(options.options, account, "resourceTokenEndpoint")
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV])
+  const brokerToken = nonEmptyString(options.brokerToken) ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV])
+  const endpoint =
+    explicitEndpoint ??
+    (envEndpoint !== undefined && (brokerToken !== undefined || !hasNeutralBridge) ? envEndpoint : undefined)
   if (endpoint !== undefined) {
-    return resolveFromEndpoint(endpoint, audience, account, options)
+    return resolveFromEndpoint(endpoint, audience, account, options, explicitEndpoint !== undefined)
   }
 
   // 2. Managed host backend (neutral globalThis symbol bridge).
-  const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor")
   if (configuredNeutralSymbol !== undefined && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL) {
     const bridge = readSymbolBridge(configuredNeutralSymbol)
     if (bridge === undefined) {

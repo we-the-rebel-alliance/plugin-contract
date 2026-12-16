@@ -4,11 +4,11 @@ import {
   checkReadRequest,
   failureFromError,
   read
-} from "./chunks/chunk-BGVQYWXK.js";
+} from "./chunks/chunk-JZISQU4S.js";
 import "./chunks/chunk-7A3QV3QR.js";
 import "./chunks/chunk-F5YBI52W.js";
-import "./chunks/chunk-E7FAJ3J3.js";
-import "./chunks/chunk-5PFVZVZS.js";
+import "./chunks/chunk-KQWIZUNE.js";
+import "./chunks/chunk-AE2O4H2M.js";
 import {
   readInstalledManifest
 } from "./chunks/chunk-CTEWSFEV.js";
@@ -18,9 +18,9 @@ import "./chunks/chunk-KQFKHUSQ.js";
 import {
   canonicalScope
 } from "./chunks/chunk-4ZX45D2O.js";
-import "./chunks/chunk-6AT7UVVH.js";
+import "./chunks/chunk-AJUUAO6M.js";
 import "./chunks/chunk-7T2FEMVK.js";
-import "./chunks/chunk-RT5K33KH.js";
+import "./chunks/chunk-SO77OWUI.js";
 import "./chunks/chunk-7HAVKPVU.js";
 import "./chunks/chunk-PTAHQI42.js";
 import "./chunks/chunk-AGMGUBPS.js";
