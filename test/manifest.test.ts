@@ -20,6 +20,10 @@ import {
   productOf,
   identityServiceOf,
   readInstalledManifest,
+  resolveSourceCategory,
+  SOURCE_CATEGORIES,
+  SOURCE_CATEGORY_TOKENS,
+  sourceCategoryOf,
   thumbnailUrlProblems,
 } from "../src/manifest.ts"
 import { installed, manifest, withChannels } from "./support/manifest.ts"
@@ -397,6 +401,163 @@ describe("the manifest", () => {
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "mailto"))).success, false)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat" }))).success, true)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat", extra: 1 }))).success, false)
+  })
+
+  test("source category: optional closed enum on either source shape, hashed and in published JSON Schema (#197)", () => {
+    for (const category of SOURCE_CATEGORIES) {
+      assert.deepEqual(problems(manifest((m) => (m.sources[0].category = category))), [])
+      assert.deepEqual(problems(manifest((m) => (m.sources[1].category = category))), [])
+    }
+    for (const bad of ["gmail", "slack", "custom", "", 42]) {
+      has(manifest((m) => (m.sources[0].category = bad)), "capabilities.sources[0].category")
+    }
+    const without = manifestHash(manifest())
+    const withEmail = manifestHash(manifest((m) => (m.sources[0].category = "email")))
+    const withChat = manifestHash(manifest((m) => (m.sources[0].category = "chat")))
+    assert.equal(new Set([without, withEmail, withChat]).size, 3)
+
+    const schema = MANIFEST_SCHEMA.jsonSchema()
+    const sources = (schema["properties"] as Record<string, any>)["sources"]["items"]
+    for (const shape of sources["oneOf"]) {
+      assert.deepEqual(shape["properties"]["category"]["enum"], [...SOURCE_CATEGORIES])
+    }
+    const published = z.fromJSONSchema(schema as never)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].category = "email"))).success, true)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].category = "gmail"))).success, false)
+  })
+
+  test("SOURCE_CATEGORY_TOKENS are pairwise disjoint and vendor-neutral (#197)", () => {
+    const seen = new Map<string, string>()
+    for (const category of SOURCE_CATEGORIES) {
+      assert.ok(SOURCE_CATEGORY_TOKENS[category].length > 0, `${category} has tokens`)
+      for (const token of SOURCE_CATEGORY_TOKENS[category]) {
+        assert.match(token, /^[a-z0-9]+$/)
+        assert.equal(seen.has(token), false, `duplicate token ${token} in ${category} and ${seen.get(token)}`)
+        seen.set(token, category)
+      }
+    }
+    for (const vendor of ["gmail", "outlook", "slack", "github", "linear", "jira", "notion", "zoom", "memory2"]) {
+      assert.equal(seen.has(vendor), false, `vendor word ${vendor} must not appear in SOURCE_CATEGORY_TOKENS`)
+    }
+  })
+
+  test("resolveSourceCategory and sourceCategoryOf follow declared -> reads/output -> id -> service and fail closed (#197)", () => {
+    const src = (change: (s: any) => void, index = 0): any => {
+      const m = manifest()
+      const item = m.sources[index]!
+      change(item)
+      return item
+    }
+
+    // 1. Declared category always wins, even over conflicting reads/id/service tokens.
+    const declared = src((s) => {
+      s.id = "acme.calendar"
+      s.reads = "meeting"
+      s.category = "calendar"
+    })
+    assert.deepEqual(resolveSourceCategory(declared), { ok: true, category: "calendar", via: "declared" })
+    assert.equal(sourceCategoryOf(declared), "calendar")
+
+    // 2. Unambiguous core reads resolve directly via "reads" (ignoring broader service tokens such as CRM).
+    for (const [reads, expected] of [
+      ["meeting", "meeting"],
+      ["session", "session"],
+      ["bookmark", "web"],
+      ["issue", "work"],
+      ["task", "work"],
+      ["pr", "code"],
+      ["commit", "code"],
+      ["doc", "document"],
+      ["file", "file"],
+    ] as const) {
+      const s = src((item) => {
+        item.id = "acme.activity"
+        item.reads = reads
+        item.service = { id: "acme.crm", label: "CRM" }
+      })
+      assert.deepEqual(resolveSourceCategory(s), { ok: true, category: expected, via: "reads" })
+    }
+
+    // 3. Unambiguous snapshot registry outputs resolve via "output".
+    for (const [output, expected] of [
+      ["agenda", "calendar"],
+      ["links", "web"],
+      ["note", "document"],
+      ["image", "file"],
+    ] as const) {
+      const s = src((item) => {
+        item.id = "acme.overview"
+        item.output = output
+        delete item.service
+      }, 1)
+      assert.deepEqual(resolveSourceCategory(s), { ok: true, category: expected, via: "output" })
+    }
+
+    // 4. Ambiguous reads ("message", "event", x-*) derive from capability segment of id (omitting plugin name), then service.
+    const byId = src((s) => {
+      s.id = "acme.mailbox"
+      s.reads = "message"
+      s.service = { id: "acme.chat", label: "Chat" }
+    })
+    assert.deepEqual(resolveSourceCategory(byId), { ok: true, category: "email", via: "id" })
+
+    // Plugin prefix before first dot is never read as a capability token.
+    const prefixIgnored = src((s) => {
+      s.id = "mail.mentions"
+      s.reads = "message"
+      delete s.service
+    })
+    assert.deepEqual(resolveSourceCategory(prefixIgnored), { ok: false, reason: "unmatched" })
+    assert.equal(sourceCategoryOf(prefixIgnored), undefined)
+
+    // Falls through to service when capability segment has no token match.
+    const byServiceObj = src((s) => {
+      s.id = "acme.conversations"
+      s.reads = "message"
+      s.service = { id: "messaging", label: "Messaging" }
+    })
+    assert.deepEqual(resolveSourceCategory(byServiceObj), { ok: true, category: "chat", via: "service" })
+
+    const byServiceBare = src((s) => {
+      s.id = "acme.inbox"
+      s.reads = "message"
+      s.service = "imap"
+    })
+    assert.deepEqual(resolveSourceCategory(byServiceBare), { ok: true, category: "email", via: "service" })
+
+    // 5. Ties fail closed as ambiguous rather than guessing or falling through.
+    const ambiguousId = src((s) => {
+      s.id = "acme.mail-chat"
+      s.reads = "message"
+      s.service = { id: "acme.mail", label: "Mail" }
+    })
+    assert.deepEqual(resolveSourceCategory(ambiguousId), {
+      ok: false,
+      reason: "ambiguous",
+      candidates: ["email", "chat"],
+      via: "id",
+    })
+    assert.equal(sourceCategoryOf(ambiguousId), undefined)
+
+    const ambiguousService = src((s) => {
+      s.id = "acme.feed"
+      s.reads = "event"
+      s.service = { id: "acme.suite", label: "Mail and Calendar" }
+    })
+    assert.deepEqual(resolveSourceCategory(ambiguousService), {
+      ok: false,
+      reason: "ambiguous",
+      candidates: ["email", "calendar"],
+      via: "service",
+    })
+
+    // 6. Vendor-only names without category stay unmatched rather than guessing.
+    const vendorOnly = src((s) => {
+      s.id = "acme.mentions"
+      s.reads = "message"
+      s.service = { id: "acme.messages", label: "Acme" }
+    })
+    assert.deepEqual(resolveSourceCategory(vendorOnly), { ok: false, reason: "unmatched" })
   })
 
   test("thumbnails: declared only with urlHosts, and only on an events source (#42)", () => {

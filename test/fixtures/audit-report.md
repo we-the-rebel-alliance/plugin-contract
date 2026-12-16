@@ -27,7 +27,7 @@ No actions.
 
 ## @we-the-rebel-alliance/trellis-plugin 0.0.0
 
-Manifest: sha256:c84e7047b966b319fd8a558228fffb874fdb5adcb3325fc6f35d7b7646712e1b
+Manifest: sha256:58105668f8e9bb37bbdb24b767ff7115252aa64e5dc2859d2c310a3c059c0368
 Access: ask-changes
 
 ### Methods

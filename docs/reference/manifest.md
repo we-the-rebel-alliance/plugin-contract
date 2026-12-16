@@ -256,6 +256,7 @@ A source is an events feed with a cursor, or a snapshot of the latest state.
 |---|---|---|
 | `id` | both | `<plugin>.<capability>`, such as `example.messages`. The first segment is the plugin's name. |
 | `kind` | both | `events` or `snapshot`. |
+| `category` | both | Optional semantic category (`email`, `chat`, `meeting`, `calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social`). Included in `manifestHash`. |
 | `method` | both | The declared method that reads it. |
 | `input` | both | The fixed input that selects it, such as `{ "source": "messages" }`. |
 | `service` | both | A bare string is the identity service its actor ids belong to, such as `slack`: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64, and never an address scheme such as `mailto`. `{ id, label }` is the product a person turns on or off, and declares no identity service. One form, not both. Absent: the source cannot produce identity bindings. |
@@ -488,6 +489,24 @@ change for consent.
 
 ## Built-in declarations
 
+### `category` (#197)
+
+A source may declare `category` from the closed host-neutral set `SOURCE_CATEGORIES` (`email`, `chat`, `meeting`,
+`calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social`). Consumers map this closed set to their own
+internal categories without hardcoding plugin package names, source ids or vendor names. The field is optional on both
+`events` and `snapshot` sources and is part of the manifest hash.
+
+When `category` is absent, `resolveSourceCategory(source)` and `sourceCategoryOf(source)` apply one deterministic
+precedence rule:
+
+1. Declared `source.category` (`via: "declared"`).
+2. Unambiguous core `reads` on an events source (`meeting`, `session`, `bookmark`, `issue`, `task`, `pr`, `commit`, `doc`, `file`, `via: "reads"`).
+3. Unambiguous registry `output` on a snapshot source (`agenda`, `links`, `note`, `image`, `via: "output"`).
+4. Generic, vendor-neutral domain words (`SOURCE_CATEGORY_TOKENS`) in the capability segment(s) of `source.id` after the first dot (`via: "id"`).
+5. Generic, vendor-neutral domain words in `source.service` (`via: "service"`).
+
+If two categories match at the same token tier, resolution stops and returns `{ ok: false, reason: "ambiguous", candidates, via }` rather than guessing. When no rule matches, it returns `{ ok: false, reason: "unmatched" }`. Conformance warns (`sources.category`) when an events source cannot be categorised without declaring `category`, or when tokens are ambiguous.
+
 ### `service`
 
 A source names the outside system it belongs to in one form, not both. A bare string is the identity service its actor
@@ -620,6 +639,6 @@ that a URL is:
 |---|---|
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `FLOOR_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
 | `CheckManifestOptions` | the options for `checkManifest`: `{ allowHistoricalTested }` relaxes only the `tested` membership rule, for `scripts/supported-check.mjs` reading a tag released before the tested release |
-| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, the host-range predicate, the share-preview class predicate and the published limits |
-| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets and the checks built on them |
-| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountAttribution`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
+| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `resolveSourceCategory`, `sourceCategoryOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, deterministic source category resolution, the host-range predicate, the share-preview class predicate and the published limits |
+| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_CATEGORIES`, `SOURCE_CATEGORY_TOKENS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets, the vendor-neutral source category vocabulary and the checks built on them |
+| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountAttribution`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceCategory`, `SourceCategoryResolution`, `SourceCategoryVia`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

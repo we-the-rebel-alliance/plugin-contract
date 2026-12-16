@@ -288,6 +288,7 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 |---|---|
 | `id` | `<name>.<capability>` |
 | `kind` | `events` (a feed with a cursor) or `snapshot` (latest state) |
+| `category` | optional semantic category from the closed host-neutral set: `email`, `chat`, `meeting`, `calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social` |
 | `reads` / `output` | events: an event kind; snapshot: an output shape from the registry, or `x-<name>/<name>` |
 | `outputSchema` | snapshot only: the JSON Schema 2020-12 of an `x-` output, stated inline. A registry output keeps the registry's schema and refuses the key |
 | `method`, `input` | the method that reads it, and the fixed input that selects it |
@@ -299,6 +300,15 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 | `private`, `cost`, `maxBytes` | shown at consent; billed sources state their units |
 | `details`, `facts`, `hints` | follow-up reads, structured facts, reading hints for model-based consumers |
 | `params` | snapshot only: a map of name to JSON Schema 2020-12 for a value the consumer supplies at read time |
+
+**Category.** A source may declare `category` from the closed host-neutral set (`email`, `chat`, `meeting`, `calendar`,
+`session`, `document`, `file`, `web`, `work`, `code`, `social`) so consumers can classify sources without hardcoding
+plugin package names or vendor identifiers (#197). When `category` is omitted, `resolveSourceCategory` and
+`sourceCategoryOf` derive it deterministically in order: declared `category`, unambiguous core `reads` (`meeting`,
+`session`, `bookmark`, `issue`, `task`, `pr`, `commit`, `doc`, `file`) or registry `output` (`agenda`, `links`, `note`,
+`image`), then generic vendor-neutral domain words in the capability segment(s) of `id`, then `service`. Ambiguous
+matches fail closed rather than guessing, and conformance warns when an events source cannot be categorised without
+declaring `category`.
 
 **Service and identity.** A source names the outside system it belongs to in `service`, in one form, not both. A bare
 string is the identity service its actors belong to, such as `slack` or `google`: lowercase letters, digits and

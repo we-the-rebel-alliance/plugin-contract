@@ -24,6 +24,19 @@ function isSharePreview(method) {
 }
 var ACCOUNT_MECHANISMS = ["integration", "mcp", "local"];
 var SOURCE_KINDS = ["events", "snapshot"];
+var SOURCE_CATEGORIES = [
+  "email",
+  "chat",
+  "meeting",
+  "calendar",
+  "session",
+  "document",
+  "file",
+  "web",
+  "work",
+  "code",
+  "social"
+];
 var SOURCE_SIGNALS = ["bus", "mcp-events", "webhook"];
 var COST_CLASSES = ["free", "metered", "billed"];
 var ACTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
@@ -55,6 +68,7 @@ export {
   isSharePreview,
   ACCOUNT_MECHANISMS,
   SOURCE_KINDS,
+  SOURCE_CATEGORIES,
   SOURCE_SIGNALS,
   COST_CLASSES,
   ACTION_EFFECTS,

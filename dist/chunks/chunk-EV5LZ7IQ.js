@@ -6,7 +6,7 @@ import {
 import {
   OWNER_ORGS_LIMIT,
   THUMBNAIL_URL_MAX
-} from "./chunk-JJZRLYWT.js";
+} from "./chunk-QP2FHNUV.js";
 import {
   secretKinds
 } from "./chunk-56ZQCDWT.js";

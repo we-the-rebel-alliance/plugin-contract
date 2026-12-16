@@ -1,6 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   MANIFEST_SCHEMA,
+  SOURCE_CATEGORY_TOKENS,
   canonicalJson,
   checkManifest,
   findAction,
@@ -13,17 +14,19 @@ import {
   maxBytesOf,
   methodAccounts,
   productOf,
-  readInstalledManifest
-} from "./chunks/chunk-CTEWSFEV.js";
+  readInstalledManifest,
+  resolveSourceCategory,
+  sourceCategoryOf
+} from "./chunks/chunk-FMUEGVZ5.js";
 import "./chunks/chunk-M3JD2FFA.js";
-import "./chunks/chunk-XEQ6VQW4.js";
+import "./chunks/chunk-2KY5GXWV.js";
 import {
   SCHEME_QUALIFIED,
   hostMatches,
   ownerOrgProblems,
   ownerProblems,
   thumbnailUrlProblems
-} from "./chunks/chunk-KQFKHUSQ.js";
+} from "./chunks/chunk-EV5LZ7IQ.js";
 import "./chunks/chunk-4ZX45D2O.js";
 import "./chunks/chunk-PTAHQI42.js";
 import "./chunks/chunk-AGMGUBPS.js";
@@ -50,6 +53,7 @@ import {
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SOURCE_CATEGORIES,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
@@ -57,7 +61,7 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunks/chunk-JJZRLYWT.js";
+} from "./chunks/chunk-QP2FHNUV.js";
 import "./chunks/chunk-56ZQCDWT.js";
 import "./chunks/chunk-D23LRXLZ.js";
 export {
@@ -85,6 +89,8 @@ export {
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SOURCE_CATEGORIES,
+  SOURCE_CATEGORY_TOKENS,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
@@ -108,5 +114,7 @@ export {
   ownerProblems,
   productOf,
   readInstalledManifest,
+  resolveSourceCategory,
+  sourceCategoryOf,
   thumbnailUrlProblems
 };

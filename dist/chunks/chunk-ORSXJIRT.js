@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
 import {
   isEventKind
-} from "./chunk-KQFKHUSQ.js";
+} from "./chunk-EV5LZ7IQ.js";
 import {
   validator
 } from "./chunk-PTAHQI42.js";
