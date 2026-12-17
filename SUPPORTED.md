@@ -60,6 +60,7 @@ Legend:
 | colab | `colab-plugin` | v0.0.4 | mcp (profile per alias) | colab.runs (events: x-colab/run), colab.runtimes (snapshot: table) | write, delete, export | bus | none | B | supported |
 | artifacts | `artifacts-plugin` | v0.1.2 | integration (profile per alias) | artifacts.files (snapshot: table), artifacts.folders (snapshot: table), artifacts.versions (snapshot: table) | write, send, share, delete | none | 15 min | core | supported |
 | decisions | `decisions-plugin` | v0.0.7 | integration (profile per alias) | decisions.queue (snapshot: inbox), decisions.held-back (snapshot: inbox), decisions.calibration (snapshot: record) | write, send | bus | 1 min | core | supported |
+| telegram | `telegram-plugin` | v0.0.0 | integration (profile per alias) | telegram.chats (events: message), telegram.direct (events: message), telegram.mentions (events: message) | write, send, delete, export | bus | 2 min | none | supported |
 
 ## Local sources
 
@@ -122,6 +123,7 @@ Legend:
 | catalog | none (ours) | none | **no server to build on**: our own code |
 | artifacts | none (ours) | none | **no server to build on**: our own code |
 | decisions | none (ours) | none | **no server to build on**: our own code |
+| telegram | Telegram | none | **no server to build on**: Telegram hosts no MCP server for a person's account, only [its own API](https://core.telegram.org/api) |
 | engineering | none (ours) | none | **no server to build on**: our own code |
 | memory | none (ours) | none | **no server to build on**: our own code |
 | messaging | none (ours) | none | **no server to build on**: our own code |

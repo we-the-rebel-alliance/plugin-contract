@@ -1,6 +1,6 @@
 /**
  * `SUPPORTED.md` is the programme's claim at this contract version, and each row is the `plugin-kit supported` row for a
- * plugin's package at its listed tag. The table's shape, all 37 rows and the two MCP marks are pinned here, so a stale
+ * plugin's package at its listed tag. The table's shape, all 38 rows and the two MCP marks are pinned here, so a stale
  * cell or a wrong status fails the suite instead of going out as a claim.
  */
 import assert from "node:assert/strict"
@@ -38,6 +38,7 @@ const ROWS: Record<string, string[]> = {
   colab: ["colab","`colab-plugin`","v0.0.4","mcp (profile per alias)","colab.runs (events: x-colab/run), colab.runtimes (snapshot: table)","write, delete, export","bus","none","B","supported"],
   artifacts: ["artifacts","`artifacts-plugin`","v0.1.2","integration (profile per alias)","artifacts.files (snapshot: table), artifacts.folders (snapshot: table), artifacts.versions (snapshot: table)","write, send, share, delete","none","15 min","core","supported"],
   decisions: ["decisions","`decisions-plugin`","v0.0.7","integration (profile per alias)","decisions.queue (snapshot: inbox), decisions.held-back (snapshot: inbox), decisions.calibration (snapshot: record)","write, send","bus","1 min","core","supported"],
+  telegram: ["telegram","`telegram-plugin`","v0.0.0","integration (profile per alias)","telegram.chats (events: message), telegram.direct (events: message), telegram.mentions (events: message)","write, send, delete, export","bus","2 min","none","supported"],
   boxd: ["boxd","`boxd-plugin`","v0.1.4","none","boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list)","write, delete, export, admin","bus","1 min","C","supported"],
   charts: ["charts","`charts-plugin`","v0.0.10","none","charts.state (snapshot: list)","write","bus","none","C","supported"],
   engineering: ["engineering","`engineering-plugin`","v0.0.3","none","engineering.fleet.lanes (snapshot: x-engineering/fleet-lanes), engineering.fleet.prs (snapshot: x-engineering/fleet-prs), engineering.fleet.issues (snapshot: x-engineering/fleet-issues), engineering.fleet.ci (snapshot: x-engineering/fleet-ci), engineering.fleet.spend (snapshot: x-engineering/fleet-spend), engineering.fleet.velocity (snapshot: x-engineering/fleet-velocity), engineering.fleet.products (snapshot: x-engineering/fleet-products), engineering.fleet.health (snapshot: x-engineering/fleet-health), engineering.fleet.events (events: x-engineering/fleet-event)","none","none","none","core","supported"],
@@ -76,12 +77,12 @@ function pluginRows(text: string): string[][] {
   return tableRows(text.split(MCP_HEADING)[0]!, "## Data sources", NOT_ON_CONTRACT)
 }
 
-const MCP_PLUGINS = ["affinity","artifacts","ashby","baku","bigquery","boxd","browse","catalog","charts","colab","computer","databricks","decisions","docusign","elevenlabs","engineering","github","granola","gws","inference","jira","linear","memory","messaging","metaview","model","notion","nova","openrouter","plaud","slack","specter","speech","tavily","utilities","wisprflow","x"]
+const MCP_PLUGINS = ["affinity","artifacts","ashby","baku","bigquery","boxd","browse","catalog","charts","colab","computer","databricks","decisions","docusign","elevenlabs","engineering","github","granola","gws","inference","jira","linear","memory","messaging","metaview","model","notion","nova","openrouter","plaud","slack","specter","speech","tavily","telegram","utilities","wisprflow","x"]
 const BUILT_ON = [
   "affinity", "ashby", "colab", "docusign", "elevenlabs", "github", "granola", "gws", "jira", "linear",
   "metaview", "notion", "openrouter", "plaud", "slack", "specter", "tavily", "wisprflow", "x",
 ]
-const NO_SERVER = ["artifacts", "baku", "bigquery", "boxd", "browse", "catalog", "charts", "computer", "databricks", "decisions", "engineering", "inference", "memory", "messaging", "model", "nova", "speech", "utilities"]
+const NO_SERVER = ["artifacts", "baku", "bigquery", "boxd", "browse", "catalog", "charts", "computer", "databricks", "decisions", "engineering", "inference", "memory", "messaging", "model", "nova", "speech", "telegram", "utilities"]
 
 const STATUSES = ["planned", "in progress", "supported", "failing"]
 
@@ -100,11 +101,11 @@ describe("the SUPPORTED.md matrix", () => {
     assert.deepEqual([...new Set(names)], names)
   })
 
-  test("lists all 37 plugins, including docusign, catalog, messaging, baku and nova", () => {
+  test("lists all 38 plugins, including docusign, catalog, messaging, baku, nova and telegram", () => {
     const names = pluginRows(matrix).map((cells) => cells[0] ?? "")
-    assert.equal(names.length, 37)
+    assert.equal(names.length, 38)
     assert.deepEqual([...names].sort(), MCP_PLUGINS)
-    for (const name of ["docusign", "catalog", "baku", "nova"]) assert.equal(names.filter((found) => found === name).length, 1)
+    for (const name of ["docusign", "catalog", "baku", "nova", "telegram"]) assert.equal(names.filter((found) => found === name).length, 1)
   })
 
   test("names the contract version every row was read at", () => {
@@ -152,6 +153,18 @@ describe("the MCP server marks", () => {
       assert.match(mark, /^\*\*no server to build on\*\*: /)
       assert.match(mark, /our own code|\]\(https:\/\//, `${name} has evidence`)
     }
+  })
+
+  test("telegram is integration-held and names the company's own API as its evidence", () => {
+    const cells = byPlugin.get("telegram")
+    assert.ok(cells, "telegram has a mark")
+    assert.equal(cells[1], "Telegram")
+    assert.equal(cells[2], "none")
+    const mark = cells[3] ?? ""
+    assert.match(mark, /^\*\*no server to build on\*\*: /)
+    assert.ok(mark.includes("](https://core.telegram.org/api)"), "telegram names the company's own API")
+    const accounts = new Map(pluginRows(matrix).map((row) => [row[0] ?? "", row[3] ?? ""]))
+    assert.equal(accounts.get("telegram"), "integration (profile per alias)")
   })
 
   test("no plugin is left marked not yet", () => {
