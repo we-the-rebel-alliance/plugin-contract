@@ -240,7 +240,7 @@ When a plugin may use it. All of these must hold:
 
 How a plugin holds it:
 
-- Read it through `connectorToken` only, when it is needed, and keep it in memory only. Never write it to disk, a cache, a fixture or OpenCode's credential store.
+- Read it through `connectorToken` only, when it is needed, and keep it in memory only. Never write the value the broker returned to disk, a cache, a fixture or OpenCode's credential store. A person's own registration, which the broker does not supply, is the one that OpenCode's credential store holds.
 - Never log it. Never put it, or any part or hash of it, in `status`, `probe`, an error message, an event, a tool answer, telemetry, an audit record or a test.
 - `status` says only whether a registration is present and whether it is the deployment's or the person's own, and a fixed problem code when it is missing or malformed.
 - Never pass it to a model, a skill or a hint, and never send it anywhere but the provider it belongs to.

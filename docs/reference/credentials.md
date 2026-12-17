@@ -57,7 +57,7 @@ async function handler(call) {
     sessionID: call.sessionID,
   })
   if (!result.ok) {
-    // Report the fixed problem in status by code only. Fall back to nothing.
+    // Report the fixed problem in status by code only. Do not ask the person and do not use a stored value.
     return
   }
   // The encoding of the pair in accessToken is provisional.
@@ -65,13 +65,13 @@ async function handler(call) {
 }
 ```
 
-The helper returns a `ConnectorTokenResult`. On success, `result.value.accessToken` carries the value, and the result has no typed field for the pair. The helper returns these failure codes: `NEEDS_SIGN_IN`, `PERMISSION_DENIED`, `INPUT_INVALID`, `UNAVAILABLE`. On a failure, a plugin reports the fixed problem in `status` by code only, and falls back to nothing. A managed host's refusal never falls back to a stored credential, as the page already says for every kind.
+The helper returns a `ConnectorTokenResult`. On success, `result.value.accessToken` carries the value, and the result has no typed field for the pair. The helper returns these failure codes: `NEEDS_SIGN_IN`, `PERMISSION_DENIED`, `INPUT_INVALID`, `UNAVAILABLE`. On a failure, a plugin reports the fixed problem in `status` by code only. It does not ask the person for the value and does not use a stored one. A managed host's refusal never falls back to a stored credential, as the page already says for every kind.
 
 ### How it differs from an OAuth kind
 
 - It is a secret that enters the plugin process. An OAuth kind keeps the secret in the broker.
 - It is the same for every person in the deployment. An OAuth token belongs to one grant.
-- It does not expire on a short clock and cannot be refreshed by asking again.
+- It is not a short-lived token. Whether it carries an expiry, and what asking again does, is not settled; see Provisional.
 - It is not a bearer token and is never sent as an `Authorization` header.
 - It carries no scopes of a person.
 - The known cost: on the host, anything that can read the plugin process can read it. The Telegram session, which is more sensitive, already lives there.
@@ -82,12 +82,12 @@ With no managed host there is no broker and no registration class. A plugin then
 
 ### Provisional
 
-The broker side is provisional until the identity service settles it in [identity issue 136](https://github.com/we-the-rebel-alliance/identity/issues/136) and [principles decision 238](https://github.com/we-the-rebel-alliance/principles/issues/238). These points are provisional:
+The broker side is provisional until the identity service settles it in [identity issue 136](https://github.com/we-the-rebel-alliance/identity/issues/136) and [principles issue 238, which proposes the decision record](https://github.com/we-the-rebel-alliance/principles/issues/238). These points are provisional:
 
-- How the pair is carried in the answer is provisional and not settled. Until it is settled, the helper carries whatever the broker returns in `accessToken`. The encoding of the two values is not defined, and a typed field may replace it. A plugin that reads the class today keeps the parsing in one place.
-- Whether `tokenType`, `expiresAt`, `expiresIn`, `scope` and `forceRefresh` mean anything for this class is provisional and not settled. A registration is not a bearer token whatever `tokenType` reads, and a plugin must not send it as an `Authorization` header anywhere.
-- How the organisation is chosen when a plugin asks before any session exists, and which scope an unattended request needs, are provisional and not settled.
-- Rotation is provisional and not settled. What is known: changing the registration ends the Telegram sessions made with it, so every person signs in again.
+- How the pair is carried in the answer is not settled. Until it is settled, the helper carries whatever the broker returns in `accessToken`. The encoding of the two values is not defined, and a typed field may replace it. A plugin that reads the class today keeps the parsing in one place.
+- Whether `tokenType`, `expiresAt`, `expiresIn`, `scope` and `forceRefresh` mean anything for this class is not settled. A registration is not a bearer token whatever `tokenType` reads, and a plugin must not send it as an `Authorization` header anywhere.
+- How the organisation is chosen when a plugin asks before any session exists, and which scope an unattended request needs, are not settled.
+- Rotation is not settled. What is known: changing the registration ends the Telegram sessions made with it, so every person signs in again.
 
 The rule for when a plugin may use the class is in the [plugin standard](plugin-standard.md#101-the-registration-connector-class).
 
