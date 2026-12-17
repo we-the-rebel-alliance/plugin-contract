@@ -555,11 +555,21 @@ Each entry is a lowercase scheme name matching `URL_SCHEME_PATTERN` (`^[a-z][a-z
 characters, with no colon and no slashes. A source declares at least one and at most eight (`URL_SCHEMES_MAX`), with no
 repeats.
 
+An event's link with a declared scheme must start with the scheme exactly as declared, in lowercase (`TG://x` is
+dropped); must have at least one character after the colon; must hold printable ASCII only, with anything else
+percent-encoded by the plugin; and must be at most 2048 characters.
+
 No source may declare a scheme in `FORBIDDEN_URL_SCHEMES`, because a client that opens one runs code, reads local data,
-or reaches a place a link in a feed must never reach: `about`, `blob`, `chrome`, `chrome-extension`, `content`, `data`,
-`file`, `filesystem`, `ftp`, `http`, `intent`, `jar`, `javascript`, `livescript`, `mhtml`, `moz-extension`, `ms-msdt`,
-`resource`, `search-ms`, `smb`, `ssh`, `telnet`, `vbscript`, `view-source`, `ws` and `wss`. `https` is refused as a
+or reaches a place a link in a feed must never reach: `about`, `afp`, `applescript`, `blob`, `chrome`,
+`chrome-devtools`, `chrome-extension`, `chrome-search`, `chrome-untrusted`, `cifs`, `content`, `data`, `dav`, `davs`,
+`devtools`, `dict`, `edge`, `file`, `filesystem`, `ftp`, `ftps`, `gopher`, `hcp`, `http`, `intent`, `itms-services`,
+`jar`, `javascript`, `jnlp`, `ldap`, `ldaps`, `livescript`, `mhtml`, `microsoft-edge`, `mk`, `moz-extension`,
+`ms-appinstaller`, `ms-browser-extension`, `ms-its`, `ms-msdt`, `ms-officecmd`, `ms-search`, `nfs`, `rdp`, `res`,
+`resource`, `rlogin`, `safari-extension`, `safari-web-extension`, `search`, `search-ms`, `sftp`, `shell`, `shortcuts`,
+`smb`, `ssh`, `telnet`, `vbscript`, `view-source`, `vnc`, `vscode`, `ws` and `wss`. `https` is refused as a
 declaration: it is always allowed and is not declared.
+
+A deny-list is never complete. It stops the known dangerous schemes; the consumer's own allow-list is the real control.
 
 `urlHosts` covers `https` links only, so a declared scheme is not bound to a host. A thumbnail and a fact's `url` stay
 `https`. `urlSchemeProblem(scheme)` refuses one declared entry, and `eventUrlAllowed(url, urlSchemes)` is the one rule

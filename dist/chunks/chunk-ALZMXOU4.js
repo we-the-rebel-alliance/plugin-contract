@@ -3,7 +3,7 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   outputValidator
-} from "./chunk-ERMGL5HD.js";
+} from "./chunk-DRM3DEBO.js";
 
 // src/pick.ts
 var MAX_PICK_PATHS = 50;

@@ -395,7 +395,7 @@ const FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"]
  * The `url` pattern of `events.event`: https, or a lowercase scheme that is not forbidden. A JSON Schema cannot know a
  * source's `urlSchemes`, so `eventProblems` with the source's declaration is the real check.
  */
-const EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:\\S+)$`
+const EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$`
 
 /**
  * The canonical JSON Schema of one event (contract §7 and §11), published as `events.event`. It names every field the

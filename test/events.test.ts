@@ -502,6 +502,20 @@ describe("event link schemes (#202)", () => {
     expect(build({ url: "javascript:alert(1)" }, { urlSchemes: ["javascript"] }).url).toBe(null)
   })
 
+  test("an https link with a control character stays under the old rule (#202 review)", () => {
+    for (const url of ["https://a.example/\u0001b", "https://a.example/\u007f"]) {
+      expect(build({ url }).url, JSON.stringify(url)).toBe(url)
+      expect(eventProblems(withUrl(url)), JSON.stringify(url)).toEqual([])
+    }
+  })
+
+  test("eventProblems refuses a tg link over 2048 characters (#202 review)", () => {
+    const long = `tg://${"x".repeat(2049 - "tg://".length)}`
+    expect(eventProblems(withUrl(long), "event", { urlSchemes: ["tg"] })).toEqual([
+      "event.url must be null, an https URL, or a link with a scheme the source declares in urlSchemes (tg)",
+    ])
+  })
+
   test("a kept scheme link is inside the event hash", () => {
     const withLink = build({ url: "tg://user?id=1", external_id: "item-1" }, { urlSchemes: ["tg"] })
     const without = build({ external_id: "item-1" }, { urlSchemes: ["tg"] })

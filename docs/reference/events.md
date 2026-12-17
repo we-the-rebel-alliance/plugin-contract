@@ -97,7 +97,9 @@ a host ignores a field a later wire version adds, so a page that carries one sti
 `eventProblems` and `resultProblems` still check what a schema cannot express: the hash, the order, the source's own
 kind and namespace, the one-gap rule and the page size. The published `events.event` `url` pattern accepts any
 lowercase scheme that is not forbidden, because a JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with
-the source's `urlSchemes` is the real check.
+the source's `urlSchemes` is the real check. A consumer that validated events with the published schema alone had an
+https-only guarantee before this change. It no longer has one: the schema now accepts any lowercase scheme that is not
+forbidden, for every source. Check a link with `eventUrlAllowed` and the source's `urlSchemes`.
 
 ## Cursors
 

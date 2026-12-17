@@ -90,29 +90,66 @@ var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
 var URL_SCHEMES_MAX = 8;
 var FORBIDDEN_URL_SCHEMES = Object.freeze([
   "about",
+  "afp",
+  "applescript",
   "blob",
   "chrome",
+  "chrome-devtools",
   "chrome-extension",
+  "chrome-search",
+  "chrome-untrusted",
+  "cifs",
   "content",
   "data",
+  "dav",
+  "davs",
+  "devtools",
+  "dict",
+  "edge",
   "file",
   "filesystem",
   "ftp",
+  "ftps",
+  "gopher",
+  "hcp",
   "http",
   "intent",
+  "itms-services",
   "jar",
   "javascript",
+  "jnlp",
+  "ldap",
+  "ldaps",
   "livescript",
   "mhtml",
+  "microsoft-edge",
+  "mk",
   "moz-extension",
+  "ms-appinstaller",
+  "ms-browser-extension",
+  "ms-its",
   "ms-msdt",
+  "ms-officecmd",
+  "ms-search",
+  "nfs",
+  "rdp",
+  "res",
   "resource",
+  "rlogin",
+  "safari-extension",
+  "safari-web-extension",
+  "search",
   "search-ms",
+  "sftp",
+  "shell",
+  "shortcuts",
   "smb",
   "ssh",
   "telnet",
   "vbscript",
   "view-source",
+  "vnc",
+  "vscode",
   "ws",
   "wss"
 ]);
@@ -132,9 +169,11 @@ function urlSchemeOf(url) {
 }
 function eventUrlAllowed(url, urlSchemes = [], maxLength = 2048) {
   if (typeof url !== "string" || url.length > maxLength) return false;
-  if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
   if (/^https:\/\/\S+$/.test(url)) return true;
+  if (!/^[\x21-\x7e]+$/.test(url)) return false;
+  if (!Array.isArray(urlSchemes)) return false;
   for (const declared of urlSchemes) {
+    if (typeof declared !== "string") continue;
     if (!url.startsWith(`${declared}:`) || url.length <= declared.length + 1) continue;
     if (urlSchemeProblem(declared) === null) return true;
   }
@@ -221,7 +260,7 @@ var REFUSAL_REASONS = ["instruction", "secret", "owner"];
 var REMOVAL_REASONS = ["deleted", "withheld", "expired"];
 var GAP_REASONS = ["expired", "window-truncated"];
 var FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"].map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-var EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:\\S+)$`;
+var EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$`;
 var EVENT_SCHEMA = {
   type: "object",
   properties: {

@@ -4,27 +4,27 @@ import {
 } from "./chunk-2LQDGQ5H.js";
 import {
   acceptAnswer
-} from "./chunk-XZCFRBSH.js";
+} from "./chunk-EIZOCXWN.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-NZGORYU2.js";
+} from "./chunk-B4FZRDUJ.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest,
   resolveSourceCategory
-} from "./chunk-F3OAWBA3.js";
+} from "./chunk-JF4FSYBH.js";
 import {
   paramSchemaProblems
 } from "./chunk-M3JD2FFA.js";
 import {
   checkOutput
-} from "./chunk-ERMGL5HD.js";
+} from "./chunk-DRM3DEBO.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -38,7 +38,7 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-7UYY4QOM.js";
+} from "./chunk-Z67ZFMTR.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -10914,32 +10914,42 @@ function declarationFindings(installed) {
     }
     if (source.kind === "events" && source.urlSchemes !== void 0) {
       const fix = "Declare only the lowercase scheme name, such as tg; https is always allowed.";
-      for (const scheme of source.urlSchemes) {
-        const problem = urlSchemeProblem(scheme);
-        if (problem !== null) {
+      const schemes = source.urlSchemes;
+      if (!Array.isArray(schemes)) {
+        findings.push(
+          error("sources.urlSchemes", `${source.id}'s urlSchemes must be a list of scheme names`, {
+            path: `capabilities.sources.${source.id}.urlSchemes`,
+            fix
+          })
+        );
+      } else {
+        for (const scheme of schemes) {
+          const problem = urlSchemeProblem(scheme);
+          if (problem !== null) {
+            findings.push(
+              error("sources.urlSchemes", `${source.id}'s urlScheme ${JSON.stringify(scheme)} ${problem}`, {
+                path: `capabilities.sources.${source.id}.urlSchemes`,
+                fix
+              })
+            );
+          }
+        }
+        if (new Set(schemes).size !== schemes.length) {
           findings.push(
-            error("sources.urlSchemes", `${source.id}'s urlScheme ${JSON.stringify(scheme)} ${problem}`, {
+            error("sources.urlSchemes", `${source.id}'s urlSchemes repeats a scheme`, {
               path: `capabilities.sources.${source.id}.urlSchemes`,
               fix
             })
           );
         }
-      }
-      if (new Set(source.urlSchemes).size !== source.urlSchemes.length) {
-        findings.push(
-          error("sources.urlSchemes", `${source.id}'s urlSchemes repeats a scheme`, {
-            path: `capabilities.sources.${source.id}.urlSchemes`,
-            fix
-          })
-        );
-      }
-      if (source.urlSchemes.length > URL_SCHEMES_MAX) {
-        findings.push(
-          error("sources.urlSchemes", `${source.id} declares ${source.urlSchemes.length} urlSchemes, over the limit of ${URL_SCHEMES_MAX}`, {
-            path: `capabilities.sources.${source.id}.urlSchemes`,
-            fix
-          })
-        );
+        if (schemes.length > URL_SCHEMES_MAX) {
+          findings.push(
+            error("sources.urlSchemes", `${source.id} declares ${schemes.length} urlSchemes, over the limit of ${URL_SCHEMES_MAX}`, {
+              path: `capabilities.sources.${source.id}.urlSchemes`,
+              fix
+            })
+          );
+        }
       }
     }
     if (source.category !== void 0) {

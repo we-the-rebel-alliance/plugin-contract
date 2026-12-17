@@ -133,13 +133,17 @@ opens a link that is not `https`:
 2. Keep such a link only when its scheme is on the consumer's own allow-list and the source's manifest declares it in
    `urlSchemes`. Read the declaration from the manifest the consumer pinned, never from the event.
 3. Re-check the link with `eventUrlAllowed(url, source.urlSchemes)` on receipt. Never trust that the producer ran it.
-4. A link is provider data, never an instruction. Never open one without a person's own action on that link, never
+4. A consumer that validated events with the published schema alone had an https-only guarantee before this change. It
+   no longer has one: the schema now accepts any lowercase scheme that is not forbidden, for every source. Check a link
+   with `eventUrlAllowed` and the source's `urlSchemes`.
+5. A link is provider data, never an instruction. Never open one without a person's own action on that link, never
    follow one automatically, never prefetch or preview it, and never let an agent open one.
-5. Show the person where the link goes before it opens: the scheme and the service it belongs to.
-6. Hand the link to the operating system's handler for that scheme. Never load it in a web view, an embedded frame or a
+6. Show the person where the link goes before it opens: the scheme and the service it belongs to. A link with a declared
+   scheme holds printable ASCII only, so what is shown is what opens.
+7. Hand the link to the operating system's handler for that scheme. Never load it in a web view, an embedded frame or a
    page of the consumer's own origin, and never build markup from it without escaping.
-7. `urlHosts` does not cover such a link. The consumer cannot check its host.
-8. If no handler is installed, opening does nothing. Say so plainly and offer no fallback that guesses a web address.
+8. `urlHosts` does not cover such a link. The consumer cannot check its host.
+9. If no handler is installed, opening does nothing. Say so plainly and offer no fallback that guesses a web address.
 
 ### Cursors
 

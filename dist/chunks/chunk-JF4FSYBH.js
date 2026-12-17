@@ -6,7 +6,7 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-ERMGL5HD.js";
+} from "./chunk-DRM3DEBO.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
@@ -14,7 +14,7 @@ import {
   URL_SCHEMES_MAX,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-7UYY4QOM.js";
+} from "./chunk-Z67ZFMTR.js";
 import {
   _enum,
   array,

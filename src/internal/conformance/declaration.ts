@@ -210,32 +210,42 @@ export function declarationFindings(installed: { readonly package: string; reado
     }
     if (source.kind === "events" && source.urlSchemes !== undefined) {
       const fix = "Declare only the lowercase scheme name, such as tg; https is always allowed."
-      for (const scheme of source.urlSchemes) {
-        const problem = urlSchemeProblem(scheme)
-        if (problem !== null) {
+      const schemes: unknown = source.urlSchemes
+      if (!Array.isArray(schemes)) {
+        findings.push(
+          error("sources.urlSchemes", `${source.id}'s urlSchemes must be a list of scheme names`, {
+            path: `capabilities.sources.${source.id}.urlSchemes`,
+            fix,
+          }),
+        )
+      } else {
+        for (const scheme of schemes) {
+          const problem = urlSchemeProblem(scheme)
+          if (problem !== null) {
+            findings.push(
+              error("sources.urlSchemes", `${source.id}'s urlScheme ${JSON.stringify(scheme)} ${problem}`, {
+                path: `capabilities.sources.${source.id}.urlSchemes`,
+                fix,
+              }),
+            )
+          }
+        }
+        if (new Set(schemes).size !== schemes.length) {
           findings.push(
-            error("sources.urlSchemes", `${source.id}'s urlScheme ${JSON.stringify(scheme)} ${problem}`, {
+            error("sources.urlSchemes", `${source.id}'s urlSchemes repeats a scheme`, {
               path: `capabilities.sources.${source.id}.urlSchemes`,
               fix,
             }),
           )
         }
-      }
-      if (new Set(source.urlSchemes).size !== source.urlSchemes.length) {
-        findings.push(
-          error("sources.urlSchemes", `${source.id}'s urlSchemes repeats a scheme`, {
-            path: `capabilities.sources.${source.id}.urlSchemes`,
-            fix,
-          }),
-        )
-      }
-      if (source.urlSchemes.length > URL_SCHEMES_MAX) {
-        findings.push(
-          error("sources.urlSchemes", `${source.id} declares ${source.urlSchemes.length} urlSchemes, over the limit of ${URL_SCHEMES_MAX}`, {
-            path: `capabilities.sources.${source.id}.urlSchemes`,
-            fix,
-          }),
-        )
+        if (schemes.length > URL_SCHEMES_MAX) {
+          findings.push(
+            error("sources.urlSchemes", `${source.id} declares ${schemes.length} urlSchemes, over the limit of ${URL_SCHEMES_MAX}`, {
+              path: `capabilities.sources.${source.id}.urlSchemes`,
+              fix,
+            }),
+          )
+        }
       }
     }
     if (source.category !== undefined) {

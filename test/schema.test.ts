@@ -110,6 +110,7 @@ describe("the events schemas", () => {
     const pattern = properties["url"]!["pattern"] as string
     const accepts = new RegExp(pattern)
     assert.match("https://a.example/x", accepts)
+    assert.match("https://a.example/\u0001b", accepts)
     assert.match("tg://user?id=1", accepts)
     for (const refused of [
       "http://a.example",
@@ -121,6 +122,7 @@ describe("the events schemas", () => {
       "JavaScript:alert(1)",
       "tg:",
       "tg://a b",
+      "tg://x\u202ey",
     ]) {
       assert.doesNotMatch(refused, accepts, refused)
     }

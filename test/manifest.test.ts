@@ -895,10 +895,12 @@ describe("link schemes (#202)", () => {
     assert.equal(urlSchemeOf(""), null)
   })
 
-  test("eventUrlAllowed keeps https and only declared safe schemes, with no whitespace or control character", () => {
+  test("eventUrlAllowed keeps the old https rule and only declared safe schemes", () => {
     assert.equal(eventUrlAllowed("https://a.example"), true)
     assert.equal(eventUrlAllowed("https://a.example", ["tg"]), true)
     assert.equal(eventUrlAllowed("https://a.example", ["javascript"]), true)
+    assert.equal(eventUrlAllowed("https://a.example/\u0001b"), true)
+    assert.equal(eventUrlAllowed("https://a.example/\u007f"), true)
     assert.equal(eventUrlAllowed("tg://user?id=1", ["tg"]), true)
     assert.equal(eventUrlAllowed("tg://user?id=1", []), false)
     assert.equal(eventUrlAllowed("tg://user?id=1"), false)
@@ -907,12 +909,25 @@ describe("link schemes (#202)", () => {
     assert.equal(eventUrlAllowed("tg://a b", ["tg"]), false)
     assert.equal(eventUrlAllowed("https://a.example/x\ty"), false)
     assert.equal(eventUrlAllowed("https://a.example/x\ny"), false)
-    assert.equal(eventUrlAllowed("https://a.example/x\u0000"), false)
+    for (const hidden of ["tg://x\u202ey", "tg://x\u200by", "tg://x\u0085y", "tg://x\u00e9y", "tg://x\u0000y"]) {
+      assert.equal(eventUrlAllowed(hidden, ["tg"]), false, JSON.stringify(hidden))
+    }
     const long = `https://a.example/${"x".repeat(2049 - "https://a.example/".length)}`
     assert.equal(long.length, 2049)
     assert.equal(eventUrlAllowed(long), false)
+    const longTg = `tg://${"x".repeat(2049 - "tg://".length)}`
+    assert.equal(longTg.length, 2049)
+    assert.equal(eventUrlAllowed(longTg, ["tg"]), false)
     assert.equal(eventUrlAllowed("javascript:alert(1)", ["javascript"]), false)
     assert.equal(eventUrlAllowed("http://a.example", ["http"]), false)
+    assert.equal(eventUrlAllowed("t:x", "tg" as never), false)
+    assert.equal(eventUrlAllowed("tg://x", null as never), false)
+    assert.equal(eventUrlAllowed("tgx://a", ["tg"]), false)
+    // A tg link with javascript in its payload is still a tg link.
+    assert.equal(eventUrlAllowed("tg:javascript:alert(1)", ["tg"]), true)
+    assert.equal(eventUrlAllowed("web+x:a", ["web+x"]), true)
+    assert.equal(eventUrlAllowed("webxx:a", ["web+x"]), false)
+    assert.equal(eventUrlAllowed("tg://x", [1 as never, "tg"]), true)
     for (const bad of [undefined, null, 1, {}, ["tg://x"]]) assert.equal(eventUrlAllowed(bad, ["tg"]), false)
   })
 })

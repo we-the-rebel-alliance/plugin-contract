@@ -507,6 +507,13 @@ describe("the declaration", () => {
         assert.match(finding.fix ?? "", /https/)
       }
     }
+    for (const notList of ["tg", 42]) {
+      const findings = found(notList)
+      assert.equal(findings.length, 1, JSON.stringify(notList))
+      assert.equal(findings[0]!.level, "error")
+      assert.equal(findings[0]!.path, "capabilities.sources.fixture.messages.urlSchemes")
+      assert.match(findings[0]!.message, /list of scheme names/)
+    }
   })
 
   test("a snapshot's params are JSON Schemas and do not replace what a read already supplies", () => {

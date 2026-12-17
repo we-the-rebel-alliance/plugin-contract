@@ -187,7 +187,7 @@
               "null"
             ],
             "maxLength": 2048,
-            "pattern": "^(?:https:\\/\\/\\S+|(?!(?:about|blob|chrome|chrome-extension|content|data|file|filesystem|ftp|http|intent|jar|javascript|livescript|mhtml|moz-extension|ms-msdt|resource|search-ms|smb|ssh|telnet|vbscript|view-source|ws|wss|https):)[a-z][a-z0-9+.-]{0,31}:\\S+)$"
+            "pattern": "^(?:https:\\/\\/\\S+|(?!(?:about|afp|applescript|blob|chrome|chrome-devtools|chrome-extension|chrome-search|chrome-untrusted|cifs|content|data|dav|davs|devtools|dict|edge|file|filesystem|ftp|ftps|gopher|hcp|http|intent|itms-services|jar|javascript|jnlp|ldap|ldaps|livescript|mhtml|microsoft-edge|mk|moz-extension|ms-appinstaller|ms-browser-extension|ms-its|ms-msdt|ms-officecmd|ms-search|nfs|rdp|res|resource|rlogin|safari-extension|safari-web-extension|search|search-ms|sftp|shell|shortcuts|smb|ssh|telnet|vbscript|view-source|vnc|vscode|ws|wss|https):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$"
           },
           "labels": {
             "type": "array",
