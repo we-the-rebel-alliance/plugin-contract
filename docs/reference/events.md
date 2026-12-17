@@ -62,7 +62,7 @@ confirmation a scope needs.
 | `thread` | a stable thread key, or `null` |
 | `actors` | at most 20: `role`, a scheme-qualified `id`, and optionally `name`, `kind` (`person`, `agent`, `bot`, `service`), `identities` and `self` |
 | `title`, `text` | at most 300 and 4,096 characters |
-| `url` | an https link, or `null` |
+| `url` | an https link, a link with a scheme the source declares in `urlSchemes`, or `null` |
 | `labels` | at most 20 tags, without spaces |
 | `hash` | `sha256:` of every other field |
 | `reply_to`, `audience`, `domains` | the parent, who the item was for, and the recipient domains |
@@ -74,6 +74,11 @@ its own namespace (the first segment of its source id), so one plugin cannot spe
 
 The hash covers the base fields and each optional field only when it is present, with object keys sorted. A source
 re-lists an item, with the same `external_id`, when it changes; the new `hash` marks the edit.
+
+`makeEvent(draft, { urlSchemes })` keeps an event's `url` when `eventUrlAllowed(url, urlSchemes)` accepts it. Without
+`urlSchemes` it keeps only `https` links, as before. The source's manifest declares `urlSchemes` beside `urlHosts`;
+`eventProblems` and `resultProblems` take the same `urlSchemes` in their options, and `acceptAnswer` passes the source's
+declaration. A thumbnail and a fact's `url` stay `https`.
 
 ## Canonical schemas
 
@@ -90,7 +95,9 @@ They are `EVENT_SCHEMA`, `PAGE_SCHEMA` and `REMOVAL_SCHEMA` in this module, and 
 `dist/schemas/events.event.json`, `events.page.json` and `events.removal.json`. Each sets `additionalProperties: true`:
 a host ignores a field a later wire version adds, so a page that carries one still validates. A manifest stays strict.
 `eventProblems` and `resultProblems` still check what a schema cannot express: the hash, the order, the source's own
-kind and namespace, the one-gap rule and the page size.
+kind and namespace, the one-gap rule and the page size. The published `events.event` `url` pattern accepts any
+lowercase scheme that is not forbidden, because a JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with
+the source's `urlSchemes` is the real check.
 
 ## Cursors
 
@@ -123,7 +130,7 @@ codes. `npm run conformance:self-test` runs the kit over the examples in `exampl
 | `EVENT_KINDS`, `EVENTS_LIST`, `EVENT_LIMITS`, `EXTENSION_KIND`, `EXTENSION_NAME`, `EXTENSION_SEGMENT_MAX`, `FIRST_RUN_HOURS`, `MAX_BYTES`, `MAX_PAGE_BYTES`, `PROBE_LIMITS`, `TRUST`, `SINCE_PATTERN`, `SOURCE_PATTERN`, `SCOPE_KEY_PATTERN` | the model's constants, patterns and bounds |
 | `CoreKind`, `EventKind`, `ExtensionKind`, `GapReason`, `RefusalReason`, `RemovalReason`, `ActorKind`, `ActorRole`, `Audience`, `AttendanceResponse`, `CommitmentState`, `FactType`, `IdentityStrength` | the closed sets and their types |
 | `GAP_REASONS`, `REFUSAL_REASONS`, `REMOVAL_REASONS`, `ACTOR_KINDS`, `ACTOR_ROLES`, `AUDIENCES`, `AUTHOR_ROLES`, `ATTENDANCE_RESPONSES`, `COMMITMENT_STATES`, `FACT_TYPES`, `IDENTITY_STRENGTHS` | the values those sets hold |
-| `SourceEvent`, `EventDraft`, `EventActor`, `EventFact`, `EventIdentity`, `EventPart`, `EventSection`, `EventsCost`, `EventsGap`, `EventsListIdentity`, `EventsListInput`, `EventsListRequest`, `EventsListResult`, `EventsOwner`, `EventsRemoval`, `FailedEvent`, `PageExtras`, `ProbeInput`, `ProbeResult`, `RefusedEvent`, `FactCommitment`, `FactMeetingAttended`, `FactPersonAttribute`, `Scope` | the page, the event, the probe and the fact shapes |
+| `SourceEvent`, `EventDraft`, `EventActor`, `EventFact`, `EventIdentity`, `EventPart`, `EventSection`, `EventsCost`, `EventsGap`, `EventsListIdentity`, `EventsListInput`, `EventsListRequest`, `EventsListResult`, `EventsOwner`, `EventsRemoval`, `FailedEvent`, `MakeEventOptions`, `PageExtras`, `ProbeInput`, `ProbeResult`, `RefusedEvent`, `FactCommitment`, `FactMeetingAttended`, `FactPersonAttribute`, `Scope` | the page, the event, the probe and the fact shapes |
 | `makeEvent`, `eventHash`, `screenEvents`, `secretKinds`, `oldestFirst` | normalise an event, hash it, and refuse a secret or instruction-shaped text |
 | `resultProblems`, `eventProblems`, `factProblems`, `removalProblems`, `scopeProblems`, `fitPage` | the checks and the page-size fit |
 | `eventsListResult`, `parseEventsListInput`, `parseProbeInput`, `probeResult`, `probeResultProblems`, `sinceTime`, `startTime` | the events call: its input, its default window and its answer; `probeResultProblems` checks a source's probe and requires `source`, so a plugin with no source checks its probe with `PROBE_SCHEMA` |

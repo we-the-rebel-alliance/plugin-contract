@@ -104,11 +104,41 @@ describe("the events schemas", () => {
     assert.deepEqual(SCHEMAS.find((schema) => schema.name === "events.page")?.jsonSchema(), PAGE_SCHEMA)
     assert.deepEqual(SCHEMAS.find((schema) => schema.name === "events.removal")?.jsonSchema(), REMOVAL_SCHEMA)
   })
+
+  test("the event schema's url pattern accepts declared schemes and refuses forbidden schemes (#202)", () => {
+    const properties = EVENT_SCHEMA.properties as Record<string, Record<string, unknown>>
+    const pattern = properties["url"]!["pattern"] as string
+    const accepts = new RegExp(pattern)
+    assert.match("https://a.example/x", accepts)
+    assert.match("tg://user?id=1", accepts)
+    for (const refused of [
+      "http://a.example",
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "file:///etc/passwd",
+      "vbscript:x",
+      "blob:x",
+      "JavaScript:alert(1)",
+      "tg:",
+      "tg://a b",
+    ]) {
+      assert.doesNotMatch(refused, accepts, refused)
+    }
+    assert.equal(new RegExp(pattern).test("https://a.example/x"), true)
+    assert.equal(new RegExp(pattern).test("tg://user?id=1"), true)
+    assert.equal(new RegExp(pattern).test("http://a.example"), false)
+  })
 })
 
 describe("the core facts", () => {
   test("the three types are declared, in the order the contract lists them", () => {
     assert.deepEqual(Object.keys(FACT_SCHEMAS), ["commitment", "person.attribute", "meeting.attended"])
+  })
+
+  test("a commitment fact's url stays https (#202)", () => {
+    const fact = { type: "commitment", key: "k", title: "Send the report", owner: "slack:U01", state: "open", url: "https://example.test/x" }
+    assert.equal(FACT_SCHEMAS.commitment.check(fact).ok, true)
+    assert.equal(FACT_SCHEMAS.commitment.check({ ...fact, url: "tg://user?id=1" }).ok, false)
   })
 
   test("a well-formed fact of each type validates, and a wrong one is refused", () => {

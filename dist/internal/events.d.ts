@@ -214,7 +214,7 @@ export interface SourceEvent {
     readonly actors: EventActor[];
     readonly title: string;
     readonly text: string;
-    /** An https link to the thing in the source, or null when it has none. */
+    /** An https link, or a link with a scheme the source declares in `urlSchemes`, to the thing in the source, or null. */
     readonly url: string | null;
     readonly labels: string[];
     /** `sha256:<hex>` of every other field, from `eventHash`. */
@@ -300,7 +300,7 @@ export interface EventsListInput {
  * The canonical JSON Schema of one event (contract §7 and §11), published as `events.event`. It names every field the
  * contract defines, `actors[].identities` included, and keeps `additionalProperties: true` so a consumer tolerates a
  * field a later wire version adds. A source uses `makeEvent` and `eventProblems` for the checks a schema cannot state,
- * such as the hash and a source's own kind.
+ * such as the hash, a source's own kind and its `urlSchemes`.
  */
 export declare const EVENT_SCHEMA: JsonSchema;
 /**
@@ -463,13 +463,19 @@ export interface EventDraft {
     /** #42: present only when the read asked for thumbnails. The field is outside `eventHash`. */
     readonly thumbnail?: string | null;
 }
+/** The options `makeEvent` takes: the source's declared `urlSchemes`. */
+export interface MakeEventOptions {
+    /** The source's `urlSchemes`: extra link schemes an event's `url` may use besides https. */
+    readonly urlSchemes?: readonly string[];
+}
 /**
  * A `SourceEvent` from a draft: the time in UTC ISO form, the title on one line and cut to 300 characters, the text cut
- * to 4096, actors without blanks or repeats and at most 20, labels likewise, a url only when it is https, the metadata
- * normalised, and the hash. An actor's `kind`, identities and `self` are kept as the plugin gave them, and so
- * are an event's facts: `eventProblems` is where a wrong one is refused. Throws when the time is not a real time.
+ * to 4096, actors without blanks or repeats and at most 20, labels likewise, a url only when it is https or has a
+ * scheme the source declares in `options.urlSchemes`, the metadata normalised, and the hash. An actor's `kind`,
+ * identities and `self` are kept as the plugin gave them, and so are an event's facts: `eventProblems` is where a wrong
+ * one is refused. Throws when the time is not a real time.
  */
-export declare function makeEvent(draft: EventDraft): SourceEvent;
+export declare function makeEvent(draft: EventDraft, options?: MakeEventOptions): SourceEvent;
 /** Events oldest first; events at the same time keep their order. */
 export declare function oldestFirst<T extends Pick<SourceEvent, "occurred_at">>(events: readonly T[]): T[];
 /**
@@ -588,6 +594,8 @@ export interface EventProblemOptions {
     readonly thumbnails?: boolean;
     /** The source's `urlHosts`: a thumbnail's host must match one. */
     readonly urlHosts?: readonly string[];
+    /** The source's `urlSchemes`: extra link schemes an event's `url` may use besides https. */
+    readonly urlSchemes?: readonly string[];
 }
 /** One event's problems, one sentence each; none when it keeps the contract. */
 export declare function eventProblems(event: unknown, where?: string, options?: EventProblemOptions): string[];

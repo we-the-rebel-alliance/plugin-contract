@@ -4,39 +4,41 @@ import {
 } from "./chunk-2LQDGQ5H.js";
 import {
   acceptAnswer
-} from "./chunk-2JE57ZWA.js";
+} from "./chunk-XZCFRBSH.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-YFDO5SO6.js";
+} from "./chunk-NZGORYU2.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest,
   resolveSourceCategory
-} from "./chunk-FMUEGVZ5.js";
+} from "./chunk-F3OAWBA3.js";
 import {
   paramSchemaProblems
 } from "./chunk-M3JD2FFA.js";
 import {
   checkOutput
-} from "./chunk-2KY5GXWV.js";
+} from "./chunk-ERMGL5HD.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
   PAGE,
   REFUSAL_REASONS,
+  URL_SCHEMES_MAX,
   eventHash,
   isEventKindIn,
   ownerProblems,
   removalProblems,
   sourceNamespace,
-  thumbnailUrlProblems
-} from "./chunk-EV5LZ7IQ.js";
+  thumbnailUrlProblems,
+  urlSchemeProblem
+} from "./chunk-7UYY4QOM.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -10909,6 +10911,36 @@ function declarationFindings(installed) {
     for (const host of source.urlHosts ?? []) {
       const problem = urlHostProblem(host);
       if (problem !== null) findings.push(error("sources.urlHosts", `${source.id}'s urlHost ${JSON.stringify(host)} ${problem}`, { path: `capabilities.sources.${source.id}.urlHosts` }));
+    }
+    if (source.kind === "events" && source.urlSchemes !== void 0) {
+      const fix = "Declare only the lowercase scheme name, such as tg; https is always allowed.";
+      for (const scheme of source.urlSchemes) {
+        const problem = urlSchemeProblem(scheme);
+        if (problem !== null) {
+          findings.push(
+            error("sources.urlSchemes", `${source.id}'s urlScheme ${JSON.stringify(scheme)} ${problem}`, {
+              path: `capabilities.sources.${source.id}.urlSchemes`,
+              fix
+            })
+          );
+        }
+      }
+      if (new Set(source.urlSchemes).size !== source.urlSchemes.length) {
+        findings.push(
+          error("sources.urlSchemes", `${source.id}'s urlSchemes repeats a scheme`, {
+            path: `capabilities.sources.${source.id}.urlSchemes`,
+            fix
+          })
+        );
+      }
+      if (source.urlSchemes.length > URL_SCHEMES_MAX) {
+        findings.push(
+          error("sources.urlSchemes", `${source.id} declares ${source.urlSchemes.length} urlSchemes, over the limit of ${URL_SCHEMES_MAX}`, {
+            path: `capabilities.sources.${source.id}.urlSchemes`,
+            fix
+          })
+        );
+      }
     }
     if (source.category !== void 0) {
       if (SOURCE_CATEGORIES.includes(source.category) === false) {

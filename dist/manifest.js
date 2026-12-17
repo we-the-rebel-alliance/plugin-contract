@@ -17,16 +17,22 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-FMUEGVZ5.js";
+} from "./chunks/chunk-F3OAWBA3.js";
 import "./chunks/chunk-M3JD2FFA.js";
-import "./chunks/chunk-2KY5GXWV.js";
+import "./chunks/chunk-ERMGL5HD.js";
 import {
+  FORBIDDEN_URL_SCHEMES,
   SCHEME_QUALIFIED,
+  URL_SCHEMES_MAX,
+  URL_SCHEME_PATTERN,
+  eventUrlAllowed,
   hostMatches,
   ownerOrgProblems,
   ownerProblems,
-  thumbnailUrlProblems
-} from "./chunks/chunk-EV5LZ7IQ.js";
+  thumbnailUrlProblems,
+  urlSchemeOf,
+  urlSchemeProblem
+} from "./chunks/chunk-7UYY4QOM.js";
 import "./chunks/chunk-4ZX45D2O.js";
 import "./chunks/chunk-PTAHQI42.js";
 import "./chunks/chunk-AGMGUBPS.js";
@@ -75,6 +81,7 @@ export {
   ERROR_SURFACES,
   EXTENSION_KEY,
   FLOOR_OPENCODE,
+  FORBIDDEN_URL_SCHEMES,
   MANIFEST_SCHEMA,
   MANIFEST_VERSION,
   MAX_BYTES_DEFAULT,
@@ -96,8 +103,11 @@ export {
   TESTED_OPENCODE,
   THUMBNAIL_URL_MAX,
   TOOL_LIST_EVENTS,
+  URL_SCHEMES_MAX,
+  URL_SCHEME_PATTERN,
   canonicalJson,
   checkManifest,
+  eventUrlAllowed,
   findAction,
   findInstalledPackage,
   findMethod,
@@ -116,5 +126,7 @@ export {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf,
-  thumbnailUrlProblems
+  thumbnailUrlProblems,
+  urlSchemeOf,
+  urlSchemeProblem
 };

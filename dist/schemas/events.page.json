@@ -187,7 +187,7 @@
               "null"
             ],
             "maxLength": 2048,
-            "pattern": "^https:\\/\\/\\S+$"
+            "pattern": "^(?:https:\\/\\/\\S+|(?!(?:about|blob|chrome|chrome-extension|content|data|file|filesystem|ftp|http|intent|jar|javascript|livescript|mhtml|moz-extension|ms-msdt|resource|search-ms|smb|ssh|telnet|vbscript|view-source|ws|wss|https):)[a-z][a-z0-9+.-]{0,31}:\\S+)$"
           },
           "labels": {
             "type": "array",

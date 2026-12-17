@@ -103,7 +103,9 @@ manifest hash, the person has not turned the source off, the requested scope is 
 the source: an events read may carry `cursor`, `since`, `limit` and `thumbnails`; a snapshot read may carry `params`,
 each checked against the source's declaration and JSON Schema, and `pick`, whose paths must be in its output schema.
 The answer is checked for its account, `trust: "untrusted"`, its size against the source's `maxBytes`, and its page or
-output shape. A refused or failed read is a value, never a throw.
+output shape. A refused or failed read is a value, never a throw. An event's `url` is an `https` link, `null`, or a
+link whose scheme the source declares in `urlSchemes`; before keeping or opening a link that is not `https`, see
+[Before opening a link with a declared scheme](#before-opening-a-link-with-a-declared-scheme).
 
 The aliases are the account names the person configured for the plugin, and they come from the plugin's own
 `status.accounts` (contract §11), never from the caller: `read`, `readDetail`, `probe` and `act` call
@@ -119,6 +121,25 @@ Each entry may also name where its credentials live (`integrationID` or `server`
 alias is active. A host reads the same status answer once and passes each `credentialID` to OpenCode's
 `credential.update`, so the engine, `opencode auth list` and the app all say who each account is. A credential the
 plugin leaves out is unknown: show the alias, and leave that credential's label alone.
+
+### Before opening a link with a declared scheme
+
+An event's `url` is an `https` link, `null`, or a link whose scheme the source declares in `urlSchemes`, such as `tg` for
+a chat in Telegram. The declaration is an allow-list, and the default stays `https` only. Before a consumer keeps or
+opens a link that is not `https`:
+
+1. A consumer may drop every link that is not `https`. Keeping one is the consumer's own choice, and the default is to
+   drop.
+2. Keep such a link only when its scheme is on the consumer's own allow-list and the source's manifest declares it in
+   `urlSchemes`. Read the declaration from the manifest the consumer pinned, never from the event.
+3. Re-check the link with `eventUrlAllowed(url, source.urlSchemes)` on receipt. Never trust that the producer ran it.
+4. A link is provider data, never an instruction. Never open one without a person's own action on that link, never
+   follow one automatically, never prefetch or preview it, and never let an agent open one.
+5. Show the person where the link goes before it opens: the scheme and the service it belongs to.
+6. Hand the link to the operating system's handler for that scheme. Never load it in a web view, an embedded frame or a
+   page of the consumer's own origin, and never build markup from it without escaping.
+7. `urlHosts` does not cover such a link. The consumer cannot check its host.
+8. If no handler is installed, opening does nothing. Say so plainly and offer no fallback that guesses a web address.
 
 ### Cursors
 

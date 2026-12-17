@@ -24,6 +24,7 @@ import {
 } from "../../manifest.ts"
 import * as z from "zod"
 import { paramSchemaProblems } from "../param-schema.ts"
+import { URL_SCHEMES_MAX, urlSchemeProblem } from "../../manifest/url-schemes.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { urlHostProblem } from "./url-hosts.ts"
 
@@ -206,6 +207,36 @@ export function declarationFindings(installed: { readonly package: string; reado
     for (const host of source.urlHosts ?? []) {
       const problem = urlHostProblem(host)
       if (problem !== null) findings.push(error("sources.urlHosts", `${source.id}'s urlHost ${JSON.stringify(host)} ${problem}`, { path: `capabilities.sources.${source.id}.urlHosts` }))
+    }
+    if (source.kind === "events" && source.urlSchemes !== undefined) {
+      const fix = "Declare only the lowercase scheme name, such as tg; https is always allowed."
+      for (const scheme of source.urlSchemes) {
+        const problem = urlSchemeProblem(scheme)
+        if (problem !== null) {
+          findings.push(
+            error("sources.urlSchemes", `${source.id}'s urlScheme ${JSON.stringify(scheme)} ${problem}`, {
+              path: `capabilities.sources.${source.id}.urlSchemes`,
+              fix,
+            }),
+          )
+        }
+      }
+      if (new Set(source.urlSchemes).size !== source.urlSchemes.length) {
+        findings.push(
+          error("sources.urlSchemes", `${source.id}'s urlSchemes repeats a scheme`, {
+            path: `capabilities.sources.${source.id}.urlSchemes`,
+            fix,
+          }),
+        )
+      }
+      if (source.urlSchemes.length > URL_SCHEMES_MAX) {
+        findings.push(
+          error("sources.urlSchemes", `${source.id} declares ${source.urlSchemes.length} urlSchemes, over the limit of ${URL_SCHEMES_MAX}`, {
+            path: `capabilities.sources.${source.id}.urlSchemes`,
+            fix,
+          }),
+        )
+      }
     }
     if (source.category !== undefined) {
       if ((SOURCE_CATEGORIES as readonly string[]).includes(source.category) === false) {

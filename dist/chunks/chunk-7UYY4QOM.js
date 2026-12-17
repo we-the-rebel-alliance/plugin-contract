@@ -85,6 +85,62 @@ function thumbnailUrlProblems(url, urlHosts) {
   return problems;
 }
 
+// src/manifest/url-schemes.ts
+var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
+var URL_SCHEMES_MAX = 8;
+var FORBIDDEN_URL_SCHEMES = Object.freeze([
+  "about",
+  "blob",
+  "chrome",
+  "chrome-extension",
+  "content",
+  "data",
+  "file",
+  "filesystem",
+  "ftp",
+  "http",
+  "intent",
+  "jar",
+  "javascript",
+  "livescript",
+  "mhtml",
+  "moz-extension",
+  "ms-msdt",
+  "resource",
+  "search-ms",
+  "smb",
+  "ssh",
+  "telnet",
+  "vbscript",
+  "view-source",
+  "ws",
+  "wss"
+]);
+function urlSchemeProblem(scheme) {
+  if (typeof scheme !== "string" || !URL_SCHEME_PATTERN.test(scheme)) {
+    return "is not a lowercase scheme name such as tg, with no colon and no slashes";
+  }
+  if (scheme === "https") return "is https, which is always allowed and is not declared";
+  if (FORBIDDEN_URL_SCHEMES.includes(scheme)) return "is forbidden and can never be declared";
+  return null;
+}
+function urlSchemeOf(url) {
+  const at = url.indexOf(":");
+  if (at <= 0) return null;
+  const scheme = url.slice(0, at);
+  return /^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme) ? scheme.toLowerCase() : null;
+}
+function eventUrlAllowed(url, urlSchemes = [], maxLength = 2048) {
+  if (typeof url !== "string" || url.length > maxLength) return false;
+  if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
+  if (/^https:\/\/\S+$/.test(url)) return true;
+  for (const declared of urlSchemes) {
+    if (!url.startsWith(`${declared}:`) || url.length <= declared.length + 1) continue;
+    if (urlSchemeProblem(declared) === null) return true;
+  }
+  return false;
+}
+
 // src/internal/events.ts
 import { createHash } from "node:crypto";
 var EVENTS_LIST = "events_list";
@@ -164,6 +220,8 @@ function ownerShapeProblems(owner, what) {
 var REFUSAL_REASONS = ["instruction", "secret", "owner"];
 var REMOVAL_REASONS = ["deleted", "withheld", "expired"];
 var GAP_REASONS = ["expired", "window-truncated"];
+var FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"].map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+var EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:\\S+)$`;
 var EVENT_SCHEMA = {
   type: "object",
   properties: {
@@ -208,7 +266,8 @@ var EVENT_SCHEMA = {
     },
     title: { type: "string", maxLength: EVENT_LIMITS.title },
     text: { type: "string", maxLength: EVENT_LIMITS.text },
-    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+    // A JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with the source's declaration is the real check.
+    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: EVENT_URL_PATTERN },
     labels: { type: "array", maxItems: EVENT_LIMITS.labels, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.label, pattern: "^\\S+$" } },
     hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
     reply_to: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.replyTo },
@@ -556,7 +615,7 @@ function eventHash(event) {
 }
 var clean = (text2) => text2.replaceAll("\0", "");
 var oneLine = (text2) => clean(text2).replace(/\s+/g, " ").trim();
-function makeEvent(draft) {
+function makeEvent(draft, options = {}) {
   const time = draft.occurred_at instanceof Date ? draft.occurred_at.getTime() : typeof draft.occurred_at === "number" ? draft.occurred_at : Date.parse(draft.occurred_at);
   if (!Number.isFinite(time)) throw new Error("events-list: an event's occurred_at is not a time");
   const seen = /* @__PURE__ */ new Set();
@@ -579,7 +638,7 @@ function makeEvent(draft) {
     });
   }
   const labels = [...new Set((draft.labels ?? []).map((label) => oneLine(label).replace(/\s/g, "-")).filter((label) => label.length > 0 && label.length <= EVENT_LIMITS.label))].slice(0, EVENT_LIMITS.labels);
-  const url = draft.url && /^https:\/\/\S+$/.test(draft.url) && draft.url.length <= EVENT_LIMITS.url ? draft.url : null;
+  const url = typeof draft.url === "string" && eventUrlAllowed(draft.url, options.urlSchemes) ? draft.url : null;
   const thread = draft.thread ? oneLine(draft.thread) || null : null;
   const replyTo = draft.reply_to ? cut(oneLine(draft.reply_to), EVENT_LIMITS.replyTo) : void 0;
   const domains = draft.domains === void 0 ? void 0 : [...new Set(draft.domains.map((domain) => oneLine(domain).toLowerCase()))].filter((domain) => domain.length > 0);
@@ -931,7 +990,12 @@ function eventProblems(event, where = "event", options = {}) {
   if (e.thread !== null && !line2(e.thread, EVENT_LIMITS.thread)) problems.push(`${where}.thread must be null or a non-empty id of at most ${EVENT_LIMITS.thread} characters`);
   if (!line2(e.title, EVENT_LIMITS.title, true)) problems.push(`${where}.title must be one line of at most ${EVENT_LIMITS.title} characters`);
   if (!text(e.text, EVENT_LIMITS.text, true)) problems.push(`${where}.text must be at most ${EVENT_LIMITS.text} characters`);
-  if (e.url !== null && (typeof e.url !== "string" || e.url.length > EVENT_LIMITS.url || !/^https:\/\/\S+$/.test(e.url))) problems.push(`${where}.url must be null or an https URL`);
+  if (e.url !== null && !eventUrlAllowed(e.url, options.urlSchemes)) {
+    const declared = options.urlSchemes ?? [];
+    problems.push(
+      declared.length === 0 ? `${where}.url must be null or an https URL` : `${where}.url must be null, an https URL, or a link with a scheme the source declares in urlSchemes (${declared.join(", ")})`
+    );
+  }
   if (!Array.isArray(e.labels) || e.labels.length > EVENT_LIMITS.labels || e.labels.some((label) => !line2(label, EVENT_LIMITS.label) || /\s/.test(label))) {
     problems.push(`${where}.labels must be at most ${EVENT_LIMITS.labels} labels of at most ${EVENT_LIMITS.label} characters without spaces`);
   } else if (new Set(e.labels).size !== e.labels.length) problems.push(`${where}.labels repeats a label`);
@@ -1100,6 +1164,12 @@ export {
   ownerProblems,
   hostMatches,
   thumbnailUrlProblems,
+  URL_SCHEME_PATTERN,
+  URL_SCHEMES_MAX,
+  FORBIDDEN_URL_SCHEMES,
+  urlSchemeProblem,
+  urlSchemeOf,
+  eventUrlAllowed,
   EVENTS_LIST,
   EVENT_KINDS,
   EXTENSION_SEGMENT_MAX,

@@ -6,13 +6,15 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-2KY5GXWV.js";
+} from "./chunk-ERMGL5HD.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
   FACT_TYPES,
-  isEventKindIn
-} from "./chunk-EV5LZ7IQ.js";
+  URL_SCHEMES_MAX,
+  isEventKindIn,
+  urlSchemeProblem
+} from "./chunk-7UYY4QOM.js";
 import {
   _enum,
   array,
@@ -387,11 +389,19 @@ var eventsSource = strictObject({
   ...sourceBase,
   kind: literal("events"),
   reads: string().describe("A core event kind, or x-<name>/<kind>."),
-  thumbnails: literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts.")
+  thumbnails: literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts."),
+  urlSchemes: array(string()).min(1).max(URL_SCHEMES_MAX).optional().describe("The schemes besides https that an event's url may use, such as tg.")
 }).superRefine((value, context) => {
   if (value.thumbnails === true && value.urlHosts === void 0) context.addIssue({ code: "custom", path: ["thumbnails"], message: "a source that declares thumbnails must declare urlHosts" });
   if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
   if (value.details !== void 0 && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" });
+  if (value.urlSchemes !== void 0) {
+    for (const [index, scheme] of value.urlSchemes.entries()) {
+      const problem = urlSchemeProblem(scheme);
+      if (problem !== null) context.addIssue({ code: "custom", path: ["urlSchemes", index], message: problem });
+    }
+    if (new Set(value.urlSchemes).size !== value.urlSchemes.length) context.addIssue({ code: "custom", path: ["urlSchemes"], message: "must not repeat a scheme" });
+  }
 }).describe("An events source: append-only items read with a cursor.");
 var paramSpec = looseObject({
   relative: boolean().optional().describe("The param resolves a relative time or a window at read time."),

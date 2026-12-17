@@ -271,6 +271,7 @@ A source is an events feed with a cursor, or a snapshot of the latest state.
 | `facts` | events | The fact types its events carry. |
 | `hints` | events | Hint files the package ships, relative paths ending in `.md`. |
 | `urlHosts` | both | The hosts an event's `url` and `thumbnail` may point at. |
+| `urlSchemes` | events | The schemes besides `https` that an event's `url` may use, such as `tg`. At most eight lowercase names, no repeats, and never a dangerous scheme such as `http`, `javascript`, `data` or `file`. |
 | `reads` | events | A core event kind (`message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`, `event`, `task`, `file`) or `x-<plugin>/<kind>`. |
 | `thumbnails` | events | `true` when the source can answer `thumbnail` (#42). Requires `urlHosts`. |
 | `output` | snapshot | A registry output name (`agenda`, `inbox`, `metric`, `list`, `progress`, `note`, `links`, `countdown`, `image`, `thread`, `table`, `record`) or `x-<plugin>/<name>`. |
@@ -460,6 +461,7 @@ work. The plugin declares each such code, so the generated errors table is compl
 capabilities.methods.send_message.class: a send_* or post_* method must be class send
 capabilities.methods.send_message.commits: "plan_send" does not declare plans: true
 capabilities.sources[0].thumbnails: a source that declares thumbnails must declare urlHosts
+capabilities.sources[0].urlSchemes[0]: is forbidden and can never be declared
 capabilities.options.properties.access: the options schema must include access
 capabilities.extra: is not a key the manifest defines; app-only hints use x-<app>
 ```
@@ -542,6 +544,39 @@ that a URL is:
 - `https:`, at most 2048 characters;
 - free of user info, a query string and a fragment, so it cannot carry a signature or a token;
 - on a host that matches one of the source's `urlHosts` (`*.cdn.example` matches subdomains, not the bare domain).
+
+### Link schemes
+
+An events source may declare `urlSchemes`: the schemes besides `https` that an event's `url` may use, such as `tg` for a
+chat in Telegram. `https` is always allowed and is not declared. The default does not change: a source that declares no
+`urlSchemes` keeps only `https` links, and every undeclared scheme is dropped.
+
+Each entry is a lowercase scheme name matching `URL_SCHEME_PATTERN` (`^[a-z][a-z0-9+.-]{0,31}$`): at most 32
+characters, with no colon and no slashes. A source declares at least one and at most eight (`URL_SCHEMES_MAX`), with no
+repeats.
+
+No source may declare a scheme in `FORBIDDEN_URL_SCHEMES`, because a client that opens one runs code, reads local data,
+or reaches a place a link in a feed must never reach: `about`, `blob`, `chrome`, `chrome-extension`, `content`, `data`,
+`file`, `filesystem`, `ftp`, `http`, `intent`, `jar`, `javascript`, `livescript`, `mhtml`, `moz-extension`, `ms-msdt`,
+`resource`, `search-ms`, `smb`, `ssh`, `telnet`, `vbscript`, `view-source`, `ws` and `wss`. `https` is refused as a
+declaration: it is always allowed and is not declared.
+
+`urlHosts` covers `https` links only, so a declared scheme is not bound to a host. A thumbnail and a fact's `url` stay
+`https`. `urlSchemeProblem(scheme)` refuses one declared entry, and `eventUrlAllowed(url, urlSchemes)` is the one rule
+for an event's `url`.
+
+```json
+{
+  "id": "example.messages",
+  "kind": "events",
+  "reads": "message",
+  "method": "events_list",
+  "cost": { "class": "free" },
+  "urlSchemes": ["tg"]
+}
+```
+
+A consumer decides whether to keep or open such a link; see [the consumer guide](../guides/consumers.md#before-opening-a-link-with-a-declared-scheme).
 
 ## A complete example
 
@@ -640,5 +675,5 @@ that a URL is:
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `FLOOR_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
 | `CheckManifestOptions` | the options for `checkManifest`: `{ allowHistoricalTested }` relaxes only the `tested` membership rule, for `scripts/supported-check.mjs` reading a tag released before the tested release |
 | `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `resolveSourceCategory`, `sourceCategoryOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, deterministic source category resolution, the host-range predicate, the share-preview class predicate and the published limits |
-| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_CATEGORIES`, `SOURCE_CATEGORY_TOKENS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `hostMatches`, `thumbnailUrlProblems`, `ownerProblems`, `ownerOrgProblems` | the closed sets, the vendor-neutral source category vocabulary and the checks built on them |
+| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_CATEGORIES`, `SOURCE_CATEGORY_TOKENS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `URL_SCHEME_PATTERN`, `URL_SCHEMES_MAX`, `FORBIDDEN_URL_SCHEMES`, `hostMatches`, `thumbnailUrlProblems`, `urlSchemeProblem`, `urlSchemeOf`, `eventUrlAllowed`, `ownerProblems`, `ownerOrgProblems` | the closed sets, the vendor-neutral source category vocabulary, the link scheme rule and the checks built on them |
 | `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountAttribution`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `SourceCategory`, `SourceCategoryResolution`, `SourceCategoryVia`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

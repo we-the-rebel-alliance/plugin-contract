@@ -191,7 +191,8 @@ plugin reads from or acts on, including a vendor MCP server, an upload host and 
 `authorization` names the OAuth authorisation server and token endpoint a sign-in uses, including one discovered at
 sign-in; it is empty when sign-in is a key. Each entry is a lowercase DNS name of at least two labels, with no scheme,
 port or path, and no wildcard except a leading `*.` for subdomains; at most 253 characters, each label at most 63, and
-not an IPv4 address. A host shown in an event's link belongs in a source's `urlHosts`, not here.
+not an IPv4 address. A host shown in an event's link belongs in a source's `urlHosts`, not here; a scheme other than
+`https` belongs in the source's `urlSchemes` (see [the manifest](manifest.md#link-schemes)).
 [The manifest](manifest.md#egress) gives the full shape and the rules.
 
 ## 5. Accounts
@@ -336,7 +337,10 @@ an events source that declares a string `service` records at least one actor `id
 
 **Event:** `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (role, id, name, kind,
 identities, self), `title` (300), `text` (4,096), `url`, `labels`, `thumbnail?` (#42), `reply_to`, `audience`, `domains`,
-`sections`, `parts`, `facts`, `hash`. **Kinds:** `message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`,
+`sections`, `parts`, `facts`, `hash`. An event's `url` is an `https` link, `null`, or a link whose scheme the source
+declares in `urlSchemes`; `https` is always allowed, and the declaration is an allow-list of at most eight lowercase
+schemes that can never include a forbidden one. [The manifest](manifest.md#link-schemes) gives the rule.
+**Kinds:** `message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`,
 `event`, `task`, `file`, `x-<name>/<kind>`.
 
 **Page:** `source`, `account`, `owner`, `events` (oldest first), `cursor`, `more`, `refused[]`, `failed[]` (holds the

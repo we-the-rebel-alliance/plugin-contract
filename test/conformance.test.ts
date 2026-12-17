@@ -478,6 +478,37 @@ describe("the declaration", () => {
     assert.ok(ids(declarationFindings({ ...installed, manifest: value })).includes("sources.urlHosts"))
   })
 
+  test("an events source's urlSchemes must be lowercase, safe, distinct names (#202)", () => {
+    const { installed, manifest } = fixture()
+    const found = (urlSchemes: unknown) => {
+      const value = clone(manifest) as any
+      value.sources[0].urlSchemes = urlSchemes
+      return declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "sources.urlSchemes")
+    }
+    assert.deepEqual(found(["tg"]), [])
+    const forbidden = found(["javascript"])
+    assert.equal(forbidden.length, 1)
+    assert.equal(forbidden[0]!.level, "error")
+    assert.equal(forbidden[0]!.path, "capabilities.sources.fixture.messages.urlSchemes")
+    assert.match(forbidden[0]!.message, /never be declared/)
+    assert.match(forbidden[0]!.fix ?? "", /lowercase scheme name/)
+    assert.match(forbidden[0]!.fix ?? "", /tg/)
+    assert.match(forbidden[0]!.fix ?? "", /https/)
+    const https = found(["https"])
+    assert.equal(https.length, 1)
+    assert.match(https[0]!.message, /always allowed/)
+    for (const bad of [["TG"], ["tg", "tg"], ["a", "b", "c", "d", "e", "f", "g", "h", "i"]]) {
+      const findings = found(bad)
+      assert.ok(findings.length > 0, JSON.stringify(bad))
+      for (const finding of findings) {
+        assert.equal(finding.level, "error")
+        assert.equal(finding.path, "capabilities.sources.fixture.messages.urlSchemes")
+        assert.match(finding.fix ?? "", /lowercase scheme name/)
+        assert.match(finding.fix ?? "", /https/)
+      }
+    }
+  })
+
   test("a snapshot's params are JSON Schemas and do not replace what a read already supplies", () => {
     const { installed } = fixture()
     const value = clone(installed.manifest) as any
@@ -553,6 +584,21 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     delete undeclared.sources[0].thumbnails
     const found = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: undeclared.sources[0], recorded: entry })
     assert.ok(ids(found).includes("pages.thumbnail"))
+  })
+
+  test("a recorded event's url must use a scheme its source declares (#202)", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const entry = clone(recorded.sources["fixture.messages"])
+    const event = entry.cases[0].answer.events[0]
+    event.url = "tg://user?id=1"
+    event.hash = eventHash(event)
+    const undeclared = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: entry })
+    assert.ok(undeclared.some((finding) => finding.level === "error" && finding.id === "pages.shape"))
+    const declared = clone(manifest) as any
+    declared.sources[0].urlSchemes = ["tg"]
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared.sources[0], recorded: entry }), [])
   })
 
   test("a failed entry holds the cursor, and a secret is refused", () => {
