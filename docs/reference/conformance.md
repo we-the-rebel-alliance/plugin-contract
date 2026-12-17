@@ -99,6 +99,7 @@ source. These findings carry the rest:
 | `sources.details`, `sources.suggest` | a detail and a bind-time read are reads, in the source's namespace, and a suggest's operations stay out of the running grant |
 | `sources.params` | a snapshot's params are JSON Schemas this package can read, and none replaces the fixed input, the account or the scope |
 | `sources.thumbnails` | a source that declares thumbnails declares `urlHosts` (#42) |
+| `sources.urlSchemes` | an events source's `urlSchemes` are lowercase scheme names that are not `https` or forbidden, do not repeat and number at most eight (#202) |
 | `sources.service` | an events source that names a bare identity service records an actor `id` or `identities[].id` in that scheme; a snapshot's owner service is not checked, because it carries no actors |
 | `actions.preview`, `actions.commit` | a preview is a read, a commit is not, and they are different methods |
 | `options.*` | `access` is the three levels and defaults to `all`; `allowUntestedHost` defaults to false; a wrong default is an error; an account-taking plugin declares `accounts` |
@@ -108,9 +109,10 @@ source. These findings carry the rest:
 `runConformance` replays what the plugin's own tests recorded. For an events source, every page is checked by
 `read.acceptAnswer` (the same call a consumer makes), its source and plugin names, its kinds, its size, its hash
 stability, `failed` holding the cursor, one `gap` per read, final `removals`, refused secrets and a billed source's
-cost. A thumbnail appears only when the read asked for it, is an https URL of at most 2048 characters with no user info,
-query or fragment, is on a host in `urlHosts`, passes the Public Suffix/shared-host safety check (a `*.github.io`
-thumbnail does not), and is outside the event's hash.
+cost. An event's `url` must be `https` or use a scheme its source declares in `urlSchemes`, so a recorded event with an
+undeclared scheme is a finding. A thumbnail appears only when the read asked for it, is an https URL of at most 2048
+characters with no user info, query or fragment, is on a host in `urlHosts`, passes the Public Suffix/shared-host
+safety check (a `*.github.io` thumbnail does not), and is outside the event's hash.
 
 A snapshot validates against its registry output; a probe reads the account and nothing else; a detail read takes only
 the fields its `from` names; a suggest answer lists `{ id, label? }` at most 64 times.
@@ -122,7 +124,7 @@ checked against a recording, because a snapshot carries no actors.
 
 | Check | Proves |
 |---|---|
-| `pages.*` | the pages, their cursor, gap, removals, secrets, kinds, cost and hash |
+| `pages.*` | the pages, their cursor, gap, removals, secrets, kinds, cost, hash and link schemes |
 | `snapshot.*` | a snapshot's `data` and `asOf` |
 | `probe.*` | the owner, the account and `trust: "untrusted"` |
 | `details.*` | the detail's declared fields, and an out-of-scope read refused |

@@ -343,6 +343,11 @@ export interface SourceEvents extends SourceCommon {
     readonly reads: string;
     /** True when the source can answer an event's `thumbnail` (#42). Requires `urlHosts`. */
     readonly thumbnails?: true | undefined;
+    /**
+     * The schemes besides `https` that an event's `url` may use, such as `tg`. `urlHosts` covers only `https` links, so
+     * a declared scheme is not bound to a host. A thumbnail and a fact's `url` stay `https`.
+     */
+    readonly urlSchemes?: readonly string[] | undefined;
     /** Not allowed on an events source. */
     readonly output?: undefined;
     /** Not allowed on an events source: `events_list` takes `since`, `cursor` and `limit`. */
@@ -365,6 +370,8 @@ export interface SourceSnapshot extends SourceCommon {
     readonly reads?: undefined;
     /** Not allowed on a snapshot. */
     readonly thumbnails?: undefined;
+    /** Not allowed on a snapshot. */
+    readonly urlSchemes?: undefined;
 }
 /** One source a plugin declares. */
 export type SourceItem = SourceEvents | SourceSnapshot;

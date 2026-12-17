@@ -282,6 +282,7 @@ export function acceptAnswer(source: SourceItem, account: string, answer: unknow
     const problems = resultProblems(value, options.limit ?? PAGE.max, maxBytesOf(source), {
       ...(options.thumbnails === true ? { thumbnails: true } : {}),
       ...(source.urlHosts === undefined ? {} : { urlHosts: source.urlHosts }),
+      ...(source.urlSchemes === undefined ? {} : { urlSchemes: source.urlSchemes }),
     })
     if (problems.length > 0) {
       return { ok: false, failure: failure("SCHEMA_VIOLATION", `${source.id}'s page breaks the events contract: ${problems.slice(0, 3).join("; ")}`, "Report it to the plugin's maintainers.") }

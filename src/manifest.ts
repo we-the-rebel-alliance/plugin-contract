@@ -14,6 +14,7 @@ export { resolveSourceCategory, SOURCE_CATEGORY_TOKENS, sourceCategoryOf } from 
 export { identityServiceOf, productOf } from "./manifest/service.ts"
 export { hostInRange } from "./manifest/types.ts"
 export { hostMatches, thumbnailUrlProblems } from "./manifest/thumbnail.ts"
+export { eventUrlAllowed, FORBIDDEN_URL_SCHEMES, URL_SCHEME_PATTERN, URL_SCHEMES_MAX, urlSchemeOf, urlSchemeProblem } from "./manifest/url-schemes.ts"
 export {
   checkManifest,
   findAction,

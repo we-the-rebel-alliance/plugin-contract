@@ -4,7 +4,8 @@ import { checkManifest } from "../src/manifest.ts"
 import { evaluate, type Grant, type PermissionRule } from "../src/access.ts"
 import { auditReport } from "../src/audit.ts"
 import { probeResultProblems } from "../src/internal/events.ts"
-import { detailFields, probe, read, readDetail, type ProbeAnswer, type ReadHost, type ReadRequest } from "../src/read.ts"
+import { eventHash } from "../src/events.ts"
+import { acceptAnswer, detailFields, probe, read, readDetail, type ProbeAnswer, type ReadHost, type ReadRequest } from "../src/read.ts"
 import { register, type HandlerTable } from "../src/register.ts"
 import { installed, manifest, withChannels } from "./support/manifest.ts"
 import { makeHarness } from "./support/register-context.ts"
@@ -396,6 +397,31 @@ describe("read events", () => {
       const outcome = await read(fakeHost(() => broken).host, request)
       assert.equal(outcome.ok ? "ok" : outcome.failure.code, "SCHEMA_VIOLATION")
     }
+  })
+
+  test("accepts an event link only when the source declares its scheme (#202)", () => {
+    const base = {
+      source: "messages",
+      account: ana,
+      external_id: "m-1",
+      kind: "message",
+      occurred_at: "2026-11-01T12:30:00.000Z",
+      thread: null,
+      actors: [],
+      title: "a message",
+      text: "",
+      url: "tg://user?id=1",
+      labels: [],
+    }
+    const pageWithLink = { ...page, events: [{ ...base, hash: eventHash(base as never) }] }
+    const declared = checkManifest(manifest((m) => (m.sources[0].urlSchemes = ["tg"])))
+    assert.equal(declared.ok, true, declared.ok ? "" : declared.problems.join("\n"))
+    if (!declared.ok) return
+    const declaredSource = declared.value.sources.find((source) => source.id === "demo.messages")!
+    assert.equal(acceptAnswer(declaredSource, ana, pageWithLink).ok, true)
+    const undeclaredSource = checked.value.sources.find((source) => source.id === "demo.messages")!
+    const refused = acceptAnswer(undeclaredSource, ana, pageWithLink)
+    assert.equal(refused.ok ? "ok" : refused.failure.code, "SCHEMA_VIOLATION")
   })
 
   test("asks for thumbnails only from a source that declares them, and checks the field (#42)", async () => {

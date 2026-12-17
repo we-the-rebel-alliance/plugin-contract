@@ -481,6 +481,79 @@ describe("event metadata (#45 §2)", () => {
   })
 })
 
+describe("event link schemes (#202)", () => {
+  const build = (extra: Record<string, unknown> = {}, options?: Parameters<typeof makeEvent>[1]): SourceEvent =>
+    makeEvent({ source: "demo", account: "work", external_id: "item-1", kind: "message", occurred_at: T0, ...extra }, options)
+  /** An event with a field replaced, hashed as it is. */
+  const withUrl = (url: unknown): Record<string, unknown> => {
+    const { hash: _hash, ...rest } = { ...build(), url } as Record<string, unknown>
+    return { ...rest, hash: eventHash(rest as never) }
+  }
+
+  test("makeEvent keeps only https with no options, and a declared scheme when the source declares it", () => {
+    expect(build({ url: "tg://user?id=1" }).url).toBe(null)
+    expect(build({ url: "https://a.example/x" }).url).toBe("https://a.example/x")
+    const declared = { urlSchemes: ["tg"] }
+    expect(build({ url: "tg://user?id=1" }, declared).url).toBe("tg://user?id=1")
+    expect(build({ url: "https://a.example/x" }, declared).url).toBe("https://a.example/x")
+    for (const dropped of ["javascript:alert(1)", "data:text/html,x", "file:///x", "http://a.example", "mailto:a@b.example", "TG://x"]) {
+      expect(build({ url: dropped }, declared).url, dropped).toBe(null)
+    }
+    expect(build({ url: "javascript:alert(1)" }, { urlSchemes: ["javascript"] }).url).toBe(null)
+  })
+
+  test("an https link with a control character stays under the old rule (#202 review)", () => {
+    for (const url of ["https://a.example/\u0001b", "https://a.example/\u007f"]) {
+      expect(build({ url }).url, JSON.stringify(url)).toBe(url)
+      expect(eventProblems(withUrl(url)), JSON.stringify(url)).toEqual([])
+    }
+  })
+
+  test("eventProblems refuses a tg link over 2048 characters (#202 review)", () => {
+    const long = `tg://${"x".repeat(2049 - "tg://".length)}`
+    expect(eventProblems(withUrl(long), "event", { urlSchemes: ["tg"] })).toEqual([
+      "event.url must be null, an https URL, or a link with a scheme the source declares in urlSchemes (tg)",
+    ])
+  })
+
+  test("a kept scheme link is inside the event hash", () => {
+    const withLink = build({ url: "tg://user?id=1", external_id: "item-1" }, { urlSchemes: ["tg"] })
+    const without = build({ external_id: "item-1" }, { urlSchemes: ["tg"] })
+    expect(withLink.url).toBe("tg://user?id=1")
+    expect(without.url).toBe(null)
+    expect(withLink.hash).not.toBe(without.hash)
+  })
+
+  test("eventProblems requires a declaration for a scheme link and refuses forbidden schemes in any list", () => {
+    expect(eventProblems(withUrl("tg://user?id=1"))).toEqual(["event.url must be null or an https URL"])
+    expect(eventProblems(withUrl("tg://user?id=1"), "event", { urlSchemes: ["tg"] })).toEqual([])
+    expect(eventProblems(withUrl("javascript:alert(1)"), "event", { urlSchemes: ["javascript"] })).toEqual([
+      "event.url must be null, an https URL, or a link with a scheme the source declares in urlSchemes (javascript)",
+    ])
+    expect(eventProblems(withUrl("https://a.example/x"), "event", { urlSchemes: ["tg"] })).toEqual([])
+  })
+
+  test("resultProblems passes the source's urlSchemes through to eventProblems", () => {
+    const tg = build({ url: "tg://user?id=1" }, { urlSchemes: ["tg"] })
+    const page = eventsListResult(WHOSE, [tg], "c", false)
+    expect(resultProblems(page)).toEqual(["events[0].url must be null or an https URL"])
+    expect(resultProblems(page, undefined, undefined, { urlSchemes: ["tg"] })).toEqual([])
+    const raw = { ...build(), url: "javascript:alert(1)" }
+    const forbiddenPage = eventsListResult(WHOSE, [{ ...raw, hash: eventHash(raw) }], "c", false)
+    expect(resultProblems(forbiddenPage, undefined, undefined, { urlSchemes: ["javascript"] }).length).toBeGreaterThan(0)
+  })
+
+  test("a fact's url and a thumbnail stay https whichever scheme the source declares", () => {
+    const commitment = { type: "commitment", key: "k", title: "Send", owner: "mailto:sam@example.com", state: "open", url: "tg://user?id=1" }
+    const withFact = build({ actors: [{ role: "owner", id: "mailto:sam@example.com" }], facts: [commitment] })
+    expect(eventProblems(withFact, "event", { urlSchemes: ["tg"] })).toEqual(["event.facts[0].url must be an https URL"])
+    const { hash: _hash, ...rest } = { ...build(), thumbnail: "tg://user?id=1" } as Record<string, unknown>
+    const withThumb = { ...rest, hash: eventHash(rest as never) }
+    expect(eventProblems(withThumb, "event", { thumbnails: true, urlSchemes: ["tg"] })).toContain("event.thumbnail must be an https URL")
+    expect(build({ thumbnail: "tg://user?id=1" }, { urlSchemes: ["tg"] }).thumbnail).toBeUndefined()
+  })
+})
+
 describe("facts[] (#45 §3)", () => {
   const ACTORS = [{ role: "assignee", id: "linear:4f1c2e9a-0000-4000-8000-000000000001" }, { role: "creator", id: "linear:4f1c2e9a-0000-4000-8000-000000000002" }]
   const COMMITMENT = { type: "commitment", key: "issue-42", title: "Send the report", owner: "linear:4f1c2e9a-0000-4000-8000-000000000001", due: "2026-11-30", state: "open", url: "https://linear.app/example/issue/EX-1" }

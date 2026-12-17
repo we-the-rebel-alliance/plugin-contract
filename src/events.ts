@@ -99,6 +99,7 @@ export type {
   FailedEvent,
   GapReason,
   IdentityStrength,
+  MakeEventOptions,
   PageExtras,
   ParseOptions,
   ProbeInput,

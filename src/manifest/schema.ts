@@ -15,6 +15,7 @@ import { inlineOutputSchema, isExtensionOutput, isOutputName } from "../outputs.
 import type { Checked, Validator } from "../internal/checked.ts"
 import { paramSchemaProblems } from "../internal/param-schema.ts"
 import { canonicalJson, manifestHash } from "./canonical.ts"
+import { URL_SCHEMES_MAX, urlSchemeProblem } from "./url-schemes.ts"
 import {
   ACTION_EFFECTS,
   ACCOUNT_MECHANISMS,
@@ -355,11 +356,24 @@ const eventsSource = z
     kind: z.literal("events"),
     reads: z.string().describe("A core event kind, or x-<name>/<kind>."),
     thumbnails: z.literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts."),
+    urlSchemes: z
+      .array(z.string())
+      .min(1)
+      .max(URL_SCHEMES_MAX)
+      .optional()
+      .describe("The schemes besides https that an event's url may use, such as tg."),
   })
   .superRefine((value, context) => {
     if (value.thumbnails === true && value.urlHosts === undefined) context.addIssue({ code: "custom", path: ["thumbnails"], message: "a source that declares thumbnails must declare urlHosts" })
     if (value.signals !== undefined && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" })
     if (value.details !== undefined && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" })
+    if (value.urlSchemes !== undefined) {
+      for (const [index, scheme] of value.urlSchemes.entries()) {
+        const problem = urlSchemeProblem(scheme)
+        if (problem !== null) context.addIssue({ code: "custom", path: ["urlSchemes", index], message: problem })
+      }
+      if (new Set(value.urlSchemes).size !== value.urlSchemes.length) context.addIssue({ code: "custom", path: ["urlSchemes"], message: "must not repeat a scheme" })
+    }
   })
   .describe("An events source: append-only items read with a cursor.")
 

@@ -627,6 +627,15 @@
                 "description": "The source can answer an event's thumbnail (#42). Requires urlHosts.",
                 "type": "boolean",
                 "const": true
+              },
+              "urlSchemes": {
+                "description": "The schemes besides https that an event's url may use, such as tg.",
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [

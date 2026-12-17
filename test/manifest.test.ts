@@ -7,10 +7,12 @@ import * as z from "zod"
 import {
   canonicalJson,
   checkManifest,
+  eventUrlAllowed,
   findAction,
   findInstalledPackage,
   findMethod,
   findSource,
+  FORBIDDEN_URL_SCHEMES,
   manifestHash,
   manifestProblems,
   MANIFEST_SCHEMA,
@@ -25,6 +27,10 @@ import {
   SOURCE_CATEGORY_TOKENS,
   sourceCategoryOf,
   thumbnailUrlProblems,
+  URL_SCHEME_PATTERN,
+  URL_SCHEMES_MAX,
+  urlSchemeOf,
+  urlSchemeProblem,
 } from "../src/manifest.ts"
 import { installed, manifest, withChannels } from "./support/manifest.ts"
 
@@ -567,6 +573,31 @@ describe("the manifest", () => {
     assert.deepEqual(problems(manifest((m) => (m.sources[0].thumbnails = true))), [])
   })
 
+  test("urlSchemes: an events source may declare extra link schemes beyond https (#202)", () => {
+    const opted = manifest((m) => (m.sources[0].urlSchemes = ["tg"]))
+    assert.deepEqual(problems(opted), [])
+    const checked = checkManifest(opted)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (checked.ok) {
+      const source = checked.value.sources[0]
+      assert.deepEqual(source?.kind === "events" ? source.urlSchemes : undefined, ["tg"])
+    }
+    assert.deepEqual(problems(manifest()), [])
+    has(manifest((m) => (m.sources[0].urlSchemes = [])), "capabilities.sources[0].urlSchemes")
+    has(manifest((m) => (m.sources[0].urlSchemes = ["a", "b", "c", "d", "e", "f", "g", "h", "i"])), "capabilities.sources[0].urlSchemes")
+    for (const bad of ["TG", "tg:", "tg://"]) {
+      has(manifest((m) => (m.sources[0].urlSchemes = [bad])), "capabilities.sources[0].urlSchemes[0]")
+    }
+    has(manifest((m) => (m.sources[0].urlSchemes = ["https"])), "capabilities.sources[0].urlSchemes[0]: is https, which is always allowed and is not declared")
+    has(manifest((m) => (m.sources[0].urlSchemes = ["http"])), "capabilities.sources[0].urlSchemes[0]: is forbidden and can never be declared")
+    for (const scheme of FORBIDDEN_URL_SCHEMES) {
+      has(manifest((m) => (m.sources[0].urlSchemes = [scheme])), "capabilities.sources[0].urlSchemes[0]")
+    }
+    has(manifest((m) => (m.sources[0].urlSchemes = ["tg", "tg"])), "capabilities.sources[0].urlSchemes: must not repeat a scheme")
+    has(manifest((m) => (m.sources[0].urlSchemes = [1])), "capabilities.sources[0].urlSchemes[0]")
+    has(manifest((m) => (m.sources[1].urlSchemes = ["tg"])), "capabilities.sources[1].urlSchemes")
+  })
+
   test("commit naming: plan_<action> then commit_<action> is the convention both names satisfy (P1-3)", () => {
     // The canonical pair: the same <action> in the plan and its commit, which is what every new plugin uses.
     const named = manifest((m) => {
@@ -829,6 +860,75 @@ describe("thumbnail URLs (#42)", () => {
     assert.match(thumbnailUrlProblems(null, hosts).join("; "), /non-empty https URL/)
     // A wildcard matches a subdomain, not the bare domain.
     assert.match(thumbnailUrlProblems("https://cdn.example/a.png", hosts).join("; "), /urlHosts/)
+  })
+})
+
+describe("link schemes (#202)", () => {
+  test("the constants hold the scheme rule, the limit of eight and a sorted frozen forbidden list", () => {
+    assert.equal(URL_SCHEMES_MAX, 8)
+    assert.equal(URL_SCHEME_PATTERN.source, "^[a-z][a-z0-9+.-]{0,31}$")
+    assert.equal(Object.isFrozen(FORBIDDEN_URL_SCHEMES), true)
+    assert.deepEqual([...FORBIDDEN_URL_SCHEMES].sort(), [...FORBIDDEN_URL_SCHEMES])
+    for (const scheme of ["http", "javascript", "data", "file", "vbscript", "blob", "ws", "wss"]) {
+      assert.ok(FORBIDDEN_URL_SCHEMES.includes(scheme), scheme)
+    }
+  })
+
+  test("urlSchemeProblem accepts a lowercase scheme name and explains each refusal", () => {
+    assert.equal(urlSchemeProblem("tg"), null)
+    for (const bad of [null, 1, {}, "TG", "tg:", "tg://", "t g", "a".repeat(33)]) {
+      assert.notEqual(urlSchemeProblem(bad), null, JSON.stringify(bad))
+    }
+    assert.match(urlSchemeProblem("https") ?? "", /always allowed/)
+    assert.match(urlSchemeProblem("https") ?? "", /not declared/)
+    assert.match(urlSchemeProblem("javascript") ?? "", /can never be declared/)
+    for (const scheme of FORBIDDEN_URL_SCHEMES) assert.match(urlSchemeProblem(scheme) ?? "", /can never be declared/)
+  })
+
+  test("urlSchemeOf reads the scheme with no URL parsing", () => {
+    assert.equal(urlSchemeOf("tg://user?id=1"), "tg")
+    assert.equal(urlSchemeOf("HTTPS://a.example/x"), "https")
+    assert.equal(urlSchemeOf("mailto:a@b.example"), "mailto")
+    assert.equal(urlSchemeOf("no-colon"), null)
+    assert.equal(urlSchemeOf("1tg://x"), null)
+    assert.equal(urlSchemeOf(" tg://x"), null)
+    assert.equal(urlSchemeOf(""), null)
+  })
+
+  test("eventUrlAllowed keeps the old https rule and only declared safe schemes", () => {
+    assert.equal(eventUrlAllowed("https://a.example"), true)
+    assert.equal(eventUrlAllowed("https://a.example", ["tg"]), true)
+    assert.equal(eventUrlAllowed("https://a.example", ["javascript"]), true)
+    assert.equal(eventUrlAllowed("https://a.example/\u0001b"), true)
+    assert.equal(eventUrlAllowed("https://a.example/\u007f"), true)
+    assert.equal(eventUrlAllowed("tg://user?id=1", ["tg"]), true)
+    assert.equal(eventUrlAllowed("tg://user?id=1", []), false)
+    assert.equal(eventUrlAllowed("tg://user?id=1"), false)
+    assert.equal(eventUrlAllowed("TG://user?id=1", ["tg"]), false)
+    assert.equal(eventUrlAllowed("tg:", ["tg"]), false)
+    assert.equal(eventUrlAllowed("tg://a b", ["tg"]), false)
+    assert.equal(eventUrlAllowed("https://a.example/x\ty"), false)
+    assert.equal(eventUrlAllowed("https://a.example/x\ny"), false)
+    for (const hidden of ["tg://x\u202ey", "tg://x\u200by", "tg://x\u0085y", "tg://x\u00e9y", "tg://x\u0000y"]) {
+      assert.equal(eventUrlAllowed(hidden, ["tg"]), false, JSON.stringify(hidden))
+    }
+    const long = `https://a.example/${"x".repeat(2049 - "https://a.example/".length)}`
+    assert.equal(long.length, 2049)
+    assert.equal(eventUrlAllowed(long), false)
+    const longTg = `tg://${"x".repeat(2049 - "tg://".length)}`
+    assert.equal(longTg.length, 2049)
+    assert.equal(eventUrlAllowed(longTg, ["tg"]), false)
+    assert.equal(eventUrlAllowed("javascript:alert(1)", ["javascript"]), false)
+    assert.equal(eventUrlAllowed("http://a.example", ["http"]), false)
+    assert.equal(eventUrlAllowed("t:x", "tg" as never), false)
+    assert.equal(eventUrlAllowed("tg://x", null as never), false)
+    assert.equal(eventUrlAllowed("tgx://a", ["tg"]), false)
+    // A tg link with javascript in its payload is still a tg link.
+    assert.equal(eventUrlAllowed("tg:javascript:alert(1)", ["tg"]), true)
+    assert.equal(eventUrlAllowed("web+x:a", ["web+x"]), true)
+    assert.equal(eventUrlAllowed("webxx:a", ["web+x"]), false)
+    assert.equal(eventUrlAllowed("tg://x", [1 as never, "tg"]), true)
+    for (const bad of [undefined, null, 1, {}, ["tg://x"]]) assert.equal(eventUrlAllowed(bad, ["tg"]), false)
   })
 })
 

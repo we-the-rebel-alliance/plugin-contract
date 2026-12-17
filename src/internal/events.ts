@@ -39,6 +39,7 @@ import { canonicalScope, MAX_CURSOR_LENGTH, type Scope } from "../cursor.ts"
 import { ownerProblems } from "../manifest/owner.ts"
 import { OWNER_ORGS_LIMIT, THUMBNAIL_URL_MAX, type JsonSchema, type Owner } from "../manifest/types.ts"
 import { thumbnailUrlProblems } from "../manifest/thumbnail.ts"
+import { eventUrlAllowed, FORBIDDEN_URL_SCHEMES } from "../manifest/url-schemes.ts"
 import { secretKinds } from "./secrets.ts"
 
 export type { Scope } from "../cursor.ts"
@@ -288,7 +289,7 @@ export interface SourceEvent {
   readonly actors: EventActor[]
   readonly title: string
   readonly text: string
-  /** An https link to the thing in the source, or null when it has none. */
+  /** An https link, or a link with a scheme the source declares in `urlSchemes`, to the thing in the source, or null. */
   readonly url: string | null
   readonly labels: string[]
   /** `sha256:<hex>` of every other field, from `eventHash`. */
@@ -385,11 +386,22 @@ export interface EventsListInput {
   readonly scope?: Scope
 }
 
+/** The regexp-escaped forbidden schemes, for `EVENT_SCHEMA`'s `url` pattern. */
+const FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"]
+  .map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  .join("|")
+
+/**
+ * The `url` pattern of `events.event`: https, or a lowercase scheme that is not forbidden. A JSON Schema cannot know a
+ * source's `urlSchemes`, so `eventProblems` with the source's declaration is the real check.
+ */
+const EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$`
+
 /**
  * The canonical JSON Schema of one event (contract §7 and §11), published as `events.event`. It names every field the
  * contract defines, `actors[].identities` included, and keeps `additionalProperties: true` so a consumer tolerates a
  * field a later wire version adds. A source uses `makeEvent` and `eventProblems` for the checks a schema cannot state,
- * such as the hash and a source's own kind.
+ * such as the hash, a source's own kind and its `urlSchemes`.
  */
 export const EVENT_SCHEMA: JsonSchema = {
   type: "object",
@@ -435,7 +447,8 @@ export const EVENT_SCHEMA: JsonSchema = {
     },
     title: { type: "string", maxLength: EVENT_LIMITS.title },
     text: { type: "string", maxLength: EVENT_LIMITS.text },
-    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+    // A JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with the source's declaration is the real check.
+    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: EVENT_URL_PATTERN },
     labels: { type: "array", maxItems: EVENT_LIMITS.labels, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.label, pattern: "^\\S+$" } },
     hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
     reply_to: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.replyTo },
@@ -937,13 +950,20 @@ export interface EventDraft {
 const clean = (text: string) => text.replaceAll("\u0000", "")
 const oneLine = (text: string) => clean(text).replace(/\s+/g, " ").trim()
 
+/** The options `makeEvent` takes: the source's declared `urlSchemes`. */
+export interface MakeEventOptions {
+  /** The source's `urlSchemes`: extra link schemes an event's `url` may use besides https. */
+  readonly urlSchemes?: readonly string[]
+}
+
 /**
  * A `SourceEvent` from a draft: the time in UTC ISO form, the title on one line and cut to 300 characters, the text cut
- * to 4096, actors without blanks or repeats and at most 20, labels likewise, a url only when it is https, the metadata
- * normalised, and the hash. An actor's `kind`, identities and `self` are kept as the plugin gave them, and so
- * are an event's facts: `eventProblems` is where a wrong one is refused. Throws when the time is not a real time.
+ * to 4096, actors without blanks or repeats and at most 20, labels likewise, a url only when it is https or has a
+ * scheme the source declares in `options.urlSchemes`, the metadata normalised, and the hash. An actor's `kind`,
+ * identities and `self` are kept as the plugin gave them, and so are an event's facts: `eventProblems` is where a wrong
+ * one is refused. Throws when the time is not a real time.
  */
-export function makeEvent(draft: EventDraft): SourceEvent {
+export function makeEvent(draft: EventDraft, options: MakeEventOptions = {}): SourceEvent {
   const time = draft.occurred_at instanceof Date ? draft.occurred_at.getTime() : typeof draft.occurred_at === "number" ? draft.occurred_at : Date.parse(draft.occurred_at)
   if (!Number.isFinite(time)) throw new Error("events-list: an event's occurred_at is not a time")
   const seen = new Set<string>()
@@ -966,7 +986,7 @@ export function makeEvent(draft: EventDraft): SourceEvent {
     })
   }
   const labels = [...new Set((draft.labels ?? []).map((label) => oneLine(label).replace(/\s/g, "-")).filter((label) => label.length > 0 && label.length <= EVENT_LIMITS.label))].slice(0, EVENT_LIMITS.labels)
-  const url = draft.url && /^https:\/\/\S+$/.test(draft.url) && draft.url.length <= EVENT_LIMITS.url ? draft.url : null
+  const url = typeof draft.url === "string" && eventUrlAllowed(draft.url, options.urlSchemes) ? draft.url : null
   const thread = draft.thread ? oneLine(draft.thread) || null : null
   const replyTo = draft.reply_to ? cut(oneLine(draft.reply_to), EVENT_LIMITS.replyTo) : undefined
   const domains = draft.domains === undefined ? undefined : [...new Set(draft.domains.map((domain) => oneLine(domain).toLowerCase()))].filter((domain) => domain.length > 0)
@@ -1442,6 +1462,8 @@ export interface EventProblemOptions {
   readonly thumbnails?: boolean
   /** The source's `urlHosts`: a thumbnail's host must match one. */
   readonly urlHosts?: readonly string[]
+  /** The source's `urlSchemes`: extra link schemes an event's `url` may use besides https. */
+  readonly urlSchemes?: readonly string[]
 }
 
 /** One event's problems, one sentence each; none when it keeps the contract. */
@@ -1464,7 +1486,14 @@ export function eventProblems(event: unknown, where = "event", options: EventPro
   if (e.thread !== null && !line(e.thread, EVENT_LIMITS.thread)) problems.push(`${where}.thread must be null or a non-empty id of at most ${EVENT_LIMITS.thread} characters`)
   if (!line(e.title, EVENT_LIMITS.title, true)) problems.push(`${where}.title must be one line of at most ${EVENT_LIMITS.title} characters`)
   if (!text(e.text, EVENT_LIMITS.text, true)) problems.push(`${where}.text must be at most ${EVENT_LIMITS.text} characters`)
-  if (e.url !== null && (typeof e.url !== "string" || e.url.length > EVENT_LIMITS.url || !/^https:\/\/\S+$/.test(e.url))) problems.push(`${where}.url must be null or an https URL`)
+  if (e.url !== null && !eventUrlAllowed(e.url, options.urlSchemes)) {
+    const declared = options.urlSchemes ?? []
+    problems.push(
+      declared.length === 0
+        ? `${where}.url must be null or an https URL`
+        : `${where}.url must be null, an https URL, or a link with a scheme the source declares in urlSchemes (${declared.join(", ")})`,
+    )
+  }
   if (!Array.isArray(e.labels) || e.labels.length > EVENT_LIMITS.labels || e.labels.some((label) => !line(label, EVENT_LIMITS.label) || /\s/.test(label))) {
     problems.push(`${where}.labels must be at most ${EVENT_LIMITS.labels} labels of at most ${EVENT_LIMITS.label} characters without spaces`)
   } else if (new Set(e.labels).size !== e.labels.length) problems.push(`${where}.labels repeats a label`)

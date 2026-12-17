@@ -6,7 +6,7 @@ import {
 import {
   pick,
   pickProblemsForOutput
-} from "./chunk-3AL45FWC.js";
+} from "./chunk-ALZMXOU4.js";
 import {
   shortfallOf
 } from "./chunk-MP6RQSJJ.js";
@@ -16,23 +16,23 @@ import {
   methodAction,
   probeRules,
   sessionRules
-} from "./chunk-YFDO5SO6.js";
+} from "./chunk-B4FZRDUJ.js";
 import {
   findMethod,
   findSource,
   maxBytesOf
-} from "./chunk-FMUEGVZ5.js";
+} from "./chunk-JF4FSYBH.js";
 import {
   checkOutput,
   isOutputName
-} from "./chunk-2KY5GXWV.js";
+} from "./chunk-DRM3DEBO.js";
 import {
   ERROR_CODES,
   PAGE,
   errorCodeOf,
   probeResultProblems,
   resultProblems
-} from "./chunk-EV5LZ7IQ.js";
+} from "./chunk-Z67ZFMTR.js";
 import {
   canonicalScope
 } from "./chunk-4ZX45D2O.js";
@@ -211,7 +211,8 @@ function acceptAnswer(source, account, answer, options = {}) {
   if (source.kind === "events") {
     const problems = resultProblems(value, options.limit ?? PAGE.max, maxBytesOf(source), {
       ...options.thumbnails === true ? { thumbnails: true } : {},
-      ...source.urlHosts === void 0 ? {} : { urlHosts: source.urlHosts }
+      ...source.urlHosts === void 0 ? {} : { urlHosts: source.urlHosts },
+      ...source.urlSchemes === void 0 ? {} : { urlSchemes: source.urlSchemes }
     });
     if (problems.length > 0) {
       return { ok: false, failure: failure("SCHEMA_VIOLATION", `${source.id}'s page breaks the events contract: ${problems.slice(0, 3).join("; ")}`, "Report it to the plugin's maintainers.") };
