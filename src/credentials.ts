@@ -12,9 +12,6 @@
  *    exclusive: when active, a refusal never falls back to the user's standalone `/connect` credential.
  * 2. Under standalone OpenCode, the accessor resolves from OpenCode's own `ctx.integration.connection` credential store,
  *    an optional OIDC sign-in resolver, or configured static/file bearer token.
- *
- * `metal.identity` (`LEGACY_IDENTITY_ACCESSOR_SYMBOL`) is kept solely as a temporary deprecated alias during the
- * migration window so upgraded plugins continue to work before Protocol 8 is retired.
  */
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -29,9 +26,6 @@ import { traceHeaders } from "./telemetry/subject.ts"
 
 /** The host-neutral `globalThis` symbol name a managed host bridge registers under. */
 export const DEFAULT_RESOURCE_TOKEN_SYMBOL = "opencode.plugin.resourceToken" as const
-
-/** Temporary deprecated `globalThis` symbol alias retained during Protocol-8 retirement. */
-export const LEGACY_IDENTITY_ACCESSOR_SYMBOL = "metal.identity" as const
 
 /** Host-neutral environment variable naming a local host resource-token broker HTTP endpoint. */
 export const RESOURCE_TOKEN_URL_ENV = "OPENCODE_RESOURCE_TOKEN_URL" as const
@@ -59,7 +53,7 @@ const plain = (value: unknown): value is Record<string, unknown> =>
 export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "UNAVAILABLE"
 
 /** Which backend supplied the token. */
-export type ResourceTokenSource = "host" | "opencode" | "legacy-alias"
+export type ResourceTokenSource = "host" | "opencode"
 
 /** One resolved short-lived or standalone service bearer token. */
 export interface ResourceToken {
@@ -68,8 +62,6 @@ export interface ResourceToken {
   readonly audience: string
   readonly source: ResourceTokenSource
   readonly expiresAt?: number | undefined
-  /** Set only when resolved via the temporary deprecated `metal.identity` alias. */
-  readonly deprecated?: true | undefined
 }
 
 /** Result of `resourceToken(audience)`. Never throws for missing credentials or host refusals. */
@@ -135,7 +127,7 @@ export interface ResourceTokenCallOptions {
 export interface ResourceTokenOptions extends ResourceTokenCallOptions {
   /** Plugin manifest; when supplied, `audience` must be declared in `capabilities.audiences`. */
   readonly manifest?: Manifest | undefined
-  /** Plugin options from `ctx.options` (reads `accounts`, `resourceTokenEndpoint`, `resourceTokenAccessor`, `identityAccessor`, `token`, `tokenFile`). */
+  /** Plugin options from `ctx.options` (reads `accounts`, `resourceTokenEndpoint`, `resourceTokenAccessor`, `token`, `tokenFile`). */
   readonly options?: Readonly<Record<string, unknown>> | undefined
   /** Plugin name when `manifest` is omitted (used to derive OpenCode integration IDs). */
   readonly plugin?: string | undefined
@@ -145,8 +137,6 @@ export interface ResourceTokenOptions extends ResourceTokenCallOptions {
   readonly brokerToken?: string | undefined
   /** Explicit `globalThis` symbol name for a host-injected neutral bridge (defaults to `DEFAULT_RESOURCE_TOKEN_SYMBOL`). */
   readonly accessorSymbol?: string | undefined
-  /** Allow consulting the temporary deprecated `metal.identity` alias when no neutral host backend is present. Default: `true`. */
-  readonly allowLegacyAlias?: boolean | undefined
   /** OpenCode `ctx.integration` connection domain for standalone OpenCode fallback. */
   readonly integration?: ResourceTokenIntegrationContext | undefined
   /** Optional OIDC or sign-in resolver for standalone OpenCode fallback. */
@@ -220,7 +210,6 @@ function parseTokenPayload(
   audience: string,
   source: ResourceTokenSource,
   nowMs: number,
-  deprecated?: true,
 ): ResourceTokenResult | undefined {
   if (typeof payload === "string") {
     const token = payload.trim()
@@ -232,7 +221,6 @@ function parseTokenPayload(
         tokenType: "Bearer",
         audience,
         source,
-        ...(deprecated === true ? { deprecated: true } : {}),
       },
     }
   }
@@ -255,7 +243,6 @@ function parseTokenPayload(
       audience,
       source,
       ...(expiresAt === undefined ? {} : { expiresAt }),
-      ...(deprecated === true ? { deprecated: true } : {}),
     },
   }
 }
@@ -379,7 +366,6 @@ async function resolveFromBridge(
   account: string,
   options: ResourceTokenOptions,
   source: ResourceTokenSource,
-  deprecated?: true,
 ): Promise<ResourceTokenResult> {
   try {
     let raw: unknown
@@ -399,7 +385,7 @@ async function resolveFromBridge(
         tracestate: options.tracestate,
       })
     }
-    const parsed = parseTokenPayload(raw, audience, source, Date.now(), deprecated)
+    const parsed = parseTokenPayload(raw, audience, source, Date.now())
     if (parsed !== undefined) return parsed
     return fail(
       "NEEDS_SIGN_IN",
@@ -512,11 +498,10 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
   const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor")
   const hasConfiguredNeutralBridge =
     configuredNeutralSymbol !== undefined &&
-    configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL &&
     readSymbolBridge(configuredNeutralSymbol) !== undefined
   const hasDefaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL) !== undefined
   const hasNeutralBridge =
-    configuredNeutralSymbol !== undefined && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL
+    configuredNeutralSymbol !== undefined
       ? hasConfiguredNeutralBridge
       : hasDefaultNeutralBridge
 
@@ -536,7 +521,7 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
   }
 
   // 2. Managed host backend (neutral globalThis symbol bridge).
-  if (configuredNeutralSymbol !== undefined && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL) {
+  if (configuredNeutralSymbol !== undefined) {
     const bridge = readSymbolBridge(configuredNeutralSymbol)
     if (bridge === undefined) {
       return fail(
@@ -552,16 +537,7 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
     return resolveFromBridge(defaultNeutralBridge, audience, account, options, "host")
   }
 
-  // 3. Temporary deprecated migration alias (`metal.identity`).
-  if (options.allowLegacyAlias !== false) {
-    const legacyName = optionValue(options.options, account, "identityAccessor") ?? LEGACY_IDENTITY_ACCESSOR_SYMBOL
-    const legacyBridge = readSymbolBridge(legacyName)
-    if (legacyBridge !== undefined) {
-      return resolveFromBridge(legacyBridge, audience, account, options, "legacy-alias", true)
-    }
-  }
-
-  // 4. Standalone OpenCode 2.5.1 fallback: OpenCode integration store -> OIDC resolver -> static/file token.
+  // 3. Standalone OpenCode 2.5.1 fallback: OpenCode integration store -> OIDC resolver -> static/file token.
   const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? audience
   if (options.integration !== undefined) {
     const fromIntegration = await resolveFromIntegration(options.integration, pluginName, account, audience)

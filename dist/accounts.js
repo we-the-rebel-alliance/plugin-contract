@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -18,8 +18,8 @@ import {
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-JUVVFPWR.js";
-import "./chunks/chunk-7T2FEMVK.js";
+} from "./chunks/chunk-MEVCA257.js";
+import "./chunks/chunk-WN5LZLD4.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
@@ -28,13 +28,13 @@ import {
   aliasProblem,
   isAlias,
   resolveCredential
-} from "./chunks/chunk-Y4QR53PC.js";
-import "./chunks/chunk-7HAVKPVU.js";
-import "./chunks/chunk-PTAHQI42.js";
-import "./chunks/chunk-AGMGUBPS.js";
-import "./chunks/chunk-QP2FHNUV.js";
-import "./chunks/chunk-56ZQCDWT.js";
-import "./chunks/chunk-D23LRXLZ.js";
+} from "./chunks/chunk-UZ5MXFNL.js";
+import "./chunks/chunk-NMTC6OIW.js";
+import "./chunks/chunk-XNY2LZI4.js";
+import "./chunks/chunk-L672GPZW.js";
+import "./chunks/chunk-XKBZ4F6P.js";
+import "./chunks/chunk-IPBRF5BA.js";
+import "./chunks/chunk-EGQGHQDH.js";
 export {
   ACCOUNT_STATES,
   ALIAS_PATTERN,

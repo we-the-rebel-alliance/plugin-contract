@@ -3,8 +3,6 @@ import type { Checked } from "./internal/checked.js";
 import { type Manifest } from "./manifest/types.js";
 /** The host-neutral `globalThis` symbol name a managed host bridge registers under. */
 export declare const DEFAULT_RESOURCE_TOKEN_SYMBOL: "opencode.plugin.resourceToken";
-/** Temporary deprecated `globalThis` symbol alias retained during Protocol-8 retirement. */
-export declare const LEGACY_IDENTITY_ACCESSOR_SYMBOL: "metal.identity";
 /** Host-neutral environment variable naming a local host resource-token broker HTTP endpoint. */
 export declare const RESOURCE_TOKEN_URL_ENV: "OPENCODE_RESOURCE_TOKEN_URL";
 /** Host-neutral environment variable carrying an optional short-lived engine token for the local broker. */
@@ -18,7 +16,7 @@ export declare const CONNECTOR_TOKEN_AUTH_ENV: "OPENCODE_CONNECTOR_TOKEN_AUTH";
 /** Error codes `resourceToken` returns in `CODE: What happened. Next step: What to do.` form. */
 export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "UNAVAILABLE";
 /** Which backend supplied the token. */
-export type ResourceTokenSource = "host" | "opencode" | "legacy-alias";
+export type ResourceTokenSource = "host" | "opencode";
 /** One resolved short-lived or standalone service bearer token. */
 export interface ResourceToken {
     readonly accessToken: string;
@@ -26,8 +24,6 @@ export interface ResourceToken {
     readonly audience: string;
     readonly source: ResourceTokenSource;
     readonly expiresAt?: number | undefined;
-    /** Set only when resolved via the temporary deprecated `metal.identity` alias. */
-    readonly deprecated?: true | undefined;
 }
 /** Result of `resourceToken(audience)`. Never throws for missing credentials or host refusals. */
 export type ResourceTokenResult = {
@@ -80,7 +76,7 @@ export interface ResourceTokenCallOptions {
 export interface ResourceTokenOptions extends ResourceTokenCallOptions {
     /** Plugin manifest; when supplied, `audience` must be declared in `capabilities.audiences`. */
     readonly manifest?: Manifest | undefined;
-    /** Plugin options from `ctx.options` (reads `accounts`, `resourceTokenEndpoint`, `resourceTokenAccessor`, `identityAccessor`, `token`, `tokenFile`). */
+    /** Plugin options from `ctx.options` (reads `accounts`, `resourceTokenEndpoint`, `resourceTokenAccessor`, `token`, `tokenFile`). */
     readonly options?: Readonly<Record<string, unknown>> | undefined;
     /** Plugin name when `manifest` is omitted (used to derive OpenCode integration IDs). */
     readonly plugin?: string | undefined;
@@ -90,8 +86,6 @@ export interface ResourceTokenOptions extends ResourceTokenCallOptions {
     readonly brokerToken?: string | undefined;
     /** Explicit `globalThis` symbol name for a host-injected neutral bridge (defaults to `DEFAULT_RESOURCE_TOKEN_SYMBOL`). */
     readonly accessorSymbol?: string | undefined;
-    /** Allow consulting the temporary deprecated `metal.identity` alias when no neutral host backend is present. Default: `true`. */
-    readonly allowLegacyAlias?: boolean | undefined;
     /** OpenCode `ctx.integration` connection domain for standalone OpenCode fallback. */
     readonly integration?: ResourceTokenIntegrationContext | undefined;
     /** Optional OIDC or sign-in resolver for standalone OpenCode fallback. */

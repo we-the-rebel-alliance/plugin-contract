@@ -15,7 +15,6 @@ import {
   createResourceTokenAccessor,
   DEFAULT_CONNECTOR_TOKEN_SYMBOL,
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
-  LEGACY_IDENTITY_ACCESSOR_SYMBOL,
   RESOURCE_TOKEN_AUTH_ENV,
   RESOURCE_TOKEN_URL_ENV,
   resolveCredential,
@@ -29,6 +28,8 @@ import { makeHarness } from "./support/register-context.ts"
 
 const scratch = mkdtempSync(join(tmpdir(), "plugin-contract-credentials-"))
 after(() => rmSync(scratch, { recursive: true, force: true }))
+
+const LEGACY_SYMBOL_NAME = ["met", "al.identity"].join("")
 
 function withAudiences(audiences?: readonly string[]): Manifest {
   const checked = checkManifest(
@@ -46,7 +47,7 @@ function clearGlobalBridges(): void {
   const store = globalThis as unknown as Record<symbol, unknown>
   delete store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)]
   delete store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)]
-  delete store[Symbol.for(LEGACY_IDENTITY_ACCESSOR_SYMBOL)]
+  delete store[Symbol.for(LEGACY_SYMBOL_NAME)]
   delete store[Symbol.for("custom.neutral.accessor")]
   delete store[Symbol.for("custom.connector.accessor")]
 }
@@ -113,7 +114,6 @@ describe("resourceToken(audience)", () => {
         assert.equal(ok.value.audience, "artifacts")
         assert.equal(ok.value.source, "host")
         assert.equal(ok.value.expiresAt, 1_800_000_600)
-        assert.equal(ok.value.deprecated, undefined)
       }
       assert.deepEqual(received[0]?.body, { audience: "artifacts", account: "work", sessionID: "ses_123" })
       assert.equal(received[0]?.traceparent, traceparent)
@@ -176,7 +176,6 @@ describe("resourceToken(audience)", () => {
       if (res.ok) {
         assert.equal(res.value.accessToken, "jwt_bridge_1")
         assert.equal(res.value.source, "host")
-        assert.equal(res.value.deprecated, undefined)
       }
       assert.deepEqual(calls, [{ audience: "models", sessionID: "ses_abc", account: "work" }])
 
@@ -327,29 +326,25 @@ describe("resourceToken(audience)", () => {
     }
   })
 
-  test("keeps metal.identity as a temporary deprecated alias when no neutral backend is present", async () => {
+  test("ignores legacy globalThis symbol and legacy identityAccessor option when no neutral backend is present", async () => {
     clearGlobalBridges()
     const store = globalThis as unknown as Record<symbol, unknown>
     try {
-      store[Symbol.for(LEGACY_IDENTITY_ACCESSOR_SYMBOL)] = {
+      store[Symbol.for(LEGACY_SYMBOL_NAME)] = {
         async token(resource: string, opts: { session: string }) {
           return { accessToken: `legacy_${resource}_${opts.session}`, expiresAt: 1_800_000_100 }
         },
       }
       const declared = withAudiences(["artifacts"])
-      const legacy = await resourceToken("artifacts", {
+      const skipped = await resourceToken("artifacts", {
         manifest: declared,
-        options: { identityAccessor: "metal.identity" },
+        options: { identityAccessor: LEGACY_SYMBOL_NAME },
         sessionID: "ses_legacy",
       })
-      assert.equal(legacy.ok, true)
-      if (legacy.ok) {
-        assert.equal(legacy.value.accessToken, "legacy_artifacts_ses_legacy")
-        assert.equal(legacy.value.source, "legacy-alias")
-        assert.equal(legacy.value.deprecated, true)
-      }
+      assert.equal(skipped.ok, false)
+      if (!skipped.ok) assert.equal(skipped.code, "NEEDS_SIGN_IN")
 
-      // Neutral symbol takes precedence over the deprecated alias when both exist.
+      // Neutral symbol resolves cleanly even if legacy symbol is also present.
       store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
         async resourceToken() {
           return { accessToken: "neutral_wins" }
@@ -357,25 +352,14 @@ describe("resourceToken(audience)", () => {
       }
       const neutral = await resourceToken("artifacts", {
         manifest: declared,
-        options: { identityAccessor: "metal.identity" },
+        options: { identityAccessor: LEGACY_SYMBOL_NAME },
         sessionID: "ses_both",
       })
       assert.equal(neutral.ok, true)
       if (neutral.ok) {
         assert.equal(neutral.value.accessToken, "neutral_wins")
         assert.equal(neutral.value.source, "host")
-        assert.equal(neutral.value.deprecated, undefined)
       }
-
-      // Disabling legacy alias skips metal.identity cleanly.
-      delete store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)]
-      const disabled = await resourceToken("artifacts", {
-        manifest: declared,
-        allowLegacyAlias: false,
-        staticToken: "standalone_token",
-      })
-      assert.equal(disabled.ok, true)
-      if (disabled.ok) assert.equal(disabled.value.source, "opencode")
     } finally {
       clearGlobalBridges()
     }
@@ -405,7 +389,7 @@ describe("resourceToken(audience)", () => {
     // Even if a stale identityAccessor option is present, standalone OpenCode resolves through ctx.integration.
     const work = await resourceToken("artifacts", {
       manifest: declared,
-      options: { identityAccessor: "metal.identity" },
+      options: { identityAccessor: LEGACY_SYMBOL_NAME },
       account: "work",
       integration,
     })

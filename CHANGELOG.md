@@ -4,6 +4,14 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.8.0] - 2026-12-17
+
+- **Remove deprecated legacy identity symbol alias (`./credentials`, Decision 0055 §3):** removes `LEGACY_IDENTITY_ACCESSOR_SYMBOL`, `allowLegacyAlias`, `"legacy-alias"`, `deprecated`, and the `identityAccessor` fallback from `resourceToken()` so downstream plugins stop bundling the legacy symbol in `dist/index.js`. Managed hosts resolve strictly through the neutral `OPENCODE_RESOURCE_TOKEN_URL` / `Symbol.for("opencode.plugin.resourceToken")` backend.
+- **Origin-scoped `OPENCODE_RESOURCE_TOKEN_AUTH` and neutral bridge preference (`#198`):** prefers the sealed neutral `globalThis` bridge when `OPENCODE_RESOURCE_TOKEN_URL` is set without `OPENCODE_RESOURCE_TOKEN_AUTH`, scopes `OPENCODE_RESOURCE_TOKEN_AUTH` to non-overridden or matching-origin endpoints, normalises `options.brokerToken`, and adds `redirect: "error"` on endpoint requests.
+- **Event `urlSchemes` (`#203`):** allows an `events` source to declare extra lowercase link schemes in `urlSchemes` (validated across manifest schema, `makeEvent`, `eventProblems`, and T0 conformance) while keeping `https` always allowed and blocking forbidden schemes.
+- **Source category (`#199`):** adds optional `category` on sources and deterministic `sourceCategoryOf` resolution.
+- **Registration connector class and supported matrix (`#204`, `#205`):** documents the provisional `telegram` registration connector class in `docs/reference/credentials.md` and `docs/reference/plugin-standard.md`, and adds the Telegram plugin at `v0.0.0` in `SUPPORTED.md`.
+
 ## [0.7.0] - 2026-12-15
 
 - **Host-neutral `connectorToken(kind, options)` (`./credentials` & `call.connectorToken`):** adds `connectorToken`, `createConnectorTokenAccessor`, `DEFAULT_CONNECTOR_TOKEN_SYMBOL` (`Symbol.for("opencode.plugin.connectorToken")`), `CONNECTOR_TOKEN_URL_ENV`, `CONNECTOR_TOKEN_AUTH_ENV`, and `call.connectorToken` inside `register()` handlers, enabling broker-mode plugins such as `slack-plugin` and `gws-plugin` to mint short-lived third-party OAuth access tokens without storing `client_secret` or `refresh_token` material inside the VM.

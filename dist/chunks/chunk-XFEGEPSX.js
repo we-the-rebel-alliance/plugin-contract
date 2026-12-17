@@ -1,15 +1,15 @@
-// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 import {
   canonicalScope
-} from "./chunk-4LS6CVNO.js";
+} from "./chunk-ZMSVFAT4.js";
 import {
   ACCESS_LEVELS,
   accessLevel,
   effectFor
-} from "./chunk-B4FZRDUJ.js";
+} from "./chunk-JTUAJSWK.js";
 import {
   validator
-} from "./chunk-PTAHQI42.js";
+} from "./chunk-XNY2LZI4.js";
 import {
   _enum,
   array,
@@ -21,13 +21,13 @@ import {
   strictObject,
   string,
   union
-} from "./chunk-AGMGUBPS.js";
+} from "./chunk-L672GPZW.js";
 import {
   COST_CLASSES,
   METHOD_ACCOUNTS,
   METHOD_CLASSES,
   METHOD_EFFECTS
-} from "./chunk-QP2FHNUV.js";
+} from "./chunk-XKBZ4F6P.js";
 
 // src/audit/report.ts
 var auditAccess = _enum(["runs", "asks first", "off"]);
