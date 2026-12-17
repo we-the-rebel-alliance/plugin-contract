@@ -1,6 +1,6 @@
 # Credentials
 
-`credentials`: host-neutral service resource tokens and connector tokens (`decision 0055` §3; contract row 23). `connectorToken` serves two classes of kind: OAuth and registration.
+`credentials`: host-neutral service resource tokens and connector tokens (`decision 0055` §3; contract row 23). `connectorToken` serves two classes of kind: OAuth and registration. The registration class is provisional.
 
 A plugin declares the service audiences it needs in `capabilities.audiences` (for example `["artifacts"]` or `["models"]`) and requests short-lived single-audience `resource+jwt` tokens through `resourceToken(audience)` or `call.resourceToken(audience)` inside a `register` handler, without naming any host runtime. For third-party OAuth connectors (such as `"slack"` or `"gws"`), `connectorToken(kind, options)` or `call.connectorToken(kind, options)` resolves short-lived access tokens from the host connector broker while keeping `client_secret` and `refresh_token` material outside the engine VM.
 
@@ -52,25 +52,26 @@ Only a managed host with a connector broker can answer the class. A plugin reads
 
 ```ts
 async function handler(call) {
-  const result = await call.connectorToken("telegram", {
+  const result = await call.connectorToken?.("telegram", {
     account: call.account,
     sessionID: call.sessionID,
   })
-  if (!result.ok) {
+  if (result === undefined || !result.ok) {
     // Report the fixed problem in status by code only. Do not ask the person and do not use a stored value.
     return
   }
+  if (result.value.source !== "host") return // A stored credential, not a registration.
   // The encoding of the pair in accessToken is provisional.
   const registration = registrationOf(result.value.accessToken)
 }
 ```
 
-The helper returns a `ConnectorTokenResult`. On success, `result.value.accessToken` carries the value, and the result has no typed field for the pair. The helper returns these failure codes: `NEEDS_SIGN_IN`, `PERMISSION_DENIED`, `INPUT_INVALID`, `UNAVAILABLE`. On a failure, a plugin reports the fixed problem in `status` by code only. It does not ask the person for the value and does not use a stored one. A managed host's refusal never falls back to a stored credential, as the page already says for every kind.
+The helper returns a `ConnectorTokenResult`. On success, `result.value.accessToken` is a non-empty string that carries the value, and the result has no typed field for the pair. The helper returns these failure codes: `NEEDS_SIGN_IN`, `PERMISSION_DENIED`, `INPUT_INVALID`, `UNAVAILABLE`. A value counts as a registration only when `result.value.source` is `"host"`. Any other source is a stored credential and is not used. On a failure, a plugin reports the fixed problem in `status` by code only. It does not ask the person for the value and does not use a stored one. A managed host's refusal never falls back to a stored credential, as the page already says for every kind.
 
 ### How it differs from an OAuth kind
 
 - It is a secret that enters the plugin process. An OAuth kind keeps the secret in the broker.
-- It is the same for every person in the deployment. An OAuth token belongs to one grant.
+- It is not tied to one person's grant. Whether an organisation can have its own is not settled; see Provisional.
 - It is not a short-lived token. Whether it carries an expiry, and what asking again does, is not settled; see Provisional.
 - It is not a bearer token and is never sent as an `Authorization` header.
 - It carries no scopes of a person.
@@ -78,13 +79,13 @@ The helper returns a `ConnectorTokenResult`. On success, `result.value.accessTok
 
 ### Standalone OpenCode
 
-With no managed host there is no broker and no registration class. A plugin then gets the Telegram registration as its own documentation says, for example from the deployment's environment or from the person, and holds a person's own registration in OpenCode's credential store.
+With no managed host there is no broker and no registration class. The helper does not know this: it then answers from OpenCode's credential store, with `source: "opencode"`, or fails with `NEEDS_SIGN_IN`. A plugin accepts the value only when `source` is `"host"`. A plugin then gets the Telegram registration as its own documentation says, for example from the deployment's environment or from the person, and holds a person's own registration in OpenCode's credential store.
 
 ### Provisional
 
 The broker side is provisional until the identity service settles it in [identity issue 136](https://github.com/we-the-rebel-alliance/identity/issues/136) and [principles issue 238, which proposes the decision record](https://github.com/we-the-rebel-alliance/principles/issues/238). These points are provisional:
 
-- How the pair is carried in the answer is not settled. Until it is settled, the helper carries whatever the broker returns in `accessToken`. The encoding of the two values is not defined, and a typed field may replace it. A plugin that reads the class today keeps the parsing in one place.
+- How the pair is carried in the answer is not settled. Until it is settled, the helper passes on only a non-empty string that the broker returns as the token. Any other shape fails. The encoding of the two values is not defined, and a typed field may replace it. A plugin that reads the class today keeps the parsing in one place.
 - Whether `tokenType`, `expiresAt`, `expiresIn`, `scope` and `forceRefresh` mean anything for this class is not settled. A registration is not a bearer token whatever `tokenType` reads, and a plugin must not send it as an `Authorization` header anywhere.
 - How the organisation is chosen when a plugin asks before any session exists, and which scope an unattended request needs, are not settled.
 - Rotation is not settled. What is known: changing the registration ends the Telegram sessions made with it, so every person signs in again.
