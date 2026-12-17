@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 
 // src/telemetry/subject.ts
 import { randomBytes } from "node:crypto";

@@ -1,14 +1,14 @@
-// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 import {
   PSEUDONYM_KINDS,
   SUBJECT_KINDS,
   isTraceparent,
   isTracestate,
   parseTraceparent
-} from "./chunk-7HAVKPVU.js";
+} from "./chunk-NMTC6OIW.js";
 import {
   validator
-} from "./chunk-PTAHQI42.js";
+} from "./chunk-XNY2LZI4.js";
 import {
   _enum,
   array,
@@ -19,10 +19,10 @@ import {
   record,
   strictObject,
   string
-} from "./chunk-AGMGUBPS.js";
+} from "./chunk-L672GPZW.js";
 import {
   secretKinds
-} from "./chunk-56ZQCDWT.js";
+} from "./chunk-IPBRF5BA.js";
 
 // src/telemetry/canonical.ts
 function canonicalJson(value) {

@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 import {
   DEFAULT_CLOCK_SKEW_SEC,
   DEFAULT_MAX_LIFETIME_SEC,
@@ -16,7 +16,7 @@ import {
   jtiProblem,
   kidProblem,
   textProblem
-} from "./chunk-4LS6CVNO.js";
+} from "./chunk-ZMSVFAT4.js";
 
 // src/grant/token.ts
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";

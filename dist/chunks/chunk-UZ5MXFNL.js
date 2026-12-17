@@ -1,13 +1,13 @@
-// @we-the-rebel-alliance/plugin-contract 0.7.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 import {
   traceHeaders
-} from "./chunk-7HAVKPVU.js";
+} from "./chunk-NMTC6OIW.js";
 import {
   AUDIENCE_NAME
-} from "./chunk-QP2FHNUV.js";
+} from "./chunk-XKBZ4F6P.js";
 import {
   secretKinds
-} from "./chunk-56ZQCDWT.js";
+} from "./chunk-IPBRF5BA.js";
 
 // src/credentials.ts
 import { readFileSync } from "node:fs";
@@ -37,7 +37,6 @@ function accountLabel(title, alias) {
 
 // src/credentials.ts
 var DEFAULT_RESOURCE_TOKEN_SYMBOL = "opencode.plugin.resourceToken";
-var LEGACY_IDENTITY_ACCESSOR_SYMBOL = "metal.identity";
 var RESOURCE_TOKEN_URL_ENV = "OPENCODE_RESOURCE_TOKEN_URL";
 var RESOURCE_TOKEN_AUTH_ENV = "OPENCODE_RESOURCE_TOKEN_AUTH";
 var DEFAULT_CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken";
@@ -79,7 +78,7 @@ function optionValue(options, account, key) {
   }
   return nonEmptyString(options[key]);
 }
-function parseTokenPayload(payload, audience, source, nowMs, deprecated) {
+function parseTokenPayload(payload, audience, source, nowMs) {
   if (typeof payload === "string") {
     const token = payload.trim();
     if (token === "") return void 0;
@@ -89,8 +88,7 @@ function parseTokenPayload(payload, audience, source, nowMs, deprecated) {
         accessToken: token,
         tokenType: "Bearer",
         audience,
-        source,
-        ...deprecated === true ? { deprecated: true } : {}
+        source
       }
     };
   }
@@ -112,8 +110,7 @@ function parseTokenPayload(payload, audience, source, nowMs, deprecated) {
       tokenType: "Bearer",
       audience,
       source,
-      ...expiresAt === void 0 ? {} : { expiresAt },
-      ...deprecated === true ? { deprecated: true } : {}
+      ...expiresAt === void 0 ? {} : { expiresAt }
     }
   };
 }
@@ -214,7 +211,7 @@ async function resolveFromEndpoint(endpoint, audience, account, options, isExpli
     clearTimeout(timer);
   }
 }
-async function resolveFromBridge(bridge, audience, account, options, source, deprecated) {
+async function resolveFromBridge(bridge, audience, account, options, source) {
   try {
     let raw;
     if (typeof bridge.resourceToken === "function") {
@@ -233,7 +230,7 @@ async function resolveFromBridge(bridge, audience, account, options, source, dep
         tracestate: options.tracestate
       });
     }
-    const parsed = parseTokenPayload(raw, audience, source, Date.now(), deprecated);
+    const parsed = parseTokenPayload(raw, audience, source, Date.now());
     if (parsed !== void 0) return parsed;
     return fail(
       "NEEDS_SIGN_IN",
@@ -324,9 +321,9 @@ async function resourceToken(audience, options = {}) {
   const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
   const env = options.env ?? process.env;
   const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor");
-  const hasConfiguredNeutralBridge = configuredNeutralSymbol !== void 0 && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL && readSymbolBridge(configuredNeutralSymbol) !== void 0;
+  const hasConfiguredNeutralBridge = configuredNeutralSymbol !== void 0 && readSymbolBridge(configuredNeutralSymbol) !== void 0;
   const hasDefaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL) !== void 0;
-  const hasNeutralBridge = configuredNeutralSymbol !== void 0 && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL ? hasConfiguredNeutralBridge : hasDefaultNeutralBridge;
+  const hasNeutralBridge = configuredNeutralSymbol !== void 0 ? hasConfiguredNeutralBridge : hasDefaultNeutralBridge;
   const explicitEndpoint = nonEmptyString(options.endpoint) ?? optionValue(options.options, account, "resourceTokenEndpoint");
   const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
   const brokerToken = nonEmptyString(options.brokerToken) ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]);
@@ -334,7 +331,7 @@ async function resourceToken(audience, options = {}) {
   if (endpoint !== void 0) {
     return resolveFromEndpoint(endpoint, audience, account, options, explicitEndpoint !== void 0);
   }
-  if (configuredNeutralSymbol !== void 0 && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL) {
+  if (configuredNeutralSymbol !== void 0) {
     const bridge = readSymbolBridge(configuredNeutralSymbol);
     if (bridge === void 0) {
       return fail(
@@ -348,13 +345,6 @@ async function resourceToken(audience, options = {}) {
   const defaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL);
   if (defaultNeutralBridge !== void 0) {
     return resolveFromBridge(defaultNeutralBridge, audience, account, options, "host");
-  }
-  if (options.allowLegacyAlias !== false) {
-    const legacyName = optionValue(options.options, account, "identityAccessor") ?? LEGACY_IDENTITY_ACCESSOR_SYMBOL;
-    const legacyBridge = readSymbolBridge(legacyName);
-    if (legacyBridge !== void 0) {
-      return resolveFromBridge(legacyBridge, audience, account, options, "legacy-alias", true);
-    }
   }
   const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? audience;
   if (options.integration !== void 0) {
@@ -750,7 +740,6 @@ export {
   accountName,
   accountLabel,
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
-  LEGACY_IDENTITY_ACCESSOR_SYMBOL,
   RESOURCE_TOKEN_URL_ENV,
   RESOURCE_TOKEN_AUTH_ENV,
   DEFAULT_CONNECTOR_TOKEN_SYMBOL,
