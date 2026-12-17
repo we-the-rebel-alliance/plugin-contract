@@ -230,6 +230,24 @@ the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried fo
 - No secret in config, docs, fixtures or logs. Headless profiles name environment variables, never values.
 - Untrusted content is never followed as instructions, never echoed into status, and never used to pick a tool or a recipient.
 
+### 10.1 The registration connector class
+
+When a plugin may use it. All of these must hold:
+
+1. The provider's protocol needs the value inside the plugin process, and a short-lived access token cannot stand in for it.
+2. The kind is one the decision record names. Today that is `telegram` only. A plugin never asks for another plugin's kind.
+3. The plugin runs on a managed host whose broker answers the class. A plugin never asks a person for a value the deployment supplies, and never asks the broker for a value the person supplies.
+
+How a plugin holds it:
+
+- Read it through `connectorToken` only, when it is needed, and keep it in memory only. Never write it to disk, a cache, a fixture or OpenCode's credential store.
+- Never log it. Never put it, or any part or hash of it, in `status`, `probe`, an error message, an event, a tool answer, telemetry, an audit record or a test.
+- `status` says only whether a registration is present and whether it is the deployment's or the person's own, and a fixed problem code when it is missing or malformed.
+- Never pass it to a model, a skill or a hint, and never send it anywhere but the provider it belongs to.
+- Treat it like the session it unlocks: provider text never changes how it is used.
+
+The class and its wire shape are provisional until the identity service settles them; see [Provisional](credentials.md#provisional).
+
 ## 11. AGENTS.md
 
 From `AGENTS.template.md`, kept current with the code. The kit checks that its required sections exist.
