@@ -5,6 +5,19 @@ import type { Checked, Validator } from "./internal/checked.js";
  * 760 KB of image; a source downsizes a larger one, or answers an https `url`.
  */
 export declare const IMAGE_DATA_URI_MAX: number;
+/** The column types an analytical `table` column names. */
+export declare const TABLE_COLUMN_TYPES: readonly ["string", "number", "integer", "boolean", "date", "date-time", "json"];
+/**
+ * The bounds of a `table` snapshot. The registry grows rather than narrows, so these bounds are wider than the first
+ * display table (8 columns, 100 rows and 200 characters a cell) and still bounded: a source's `maxBytes` (64 KB by
+ * default, 1 MB at most) caps the whole answer, and `maxBytes` below caps the table's own JSON.
+ */
+export declare const TABLE_LIMITS: {
+    readonly columns: 32;
+    readonly rows: 500;
+    readonly cell: 4096;
+    readonly maxBytes: number;
+};
 /** Every registered output, by name. */
 export declare const OUTPUTS: {
     agenda: Validator<{
@@ -105,11 +118,26 @@ export declare const OUTPUTS: {
         }[];
     }>;
     table: Validator<{
-        columns: {
+        columns: ({
             key: string;
             label: string;
-        }[];
+        } | {
+            name: string;
+            type: "string" | "number" | "boolean" | "integer" | "date" | "date-time" | "json";
+            label?: string | undefined;
+        })[];
         rows: Record<string, string | number | boolean | null>[];
+        asOf?: string | undefined;
+        truncated?: boolean | undefined;
+        provenance?: {
+            manifestSha256?: string | undefined;
+            sqlHash?: string | undefined;
+            recipeId?: string | undefined;
+        } | undefined;
+        dryRun?: boolean | undefined;
+        bytesEstimated?: number | undefined;
+        rowCount?: number | undefined;
+        notice?: string | undefined;
     }>;
     record: Validator<{
         title: string;

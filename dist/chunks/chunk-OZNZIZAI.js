@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 import {
   EXTENSION_NAME
-} from "./chunk-JFAOWJG7.js";
+} from "./chunk-VPCRYIPG.js";
 import {
   problemsOf,
   validator
@@ -37,6 +37,13 @@ var item = {
   ask: text(200).optional()
 };
 var IMAGE_DATA_URI_MAX = 1024 * 1024 - 4 * 1024;
+var TABLE_COLUMN_TYPES = ["string", "number", "integer", "boolean", "date", "date-time", "json"];
+var TABLE_LIMITS = {
+  columns: 32,
+  rows: 500,
+  cell: 4096,
+  maxBytes: 1024 * 1024
+};
 var agenda = object({
   items: array(
     object({
@@ -132,10 +139,36 @@ var thread = object({
     }).strict()
   ).min(1).max(50)
 }).strict();
-var table = object({
-  columns: array(object({ key: string().regex(/^[A-Za-z0-9_-]{1,40}$/), label: text(40) }).strict()).min(1).max(8),
-  rows: array(record(string(), union([text(200), number().finite(), boolean(), _null()]))).max(100)
+var tableKey = string().regex(/^[A-Za-z0-9_-]{1,40}$/);
+var tableColumns = union([
+  object({ key: tableKey, label: text(40) }).strict(),
+  object({ name: tableKey, type: _enum(TABLE_COLUMN_TYPES), label: text(40).optional() }).strict()
+]);
+var tableCell = union([text(TABLE_LIMITS.cell), number().finite(), boolean(), _null()]);
+var tableProvenance = object({
+  manifestSha256: string().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+  sqlHash: string().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+  recipeId: string().min(1).max(200).optional()
 }).strict();
+var table = object({
+  columns: array(tableColumns).min(1).max(TABLE_LIMITS.columns),
+  rows: array(record(string(), tableCell)).max(TABLE_LIMITS.rows),
+  asOf: timestamp.optional(),
+  truncated: boolean().optional(),
+  provenance: tableProvenance.optional(),
+  dryRun: boolean().optional(),
+  bytesEstimated: number().int().nonnegative().max(TABLE_LIMITS.maxBytes).optional(),
+  rowCount: number().int().nonnegative().optional(),
+  notice: text(300).optional()
+}).strict().superRefine((value, context) => {
+  if (value.dryRun === true && value.rows.length > 0) {
+    context.addIssue({ code: "custom", path: ["rows"], message: "a dry run carries no rows" });
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(value)).length;
+  if (bytes > TABLE_LIMITS.maxBytes) {
+    context.addIssue({ code: "custom", path: [], message: `must be at most ${TABLE_LIMITS.maxBytes} bytes of JSON` });
+  }
+});
 var record2 = object({
   title: text(120),
   fields: array(object({ label: text(60), value: text(400) }).strict()).min(1).max(24)
@@ -193,6 +226,8 @@ function checkOutput(name, data, schema) {
 
 export {
   IMAGE_DATA_URI_MAX,
+  TABLE_COLUMN_TYPES,
+  TABLE_LIMITS,
   OUTPUTS,
   OUTPUT_NAMES,
   isOutputName,

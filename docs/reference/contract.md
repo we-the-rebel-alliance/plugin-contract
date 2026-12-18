@@ -337,11 +337,15 @@ an events source that declares a string `service` records at least one actor `id
 
 **Event:** `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (role, id, name, kind,
 identities, self), `title` (300), `text` (4,096), `url`, `labels`, `thumbnail?` (#42), `reply_to`, `audience`, `domains`,
-`sections`, `parts`, `facts`, `hash`. An event's `url` is an `https` link, `null`, or a link whose scheme the source
-declares in `urlSchemes`; `https` is always allowed, and the declaration is an allow-list of at most eight lowercase
-schemes that can never include a forbidden one. [The manifest](manifest.md#link-schemes) gives the rule.
+`sections`, `parts`, `facts`, `signal`, `hash`. An event's `url` is an `https` link, `null`, or a link whose scheme the
+source declares in `urlSchemes`; `https` is always allowed, and the declaration is an allow-list of at most eight
+lowercase schemes that can never include a forbidden one. [The manifest](manifest.md#link-schemes) gives the rule.
+A `kind: "signal"` event carries a `signal` object with `subject` (`{ type, id, label? }`), `condition` and `severity`
+(`info`, `watch`, `act`), and optional `schema`, `metrics`, `confidence`, `provenance`, `artifactRef` and `recipients`.
+The metadata is opaque and generic: it names no domain record, its recipients are scheme-qualified ids for shared
+workspaces, and it is covered by the event hash. [Events](events.md#the-event) gives the bounded shape.
 **Kinds:** `message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`,
-`event`, `task`, `file`, `x-<name>/<kind>`.
+`event`, `task`, `file`, `signal`, `x-<name>/<kind>`.
 
 **Page:** `source`, `account`, `owner`, `events` (oldest first), `cursor`, `more`, `refused[]`, `failed[]` (holds the
 cursor), `gap`, `removals[]`, `cost`, `asOf`, `trust: "untrusted"`. Its canonical JSON Schemas are `events.event`,
@@ -349,6 +353,10 @@ cursor), `gap`, `removals[]`, `cost`, `asOf`, `trust: "untrusted"`. Its canonica
 
 **Snapshot:** `{ data, asOf, cost?, trust }`, with `data` valid against a registry shape: `agenda`, `inbox`, `metric`,
 `list`, `progress`, `note`, `links`, `countdown`, `image`, `thread`, `table`, `record`. Apps render shapes, never plugins.
+A `table` carries display columns (`{ key, label }`) or analytical columns (`{ name, type, label? }`), rows of scalar
+values, and optional `asOf`, `truncated`, `provenance` (`{ manifestSha256?, sqlHash?, recipeId? }`), `dryRun`,
+`bytesEstimated`, `rowCount` and `notice`; a dry run carries no rows, and the table's JSON is capped at 1 MB inside the
+source's `maxBytes` (64 KB by default). [Outputs](outputs.md#the-table-shape) gives the bounds.
 An `x-<name>/<name>` output has no registry shape: its source states the schema inline as `outputSchema`, and `read`
 checks `data` against it by the same path, so a consumer needs no code for the shape it cannot render.
 

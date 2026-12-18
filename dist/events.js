@@ -30,6 +30,7 @@ import {
   REMOVAL_REASONS,
   REMOVAL_SCHEMA,
   SCOPE_KEY_PATTERN,
+  SIGNAL_SEVERITIES,
   SINCE_PATTERN,
   SOURCE_PATTERN,
   SourceError,
@@ -55,10 +56,11 @@ import {
   resultProblems,
   scopeProblems,
   screenEvents,
+  signalProblems,
   sinceTime,
   sourceNamespace,
   startTime
-} from "./chunks/chunk-JFAOWJG7.js";
+} from "./chunks/chunk-VPCRYIPG.js";
 import "./chunks/chunk-ATKTTBRQ.js";
 import "./chunks/chunk-XKBZ4F6P.js";
 import {
@@ -95,6 +97,7 @@ export {
   REMOVAL_REASONS,
   REMOVAL_SCHEMA,
   SCOPE_KEY_PATTERN,
+  SIGNAL_SEVERITIES,
   SINCE_PATTERN,
   SOURCE_PATTERN,
   SourceError,
@@ -121,6 +124,7 @@ export {
   scopeProblems,
   screenEvents,
   secretKinds,
+  signalProblems,
   sinceTime,
   sourceNamespace,
   startTime

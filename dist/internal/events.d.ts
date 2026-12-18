@@ -5,7 +5,7 @@ export { secretKinds } from "./secrets.js";
 /** The tool's and the tools-RPC method's name. */
 export declare const EVENTS_LIST = "events_list";
 /** The core kinds of an event (contract §7). */
-export declare const EVENT_KINDS: readonly ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file"];
+export declare const EVENT_KINDS: readonly ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file", "signal"];
 export type CoreKind = (typeof EVENT_KINDS)[number];
 /** A plugin's own kind: `x-<plugin>/<kind>`, such as `x-acme/reminder`. */
 export type ExtensionKind = `x-${string}/${string}`;
@@ -76,6 +76,26 @@ export declare const EVENT_LIMITS: {
     readonly factKey: 200;
     readonly factTitle: 300;
     readonly factAttribute: 120;
+    /** The structured metadata one `signal` event may carry, and the lengths of its fields. */
+    readonly signalSchema: 128;
+    readonly signalSubjectType: 64;
+    readonly signalSubjectId: 320;
+    readonly signalSubjectLabel: 200;
+    readonly signalCondition: 300;
+    readonly signalMetrics: 20;
+    readonly signalMetricName: 64;
+    readonly signalMetricValue: 100;
+    readonly signalMetricUnit: 20;
+    readonly signalMetricWindow: 64;
+    readonly signalConfidenceMethod: 64;
+    readonly signalConfidenceCalibration: 128;
+    readonly signalObjectBytes: 4096;
+    readonly signalArtifactId: 320;
+    readonly signalArtifactType: 64;
+    readonly signalArtifactVersion: 128;
+    readonly signalArtifactLabel: 200;
+    readonly signalRecipients: 20;
+    readonly signalRecipientRole: 32;
 };
 /** `limit`'s default and inclusive range. */
 export declare const PAGE: {
@@ -202,6 +222,73 @@ export interface FactMeetingAttended {
 }
 /** A typed fact on an event: derived in the plugin's code from provider fields, never from free text. */
 export type EventFact = FactCommitment | FactPersonAttribute | FactMeetingAttended;
+/** How urgent a `signal` event is. */
+export declare const SIGNAL_SEVERITIES: readonly ["info", "watch", "act"];
+export type SignalSeverity = (typeof SIGNAL_SEVERITIES)[number];
+/** What a signal is about: an opaque type and id, and optionally a label a person reads. */
+export interface SignalSubject {
+    readonly type: string;
+    readonly id: string;
+    readonly label?: string;
+}
+/** One measure a signal cites. Values are scalars, never prose. */
+export interface SignalMetric {
+    readonly name: string;
+    readonly value: number | string | boolean | null;
+    readonly unit?: string;
+    readonly baseline?: number | string;
+    readonly delta?: number;
+    readonly window?: string;
+    /** UTC, as `Date.prototype.toISOString` writes it. */
+    readonly at?: string;
+}
+/** A signal's confidence or calibration metadata. Unknown fields stay opaque to the contract. */
+export interface SignalConfidence {
+    readonly value?: number;
+    readonly lower?: number;
+    readonly upper?: number;
+    readonly method?: string;
+    readonly sampleSize?: number;
+    readonly calibration?: string;
+    readonly [key: string]: unknown;
+}
+/** Provenance for a signal. The three named fields match a table snapshot's provenance; other keys stay opaque. */
+export interface SignalProvenance {
+    readonly manifestSha256?: string;
+    readonly sqlHash?: string;
+    readonly recipeId?: string;
+    readonly [key: string]: unknown;
+}
+/** A reference to an artifact that holds a signal's evidence. Unknown fields stay opaque to the contract. */
+export interface SignalArtifactRef {
+    readonly id: string;
+    readonly type?: string;
+    readonly version?: string;
+    readonly url?: string;
+    readonly label?: string;
+    readonly [key: string]: unknown;
+}
+/** One recipient of a signal in a shared workspace: a scheme-qualified id, and optionally a role and label. */
+export interface SignalRecipient {
+    readonly id: string;
+    readonly role?: string;
+    readonly label?: string;
+}
+/**
+ * Structured metadata on a `kind: "signal"` event. It describes a computed condition and its evidence: never prose
+ * instructions and never a domain record. The contract validates the shape and leaves the vocabulary opaque.
+ */
+export interface EventSignal {
+    readonly schema?: string;
+    readonly subject: SignalSubject;
+    readonly condition: string;
+    readonly severity: SignalSeverity;
+    readonly metrics?: readonly SignalMetric[];
+    readonly confidence?: SignalConfidence;
+    readonly provenance?: SignalProvenance;
+    readonly artifactRef?: SignalArtifactRef;
+    readonly recipients?: readonly SignalRecipient[];
+}
 /** One normalised event, as a source lists it. A consumer adds its own id. */
 export interface SourceEvent {
     readonly source: string;
@@ -231,6 +318,8 @@ export interface SourceEvent {
     readonly parts?: EventPart[];
     /** Typed facts the source derives in code, at most 20, each of a type the manifest declares. */
     readonly facts?: EventFact[];
+    /** Structured metadata for a `kind: "signal"` event. Outside `eventHash` only when absent. */
+    readonly signal?: EventSignal;
     /** #42: the item's https thumbnail, present only when the read asked and the item has one. Outside `eventHash`. */
     readonly thumbnail?: string;
 }
@@ -460,6 +549,8 @@ export interface EventDraft {
         readonly actor?: string;
     }[];
     readonly facts?: readonly EventFact[];
+    /** Structured metadata for a `kind: "signal"` event. */
+    readonly signal?: EventSignal | null;
     /** #42: present only when the read asked for thumbnails. The field is outside `eventHash`. */
     readonly thumbnail?: string | null;
 }
@@ -588,6 +679,12 @@ export declare function eventsListResult(identity: EventsListIdentity, events: r
  * package's) and no field for a sensitive trait.
  */
 export declare function factProblems(fact: unknown, actors: ReadonlySet<string>, where?: string): string[];
+/**
+ * One `signal` metadata object's problems, one sentence each; none when it keeps the contract. The shape is bounded
+ * and closed at the signal and its metric and recipient entries; `confidence`, `provenance` and `artifactRef` keep
+ * unknown keys opaque up to their byte cap. The vocabulary is opaque: no field names a domain record.
+ */
+export declare function signalProblems(signal: unknown, where?: string): string[];
 /** The event fields a read may allow beyond the contract's own. */
 export interface EventProblemOptions {
     /** #42: the read asked for thumbnails, so `thumbnail` is allowed when the item has one. */

@@ -99,6 +99,59 @@ describe("the events schemas", () => {
     assert.equal(removal.check({ external_id: "message-0", at: "not a time", reason: "deleted" }).ok, false)
   })
 
+  test("the event schema accepts structured signal metadata and refuses malformed signal events (#209)", () => {
+    const signal = makeEvent({
+      source: "acme",
+      account: "work",
+      external_id: "signal-1",
+      kind: "signal",
+      occurred_at: "2026-12-06T09:00:00.000Z",
+      title: "Threshold crossed",
+      text: "A measure moved outside its expected range.",
+      signal: {
+        schema: "signal@1",
+        subject: { type: "metric", id: "urn:metric:latency", label: "Latency" },
+        condition: "threshold-crossed",
+        severity: "watch",
+        metrics: [{ name: "value", value: 1.2, unit: "s", baseline: 1, delta: 0.2, window: "7d", at: "2026-12-06T09:00:00.000Z" }],
+        confidence: { value: 0.9, lower: 0.8, upper: 0.95, method: "beta-binomial", sampleSize: 60, calibration: "platt" },
+        provenance: { manifestSha256: "a".repeat(64), sqlHash: "b".repeat(64), recipeId: "weekly" },
+        artifactRef: { id: "art_1", type: "report", version: "v1", url: "https://example.test/a", label: "Evidence" },
+        recipients: [{ id: "org:reviewer-one", role: "reviewer" }],
+      },
+    })
+    const schema = SCHEMAS.find((candidate) => candidate.name === "events.event")
+    assert.ok(schema)
+    assert.equal(schema.check(signal).ok, true)
+    assert.equal(schema.check({ ...signal, signal: { ...signal.signal!, severity: "critical" } }).ok, false)
+    assert.equal(schema.check({ ...signal, signal: { ...signal.signal!, subject: { type: "metric" } } }).ok, false)
+    assert.equal(schema.check({ ...signal, signal: { ...signal.signal!, recipients: [{ id: "not-schemed" }] } }).ok, false)
+    assert.equal(schema.check({ ...signal, kind: "message" }).ok, true)
+  })
+
+  test("the table output schema publishes its analytical fields and accepts them through the bundle (#209)", () => {
+    const schema = SCHEMAS.find((candidate) => candidate.name === "output.table")
+    assert.ok(schema)
+    const table = {
+      columns: [
+        { name: "dimension", type: "string" },
+        { name: "measure", type: "number", label: "Measure" },
+      ],
+      rows: [{ dimension: "a", measure: 1 }],
+      asOf: "2026-12-18T12:00:00Z",
+      truncated: false,
+      provenance: { manifestSha256: "a".repeat(64), sqlHash: "b".repeat(64), recipeId: "weekly" },
+      dryRun: false,
+      bytesEstimated: 1024,
+      rowCount: 1,
+      notice: "Complete.",
+    }
+    assert.equal(schema.check(table).ok, true)
+    assert.equal(schema.check({ ...table, columns: [{ name: "dimension", type: "unknown" }] }).ok, false)
+    assert.equal(schema.check({ ...table, provenance: { recipeId: "" } }).ok, false)
+    assert.equal(schema.check({ ...table, dryRun: true }).ok, false)
+  })
+
   test("the exported constants are the schemas the bundle publishes", () => {
     assert.deepEqual(SCHEMAS.find((schema) => schema.name === "events.event")?.jsonSchema(), EVENT_SCHEMA)
     assert.deepEqual(SCHEMAS.find((schema) => schema.name === "events.page")?.jsonSchema(), PAGE_SCHEMA)

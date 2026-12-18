@@ -183,7 +183,7 @@ function eventUrlAllowed(url, urlSchemes = [], maxLength = 2048) {
 // src/internal/events.ts
 import { createHash } from "node:crypto";
 var EVENTS_LIST = "events_list";
-var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file"];
+var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file", "signal"];
 var EXTENSION_SEGMENT_MAX = 32;
 var EXTENSION_NAME = new RegExp(`^x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}$`);
 var EXTENSION_KIND = EXTENSION_NAME;
@@ -238,7 +238,27 @@ var EVENT_LIMITS = {
   facts: 20,
   factKey: 200,
   factTitle: 300,
-  factAttribute: 120
+  factAttribute: 120,
+  /** The structured metadata one `signal` event may carry, and the lengths of its fields. */
+  signalSchema: 128,
+  signalSubjectType: 64,
+  signalSubjectId: 320,
+  signalSubjectLabel: 200,
+  signalCondition: 300,
+  signalMetrics: 20,
+  signalMetricName: 64,
+  signalMetricValue: 100,
+  signalMetricUnit: 20,
+  signalMetricWindow: 64,
+  signalConfidenceMethod: 64,
+  signalConfidenceCalibration: 128,
+  signalObjectBytes: 4096,
+  signalArtifactId: 320,
+  signalArtifactType: 64,
+  signalArtifactVersion: 128,
+  signalArtifactLabel: 200,
+  signalRecipients: 20,
+  signalRecipientRole: 32
 };
 var PAGE = { default: 100, min: 1, max: 500 };
 var MAX_PAGE_BYTES = 65536;
@@ -253,6 +273,7 @@ var AUDIENCES = ["dm", "group", "channel", "email", "public"];
 var FACT_TYPES = ["commitment", "person.attribute", "meeting.attended"];
 var COMMITMENT_STATES = ["open", "done", "cancelled"];
 var ATTENDANCE_RESPONSES = ["accepted", "declined", "tentative", "needs_action"];
+var SIGNAL_SEVERITIES = ["info", "watch", "act"];
 function ownerShapeProblems(owner, what) {
   return ownerProblems(owner, what);
 }
@@ -352,6 +373,98 @@ var EVENT_SCHEMA = {
         required: ["type"],
         additionalProperties: true
       }
+    },
+    signal: {
+      type: "object",
+      properties: {
+        schema: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSchema },
+        subject: {
+          type: "object",
+          properties: {
+            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectType, pattern: "^[a-z][a-z0-9_.-]*$" },
+            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectId },
+            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
+          },
+          required: ["type", "id"],
+          additionalProperties: true
+        },
+        condition: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalCondition },
+        severity: { type: "string", enum: [...SIGNAL_SEVERITIES] },
+        metrics: {
+          type: "array",
+          maxItems: EVENT_LIMITS.signalMetrics,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricName },
+              value: {
+                anyOf: [
+                  { type: "number" },
+                  { type: "string", maxLength: EVENT_LIMITS.signalMetricValue },
+                  { type: "boolean" },
+                  { type: "null" }
+                ]
+              },
+              unit: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricUnit },
+              baseline: { anyOf: [{ type: "number" }, { type: "string", maxLength: EVENT_LIMITS.signalMetricValue }] },
+              delta: { type: "number" },
+              window: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricWindow },
+              at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
+            },
+            required: ["name", "value"],
+            additionalProperties: true
+          }
+        },
+        confidence: {
+          type: "object",
+          properties: {
+            value: { type: "number", minimum: 0, maximum: 1 },
+            lower: { type: "number", minimum: 0, maximum: 1 },
+            upper: { type: "number", minimum: 0, maximum: 1 },
+            method: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceMethod },
+            sampleSize: { type: "integer", minimum: 0 },
+            calibration: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceCalibration }
+          },
+          additionalProperties: true
+        },
+        provenance: {
+          type: "object",
+          properties: {
+            manifestSha256: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+            sqlHash: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+            recipeId: { type: "string", minLength: 1, maxLength: 200 }
+          },
+          additionalProperties: true
+        },
+        artifactRef: {
+          type: "object",
+          properties: {
+            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactId },
+            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactType },
+            version: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactVersion },
+            url: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactLabel }
+          },
+          required: ["id"],
+          additionalProperties: true
+        },
+        recipients: {
+          type: "array",
+          maxItems: EVENT_LIMITS.signalRecipients,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+              role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalRecipientRole, pattern: "^[a-z][a-z0-9_-]*$" },
+              label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
+            },
+            required: ["id"],
+            additionalProperties: true
+          }
+        }
+      },
+      required: ["subject", "condition", "severity"],
+      additionalProperties: true
     },
     thumbnail: { type: "string", minLength: 1, maxLength: THUMBNAIL_URL_MAX, pattern: "^https:\\/\\/\\S+$" }
   },
@@ -626,7 +739,7 @@ function stable(value) {
   }
   return value;
 }
-var HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts"];
+var HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal"];
 function actorFields(actor) {
   const base = [actor.role, actor.id, actor.name ?? null];
   const extra = stable({ kind: actor.kind, identities: actor.identities, self: actor.self });
@@ -706,6 +819,7 @@ function makeEvent(draft, options = {}) {
     ...sections === void 0 || sections.length === 0 ? {} : { sections },
     ...parts === void 0 || parts.length === 0 ? {} : { parts },
     ...draft.facts === void 0 || draft.facts.length === 0 ? {} : { facts: [...draft.facts] },
+    ...draft.signal === void 0 || draft.signal === null ? {} : { signal: structuredClone(draft.signal) },
     ...thumbnail === void 0 ? {} : { thumbnail }
   };
   return { ...event, hash: eventHash(event) };
@@ -1008,8 +1122,165 @@ function factsProblems(e, where, actorIds) {
   if (!Array.isArray(e.facts) || e.facts.length > EVENT_LIMITS.facts) return [`${where}.facts must be a list of at most ${EVENT_LIMITS.facts}`];
   return e.facts.flatMap((fact, index) => factProblems(fact, actorIds, `${where}.facts[${index}]`));
 }
+function jsonBytes(value) {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+var SIGNAL_KEYS = ["schema", "subject", "condition", "severity", "metrics", "confidence", "provenance", "artifactRef", "recipients"];
+var SIGNAL_METRIC_KEYS = ["name", "value", "unit", "baseline", "delta", "window", "at"];
+var SIGNAL_RECIPIENT_KEYS = ["id", "role", "label"];
+var SHA256_HASH = /^(?:sha256:)?[0-9a-f]{64}$/;
+function signalProblems(signal, where = "signal") {
+  if (!plainObject2(signal)) return [`${where} is not an object`];
+  const problems = [];
+  for (const key of Object.keys(signal)) if (!SIGNAL_KEYS.includes(key)) problems.push(`${where} has the field "${key}", which the contract does not define`);
+  if (signal.subject === void 0) problems.push(`${where} has no "subject"`);
+  if (signal.condition === void 0) problems.push(`${where} has no "condition"`);
+  if (signal.severity === void 0) problems.push(`${where} has no "severity"`);
+  if (signal.schema !== void 0 && !line2(signal.schema, EVENT_LIMITS.signalSchema)) {
+    problems.push(`${where}.schema must be one non-empty line of at most ${EVENT_LIMITS.signalSchema} characters`);
+  }
+  if (signal.subject !== void 0) {
+    const subject = signal.subject;
+    const at = `${where}.subject`;
+    if (!plainObject2(subject)) {
+      problems.push(`${at} is not an object`);
+    } else {
+      for (const key of Object.keys(subject)) if (!["type", "id", "label"].includes(key)) problems.push(`${at} has the field "${key}", which the contract does not define`);
+      if (!line2(subject.type, EVENT_LIMITS.signalSubjectType) || !/^[a-z][a-z0-9_.-]*$/.test(subject.type)) {
+        problems.push(`${at}.type must be a lowercase word of at most ${EVENT_LIMITS.signalSubjectType} characters`);
+      }
+      if (!line2(subject.id, EVENT_LIMITS.signalSubjectId)) problems.push(`${at}.id must be one non-empty line of at most ${EVENT_LIMITS.signalSubjectId} characters`);
+      if (subject.label !== void 0 && !line2(subject.label, EVENT_LIMITS.signalSubjectLabel)) {
+        problems.push(`${at}.label must be one non-empty line of at most ${EVENT_LIMITS.signalSubjectLabel} characters`);
+      }
+    }
+  }
+  if (signal.condition !== void 0 && !line2(signal.condition, EVENT_LIMITS.signalCondition)) {
+    problems.push(`${where}.condition must be one non-empty line of at most ${EVENT_LIMITS.signalCondition} characters`);
+  }
+  if (signal.severity !== void 0 && !SIGNAL_SEVERITIES.includes(signal.severity)) {
+    problems.push(`${where}.severity must be ${listOf(SIGNAL_SEVERITIES)}`);
+  }
+  if (signal.metrics !== void 0) {
+    if (!Array.isArray(signal.metrics) || signal.metrics.length > EVENT_LIMITS.signalMetrics) {
+      problems.push(`${where}.metrics must be a list of at most ${EVENT_LIMITS.signalMetrics}`);
+    } else {
+      for (const [index, metric] of signal.metrics.entries()) {
+        const at = `${where}.metrics[${index}]`;
+        if (!plainObject2(metric)) {
+          problems.push(`${at} is not an object`);
+          continue;
+        }
+        for (const key of Object.keys(metric)) if (!SIGNAL_METRIC_KEYS.includes(key)) problems.push(`${at} has the field "${key}", which the contract does not define`);
+        if (!line2(metric.name, EVENT_LIMITS.signalMetricName)) problems.push(`${at}.name must be one non-empty line of at most ${EVENT_LIMITS.signalMetricName} characters`);
+        const value = metric.value;
+        const scalar = value === null || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value) || line2(value, EVENT_LIMITS.signalMetricValue);
+        if (!scalar) problems.push(`${at}.value must be a finite number, a one-line string of at most ${EVENT_LIMITS.signalMetricValue} characters, true, false or null`);
+        if (metric.unit !== void 0 && !line2(metric.unit, EVENT_LIMITS.signalMetricUnit)) problems.push(`${at}.unit must be one line of at most ${EVENT_LIMITS.signalMetricUnit} characters`);
+        if (metric.baseline !== void 0 && !(typeof metric.baseline === "number" && Number.isFinite(metric.baseline)) && !line2(metric.baseline, EVENT_LIMITS.signalMetricValue)) {
+          problems.push(`${at}.baseline must be a finite number or a one-line string of at most ${EVENT_LIMITS.signalMetricValue} characters`);
+        }
+        if (metric.delta !== void 0 && !(typeof metric.delta === "number" && Number.isFinite(metric.delta))) problems.push(`${at}.delta must be a finite number`);
+        if (metric.window !== void 0 && !line2(metric.window, EVENT_LIMITS.signalMetricWindow)) problems.push(`${at}.window must be one line of at most ${EVENT_LIMITS.signalMetricWindow} characters`);
+        if (metric.at !== void 0 && !isoUtc(metric.at)) problems.push(`${at}.at must be a UTC ISO date-time ending in Z`);
+      }
+    }
+  }
+  if (signal.confidence !== void 0) {
+    const confidence = signal.confidence;
+    const at = `${where}.confidence`;
+    if (!plainObject2(confidence)) {
+      problems.push(`${at} is not an object`);
+    } else {
+      if (jsonBytes(confidence) > EVENT_LIMITS.signalObjectBytes) problems.push(`${at} must be at most ${EVENT_LIMITS.signalObjectBytes} bytes of JSON`);
+      for (const key of ["value", "lower", "upper"]) {
+        if (confidence[key] !== void 0 && !(typeof confidence[key] === "number" && Number.isFinite(confidence[key]) && confidence[key] >= 0 && confidence[key] <= 1)) {
+          problems.push(`${at}.${key} must be a number from 0 to 1`);
+        }
+      }
+      if (typeof confidence.lower === "number" && typeof confidence.upper === "number" && confidence.lower > confidence.upper) {
+        problems.push(`${at}.lower must not exceed ${at}.upper`);
+      }
+      if (typeof confidence.value === "number" && typeof confidence.lower === "number" && confidence.value < confidence.lower) {
+        problems.push(`${at}.value must not be below ${at}.lower`);
+      }
+      if (typeof confidence.value === "number" && typeof confidence.upper === "number" && confidence.value > confidence.upper) {
+        problems.push(`${at}.value must not exceed ${at}.upper`);
+      }
+      if (confidence.method !== void 0 && !line2(confidence.method, EVENT_LIMITS.signalConfidenceMethod)) {
+        problems.push(`${at}.method must be one line of at most ${EVENT_LIMITS.signalConfidenceMethod} characters`);
+      }
+      if (confidence.sampleSize !== void 0 && !(typeof confidence.sampleSize === "number" && Number.isInteger(confidence.sampleSize) && confidence.sampleSize >= 0)) {
+        problems.push(`${at}.sampleSize must be a whole number of zero or more`);
+      }
+      if (confidence.calibration !== void 0 && !line2(confidence.calibration, EVENT_LIMITS.signalConfidenceCalibration)) {
+        problems.push(`${at}.calibration must be one line of at most ${EVENT_LIMITS.signalConfidenceCalibration} characters`);
+      }
+    }
+  }
+  if (signal.provenance !== void 0) {
+    const provenance = signal.provenance;
+    const at = `${where}.provenance`;
+    if (!plainObject2(provenance)) {
+      problems.push(`${at} is not an object`);
+    } else {
+      if (jsonBytes(provenance) > EVENT_LIMITS.signalObjectBytes) problems.push(`${at} must be at most ${EVENT_LIMITS.signalObjectBytes} bytes of JSON`);
+      for (const key of ["manifestSha256", "sqlHash"]) {
+        if (provenance[key] !== void 0 && !(typeof provenance[key] === "string" && SHA256_HASH.test(provenance[key]))) {
+          problems.push(`${at}.${key} must be 64 lowercase hex digits, optionally prefixed with sha256:`);
+        }
+      }
+      if (provenance.recipeId !== void 0 && !line2(provenance.recipeId, 200)) problems.push(`${at}.recipeId must be one non-empty line of at most 200 characters`);
+    }
+  }
+  if (signal.artifactRef !== void 0) {
+    const artifact = signal.artifactRef;
+    const at = `${where}.artifactRef`;
+    if (!plainObject2(artifact)) {
+      problems.push(`${at} is not an object`);
+    } else {
+      if (jsonBytes(artifact) > EVENT_LIMITS.signalObjectBytes) problems.push(`${at} must be at most ${EVENT_LIMITS.signalObjectBytes} bytes of JSON`);
+      if (!line2(artifact.id, EVENT_LIMITS.signalArtifactId)) problems.push(`${at}.id must be one non-empty line of at most ${EVENT_LIMITS.signalArtifactId} characters`);
+      if (artifact.type !== void 0 && !line2(artifact.type, EVENT_LIMITS.signalArtifactType)) problems.push(`${at}.type must be one line of at most ${EVENT_LIMITS.signalArtifactType} characters`);
+      if (artifact.version !== void 0 && !line2(artifact.version, EVENT_LIMITS.signalArtifactVersion)) problems.push(`${at}.version must be one line of at most ${EVENT_LIMITS.signalArtifactVersion} characters`);
+      if (artifact.url !== void 0 && !(typeof artifact.url === "string" && artifact.url.length <= EVENT_LIMITS.url && /^https:\/\/\S+$/.test(artifact.url))) {
+        problems.push(`${at}.url must be an https URL`);
+      }
+      if (artifact.label !== void 0 && !line2(artifact.label, EVENT_LIMITS.signalArtifactLabel)) problems.push(`${at}.label must be one line of at most ${EVENT_LIMITS.signalArtifactLabel} characters`);
+    }
+  }
+  if (signal.recipients !== void 0) {
+    if (!Array.isArray(signal.recipients) || signal.recipients.length > EVENT_LIMITS.signalRecipients) {
+      problems.push(`${where}.recipients must be a list of at most ${EVENT_LIMITS.signalRecipients}`);
+    } else {
+      const seen = /* @__PURE__ */ new Set();
+      for (const [index, recipient] of signal.recipients.entries()) {
+        const at = `${where}.recipients[${index}]`;
+        if (!plainObject2(recipient)) {
+          problems.push(`${at} is not an object`);
+          continue;
+        }
+        for (const key of Object.keys(recipient)) if (!SIGNAL_RECIPIENT_KEYS.includes(key)) problems.push(`${at} has the field "${key}", which the contract does not define`);
+        if (!line2(recipient.id, EVENT_LIMITS.actorId) || !SCHEMED.test(recipient.id)) problems.push(`${at}.id must be a scheme-qualified id such as mailto:someone@example.com or org:reviewer`);
+        else if (seen.has(recipient.id)) problems.push(`${at}.id repeats a recipient`);
+        else seen.add(recipient.id);
+        if (recipient.role !== void 0 && (!line2(recipient.role, EVENT_LIMITS.signalRecipientRole) || !ROLE.test(recipient.role))) {
+          problems.push(`${at}.role must be a lowercase word such as reviewer`);
+        }
+        if (recipient.label !== void 0 && !line2(recipient.label, EVENT_LIMITS.signalSubjectLabel)) {
+          problems.push(`${at}.label must be one line of at most ${EVENT_LIMITS.signalSubjectLabel} characters`);
+        }
+      }
+    }
+  }
+  return problems;
+}
 var EVENT_KEYS = ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"];
-var EVENT_METADATA_KEYS = ["reply_to", "audience", "domains", "sections", "parts", "facts"];
+var EVENT_METADATA_KEYS = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal"];
 function eventProblems(event, where = "event", options = {}) {
   if (!plainObject2(event)) return [`${where} is not an object`];
   const problems = [];
@@ -1056,6 +1327,12 @@ function eventProblems(event, where = "event", options = {}) {
     }
   }
   problems.push(...targetProblems(e, where), ...partProblems(e, where, actorIds), ...factsProblems(e, where, actorIds));
+  if (e.signal !== void 0) {
+    if (e.kind !== "signal") problems.push(`${where}.signal is only for an event whose kind is signal`);
+    problems.push(...signalProblems(e.signal, `${where}.signal`));
+  } else if (e.kind === "signal") {
+    problems.push(`${where} has kind signal and no signal metadata`);
+  }
   if (typeof e.hash !== "string" || !HASH.test(e.hash)) problems.push(`${where}.hash must be sha256: and 64 hex digits`);
   else if (problems.length === 0) {
     const { hash, ...rest } = e;
@@ -1233,6 +1510,7 @@ export {
   FACT_TYPES,
   COMMITMENT_STATES,
   ATTENDANCE_RESPONSES,
+  SIGNAL_SEVERITIES,
   REFUSAL_REASONS,
   REMOVAL_REASONS,
   GAP_REASONS,
@@ -1264,6 +1542,7 @@ export {
   probeResultProblems,
   eventsListResult,
   factProblems,
+  signalProblems,
   eventProblems,
   removalProblems,
   resultProblems

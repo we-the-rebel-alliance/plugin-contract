@@ -3,13 +3,15 @@ import {
   IMAGE_DATA_URI_MAX,
   OUTPUTS,
   OUTPUT_NAMES,
+  TABLE_COLUMN_TYPES,
+  TABLE_LIMITS,
   checkOutput,
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName,
   outputValidator
-} from "./chunks/chunk-ZTQQTJUP.js";
-import "./chunks/chunk-JFAOWJG7.js";
+} from "./chunks/chunk-OZNZIZAI.js";
+import "./chunks/chunk-VPCRYIPG.js";
 import "./chunks/chunk-ATKTTBRQ.js";
 import "./chunks/chunk-XNY2LZI4.js";
 import "./chunks/chunk-L672GPZW.js";
@@ -20,6 +22,8 @@ export {
   IMAGE_DATA_URI_MAX,
   OUTPUTS,
   OUTPUT_NAMES,
+  TABLE_COLUMN_TYPES,
+  TABLE_LIMITS,
   checkOutput,
   inlineOutputSchema,
   isExtensionOutput,

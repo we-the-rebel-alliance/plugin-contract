@@ -49,7 +49,7 @@ export { secretKinds } from "./secrets.ts"
 export const EVENTS_LIST = "events_list"
 
 /** The core kinds of an event (contract §7). */
-export const EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file"] as const
+export const EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file", "signal"] as const
 export type CoreKind = (typeof EVENT_KINDS)[number]
 /** A plugin's own kind: `x-<plugin>/<kind>`, such as `x-acme/reminder`. */
 export type ExtensionKind = `x-${string}/${string}`
@@ -136,6 +136,26 @@ export const EVENT_LIMITS = {
   factKey: 200,
   factTitle: 300,
   factAttribute: 120,
+  /** The structured metadata one `signal` event may carry, and the lengths of its fields. */
+  signalSchema: 128,
+  signalSubjectType: 64,
+  signalSubjectId: 320,
+  signalSubjectLabel: 200,
+  signalCondition: 300,
+  signalMetrics: 20,
+  signalMetricName: 64,
+  signalMetricValue: 100,
+  signalMetricUnit: 20,
+  signalMetricWindow: 64,
+  signalConfidenceMethod: 64,
+  signalConfidenceCalibration: 128,
+  signalObjectBytes: 4096,
+  signalArtifactId: 320,
+  signalArtifactType: 64,
+  signalArtifactVersion: 128,
+  signalArtifactLabel: 200,
+  signalRecipients: 20,
+  signalRecipientRole: 32,
 } as const
 
 /** `limit`'s default and inclusive range. */
@@ -277,6 +297,81 @@ export interface FactMeetingAttended {
 /** A typed fact on an event: derived in the plugin's code from provider fields, never from free text. */
 export type EventFact = FactCommitment | FactPersonAttribute | FactMeetingAttended
 
+/** How urgent a `signal` event is. */
+export const SIGNAL_SEVERITIES = ["info", "watch", "act"] as const
+export type SignalSeverity = (typeof SIGNAL_SEVERITIES)[number]
+
+/** What a signal is about: an opaque type and id, and optionally a label a person reads. */
+export interface SignalSubject {
+  readonly type: string
+  readonly id: string
+  readonly label?: string
+}
+
+/** One measure a signal cites. Values are scalars, never prose. */
+export interface SignalMetric {
+  readonly name: string
+  readonly value: number | string | boolean | null
+  readonly unit?: string
+  readonly baseline?: number | string
+  readonly delta?: number
+  readonly window?: string
+  /** UTC, as `Date.prototype.toISOString` writes it. */
+  readonly at?: string
+}
+
+/** A signal's confidence or calibration metadata. Unknown fields stay opaque to the contract. */
+export interface SignalConfidence {
+  readonly value?: number
+  readonly lower?: number
+  readonly upper?: number
+  readonly method?: string
+  readonly sampleSize?: number
+  readonly calibration?: string
+  readonly [key: string]: unknown
+}
+
+/** Provenance for a signal. The three named fields match a table snapshot's provenance; other keys stay opaque. */
+export interface SignalProvenance {
+  readonly manifestSha256?: string
+  readonly sqlHash?: string
+  readonly recipeId?: string
+  readonly [key: string]: unknown
+}
+
+/** A reference to an artifact that holds a signal's evidence. Unknown fields stay opaque to the contract. */
+export interface SignalArtifactRef {
+  readonly id: string
+  readonly type?: string
+  readonly version?: string
+  readonly url?: string
+  readonly label?: string
+  readonly [key: string]: unknown
+}
+
+/** One recipient of a signal in a shared workspace: a scheme-qualified id, and optionally a role and label. */
+export interface SignalRecipient {
+  readonly id: string
+  readonly role?: string
+  readonly label?: string
+}
+
+/**
+ * Structured metadata on a `kind: "signal"` event. It describes a computed condition and its evidence: never prose
+ * instructions and never a domain record. The contract validates the shape and leaves the vocabulary opaque.
+ */
+export interface EventSignal {
+  readonly schema?: string
+  readonly subject: SignalSubject
+  readonly condition: string
+  readonly severity: SignalSeverity
+  readonly metrics?: readonly SignalMetric[]
+  readonly confidence?: SignalConfidence
+  readonly provenance?: SignalProvenance
+  readonly artifactRef?: SignalArtifactRef
+  readonly recipients?: readonly SignalRecipient[]
+}
+
 /** One normalised event, as a source lists it. A consumer adds its own id. */
 export interface SourceEvent {
   readonly source: string
@@ -306,6 +401,8 @@ export interface SourceEvent {
   readonly parts?: EventPart[]
   /** Typed facts the source derives in code, at most 20, each of a type the manifest declares. */
   readonly facts?: EventFact[]
+  /** Structured metadata for a `kind: "signal"` event. Outside `eventHash` only when absent. */
+  readonly signal?: EventSignal
   /** #42: the item's https thumbnail, present only when the read asked and the item has one. Outside `eventHash`. */
   readonly thumbnail?: string
 }
@@ -494,6 +591,98 @@ export const EVENT_SCHEMA: JsonSchema = {
         required: ["type"],
         additionalProperties: true,
       },
+    },
+    signal: {
+      type: "object",
+      properties: {
+        schema: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSchema },
+        subject: {
+          type: "object",
+          properties: {
+            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectType, pattern: "^[a-z][a-z0-9_.-]*$" },
+            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectId },
+            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel },
+          },
+          required: ["type", "id"],
+          additionalProperties: true,
+        },
+        condition: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalCondition },
+        severity: { type: "string", enum: [...SIGNAL_SEVERITIES] },
+        metrics: {
+          type: "array",
+          maxItems: EVENT_LIMITS.signalMetrics,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricName },
+              value: {
+                anyOf: [
+                  { type: "number" },
+                  { type: "string", maxLength: EVENT_LIMITS.signalMetricValue },
+                  { type: "boolean" },
+                  { type: "null" },
+                ],
+              },
+              unit: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricUnit },
+              baseline: { anyOf: [{ type: "number" }, { type: "string", maxLength: EVENT_LIMITS.signalMetricValue }] },
+              delta: { type: "number" },
+              window: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricWindow },
+              at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+            },
+            required: ["name", "value"],
+            additionalProperties: true,
+          },
+        },
+        confidence: {
+          type: "object",
+          properties: {
+            value: { type: "number", minimum: 0, maximum: 1 },
+            lower: { type: "number", minimum: 0, maximum: 1 },
+            upper: { type: "number", minimum: 0, maximum: 1 },
+            method: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceMethod },
+            sampleSize: { type: "integer", minimum: 0 },
+            calibration: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceCalibration },
+          },
+          additionalProperties: true,
+        },
+        provenance: {
+          type: "object",
+          properties: {
+            manifestSha256: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+            sqlHash: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+            recipeId: { type: "string", minLength: 1, maxLength: 200 },
+          },
+          additionalProperties: true,
+        },
+        artifactRef: {
+          type: "object",
+          properties: {
+            id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactId },
+            type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactType },
+            version: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactVersion },
+            url: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+            label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactLabel },
+          },
+          required: ["id"],
+          additionalProperties: true,
+        },
+        recipients: {
+          type: "array",
+          maxItems: EVENT_LIMITS.signalRecipients,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+              role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalRecipientRole, pattern: "^[a-z][a-z0-9_-]*$" },
+              label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel },
+            },
+            required: ["id"],
+            additionalProperties: true,
+          },
+        },
+      },
+      required: ["subject", "condition", "severity"],
+      additionalProperties: true,
     },
     thumbnail: { type: "string", minLength: 1, maxLength: THUMBNAIL_URL_MAX, pattern: "^https:\\/\\/\\S+$" },
   },
@@ -886,7 +1075,7 @@ function stable(value: unknown): unknown {
 }
 
 /** The optional event fields a hash covers, in the one order they are hashed in. */
-const HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts"] as const
+const HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal"] as const
 
 /**
  * One actor as the hash sees it: its role, id and name, and, only when the actor carries it, its metadata in a sorted
@@ -943,6 +1132,8 @@ export interface EventDraft {
   readonly sections?: readonly { readonly heading: string; readonly text: string }[]
   readonly parts?: readonly { readonly id: string; readonly text: string; readonly actor?: string }[]
   readonly facts?: readonly EventFact[]
+  /** Structured metadata for a `kind: "signal"` event. */
+  readonly signal?: EventSignal | null
   /** #42: present only when the read asked for thumbnails. The field is outside `eventHash`. */
   readonly thumbnail?: string | null
 }
@@ -1022,6 +1213,7 @@ export function makeEvent(draft: EventDraft, options: MakeEventOptions = {}): So
     ...(sections === undefined || sections.length === 0 ? {} : { sections }),
     ...(parts === undefined || parts.length === 0 ? {} : { parts }),
     ...(draft.facts === undefined || draft.facts.length === 0 ? {} : { facts: [...draft.facts] }),
+    ...(draft.signal === undefined || draft.signal === null ? {} : { signal: structuredClone(draft.signal) }),
     ...(thumbnail === undefined ? {} : { thumbnail }),
   }
   return { ...event, hash: eventHash(event) }
@@ -1453,9 +1645,175 @@ function factsProblems(e: Record<string, unknown>, where: string, actorIds: Read
   return (e.facts as unknown[]).flatMap((fact, index) => factProblems(fact, actorIds, `${where}.facts[${index}]`))
 }
 
+/** The serialised JSON bytes of an opaque object, or Infinity when it is not JSON data. */
+function jsonBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
+}
+
+const SIGNAL_KEYS: readonly string[] = ["schema", "subject", "condition", "severity", "metrics", "confidence", "provenance", "artifactRef", "recipients"]
+const SIGNAL_METRIC_KEYS: readonly string[] = ["name", "value", "unit", "baseline", "delta", "window", "at"]
+const SIGNAL_RECIPIENT_KEYS: readonly string[] = ["id", "role", "label"]
+const SHA256_HASH = /^(?:sha256:)?[0-9a-f]{64}$/
+
+/**
+ * One `signal` metadata object's problems, one sentence each; none when it keeps the contract. The shape is bounded
+ * and closed at the signal and its metric and recipient entries; `confidence`, `provenance` and `artifactRef` keep
+ * unknown keys opaque up to their byte cap. The vocabulary is opaque: no field names a domain record.
+ */
+export function signalProblems(signal: unknown, where = "signal"): string[] {
+  if (!plainObject(signal)) return [`${where} is not an object`]
+  const problems: string[] = []
+  for (const key of Object.keys(signal)) if (!SIGNAL_KEYS.includes(key)) problems.push(`${where} has the field "${key}", which the contract does not define`)
+  if (signal.subject === undefined) problems.push(`${where} has no "subject"`)
+  if (signal.condition === undefined) problems.push(`${where} has no "condition"`)
+  if (signal.severity === undefined) problems.push(`${where} has no "severity"`)
+  if (signal.schema !== undefined && !line(signal.schema, EVENT_LIMITS.signalSchema)) {
+    problems.push(`${where}.schema must be one non-empty line of at most ${EVENT_LIMITS.signalSchema} characters`)
+  }
+  if (signal.subject !== undefined) {
+    const subject = signal.subject
+    const at = `${where}.subject`
+    if (!plainObject(subject)) {
+      problems.push(`${at} is not an object`)
+    } else {
+      for (const key of Object.keys(subject)) if (!["type", "id", "label"].includes(key)) problems.push(`${at} has the field "${key}", which the contract does not define`)
+      if (!line(subject.type, EVENT_LIMITS.signalSubjectType) || !/^[a-z][a-z0-9_.-]*$/.test(subject.type)) {
+        problems.push(`${at}.type must be a lowercase word of at most ${EVENT_LIMITS.signalSubjectType} characters`)
+      }
+      if (!line(subject.id, EVENT_LIMITS.signalSubjectId)) problems.push(`${at}.id must be one non-empty line of at most ${EVENT_LIMITS.signalSubjectId} characters`)
+      if (subject.label !== undefined && !line(subject.label, EVENT_LIMITS.signalSubjectLabel)) {
+        problems.push(`${at}.label must be one non-empty line of at most ${EVENT_LIMITS.signalSubjectLabel} characters`)
+      }
+    }
+  }
+  if (signal.condition !== undefined && !line(signal.condition, EVENT_LIMITS.signalCondition)) {
+    problems.push(`${where}.condition must be one non-empty line of at most ${EVENT_LIMITS.signalCondition} characters`)
+  }
+  if (signal.severity !== undefined && !(SIGNAL_SEVERITIES as readonly unknown[]).includes(signal.severity)) {
+    problems.push(`${where}.severity must be ${listOf(SIGNAL_SEVERITIES)}`)
+  }
+  if (signal.metrics !== undefined) {
+    if (!Array.isArray(signal.metrics) || signal.metrics.length > EVENT_LIMITS.signalMetrics) {
+      problems.push(`${where}.metrics must be a list of at most ${EVENT_LIMITS.signalMetrics}`)
+    } else {
+      for (const [index, metric] of (signal.metrics as unknown[]).entries()) {
+        const at = `${where}.metrics[${index}]`
+        if (!plainObject(metric)) {
+          problems.push(`${at} is not an object`)
+          continue
+        }
+        for (const key of Object.keys(metric)) if (!SIGNAL_METRIC_KEYS.includes(key)) problems.push(`${at} has the field "${key}", which the contract does not define`)
+        if (!line(metric.name, EVENT_LIMITS.signalMetricName)) problems.push(`${at}.name must be one non-empty line of at most ${EVENT_LIMITS.signalMetricName} characters`)
+        const value = metric.value
+        const scalar = value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) || line(value, EVENT_LIMITS.signalMetricValue)
+        if (!scalar) problems.push(`${at}.value must be a finite number, a one-line string of at most ${EVENT_LIMITS.signalMetricValue} characters, true, false or null`)
+        if (metric.unit !== undefined && !line(metric.unit, EVENT_LIMITS.signalMetricUnit)) problems.push(`${at}.unit must be one line of at most ${EVENT_LIMITS.signalMetricUnit} characters`)
+        if (metric.baseline !== undefined && !(typeof metric.baseline === "number" && Number.isFinite(metric.baseline)) && !line(metric.baseline, EVENT_LIMITS.signalMetricValue)) {
+          problems.push(`${at}.baseline must be a finite number or a one-line string of at most ${EVENT_LIMITS.signalMetricValue} characters`)
+        }
+        if (metric.delta !== undefined && !(typeof metric.delta === "number" && Number.isFinite(metric.delta))) problems.push(`${at}.delta must be a finite number`)
+        if (metric.window !== undefined && !line(metric.window, EVENT_LIMITS.signalMetricWindow)) problems.push(`${at}.window must be one line of at most ${EVENT_LIMITS.signalMetricWindow} characters`)
+        if (metric.at !== undefined && !isoUtc(metric.at)) problems.push(`${at}.at must be a UTC ISO date-time ending in Z`)
+      }
+    }
+  }
+  if (signal.confidence !== undefined) {
+    const confidence = signal.confidence
+    const at = `${where}.confidence`
+    if (!plainObject(confidence)) {
+      problems.push(`${at} is not an object`)
+    } else {
+      if (jsonBytes(confidence) > EVENT_LIMITS.signalObjectBytes) problems.push(`${at} must be at most ${EVENT_LIMITS.signalObjectBytes} bytes of JSON`)
+      for (const key of ["value", "lower", "upper"] as const) {
+        if (confidence[key] !== undefined && !(typeof confidence[key] === "number" && Number.isFinite(confidence[key]) && confidence[key] >= 0 && confidence[key] <= 1)) {
+          problems.push(`${at}.${key} must be a number from 0 to 1`)
+        }
+      }
+      if (typeof confidence.lower === "number" && typeof confidence.upper === "number" && confidence.lower > confidence.upper) {
+        problems.push(`${at}.lower must not exceed ${at}.upper`)
+      }
+      if (typeof confidence.value === "number" && typeof confidence.lower === "number" && confidence.value < confidence.lower) {
+        problems.push(`${at}.value must not be below ${at}.lower`)
+      }
+      if (typeof confidence.value === "number" && typeof confidence.upper === "number" && confidence.value > confidence.upper) {
+        problems.push(`${at}.value must not exceed ${at}.upper`)
+      }
+      if (confidence.method !== undefined && !line(confidence.method, EVENT_LIMITS.signalConfidenceMethod)) {
+        problems.push(`${at}.method must be one line of at most ${EVENT_LIMITS.signalConfidenceMethod} characters`)
+      }
+      if (confidence.sampleSize !== undefined && !(typeof confidence.sampleSize === "number" && Number.isInteger(confidence.sampleSize) && confidence.sampleSize >= 0)) {
+        problems.push(`${at}.sampleSize must be a whole number of zero or more`)
+      }
+      if (confidence.calibration !== undefined && !line(confidence.calibration, EVENT_LIMITS.signalConfidenceCalibration)) {
+        problems.push(`${at}.calibration must be one line of at most ${EVENT_LIMITS.signalConfidenceCalibration} characters`)
+      }
+    }
+  }
+  if (signal.provenance !== undefined) {
+    const provenance = signal.provenance
+    const at = `${where}.provenance`
+    if (!plainObject(provenance)) {
+      problems.push(`${at} is not an object`)
+    } else {
+      if (jsonBytes(provenance) > EVENT_LIMITS.signalObjectBytes) problems.push(`${at} must be at most ${EVENT_LIMITS.signalObjectBytes} bytes of JSON`)
+      for (const key of ["manifestSha256", "sqlHash"] as const) {
+        if (provenance[key] !== undefined && !(typeof provenance[key] === "string" && SHA256_HASH.test(provenance[key]))) {
+          problems.push(`${at}.${key} must be 64 lowercase hex digits, optionally prefixed with sha256:`)
+        }
+      }
+      if (provenance.recipeId !== undefined && !line(provenance.recipeId, 200)) problems.push(`${at}.recipeId must be one non-empty line of at most 200 characters`)
+    }
+  }
+  if (signal.artifactRef !== undefined) {
+    const artifact = signal.artifactRef
+    const at = `${where}.artifactRef`
+    if (!plainObject(artifact)) {
+      problems.push(`${at} is not an object`)
+    } else {
+      if (jsonBytes(artifact) > EVENT_LIMITS.signalObjectBytes) problems.push(`${at} must be at most ${EVENT_LIMITS.signalObjectBytes} bytes of JSON`)
+      if (!line(artifact.id, EVENT_LIMITS.signalArtifactId)) problems.push(`${at}.id must be one non-empty line of at most ${EVENT_LIMITS.signalArtifactId} characters`)
+      if (artifact.type !== undefined && !line(artifact.type, EVENT_LIMITS.signalArtifactType)) problems.push(`${at}.type must be one line of at most ${EVENT_LIMITS.signalArtifactType} characters`)
+      if (artifact.version !== undefined && !line(artifact.version, EVENT_LIMITS.signalArtifactVersion)) problems.push(`${at}.version must be one line of at most ${EVENT_LIMITS.signalArtifactVersion} characters`)
+      if (artifact.url !== undefined && !(typeof artifact.url === "string" && artifact.url.length <= EVENT_LIMITS.url && /^https:\/\/\S+$/.test(artifact.url))) {
+        problems.push(`${at}.url must be an https URL`)
+      }
+      if (artifact.label !== undefined && !line(artifact.label, EVENT_LIMITS.signalArtifactLabel)) problems.push(`${at}.label must be one line of at most ${EVENT_LIMITS.signalArtifactLabel} characters`)
+    }
+  }
+  if (signal.recipients !== undefined) {
+    if (!Array.isArray(signal.recipients) || signal.recipients.length > EVENT_LIMITS.signalRecipients) {
+      problems.push(`${where}.recipients must be a list of at most ${EVENT_LIMITS.signalRecipients}`)
+    } else {
+      const seen = new Set<string>()
+      for (const [index, recipient] of (signal.recipients as unknown[]).entries()) {
+        const at = `${where}.recipients[${index}]`
+        if (!plainObject(recipient)) {
+          problems.push(`${at} is not an object`)
+          continue
+        }
+        for (const key of Object.keys(recipient)) if (!SIGNAL_RECIPIENT_KEYS.includes(key)) problems.push(`${at} has the field "${key}", which the contract does not define`)
+        if (!line(recipient.id, EVENT_LIMITS.actorId) || !SCHEMED.test(recipient.id)) problems.push(`${at}.id must be a scheme-qualified id such as mailto:someone@example.com or org:reviewer`)
+        else if (seen.has(recipient.id)) problems.push(`${at}.id repeats a recipient`)
+        else seen.add(recipient.id)
+        if (recipient.role !== undefined && (!line(recipient.role, EVENT_LIMITS.signalRecipientRole) || !ROLE.test(recipient.role))) {
+          problems.push(`${at}.role must be a lowercase word such as reviewer`)
+        }
+        if (recipient.label !== undefined && !line(recipient.label, EVENT_LIMITS.signalSubjectLabel)) {
+          problems.push(`${at}.label must be one line of at most ${EVENT_LIMITS.signalSubjectLabel} characters`)
+        }
+      }
+    }
+  }
+  return problems
+}
+
 /** The event fields the contract defines, its optional metadata, and optionally a thumbnail (#42). */
 const EVENT_KEYS: readonly string[] = ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"]
-const EVENT_METADATA_KEYS: readonly string[] = ["reply_to", "audience", "domains", "sections", "parts", "facts"]
+const EVENT_METADATA_KEYS: readonly string[] = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal"]
 /** The event fields a read may allow beyond the contract's own. */
 export interface EventProblemOptions {
   /** #42: the read asked for thumbnails, so `thumbnail` is allowed when the item has one. */
@@ -1515,6 +1873,12 @@ export function eventProblems(event: unknown, where = "event", options: EventPro
     }
   }
   problems.push(...targetProblems(e, where), ...partProblems(e, where, actorIds), ...factsProblems(e, where, actorIds))
+  if (e.signal !== undefined) {
+    if (e.kind !== "signal") problems.push(`${where}.signal is only for an event whose kind is signal`)
+    problems.push(...signalProblems(e.signal, `${where}.signal`))
+  } else if (e.kind === "signal") {
+    problems.push(`${where} has kind signal and no signal metadata`)
+  }
   if (typeof e.hash !== "string" || !HASH.test(e.hash)) problems.push(`${where}.hash must be sha256: and 64 hex digits`)
   else if (problems.length === 0) {
     const { hash, ...rest } = e as unknown as SourceEvent
