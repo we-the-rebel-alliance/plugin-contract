@@ -57,7 +57,7 @@ confirmation a scope needs.
 | Field | Meaning |
 |---|---|
 | `source`, `account`, `external_id` | the source's own stable id for the item |
-| `kind` | `message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`, `event`, `task`, `file`, or `x-<name>/<kind>` |
+| `kind` | `message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`, `event`, `task`, `file`, `signal`, or `x-<name>/<kind>` |
 | `occurred_at` | UTC, as `Date.prototype.toISOString` writes it |
 | `thread` | a stable thread key, or `null` |
 | `actors` | at most 20: `role`, a scheme-qualified `id`, and optionally `name`, `kind` (`person`, `agent`, `bot`, `service`), `identities` and `self` |
@@ -68,6 +68,16 @@ confirmation a scope needs.
 | `reply_to`, `audience`, `domains` | the parent, who the item was for, and the recipient domains |
 | `sections`, `parts` | a long item by heading, and a growing item's parts |
 | `facts` | typed facts the source already holds in code: `commitment`, `person.attribute`, `meeting.attended` |
+| `signal` | structured metadata for a `kind: "signal"` event: `schema?`, `subject` (`{ type, id, label? }`), `condition`, `severity` (`info`, `watch` or `act`), `metrics?`, `confidence?`, `provenance?`, `artifactRef?` and `recipients?` |
+
+A `signal` event carries `signal` metadata and another kind carries none. The vocabulary stays opaque and generic:
+`condition` names a computed condition, `subject` names what it is about, and `metrics` cites scalar measures
+(`{ name, value, unit?, baseline?, delta?, window?, at? }`). `confidence` may state `value`, `lower`, `upper`,
+`method`, `sampleSize` and `calibration`, with `lower <= value <= upper` and bounds from 0 to 1. `provenance` accepts
+`manifestSha256`, `sqlHash`, `recipeId` and other opaque keys up to 4,096 bytes. `artifactRef` requires an `id` and
+may carry `type`, `version`, an https `url` and `label`. `recipients` names at most 20 recipients in a shared workspace
+as `{ id, role?, label? }`, where `id` is scheme-qualified such as `org:reviewer-one`. The whole `signal` object is
+covered by the event hash.
 
 Extensions use one rule: `x-<name>/<kind>`, both segments lowercase, at most 32 characters. A source's kind must be in
 its own namespace (the first segment of its source id), so one plugin cannot speak in another's vocabulary.
@@ -87,7 +97,7 @@ own copy:
 
 | Id | Document |
 |---|---|
-| `events.event` | one event: `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (with `role`, `id`, `name`, `kind`, `identities` and `self`), `title`, `text`, `url`, `labels`, `hash`, the optional `reply_to`, `audience`, `domains`, `sections`, `parts`, `facts` and `thumbnail` |
+| `events.event` | one event: `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (with `role`, `id`, `name`, `kind`, `identities` and `self`), `title`, `text`, `url`, `labels`, `hash`, the optional `reply_to`, `audience`, `domains`, `sections`, `parts`, `facts`, `signal` and `thumbnail` |
 | `events.page` | one page: the required `source`, `account`, `owner`, `events`, `cursor`, `more` and `trust`, and the optional `scope`, `refused`, `failed`, `removals`, `gap`, `cost`, `plugin` and `asOf` |
 | `events.removal` | one removal: `external_id`, `at` and `reason` |
 
@@ -129,12 +139,12 @@ codes. `npm run conformance:self-test` runs the kit over the examples in `exampl
 
 | Export | Does |
 |---|---|
-| `EVENT_KINDS`, `EVENTS_LIST`, `EVENT_LIMITS`, `EXTENSION_KIND`, `EXTENSION_NAME`, `EXTENSION_SEGMENT_MAX`, `FIRST_RUN_HOURS`, `MAX_BYTES`, `MAX_PAGE_BYTES`, `PROBE_LIMITS`, `TRUST`, `SINCE_PATTERN`, `SOURCE_PATTERN`, `SCOPE_KEY_PATTERN` | the model's constants, patterns and bounds |
-| `CoreKind`, `EventKind`, `ExtensionKind`, `GapReason`, `RefusalReason`, `RemovalReason`, `ActorKind`, `ActorRole`, `Audience`, `AttendanceResponse`, `CommitmentState`, `FactType`, `IdentityStrength` | the closed sets and their types |
+| `EVENT_KINDS`, `EVENTS_LIST`, `EVENT_LIMITS`, `EXTENSION_KIND`, `EXTENSION_NAME`, `EXTENSION_SEGMENT_MAX`, `FIRST_RUN_HOURS`, `MAX_BYTES`, `MAX_PAGE_BYTES`, `PROBE_LIMITS`, `TRUST`, `SINCE_PATTERN`, `SOURCE_PATTERN`, `SCOPE_KEY_PATTERN`, `SIGNAL_SEVERITIES` | the model's constants, patterns, bounds and signal severities |
+| `CoreKind`, `EventKind`, `ExtensionKind`, `GapReason`, `RefusalReason`, `RemovalReason`, `ActorKind`, `ActorRole`, `Audience`, `AttendanceResponse`, `CommitmentState`, `FactType`, `IdentityStrength`, `SignalSeverity` | the closed sets and their types |
 | `GAP_REASONS`, `REFUSAL_REASONS`, `REMOVAL_REASONS`, `ACTOR_KINDS`, `ACTOR_ROLES`, `AUDIENCES`, `AUTHOR_ROLES`, `ATTENDANCE_RESPONSES`, `COMMITMENT_STATES`, `FACT_TYPES`, `IDENTITY_STRENGTHS` | the values those sets hold |
-| `SourceEvent`, `EventDraft`, `EventActor`, `EventFact`, `EventIdentity`, `EventPart`, `EventSection`, `EventsCost`, `EventsGap`, `EventsListIdentity`, `EventsListInput`, `EventsListRequest`, `EventsListResult`, `EventsOwner`, `EventsRemoval`, `FailedEvent`, `MakeEventOptions`, `PageExtras`, `ProbeInput`, `ProbeResult`, `RefusedEvent`, `FactCommitment`, `FactMeetingAttended`, `FactPersonAttribute`, `Scope` | the page, the event, the probe and the fact shapes |
+| `SourceEvent`, `EventDraft`, `EventActor`, `EventFact`, `EventIdentity`, `EventPart`, `EventSection`, `EventSignal`, `SignalArtifactRef`, `SignalConfidence`, `SignalMetric`, `SignalProvenance`, `SignalRecipient`, `SignalSubject`, `EventsCost`, `EventsGap`, `EventsListIdentity`, `EventsListInput`, `EventsListRequest`, `EventsListResult`, `EventsOwner`, `EventsRemoval`, `FailedEvent`, `MakeEventOptions`, `PageExtras`, `ProbeInput`, `ProbeResult`, `RefusedEvent`, `FactCommitment`, `FactMeetingAttended`, `FactPersonAttribute`, `Scope` | the page, the event, the signal, the probe and the fact shapes |
 | `makeEvent`, `eventHash`, `screenEvents`, `secretKinds`, `oldestFirst` | normalise an event, hash it, and refuse a secret or instruction-shaped text |
-| `resultProblems`, `eventProblems`, `factProblems`, `removalProblems`, `scopeProblems`, `fitPage` | the checks and the page-size fit |
+| `resultProblems`, `eventProblems`, `factProblems`, `signalProblems`, `removalProblems`, `scopeProblems`, `fitPage` | the checks and the page-size fit |
 | `eventsListResult`, `parseEventsListInput`, `parseProbeInput`, `probeResult`, `probeResultProblems`, `sinceTime`, `startTime` | the events call: its input, its default window and its answer; `probeResultProblems` checks a source's probe and requires `source`, so a plugin with no source checks its probe with `PROBE_SCHEMA` |
 | `PAGE_SCHEMA`, `EVENT_SCHEMA`, `REMOVAL_SCHEMA`, `PROBE_SCHEMA`, `LIST_OPTIONS_SCHEMA`, `EVENTS_LIST_INPUT_SCHEMA` | the canonical JSON Schema of an events page, of one event, of one removal, of a probe answer (`source` is optional, as a source-less plugin has none), of a `list_*` method's `{ options }` answer, and of `events_list`'s input, for a handler's `output` and `input` |
 | `extensionNamespace`, `isEventKind`, `isEventKindIn`, `isExtensionName`, `sourceNamespace` | the `x-<name>/<kind>` namespace rules |

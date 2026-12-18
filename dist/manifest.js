@@ -17,9 +17,9 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-SGQLQ7S5.js";
+} from "./chunks/chunk-JIXAT3CQ.js";
 import "./chunks/chunk-M3HM2FID.js";
-import "./chunks/chunk-ZTQQTJUP.js";
+import "./chunks/chunk-OZNZIZAI.js";
 import {
   FORBIDDEN_URL_SCHEMES,
   SCHEME_QUALIFIED,
@@ -32,7 +32,7 @@ import {
   thumbnailUrlProblems,
   urlSchemeOf,
   urlSchemeProblem
-} from "./chunks/chunk-JFAOWJG7.js";
+} from "./chunks/chunk-VPCRYIPG.js";
 import "./chunks/chunk-ATKTTBRQ.js";
 import "./chunks/chunk-XNY2LZI4.js";
 import "./chunks/chunk-L672GPZW.js";

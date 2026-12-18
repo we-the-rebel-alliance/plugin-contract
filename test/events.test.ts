@@ -42,6 +42,8 @@ import {
   parseSourceError,
   REMOVAL_REASONS,
   removalProblems,
+  SIGNAL_SEVERITIES,
+  signalProblems,
   resultProblems,
   screenEvents,
   secretKinds,
@@ -58,12 +60,13 @@ const event = (index: number, extra: Partial<Parameters<typeof makeEvent>[0]> = 
   makeEvent({ source: "demo", account: "work", external_id: `item-${index}`, kind: "message", occurred_at: T0 + index * 60_000, title: `Item ${index}`, text: `Text ${index}`, ...extra })
 
 describe("kinds", () => {
-  test("adds task and file to the nine, and takes x-<plugin>/<kind>", () => {
-    expect(EVENT_KINDS.slice(9)).toEqual(["task", "file"])
+  test("adds task, file and signal to the nine, and takes x-<plugin>/<kind>", () => {
+    expect(EVENT_KINDS.slice(9)).toEqual(["task", "file", "signal"])
     for (const kind of ["task", "file", "x-acme/reminder", "x-gws/label-change"]) {
       expect(isEventKind(kind), kind).toBe(true)
       expect(eventProblems(event(1, { kind: kind as never })), kind).toEqual([])
     }
+    expect(isEventKind("signal")).toBe(true)
     for (const kind of ["tweet", "x-/a", "x-acme", "x-Acme/run", "x-acme/Run", `x-acme/${"a".repeat(60)}`]) expect(isEventKind(kind), kind).toBe(false)
   })
 
@@ -77,6 +80,99 @@ describe("kinds", () => {
     expect(isExtensionName("x-acme/receipt")).toBe(true)
     expect(isExtensionName("message")).toBe(false)
     expect(EXTENSION_KIND).toBe(EXTENSION_NAME)
+  })
+})
+
+describe("signal events (#209)", () => {
+  const signalDraft = {
+    schema: "signal@1",
+    subject: { type: "metric", id: "urn:metric:latency", label: "Latency" },
+    condition: "threshold-crossed",
+    severity: "watch" as const,
+    metrics: [{ name: "value", value: 1.23, unit: "s", baseline: 1, delta: 0.23, window: "7d", at: "2026-11-01T09:00:00.000Z" }],
+    confidence: { value: 0.9, lower: 0.8, upper: 0.95, method: "beta-binomial", sampleSize: 120, calibration: "platt" },
+    provenance: { manifestSha256: "c".repeat(64), sqlHash: `sha256:${"d".repeat(64)}`, recipeId: "weekly_kpi", analysisId: "a1" },
+    artifactRef: { id: "art_1", type: "report", version: "v1", url: "https://example.test/a", label: "Evidence", extra: true },
+    recipients: [
+      { id: "org:reviewer-one", role: "reviewer", label: "Reviewer One" },
+      { id: "mailto:two@example.test" },
+    ],
+  }
+  const signalEvent = (overrides: Record<string, unknown> = {}) =>
+    makeEvent({
+      source: "demo",
+      account: "work",
+      external_id: "sig-1",
+      kind: "signal",
+      occurred_at: T0,
+      title: "Latency drift",
+      text: "A metric crossed its threshold.",
+      signal: signalDraft,
+      ...overrides,
+    } as Parameters<typeof makeEvent>[0])
+
+  test("accepts structured signal metadata on kind signal and hashes it", () => {
+    const first = signalEvent()
+    expect(eventProblems(first)).toEqual([])
+    expect(first.signal?.severity).toBe("watch")
+    expect(signalProblems(signalDraft)).toEqual([])
+    for (const severity of SIGNAL_SEVERITIES) {
+      const changed = signalEvent({ signal: { ...signalDraft, severity } })
+      expect(eventProblems(changed), severity).toEqual([])
+    }
+    const changedCondition = signalEvent({ signal: { ...signalDraft, condition: "other" } })
+    expect(changedCondition.hash === first.hash).toBe(false)
+    // Key order inside signal provenance does not change the hash.
+    const reordered = signalEvent({ signal: { ...signalDraft, provenance: { recipeId: "weekly_kpi", analysisId: "a1", sqlHash: `sha256:${"d".repeat(64)}`, manifestSha256: "c".repeat(64) } } })
+    expect(reordered.hash).toBe(first.hash)
+    const hashWithoutSignal = makeEvent({ source: "demo", account: "work", external_id: "sig-1", kind: "signal", occurred_at: T0, title: "Latency drift", text: "A metric crossed its threshold." })
+    expect(hashWithoutSignal.hash === first.hash).toBe(false)
+  })
+
+  test("refuses signal metadata unless kind is signal, and requires it on kind signal", () => {
+    const wrongKind = signalEvent({ kind: "message" })
+    expect(eventProblems(wrongKind)).toEqual([expect.stringContaining("only for an event whose kind is signal")])
+    const missing = signalEvent({ signal: undefined })
+    expect(eventProblems(missing)).toEqual([expect.stringContaining("has kind signal and no signal metadata")])
+    expect(eventProblems(signalEvent({ signal: null }))).toEqual([expect.stringContaining("has kind signal and no signal metadata")])
+    expect(signalProblems(null)).toEqual(["signal is not an object"])
+  })
+
+  test("refuses malformed signal subject, condition, severity and metrics", () => {
+    const problems = (signal: unknown) => signalProblems(signal, "signal")
+    expect(problems({ ...signalDraft, severity: "critical" })).toEqual([expect.stringContaining("severity must be info, watch or act")])
+    expect(problems({ ...signalDraft, subject: undefined })).toEqual([expect.stringContaining('has no "subject"')])
+    expect(problems({ ...signalDraft, subject: { ...signalDraft.subject, type: "Metric" } })).toEqual([expect.stringContaining("subject.type must be a lowercase word")])
+    expect(problems({ ...signalDraft, subject: { ...signalDraft.subject, id: "" } })).toEqual([expect.stringContaining("subject.id must be one non-empty line")])
+    expect(problems({ ...signalDraft, subject: { ...signalDraft.subject, label: 4 } })).toEqual([expect.stringContaining("subject.label must be one non-empty line")])
+    expect(problems({ ...signalDraft, condition: "" })).toEqual([expect.stringContaining("condition must be one non-empty line")])
+    expect(problems({ ...signalDraft, unknown: true })).toEqual([expect.stringContaining('has the field "unknown"')])
+    expect(problems({ ...signalDraft, metrics: [{ name: "value", value: Number.NaN }] })).toEqual([expect.stringContaining("metrics[0].value must be")])
+    expect(problems({ ...signalDraft, metrics: [{ name: "value", value: 1, extra: 1 }] })).toEqual([expect.stringContaining('has the field "extra"')])
+    expect(problems({ ...signalDraft, metrics: [{ name: "value", value: 1, delta: Number.POSITIVE_INFINITY }] })).toEqual([expect.stringContaining("metrics[0].delta must be a finite number")])
+    expect(problems({ ...signalDraft, metrics: [{ name: "value", value: 1, at: "soon" }] })).toEqual([expect.stringContaining("metrics[0].at must be a UTC ISO date-time")])
+    expect(problems({ ...signalDraft, metrics: Array.from({ length: 21 }, () => ({ name: "m", value: 1 })) })).toEqual([expect.stringContaining("metrics must be a list of at most 20")])
+  })
+
+  test("refuses malformed confidence, provenance, artifactRef and recipients", () => {
+    const problems = (signal: unknown) => signalProblems(signal, "signal")
+    expect(problems({ ...signalDraft, confidence: { value: 1.2 } })).toEqual([expect.stringContaining("confidence.value must be a number from 0 to 1")])
+    expect(problems({ ...signalDraft, confidence: { lower: 0.9, upper: 0.8 } })).toEqual([expect.stringContaining("confidence.lower must not exceed")])
+    expect(problems({ ...signalDraft, confidence: { value: 0.5, lower: 0.6, upper: 0.9 } })).toEqual([expect.stringContaining("confidence.value must not be below")])
+    expect(problems({ ...signalDraft, confidence: { value: 0.95, lower: 0.6, upper: 0.9 } })).toEqual([expect.stringContaining("confidence.value must not exceed")])
+    expect(problems({ ...signalDraft, confidence: { sampleSize: -1 } })).toEqual([expect.stringContaining("confidence.sampleSize must be a whole number")])
+    expect(problems({ ...signalDraft, provenance: { manifestSha256: "nope" } })).toEqual([expect.stringContaining("provenance.manifestSha256 must be 64 lowercase hex digits")])
+    expect(problems({ ...signalDraft, provenance: { sqlHash: "A".repeat(64) } })).toEqual([expect.stringContaining("provenance.sqlHash must be 64 lowercase hex digits")])
+    expect(problems({ ...signalDraft, provenance: { recipeId: "" } })).toEqual([expect.stringContaining("provenance.recipeId must be one non-empty line")])
+    expect(problems({ ...signalDraft, artifactRef: { type: "report" } })).toEqual([expect.stringContaining("artifactRef.id must be one non-empty line")])
+    expect(problems({ ...signalDraft, artifactRef: { id: "art_1", url: "http://example.test/a" } })).toEqual([expect.stringContaining("artifactRef.url must be an https URL")])
+    expect(problems({ ...signalDraft, recipients: [{ id: "reviewer-one" }] })).toEqual([expect.stringContaining("recipients[0].id must be a scheme-qualified id")])
+    expect(problems({ ...signalDraft, recipients: [{ id: "org:one" }, { id: "org:one" }] })).toEqual([expect.stringContaining("recipients[1].id repeats a recipient")])
+    expect(problems({ ...signalDraft, recipients: [{ id: "org:one", role: "Reviewer" }] })).toEqual([expect.stringContaining("recipients[0].role must be a lowercase word")])
+    expect(problems({ ...signalDraft, recipients: [{ id: "org:one", extra: 1 }] })).toEqual([expect.stringContaining('has the field "extra"')])
+    expect(problems({ ...signalDraft, recipients: Array.from({ length: 21 }, (_, index) => ({ id: `org:r${index}` })) })).toEqual([expect.stringContaining("recipients must be a list of at most 20")])
+    expect(problems({ ...signalDraft, provenance: { blob: "x".repeat(5000) } })).toEqual([expect.stringContaining("provenance must be at most 4096 bytes")])
+    expect(problems({ ...signalDraft, artifactRef: { id: "art_1", blob: "x".repeat(5000) } })).toEqual([expect.stringContaining("artifactRef must be at most 4096 bytes")])
   })
 })
 

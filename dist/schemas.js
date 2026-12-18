@@ -1,19 +1,19 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
 import {
   HINT_SCHEMA
-} from "./chunks/chunk-KTQ5LSME.js";
+} from "./chunks/chunk-7DB5KMEW.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-XFEGEPSX.js";
+} from "./chunks/chunk-RJHWRKP3.js";
 import "./chunks/chunk-ZMSVFAT4.js";
-import "./chunks/chunk-JTUAJSWK.js";
+import "./chunks/chunk-OMMN3X2E.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-SGQLQ7S5.js";
+} from "./chunks/chunk-JIXAT3CQ.js";
 import "./chunks/chunk-M3HM2FID.js";
 import {
   OUTPUTS
-} from "./chunks/chunk-ZTQQTJUP.js";
+} from "./chunks/chunk-OZNZIZAI.js";
 import {
   ATTENDANCE_RESPONSES,
   COMMITMENT_STATES,
@@ -21,7 +21,7 @@ import {
   EVENT_SCHEMA,
   PAGE_SCHEMA,
   REMOVAL_SCHEMA
-} from "./chunks/chunk-JFAOWJG7.js";
+} from "./chunks/chunk-VPCRYIPG.js";
 import "./chunks/chunk-ATKTTBRQ.js";
 import "./chunks/chunk-MEVCA257.js";
 import {

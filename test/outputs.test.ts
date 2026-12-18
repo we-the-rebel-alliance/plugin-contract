@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { checkOutput, IMAGE_DATA_URI_MAX, isOutputName, OUTPUT_NAMES, OUTPUTS, outputValidator } from "../src/outputs.ts"
+import { checkOutput, IMAGE_DATA_URI_MAX, isOutputName, OUTPUT_NAMES, OUTPUTS, outputValidator, TABLE_COLUMN_TYPES, TABLE_LIMITS } from "../src/outputs.ts"
 
 /** One valid `data` per registered output: what a source answers, and what a project renders. */
 const VALID: Record<string, unknown> = {
@@ -43,6 +43,66 @@ describe("the output registry", () => {
     assert.match(text, /items\[0\]\.start/)
     assert.match(text, /items\[0\]\.url: must be an https URL/)
     assert.match(text, /extra/)
+  })
+
+  test("accepts an analytical table snapshot with typed columns, asOf, truncation and provenance (#209)", () => {
+    const analytical = {
+      columns: [
+        { name: "dimension", type: "string" },
+        { name: "measure", type: "number", label: "Measure" },
+      ],
+      rows: [
+        { dimension: "a", measure: 1 },
+        { dimension: "b", measure: null },
+      ],
+      asOf: "2026-12-18T12:00:00Z",
+      truncated: false,
+      provenance: {
+        manifestSha256: "a".repeat(64),
+        sqlHash: `sha256:${"b".repeat(64)}`,
+        recipeId: "weekly_kpi",
+      },
+      dryRun: false,
+      bytesEstimated: 2048,
+      rowCount: 2,
+      notice: "Complete.",
+    }
+    assert.deepEqual(checkOutput("table", analytical), { ok: true, value: analytical })
+    for (const type of TABLE_COLUMN_TYPES) {
+      assert.equal(checkOutput("table", { columns: [{ name: "column", type }], rows: [] }).ok, true, type)
+    }
+    const dryRun = { columns: [{ name: "dimension", type: "string" }], rows: [], asOf: "2026-12-18T12:00:00Z", dryRun: true, bytesEstimated: 512 }
+    assert.deepEqual(checkOutput("table", dryRun), { ok: true, value: dryRun })
+    // The first display table shape still validates unchanged.
+    assert.deepEqual(checkOutput("table", { columns: [{ key: "name", label: "Name" }], rows: [{ name: "Ana" }] }), {
+      ok: true,
+      value: { columns: [{ key: "name", label: "Name" }], rows: [{ name: "Ana" }] },
+    })
+  })
+
+  test("refuses malformed analytical tables, dry runs with rows and answers over the byte cap", () => {
+    const base = { columns: [{ name: "dimension", type: "string" }], rows: [{ dimension: "a" }] }
+    assert.equal(checkOutput("table", { ...base, extra: true }).ok, false)
+    assert.equal(checkOutput("table", { columns: [{ name: "dimension", label: "Dimension" }], rows: [] }).ok, false)
+    assert.equal(checkOutput("table", { columns: [{ name: "dimension", type: "decimal" }], rows: [] }).ok, false)
+    assert.equal(checkOutput("table", { ...base, asOf: "tomorrow" }).ok, false)
+    assert.equal(checkOutput("table", { ...base, truncated: "no" }).ok, false)
+    assert.equal(checkOutput("table", { ...base, provenance: { manifestSha256: "not-a-hash" } }).ok, false)
+    assert.equal(checkOutput("table", { ...base, provenance: { sqlHash: "A".repeat(64) } }).ok, false)
+    assert.equal(checkOutput("table", { ...base, provenance: { recipeId: "" } }).ok, false)
+    assert.equal(checkOutput("table", { ...base, dryRun: true }).ok, false)
+    assert.equal(checkOutput("table", { ...base, bytesEstimated: TABLE_LIMITS.maxBytes + 1 }).ok, false)
+    assert.equal(checkOutput("table", { ...base, rowCount: -1 }).ok, false)
+    assert.equal(checkOutput("table", { columns: Array.from({ length: TABLE_LIMITS.columns + 1 }, (_, index) => ({ name: `c${index}`, type: "string" })), rows: [] }).ok, false)
+    assert.equal(checkOutput("table", { columns: [{ name: "dimension", type: "string" }], rows: Array.from({ length: TABLE_LIMITS.rows + 1 }, () => ({ dimension: "a" })) }).ok, false)
+    assert.equal(checkOutput("table", { columns: [{ name: "dimension", type: "string" }], rows: [{ dimension: "x".repeat(TABLE_LIMITS.cell + 1) }] }).ok, false)
+    const oversized = {
+      columns: Array.from({ length: TABLE_LIMITS.columns }, (_, index) => ({ name: `c${index}`, type: "string" })),
+      rows: Array.from({ length: TABLE_LIMITS.rows }, () => Object.fromEntries(Array.from({ length: TABLE_LIMITS.columns }, (_, index) => [`c${index}`, "x".repeat(TABLE_LIMITS.cell)]))),
+    }
+    const checked = checkOutput("table", oversized)
+    assert.equal(checked.ok, false)
+    if (!checked.ok) assert.match(checked.problems.join("\n"), new RegExp(`at most ${TABLE_LIMITS.maxBytes} bytes`))
   })
 
   test("checks the rules a shape cannot say: progress within its maximum, exactly one image source", () => {
@@ -90,6 +150,11 @@ describe("the output registry", () => {
     for (const [name, output] of Object.entries(OUTPUTS)) {
       assert.equal(output.name, `output.${name}`)
       assert.equal(output.jsonSchema()["type"], "object")
+    }
+    const tableSchema = OUTPUTS.table.jsonSchema()
+    const properties = tableSchema["properties"] as Record<string, unknown>
+    for (const field of ["columns", "rows", "asOf", "truncated", "provenance", "dryRun", "bytesEstimated", "rowCount", "notice"]) {
+      assert.ok(Object.hasOwn(properties, field), `output.table publishes ${field}`)
     }
   })
 })

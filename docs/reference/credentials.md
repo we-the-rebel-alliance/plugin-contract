@@ -33,6 +33,17 @@ const connector = await connectorToken("slack", {
 1. **Managed host:** When `OPENCODE_RESOURCE_TOKEN_URL` / `resourceTokenEndpoint` or a `globalThis` bridge (`Symbol.for("opencode.plugin.resourceToken")`) is present, the host supplies short-lived single-audience tokens while keeping long-lived host keys outside the engine process. When `OPENCODE_RESOURCE_TOKEN_URL` is set in the environment without `OPENCODE_RESOURCE_TOKEN_AUTH` and a sealed `globalThis` bridge (`Symbol.for("opencode.plugin.resourceToken")`) exists, `resourceToken` prefers the neutral bridge rather than sending an unauthenticated HTTP request. Likewise, `OPENCODE_CONNECTOR_TOKEN_URL` or `Symbol.for("opencode.plugin.connectorToken")` supplies short-lived third-party connector access tokens (`connectorToken`). Managed-host accessors are exclusive: a host refusal never falls back to the standalone `/connect` credential.
 2. **Standalone OpenCode:** When no managed host backend is active, `resourceToken` and `connectorToken` resolve from OpenCode's own `ctx.integration.connection` store (or `oidcToken` / configured `token` / `tokenFile` for `resourceToken`).
 
+## Migration from v0.7.0
+
+`v0.8.0` removes the deprecated legacy identity symbol alias from `resourceToken` and `createResourceTokenAccessor`:
+`LEGACY_IDENTITY_ACCESSOR_SYMBOL`, the `allowLegacyAlias` option, the `"legacy-alias"` option value and the
+`identityAccessor` fallback are gone. A plugin on `v0.8.0` needs no compatibility option. Managed hosts supply the
+neutral `OPENCODE_RESOURCE_TOKEN_URL` broker or the `Symbol.for("opencode.plugin.resourceToken")` bridge, and
+standalone OpenCode resolves through `ctx.integration.connection`. Downstream plugins such as `model-plugin` and
+`nova-plugin` therefore remove any `allowLegacyAlias` or `identityAccessor` setting, pin `plugin-contract` to `v0.8.0`,
+and validate their conformance fixtures against the `v0.8.0` manifest and output schemas. A stale option is ignored
+rather than read as an alias, so a migration fixture should prove the neutral backend answers without it.
+
 ## Connector classes
 
 | Class | Kinds | What the broker returns |

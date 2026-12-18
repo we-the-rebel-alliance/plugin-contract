@@ -42,6 +42,21 @@ const item = {
  */
 export const IMAGE_DATA_URI_MAX = 1024 * 1024 - 4 * 1024
 
+/** The column types an analytical `table` column names. */
+export const TABLE_COLUMN_TYPES = ["string", "number", "integer", "boolean", "date", "date-time", "json"] as const
+
+/**
+ * The bounds of a `table` snapshot. The registry grows rather than narrows, so these bounds are wider than the first
+ * display table (8 columns, 100 rows and 200 characters a cell) and still bounded: a source's `maxBytes` (64 KB by
+ * default, 1 MB at most) caps the whole answer, and `maxBytes` below caps the table's own JSON.
+ */
+export const TABLE_LIMITS = {
+  columns: 32,
+  rows: 500,
+  cell: 4096,
+  maxBytes: 1024 * 1024,
+} as const
+
 const agenda = z
   .object({
     items: z
@@ -198,15 +213,42 @@ const thread = z
   })
   .strict()
 
-const table = z
+const tableKey = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/)
+const tableColumns = z.union([
+  z.object({ key: tableKey, label: text(40) }).strict(),
+  z.object({ name: tableKey, type: z.enum(TABLE_COLUMN_TYPES), label: text(40).optional() }).strict(),
+])
+const tableCell = z.union([text(TABLE_LIMITS.cell), z.number().finite(), z.boolean(), z.null()])
+const tableProvenance = z
   .object({
-    columns: z
-      .array(z.object({ key: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), label: text(40) }).strict())
-      .min(1)
-      .max(8),
-    rows: z.array(z.record(z.string(), z.union([text(200), z.number().finite(), z.boolean(), z.null()]))).max(100),
+    manifestSha256: z.string().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+    sqlHash: z.string().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+    recipeId: z.string().min(1).max(200).optional(),
   })
   .strict()
+
+const table = z
+  .object({
+    columns: z.array(tableColumns).min(1).max(TABLE_LIMITS.columns),
+    rows: z.array(z.record(z.string(), tableCell)).max(TABLE_LIMITS.rows),
+    asOf: timestamp.optional(),
+    truncated: z.boolean().optional(),
+    provenance: tableProvenance.optional(),
+    dryRun: z.boolean().optional(),
+    bytesEstimated: z.number().int().nonnegative().max(TABLE_LIMITS.maxBytes).optional(),
+    rowCount: z.number().int().nonnegative().optional(),
+    notice: text(300).optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.dryRun === true && value.rows.length > 0) {
+      context.addIssue({ code: "custom", path: ["rows"], message: "a dry run carries no rows" })
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(value)).length
+    if (bytes > TABLE_LIMITS.maxBytes) {
+      context.addIssue({ code: "custom", path: [], message: `must be at most ${TABLE_LIMITS.maxBytes} bytes of JSON` })
+    }
+  })
 
 const record = z
   .object({
