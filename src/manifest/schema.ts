@@ -112,15 +112,16 @@ const host = z
   })
   .describe("The OpenCode range, and the releases the plugin was tested on.")
 
-/** A released OpenCode version, such as `2.5.1`: three numbers, no pre-release suffix. */
+/** A released OpenCode version, such as `2.6.4`: three numbers, no pre-release suffix. */
 const RELEASE = /^\d+\.\d+\.\d+$/
-const HISTORICAL_OPENCODE_RANGES = [">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"] as const
+const HISTORICAL_OPENCODE_RANGES = [">=2.4.5 <2.6.0", ">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"] as const
 
 function hostInDeclaredRange(range: string, version: string): boolean {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version))
   if (match === null) return false
   const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])]
   if (range === OPENCODE_RANGE) return hostInRange(version)
+  if (range === ">=2.4.5 <2.6.0") return (major === 2 && minor === 5 && patch >= 1) || (major === 2 && minor === 4 && patch >= 5)
   if (range === ">=2.5.1 <2.6.0") return major === 2 && minor === 5 && patch >= 1
   if (range === ">=2.4.1 <2.5.0") return major === 2 && minor === 4 && patch >= 1
   return false
@@ -139,6 +140,7 @@ const hostHistorical = z
       z.literal(OPENCODE_RANGE),
       z.literal(HISTORICAL_OPENCODE_RANGES[0]),
       z.literal(HISTORICAL_OPENCODE_RANGES[1]),
+      z.literal(HISTORICAL_OPENCODE_RANGES[2]),
     ], { error: `must be "${OPENCODE_RANGE}" or a prior contract range` }),
     tested: z.array(z.string().min(1).max(40)).min(1).describe("The OpenCode releases CI ran, each inside the declared range."),
   })

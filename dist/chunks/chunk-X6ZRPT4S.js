@@ -1,15 +1,15 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
 
 // src/manifest/types.ts
 var MANIFEST_VERSION = 1;
-var OPENCODE_RANGE = ">=2.4.5 <2.6.0";
-var TESTED_OPENCODE = "2.5.1";
-var FLOOR_OPENCODE = "2.4.5";
+var OPENCODE_RANGE = ">=2.5.1 <2.7.0";
+var TESTED_OPENCODE = "2.6.4";
+var FLOOR_OPENCODE = "2.5.1";
 function hostInRange(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version));
   if (match === null) return false;
   const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  return major === 2 && minor === 5 && patch >= 1 || major === 2 && minor === 4 && patch >= 5;
+  return major === 2 && minor === 6 || major === 2 && minor === 5 && patch >= 1;
 }
 var AUDIENCE_NAME = /^[a-z][a-z0-9._-]{0,63}$/;
 var AUDIENCES_LIMIT = 16;

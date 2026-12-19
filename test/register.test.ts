@@ -870,16 +870,16 @@ describe("register: door 3", () => {
 
 describe("register: the host gate", () => {
   test("a supported host starts; an unsupported one refuses with HOST_UNTESTED unless allowUntestedHost is set", () => {
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.5.1" }, options: {} }, demo))
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.5.9" } }, demo))
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.4.5" } }, demo), "2.4.5 is retained as a temporary 1-release compatibility floor")
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.6.4" }, options: {} }, demo))
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.6.9" } }, demo))
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.5.1" } }, demo), "2.5.1 is retained as a temporary 1-release compatibility floor")
     assert.throws(
-      () => assertHost({ app: { version: "2.6.0" }, options: {} }, demo),
-      /^Error: HOST_UNTESTED: demo supports >=2\.4\.5 <2\.6\.0, and OpenCode 2\.6\.0 is outside it\. Next step: install OpenCode 2\.5\.1, or set allowUntestedHost\.$/,
+      () => assertHost({ app: { version: "2.7.0" }, options: {} }, demo),
+      /^Error: HOST_UNTESTED: demo supports >=2\.5\.1 <2\.7\.0, and OpenCode 2\.7\.0 is outside it\. Next step: install OpenCode 2\.6\.4, or set allowUntestedHost\.$/,
     )
     assert.throws(() => assertHost({ app: { version: "2.5.0" } }, demo), /HOST_UNTESTED/)
-    assert.throws(() => assertHost({ app: { version: "2.4.4" } }, demo), /HOST_UNTESTED/)
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.6.0" }, options: { allowUntestedHost: true } }, demo))
+    assert.throws(() => assertHost({ app: { version: "2.4.5" } }, demo), /HOST_UNTESTED/)
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.7.0" }, options: { allowUntestedHost: true } }, demo))
   })
 })
 

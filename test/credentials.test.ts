@@ -825,6 +825,13 @@ describe("connectorToken(kind)", () => {
         assert.deepEqual(ok.value.grantedScopes, ["https://www.googleapis.com/auth/gmail.readonly"])
       }
       assert.equal(seen[0]?.auth, "Bearer engine_auth_1")
+      assert.deepEqual(seen[0]?.payload, {
+        kind: "gws",
+        scope: "https://www.googleapis.com/auth/gmail.readonly",
+      })
+      assert.equal(Object.hasOwn(seen[0]?.payload as Record<string, unknown>, "connector"), false)
+      assert.equal(Object.hasOwn(seen[0]?.payload as Record<string, unknown>, "account"), false)
+      assert.equal(Object.hasOwn(seen[0]?.payload as Record<string, unknown>, "scopes"), false)
 
       status = 401
       const unauth = await connectorToken("gws", { endpoint })
@@ -960,6 +967,46 @@ describe("connectorToken(kind)", () => {
     } finally {
       clearGlobalBridges()
       await reg.dispose()
+    }
+  })
+
+  test("normalises millisecond expiresAt to seconds and preserves 403/503 status codes on resourceToken bridge errors", async () => {
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const tok = `tok_ms_${"d".repeat(16)}`
+    try {
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        token: async () => ({ accessToken: tok, expiresAt: 1_797_639_000_000 }),
+      }
+      const normalised = await resourceToken("models", { manifest: withAudiences(["models"]) })
+      assert.equal(normalised.ok, true)
+      if (normalised.ok) {
+        assert.equal(normalised.value.expiresAt, 1_797_639_000)
+      }
+
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        resourceToken: async () => {
+          throw Object.assign(new Error("forbidden raw secretBearer_leak"), { status: 403 })
+        },
+      }
+      const denied = await resourceToken("models", { manifest: withAudiences(["models"]) })
+      assert.equal(denied.ok, false)
+      if (!denied.ok) {
+        assert.equal(denied.code, "PERMISSION_DENIED")
+        assert.equal(denied.message.includes("secretBearer_leak"), false)
+      }
+
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        resourceToken: async () => {
+          throw Object.assign(new Error("upstream down"), { status: 503 })
+        },
+      }
+      const unavail = await resourceToken("models", { manifest: withAudiences(["models"]) })
+      assert.equal(unavail.ok, false)
+      if (!unavail.ok) {
+        assert.equal(unavail.code, "UNAVAILABLE")
+      }
+    } finally {
+      clearGlobalBridges()
     }
   })
 })

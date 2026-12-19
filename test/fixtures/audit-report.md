@@ -2,7 +2,7 @@
 
 ## @we-the-rebel-alliance/harbour-plugin 0.0.0
 
-Manifest: sha256:39a8cbf3870b847ce7c64fc09e28c3f1f03df62c023b97edb369eda833f7c315
+Manifest: sha256:c41af9dc02beeb3908c683c9051bffb52d4a1de37e1c0c43330fba096b9be852
 Access: read-only
 
 ### Methods
@@ -27,7 +27,7 @@ No actions.
 
 ## @we-the-rebel-alliance/trellis-plugin 0.0.0
 
-Manifest: sha256:58105668f8e9bb37bbdb24b767ff7115252aa64e5dc2859d2c310a3c059c0368
+Manifest: sha256:bf99fe28b43e8308465de8aaffd4275fadc9d0d6636f257365a9b759ac0e22ec
 Access: ask-changes
 
 ### Methods
@@ -55,7 +55,7 @@ No actions.
 
 ## @we-the-rebel-alliance/glyph-plugin 0.0.0
 
-Manifest: sha256:6b9d706eb440b7ed6f25ba9a8c5dd4cfec9f849707469f8175d179a0d1b9176c
+Manifest: sha256:bb02b3628419eccb6b15c44290f2990a67566fefceeef6e569f692469645bec8
 Access: all
 
 ### Methods

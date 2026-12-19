@@ -88,11 +88,11 @@ describe("the manifest", () => {
 
   test("enforces the v0 host range and the tested release (D7)", () => {
     has(manifest((m) => (m.plugin.host.opencode = ">=2.4.1 <2.5.0")), "capabilities.plugin.host.opencode")
-    has(manifest((m) => (m.plugin.host.opencode = "^2.5.1")), "capabilities.plugin.host.opencode")
+    has(manifest((m) => (m.plugin.host.opencode = "^2.6.4")), "capabilities.plugin.host.opencode")
     has(manifest((m) => (m.plugin.host.tested = ["2.5.0"])), "capabilities.plugin.host.tested")
-    has(manifest((m) => (m.plugin.host.tested = ["2.5.1", "2.5.1"])), "capabilities.plugin.host.tested")
-    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.5.1", "2.4.5"]))), [])
-    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.5.1", "2.5.2"]))), [])
+    has(manifest((m) => (m.plugin.host.tested = ["2.6.4", "2.6.4"])), "capabilities.plugin.host.tested")
+    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.6.4", "2.5.1"]))), [])
+    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.6.4", "2.6.5"]))), [])
   })
 
   test("validates accounts.attribution (#172, #186)", () => {
@@ -127,14 +127,14 @@ describe("the manifest", () => {
     const current = manifest((m) => (m.plugin.host.tested = ["2.5.2"]))
     has(current, "capabilities.plugin.host.tested")
     assert.equal(checkManifest(current, { allowHistoricalTested: true }).ok, true)
-    for (const tested of [["2.6.0"], ["2.5"], ["2.5.1", "2.5.1"]]) {
+    for (const tested of [["2.7.0"], ["2.6"], ["2.6.4", "2.6.4"]]) {
       const bad = manifest((m) => (m.plugin.host.tested = tested))
       const checked = checkManifest(bad, { allowHistoricalTested: true })
       assert.equal(checked.ok, false, `${JSON.stringify(tested)} is refused`)
     }
     // The relaxation is the tested list alone: every other schema rule still applies.
     const stray = manifest((m) => {
-      m.plugin.host.tested = ["2.5.1"]
+      m.plugin.host.tested = ["2.6.4"]
       m.plugin.host.extra = true
     })
     assert.equal(checkManifest(stray, { allowHistoricalTested: true }).ok, false)
@@ -752,7 +752,7 @@ describe("canonical JSON and the manifest hash", () => {
   })
 
   test("a complete manifest's hash is pinned, so a change to the fixture is a change to the test", () => {
-    assert.equal(manifestHash(manifest()), "sha256:4af8de3d5036b081fe6e4309198fe99e81cfa3a74ef81f0684f7e71055702b55")
+    assert.equal(manifestHash(manifest()), "sha256:3a951de8d6adf91ad94d915e7d7474c3ac22601d7201ef2edbd6ca10a9a454b7")
   })
 
   test("hashes a snapshot's params, so a read-time input is part of what the person consents to", () => {

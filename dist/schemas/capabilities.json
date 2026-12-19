@@ -79,7 +79,7 @@
           "properties": {
             "opencode": {
               "type": "string",
-              "const": ">=2.4.5 <2.6.0"
+              "const": ">=2.5.1 <2.7.0"
             },
             "tested": {
               "minItems": 1,
@@ -89,7 +89,7 @@
                 "minLength": 1,
                 "maxLength": 40
               },
-              "description": "The OpenCode releases CI ran. It includes 2.5.1."
+              "description": "The OpenCode releases CI ran. It includes 2.6.4."
             }
           },
           "required": [

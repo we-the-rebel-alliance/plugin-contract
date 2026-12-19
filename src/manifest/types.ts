@@ -9,17 +9,17 @@
 /** The manifest's wire version. Independent of the package's semver (contract §4). */
 export const MANIFEST_VERSION = 1 as const
 
-/** The OpenCode range a v0 manifest declares (D7, #184, #186). Allows 2.5.1+ target and temporary 2.4.5 1-release floor. */
-export const OPENCODE_RANGE = ">=2.4.5 <2.6.0" as const
+/** The OpenCode range a v0 manifest declares (D7, #184, #186). Allows 2.6.4+ target and temporary 2.5.1 1-release floor. */
+export const OPENCODE_RANGE = ">=2.5.1 <2.7.0" as const
 
-/** The primary OpenCode release the v0 contract is built and tested against (D8, #184). */
-export const TESTED_OPENCODE = "2.5.1" as const
+/** The primary OpenCode release the v0 contract is built and tested against (D8). */
+export const TESTED_OPENCODE = "2.6.4" as const
 
-/** Temporary 1-release compatibility floor retained while host master transitions to v0.1.0 (#186). Removed in v0.7.0. */
-export const FLOOR_OPENCODE = "2.4.5" as const
+/** Temporary 1-release compatibility floor retained while hosts upgrade from 2.5.1 to 2.6.4. */
+export const FLOOR_OPENCODE = "2.5.1" as const
 
 /**
- * True when `version` is inside the v0 OpenCode range (`>=2.5.1 <2.6.0`, plus the temporary `2.4.5` 1-release floor).
+ * True when `version` is inside the v0 OpenCode range (`>=2.6.4 <2.7.0`, plus the temporary `2.5.1` 1-release floor).
  * A plugin refuses to start outside it with `HOST_UNTESTED`, unless `allowUntestedHost` is set. The conformance kit's
  * unsupported-host check and `register`'s `assertHost` both read this one predicate.
  */
@@ -27,7 +27,7 @@ export function hostInRange(version: string): boolean {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version))
   if (match === null) return false
   const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  return (major === 2 && minor === 5 && patch >= 1) || (major === 2 && minor === 4 && patch >= 5)
+  return (major === 2 && minor === 6) || (major === 2 && minor === 5 && patch >= 1)
 }
 
 /** A service audience a plugin requests short-lived resource tokens for (decision 0055). */

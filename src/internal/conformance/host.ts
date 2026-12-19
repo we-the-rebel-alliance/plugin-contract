@@ -27,15 +27,15 @@ import { error, warning, type Finding } from "./report.ts"
 import { telemetryFindings, telemetryStart } from "./telemetry.ts"
 
 /** The primary release the contract is built and tested against. */
-export const SUPPORTED_HOST = "2.5.1"
+export const SUPPORTED_HOST = "2.6.4"
 
-/** Temporary 1-release compatibility floor while host master cuts over to v0.1.0 (#186). */
-export const FLOOR_HOST = "2.4.5"
+/** Temporary 1-release compatibility floor while hosts upgrade from 2.5.1 to 2.6.4. */
+export const FLOOR_HOST = "2.5.1"
 
 /** The first release outside the v0 range, for the unsupported-host check. */
-export const UNSUPPORTED_HOST = "2.6.0"
+export const UNSUPPORTED_HOST = "2.7.0"
 
-/** The Node major a real host needs: `@opencode/sdk` 2.5.1 uses `await using`. */
+/** The Node major a real host needs: `@opencode/sdk` 2.6.4 uses `await using`. */
 const nodeMajor = Number(process.versions.node.split(".")[0])
 
 /** The runtime's real-host problem, or undefined when T1 can run. Bun parses `await using` too. */
@@ -100,7 +100,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
         findings: [
           dependency === undefined
             ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." })
-            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.5.1 as a devDependency and run T1 again.` }),
+            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.4 as a devDependency and run T1 again.` }),
         ],
       }
     }

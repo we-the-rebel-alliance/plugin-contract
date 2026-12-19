@@ -1,12 +1,12 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-M3HM2FID.js";
+} from "./chunk-XNEYZJB4.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-OZNZIZAI.js";
+} from "./chunk-DU6SVGCV.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
@@ -14,7 +14,7 @@ import {
   URL_SCHEMES_MAX,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-VPCRYIPG.js";
+} from "./chunk-WQZBRNDP.js";
 import {
   _enum,
   array,
@@ -30,7 +30,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-L672GPZW.js";
+} from "./chunk-T3GECWIT.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -57,7 +57,7 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunk-XKBZ4F6P.js";
+} from "./chunk-X6ZRPT4S.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -246,12 +246,13 @@ var host = strictObject({
   if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" });
 }).describe("The OpenCode range, and the releases the plugin was tested on.");
 var RELEASE = /^\d+\.\d+\.\d+$/;
-var HISTORICAL_OPENCODE_RANGES = [">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"];
+var HISTORICAL_OPENCODE_RANGES = [">=2.4.5 <2.6.0", ">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"];
 function hostInDeclaredRange(range, version) {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version));
   if (match === null) return false;
   const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
   if (range === OPENCODE_RANGE) return hostInRange(version);
+  if (range === ">=2.4.5 <2.6.0") return major === 2 && minor === 5 && patch >= 1 || major === 2 && minor === 4 && patch >= 5;
   if (range === ">=2.5.1 <2.6.0") return major === 2 && minor === 5 && patch >= 1;
   if (range === ">=2.4.1 <2.5.0") return major === 2 && minor === 4 && patch >= 1;
   return false;
@@ -260,7 +261,8 @@ var hostHistorical = strictObject({
   opencode: union([
     literal(OPENCODE_RANGE),
     literal(HISTORICAL_OPENCODE_RANGES[0]),
-    literal(HISTORICAL_OPENCODE_RANGES[1])
+    literal(HISTORICAL_OPENCODE_RANGES[1]),
+    literal(HISTORICAL_OPENCODE_RANGES[2])
   ], { error: `must be "${OPENCODE_RANGE}" or a prior contract range` }),
   tested: array(string().min(1).max(40)).min(1).describe("The OpenCode releases CI ran, each inside the declared range.")
 }).superRefine((value, context) => {

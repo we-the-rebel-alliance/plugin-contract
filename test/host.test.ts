@@ -77,8 +77,8 @@ async function waitFor<T>(read: () => Promise<T | undefined>, label: string, tim
 const nodeMajor = Number(process.versions.node.split(".")[0])
 const skipHost = nodeMajor < 24 ? "the embedded host needs Node 24's explicit resource management (`await using`)" : false
 
-describe("the gate on the embedded OpenCode 2.5.1 host", () => {
-  test("a tool/Code Mode invocation and an RPC call each ask through ctx.permission.assert", { timeout: 30000, skip: skipHost }, async () => {
+describe("the gate on the embedded OpenCode 2.6.4 host", () => {
+  test("a tool/Code Mode invocation and an RPC call each ask through ctx.permission.assert", { timeout: 60000, skip: skipHost }, async () => {
     const { OpenCode } = await import("@opencode/sdk")
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-host-"))
     let captured: HostContext | undefined

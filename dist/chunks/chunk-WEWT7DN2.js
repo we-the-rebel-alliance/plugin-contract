@@ -1,13 +1,13 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
 import {
   traceHeaders
-} from "./chunk-NMTC6OIW.js";
+} from "./chunk-UYG23E6F.js";
 import {
   AUDIENCE_NAME
-} from "./chunk-XKBZ4F6P.js";
+} from "./chunk-X6ZRPT4S.js";
 import {
   secretKinds
-} from "./chunk-IPBRF5BA.js";
+} from "./chunk-ZIUVLJ4Q.js";
 
 // src/credentials.ts
 import { readFileSync } from "node:fs";
@@ -97,9 +97,9 @@ function parseTokenPayload(payload, audience, source, nowMs) {
   if (rawToken === void 0) return void 0;
   let expiresAt;
   if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
-    expiresAt = payload["expiresAt"];
+    expiresAt = payload["expiresAt"] > 1e12 ? Math.floor(payload["expiresAt"] / 1e3) : payload["expiresAt"];
   } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
-    expiresAt = payload["expires_at"];
+    expiresAt = payload["expires_at"] > 1e12 ? Math.floor(payload["expires_at"] / 1e3) : payload["expires_at"];
   } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
     expiresAt = Math.floor(nowMs / 1e3) + Math.max(0, Math.floor(payload["expires_in"]));
   }
@@ -237,7 +237,19 @@ async function resolveFromBridge(bridge, audience, account, options, source) {
       `the host could not issue a resource token for ${audience}`,
       "Sign in, or ask the host to grant this session access."
     );
-  } catch {
+  } catch (error) {
+    const status = plain(error) && typeof error["status"] === "number" ? error["status"] : void 0;
+    const rawCode = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : "";
+    const upper = rawCode.toUpperCase();
+    if (status === 403 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed") {
+      return fail("PERMISSION_DENIED", `the host denied a resource token for ${audience}`, "Ask your workspace administrator to allow this resource.");
+    }
+    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request") {
+      return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and options.");
+    }
+    if (status !== void 0 && status >= 500 || upper === "UNAVAILABLE" || rawCode === "unavailable") {
+      return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.");
+    }
     return fail(
       "NEEDS_SIGN_IN",
       `the host could not issue a resource token for ${audience}`,
@@ -427,9 +439,9 @@ function parseConnectorPayload(payload, kind, source, nowMs) {
   let expiresAt;
   let expiresIn;
   if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
-    expiresAt = payload["expiresAt"];
+    expiresAt = payload["expiresAt"] > 1e12 ? Math.floor(payload["expiresAt"] / 1e3) : payload["expiresAt"];
   } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
-    expiresAt = payload["expires_at"];
+    expiresAt = payload["expires_at"] > 1e12 ? Math.floor(payload["expires_at"] / 1e3) : payload["expires_at"];
   }
   if (typeof payload["expiresIn"] === "number" && Number.isFinite(payload["expiresIn"])) {
     expiresIn = Math.max(0, Math.floor(payload["expiresIn"]));
@@ -526,11 +538,8 @@ async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
       headers,
       body: JSON.stringify({
         kind,
-        connector: kind,
-        account,
         ...options.orgId === void 0 ? {} : { orgId: options.orgId },
         ...scope === void 0 ? {} : { scope },
-        ...options.scopes === void 0 ? {} : { scopes: options.scopes },
         ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
         ...options.forceRefresh === true ? { forceRefresh: true } : {}
       }),

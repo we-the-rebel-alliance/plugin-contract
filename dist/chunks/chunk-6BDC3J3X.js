@@ -1,26 +1,26 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
 import {
   createEvent,
   createEventLog
-} from "./chunk-WN5LZLD4.js";
+} from "./chunk-4S6VIIDY.js";
 import {
   DEFAULT_ALIAS,
   accountLabel,
   accountName,
   aliasProblem,
   isAlias
-} from "./chunk-UZ5MXFNL.js";
+} from "./chunk-WEWT7DN2.js";
 import {
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunk-NMTC6OIW.js";
+} from "./chunk-UYG23E6F.js";
 import {
   fromJSONSchema
-} from "./chunk-L672GPZW.js";
+} from "./chunk-T3GECWIT.js";
 import {
   secretKinds
-} from "./chunk-IPBRF5BA.js";
+} from "./chunk-ZIUVLJ4Q.js";
 
 // src/accounts/sign-in-page.ts
 var HTML_ESCAPES = {
