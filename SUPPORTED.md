@@ -85,7 +85,7 @@ Legend:
 | catalog | `catalog-plugin` | v0.0.4 | none | none | write | none | none | 6 | supported |
 | computer | `computer-plugin` | v0.0.1 | none | none | write | none | none | core | supported |
 | model | `model-plugin` | v0.0.4 | integration (profile per alias) | none | delete, admin | none | none | core | supported |
-| baku | `baku-plugin` | v0.0.2 | none | none | write, delete, export, admin | none | none | C | supported |
+| baku | `baku-plugin` | v0.0.6 | none | none | write, delete, export, admin | none | none | C | supported |
 | nova | `nova-plugin` | v0.0.6 | mcp (profile per alias) | none | write, admin | none | none | core | supported |
 
 ## Built on the company's MCP server
