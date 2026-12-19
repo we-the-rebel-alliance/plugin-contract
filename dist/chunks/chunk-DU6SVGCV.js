@@ -1,11 +1,11 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
 import {
   EXTENSION_NAME
-} from "./chunk-VPCRYIPG.js";
+} from "./chunk-WQZBRNDP.js";
 import {
   problemsOf,
   validator
-} from "./chunk-XNY2LZI4.js";
+} from "./chunk-KSKYD7IO.js";
 import {
   _enum,
   _null,
@@ -18,7 +18,7 @@ import {
   record,
   string,
   union
-} from "./chunk-L672GPZW.js";
+} from "./chunk-T3GECWIT.js";
 
 // src/outputs.ts
 var text = (max) => string().max(max);

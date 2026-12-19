@@ -26,14 +26,14 @@ publishes.
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.8.0` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.9.0` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from <https://publicsuffix.org/list/public_suffix_list.dat> on 2026-11-13 with no version pin. Its build and tests use
-  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, the host API it targets, pinned exactly in `devDependencies`
+  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.6.4, the host API it targets, pinned exactly in `devDependencies`
   and `package-lock.json` with their integrity digests, and the rest of its toolchain from npm, pinned the same way. Its
   workflows pin every action by commit and actionlint 1.7.12 by version, checked against its release's SHA-256
   checksums.
@@ -44,14 +44,14 @@ publishes.
 
 ### The line in code
 
-From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.5.1 host API, and the conformance kit
+From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.6.4 host API, and the conformance kit
 loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin or
 app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
 Node built-ins.
 
 The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
-`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.4.5 <2.6.0` (`2.5.1` primary target, with `2.4.5` retained as a temporary 1-release compatibility floor).
+`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.6.4 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor).
 
 ## 1. Principles
 
@@ -61,7 +61,7 @@ use them. It is greenfield at v0: no compatibility shims, no legacy aliases, not
 2. **Declare meaning, never placement.** A manifest says what a plugin reads and does, how risky each call is, and which accounts it serves.
    It never names an app. An app-only hint is allowed only as an `x-<app>` key, which every other app ignores and no
    app may require.
-3. **One implementation, wired doors.** Every method is written once and exposed through the wired doors (`register` wires agent tool, Code Mode, RPC and bus events; `accounts` wires vendor MCP servers, and OpenCode `2.5.1` handles MCP Events natively) (§9).
+3. **One implementation, wired doors.** Every method is written once and exposed through the wired doors (`register` wires agent tool, Code Mode, RPC and bus events; `accounts` wires vendor MCP servers, and OpenCode `2.6.4` handles MCP Events natively) (§9).
 4. **Consent is the unit of trust; OpenCode enforces it.** A grant compiles to OpenCode session rules. The plugin's
    `access` option is the ceiling. Hosts and brokers may only narrow.
    - A host shows a person's sign-in choice and may preselect it. It never answers it for them; its own settings answer
@@ -130,7 +130,7 @@ again. Nothing said over RPC is trusted as a manifest.
     "summary": "Gmail, Calendar, Drive, Docs and Sheets.",
     "vendor": { "id": "google", "name": "Google", "domain": "google.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.4.5 <2.6.0", "tested": ["2.5.1"] }
+    "host": { "opencode": ">=2.6.4 <2.7.0", "tested": ["2.6.4"] }
   },
   "accounts": {
     "via": "integration",
@@ -415,10 +415,10 @@ is how a person and a reviewer read it.
 | 2 | Code Mode and automations | scripts, automations | `tools.<name>.<method>(…)` |
 | 3 | RPC | apps, scripts, the catalogue | `POST /api/rpc/<name>/<method>` with `{ sessionID, input }`, run under that session's rules |
 | 4 | Bus | apps | `rpc.<name>.<event>` on `/api/event` (§10) |
-| 5 | MCP & MCP Events | agents, event automations | `accounts` (`ctx.mcp.transform`) registers vendor MCP servers; OpenCode `2.5.1` delivers `experimental.mcp.event` natively |
+| 5 | MCP & MCP Events | agents, event automations | `accounts` (`ctx.mcp.transform`) registers vendor MCP servers; OpenCode `2.6.4` delivers `experimental.mcp.event` natively |
 
 `register(ctx, manifest, handlers)` in the library wires doors 1 to 3 (agent tool, Code Mode and RPC) plus the bus writer (door 4) from one handler table. It checks input and output
-against the manifest, resolves the account, asserts permissions on `<alias>:<operation>` (so OpenCode `policies` and session rules apply across every door), and maps errors. No plugin writes door code. There is no separate contract policy vocabulary: OpenCode's native `policies` statements are the vocabulary. Confined Code Mode scripts run on pinned `psychoscript` (`0.16.0`, Rust `0.9.0`) with host functions only.
+against the manifest, resolves the account, asserts permissions on `<alias>:<operation>` (so OpenCode `policies` and session rules apply across every door), and maps errors. No plugin writes door code. There is no separate contract policy vocabulary: OpenCode's native `policies` statements are the vocabulary. Confined Code Mode scripts run on pinned `psychoscript` (`0.20.0`, Rust `0.9.0`) with host functions only.
 A handler may answer `{ content, metadata? }`: the tool shows `content` as its text and keeps `metadata` as the tool's
 metadata, while every other answer keeps the default text, itself for a string and its JSON otherwise. The answer still
 passes the same gate, access rules and grants, and over RPC it comes back as the same object.

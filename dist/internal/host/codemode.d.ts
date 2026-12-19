@@ -8,9 +8,9 @@
  */
 /** Pinned Psychoscript runtime versions for confined Code Mode execution (`#186`). */
 export declare const PSYCHOSCRIPT_PIN: Readonly<{
-    readonly npm: "0.16.0";
+    readonly npm: "0.20.0";
     readonly rust: "0.9.0";
-    readonly opencode: "2.5.1";
+    readonly opencode: "2.6.4";
 }>;
 /** Confined scripting invariants enforced by Psychoscript: no ambient network, filesystem or eval. */
 export declare const PSYCHOSCRIPT_CONFINEMENT: {

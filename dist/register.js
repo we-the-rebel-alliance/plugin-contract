@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,55 +6,55 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-OKVQPGNL.js";
+} from "./chunks/chunk-H53A66GD.js";
 import {
   verifyGrant
-} from "./chunks/chunk-CDZ5NW4D.js";
-import "./chunks/chunk-ZMSVFAT4.js";
+} from "./chunks/chunk-73XR4RKK.js";
+import "./chunks/chunk-ENCU6XYQ.js";
 import {
   shortfallOf
-} from "./chunks/chunk-DGEYPFKF.js";
+} from "./chunks/chunk-S7KLDZD3.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-OMMN3X2E.js";
+} from "./chunks/chunk-AM6GIU3F.js";
 import {
   manifestHash
-} from "./chunks/chunk-JIXAT3CQ.js";
-import "./chunks/chunk-M3HM2FID.js";
-import "./chunks/chunk-OZNZIZAI.js";
+} from "./chunks/chunk-4RLINWTY.js";
+import "./chunks/chunk-XNEYZJB4.js";
+import "./chunks/chunk-DU6SVGCV.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-VPCRYIPG.js";
-import "./chunks/chunk-ATKTTBRQ.js";
+} from "./chunks/chunk-WQZBRNDP.js";
+import "./chunks/chunk-HVKNNERV.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-MEVCA257.js";
+} from "./chunks/chunk-6BDC3J3X.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-WN5LZLD4.js";
+} from "./chunks/chunk-4S6VIIDY.js";
 import {
   DEFAULT_ALIAS,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-UZ5MXFNL.js";
+} from "./chunks/chunk-WEWT7DN2.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-NMTC6OIW.js";
+} from "./chunks/chunk-UYG23E6F.js";
 import {
   problemsOf
-} from "./chunks/chunk-XNY2LZI4.js";
+} from "./chunks/chunk-KSKYD7IO.js";
 import {
   array,
   fromJSONSchema,
@@ -63,15 +63,15 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-L672GPZW.js";
+} from "./chunks/chunk-T3GECWIT.js";
 import {
   MAX_BYTES_DEFAULT,
   hostInRange
-} from "./chunks/chunk-XKBZ4F6P.js";
+} from "./chunks/chunk-X6ZRPT4S.js";
 import {
   secretKinds
-} from "./chunks/chunk-IPBRF5BA.js";
-import "./chunks/chunk-EGQGHQDH.js";
+} from "./chunks/chunk-ZIUVLJ4Q.js";
+import "./chunks/chunk-LLGTYD67.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
@@ -1743,7 +1743,7 @@ async function register(context, manifest, handlers, wiring = {}) {
 function assertHost(context, manifest) {
   if (hostInRange(context.app.version) || context.options?.["allowUntestedHost"] === true) return;
   throw new Error(
-    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.5.1, or set allowUntestedHost.`
+    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.6.4, or set allowUntestedHost.`
   );
 }
 export {

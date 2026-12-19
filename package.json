@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/plugin-contract",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "The contract between OpenCode plugins and the apps that use them: one manifest, one data model, one error table, and the library that reads all three.",
   "license": "MIT",
   "bin": {
@@ -134,13 +134,13 @@
   },
   "devDependencies": {
     "@anomaly/tear": "0.3.1",
-    "@opencode/plugin": "2.5.1",
-    "@opencode/sdk": "2.5.1",
-    "@opencode/server": "2.5.1",
+    "@opencode/plugin": "^2.6.4",
+    "@opencode/sdk": "^2.6.4",
+    "@opencode/server": "^2.6.4",
     "@types/node": "24.19.2",
     "effect": "4.1.0",
     "esbuild": "0.28.2",
-    "psychoscript": "0.16.0",
+    "psychoscript": "^0.20.0",
     "typescript": "5.9.3",
     "zod": "4.6.7"
   },

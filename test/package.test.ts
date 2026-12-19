@@ -7,10 +7,10 @@ import { validator } from "../src/internal/validator.ts"
 import * as z from "zod"
 
 describe("the package", () => {
-  test("is @we-the-rebel-alliance/plugin-contract at 0.8.0, and exports outputs and credentials", () => {
+  test("is @we-the-rebel-alliance/plugin-contract at 0.9.0, and exports outputs and credentials", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
     assert.equal(pkg.name, "@we-the-rebel-alliance/plugin-contract")
-    assert.equal(pkg.version, "0.8.0")
+    assert.equal(pkg.version, "0.9.0")
     assert.equal(pkg.repository.url, "git+https://github.com/we-the-rebel-alliance/plugin-contract.git")
     assert.deepEqual(pkg.exports["./outputs"], { types: "./dist/outputs.d.ts", default: "./dist/outputs.js" })
     assert.deepEqual(pkg.exports["./catalog"], { types: "./dist/catalog.d.ts", default: "./dist/catalog.js" })
@@ -20,7 +20,7 @@ describe("the package", () => {
     assert.equal(pkg.exports["./broker-client"], undefined)
   })
 
-  test("pins Psychoscript 0.16.0 matching OpenCode 2.5.1 @opencode/codemode", () => {
+  test("pins Psychoscript 0.20.0 matching OpenCode 2.6.4 @opencode/codemode", () => {
     const psycho = JSON.parse(readFileSync(new URL("../node_modules/psychoscript/package.json", import.meta.url), "utf8"))
     const codemode = JSON.parse(readFileSync(new URL("../node_modules/@opencode/codemode/package.json", import.meta.url), "utf8"))
     assert.equal(psycho.version, PSYCHOSCRIPT_PIN.npm)

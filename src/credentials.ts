@@ -229,9 +229,9 @@ function parseTokenPayload(
   if (rawToken === undefined) return undefined
   let expiresAt: number | undefined
   if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
-    expiresAt = payload["expiresAt"]
+    expiresAt = payload["expiresAt"] > 1e12 ? Math.floor(payload["expiresAt"] / 1000) : payload["expiresAt"]
   } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
-    expiresAt = payload["expires_at"]
+    expiresAt = payload["expires_at"] > 1e12 ? Math.floor(payload["expires_at"] / 1000) : payload["expires_at"]
   } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
     expiresAt = Math.floor(nowMs / 1000) + Math.max(0, Math.floor(payload["expires_in"]))
   }
@@ -392,8 +392,20 @@ async function resolveFromBridge(
       `the host could not issue a resource token for ${audience}`,
       "Sign in, or ask the host to grant this session access.",
     )
-  } catch {
-    // A bridge's own error text can carry a secret; return a clean contract refusal without leaking it.
+  } catch (error) {
+    // A bridge's own error text can carry a secret; classify strictly by status/code without echoing raw error messages.
+    const status = plain(error) && typeof error["status"] === "number" ? error["status"] : undefined
+    const rawCode = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : ""
+    const upper = rawCode.toUpperCase()
+    if (status === 403 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed") {
+      return fail("PERMISSION_DENIED", `the host denied a resource token for ${audience}`, "Ask your workspace administrator to allow this resource.")
+    }
+    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request") {
+      return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and options.")
+    }
+    if ((status !== undefined && status >= 500) || upper === "UNAVAILABLE" || rawCode === "unavailable") {
+      return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.")
+    }
     return fail(
       "NEEDS_SIGN_IN",
       `the host could not issue a resource token for ${audience}`,
@@ -730,9 +742,9 @@ function parseConnectorPayload(
   let expiresAt: number | undefined
   let expiresIn: number | undefined
   if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
-    expiresAt = payload["expiresAt"]
+    expiresAt = payload["expiresAt"] > 1e12 ? Math.floor(payload["expiresAt"] / 1000) : payload["expiresAt"]
   } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
-    expiresAt = payload["expires_at"]
+    expiresAt = payload["expires_at"] > 1e12 ? Math.floor(payload["expires_at"] / 1000) : payload["expires_at"]
   }
   if (typeof payload["expiresIn"] === "number" && Number.isFinite(payload["expiresIn"])) {
     expiresIn = Math.max(0, Math.floor(payload["expiresIn"]))
@@ -877,11 +889,8 @@ async function resolveConnectorFromEndpoint(
       headers,
       body: JSON.stringify({
         kind,
-        connector: kind,
-        account,
         ...(options.orgId === undefined ? {} : { orgId: options.orgId }),
         ...(scope === undefined ? {} : { scope }),
-        ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
         ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
         ...(options.forceRefresh === true ? { forceRefresh: true } : {}),
       }),

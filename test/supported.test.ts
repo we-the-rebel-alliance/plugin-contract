@@ -109,7 +109,7 @@ describe("the SUPPORTED.md matrix", () => {
   })
 
   test("names the contract version every row was read at", () => {
-    assert.match(matrix, /^Contract: `plugin-contract` \*\*v0\.6\.0\*\*\./m)
+    assert.match(matrix, /^Contract: `plugin-contract` \*\*v0\.9\.0\*\*\./m)
   })
 
   test("every row names a released tag", () => {

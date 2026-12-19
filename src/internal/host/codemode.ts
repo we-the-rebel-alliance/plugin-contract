@@ -9,9 +9,9 @@
 
 /** Pinned Psychoscript runtime versions for confined Code Mode execution (`#186`). */
 export const PSYCHOSCRIPT_PIN = Object.freeze({
-  npm: "0.16.0",
+  npm: "0.20.0",
   rust: "0.9.0",
-  opencode: "2.5.1",
+  opencode: "2.6.4",
 } as const)
 
 /** Confined scripting invariants enforced by Psychoscript: no ambient network, filesystem or eval. */

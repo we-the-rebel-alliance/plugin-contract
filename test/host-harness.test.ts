@@ -151,9 +151,21 @@ describe("the host harness's real 2.4 types", () => {
   })
 })
 
+const nodeMajor = Number(process.versions.node.split(".")[0])
+const skipPsychoscriptRuntime = nodeMajor < 24 ? "psychoscript 0.20.0 requires Node 24+ (Float16Array)" : false
+
 describe("Psychoscript confinement (#186)", () => {
-  test("pinned Psychoscript script can call only declared host functions and cannot reach network, fs, process, or eval", async () => {
-    assert.equal(PSYCHOSCRIPT_PIN.npm, "0.16.0")
+  test("declares pinned Psychoscript 0.20.0 confinement metadata", () => {
+    assert.equal(PSYCHOSCRIPT_PIN.npm, "0.20.0")
+    assert.equal(PSYCHOSCRIPT_PIN.rust, "0.9.0")
+    assert.equal(PSYCHOSCRIPT_CONFINEMENT.hostFunctionsOnly, true)
+    for (const blockedGlobal of PSYCHOSCRIPT_CONFINEMENT.blockedGlobals) {
+      assert.equal(typeof blockedGlobal, "string")
+    }
+  })
+
+  test("pinned Psychoscript script can call only declared host functions and cannot reach network, fs, process, or eval", { skip: skipPsychoscriptRuntime }, async () => {
+    assert.equal(PSYCHOSCRIPT_PIN.npm, "0.20.0")
     assert.equal(PSYCHOSCRIPT_PIN.rust, "0.9.0")
     const { Host, Runtime } = await import("psychoscript")
     const runtime = Runtime.make({
@@ -169,7 +181,7 @@ describe("Psychoscript confinement (#186)", () => {
     assert.equal(allowed.ok, true)
     if (allowed.ok) assert.deepEqual(allowed.value, { pong: "ok" })
 
-    assert.equal(PSYCHOSCRIPT_PIN.npm, "0.16.0")
+    assert.equal(PSYCHOSCRIPT_PIN.npm, "0.20.0")
     assert.equal(PSYCHOSCRIPT_CONFINEMENT.hostFunctionsOnly, true)
     for (const blockedGlobal of PSYCHOSCRIPT_CONFINEMENT.blockedGlobals) {
       assert.equal(typeof blockedGlobal, "string")

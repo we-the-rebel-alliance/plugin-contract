@@ -4,6 +4,15 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.9.0] - 2026-12-19
+
+Upgrades the host matrix and SDK pins to stock OpenCode `2.6.4` (`a448ad5c1c124f63b3395a2099a9f19269282247`) with a temporary 1-release `2.5.1` compatibility floor, and fixes managed-host `connectorToken` / `resourceToken` wire parity:
+
+- **OpenCode `2.6.4` baseline with `2.5.1` 1-release floor:** `@opencode/plugin`, `@opencode/sdk`, and `@opencode/server` move from `2.5.1` to `2.6.4`, alongside `psychoscript@0.20.0` matching `@opencode/codemode@2.6.4`. `OPENCODE_RANGE` becomes `>=2.5.1 <2.7.0`, `TESTED_OPENCODE` / `SUPPORTED_HOST` become `"2.6.4"`, `FLOOR_OPENCODE` / `FLOOR_HOST` become `"2.5.1"`, and `UNSUPPORTED_HOST` becomes `"2.7.0"`. `HISTORICAL_OPENCODE_RANGES` retains `">=2.4.5 <2.6.0"` for `supported-check.mjs` while plugins upgrade.
+- **Table snapshot shape and signal metadata (`#209`):** includes `table` snapshot shape and structured `signal` event metadata on `master`.
+- **Managed-host `connectorToken` wire alignment (`./credentials`):** `resolveConnectorFromEndpoint` sends only fields accepted by Metal's `ConnectorTokenRequest` (`kind`, `orgId`, `scope`, `sessionID`, `forceRefresh`), removing `connector`, `account`, and `scopes` that triggered `400`/`422` rejections under `#[serde(deny_unknown_fields)]`.
+- **Bridge error classification and `expiresAt` normalisation (`./credentials`):** `resolveFromBridge` maps bridge `.status` / `.code` (`403` -> `PERMISSION_DENIED`, `400`/`422` -> `INPUT_INVALID`, `5xx` -> `UNAVAILABLE`) without leaking raw error text, and `parseTokenPayload` / `parseConnectorPayload` normalise millisecond `expiresAt` values (`> 1e12`) to Unix seconds.
+
 ## [0.8.0] - 2026-12-17
 
 - **Remove deprecated legacy identity symbol alias (`./credentials`, Decision 0055 §3):** removes `LEGACY_IDENTITY_ACCESSOR_SYMBOL`, `allowLegacyAlias`, `"legacy-alias"`, `deprecated`, and the `identityAccessor` fallback from `resourceToken()` so downstream plugins stop bundling the legacy symbol in `dist/index.js`. Managed hosts resolve strictly through the neutral `OPENCODE_RESOURCE_TOKEN_URL` / `Symbol.for("opencode.plugin.resourceToken")` backend.

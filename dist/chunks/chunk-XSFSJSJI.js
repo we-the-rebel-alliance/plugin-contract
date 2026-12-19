@@ -1,30 +1,30 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-CDZ5NW4D.js";
+} from "./chunk-73XR4RKK.js";
 import {
   acceptAnswer
-} from "./chunk-TNYCYEKB.js";
+} from "./chunk-ZDZGCDC7.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-OMMN3X2E.js";
+} from "./chunk-AM6GIU3F.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest,
   resolveSourceCategory
-} from "./chunk-JIXAT3CQ.js";
+} from "./chunk-4RLINWTY.js";
 import {
   paramSchemaProblems
-} from "./chunk-M3HM2FID.js";
+} from "./chunk-XNEYZJB4.js";
 import {
   checkOutput
-} from "./chunk-OZNZIZAI.js";
+} from "./chunk-DU6SVGCV.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -38,14 +38,14 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-VPCRYIPG.js";
+} from "./chunk-WQZBRNDP.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-MEVCA257.js";
+} from "./chunk-6BDC3J3X.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -54,27 +54,27 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-WN5LZLD4.js";
+} from "./chunk-4S6VIIDY.js";
 import {
   aliasProblem,
   isAlias
-} from "./chunk-UZ5MXFNL.js";
+} from "./chunk-WEWT7DN2.js";
 import {
   isTraceparent
-} from "./chunk-NMTC6OIW.js";
+} from "./chunk-UYG23E6F.js";
 import {
   fromJSONSchema
-} from "./chunk-L672GPZW.js";
+} from "./chunk-T3GECWIT.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
   OPENCODE_RANGE,
   SOURCE_CATEGORIES,
   hostInRange
-} from "./chunk-XKBZ4F6P.js";
+} from "./chunk-X6ZRPT4S.js";
 import {
   secretKinds
-} from "./chunk-IPBRF5BA.js";
+} from "./chunk-ZIUVLJ4Q.js";
 
 // src/conformance.ts
 import { resolve as resolve2 } from "node:path";
@@ -11231,9 +11231,9 @@ async function waitForActivation(options) {
 
 // src/internal/host/codemode.ts
 var PSYCHOSCRIPT_PIN = Object.freeze({
-  npm: "0.16.0",
+  npm: "0.20.0",
   rust: "0.9.0",
-  opencode: "2.5.1"
+  opencode: "2.6.4"
 });
 var PSYCHOSCRIPT_CONFINEMENT = Object.freeze({
   blockedGlobals: Object.freeze("fetch fs process Bun require import eval Function globalThis".split(" ")),
@@ -11419,7 +11419,7 @@ async function load(specifier) {
 }
 async function pluginEntry(directory) {
   const host = await load(PLUGIN_HOST);
-  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.5.1 as a devDependency, and run T1 again");
+  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.4 as a devDependency, and run T1 again");
   const resolved = host.resolve({ directory });
   if (resolved.server === void 0) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, 'add an exports["./server"] entry or an index.js to the plugin');
   return { entry: resolved.server, module: await host.load(resolved.server) };
@@ -11460,7 +11460,7 @@ async function createHost(options) {
   }
   const sdk = await load(SDK);
   if (sdk === void 0) {
-    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.5.1");
+    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.6.4");
   }
   const tools = [];
   const toolExecutors = /* @__PURE__ */ new Map();
@@ -12369,7 +12369,7 @@ async function telemetryFindings(manifest, run, start, directory) {
 }
 
 // src/internal/conformance/host.ts
-var UNSUPPORTED_HOST = "2.6.0";
+var UNSUPPORTED_HOST = "2.7.0";
 var nodeMajor = Number(process.versions.node.split(".")[0]);
 function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = process.versions.bun ?? null) {
   if (bunVersion !== null) return void 0;
@@ -12419,7 +12419,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
       return {
         run,
         findings: [
-          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.5.1 as a devDependency and run T1 again.` })
+          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.4 as a devDependency and run T1 again.` })
         ]
       };
     }
