@@ -1,6 +1,6 @@
 /**
  * `SUPPORTED.md` is the programme's claim at this contract version, and each row is the `plugin-kit supported` row for a
- * plugin's package at its listed tag. The table's shape, all 38 rows and the two MCP marks are pinned here, so a stale
+ * plugin's package at its listed tag. The table's shape, all 39 rows and the two MCP marks are pinned here, so a stale
  * cell or a wrong status fails the suite instead of going out as a claim.
  */
 import assert from "node:assert/strict"
@@ -55,6 +55,7 @@ const ROWS: Record<string, string[]> = {
   model: ["model","`model-plugin`","v0.0.4","integration (profile per alias)","none","delete, admin","none","none","core","supported"],
   baku: ["baku","`baku-plugin`","v0.0.2","none","none","write, delete, export, admin","none","none","C","supported"],
   nova: ["nova","`nova-plugin`","v0.0.6","mcp (profile per alias)","none","write, admin","none","none","core","supported"],
+  psychoengine: ["psychoengine","`psychoengine-plugin`","v0.0.0","none","none","write, send, delete, export, admin","none","none","C","supported"],
 }
 
 /** The rows of the table under `heading`, as cells, up to the next `stop` heading. */
@@ -77,12 +78,12 @@ function pluginRows(text: string): string[][] {
   return tableRows(text.split(MCP_HEADING)[0]!, "## Data sources", NOT_ON_CONTRACT)
 }
 
-const MCP_PLUGINS = ["affinity","artifacts","ashby","baku","bigquery","boxd","browse","catalog","charts","colab","computer","databricks","decisions","docusign","elevenlabs","engineering","github","granola","gws","inference","jira","linear","memory","messaging","metaview","model","notion","nova","openrouter","plaud","slack","specter","speech","tavily","telegram","utilities","wisprflow","x"]
+const MCP_PLUGINS = ["affinity","artifacts","ashby","baku","bigquery","boxd","browse","catalog","charts","colab","computer","databricks","decisions","docusign","elevenlabs","engineering","github","granola","gws","inference","jira","linear","memory","messaging","metaview","model","notion","nova","openrouter","plaud","psychoengine","slack","specter","speech","tavily","telegram","utilities","wisprflow","x"]
 const BUILT_ON = [
   "affinity", "ashby", "colab", "docusign", "elevenlabs", "github", "granola", "gws", "jira", "linear",
   "metaview", "notion", "openrouter", "plaud", "slack", "specter", "tavily", "wisprflow", "x",
 ]
-const NO_SERVER = ["artifacts", "baku", "bigquery", "boxd", "browse", "catalog", "charts", "computer", "databricks", "decisions", "engineering", "inference", "memory", "messaging", "model", "nova", "speech", "telegram", "utilities"]
+const NO_SERVER = ["artifacts", "baku", "bigquery", "boxd", "browse", "catalog", "charts", "computer", "databricks", "decisions", "engineering", "inference", "memory", "messaging", "model", "nova", "psychoengine", "speech", "telegram", "utilities"]
 
 const STATUSES = ["planned", "in progress", "supported", "failing"]
 
@@ -101,11 +102,11 @@ describe("the SUPPORTED.md matrix", () => {
     assert.deepEqual([...new Set(names)], names)
   })
 
-  test("lists all 38 plugins, including docusign, catalog, messaging, baku, nova and telegram", () => {
+  test("lists all 39 plugins, including docusign, catalog, messaging, baku, nova, psychoengine and telegram", () => {
     const names = pluginRows(matrix).map((cells) => cells[0] ?? "")
-    assert.equal(names.length, 38)
+    assert.equal(names.length, 39)
     assert.deepEqual([...names].sort(), MCP_PLUGINS)
-    for (const name of ["docusign", "catalog", "baku", "nova", "telegram"]) assert.equal(names.filter((found) => found === name).length, 1)
+    for (const name of ["docusign", "catalog", "baku", "nova", "psychoengine", "telegram"]) assert.equal(names.filter((found) => found === name).length, 1)
   })
 
   test("names the contract version every row was read at", () => {

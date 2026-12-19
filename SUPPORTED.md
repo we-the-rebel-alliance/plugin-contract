@@ -87,6 +87,7 @@ Legend:
 | model | `model-plugin` | v0.0.4 | integration (profile per alias) | none | delete, admin | none | none | core | supported |
 | baku | `baku-plugin` | v0.0.2 | none | none | write, delete, export, admin | none | none | C | supported |
 | nova | `nova-plugin` | v0.0.6 | mcp (profile per alias) | none | write, admin | none | none | core | supported |
+| psychoengine | `psychoengine-plugin` | v0.0.0 | none | none | write, send, delete, export, admin | none | none | C | supported |
 
 ## Built on the company's MCP server
 
@@ -131,6 +132,7 @@ Legend:
 | model | none (ours) | none | **no server to build on**: our own code |
 | baku | none (ours) | none | **no server to build on**: our own code |
 | nova | none (ours) | none | **no server to build on**: our own code |
+| psychoengine | none (ours) | none | **no server to build on**: our own code |
 
 ## Not on the contract
 | Repository (today) | Why |
