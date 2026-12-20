@@ -1,30 +1,30 @@
-// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.9.1. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-73XR4RKK.js";
+} from "./chunk-DG3EB6BD.js";
 import {
   acceptAnswer
-} from "./chunk-ZDZGCDC7.js";
+} from "./chunk-7DHKN4LT.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-AM6GIU3F.js";
+} from "./chunk-OFDCF622.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest,
   resolveSourceCategory
-} from "./chunk-4RLINWTY.js";
+} from "./chunk-7MR4ZZJK.js";
 import {
   paramSchemaProblems
-} from "./chunk-XNEYZJB4.js";
+} from "./chunk-BTZT2WFW.js";
 import {
   checkOutput
-} from "./chunk-DU6SVGCV.js";
+} from "./chunk-2YHMVTSD.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -38,14 +38,14 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-WQZBRNDP.js";
+} from "./chunk-2J42ABLK.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-6BDC3J3X.js";
+} from "./chunk-TNVSUA5T.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -54,27 +54,27 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-4S6VIIDY.js";
+} from "./chunk-QJ6OP4IG.js";
 import {
   aliasProblem,
   isAlias
-} from "./chunk-WEWT7DN2.js";
+} from "./chunk-EQRHUZF4.js";
 import {
   isTraceparent
-} from "./chunk-UYG23E6F.js";
+} from "./chunk-7U27TDXU.js";
 import {
   fromJSONSchema
-} from "./chunk-T3GECWIT.js";
+} from "./chunk-IGPJFRAJ.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
   OPENCODE_RANGE,
   SOURCE_CATEGORIES,
   hostInRange
-} from "./chunk-X6ZRPT4S.js";
+} from "./chunk-5MRRVBK4.js";
 import {
   secretKinds
-} from "./chunk-ZIUVLJ4Q.js";
+} from "./chunk-6WZRZJJW.js";
 
 // src/conformance.ts
 import { resolve as resolve2 } from "node:path";
