@@ -1,32 +1,32 @@
-// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
 import {
   acceptAnswer,
   checkReadRequest,
   failureFromError,
   read
-} from "./chunks/chunk-ZDZGCDC7.js";
-import "./chunks/chunk-WK5BM4CM.js";
-import "./chunks/chunk-SIYF2JKV.js";
-import "./chunks/chunk-S7KLDZD3.js";
-import "./chunks/chunk-AM6GIU3F.js";
+} from "./chunks/chunk-PLMMCH2Q.js";
+import "./chunks/chunk-OVU75PCI.js";
+import "./chunks/chunk-X7IZL4R7.js";
+import "./chunks/chunk-P6ALZEKV.js";
+import "./chunks/chunk-CSFD2ARU.js";
 import {
   readInstalledManifest
-} from "./chunks/chunk-4RLINWTY.js";
-import "./chunks/chunk-XNEYZJB4.js";
-import "./chunks/chunk-DU6SVGCV.js";
-import "./chunks/chunk-WQZBRNDP.js";
+} from "./chunks/chunk-3WTNO4I6.js";
+import "./chunks/chunk-RH6UXNGC.js";
+import "./chunks/chunk-QQR5Z7PL.js";
+import "./chunks/chunk-7RYBK6XZ.js";
 import {
   canonicalScope
-} from "./chunks/chunk-HVKNNERV.js";
-import "./chunks/chunk-6BDC3J3X.js";
-import "./chunks/chunk-4S6VIIDY.js";
-import "./chunks/chunk-WEWT7DN2.js";
-import "./chunks/chunk-UYG23E6F.js";
-import "./chunks/chunk-KSKYD7IO.js";
-import "./chunks/chunk-T3GECWIT.js";
-import "./chunks/chunk-X6ZRPT4S.js";
-import "./chunks/chunk-ZIUVLJ4Q.js";
-import "./chunks/chunk-LLGTYD67.js";
+} from "./chunks/chunk-HEBUU5BO.js";
+import "./chunks/chunk-GHTB75QG.js";
+import "./chunks/chunk-AFOVGCRD.js";
+import "./chunks/chunk-6ZTRXR7C.js";
+import "./chunks/chunk-UE6UUMRP.js";
+import "./chunks/chunk-T2TMOIKD.js";
+import "./chunks/chunk-LOQLGI5M.js";
+import "./chunks/chunk-QQIVT27X.js";
+import "./chunks/chunk-Y2ITSI22.js";
+import "./chunks/chunk-QCRHH557.js";
 
 // src/catalog/broker.ts
 function brokerRequest(request) {
