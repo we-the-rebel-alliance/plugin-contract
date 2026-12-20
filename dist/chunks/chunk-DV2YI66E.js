@@ -175,12 +175,24 @@ var principalSchema = strictObject({
   kind: _enum(["person", "agent", "service", "operator"]),
   id: string().min(1)
 });
+var grantBindingSchema = strictObject({
+  grant_id: string().min(1),
+  grant_rev: number().int().min(0)
+});
 var auditRecordZod = strictObject({
   chain: string().min(1),
   seq: number().int().min(1),
   at: string().regex(AT_PATTERN, { error: "must be an RFC 3339 UTC timestamp" }).refine(isEventTime, { error: "must be a valid instant" }),
   actor: principalSchema,
   on_behalf_of: principalSchema.nullable().optional(),
+  agent_id: string().min(1).nullable().optional(),
+  project_id: string().min(1).nullable().optional(),
+  project_role: _enum(["owner", "manage", "edit", "view"]).nullable().optional(),
+  session_id: string().min(1).nullable().optional(),
+  turn_id: string().min(1).nullable().optional(),
+  ask_id: string().min(1).nullable().optional(),
+  grants: array(grantBindingSchema).nullable().optional(),
+  claims_version: number().int().min(1).nullable().optional(),
   action: string().regex(ACTION_PATTERN, { error: "must be a dotted lowercase action such as plugin.demo.send" }),
   resource: strictObject({ type: string().min(1), id: string().min(1) }),
   outcome: _enum(["allowed", "denied", "failed"]),
@@ -888,7 +900,10 @@ var CALL_FIELDS = [
   { pointer: "/allowed_by", type: "string", class: "metadata" },
   { pointer: "/outcome", type: "string", class: "metadata" },
   { pointer: "/duration_ms", type: "number", class: "metadata" },
-  { pointer: "/intent", type: "string", class: "content" }
+  { pointer: "/intent", type: "string", class: "content" },
+  { pointer: "/agent_id", type: "string", class: "metadata" },
+  { pointer: "/project_id", type: "string", class: "personal", pseudonym: "ref" },
+  { pointer: "/project_role", type: "string", class: "metadata", enum: ["owner", "manage", "edit", "view"] }
 ];
 var ACCOUNT_FIELDS = [
   { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
@@ -926,7 +941,7 @@ var PLUGIN_CATALOGUE = freezeCatalogue({
         { pointer: "/problem_code", type: "string", class: "metadata", pattern: "^[a-z0-9_]{1,48}$" },
         { pointer: "/problem_path", type: "string", class: "metadata" },
         { pointer: "/problem_count", type: "number", class: "metadata" },
-        { pointer: "/unknown_keys", type: "array", class: "content" }
+        { pointer: "/unknown_key_count", type: "number", class: "metadata" }
       ]
     }
   ]

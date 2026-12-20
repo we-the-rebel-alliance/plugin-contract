@@ -24,8 +24,9 @@ export interface ValidationIssue {
     readonly keys?: readonly unknown[] | undefined;
 }
 /**
- * Extract closed `problem_code`, schema-declared `problem_path`, `problem_count`, and content-only `unknown_keys`
- * from Zod issues against a JSON Schema. Never leaks agent-invented keys into `problem_path`.
+ * Extract closed `problem_code`, schema-declared `problem_path`, `problem_count` and the count of undeclared keys from
+ * Zod issues against a JSON Schema. Undeclared key names are never recorded as typed (#206): a key name is caller
+ * text and could carry a secret, so only the count is kept.
  */
 export declare function extractInputProblem(schema: JsonSchema, issues: readonly ValidationIssue[]): InputProblem;
 /** Validate `value` against `schema`, returning sanitized `InputProblem` details on failure. */

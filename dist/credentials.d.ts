@@ -24,6 +24,10 @@ export interface ResourceToken {
     readonly audience: string;
     readonly source: ResourceTokenSource;
     readonly expiresAt?: number | undefined;
+    /** Project scope (`prj_…`) the host confirmed, present only for a project-scoped request (#216). */
+    readonly project?: string | undefined;
+    /** Project role the host confirmed for a project-scoped token (`owner`, `manage`, `edit` or `view`). */
+    readonly projectRole?: ProjectRole | undefined;
 }
 /** Result of `resourceToken(audience)`. Never throws for missing credentials or host refusals. */
 export type ResourceTokenResult = {
@@ -48,6 +52,7 @@ export interface HostResourceTokenBridge {
     resourceToken?(audience: string, options?: {
         readonly sessionID?: string | undefined;
         readonly account?: string | undefined;
+        readonly project?: string | undefined;
         readonly traceparent?: string | undefined;
         readonly tracestate?: string | undefined;
     }): Promise<unknown>;
@@ -55,6 +60,7 @@ export interface HostResourceTokenBridge {
         readonly session?: string | undefined;
         readonly sessionID?: string | undefined;
         readonly account?: string | undefined;
+        readonly project?: string | undefined;
         readonly traceparent?: string | undefined;
         readonly tracestate?: string | undefined;
     }): Promise<unknown>;
@@ -68,6 +74,8 @@ export type ResourceTokenResolution = string | {
 export interface ResourceTokenCallOptions {
     readonly account?: string | undefined;
     readonly sessionID?: string | undefined;
+    /** Optional project (`prj_…`) to request a project-scoped token for; the host verifies the binding and membership. */
+    readonly project?: string | undefined;
     readonly traceparent?: string | undefined;
     readonly tracestate?: string | undefined;
     readonly signal?: AbortSignal | undefined;
@@ -217,18 +225,62 @@ export interface PrincipalActor {
     readonly kind: PrincipalActorKind;
     readonly id: string;
 }
+/** Roles a principal may hold on a project (ADR 0001 §4, ADR 0007 `project_role`). */
+export declare const PROJECT_ROLES: readonly ["owner", "manage", "edit", "view"];
+export type ProjectRole = (typeof PROJECT_ROLES)[number];
+/** The owner account or organisation of an acting agent or host, distinct from the asker `onBehalfOf` (ADR 0002/0007). */
+export interface PrincipalOwner {
+    readonly kind: "account" | "org";
+    readonly id: string;
+}
+/** One Standing Capability Grant bound to a call (ADR 0007 `grant_id` + `grant_rev`). */
+export interface PrincipalGrant {
+    readonly grantId: string;
+    readonly grantRev: number;
+}
 /**
- * Host-asserted principal for a plugin call (`decision 0057`, `#186`).
+ * Host-asserted principal for a plugin call (`decision 0057`, ADR 0004/0007, `#186`, `#215`).
  *
- * Only the host supplies `actor`, `onBehalfOf`, `org`, `plan`, `app` and `host`; a plugin cannot fabricate or override
- * them. Audit `actor`, `on_behalf_of` and `cost.line@2` `payer` derive strictly from this value.
+ * Only the host supplies the principal; a plugin cannot fabricate or override `actor`, agent principal (`agent`),
+ * asker `onBehalfOf`, `owner`, `project`/`projectRole`, grant bindings, claims version, trace ids, `org`, `plan`, `app`
+ * or `host`. Audit `actor`, `on_behalf_of`, `agent_id`, `project_id`, `project_role` and `cost.line@2` `payer` derive
+ * strictly from this value.
+ *
+ * - Person call: `actor` is the person; `onBehalfOf` is absent.
+ * - Personal agent acting for its owner / org shared agent acting for an asker: `actor` (and/or explicit `agent`) is
+ *   the `agt_…` principal, `onBehalfOf` is the asker `acc_…`, and `owner` names the owning account or org.
+ * - Agent-initiated/unattended call: `actor`/`agent` is the `agt_…` principal, `onBehalfOf` is null or absent, and
+ *   authority is the agent's own granted context.
  */
 export interface HostPrincipal {
     readonly actor: PrincipalActor;
+    /** Agent principal (`agt_…`) when the call is agent-scoped; explicit for services. */
+    readonly agent?: PrincipalActor | null | undefined;
+    /** Asker person/account principal (`acc_…`) only on person-initiated agent calls; null/absent otherwise. */
     readonly onBehalfOf?: {
         readonly kind: "person";
         readonly id: string;
     } | null | undefined;
+    /** Owner account (`acc_…`) or organisation (`org_…`) of the acting agent or host, distinct from asker `onBehalfOf`. */
+    readonly owner?: PrincipalOwner | null | undefined;
+    /** Project scope (`prj_…`) when the call is project-scoped; paired with `projectRole`. */
+    readonly project?: string | null | undefined;
+    /** The principal's role in `project` (`owner`, `manage`, `edit` or `view`); paired with `project`. */
+    readonly projectRole?: ProjectRole | null | undefined;
+    /** Single grant binding (`grant_id`) when one grant backs the call; paired with `grantRev`. */
+    readonly grantId?: string | null | undefined;
+    /** Single grant revision (`grant_rev`) paired with `grantId`. */
+    readonly grantRev?: number | null | undefined;
+    /** Multiple grant bindings (`grants: [{ grant_id, grant_rev }]`); mutually exclusive with `grantId`/`grantRev`. */
+    readonly grants?: readonly PrincipalGrant[] | null | undefined;
+    /** Token claim-contract version supplied by the host (ADR 0007 additive claims version, e.g. 2). */
+    readonly claimsVersion?: number | null | undefined;
+    /** Session id attributed by the host when it is known in trace context; defaults to the call's session. */
+    readonly session?: string | null | undefined;
+    /** Turn id attributed in trace context when available. */
+    readonly turn?: string | null | undefined;
+    /** Durable ask id attributed in trace context when available. */
+    readonly ask?: string | null | undefined;
     readonly org?: string | undefined;
     readonly plan?: string | undefined;
     readonly app?: string | undefined;

@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
 import {
   EXTENSION_NAME
-} from "./chunk-7RYBK6XZ.js";
+} from "./chunk-OX6Q6TFP.js";
 import {
   problemsOf,
   validator

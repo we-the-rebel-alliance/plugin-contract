@@ -13,6 +13,13 @@ export type HostPrincipalSource = HostPrincipal | ((input: {
     readonly agent: string;
     readonly messageID: string;
 }) => HostPrincipal | undefined | Promise<HostPrincipal | undefined>);
+/** One tool the host lists, as much as the friction nudge gate reads (#207). */
+export interface HostToolEntry {
+    readonly id?: unknown;
+    readonly name?: unknown;
+}
+/** Reads the host's currently registered tools, when the host exposes them. */
+export type HostToolList = () => Promise<readonly HostToolEntry[]>;
 /** The environment one call runs in, resolved once by `register`. */
 export interface CallEnvironment {
     readonly name: string;
@@ -37,18 +44,21 @@ export interface CallEnvironment {
     readonly integration?: ResourceTokenIntegrationContext | undefined;
     /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
     readonly principal?: HostPrincipalSource | undefined;
+    /** Host tool list reader, when the host exposes one, for host-gated friction wording (#207). */
+    readonly hostTools?: HostToolList | undefined;
     /** Consecutive `INPUT_INVALID` count per `(session, method)` for second-error friction nudges. */
     readonly consecutiveInputInvalid: Map<string, number>;
 }
 export type BusReader = () => Bus;
 /** The handler table and account set, validated once at setup. */
-export declare function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry, telemetryWiring?: import("./telemetry.js").TelemetryWiring | undefined, options?: Readonly<Record<string, unknown>> | undefined, integration?: ResourceTokenIntegrationContext | undefined, principal?: HostPrincipalSource | undefined): CallEnvironment;
+export declare function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry, telemetryWiring?: import("./telemetry.js").TelemetryWiring | undefined, options?: Readonly<Record<string, unknown>> | undefined, integration?: ResourceTokenIntegrationContext | undefined, principal?: HostPrincipalSource | undefined, hostTools?: HostToolList | undefined): CallEnvironment;
 /**
  * Track consecutive `INPUT_INVALID` refusals per `(session, method)` and append the concise friction nudge on the
- * second consecutive `INPUT_INVALID`. Never modifies `PERMISSION_DENIED`.
+ * second consecutive `INPUT_INVALID`, naming `report_friction` only when the host exposes that tool (#207). Never
+ * modifies `PERMISSION_DENIED`.
  */
-export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): undefined;
-export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Refusal;
+export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): Promise<undefined>;
+export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Promise<Refusal>;
 /** Resolve the host-asserted principal for a call, strictly from the host context. */
 export declare function resolveHostPrincipal(environment: CallEnvironment, input: {
     readonly sessionID: string;

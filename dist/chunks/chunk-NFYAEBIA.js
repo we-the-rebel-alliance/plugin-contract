@@ -13,6 +13,9 @@ function hostInRange(version) {
 }
 var AUDIENCE_NAME = /^[a-z][a-z0-9._-]{0,63}$/;
 var AUDIENCES_LIMIT = 16;
+var SERVICE_PROTOCOL = 1;
+var SERVICE_CAPABILITIES = ["ticket", "renewal", "wake", "delivery", "narrow", "announcement"];
+var SERVICE_HOST_CAPABILITIES = ["service.ticket@1", "service.renewal@1", "service.wake@1", "service.delivery@1"];
 var PLUGIN_NAME = /^[a-z0-9]{1,31}$/;
 var EXTENSION_KEY = /^x-[a-z][a-z0-9-]*$/;
 var METHOD_CLASSES = ["read", "write", "send", "share", "delete", "export", "admin"];
@@ -60,6 +63,9 @@ export {
   hostInRange,
   AUDIENCE_NAME,
   AUDIENCES_LIMIT,
+  SERVICE_PROTOCOL,
+  SERVICE_CAPABILITIES,
+  SERVICE_HOST_CAPABILITIES,
   PLUGIN_NAME,
   EXTENSION_KEY,
   METHOD_CLASSES,

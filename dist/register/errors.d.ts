@@ -52,23 +52,28 @@ export declare function refuse(code: ErrorCode, what: string, next: string, deta
 export declare function refusalOf(error: unknown): Refusal | undefined;
 /** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */
 export declare function permissionRefusal(error: unknown, what: string): Refusal;
-/** Structured input-validation details carried internally on a `Refusal` for `plugin.refused@1` (decision 0060). */
+/** Structured input-validation details carried internally on a `Refusal` for `plugin.refused@1` (decision 0060, #206). */
 export interface InputProblem {
     readonly code: string;
     readonly path: string;
     readonly count: number;
-    readonly unknownKeys?: readonly string[] | undefined;
+    /** Number of undeclared input keys, never their names or values (#206). */
+    readonly unknownKeyCount?: number | undefined;
 }
 /** Attach sanitized Zod/contract validation details to a `Refusal` without changing its public shape. */
 export declare function attachInputProblem(target: Refusal, problem: InputProblem): Refusal;
 /** Read attached input validation details from a `Refusal`, if any. */
 export declare function inputProblemOf(target: Refusal): InputProblem | undefined;
-/** Concise (~15-token) friction nudge appended only after consecutive `INPUT_INVALID` refusals. */
+/** Concise (~15-token) friction nudge naming the shared tool, used only when the host offers it (#207). */
 export declare const FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
+/** Generic friction nudge that stands without naming a tool the host may not offer (#207). */
+export declare const FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
 /**
- * Append `FRICTION_NUDGE` to an `INPUT_INVALID` refusal's `Next step`.
- * Never modifies `PERMISSION_DENIED` or any other code.
+ * Append the friction nudge to an `INPUT_INVALID` refusal's `Next step`, naming `report_friction` only when the host
+ * offers that tool (#207). Never modifies `PERMISSION_DENIED` or any other code.
  */
-export declare function withFrictionNudge(target: Refusal): Refusal;
+export declare function withFrictionNudge(target: Refusal, options?: {
+    readonly hostOffersReportFriction?: boolean | undefined;
+}): Refusal;
 /** The one-line reason of an unknown failure, redacted and cut to 160 characters. */
 export declare function reasonOf(error: unknown): string;
