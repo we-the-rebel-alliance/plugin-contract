@@ -2,7 +2,7 @@
 import {
   createEvent,
   createEventLog
-} from "./chunk-QJ6OP4IG.js";
+} from "./chunk-R4ZNO373.js";
 import {
   DEFAULT_ALIAS,
   accountLabel,
@@ -17,7 +17,7 @@ import {
 } from "./chunk-7U27TDXU.js";
 import {
   fromJSONSchema
-} from "./chunk-IGPJFRAJ.js";
+} from "./chunk-DCUUOMFP.js";
 import {
   secretKinds
 } from "./chunk-6WZRZJJW.js";

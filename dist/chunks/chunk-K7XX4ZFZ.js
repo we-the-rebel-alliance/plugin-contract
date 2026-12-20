@@ -2,7 +2,7 @@
 import {
   fromJSONSchema,
   toJSONSchema
-} from "./chunk-IGPJFRAJ.js";
+} from "./chunk-DCUUOMFP.js";
 
 // src/internal/validator.ts
 function pathText(path) {

@@ -1,12 +1,12 @@
 // @we-the-rebel-alliance/plugin-contract 0.9.1. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-BTZT2WFW.js";
+} from "./chunk-5IM5CA2I.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-2YHMVTSD.js";
+} from "./chunk-WNKZQFSO.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
@@ -30,7 +30,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-IGPJFRAJ.js";
+} from "./chunk-DCUUOMFP.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
