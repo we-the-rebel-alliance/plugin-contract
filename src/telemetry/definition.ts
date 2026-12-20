@@ -367,7 +367,7 @@ const CALL_FIELDS: readonly BrickCatalogueField[] = [
   { pointer: "/duration_ms", type: "number", class: "metadata" },
   { pointer: "/intent", type: "string", class: "content" },
   { pointer: "/agent_id", type: "string", class: "metadata" },
-  { pointer: "/project_id", type: "string", class: "metadata" },
+  { pointer: "/project_id", type: "string", class: "personal", pseudonym: "ref" },
   { pointer: "/project_role", type: "string", class: "metadata", enum: ["owner", "manage", "edit", "view"] },
 ]
 

@@ -597,7 +597,7 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 
 ## 17. Versions and wire compatibility
 
-- **Package:** semver from `v0.0.0`. While `0.x`, a minor release may break: plugins and apps pin exact tags and move together. The principal/project/service-declaration wave is planned for the next compatible minor (`0.10.0`) at the programme release stage.
+- **Package:** semver from `v0.0.0`. While `0.x`, a minor release may break: plugins and apps pin exact tags and move together. The principal/project/service-declaration wave is planned for the next compatible minor at the programme release stage.
 - **Manifest wire version:** stays `1`. The `service` declaration, `audiences` project requests and new event metadata fields are additive; a host that does not read `service` ignores it, and a plugin that does not declare it is unchanged.
 - **Credential wire (`resourceToken`):** when `project` is omitted the request and answer are unchanged. When supplied, the strict HTTP body is `{ audience, account, sessionID?, project? }` with header `x-opencode-project`; unknown fields remain errors (`deny_unknown_fields` hosts). JSON and SSE answers parse identically. Hosts deploy in this order: (1) accept and validate `project` and return confirmed `project`/`project_role`; (2) plugins send project requests; (3) once every host in a deployment supports project tokens, host caches key by project. Before step (1), a project request is safely refused (`400`/`403`) and never widens.
 - **Claim contract:** token claims are versioned additively. Person-only tokens keep their shape; the wave adds `agt`, optional `on_behalf_of` (asker only), `project`, `project_role`, `grant_id`+`grant_rev` or `grants[{grant_id,grant_rev}]` and `cv: 2`. `role` keeps its org/account meaning. A verifier accepts unknown claims only after its issuer's mint is updated, and strict (`deny_unknown_fields`) token/request schemas roll out together: mint and verify must agree on the version before `cv: 2` tokens are accepted. Services fail closed on unknown restrictive grants or malformed claim combinations.
@@ -665,7 +665,7 @@ it onto every spooled record, hands `call.traceparent` and `call.tracestate` to 
 trace headers to first-party bricks while stripping them on external services (`createBrickFetch`). For every call,
 `register` writes `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` with plain `agent`,
 `session`, `acct`, `org`, `host` and optional `turn` subjects; when the host supplies them, call events also carry
-metadata `agent_id`, `project_id` and `project_role`, classified as metadata, never content. For every act and refusal
+metadata `agent_id` and `project_role` and personal-with-`ref` `project_id`, never content. For every act and refusal
 it appends a chained `audit.record@1` in the same spool, failing closed (`UNAVAILABLE`) before running an act or if
 writing its audit record fails. Audit rows derive `actor`, `on_behalf_of`, `agent_id`, `project_id`, `project_role`,
 `session_id`, `turn_id`, `ask_id`, `grants` and `claims_version` strictly from `ctx.principal`; `on_behalf_of` is

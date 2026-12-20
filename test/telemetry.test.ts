@@ -69,6 +69,9 @@ const SAMPLE: Readonly<Record<string, unknown>> = {
   problem_path: "/cursor",
   problem_count: 1,
   unknown_key_count: 2,
+  agent_id: "agt_fixture_1",
+  project_id: "prj_fixture_1",
+  project_role: "edit",
   state: "ready",
   reason: "the provider answered",
 }

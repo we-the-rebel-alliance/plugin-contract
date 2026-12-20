@@ -65,7 +65,7 @@ Derivation rules:
 
 - Audit `actor` is the host `actor`; `on_behalf_of` is the asker on person-initiated agent calls and `null` otherwise; `agent_id`, `project_id`, `project_role`, `session_id`, `turn_id`, `ask_id`, `grants` and `claims_version` come strictly from the principal.
 - `cost.line@2` `payer` is the asker `on_behalfOf` when present, else a person actor, else the `owner` id; `agent` uses the agent principal when present (falling back to the OpenCode agent name for legacy person-only host contexts). A handler cannot override payer, agent or session in a cost line.
-- `plugin.*@1` events carry `agent_id`, `project_id` and `project_role` as metadata when present; subjects carry plain `agent`, `session`, `acct`, `org`, `host` and `turn`. No raw content or PII enters metadata.
+- `plugin.*@1` events carry `agent_id` and `project_role` as metadata and `project_id` with personal `ref` pseudonym classification when present (the `_id` suffix is denied for metadata); subjects carry plain `agent`, `session`, `acct`, `org`, `host` and `turn`. No raw content or PII enters metadata.
 - `accounts.attribution.kind: "on_behalf_of"` is satisfied for person-initiated agent-for-person calls (asker `onBehalfOf`) and direct person calls (`actor.kind: "person"`); an agent-initiated/unattended call carries no asker and fails closed with `NEEDS_SIGN_IN`.
 - Malformed or mismatched principals (for example a person actor carrying `onBehalfOf`, a mismatched `agent.id`, `project` without `projectRole`, an invalid role, or combined singular and list grants) are refused with `OPTIONS_INVALID`.
 - Legacy person-only principals (just `actor` plus optional `onBehalfOf`, `org`, `plan`, `app`, `host`) keep working.

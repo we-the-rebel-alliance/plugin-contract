@@ -107,9 +107,10 @@ fields (enforced by `validateEvent`).
   `agent` from the host-asserted principal (`ctx.principal`; payer is asker `onBehalfOf`, person actor or owner, and
   agent is the `agt_…` principal when present). A handler cannot override payer, agent or session. Dry-run previews
   (`plans: true`) carry only estimated confirmation `cost` and never emit `cost.line@2`.
-- **Call events (`plugin.*@1`):** when the host supplies them, call events carry metadata `agent_id`, `project_id` and
-  `project_role`; `plugin.refused@1` input refusals carry `problem_code`, schema-declared `problem_path`,
-  `problem_count` and metadata `unknown_key_count` only, never undeclared key names (#206).
+- **Call events (`plugin.*@1`):** when the host supplies them, call events carry metadata `agent_id` and
+  `project_role`, and personal-with-`ref` `project_id` (never metadata, since the `_id` suffix is denied for metadata);
+  `plugin.refused@1` input refusals carry `problem_code`, schema-declared `problem_path`, `problem_count` and
+  metadata `unknown_key_count` only, never undeclared key names (#206).
 
 ## Exports
 

@@ -17,7 +17,7 @@
         { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
         { "pointer": "/intent", "type": "string", "class": "content" },
         { "pointer": "/agent_id", "type": "string", "class": "metadata" },
-        { "pointer": "/project_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
         { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] },
         { "pointer": "/count", "type": "number", "class": "metadata" }
       ]
@@ -37,7 +37,7 @@
         { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
         { "pointer": "/intent", "type": "string", "class": "content" },
         { "pointer": "/agent_id", "type": "string", "class": "metadata" },
-        { "pointer": "/project_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
         { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] }
       ]
     },
@@ -56,7 +56,7 @@
         { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
         { "pointer": "/intent", "type": "string", "class": "content" },
         { "pointer": "/agent_id", "type": "string", "class": "metadata" },
-        { "pointer": "/project_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
         { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] }
       ]
     },
@@ -75,7 +75,7 @@
         { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
         { "pointer": "/intent", "type": "string", "class": "content" },
         { "pointer": "/agent_id", "type": "string", "class": "metadata" },
-        { "pointer": "/project_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
         { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] },
         { "pointer": "/problem_code", "type": "string", "class": "metadata", "pattern": "^[a-z0-9_]{1,48}$" },
         { "pointer": "/problem_path", "type": "string", "class": "metadata" },
