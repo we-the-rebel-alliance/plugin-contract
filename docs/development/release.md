@@ -53,7 +53,7 @@ companion order is:
 3. `plugin-contract` ships this wave as the next compatible minor at the programme release stage, with the recorded conformance fixtures
    (`principals`, `resourceToken`, `service`) and rebuilt `dist/` and schema bundle.
 4. Service plugins and hosts feature-detect the new fields, run `plugin-kit conformance` with the new fixture sections,
-   and pin the new tag together; the OpenCode baseline stays `>=2.5.1 <2.7.0` with `2.6.4` tested.
+   and pin the new tag together; the OpenCode baseline stays `>=2.5.1 <2.7.0` with `2.6.4` tested (ADR 0008, `#208`).
 5. `normal-deploy` refreshes the BOM pins after the companion releases, and the programme's integration suite runs the
    Metal, Identity, plugin-contract and service-plugin round trip before any beta tag.
 

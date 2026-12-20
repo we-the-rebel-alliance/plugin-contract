@@ -59,7 +59,7 @@ Every refusal reads `CODE: What happened. Next step: What to do.` with one of `I
 
 ## Migration
 
-Existing service plugins that use host-specific symbols or token names should wrap the old host access in a host-side adapter that registers the neutral `opencode.plugin.services` bridge, then move the plugin to `capabilities.service`, `serviceTicket` and the neutral HTTP broker. The contract module contains no host product names or legacy aliases, so the adapter belongs with the host.
+Existing service plugins such as `messaging-plugin` that use host-specific symbols or token names should wrap the old host access in a host-side adapter that registers the neutral `opencode.plugin.services` bridge, then move the plugin to `capabilities.service`, `serviceTicket` and the neutral HTTP broker. The contract module contains no host product names or legacy aliases, so the adapter belongs with the host.
 
 ## Conformance
 

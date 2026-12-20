@@ -7,7 +7,7 @@ import { validator } from "../src/internal/validator.ts"
 import * as z from "zod"
 
 describe("the package", () => {
-  test("is @we-the-rebel-alliance/plugin-contract at 0.10.0, and exports outputs, credentials and presentation", () => {
+  test("is @we-the-rebel-alliance/plugin-contract at 0.10.0, and exports outputs, credentials, presentation and service", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
     assert.equal(pkg.name, "@we-the-rebel-alliance/plugin-contract")
     assert.equal(pkg.version, "0.10.0")
@@ -16,6 +16,7 @@ describe("the package", () => {
     assert.deepEqual(pkg.exports["./catalog"], { types: "./dist/catalog.d.ts", default: "./dist/catalog.js" })
     assert.deepEqual(pkg.exports["./credentials"], { types: "./dist/credentials.d.ts", default: "./dist/credentials.js" })
     assert.deepEqual(pkg.exports["./presentation"], { types: "./dist/presentation.d.ts", default: "./dist/presentation.js" })
+    assert.deepEqual(pkg.exports["./service"], { types: "./dist/service.d.ts", default: "./dist/service.js" })
     assert.equal(pkg.exports["./registry"], undefined)
     assert.equal(pkg.exports["./list"], undefined)
     assert.equal(pkg.exports["./broker-client"], undefined)
