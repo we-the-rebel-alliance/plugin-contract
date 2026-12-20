@@ -215,9 +215,9 @@ needs one says so:
   },
   "service": {
     "cases": [
-      { "label": "ticket", "request": { "service": "messaging", "address": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800000600 }, "expect": { "ok": true, "expiresAt": 1800000600 } },
-      { "label": "renewal", "request": { "service": "messaging", "address": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800001200 }, "renew": true, "expect": { "ok": true, "expiresAt": 1800001200 } },
-      { "label": "unsupported host", "request": { "service": "messaging", "address": "assistant", "agent": "agt_1" }, "host": { "protocol": 1, "capabilities": ["service.ticket@1"] }, "broker": {}, "expect": { "ok": false, "code": "HOST_UNTESTED" } }
+      { "label": "ticket", "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800000600 }, "expect": { "ok": true, "expiresAt": 1800000600 } },
+      { "label": "renewal", "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800001200 }, "renew": true, "expect": { "ok": true, "expiresAt": 1800001200 } },
+      { "label": "unsupported host", "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_1" }, "host": { "protocol": 1, "capabilities": ["service.ticket@1"] }, "broker": {}, "expect": { "ok": false, "code": "HOST_UNTESTED" } }
     ]
   }
 }

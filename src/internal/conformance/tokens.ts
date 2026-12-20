@@ -295,7 +295,7 @@ function serviceResponse(case_: RecordedServiceCase, request: ServiceTicketReque
   }
   const project = broker.project === null ? undefined : (broker.project ?? request.project)
   const service = broker.service ?? request.service
-  const name = broker.address ?? request.name
+  const name = broker.agentName ?? request.name
   const agent = broker.agent ?? request.agent
   return {
     ticket,
@@ -313,7 +313,7 @@ async function replayServiceCase(manifest: Manifest, case_: RecordedServiceCase,
   const calls: ServiceTicketRequest[] = []
   const baseRequest: ServiceTicketRequest = {
     service: case_.request.service,
-    name: case_.request.address,
+    name: case_.request.agentName,
     agent: case_.request.agent,
     ...(case_.request.project === undefined ? {} : { project: case_.request.project }),
     ...(case_.request.scope === undefined ? {} : { scope: case_.request.scope }),
@@ -395,8 +395,8 @@ export async function serviceDeclarationFindings(manifest: Manifest, recorded: R
         findings.push(error("T1.service-declarations", `${label} refusal does not keep the contract sentence form`, { path: "fixtures/conformance.json" }))
       }
     } else {
-      if (first.value.service !== case_.request.service || first.value.name !== case_.request.address || first.value.agent !== case_.request.agent) {
-        findings.push(error("T1.service-declarations", `${label} issued a ticket for another stable identity than ${case_.request.service}/${case_.request.address}`, { path: "fixtures/conformance.json" }))
+      if (first.value.service !== case_.request.service || first.value.name !== case_.request.agentName || first.value.agent !== case_.request.agent) {
+        findings.push(error("T1.service-declarations", `${label} issued a ticket for another stable identity than ${case_.request.service}/${case_.request.agentName}`, { path: "fixtures/conformance.json" }))
       }
       if (case_.request.project !== undefined && first.value.project !== (case_.expect.project ?? case_.request.project)) {
         findings.push(error("T1.service-declarations", `${label} returned project ${JSON.stringify(first.value.project)}, not the requested ${JSON.stringify(case_.request.project)}`, { path: "fixtures/conformance.json" }))

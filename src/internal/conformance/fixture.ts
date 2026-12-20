@@ -73,7 +73,8 @@ export interface RecordedServiceCase {
   readonly label?: string | undefined
   readonly request: {
     readonly service: string
-    readonly address: string
+    /** Stable address name for the agent on the service (mapped to `ServiceTicketRequest.name`). */
+    readonly agentName: string
     readonly agent: string
     readonly project?: string | undefined
     readonly scope?: string | undefined
@@ -87,7 +88,7 @@ export interface RecordedServiceCase {
     readonly code?: string | undefined
     readonly status?: number | undefined
     readonly service?: string | undefined
-    readonly address?: string | undefined
+    readonly agentName?: string | undefined
     readonly agent?: string | undefined
     readonly project?: string | null | undefined
     readonly expiresAt?: number | undefined

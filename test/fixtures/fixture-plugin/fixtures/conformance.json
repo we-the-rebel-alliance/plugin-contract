@@ -557,27 +557,27 @@
     "cases": [
       {
         "label": "initial ticket",
-        "request": { "service": "messaging", "address": "assistant", "agent": "agt_fixture_personal", "project": "prj_fixture_team_1" },
+        "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_fixture_personal", "project": "prj_fixture_team_1" },
         "broker": { "expiresAt": 1800000600 },
         "expect": { "ok": true, "project": "prj_fixture_team_1", "expiresAt": 1800000600 }
       },
       {
         "label": "renewal keeps stable identity",
-        "request": { "service": "messaging", "address": "assistant", "agent": "agt_fixture_personal", "project": "prj_fixture_team_1" },
+        "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_fixture_personal", "project": "prj_fixture_team_1" },
         "broker": { "expiresAt": 1800001200 },
         "renew": true,
         "expect": { "ok": true, "project": "prj_fixture_team_1", "expiresAt": 1800001200 }
       },
       {
         "label": "host without required capability refuses",
-        "request": { "service": "messaging", "address": "assistant", "agent": "agt_fixture_personal" },
+        "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_fixture_personal" },
         "host": { "protocol": 1, "capabilities": ["service.ticket@1"] },
         "broker": {},
         "expect": { "ok": false, "code": "HOST_UNTESTED" }
       },
       {
         "label": "mismatched ticket identity refuses",
-        "request": { "service": "messaging", "address": "assistant", "agent": "agt_fixture_personal" },
+        "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_fixture_personal" },
         "broker": { "agent": "agt_other" },
         "expect": { "ok": false, "code": "PERMISSION_DENIED" }
       }
