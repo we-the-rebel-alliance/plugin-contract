@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/we-the-rebel-alliance/telemetry/packages/contract/schemas/event-row.v2.schema.json",
+  "title": "telemetry event row v2",
+  "description": "One event as the flat row the Parquet sink writes (decision 0053 section 8). Keeps all 22 v1 columns in order and adds tenant_p, app, catalogue, sender_kind and content, with optional key-id prefixes on pseudonyms.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "time_unix_nano",
+    "received_unix_nano",
+    "type",
+    "name",
+    "version",
+    "source",
+    "service",
+    "stage",
+    "release",
+    "plan",
+    "acct_p",
+    "org_p",
+    "host_p",
+    "agent_p",
+    "session_p",
+    "turn_p",
+    "device_p",
+    "trace_id",
+    "span_id",
+    "data",
+    "attributes",
+    "tenant_p",
+    "app",
+    "catalogue",
+    "sender_kind",
+    "content"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "time_unix_nano": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$", "maxLength": 19 },
+    "received_unix_nano": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$", "maxLength": 19 },
+    "type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+@[1-9][0-9]*$" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "source": { "type": "string", "minLength": 1 },
+    "service": { "type": ["string", "null"], "minLength": 1 },
+    "stage": { "type": ["string", "null"], "enum": ["s1", "s2", "s3", "s4", null] },
+    "release": { "type": ["string", "null"], "minLength": 1 },
+    "plan": { "type": ["string", "null"], "minLength": 1 },
+    "acct_p": {
+      "type": ["string", "null"],
+      "pattern": "^acct_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$"
+    },
+    "org_p": {
+      "type": ["string", "null"],
+      "pattern": "^org_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$"
+    },
+    "host_p": {
+      "type": ["string", "null"],
+      "pattern": "^host_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$"
+    },
+    "agent_p": {
+      "type": ["string", "null"],
+      "pattern": "^agent_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$"
+    },
+    "session_p": {
+      "type": ["string", "null"],
+      "pattern": "^session_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$"
+    },
+    "turn_p": {
+      "type": ["string", "null"],
+      "pattern": "^turn_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$"
+    },
+    "device_p": {
+      "type": ["string", "null"],
+      "pattern": "^device_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$"
+    },
+    "trace_id": { "type": ["string", "null"], "pattern": "^[0-9a-f]{32}$" },
+    "span_id": { "type": ["string", "null"], "pattern": "^[0-9a-f]{16}$" },
+    "data": { "type": "string", "contentMediaType": "application/json" },
+    "attributes": { "type": "string", "contentMediaType": "application/json" },
+    "tenant_p": { "type": "string", "pattern": "^tenant_p_([a-z0-9]{1,8}_)?[A-Za-z0-9_-]{22}$" },
+    "app": { "type": ["string", "null"], "minLength": 1 },
+    "catalogue": { "enum": ["core", "brick", "none"] },
+    "sender_kind": { "enum": ["person", "host", "service", "public"] },
+    "content": { "enum": ["none", "metadata", "content"] }
+  }
+}

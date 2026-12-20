@@ -1,0 +1,12 @@
+{
+  "removeIn": {
+    "public-suffix-list": "Upstream Mozilla Public Suffix List data from publicsuffix.org; kept while the PSL carries this domain."
+  },
+  "allowed": {
+    "public-suffix-list": {
+      "src/internal/conformance/public-suffix-list.ts": [
+        "jellybean.jp"
+      ]
+    }
+  }
+}

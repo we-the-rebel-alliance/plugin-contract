@@ -1,0 +1,955 @@
+import assert from "node:assert/strict"
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, describe, test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { IDENTITY_MAX, REASON_MAX } from "../src/accounts.ts"
+import { serverOf, toolAction } from "../src/access.ts"
+import { runConformance, t0, t1 } from "../src/conformance.ts"
+import { checkManifest, readInstalledManifest, type Manifest } from "../src/manifest.ts"
+import { eventHash } from "../src/events.ts"
+import { staticFindings } from "../src/internal/conformance/static.ts"
+import { grantAliasFindings, GRANT_ASSERT_TIMEOUT_MS, hostRuntimeProblem } from "../src/internal/conformance/host.ts"
+import type { AssertResult, HostRun } from "../src/internal/host/index.ts"
+import { declarationFindings, optionsFindings } from "../src/internal/conformance/declaration.ts"
+import { accountFindings } from "../src/internal/conformance/accounts.ts"
+import { actionFindings } from "../src/internal/conformance/actions.ts"
+import { busFindings, statusFindings } from "../src/internal/conformance/status.ts"
+import { refusalFindings } from "../src/internal/conformance/shortfalls.ts"
+import { grantFindings, rpcConfirmationFindings } from "../src/internal/conformance/grants.ts"
+import { detailFindings, eventsFindings, probeFindings, suggestFindings } from "../src/internal/events-conformance.ts"
+
+const here = dirname(fileURLToPath(import.meta.url))
+const fixtureDirectory = join(here, "fixtures", "fixture-plugin")
+const root = mkdtempSync(join(tmpdir(), "conformance-"))
+after(() => rmSync(root, { recursive: true, force: true }))
+
+let sequence = 0
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const ids = (findings: readonly { id: string }[]): string[] => findings.map((finding) => finding.id)
+const errors = (findings: readonly { level: string }[]): unknown[] => findings.filter((finding) => finding.level === "error")
+const nodeMajor = Number(process.versions.node.split(".")[0])
+const skipHost = nodeMajor < 24 ? "the embedded host needs Node 24's explicit resource management (`await using`)" : false
+
+/** The fixture's manifest and fixture, as the kit reads them. */
+function fixture(): { manifest: Manifest; packageName: string; installed: { package: string; manifest: Manifest }; recorded: any } {
+  const installed = readInstalledManifest(fixtureDirectory)
+  assert.ok(installed.ok, installed.ok ? "" : installed.problems.join("\n"))
+  const recorded = JSON.parse(readFileSync(join(fixtureDirectory, "fixtures", "conformance.json"), "utf8"))
+  return { manifest: installed.value.manifest, packageName: installed.value.package, installed: installed.value, recorded }
+}
+
+/** A writable copy of the fixture plugin. */
+function copy(): string {
+  const directory = join(root, `fixture-${++sequence}`)
+  cpSync(fixtureDirectory, directory, { recursive: true })
+  // A fixture copy lives outside the repository: point its dist imports at this worktree's build.
+  const entry = join(directory, "index.js")
+  writeFileSync(entry, readFileSync(entry, "utf8").replaceAll("../../../dist/", `${join(here, "..", "dist")}/`))
+  return directory
+}
+
+/** A real plugin entry built from the fixture manifest, for one broken property at a time. */
+function writeCustom(directory: string, options: { readonly rules?: boolean; readonly unchecked?: boolean; readonly codemode?: boolean; readonly events?: boolean; readonly hostRange?: boolean; readonly pinned?: boolean; readonly policyBypass?: boolean; readonly id?: string; readonly missingTool?: string } = {}): void {
+  const settings = { rules: true, unchecked: false, codemode: true, events: true, hostRange: true, pinned: true, policyBypass: false, id: "fixture", ...options }
+  writeFileSync(
+    join(directory, "index.js"),
+    `import { readFileSync } from "node:fs"
+import { effectFor, withRules } from ${JSON.stringify(join(here, "..", "dist", "access.js"))}
+const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).capabilities
+const settings = ${JSON.stringify(settings)}
+function inRange(version) { const m = /^(\\d+)\\.(\\d+)\\.(\\d+)/.exec(String(version)); return m !== null && ((Number(m[1]) === 2 && Number(m[2]) === 6) || (Number(m[1]) === 2 && Number(m[2]) === 5 && Number(m[3]) >= 1)) }
+export default {
+  id: settings.id,
+  async setup(context) {
+    if (settings.hostRange && !inRange(context.app.version) && context.options?.allowUntestedHost !== true) throw new Error("HOST_UNTESTED: no. Next step: use 2.6.4.")
+    const methods = Object.entries(manifest.methods).filter(([method]) => !method.startsWith("mcp:"))
+    await context.tool.transform((tool) => {
+      tool.namespace({ name: "fixture", description: manifest.plugin.summary })
+      for (const [method, item] of methods) { if (method === settings.missingTool) continue; tool.add({ name: method, description: method, input: { type: "object" }, output: { type: "object" }, options: { namespace: "fixture", permission: "fixture." + method, codemode: settings.codemode ? (item.pinned === true && settings.pinned ? { pinned: true } : true) : false }, execute: async (_input, callCtx) => { if (!settings.policyBypass) await context.permission.assert({ sessionID: callCtx.sessionID, action: "fixture." + method, resources: ["*"] }); return {} } }) }
+    })
+    await context.rpc.register({ id: "fixture", methods: Object.fromEntries(methods.map(([method]) => [method, { input: { type: "object" }, output: { type: "object" } }])), events: settings.events ? Object.fromEntries(Object.keys(manifest.events).map((event) => [event, { schema: { type: "object" } }])) : {} }, Object.fromEntries(methods.map(([method, item]) => [method, async (input) => { if (!settings.policyBypass && (!settings.unchecked || item.class === "read")) await context.permission.assert({ sessionID: input.sessionID ?? "ses_conformance", action: "fixture." + method, resources: ["*"] }); return { ok: true } }])))
+    if (settings.rules) await context.agent.transform((agents) => { for (const agent of agents.list()) agents.update(agent.id, (info) => { const additions = [{ action: "fixture.*", resource: "*", effect: "allow" }]; for (const [method, item] of methods) { const effect = effectFor(item, context.options?.access ?? "all"); if (effect !== "allow") additions.push({ action: "fixture." + method, resource: "*", effect }) } info.permissions = withRules(info.permissions, additions) }) })
+  },
+}
+`,
+  )
+}
+
+/** A copy of the fixture whose status handler appends one raw line to the default event log. */
+function writeTelemetryLine(directory: string, event: unknown): void {
+  const entry = join(directory, "index.js")
+  let text = readFileSync(entry, "utf8")
+  text = text.replace(
+    'import { readFileSync } from "node:fs"',
+    'import { appendFileSync, mkdirSync, readFileSync } from "node:fs"\nimport { dirname, join } from "node:path"',
+  )
+  text = text.replace(
+    'const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).capabilities',
+    'const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).capabilities\nconst logPath = join(process.env["XDG_DATA_HOME"] || join(process.env["HOME"] || ".", ".local", "share"), "opencode", "plugin-data", manifest.plugin.name, "events.jsonl")',
+  )
+  const line = JSON.stringify(event)
+  text = text.replace(
+    '  status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },',
+    `  status: { description: "Read the fixture's status.", input: EMPTY, output: OK, run: async () => {\n    mkdirSync(dirname(logPath), { recursive: true })\n    appendFileSync(logPath, ${JSON.stringify(line)} + "\\n")\n    return { ok: true }\n  } },`,
+  )
+  writeFileSync(entry, text)
+}
+
+/** One envelope with a call's fields, or one field replaced, for a raw line a plugin should never write. */
+function telemetryLine(type: string, data: Record<string, unknown>, id: string): unknown {
+  return {
+    specversion: "1.0",
+    id,
+    time: new Date().toISOString(),
+    type,
+    source: "plugin://fixture/1.0.0",
+    traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    data,
+  }
+}
+
+const CALL_DATA = {
+  method: "status",
+  method_class: "read",
+  effect: "none",
+  account: "default",
+  consumer: "build",
+  allowed_by: "rule",
+  outcome: "ok",
+  duration_ms: 1,
+  count: 0,
+} as const
+
+describe("the fixture plugin, and the real host", () => {
+  test("runConformance accepts the fixture", { timeout: 90_000 }, async () => {
+    const report = await runConformance(fixtureDirectory)
+    if (hostRuntimeProblem() === undefined) {
+      assert.deepEqual(errors(report.findings), [])
+      assert.equal(report.ok, true)
+    } else {
+      assert.equal(report.ok, false)
+      assert.equal(report.findings.some((finding) => finding.id === "T1.host-unavailable" && finding.level === "error"), true)
+    }
+  })
+
+  test("a malformed egress block is refused in either list, and the fixture without one conforms", async () => {
+    const cases = [
+      { field: "hosts", egress: { hosts: ["https://api.example.com"], authorization: [] } },
+      { field: "authorization", egress: { hosts: ["api.example.com"], authorization: ["https://accounts.example.com/o/oauth2/token"] } },
+    ]
+    for (const { field, egress } of cases) {
+      const directory = copy()
+      const file = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(file, "utf8"))
+      pkg.capabilities.egress = egress
+      writeFileSync(file, JSON.stringify(pkg, null, 2))
+      const report = await runConformance(directory, { hosts: [] })
+      assert.equal(report.ok, false)
+      assert.ok(
+        report.findings.some((finding) => finding.id === "manifest.invalid" && finding.message.includes(`capabilities.egress.${field}[0]`)),
+        report.findings.map((finding) => finding.message).join("\n"),
+      )
+    }
+    const valid = copy()
+    const validFile = join(valid, "package.json")
+    const validPkg = JSON.parse(readFileSync(validFile, "utf8"))
+    validPkg.capabilities.egress = { hosts: ["api.example.com"], authorization: ["accounts.example.com"] }
+    writeFileSync(validFile, JSON.stringify(validPkg, null, 2))
+    assert.equal((await runConformance(valid, { hosts: [] })).ok, true)
+    const installed = readInstalledManifest(fixtureDirectory)
+    assert.equal(installed.ok, true, installed.ok ? "" : installed.problems.join("\n"))
+    if (installed.ok) assert.equal(installed.value.manifest.egress, undefined)
+  })
+
+  test("T1 loads it on 2.6.4 (and 2.5.1 floor) and refuses 2.7.0", { skip: skipHost, timeout: 120_000 }, async () => {
+    assert.deepEqual(await t1(fixtureDirectory, "2.6.4"), [])
+    assert.deepEqual(await t1(fixtureDirectory, "2.5.1"), [])
+    assert.deepEqual(await t1(fixtureDirectory, "2.7.0"), [])
+  })
+
+  test("T1.policies fails when a door bypasses OpenCode policies deny", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { policyBypass: true })
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.policies"))
+  })
+
+  test("HostRun.assert answers ok for an allow and PERMISSION_DENIED for the host's own deny", { skip: skipHost, timeout: 60_000 }, async () => {
+    const { createHost } = await import("../src/internal/host/index.ts")
+    const run = await createHost({ directory: fixtureDirectory, version: "2.6.4", pluginId: "fixture", options: { access: "all" } })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const allowed = await run.session([])
+      assert.deepEqual(await run.assert({ sessionID: allowed, action: "fixture.status", resources: ["*"] }), { ok: true })
+      // The host's deny carries no contract code of its own: the harness reads its `Permission.BlockedError` as the code.
+      const denied = await run.session([{ action: "fixture.status", resource: "*", effect: "deny" }])
+      const refused = await run.assert({ sessionID: denied, action: "fixture.status", resources: ["*"] })
+      assert.equal(refused.ok, false)
+      assert.equal(refused.ok ? "" : refused.code, "PERMISSION_DENIED")
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("T1 records the real namespace, tools, Code Mode entries and RPC events", { skip: skipHost, timeout: 90_000 }, async () => {
+    const namespace = await import("../src/internal/conformance/host.ts").then((module) => module.namespaceOf(fixtureDirectory, fixture().manifest))
+    assert.equal(namespace, fixture().manifest.plugin.summary)
+    const inspection = await import("../src/internal/conformance/host.ts").then((module) => module.inspectHost(fixtureDirectory, fixture().manifest, "2.6.4", { accounts: ["work", "personal"], realAccounts: true, inputs: fixture().recorded.rpc.inputs }))
+    assert.deepEqual(inspection.findings, [])
+    assert.ok(inspection.checks?.includes("T1.policies"), "T1 records T1.policies")
+    assert.ok(inspection.checks?.includes("T1.replay-safe"), "T1 records T1.replay-safe")
+    assert.ok(inspection.run?.tools.some((tool) => tool.permission === "fixture.pinned_status" && typeof tool.codemode === "object" && tool.codemode.pinned === true))
+    assert.ok(inspection.run?.rpc?.events.includes("changed"))
+  })
+
+  test("a plugin with no permission rules is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { rules: false })
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.permissions"))
+  })
+
+  test("LD-5: a non-read RPC with an allow rule and no grant must be refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { unchecked: true })
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.rpc-confirmation"))
+  })
+
+  test("LD-5 direct: an allow rule is not a confirmation even when the handler asks", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { rules: true, unchecked: false })
+    const found = await t1(directory, "2.6.4")
+    assert.ok(ids(found).includes("T1.rpc-confirmation"))
+  })
+
+  test("a tool outside Code Mode is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { codemode: false })
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.codemode"))
+  })
+
+  test("a method description that is not the live tool's is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    const file = join(directory, "package.json")
+    const pkg = JSON.parse(readFileSync(file, "utf8"))
+    pkg.capabilities.methods.status.description = "Read something else."
+    writeFileSync(file, JSON.stringify(pkg, null, 2))
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.methods"))
+  })
+
+  test("a method input that is not the live tool's is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    const file = join(directory, "package.json")
+    const pkg = JSON.parse(readFileSync(file, "utf8"))
+    pkg.capabilities.methods.events_list.input.properties.cursor = { type: "number" }
+    writeFileSync(file, JSON.stringify(pkg, null, 2))
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.methods"))
+  })
+
+  test("an RPC events block that does not match the manifest is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { events: false })
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.events"))
+  })
+
+  test("a plugin that does not refuse an unsupported host is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { hostRange: false })
+    assert.ok(ids(await t1(directory, "2.7.0")).includes("T1.unsupported-host"))
+  })
+
+  test("a pinned entry that is not in the manifest, and a missing pin, are refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { pinned: false })
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.codemode"))
+  })
+
+  test("a pinned tool over the token budget is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    const entry = join(directory, "index.js")
+    writeFileSync(entry, readFileSync(entry, "utf8").replace('description: "Read the pinned status."', `description: "${"x".repeat(5000)}"`))
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.pinned-budget"))
+  })
+
+  test("real account behaviour: a plugin that ignores its two aliases is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, {})
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.accounts"))
+  })
+
+  test("a setup error holding a secret is not printed", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeFileSync(join(directory, "index.js"), 'export default { id: "fixture", async setup() { throw new Error("ghp_0123456789abcdefghijklmnopqrstuvwxyz") } }\n')
+    const found = await t1(directory, "2.6.4")
+    const text = found.map((finding) => finding.message).join("\n")
+    assert.ok(ids(found).includes("T1.load"))
+    assert.equal(text.includes("ghp_"), false)
+  })
+
+  test("a plugin with no server entry does not load", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    rmSync(join(directory, "index.js"))
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.load"))
+  })
+
+  test("a declared method with no tool is a doors finding", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { missingTool: "status" })
+    const found = await t1(directory, "2.6.4")
+    assert.ok(found.some((finding) => finding.id === "T1.doors" && finding.path === "capabilities.methods.status"))
+  })
+
+  test("a plugin with the wrong id is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, { id: "other" })
+    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.id"))
+  })
+
+  test("record:true and no fixture is warnings only", async () => {
+    const directory = copy()
+    rmSync(join(directory, "fixtures"), { recursive: true, force: true })
+    const report = await runConformance(directory, { hosts: [], record: true })
+    assert.equal(report.ok, true)
+    assert.deepEqual(errors(report.findings), [])
+  })
+
+  test("hosts: [] skips T1 with a warning", async () => {
+    const report = await runConformance(fixtureDirectory, { hosts: [] })
+    assert.equal(report.ok, true)
+    assert.ok(ids(report.findings).includes("T1.unchecked"))
+  })
+})
+
+describe("T1.telemetry: the catalogue test", () => {
+  test("the fixture passes it, and the report names it", { timeout: 90_000 }, async () => {
+    const report = await runConformance(fixtureDirectory)
+    if (hostRuntimeProblem() !== undefined) return
+    const telemetry = report.findings.filter((finding) => finding.id === "T1.telemetry")
+    assert.deepEqual(telemetry, [])
+    assert.ok(report.checks?.includes("T1.telemetry"))
+  })
+
+  test("an unknown type written during the run is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeTelemetryLine(directory, telemetryLine("plugin.unknown@1", {}, `unknown-${++sequence}`))
+    const found = await t1(directory, "2.6.4")
+    const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
+    assert.ok(messages.some((message) => message.includes("not in the catalogue")), messages.join("\n"))
+  })
+
+  test("a secret written during the run is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeTelemetryLine(
+      directory,
+      telemetryLine("plugin.read@1", { ...CALL_DATA, account: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" }, `secret-${++sequence}`),
+    )
+    const found = await t1(directory, "2.6.4")
+    const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
+    assert.ok(messages.some((message) => /secret/.test(message)), messages.join("\n"))
+  })
+
+  test("a read with no event is refused", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeCustom(directory, {})
+    const found = await t1(directory, "2.6.4")
+    const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
+    assert.ok(messages.some((message) => message.includes("no plugin.read@1 event")), messages.join("\n"))
+  })
+})
+
+describe("T0", () => {
+  test("the fixture is clean", async () => {
+    const found = await t0(fixtureDirectory)
+    if (nodeMajor >= 24) assert.deepEqual(found, [])
+    else assert.deepEqual(errors(found), [])
+  })
+  test("the registered namespace line is the one T0 measures", () => {
+    const { manifest } = fixture()
+    assert.ok(ids(staticFindings(fixtureDirectory, manifest, { namespace: "x".repeat(401) })).includes("T0.namespace-length"))
+  })
+  test("a skill description over 300 characters, folded over lines, is refused", () => {
+    const directory = copy()
+    const file = join(directory, "skills", "fixture", "SKILL.md")
+    const text = readFileSync(file, "utf8").replace(/description: >[\s\S]*?\n---/, `description: >\n  ${"x".repeat(301)}\n---`)
+    writeFileSync(file, text)
+    assert.ok(ids(staticFindings(directory, fixture().manifest, { namespace: "fixture" })).includes("T0.skill-length"))
+  })
+  test("a text naming an undeclared tool is refused, and a declared mcp: tool is accepted", () => {
+    const directory = copy()
+    writeFileSync(join(directory, "AGENTS.md"), "Call `tools.fixture.missing_method`, then `fixture_list_files`.\n")
+    const found = ids(staticFindings(directory, fixture().manifest, { namespace: "fixture" }))
+    assert.ok(found.includes("T0.tools"))
+    const good = copy()
+    writeFileSync(join(good, "AGENTS.md"), "Call `fixture_list_files`.\n")
+    assert.ok(!ids(staticFindings(good, fixture().manifest, { namespace: "fixture" })).includes("T0.tools"))
+  })
+  test("a declared guest tool is accepted in a skill, and an undeclared one is refused", () => {
+    const directory = copy()
+    writeFileSync(join(directory, "skills", "fixture", "SKILL.md"), "---\nname: fixture\ndescription: A fixture skill.\n---\nCall `fixture_done`.\n")
+    const { manifest } = fixture()
+    assert.ok(ids(staticFindings(directory, manifest, { namespace: "fixture" })).includes("T0.tools"))
+    const declared = { ...manifest, guestTools: ["done"] }
+    assert.ok(!ids(staticFindings(directory, declared, { namespace: "fixture" })).includes("T0.tools"))
+  })
+
+  test("a vendor-cased pass-through MCP tool is accepted, and warns only beside mcp:*", () => {
+    const { manifest, installed } = fixture()
+    const value = clone(manifest) as any
+    value.methods["mcp:getJiraIssue"] = { class: "read" }
+    const checked = checkManifest(value)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    const found = declarationFindings({ package: installed.package, manifest: checked.value })
+    assert.deepEqual(errors(found), [])
+  })
+
+  test("a pass-through tool warns beside mcp:* only when it repeats the wildcard, and a different class or effect is kept", () => {
+    const { installed } = fixture()
+    const rows = (extra: Record<string, unknown>): string[] => {
+      const value = clone(installed.manifest) as any
+      for (const method of Object.keys(value.methods)) if (method.startsWith("mcp:")) delete value.methods[method]
+      Object.assign(value.methods, { "mcp:*": { class: "read" } }, extra)
+      return declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "methods.mcp-wildcard").map((finding) => finding.path ?? "")
+    }
+    assert.deepEqual(rows({ "mcp:search": { class: "read" } }), ["capabilities.methods.mcp:search"])
+    assert.deepEqual(rows({ "mcp:crawl": { class: "send", effect: "ask" } }), [])
+    assert.deepEqual(rows({ "mcp:research": { class: "read", effect: "ask" } }), [])
+    assert.deepEqual(rows({ "mcp:extract": { class: "read", operations: ["extract"] } }), [])
+    const wildcardRows = (wildcard: Record<string, unknown>, row: Record<string, unknown>): string[] => {
+      const value = clone(installed.manifest) as any
+      for (const method of Object.keys(value.methods)) if (method.startsWith("mcp:")) delete value.methods[method]
+      Object.assign(value.methods, { "mcp:*": wildcard, "mcp:search": row })
+      return declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "methods.mcp-wildcard").map((finding) => finding.path ?? "")
+    }
+    assert.deepEqual(wildcardRows({ class: "read", operations: ["a", "b"] }, { class: "read", operations: ["b", "a"] }), ["capabilities.methods.mcp:search"])
+    assert.deepEqual(wildcardRows({ class: "send" }, { class: "read" }), [])
+  })
+
+  test("a pinned method without evidence is refused", () => {
+    const directory = copy()
+    const fixtureFile = join(directory, "fixtures", "conformance.json")
+    const value = JSON.parse(readFileSync(fixtureFile, "utf8"))
+    value.pinned = {}
+    writeFileSync(fixtureFile, JSON.stringify(value))
+    assert.ok(ids(staticFindings(directory, fixture().manifest, { namespace: "fixture" })).includes("T0.pinned"))
+  })
+  test("generated docs are current, and drift is refused", () => {
+    const directory = copy()
+    const file = join(directory, "docs", "capabilities.md")
+    writeFileSync(file, "# Capabilities\n\n<!-- generated:capabilities -->\nstale\n<!-- /generated:capabilities -->\n")
+    assert.ok(ids(staticFindings(directory, fixture().manifest, { namespace: "fixture" })).includes("T0.docs-capabilities"))
+  })
+})
+
+describe("the declaration", () => {
+  test("a write verb in a read method's name is refused, and a riskier class is never downgraded", () => {
+    const { installed } = fixture()
+    const bad = clone(installed.manifest) as any
+    bad.methods.create_note = { class: "read", accounts: "optional" }
+    assert.ok(ids(declarationFindings({ ...installed, manifest: bad })).includes("methods.class"))
+    const riskier = clone(installed.manifest) as any
+    riskier.methods.export_note = { class: "delete", accounts: "optional" }
+    assert.ok(!ids(declarationFindings({ ...installed, manifest: riskier })).includes("methods.class"))
+  })
+
+  test("a plan must be read, and its commit must name a different method", () => {
+    const { installed } = fixture()
+    const value = clone(installed.manifest) as any
+    value.methods.plan_send.class = "write"
+    const found = ids(declarationFindings({ ...installed, manifest: value }))
+    assert.ok(found.includes("methods.plans") || found.includes("methods.commits"))
+  })
+
+  test("wrong defaults for access and allowUntestedHost are errors", () => {
+    const { manifest } = fixture()
+    const value = clone(manifest) as any
+    value.options.properties.access.default = "ask-changes"
+    value.options.properties.allowUntestedHost.default = true
+    const found = optionsFindings(value)
+    assert.ok(ids(found).includes("options.access-default"))
+    assert.ok(ids(found).includes("options.untested-default"))
+    assert.ok(errors(found).length >= 2)
+  })
+
+  test("a public-suffix or shared urlHost is refused, and so is a *.github.io thumbnail", () => {
+    const { installed, manifest } = fixture()
+    const value = clone(manifest) as any
+    value.sources[0].urlHosts = ["*.github.io", "files.example.com"]
+    assert.ok(ids(declarationFindings({ ...installed, manifest: value })).includes("sources.urlHosts"))
+  })
+
+  test("an events source's urlSchemes must be lowercase, safe, distinct names (#202)", () => {
+    const { installed, manifest } = fixture()
+    const found = (urlSchemes: unknown) => {
+      const value = clone(manifest) as any
+      value.sources[0].urlSchemes = urlSchemes
+      return declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "sources.urlSchemes")
+    }
+    assert.deepEqual(found(["tg"]), [])
+    const forbidden = found(["javascript"])
+    assert.equal(forbidden.length, 1)
+    assert.equal(forbidden[0]!.level, "error")
+    assert.equal(forbidden[0]!.path, "capabilities.sources.fixture.messages.urlSchemes")
+    assert.match(forbidden[0]!.message, /never be declared/)
+    assert.match(forbidden[0]!.fix ?? "", /lowercase scheme name/)
+    assert.match(forbidden[0]!.fix ?? "", /tg/)
+    assert.match(forbidden[0]!.fix ?? "", /https/)
+    const https = found(["https"])
+    assert.equal(https.length, 1)
+    assert.match(https[0]!.message, /always allowed/)
+    for (const bad of [["TG"], ["tg", "tg"], ["a", "b", "c", "d", "e", "f", "g", "h", "i"]]) {
+      const findings = found(bad)
+      assert.ok(findings.length > 0, JSON.stringify(bad))
+      for (const finding of findings) {
+        assert.equal(finding.level, "error")
+        assert.equal(finding.path, "capabilities.sources.fixture.messages.urlSchemes")
+        assert.match(finding.fix ?? "", /lowercase scheme name/)
+        assert.match(finding.fix ?? "", /https/)
+      }
+    }
+    for (const notList of ["tg", 42]) {
+      const findings = found(notList)
+      assert.equal(findings.length, 1, JSON.stringify(notList))
+      assert.equal(findings[0]!.level, "error")
+      assert.equal(findings[0]!.path, "capabilities.sources.fixture.messages.urlSchemes")
+      assert.match(findings[0]!.message, /list of scheme names/)
+    }
+  })
+
+  test("a snapshot's params are JSON Schemas and do not replace what a read already supplies", () => {
+    const { installed } = fixture()
+    const value = clone(installed.manifest) as any
+    value.sources.push({ id: "fixture.channels", kind: "snapshot", output: "list", method: "list_channels", input: { source: "channels" }, cost: { class: "free" }, params: { sql: { type: "string" } } })
+    assert.equal(ids(declarationFindings({ ...installed, manifest: value })).includes("sources.params"), false)
+    value.sources.at(-1).params = { source: { type: "string" }, account: { type: "string" } }
+    assert.equal(declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "sources.params").length, 2)
+    value.sources.at(-1).params = { sql: "not a schema" }
+    const found = declarationFindings({ ...installed, manifest: value }).filter((finding) => finding.id === "sources.params")
+    assert.equal(found.length, 1)
+    assert.match(found[0]!.message, /JSON Schema/)
+  })
+
+  test("the package name derives from the plugin's name", () => {
+    const { installed } = fixture()
+    assert.ok(ids(declarationFindings({ ...installed, package: "@example/other-plugin" })).includes("names.package"))
+  })
+
+  test("source category: warns when an events source cannot be categorised, and refuses an unknown category (#197)", () => {
+    const { installed } = fixture()
+    // Fixture declares category: "chat" on fixture.messages, so declarationFindings produces no sources.category finding.
+    assert.equal(declarationFindings(installed).some((finding) => finding.id === "sources.category"), false)
+
+    // Removing category on reads: "message" with generic "Messages" label produces a non-blocking warning.
+    const uncategorised = clone(installed.manifest) as any
+    delete uncategorised.sources[0].category
+    const warnFindings = declarationFindings({ ...installed, manifest: uncategorised }).filter((finding) => finding.id === "sources.category")
+    assert.equal(warnFindings.length, 1)
+    assert.equal(warnFindings[0]!.level, "warning")
+
+    // Ambiguous capability tokens produce a warning naming the colliding candidates.
+    const ambiguous = clone(installed.manifest) as any
+    delete ambiguous.sources[0].category
+    ambiguous.sources[0].id = "fixture.mail-chat"
+    const ambFindings = declarationFindings({ ...installed, manifest: ambiguous }).filter((finding) => finding.id === "sources.category")
+    assert.equal(ambFindings.length, 1)
+    assert.equal(ambFindings[0]!.level, "warning")
+    assert.match(ambFindings[0]!.message, /email, chat/)
+
+    // An out-of-enum category passed directly to declarationFindings is an error.
+    const invalid = clone(installed.manifest) as any
+    invalid.sources[0].category = "gmail"
+    const errFindings = declarationFindings({ ...installed, manifest: invalid }).filter((finding) => finding.id === "sources.category")
+    assert.equal(errFindings.length, 1)
+    assert.equal(errFindings[0]!.level, "error")
+  })
+})
+
+describe("recorded sources, accounts, status, actions and grants", () => {
+  test("the fixture's pages, probe, detail and suggest are clean", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    assert.ok(source.kind === "events")
+    const entry = recorded.sources["fixture.messages"]
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: entry }), [])
+    assert.deepEqual(probeFindings(source, entry.probe.answer, "work"), [])
+    const detail = source.details?.[0]
+    assert.ok(detail)
+    assert.deepEqual(detailFindings(source, entry.details, "work"), [])
+    assert.deepEqual(suggestFindings(source, entry.suggest.answer), [])
+  })
+
+  test("a thumbnail on a public suffix, or asked for by a source that did not declare it, is refused", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const entry = clone(recorded.sources["fixture.messages"])
+    entry.cases[0].answer.events[0].thumbnail = "https://user.github.io/thumb.png"
+    const unsafe = clone(manifest) as any
+    unsafe.sources[0].urlHosts = ["*.github.io"]
+    assert.ok(ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: unsafe.sources[0], recorded: entry })).includes("pages.thumbnail"))
+    const undeclared = clone(manifest) as any
+    delete undeclared.sources[0].thumbnails
+    const found = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: undeclared.sources[0], recorded: entry })
+    assert.ok(ids(found).includes("pages.thumbnail"))
+  })
+
+  test("a recorded event's url must use a scheme its source declares (#202)", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const entry = clone(recorded.sources["fixture.messages"])
+    const event = entry.cases[0].answer.events[0]
+    event.url = "tg://user?id=1"
+    event.hash = eventHash(event)
+    const undeclared = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: entry })
+    assert.ok(undeclared.some((finding) => finding.level === "error" && finding.id === "pages.shape"))
+    const declared = clone(manifest) as any
+    declared.sources[0].urlSchemes = ["tg"]
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared.sources[0], recorded: entry }), [])
+  })
+
+  test("a failed entry holds the cursor, and a secret is refused", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const failed = clone(recorded.sources["fixture.messages"])
+    failed.cases[0].answer.failed = [{ external_id: "m-missing", code: "RATE_LIMITED" }]
+    failed.cases[0].answer.cursor = "other"
+    assert.ok(ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: failed })).includes("pages.cursor"))
+    const secret = clone(recorded.sources["fixture.messages"])
+    secret.cases[0].answer.events[0].text = "token ghp_0123456789abcdefghijklmnopqrstuvwxyz"
+    assert.ok(ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: secret })).includes("pages.secrets") || ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: secret })).includes("pages.shape"))
+  })
+
+  test("an identity service is proven by an accepted page, in exactly that scheme", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const entry = clone(recorded.sources["fixture.messages"])
+    const declared = (service: string): any => {
+      const value = clone(manifest) as any
+      value.sources[0].service = service
+      return value.sources[0]
+    }
+    /** The fixture's pages with every first actor moved into `scheme`, and their hashes recomputed. */
+    const inScheme = (scheme: string): any => {
+      const copy = clone(entry)
+      for (const item of copy.cases) {
+        for (const event of item.answer?.events ?? []) {
+          if (Array.isArray(event.actors) && event.actors[0] !== undefined) event.actors[0].id = `${scheme}:U0123`
+          event.hash = eventHash(event)
+        }
+      }
+      return copy
+    }
+    // The recorded actors are `mailto:` addresses, so a `slack` declaration is not proven by them.
+    const missing = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: entry })
+    assert.ok(ids(missing).includes("sources.service"))
+    assert.equal(missing[0]!.path, "capabilities.sources.fixture.messages.service")
+    assert.match(missing[0]!.fix ?? "", /slack:/)
+    assert.match(missing[0]!.fix ?? "", /address-only/)
+    // A page whose actors carry the scheme proves it, and only the exact scheme does: `slack-team:` is not `slack:`.
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: inScheme("slack") }), [])
+    const other = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: inScheme("slack-team") })
+    assert.ok(ids(other).includes("sources.service"))
+    // An additional identity id in the scheme proves it too.
+    const byIdentity = clone(entry)
+    const identityEvent = byIdentity.cases[0].answer.events[0]
+    identityEvent.actors[0].identities = [{ id: "slack:U0123", strength: "weak", basis: "fixture.profile" }]
+    identityEvent.hash = eventHash(identityEvent)
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: byIdentity }), [])
+    // An event with no actors, or an actor that is not an object, fails pages.shape and cannot satisfy the check.
+    const noActors = inScheme("slack")
+    for (const item of noActors.cases) delete item.answer.events[0].actors
+    const noActorFindings = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: noActors })
+    assert.ok(ids(noActorFindings).includes("pages.shape"))
+    assert.ok(ids(noActorFindings).includes("sources.service"))
+    const badActor = inScheme("slack")
+    for (const item of badActor.cases) item.answer.events[0].actors = ["slack:U0123"]
+    assert.ok(ids(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: badActor })).includes("sources.service"))
+    // A malformed page that happens to carry the scheme is not an accepted page.
+    const malformed = inScheme("slack")
+    for (const item of malformed.cases) item.answer.cursor = 1
+    const malformedFindings = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: malformed })
+    assert.ok(ids(malformedFindings).includes("pages.shape"))
+    assert.ok(ids(malformedFindings).includes("sources.service"))
+    // The product form names no identity service, so it stays address-only and is not checked against an actor scheme.
+    assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: entry }), [])
+  })
+
+  test("one alias, the wrong refusal codes, and no cursor are refused", () => {
+    const { manifest, recorded } = fixture()
+    const one = clone(recorded.accounts)
+    one.aliases = ["work"]
+    assert.ok(ids(accountFindings(manifest, one)).includes("accounts.aliases"))
+    const wrong = clone(recorded.accounts)
+    wrong.required.code = "INPUT_INVALID"
+    wrong.unknown.code = "INPUT_INVALID"
+    wrong.cursors = []
+    const found = ids(accountFindings(manifest, wrong))
+    assert.ok(found.includes("accounts.required"))
+    assert.ok(found.includes("accounts.unknown"))
+    assert.ok(found.includes("accounts.cursors"))
+  })
+
+  test("a plugin with no cursor-bearing source is not asked for a cursor", () => {
+    const { manifest, recorded } = fixture()
+    const without = clone(recorded.accounts)
+    without.cursors = []
+    // The fixture declares an events source, so the recording must carry a cursor.
+    assert.ok(ids(accountFindings(manifest, without)).includes("accounts.cursors"))
+    // A plugin with no source has nothing to page.
+    const noSources = clone(manifest) as any
+    noSources.sources = []
+    assert.ok(!ids(accountFindings(noSources, without)).includes("accounts.cursors"))
+    const eventHint = accountFindings(manifest, undefined).find((finding) => finding.id === "accounts.recorded")
+    const sourceHint = accountFindings(noSources, undefined).find((finding) => finding.id === "accounts.recorded")
+    assert.match(eventHint?.fix ?? "", /cursor/)
+    assert.equal(sourceHint?.fix?.includes("cursor") ?? false, false)
+    // A snapshot returns the latest state, not a page: it has no cursor either.
+    const snapshotOnly = clone(manifest) as any
+    snapshotOnly.sources = [{ id: "fixture.messages", kind: "snapshot", method: "events_list", output: "agenda", cost: { class: "free" } }]
+    assert.ok(!ids(accountFindings(snapshotOnly, without)).includes("accounts.cursors"))
+  })
+
+  test("the two-alias rule still refuses a local account with one recorded alias (#154)", () => {
+    const { manifest, recorded } = fixture()
+    const local = clone(manifest) as any
+    local.accounts.via = "local"
+    const one = clone(recorded.accounts)
+    one.aliases = ["work"]
+    one.cursors = []
+    const single = ids(accountFindings(local, one))
+    assert.ok(single.includes("accounts.aliases"), "a local plugin with one alias is still asked for two")
+    assert.ok(!single.includes("accounts.local"), "one alias is not more than a local plugin has")
+    // Two aliases keep the two-alias rule satisfied and are refused as a local plugin: no path exempts it, which is
+    // why #154 omits `account` rather than declaring a local account.
+    assert.ok(ids(accountFindings(local, recorded.accounts)).includes("accounts.local"))
+  })
+
+  test("events, status and actions are declared and recorded", () => {
+    const { manifest, recorded } = fixture()
+    const missing = clone(recorded.events)
+    missing.emitted = ["changed"]
+    assert.ok(ids(busFindings(manifest, missing)).includes("events.emitted"))
+    const status = clone(recorded.events.status)
+    status.name = "other"
+    status.accounts = []
+    assert.ok(ids(statusFindings(manifest, "1.0.0", status, ["work", "personal"])).includes("status.name"))
+    const action = clone(recorded.actions)
+    action[0].preview = undefined
+    assert.ok(ids(actionFindings(manifest, action)).includes("actions.recorded"))
+  })
+
+  test("a code that leads status.nextStep is in the contract's table or declared in capabilities.errors", () => {
+    const { manifest, recorded } = fixture()
+    const withNext = (nextStep: string | null) => ({ ...clone(recorded.events.status), nextStep })
+    const own = "SKILLS_INVALID: A bundled skill is missing. Next step: Reinstall the plugin."
+    assert.deepEqual(statusFindings(manifest, "1.0.0", withNext("NEEDS_SIGN_IN: Sign in. Next step: Sign in again."), ["work", "personal"]), [])
+    assert.deepEqual(statusFindings(manifest, "1.0.0", withNext("Sign in to the account that needs it."), ["work", "personal"]), [])
+    assert.deepEqual(statusFindings(manifest, "1.0.0", withNext(null), ["work", "personal"]), [])
+    assert.ok(ids(statusFindings(manifest, "1.0.0", withNext(own), ["work", "personal"])).includes("status.code"))
+    const declared = { ...manifest, errors: { SKILLS_INVALID: { surface: "status", meaning: "a bundled skill is missing" } } } as Manifest
+    assert.deepEqual(statusFindings(declared, "1.0.0", withNext(own), ["work", "personal"]), [])
+  })
+
+  test("a redacted reason on a not-ready account is accepted; an oversized, non-string or unknown field is refused", () => {
+    const { manifest, recorded } = fixture()
+    const status = clone(recorded.events.status)
+    const account = status.accounts.find((entry: { alias: string }) => entry.alias === "work")
+    assert.ok(account, "the fixture records the work account")
+    account.state = "needs_sign_in"
+    account.reason = "The sign-in expired; sign in again."
+    assert.deepEqual(statusFindings(manifest, "1.0.0", status, ["work", "personal"]), [])
+
+    const long = clone(status)
+    long.accounts.find((entry: { alias: string }) => entry.alias === "work").reason = "x".repeat(REASON_MAX + 1)
+    assert.ok(ids(statusFindings(manifest, "1.0.0", long, ["work", "personal"])).includes("status.accounts"))
+
+    const notString = clone(status)
+    notString.accounts.find((entry: { alias: string }) => entry.alias === "work").reason = 42
+    assert.ok(ids(statusFindings(manifest, "1.0.0", notString, ["work", "personal"])).includes("status.accounts"))
+
+    const unknown = clone(status)
+    unknown.accounts.find((entry: { alias: string }) => entry.alias === "work").extra = "x"
+    assert.ok(ids(statusFindings(manifest, "1.0.0", unknown, ["work", "personal"])).includes("status.accounts"))
+  })
+
+  test("a recorded SCOPE_MISSING carries its account and a shortfall whose fix is one of the four", () => {
+    const { manifest, recorded } = fixture()
+    const aliases = recorded.accounts.aliases as string[]
+    const shortfall = { what: "Fixture: change a message", fix: "sign_in", signIn: { access: "write" } }
+    const valid = [{ method: "send_message", account: "work", code: "SCOPE_MISSING", shortfall }]
+    assert.deepEqual(refusalFindings(manifest, valid, aliases), [])
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], shortfall: undefined }], aliases)).includes("refusals.shortfall"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], shortfall: { ...shortfall, fix: "retry" } }], aliases)).includes("refusals.shortfall"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], shortfall: { what: "x".repeat(REASON_MAX + 1), fix: "none" } }], aliases)).includes("refusals.shortfall"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], account: "nobodyhere" }], aliases)).includes("refusals.account"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], method: "status" }], aliases)).includes("refusals.method"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], code: "NOT_A_CODE" }], aliases)).includes("refusals.code"))
+    assert.ok(ids(refusalFindings(manifest, [{ ...valid[0], code: "PERMISSION_DENIED" }], aliases)).includes("refusals.code"))
+  })
+
+  test("an account may list what it cannot do yet; an empty list or a fix outside the four is refused", () => {
+    const { manifest, recorded } = fixture()
+    const valid = clone(recorded.events.status)
+    const account = valid.accounts.find((entry: { alias: string }) => entry.alias === "work")
+    assert.ok(account, "the fixture records the work account")
+    account.shortfalls = [{ what: "Fixture: change a message", fix: "sign_in", signIn: { access: "write" } }]
+    assert.deepEqual(statusFindings(manifest, "1.0.0", valid, ["work", "personal"]), [])
+
+    const empty = clone(valid)
+    empty.accounts.find((entry: { alias: string }) => entry.alias === "work").shortfalls = []
+    assert.ok(ids(statusFindings(manifest, "1.0.0", empty, ["work", "personal"])).includes("status.shortfalls"))
+
+    const retry = clone(valid)
+    retry.accounts.find((entry: { alias: string }) => entry.alias === "work").shortfalls[0].fix = "retry"
+    assert.ok(ids(statusFindings(manifest, "1.0.0", retry, ["work", "personal"])).includes("status.shortfalls"))
+
+    const long = clone(valid)
+    long.accounts.find((entry: { alias: string }) => entry.alias === "work").shortfalls[0].what = "x".repeat(REASON_MAX + 1)
+    assert.ok(ids(statusFindings(manifest, "1.0.0", long, ["work", "personal"])).includes("status.shortfalls"))
+  })
+
+  test("an alias may name every credential it holds, with at most one active", () => {
+    const { manifest, recorded } = fixture()
+    const status = clone(recorded.events.status)
+    const accountOf = (value: any): any => value.accounts.find((entry: { alias: string }) => entry.alias === "work")
+    assert.deepEqual(statusFindings(manifest, "1.0.0", status, ["work", "personal"]), [])
+
+    const byServer = clone(status)
+    const server = accountOf(byServer)
+    delete server.integrationID
+    server.server = "fixture-work"
+    assert.deepEqual(statusFindings(manifest, "1.0.0", byServer, ["work", "personal"]), [])
+
+    const breaks: readonly (readonly [string, (entry: any) => void])[] = [
+      ["an empty credential list", (entry) => (entry.credentials = [])],
+      ["a credential list that is not a list", (entry) => (entry.credentials = "cred_01")],
+      ["two active credentials", (entry) => (entry.credentials[1].active = true)],
+      ["a repeated credential id", (entry) => (entry.credentials[1].credentialID = entry.credentials[0].credentialID)],
+      ["a missing credential id", (entry) => delete entry.credentials[0].credentialID],
+      ["an empty credential id", (entry) => (entry.credentials[0].credentialID = "")],
+      ["a non-string credential id", (entry) => (entry.credentials[0].credentialID = 42)],
+      ["a missing active", (entry) => delete entry.credentials[0].active],
+      ["a non-boolean active", (entry) => (entry.credentials[0].active = "yes")],
+      ["a non-string email", (entry) => (entry.credentials[0].email = false)],
+      ["an empty workspace", (entry) => (entry.credentials[0].workspace = "")],
+      ["an overlong user", (entry) => (entry.credentials[0].user = "x".repeat(IDENTITY_MAX + 1))],
+      ["an unknown credential field", (entry) => (entry.credentials[0].extra = "x")],
+      ["an overlong integration id", (entry) => (entry.integrationID = "x".repeat(IDENTITY_MAX + 1))],
+      ["a multi-line server", (entry) => {
+        delete entry.integrationID
+        entry.server = "two\nlines"
+      }],
+    ]
+    for (const [what, change] of breaks) {
+      const broken = clone(status)
+      change(accountOf(broken))
+      assert.ok(ids(statusFindings(manifest, "1.0.0", broken, ["work", "personal"])).includes("status.accounts"), what)
+    }
+  })
+
+  test("the grant recording verifies, and a missing negative case is refused", async () => {
+    const { manifest, recorded } = fixture()
+    assert.deepEqual(await grantFindings(manifest, recorded.grants), [])
+    const missing = clone(recorded.grants)
+    missing.cases = missing.cases.filter((entry: { name: string }) => entry.name !== "replayed")
+    assert.ok(ids(await grantFindings(manifest, missing)).includes("grants.cases"))
+  })
+
+  test("a recorded non-read RPC refusal carries PERMISSION_DENIED", () => {
+    const { manifest } = fixture()
+    const found = rpcConfirmationFindings(manifest, { calls: [{ method: "write_note", ask: "denied", expect: { code: "UNAVAILABLE" } }] })
+    assert.ok(ids(found).includes("rpc.confirmation"))
+  })
+})
+
+describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never a hang", () => {
+  /** The mcp example's fence: two aliases, each own MCP server, and the operation the grant names. */
+  let fence: { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string } | undefined
+  function fenceOf(): { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string } {
+    if (fence !== undefined) return fence
+    const installed = readInstalledManifest(join(here, "..", "examples", "mcp"))
+    assert.ok(installed.ok, installed.ok ? "" : installed.problems.join("\n"))
+    const manifest = installed.value.manifest
+    const aliases = ["work", "personal"] as const
+    const source = manifest.sources.find((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")))
+    assert.ok(source, "the mcp example declares a source with a bare MCP operation")
+    const operation = (source.operations ?? []).find((entry) => !entry.includes("."))
+    assert.ok(operation)
+    const work = serverOf(manifest.plugin.name, aliases[0], aliases)
+    const personal = serverOf(manifest.plugin.name, aliases[1], aliases)
+    assert.ok(work.ok && personal.ok)
+    fence = { manifest, aliases, allowed: toolAction(work.value, operation), denied: toolAction(personal.value, operation) }
+    return fence
+  }
+
+  /** The host a grant-alias check reads: a session id and the assert answers the test scripts; nothing else is used. */
+  function stubRun(assert: HostRun["assert"]): HostRun {
+    return {
+      host: "embedded-sdk",
+      version: "2.6.4",
+      tools: [],
+      agents: [],
+      asks: [],
+      calls: [],
+      call: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no RPC" }),
+      invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no tool" }),
+      session: async () => "ses_grant_alias",
+      assert,
+      close: async () => {},
+    }
+  }
+
+  test("a leaky host that allows the other alias's tool is a T1.grant-alias error", async () => {
+    const { manifest, aliases, denied } = fenceOf()
+    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: true })), aliases)
+    assert.deepEqual(ids(found), ["T1.grant-alias"])
+    assert.match(found[0]!.message, new RegExp(`allows personal's tool ${denied}`))
+  })
+
+  test("a host that asks never answers: the check reports TIMEOUT after its bound instead of hanging", async () => {
+    const { manifest, aliases, allowed } = fenceOf()
+    const run = stubRun((input) => (input.action === allowed ? Promise.resolve({ ok: true }) : new Promise<AssertResult>(() => {})))
+    const started = Date.now()
+    const found = await grantAliasFindings(manifest, run, aliases)
+    const elapsed = Date.now() - started
+    assert.deepEqual(ids(found), ["T1.grant-alias"])
+    assert.match(found[0]!.message, /TIMEOUT/)
+    assert.ok(elapsed >= GRANT_ASSERT_TIMEOUT_MS - 50, `the check waited ${elapsed} ms for the host's answer`)
+    assert.ok(elapsed < GRANT_ASSERT_TIMEOUT_MS * 8, `the check did not hang: ${elapsed} ms`)
+  })
+
+  test("a host that denies the other alias with PERMISSION_DENIED passes", async () => {
+    const { manifest, aliases, allowed } = fenceOf()
+    const run = stubRun(async (input) => (input.action === allowed ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "Permission denied" }))
+    assert.deepEqual(await grantAliasFindings(manifest, run, aliases), [])
+  })
+
+  test("a deny with another code is a finding: only PERMISSION_DENIED proves the fence", async () => {
+    const { manifest, aliases, allowed } = fenceOf()
+    const run = stubRun(async (input) => (input.action === allowed ? { ok: true } : { ok: false, code: "UNAVAILABLE", message: "the tool failed" }))
+    const found = await grantAliasFindings(manifest, run, aliases)
+    assert.deepEqual(ids(found), ["T1.grant-alias"])
+    assert.match(found[0]!.message, /does not deny personal's tool .* with PERMISSION_DENIED: the host answered UNAVAILABLE/)
+  })
+
+  test("a host that denies the granted alias's own tool is a finding", async () => {
+    const { manifest, aliases } = fenceOf()
+    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: false, code: "PERMISSION_DENIED", message: "Permission denied" })), aliases)
+    assert.deepEqual(ids(found), ["T1.grant-alias"])
+    assert.match(found[0]!.message, /does not allow its own tool/)
+  })
+
+  test("one alias is no fence to prove: the check asserts nothing", async () => {
+    const { manifest } = fenceOf()
+    let asserted = 0
+    const run = stubRun(async () => {
+      asserted++
+      return { ok: true }
+    })
+    assert.deepEqual(await grantAliasFindings(manifest, run, ["work"]), [])
+    assert.equal(asserted, 0)
+  })
+})

@@ -1,0 +1,8 @@
+{
+  "name": "sign-in-host-fixture",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./server.mjs"
+  }
+}

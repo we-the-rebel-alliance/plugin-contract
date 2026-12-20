@@ -1,0 +1,261 @@
+# Conformance
+
+A plugin proves it keeps the contract by running the conformance kit in its CI and attaching the report to each
+release. An app lists a plugin only with a passing report for the pinned version. The kit is the `conformance` module,
+and every check lives here: `plugin-kit` calls these functions and never re-implements one.
+
+```js
+import { runConformance, t0, t1 } from "@we-the-rebel-alliance/plugin-contract/conformance"
+
+const report = await runConformance("/path/to/the/installed/plugin")
+if (!report.ok) for (const finding of report.findings) console.error(finding.id, finding.message, finding.fix)
+```
+
+The plugin is read from the installed package on disk: `readInstalledManifest` validates and hashes its `capabilities`
+key, and its own tests record what it answers under `fixtures/conformance.json`. Nothing said over RPC is trusted as a
+manifest.
+
+## The interface
+
+```ts
+runConformance(pluginDir: string, options?: { hosts?: string[]; record?: boolean }): Promise<ConformanceReport>
+t0(pluginDir: string): Promise<Finding[]>
+t1(pluginDir: string, host: string): Promise<Finding[]>
+
+interface ConformanceReport { ok: boolean; findings: Finding[]; checks?: string[] }
+interface Finding { id: string; level: "error" | "warning"; message: string; path?: string; fix?: string }
+```
+
+`id` is stable (`T0.namespace-length`, `T1.permissions`, `accounts.required`), so CI and a reviewer can tell one finding
+from another across releases. `checks` names the T1 checks the run actually performed, such as `T1.grant-alias`, so a
+report shows what was proven and not only what failed. `ok` is false when any finding is an error. A warning names
+something the kit could not prove. `record: true` turns a missing recording into a warning while a fixture is being
+written. `hosts` defaults to the manifest's `plugin.host.tested`; when any host is requested, the first unsupported
+release (`2.7.0`) is run as well, for the clean refusal.
+
+`t0` is static: it reads the namespace text recorded in `fixtures/conformance.json`. `runConformance` measures it live
+from T1 instead, so the CI gate always uses the registered text. `t1` loads the plugin on one OpenCode release. `runConformance` runs T0, the declaration and its recordings, and
+T1. `T1.telemetry` reads the plugin's default event log, `$XDG_DATA_HOME/opencode/plugin-data/<name>/events.jsonl` (or
+under `~/.local/share`), and judges only the lines the run appended, so an earlier run does not affect the report.
+
+## T0, the static gate
+
+| Check | Proves |
+|---|---|
+| `T0.namespace-length` | the namespace text the plugin registers with `ctx.tool.namespace` is one line of at most 400 characters |
+| `T0.skill-length` | every `skills/**/SKILL.md` has a description of at most 300 characters |
+| `T0.skill-name` | every skill is `<name>` or `<name>-<topic>` |
+| `T0.tools` | no text names a tool the manifest does not declare (`tools.<name>.<method>`, and `<name>_<method>` in a skill), except a name in `guestTools` |
+| `T0.pinned` | a pinned method has session evidence declared in the fixture |
+| `T0.telemetry-catalogue` | the contract catalogues and any declared `capabilities.telemetry` brick catalogue (`plugin.<plugin>.*`) validate |
+| `T0.docs-*` | every generated doc section matches the manifest |
+
+T0 reads `AGENTS.md`, `README.md`, `SUPPORTED.md`, `docs/**/*.md` and `skills/**/*.md`. A file the plugin does not ship
+is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` checks.
+
+## T1, the host gate
+
+| Check | Proves |
+|---|---|
+| `T1.load` | the package's server entry imports and exports `Plugin.define({ id, setup })` |
+| `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.6.4 are installed as the plugin repository's devDependencies |
+| `T1.host-unavailable` | T1 ran on Node 24 or Bun; on Node 22 the embedded host cannot parse `await using`, and this is an error |
+| `T1.id` | the plugin's id is `capabilities.plugin.name` |
+| `T1.doors` | every non-MCP method is an agent tool with permission `<name>.<method>` and an RPC method under id `<name>`, and nothing else is registered |
+| `T1.methods` | on a register method, the declared `description` and `input` are the live agent tool's; `input` is the full tool input, including `account` and a commit's `{ planId }`. Pass-through MCP rows are the vendor's tools, which T1 does not load, so it does not check their claims. |
+| `T1.permissions` | the access matrix holds for every real primary agent at `all`, `ask-changes` and `read-only` (a plugin whose methods are all reads has one matrix, so only `all` is run), using the one `effectFor` from `./access` |
+| `T1.policies` | an operator OpenCode `policies` `deny` (`{ action: "tool.use", resource: "*", effect: "deny" }`) blocks every wired door (agent tool, Code Mode, RPC and MCP) even when session rules allow |
+| `T1.codemode` | every tool is exposed to Code Mode, and only a declared pinned method is pinned |
+| `T1.events` | the one RPC registration carries exactly the manifest's bus events |
+| `T1.pinned-budget` | a pinned tool's signature is within about 1,000 tokens |
+| `T1.rpc-confirmation` | a non-`read` method over RPC with an allow rule and no grant is refused (LD-5); a commit is planned first, and an unplannable commit is a warning |
+| `T1.replay-safe` | replaying a completed `planId` commit returns the first result idempotently without re-executing |
+| `T1.grant-alias` | a grant for one account alias allows that alias's MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that asks is a finding and never a hang; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a bare tool operation |
+| `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, and a cursor does not cross accounts |
+| `T1.telemetry` | every event the run wrote validates against the contract's and plugin's catalogues (§19), every record carries a valid W3C `traceparent`, every call left its `<name>@1` event, every act and refusal left a verified chained `audit.record@1` whose `actor`, `on_behalf_of` (absent for agent-initiated), `agent_id`, `project_id`, `project_role`, grants and trace ids match the host-asserted principal, `cost.line@2` payer/agent/session/org match, plugin-event metadata matches, a ready account left its `account.signed_in@1` event, and no line carries a secret |
+| `T1.principal-claims` | recorded `principals` cases boot the host with person, personal-agent, org-shared-agent, project-scoped and grant-bound principals and run the same derivation checks |
+| `T1.claim-contract` | recorded `resourceToken.claims` state a positive claim version (`2` when project claims are used), a `resource+jwt` type, `denyUnknownFields: true` and only published claim names |
+| `T1.resource-token-project` | recorded project-scoped `resourceToken` cases replay over the sealed bridge and HTTP JSON/SSE wires with parity, requiring confirmed bound-project tokens and coded refusals with no wider or standalone fallback |
+| `T1.service-declarations` | recorded `service.cases` replay stable `agt` + address identity tickets, renewal, identity/project mismatch refusal and clean `HOST_UNTESTED` when a required host capability is absent |
+| `T1.unsupported-host` | a release outside `>=2.5.1 <2.7.0` is refused with `HOST_UNTESTED` and a next step |
+
+T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
+`dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.6.4 host: it creates a session, prompts once so the
+plugin instance activates, waits for the plugin list, and records the real `ctx` registrations. It imports no private
+OpenCode code. The host harness lives in `src/internal/host/` and is owned by conformance; `plugin-kit` is to import this module rather than carry a copy. It
+handles the six 2.4+ behaviours standard §8 lists: activation before the first RPC, the embedded host never running
+automations, no `experimental.schedule`, MCP `server/discover` with 401/403 final, nested Code Mode call ids, and a
+turn's first tool step arriving before the start. A plugin repository carries `@opencode/plugin` and `@opencode/sdk`
+2.6.4 as devDependencies (standard §3); `dist/` still bundles neither.
+
+## The declaration
+
+The manifest schema already refuses a stray top-level key, a name outside §3, a host range other than the contract's,
+a `delete_*`/`send_*`/`share_*` method whose class disagrees, an unreadable JSON Schema, and `params` on an events
+source. These findings carry the rest:
+
+| Check | Proves |
+|---|---|
+| `names.package` | the package is `@we-the-rebel-alliance/<name>-plugin` |
+| `methods.class` | a name's prefix and its class agree: a delete, a send, a share, an export, a write, an admin |
+| `methods.plans`, `methods.commits` | a plan is a read, and the method it names as its commit is a read plan too |
+| `sources.method`, `sources.operations` | a source is read by a read, and its operations are among its method's |
+| `sources.details`, `sources.suggest` | a detail and a bind-time read are reads, in the source's namespace, and a suggest's operations stay out of the running grant |
+| `sources.params` | a snapshot's params are JSON Schemas this package can read, and none replaces the fixed input, the account or the scope |
+| `sources.thumbnails` | a source that declares thumbnails declares `urlHosts` (#42) |
+| `sources.urlSchemes` | an events source's `urlSchemes` are lowercase scheme names that are not `https` or forbidden, do not repeat and number at most eight (#202) |
+| `sources.service` | an events source that names a bare identity service records an actor `id` or `identities[].id` in that scheme; a snapshot's owner service is not checked, because it carries no actors |
+| `actions.preview`, `actions.commit` | a preview is a read, a commit is not, and they are different methods |
+| `options.*` | `access` is the three levels and defaults to `all`; `allowUntestedHost` defaults to false; a wrong default is an error; an account-taking plugin declares `accounts` |
+
+## Recorded sources and accounts
+
+`runConformance` replays what the plugin's own tests recorded. For an events source, every page is checked by
+`read.acceptAnswer` (the same call a consumer makes), its source and plugin names, its kinds, its size, its hash
+stability, `failed` holding the cursor, one `gap` per read, final `removals`, refused secrets and a billed source's
+cost. An event's `url` must be `https` or use a scheme its source declares in `urlSchemes`, so a recorded event with an
+undeclared scheme is a finding. A thumbnail appears only when the read asked for it, is an https URL of at most 2048
+characters with no user info, query or fragment, is on a host in `urlHosts`, passes the Public Suffix/shared-host
+safety check (a `*.github.io` thumbnail does not), and is outside the event's hash.
+
+A snapshot validates against its registry output; a probe reads the account and nothing else; a detail read takes only
+the fields its `from` names; a suggest answer lists `{ id, label? }` at most 64 times.
+
+An events source that declares a bare `service` is checked against its accepted pages only: one actor carries an `id`
+or an `identities[].id` whose scheme is exactly that service, with a subject after the colon. A malformed page that
+fails `pages.shape` does not satisfy it. A snapshot that declares one names its owner's identity service and is not
+checked against a recording, because a snapshot carries no actors.
+
+| Check | Proves |
+|---|---|
+| `pages.*` | the pages, their cursor, gap, removals, secrets, kinds, cost, hash and link schemes |
+| `snapshot.*` | a snapshot's `data` and `asOf` |
+| `probe.*` | the owner, the account and `trust: "untrusted"` |
+| `details.*` | the detail's declared fields, and an out-of-scope read refused |
+| `suggest.*` | the values a person may confirm |
+| `accounts.aliases` | at least two aliases, each a valid alias; `local` has one |
+| `accounts.required`, `accounts.unknown` | `ACCOUNT_REQUIRED` and `ACCOUNT_UNKNOWN` are recorded, on a method that takes an account |
+| `accounts.cursors` | a cursor issued for one account is refused for another; required only when the plugin declares an events source, the only read that pages with a cursor |
+| `refusals.*` | a recorded `SCOPE_MISSING` names a declared method and a recorded alias, carries its shortfall, and every shortfall's `fix` is one of `sign_in`, `settings`, `provider_admin` or `none` |
+
+`account` is sent to a method only when the fixture records aliases and the method declares `accounts: "optional"`. A
+plugin that declares no accounts is never sent one, which is what `read`, `readDetail` and `act` send it (#154). Its
+recorded answers still name the implicit `default` account, and the same `default` is the account every answer check
+compares with.
+
+With `accounts.real: true` in the fixture, T1 runs the same cases against the real host; the fixture plugin below sets
+it, so the account behaviour is proven by execution, not only by a recording.
+
+## Events, status, actions, grants
+
+| Check | Proves |
+|---|---|
+| `events.emitted`, `events.declared` | every emitted bus event is declared, and every declared one is emitted |
+| `status.*` | the status answer's shape, its host range, one entry per alias, no secret, and a leading code that is in the contract's table or `capabilities.errors` |
+| `status.shortfalls` | every shortfall on an account has one line of at most 160 characters and a `fix` of the four |
+| `actions.preview` | a recorded preview is `{ output, …, trust: "untrusted" }` |
+| `actions.recorded` | every non-local action records a preview and a commit |
+| `grants.*` | the recorded grants verify, and #40's wrong audience, replay, expiry and digest mismatch are refused |
+| `rpc.confirmation` | a recorded non-read RPC call with the ask denied is refused |
+
+The grant check calls the `grant` module over the plugin's recorded host public key and compact tokens; it never carries
+a private key. A non-local action without a recorded grant is a finding. T1 is the live half of the same rule: it calls
+each non-read method over RPC with a session whose rules allow it and no grant, and requires `PERMISSION_DENIED`; a
+plugin whose rules permit the call fails conformance.
+
+## The fixture
+
+`fixtures/conformance.json` holds what the plugin's own tests recorded. Every section is optional, and the check that
+needs one says so:
+
+```json
+{
+  "plugin": "@we-the-rebel-alliance/acme-plugin",
+  "accounts": {
+    "real": true,
+    "aliases": ["work", "personal"],
+    "required": { "method": "events_list", "code": "ACCOUNT_REQUIRED" },
+    "unknown": { "method": "events_list", "account": "nobodyhere", "code": "ACCOUNT_UNKNOWN" },
+    "cursors": [{ "method": "events_list", "account": "work", "other": "personal", "code": "CURSOR_INVALID" }]
+  },
+  "sources": {
+    "acme.feed": {
+      "cases": [
+        { "name": "the work account", "input": { "account": "work" }, "expect": "page", "answer": {} },
+        { "name": "an expired cursor", "input": { "cursor": "stale" }, "expect": "expired", "refuses": "CURSOR_EXPIRED: … Next step: …" }
+      ],
+      "probe": { "answer": { "account": "work", "owner": { "id": "mailto:a@example.test", "label": "A" }, "trust": "untrusted" } },
+      "details": [{ "id": "acme.feed.item", "event": { "external_id": "1" }, "answer": {} }],
+      "suggest": { "answer": { "options": [] } },
+      "snapshot": { "answer": {} },
+      "atomicPages": { "reason": "one provider call answers the page" }
+    }
+  },
+  "events": { "emitted": ["changed"], "status": { "accounts": [{ "alias": "work", "state": "ready", "shortfalls": [{ "what": "Acme: change a report", "fix": "sign_in", "signIn": { "access": "write" } }] }] } },
+  "refusals": [{ "method": "post", "account": "work", "code": "SCOPE_MISSING", "shortfall": { "what": "Acme: change a report", "fix": "sign_in", "signIn": { "access": "write" } } }],
+  "actions": [{ "id": "acme.feed.post", "preview": { "answer": {} }, "commit": { "answer": {} } }],
+  "grants": { "publicKey": "-----BEGIN PUBLIC KEY-----…", "cases": [] },
+  "rpc": {
+    "inputs": { "post": { "name": "weekly-report", "text": "hello" } },
+    "identifiers": [{ "method": "post", "path": ["name"] }],
+    "calls": [{ "method": "post", "ask": "denied", "expect": { "code": "PERMISSION_DENIED" } }]
+  },
+  "pinned": { "events_list": "41 of 44 sessions call it" },
+  "principals": [
+    { "label": "person", "principal": { "actor": { "kind": "person", "id": "acc_1" } } },
+    { "label": "agent for owner", "principal": { "actor": { "kind": "agent", "id": "agt_1" }, "onBehalfOf": { "kind": "person", "id": "acc_1" }, "owner": { "kind": "account", "id": "acc_1" }, "project": "prj_1", "projectRole": "edit", "grantId": "grn_1", "grantRev": 1, "claimsVersion": 2 } },
+    { "label": "agent-initiated", "principal": { "actor": { "kind": "agent", "id": "agt_1" }, "onBehalfOf": null, "owner": { "kind": "account", "id": "acc_1" }, "grants": [{ "grantId": "grn_1", "grantRev": 1 }], "claimsVersion": 2 } }
+  ],
+  "resourceToken": {
+    "claims": { "version": 2, "typ": "resource+jwt", "denyUnknownFields": true, "fields": ["sub", "agt", "on_behalf_of", "project", "project_role", "cv", "grants"] },
+    "cases": [
+      { "label": "bound project", "request": { "audience": "artifacts", "project": "prj_1" }, "broker": { "projectRole": "edit", "expiresAt": 1800000600 }, "expect": { "ok": true, "project": "prj_1", "projectRole": "edit" } },
+      { "label": "unauthorised project", "request": { "audience": "artifacts", "project": "prj_2" }, "broker": { "ok": false, "code": "PERMISSION_DENIED" }, "expect": { "ok": false, "code": "PERMISSION_DENIED" } }
+    ]
+  },
+  "service": {
+    "cases": [
+      { "label": "ticket", "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800000600 }, "expect": { "ok": true, "expiresAt": 1800000600 } },
+      { "label": "renewal", "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800001200 }, "renew": true, "expect": { "ok": true, "expiresAt": 1800001200 } },
+      { "label": "unsupported host", "request": { "service": "messaging", "agentName": "assistant", "agent": "agt_1" }, "host": { "protocol": 1, "capabilities": ["service.ticket@1"] }, "broker": {}, "expect": { "ok": false, "code": "HOST_UNTESTED" } }
+    ]
+  }
+}
+```
+
+`rpc.inputs` is the input T1 replays for each method. `plugin-kit record` redacts it like the rest of the fixture, with
+one exception: a value under a personal key is kept when `rpc.identifiers` declares it an identifier, or when the
+method's declared input schema names it by `enum` or `const`. A `pattern` never proves an identifier on its own, because
+a first name or a handle has no whitespace and can match a broad one; a patterned identifier such as a theme name is
+declared beside the inputs (see [`record`](kit.md#record)).
+
+`plugin-kit record` writes and redacts the file; `record: true` lets a plugin run the kit while it is still being
+written. `test/fixtures/fixture-plugin/` is the kit's own real plugin: it has write, send and delete methods, a plan and
+its commit, a grant action, an events source with thumbnails, a detail, a suggest read and a pinned tool, and the
+conformance tests run every hard check against it, positive and negative. `examples/*/fixtures/conformance.json` are
+complete recordings, and `npm run conformance:self-test` runs the kit over every example from `dist/` as it ships.
+
+## Generated docs
+
+`renderGeneratedDocs(manifest)` is exported from the same entry, so `plugin-kit docs` writes exactly what T0 compares.
+A section sits between markers:
+
+```md
+<!-- generated:capabilities -->
+…the table…
+<!-- /generated:capabilities -->
+```
+
+The sections are `capabilities`, `errors`, `configuration`, `accounts` and `automations`. T0 reads them from `README.md`,
+`docs/capabilities.md`, `docs/configuration.md`, `docs/accounts.md` and `docs/automations.md` when those files exist,
+and fails when a block is missing or differs from the manifest.
+
+## Exports
+
+| Export | Does |
+|---|---|
+| `runConformance` | everything `plugin-kit conformance` runs: T0, the declaration and options, every recording, T1, and the unsupported host |
+| `t0` | the static gate over the installed package on disk |
+| `t1` | one host: load, doors, permissions, Code Mode, events, the RPC confirmation, the catalogue test and the unsupported-host refusal |
+| `renderGeneratedDocs` | the generated sections `plugin-kit docs` writes and T0 compares |
+| `ConformanceOptions`, `ConformanceReport`, `Finding` | the options, the report and one finding |

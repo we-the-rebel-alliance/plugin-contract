@@ -1,0 +1,512 @@
+/**
+ * The plain types and constants of the v0 manifest: the one top-level `capabilities` key of a plugin's
+ * `package.json` (contract §4).
+ *
+ * A manifest declares what a plugin can do, never where an app should put it. Everything here is JSON: the types
+ * below are the value after validation, and nothing in this file imports a host, a schema library or another module.
+ */
+/** The manifest's wire version. Independent of the package's semver (contract §4). */
+export declare const MANIFEST_VERSION: 1;
+/** The OpenCode range a v0 manifest declares (D7, #184, #186). Allows 2.6.4+ target and temporary 2.5.1 1-release floor. */
+export declare const OPENCODE_RANGE: ">=2.5.1 <2.7.0";
+/** The primary OpenCode release the v0 contract is built and tested against (D8). */
+export declare const TESTED_OPENCODE: "2.6.4";
+/** Temporary 1-release compatibility floor retained while hosts upgrade from 2.5.1 to 2.6.4. */
+export declare const FLOOR_OPENCODE: "2.5.1";
+/**
+ * True when `version` is inside the v0 OpenCode range (`>=2.6.4 <2.7.0`, plus the temporary `2.5.1` 1-release floor).
+ * A plugin refuses to start outside it with `HOST_UNTESTED`, unless `allowUntestedHost` is set. The conformance kit's
+ * unsupported-host check and `register`'s `assertHost` both read this one predicate.
+ */
+export declare function hostInRange(version: string): boolean;
+/** A service audience a plugin requests short-lived resource tokens for (decision 0055). */
+export declare const AUDIENCE_NAME: RegExp;
+/** The most service audiences one plugin manifest may declare. */
+export declare const AUDIENCES_LIMIT: 16;
+/** The host-neutral service-embedding declaration protocol version (ADR 0004/0007, #217). */
+export declare const SERVICE_PROTOCOL: 1;
+/** Capabilities a service plugin may declare for host embedding. */
+export declare const SERVICE_CAPABILITIES: readonly ["ticket", "renewal", "wake", "delivery", "narrow", "announcement"];
+export type ServiceCapability = (typeof SERVICE_CAPABILITIES)[number];
+/** Host capabilities a service plugin may require before it accepts embedded mode. */
+export declare const SERVICE_HOST_CAPABILITIES: readonly ["service.ticket@1", "service.renewal@1", "service.wake@1", "service.delivery@1"];
+export type HostServiceCapability = (typeof SERVICE_HOST_CAPABILITIES)[number];
+/**
+ * Host-neutral service-embedding declaration a service plugin puts under `capabilities.service` (#217).
+ *
+ * It says which protocol version and capabilities the plugin offers and which host capabilities it requires; it names
+ * no host product. A host that does not offer a required capability refuses with `HOST_UNTESTED`.
+ */
+export interface ServiceInfo {
+    readonly protocol: typeof SERVICE_PROTOCOL;
+    readonly capabilities: readonly ServiceCapability[];
+    readonly requires?: readonly HostServiceCapability[] | undefined;
+}
+/** A plugin's name: 1–31 lowercase letters or digits, no hyphen, which separates an account alias (§3). */
+export declare const PLUGIN_NAME: RegExp;
+/** An app-only key: `x-<app>`, lowercase, ignored by every other app. */
+export declare const EXTENSION_KEY: RegExp;
+/** The classes a method may have (§6). */
+export declare const METHOD_CLASSES: readonly ["read", "write", "send", "share", "delete", "export", "admin"];
+export type MethodClass = (typeof METHOD_CLASSES)[number];
+/** Whether a method takes an `account` (§6). */
+export declare const METHOD_ACCOUNTS: readonly ["optional", "none"];
+export type MethodAccounts = (typeof METHOD_ACCOUNTS)[number];
+/** A method's optional narrowing of the access setting (§6): ask or deny, never allow. */
+export declare const METHOD_EFFECTS: readonly ["ask", "deny"];
+export type MethodEffect = (typeof METHOD_EFFECTS)[number];
+/**
+ * True when a `share_*` method only previews a share, so it is a read rather than a share mutation (§6). A preview
+ * answers a plan and changes no one's access, so `share_preview` and `share_<noun>_preview` declare class `read`, while
+ * `share`, `share_commit` and every other `share_*` method stay class `share`. A name may carry the `mcp:` prefix.
+ */
+export declare function isSharePreview(method: string): boolean;
+/** How a plugin signs in to its accounts (§5). */
+export declare const ACCOUNT_MECHANISMS: readonly ["integration", "mcp", "local"];
+export type AccountMechanism = (typeof ACCOUNT_MECHANISMS)[number];
+/** A source reads an events feed or the latest state (§7). */
+export declare const SOURCE_KINDS: readonly ["events", "snapshot"];
+export type SourceKind = (typeof SOURCE_KINDS)[number];
+/**
+ * The semantic medium or system a source reads from (§7, #197).
+ * Host-neutral and vendor-neutral: consumers map this closed set to their own internal kinds without hardcoding
+ * plugin package names or vendor ids.
+ */
+export declare const SOURCE_CATEGORIES: readonly ["email", "chat", "meeting", "calendar", "session", "document", "file", "web", "work", "code", "social"];
+export type SourceCategory = (typeof SOURCE_CATEGORIES)[number];
+/** How `resolveSourceCategory` settled a source's category (#197). */
+export type SourceCategoryVia = "declared" | "reads" | "output" | "id" | "service";
+/** The result of `resolveSourceCategory`: one settled category with its provenance, or why none could be settled. */
+export type SourceCategoryResolution = {
+    readonly ok: true;
+    readonly category: SourceCategory;
+    readonly via: SourceCategoryVia;
+} | {
+    readonly ok: false;
+    readonly reason: "ambiguous";
+    readonly candidates: readonly SourceCategory[];
+    readonly via: "id" | "service";
+} | {
+    readonly ok: false;
+    readonly reason: "unmatched";
+};
+/** How a source can nudge a consumer (§7). */
+export declare const SOURCE_SIGNALS: readonly ["bus", "mcp-events", "webhook"];
+export type SourceSignal = (typeof SOURCE_SIGNALS)[number];
+/** What a read costs (§7). */
+export declare const COST_CLASSES: readonly ["free", "metered", "billed"];
+export type CostClass = (typeof COST_CLASSES)[number];
+/** What an action does beyond the person's own machine (§8). */
+export declare const ACTION_EFFECTS: readonly ["local", "notify", "spend", "irreversible"];
+export type ActionEffect = (typeof ACTION_EFFECTS)[number];
+/** Where a plugin's own error code is shown (§12). A code a handler throws is read as `UNAVAILABLE`, so only `status` has one. */
+export declare const ERROR_SURFACES: readonly ["status"];
+export type ErrorSurface = (typeof ERROR_SURFACES)[number];
+/** Bus events a manifest may declare (§10). */
+export declare const BUS_EVENTS: readonly ["changed", "status", "account"];
+export type BusEvent = (typeof BUS_EVENTS)[number];
+/** A plugin's own telemetry catalogue declaration (`decision 0053 §16`). */
+export interface TelemetryInfo {
+    /** Relative POSIX path inside the installed package to the brick catalogue (such as `telemetry/catalogue.json`). */
+    readonly catalogue: string;
+    /** Optional SHA-256 hex digest of the catalogue file (64 lower-case hex digits). */
+    readonly sha256?: string | undefined;
+}
+/**
+ * The events that may change a plugin's tool list (§4). A plugin declares a closed subset in `toolList.changesOn`, or
+ * says the list is stable; an event outside the subset never changes the list, so a host keeps the listing it has.
+ */
+export declare const TOOL_LIST_EVENTS: readonly ["sign_in", "sign_out", "account_change", "credential_refresh"];
+export type ToolListEvent = (typeof TOOL_LIST_EVENTS)[number];
+/** The most bytes a source may declare for one answer (1 MB), and the default when it declares none (64 KB). */
+export declare const MAX_BYTES_LIMIT = 1048576;
+export declare const MAX_BYTES_DEFAULT = 65536;
+/** A source's `service` (#44 item 1): the most characters its id and its label may take. */
+export declare const SERVICE_ID_MAX = 128;
+export declare const SERVICE_LABEL_MAX = 64;
+/**
+ * The most characters a source's `service` name may take: the identity service its actor ids belong to, such as
+ * `slack`. The value is open: a plugin names the service its deployment's Identity knows, and this contract does not
+ * hold a list.
+ */
+export declare const SERVICE_NAME_MAX = 64;
+/** A probe owner's organizations (#44 item 2): at most five. */
+export declare const OWNER_ORGS_LIMIT = 5;
+/** The most characters a thumbnail URL may take (#42), the limit of `url` and the registry's `image.url`. */
+export declare const THUMBNAIL_URL_MAX = 2048;
+/** A JSON Schema object, as a manifest carries one. The package does not generate or rewrite it. */
+export type JsonSchema = Readonly<Record<string, unknown>>;
+/** A vendor: who makes the provider a plugin talks to. */
+export interface Vendor {
+    /** A stable lowercase id, such as `google`. */
+    readonly id: string;
+    /** The name a person sees, such as `Google`. */
+    readonly name: string;
+    /** The vendor's main domain, such as `google.com`. No scheme, no path. */
+    readonly domain: string;
+}
+/** One icon the package ships. */
+export interface Icon {
+    /** A path inside the installed package, such as `assets/icon.svg`. */
+    readonly src: string;
+    /** The image's MIME type, such as `image/svg+xml`. */
+    readonly type: string;
+}
+/** The OpenCode range and the releases the plugin was tested on (§4, D7). */
+export interface HostRange {
+    /** Exactly `>=2.4.5 <2.6.0` in v0.6 (2.5.1 primary target plus temporary 2.4.5 1-release floor). */
+    readonly opencode: typeof OPENCODE_RANGE;
+    /** The releases CI ran. It includes `2.5.1`. */
+    readonly tested: readonly string[];
+}
+/** A plugin's identity (§3, §4). */
+export interface PluginInfo {
+    /** The one name everything derives from: 1–31 lowercase letters or digits, no hyphen. */
+    readonly name: string;
+    /** The name a person sees, such as `Google Workspace`. */
+    readonly title: string;
+    /** One sentence on what the plugin does. */
+    readonly summary: string;
+    readonly vendor: Vendor;
+    /** At least one icon; a consumer picks the size it needs. */
+    readonly icons: readonly Icon[];
+    readonly host: HostRange;
+}
+/** Per-user write attribution declaration for an account-taking plugin (#172, #186). */
+export interface AccountAttribution {
+    readonly kind: "none" | "on_behalf_of";
+    readonly header?: string | undefined;
+}
+/** How accounts work for a plugin that signs in (§5). */
+export interface AccountsInfo {
+    /** Where the credentials live. */
+    readonly via: AccountMechanism;
+    /** A JSON-Schema `$ref` to the profile schema in `options` (§5). */
+    readonly profile?: {
+        readonly $ref: string;
+    } | undefined;
+    /** The scheme a probe's owner id uses, such as `mailto`. */
+    readonly owner: string;
+    /** Optional per-user attribution requirement, satisfied strictly by the host-asserted principal. */
+    readonly attribution?: AccountAttribution | undefined;
+}
+/**
+ * The hosts a plugin contacts (§4): the endpoints it reads from and acts on, and the OAuth authorisation server and
+ * token endpoint a sign-in uses. A host may review the list; this contract does not enforce it.
+ */
+export interface Egress {
+    /** Every host the plugin's code, or a binary it runs, calls to read or act. Lower-case DNS names; `*.` for subdomains. */
+    readonly hosts: readonly string[];
+    /** The authorisation server and token endpoint hosts a sign-in uses, including one discovered at sign-in. */
+    readonly authorization: readonly string[];
+}
+/**
+ * A plugin's declaration about its tool list (§4): the list never changes, or it changes only on the closed list of
+ * events named. Absent from a manifest, a host may list again on any event.
+ */
+export type ToolList = 
+/** The list is fixed for the plugin's whole life. */
+{
+    readonly stable: true;
+}
+/** The closed list of events that change the list. At least one; an event outside it does not. */
+ | {
+    readonly changesOn: readonly ToolListEvent[];
+};
+/** One callable: a contract method, a plugin tool, or a pass-through MCP tool (§6). */
+export interface MethodItem {
+    /** What the method does: `read`, `write`, `send`, `share`, `delete`, `export` or `admin`. */
+    readonly class: MethodClass;
+    /** The tool's description. Optional: a plugin fills it from the tool definition at build time. Not on `mcp:*`. */
+    readonly description?: string | undefined;
+    /** The tool's input, as JSON Schema 2020-12; a register method includes `account` and a commit's `{ planId }`. Not on `mcp:*`. */
+    readonly input?: JsonSchema | undefined;
+    /** `optional` when it takes an `account`, `none` when it does not. Defaults to `none`. */
+    readonly accounts?: MethodAccounts | undefined;
+    /** The provider operations it may assert, for grants and session rules. */
+    readonly operations?: readonly string[] | undefined;
+    /** True for a method that dry-runs a change and answers `{ planId, method }`. */
+    readonly plans?: true | undefined;
+    /** The planning method this method commits: it then takes only `{ planId }`. */
+    readonly commits?: string | undefined;
+    /** A narrowing of the `access` setting. */
+    readonly effect?: MethodEffect | undefined;
+    /** True for the one method Code Mode may send on every turn. None by default, at most one. */
+    readonly pinned?: true | undefined;
+    /** True for an evidence-gated escape-hatch method (such as SQL, raw HTTP or script_run) that captures `intent` as content. */
+    readonly intent?: true | undefined;
+}
+/**
+ * The product a source belongs to (#44 item 1): what a person turns on and off, such as Gmail rather than gws.
+ * Sources with the same `id` are one service with one label. A source that names its identity service writes the bare
+ * name instead, such as `google`, which is a different granularity and enables identity bindings.
+ */
+export interface Service {
+    /** At most 128 characters, such as `gws.gmail`. */
+    readonly id: string;
+    /** At most 64 characters, such as `Gmail`. Every source of one service uses the same label. */
+    readonly label: string;
+}
+/** A bind-time read that lists the values a person may pick for a scope key. */
+export interface Suggest {
+    /** The declared read-only method that lists the values. */
+    readonly method: string;
+    /** The provider operations it asserts, and nothing else. */
+    readonly operations?: readonly string[] | undefined;
+}
+/** What a person confirms at consent. */
+export interface Scope {
+    /** The keys a person confirms: labels, channels, repositories. */
+    readonly keys: readonly string[];
+    /** The sentence shown at consent. */
+    readonly describe: string;
+    /** The read that lists the values a person may pick for a key. */
+    readonly suggest?: Suggest | undefined;
+}
+/** One price unit, from the plugin's own price table. */
+export interface Price {
+    /** What one unit is, such as `post` or `call`. */
+    readonly per: string;
+    /** The price of one unit, in US dollars. */
+    readonly usd: number;
+}
+/** What one read costs. */
+export interface Cost {
+    readonly class: CostClass;
+    /** The price units. A billed source states them; a free source states none. */
+    readonly units?: readonly Price[] | undefined;
+}
+/** A provider's own floor and a suggested cadence, in minutes. */
+export interface Cadence {
+    readonly providerMinMinutes?: number | undefined;
+    readonly suggestMinutes?: number | undefined;
+}
+/** The event fields a detail read may take its input from: identifiers and metadata, never `title` or `text`. */
+export declare const DETAIL_FIELDS: readonly ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
+export type DetailField = (typeof DETAIL_FIELDS)[number];
+/** One follow-up read of an event's detail. */
+export interface Detail {
+    /** The detail's id, such as `gws.gmail.message`. */
+    readonly id: string;
+    /** The declared method that reads it. */
+    readonly method: string;
+    /** The event fields its input comes from. */
+    readonly from: readonly DetailField[];
+}
+/**
+ * One param a snapshot source accepts at read time (§7): its JSON Schema 2020-12, with the annotations this package
+ * reads beside it. Every key outside `relative`, `me`, `required` and `describe` is part of the schema.
+ */
+export interface ParamSpec {
+    /** The param takes a relative time or a window, which the library resolves before the plugin sees it. */
+    readonly relative?: boolean | undefined;
+    /** The param may be `$me`, the signed-in account. */
+    readonly me?: boolean | undefined;
+    /** True when every read must supply it. A JSON Schema `required` list is passed through to the schema. */
+    readonly required?: boolean | readonly string[] | undefined;
+    /** The sentence a person reads for this param. */
+    readonly describe?: string | undefined;
+    readonly [keyword: string]: unknown;
+}
+/** A source item's fields, whichever kind it is (§7). */
+export interface SourceCommon {
+    /** `<name>.<capability>`, such as `gws.gmail`. */
+    readonly id: string;
+    /** Optional semantic category of what this source reads (§7, #197), such as `email`, `chat` or `document`. */
+    readonly category?: SourceCategory | undefined;
+    /** The declared method that reads this source. */
+    readonly method: string;
+    /** The fixed input that selects this source, such as `{ source: "gmail" }`. */
+    readonly input?: Readonly<Record<string, unknown>> | undefined;
+    /**
+     * The outside system this source belongs to. A bare name is the identity service its actor ids belong to, such as
+     * `slack` or `google`: one or more lowercase letters, digits or hyphens, starting and ending with a letter or digit,
+     * at most 64 characters, and the scheme of each actor `id` and of each actor identity's `id`. An address scheme such
+     * as `mailto` is not a service, and a value such as `slack-team` is an organisation or tenant scheme, not the
+     * person's provider service: the service names the provider account, the host's binding names the tenant, and
+     * conformance proves a scheme is present, not that it is a person service.
+     * `{ id, label }` names the product a person turns on or off, and declares no identity service. A source declares one form, not both: one that names its identity service gives up a per-product toggle
+     * and groups with the plugin as one service, and a later version may carry both. On a snapshot a bare name is the
+     * identity service of the account's owner, and no recording checks it because a snapshot carries no actors. Absent,
+     * the source produces no identity binding and its events stay address-only. The name is never the provider tenant:
+     * the host's source binding names the verified issuer, and Identity keys the link on `(service, issuer, subject)`.
+     */
+    readonly service?: Service | string | undefined;
+    /** The provider operations this source's reads assert. */
+    readonly operations?: readonly string[] | undefined;
+    /** What a person confirms at consent. */
+    readonly scope?: Scope | undefined;
+    /** The provider's floor, and a suggested cadence. */
+    readonly cadence?: Cadence | undefined;
+    /** How the source can nudge a consumer. */
+    readonly signals?: readonly SourceSignal[] | undefined;
+    /** True when everything the source reads is personal. Shown at consent. */
+    readonly private?: boolean | undefined;
+    /** What one read costs. */
+    readonly cost: Cost;
+    /** The most bytes one answer may take: default 64 KB, at most 1 MB. */
+    readonly maxBytes?: number | undefined;
+    /** The follow-up reads of one event's detail. */
+    readonly details?: readonly Detail[] | undefined;
+    /** The fact types this source's events carry. */
+    readonly facts?: readonly string[] | undefined;
+    /** The hint files the package ships for this source, relative paths ending in `.md`. */
+    readonly hints?: readonly string[] | undefined;
+    /** The hosts an event's `url` and `thumbnail` may point at. */
+    readonly urlHosts?: readonly string[] | undefined;
+}
+/** An events source: append-only items read with a cursor. */
+export interface SourceEvents extends SourceCommon {
+    readonly kind: "events";
+    /** The thing it reads: a core kind such as `message`, or `x-<namespace>/<name>`. */
+    readonly reads: string;
+    /** True when the source can answer an event's `thumbnail` (#42). Requires `urlHosts`. */
+    readonly thumbnails?: true | undefined;
+    /**
+     * The schemes besides `https` that an event's `url` may use, such as `tg`. `urlHosts` covers only `https` links, so
+     * a declared scheme is not bound to a host. A thumbnail and a fact's `url` stay `https`.
+     */
+    readonly urlSchemes?: readonly string[] | undefined;
+    /** Not allowed on an events source. */
+    readonly output?: undefined;
+    /** Not allowed on an events source: `events_list` takes `since`, `cursor` and `limit`. */
+    readonly params?: undefined;
+}
+/** A snapshot source: the latest state, read on demand. */
+export interface SourceSnapshot extends SourceCommon {
+    readonly kind: "snapshot";
+    /** A registry output name such as `agenda`, or `x-<namespace>/<name>`. */
+    readonly output: string;
+    /**
+     * The schema of the output the source answers, stated inline. Optional on an `x-` output, which the registry does not
+     * hold: when it is stated, `read` checks the answer against it, and when it is absent the read is unchecked, as
+     * before. Refused on a registry output, which keeps the registry's schema (D1494).
+     */
+    readonly outputSchema?: JsonSchema | undefined;
+    /** The params a consumer supplies at read time, each a JSON Schema 2020-12 with optional annotations. */
+    readonly params?: Readonly<Record<string, ParamSpec>> | undefined;
+    /** Not allowed on a snapshot. */
+    readonly reads?: undefined;
+    /** Not allowed on a snapshot. */
+    readonly thumbnails?: undefined;
+    /** Not allowed on a snapshot. */
+    readonly urlSchemes?: undefined;
+}
+/** One source a plugin declares. */
+export type SourceItem = SourceEvents | SourceSnapshot;
+/** How an event's field fills one field of an action's input. */
+export interface ActionEventBinding {
+    /** An event kind, such as `message`, or `x-<plugin>/<kind>`. */
+    readonly kind: string;
+    /** The action input's field names, each mapped to the event field it comes from. */
+    readonly input: Readonly<Record<string, DetailField>>;
+}
+/**
+ * What an action acts on (#159): the source prefixes it writes to, and optionally how an event fills its input. A
+ * prefix names one declared source or a dotted prefix of one, such as `gws.gmail`, so an action does not have to share
+ * a name with the source it changes.
+ */
+export interface ActionAppliesTo {
+    /** One or more source prefixes, each a declared source id or a dotted prefix of one. */
+    readonly sources: readonly string[];
+    /** How an event of one kind fills the action's input; absent when the caller supplies it whole. */
+    readonly events?: readonly ActionEventBinding[] | undefined;
+}
+/** One write an app can offer a person (§8). */
+export interface ActionItem {
+    /** `<name>.<action>`, such as `gws.gmail.send`. */
+    readonly id: string;
+    /** The name a person reads, such as `Send reply`. */
+    readonly title?: string | undefined;
+    /** What the action does, in one sentence. */
+    readonly description?: string | undefined;
+    /** True when the action can be undone. Independent of `effect`. */
+    readonly reversible?: boolean | undefined;
+    /** The sources it writes to, and how an event fills its input. */
+    readonly appliesTo?: ActionAppliesTo | undefined;
+    /** `local`, or an effect that reaches someone, spends, or cannot be undone. */
+    readonly effect: ActionEffect;
+    /** The declared method that previews the action. It writes nothing, and it is not the commit. */
+    readonly preview: string;
+    /** The declared method that commits the action. */
+    readonly commit: string;
+    /** JSON Schema 2020-12 for the caller's input. */
+    readonly input: JsonSchema;
+    /** JSON Schema 2020-12 for the answer's `output`. */
+    readonly output: JsonSchema;
+}
+/** One error code a plugin declares beyond the contract's table (§12). */
+export interface ErrorItem {
+    /** Where the code is shown: `status`. */
+    readonly surface: ErrorSurface;
+    /** What the code means, in one line of at most 200 characters. */
+    readonly meaning: string;
+}
+/** The bus events a plugin emits (§10). Each is declared with an empty object. */
+export interface ManifestEvents {
+    readonly changed?: Readonly<Record<string, never>> | undefined;
+    readonly status?: Readonly<Record<string, never>> | undefined;
+    readonly account?: Readonly<Record<string, never>> | undefined;
+}
+/** The one top-level `capabilities` key of a plugin's `package.json` (§4). */
+export interface Manifest {
+    readonly version: typeof MANIFEST_VERSION;
+    readonly plugin: PluginInfo;
+    /** How accounts work. Absent: the plugin signs in to nothing. */
+    readonly accounts?: AccountsInfo | undefined;
+    /** Service audiences this plugin requests short-lived resource tokens for via `resourceToken(audience)`. */
+    readonly audiences?: readonly string[] | undefined;
+    /** Host-neutral service-embedding declaration for a service plugin (`./service`, #217). */
+    readonly service?: ServiceInfo | undefined;
+    /** The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none. */
+    readonly egress?: Egress | undefined;
+    /** JSON Schema 2020-12 of the plugin's options. It must include `access`. */
+    readonly options: JsonSchema;
+    /** Every callable, including pass-through MCP tools (`mcp:<tool>` or `mcp:*`). */
+    readonly methods: Readonly<Record<string, MethodItem>>;
+    /** Whether the tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event. */
+    readonly toolList?: ToolList | undefined;
+    /** Tools a plugin's helper adds on another machine, such as the guest's `done` tool. Names for T0, not host methods. */
+    readonly guestTools?: readonly string[] | undefined;
+    readonly sources: readonly SourceItem[];
+    readonly actions: readonly ActionItem[];
+    /** The plugin's own telemetry catalogue for `plugin.<plugin>.<event>@<version>` events. Absent: uses only `plugin.*` and `account.*`. */
+    readonly telemetry?: TelemetryInfo | undefined;
+    /** The bus events the plugin emits. */
+    readonly events: ManifestEvents;
+    /** The plugin's own error codes, beyond the contract's table. Absent: it uses only the contract's. */
+    readonly errors?: Readonly<Record<string, ErrorItem>> | undefined;
+    /** App-only hints. Never required, never read by another app. */
+    readonly [extension: `x-${string}`]: unknown;
+}
+/** A manifest read from an installed package on disk, with its hash. */
+export interface InstalledManifest {
+    /** The package's name, from the same package.json. */
+    readonly package: string;
+    /** The package's version, from the same package.json. */
+    readonly version: string;
+    /** The package's directory on disk. */
+    readonly directory: string;
+    /** The validated `capabilities` value. */
+    readonly manifest: Manifest;
+    /** `sha256:` and the hex digest of the canonical JSON of `capabilities`. */
+    readonly hash: string;
+}
+/** A probe owner: whose an account is, as the provider says. */
+export interface Owner {
+    /** A scheme-qualified id, such as `mailto:ana@example.com` or `slack:U0123`. */
+    readonly id: string;
+    /** The name a person sees. */
+    readonly label: string;
+    /** `false` when the provider does not confirm the owner. It covers `orgs` too. */
+    readonly verified?: false | undefined;
+    /** The organizations the provider says the account belongs to (#44 item 2), at most five. */
+    readonly orgs?: readonly OwnerOrg[] | undefined;
+}
+/** One organization an account belongs to. */
+export interface OwnerOrg {
+    /** A scheme-qualified id, such as `domain:example.com` or `slack-team:T0123`. */
+    readonly id: string;
+    /** The name a person sees. */
+    readonly label: string;
+}

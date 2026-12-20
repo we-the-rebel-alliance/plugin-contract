@@ -1,0 +1,211 @@
+name: CI
+
+# Six jobs before `ci`. `check` runs the whole gate: typecheck, build, the committed dist/, Node 24 and Node 22 tests, Bun loading
+# and tests, the conformance self-test, the kit on every example, the release files and actionlint. `docs` builds the
+# site with mkdocs. `supported` reads every SUPPORTED.md row against the plugin's manifest and Release at its tag, on a
+# pull request that touches the matrix, its row builder or the check itself, on a master push that does, and every day.
+# `brand` runs the brand guard self-test and scans tracked runtime files against scripts/brand-allowlist.json.
+# `repo-check` verifies the organisation's repository baseline. `tear` runs the pinned Tear model-based test gate and
+# planted-mutant proofs. `ci` is the one check the org ruleset requires: it runs even when a job it needs failed, and
+# fails unless every one of them succeeded, so a skipped job can never pass the required check.
+#
+# They run locally too: npm ci --ignore-scripts && npm run check; and the docs commands under `docs`.
+#
+# Public repository: every job asks for the org's public runner, `boxd-public`, by name. A pull request from a fork
+# waits for approval before it runs there, so it never reaches the runner unreviewed.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  merge_group:
+  schedule:
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+
+# The public runner intercepts TLS, so Node and curl need the system trust store to reach GitHub and bun.sh. The file
+# exists on the Ubuntu runner and nowhere else, so a runner without it is unaffected.
+env:
+  NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: boxd-public
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The runner image already installs Bun 1.4.5, so use it. `oven-sh/setup-bun` downloads the archive over Node's
+      # fetch, which the runner's intercepted TLS refuses; the installer at bun.sh works through curl with the system
+      # trust store.
+      - name: Bun 1.4.5, from the runner or the pinned installer
+        run: |
+          set -euo pipefail
+          if ! command -v bun >/dev/null 2>&1 || [ "$(printf '%s\n' "1.4.5" "$(bun --version)" | sort -V | head -n1)" != "1.4.5" ]; then
+            curl -fsSL https://bun.sh/install | bash -s -- bun-v1.4.5
+            echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          fi
+          bun --version
+      - run: npm ci --ignore-scripts
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          version=1.7.12
+          base="https://github.com/rhysd/actionlint/releases/download/v${version}"
+          curl -sSfLO --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20 "${base}/actionlint_${version}_linux_amd64.tar.gz"
+          curl -sSfLO --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20 "${base}/actionlint_${version}_checksums.txt"
+          grep " actionlint_${version}_linux_amd64.tar.gz$" "actionlint_${version}_checksums.txt" | sha256sum -c -
+          tar xzf "actionlint_${version}_linux_amd64.tar.gz" actionlint
+          ./actionlint -color
+      - run: npm run check
+      - name: dist/ is current
+        run: |
+          git diff --exit-code -- dist
+          test -z "$(git status --porcelain -- dist)"
+      - name: plugin-kit check on every example
+        run: |
+          set -euo pipefail
+          for example in integration mcp tools; do
+            node bin/plugin-kit.js check --dir "examples/$example"
+          done
+      - run: npm run test:bun
+      - name: Release files (dry run)
+        run: node scripts/release.mjs --dry-run
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm run test:node
+
+  docs:
+    name: docs
+    runs-on: boxd-public
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the docs dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/docs"
+          "$RUNNER_TEMP/docs/bin/pip" install -r docs/requirements.txt
+          echo "$RUNNER_TEMP/docs/bin" >> "$GITHUB_PATH"
+      - name: Build the site
+        run: mkdocs build --strict --site-dir "$RUNNER_TEMP/site"
+      - name: The site carries its faces and asks no font host
+        run: |
+          set -euo pipefail
+          for file in OpenMono-Regular.woff2 OpenMono-Italic.woff2 OpenMono-SemiBold.woff2 OpenMono-Bold.woff2; do
+            test -f "$RUNNER_TEMP/site/fonts/openmono/${file}"
+          done
+          test -f "$RUNNER_TEMP/site/fonts/openmono/OFL.txt"
+          grep -q -- '--md-code-font: "OpenMono"' "$RUNNER_TEMP/site/stylesheets/extra.css"
+          if grep -rIlE 'fonts\.googleapis\.com|fonts\.gstatic\.com' "$RUNNER_TEMP/site"; then
+            echo "the built site asks a font host" >&2
+            exit 1
+          fi
+
+  supported:
+    name: supported
+    runs-on: boxd-public
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Does this change touch the matrix or its row builder?
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          touches() {
+            git diff --name-only "$1" | grep -Eq '^(SUPPORTED\.md|src/kit/supported\.ts|scripts/supported-check\.mjs|\.github/workflows/ci\.yml)$'
+          }
+          if [ "$EVENT" = "pull_request" ]; then
+            git fetch --quiet --no-tags origin "$BASE_REF"
+            touched=false
+            touches "FETCH_HEAD...HEAD" && touched=true
+          elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            touched=false
+            touches "$BEFORE...HEAD" && touched=true
+          else
+            touched=true
+          fi
+          echo "needed=$touched" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.scope.outputs.needed == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Every row at its manifest and Release
+        if: steps.scope.outputs.needed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/supported-check.mjs
+
+  brand:
+    name: brand
+    runs-on: boxd-public
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-tags: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/brand-guard.mjs --self-test
+      - run: node scripts/brand-guard.mjs
+
+  repo-check:
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-repository-check.yml@master
+    with:
+      runner: boxd-public
+      kind: contract
+
+  tear:
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-tear.yml@master
+    with:
+      runner: boxd-public
+      kind: ts
+      target: tear/contract.tear.ts
+      prove-command: ./tear/prove.sh
+
+  ci:
+    name: ci
+    # The required aggregate. It runs even when a job it needs failed or was cancelled, and fails unless every one of
+    # them succeeded, so a skipped dependency can never pass the required check.
+    if: always()
+    needs: [check, docs, supported, brand, repo-check, tear]
+    runs-on: boxd-public
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        run: |
+          set -euo pipefail
+          test "${{ needs.check.result }}" = "success"
+          test "${{ needs.docs.result }}" = "success"
+          test "${{ needs.supported.result }}" = "success"
+          test "${{ needs.brand.result }}" = "success"
+          test "${{ needs.repo-check.result }}" = "success"
+          test "${{ needs.tear.result }}" = "success"

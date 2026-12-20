@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "namespace": "billing",
+  "events": [
+    {
+      "type": "billing.invoice.created@1",
+      "stage": "s2",
+      "fields": [{ "pointer": "/account_id", "type": "string", "class": "metadata" }]
+    }
+  ]
+}

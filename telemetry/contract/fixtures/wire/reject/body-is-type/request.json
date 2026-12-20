@@ -1,0 +1,71 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "legacy"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "legacy.events",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796314320000000000",
+              "eventName": "models.request.usage@1",
+              "body": {
+                "stringValue": "models.request.usage@1"
+              },
+              "attributes": [
+                {
+                  "key": "cloudevents.specversion",
+                  "value": {
+                    "stringValue": "1.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.id",
+                  "value": {
+                    "stringValue": "legacy-models-1"
+                  }
+                },
+                {
+                  "key": "cloudevents.source",
+                  "value": {
+                    "stringValue": "models://gateway/1.4.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.type",
+                  "value": {
+                    "stringValue": "models.request.usage@1"
+                  }
+                },
+                {
+                  "key": "cloudevents.time",
+                  "value": {
+                    "stringValue": "2026-12-03T16:12:00Z"
+                  }
+                },
+                {
+                  "key": "models.input_tokens",
+                  "value": {
+                    "intValue": "1200"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

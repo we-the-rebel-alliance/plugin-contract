@@ -1,0 +1,65 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "legacy"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "legacy.events",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796314320000000000",
+              "eventName": "memory.write@1",
+              "body": {
+                "stringValue": "memory.write@1"
+              },
+              "attributes": [
+                {
+                  "key": "event.id",
+                  "value": {
+                    "stringValue": "legacy-memory-1"
+                  }
+                },
+                {
+                  "key": "event.type",
+                  "value": {
+                    "stringValue": "memory.write@1"
+                  }
+                },
+                {
+                  "key": "event.source",
+                  "value": {
+                    "stringValue": "memory://memory/1.2.0"
+                  }
+                },
+                {
+                  "key": "event.time",
+                  "value": {
+                    "stringValue": "2026-12-03T16:12:00Z"
+                  }
+                },
+                {
+                  "key": "event.data.bytes",
+                  "value": {
+                    "intValue": "2048"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

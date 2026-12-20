@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "legacy_shapes": ["bare-attributes", "body-is-type", "event-dot", "no-event-name", "type-dot-v"],
+  "cases": [
+    {
+      "name": "float-time-unix-nano",
+      "expected_code": "BAD_TIME",
+      "expected_field": "timeUnixNano",
+      "record": {
+        "timeUnixNano": "1796314320123456768",
+        "eventName": "slo.check@1",
+        "body": {
+          "stringValue": "{\"good\":true,\"objective\":0.999,\"service\":\"gateway\",\"slo\":\"availability\",\"value\":0.9995}"
+        },
+        "attributes": [
+          { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+          { "key": "cloudevents.id", "value": { "stringValue": "0190refused-float-time" } },
+          { "key": "cloudevents.source", "value": { "stringValue": "service://gateway/1.0.0" } },
+          { "key": "cloudevents.type", "value": { "stringValue": "slo.check@1" } },
+          {
+            "key": "cloudevents.time",
+            "value": { "stringValue": "2026-12-03T16:12:00.123456789Z" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "tracestate-without-traceparent",
+      "expected_code": "BAD_TYPE",
+      "expected_field": "tracestate",
+      "record": {
+        "timeUnixNano": "1796314320000000000",
+        "eventName": "slo.check@1",
+        "body": { "stringValue": "{\"good\":true}" },
+        "attributes": [
+          { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+          { "key": "cloudevents.id", "value": { "stringValue": "0190refused-tracestate" } },
+          { "key": "cloudevents.source", "value": { "stringValue": "service://gateway/1.0.0" } },
+          { "key": "cloudevents.type", "value": { "stringValue": "slo.check@1" } },
+          { "key": "cloudevents.time", "value": { "stringValue": "2026-12-03T16:12:00Z" } },
+          { "key": "tracestate", "value": { "stringValue": "congo=t61rcWkgMzE" } }
+        ]
+      }
+    },
+    {
+      "name": "missing-cloudevents-id",
+      "expected_code": "MISSING_ATTRIBUTE",
+      "expected_field": "cloudevents.id",
+      "record": {
+        "timeUnixNano": "1796314320000000000",
+        "eventName": "slo.check@1",
+        "body": { "stringValue": "{\"good\":true}" },
+        "attributes": [
+          { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+          { "key": "cloudevents.source", "value": { "stringValue": "service://gateway/1.0.0" } },
+          { "key": "cloudevents.type", "value": { "stringValue": "slo.check@1" } },
+          { "key": "cloudevents.time", "value": { "stringValue": "2026-12-03T16:12:00Z" } }
+        ]
+      }
+    },
+    {
+      "name": "non-json-body",
+      "expected_code": "BAD_BODY",
+      "expected_field": "body",
+      "record": {
+        "timeUnixNano": "1796314320000000000",
+        "eventName": "slo.check@1",
+        "body": { "stringValue": "{not-json" },
+        "attributes": [
+          { "key": "cloudevents.specversion", "value": { "stringValue": "1.0" } },
+          { "key": "cloudevents.id", "value": { "stringValue": "0190refused-bad-body" } },
+          { "key": "cloudevents.source", "value": { "stringValue": "service://gateway/1.0.0" } },
+          { "key": "cloudevents.type", "value": { "stringValue": "slo.check@1" } },
+          { "key": "cloudevents.time", "value": { "stringValue": "2026-12-03T16:12:00Z" } }
+        ]
+      }
+    }
+  ]
+}

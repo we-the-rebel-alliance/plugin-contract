@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "scrub": {
+    "denied_keys": [
+      "account",
+      "account_id",
+      "acct",
+      "person",
+      "user",
+      "user_id",
+      "end_user",
+      "payer",
+      "org",
+      "org_id",
+      "organisation_id",
+      "organization_id",
+      "tenant",
+      "tenant_id",
+      "workspace_id",
+      "key_id",
+      "host",
+      "host_id",
+      "email",
+      "name",
+      "ip",
+      "user_agent"
+    ],
+    "denied_suffix": "_id",
+    "raw_id_patterns": ["^[a-z]{2,8}_[0-9A-Za-z]{16,}$"],
+    "alias_subjects": {
+      "agent_id": "agent_p",
+      "session_id": "session_p",
+      "device_id": "device_p"
+    },
+    "correlation_keys": ["request_id", "trace_id", "span_id", "audit_id"],
+    "stripped_span_attributes": [
+      "gen_ai.prompt",
+      "gen_ai.completion",
+      "gen_ai.request.messages",
+      "gen_ai.response.text",
+      "gen_ai.input.messages",
+      "gen_ai.output.messages",
+      "gen_ai.system_instructions",
+      "gen_ai.tool.call.arguments",
+      "gen_ai.tool.call.result",
+      "url.full",
+      "url.query",
+      "http.url",
+      "http.target",
+      "client.address",
+      "net.peer.ip",
+      "network.peer.address",
+      "user_agent.original",
+      "http.user_agent"
+    ],
+    "stripped_span_prefixes": ["gen_ai.prompt.", "gen_ai.completion."],
+    "allowed_resource_attributes": [
+      "service.name",
+      "service.version",
+      "service.namespace",
+      "service.instance.id",
+      "deployment.environment.name",
+      "deployment.environment",
+      "telemetry.sdk.name",
+      "telemetry.sdk.version",
+      "telemetry.sdk.language"
+    ],
+    "redacted_placeholder": "[redacted]"
+  },
+  "reduced": {
+    "max_body_bytes": 16384,
+    "max_depth": 3,
+    "max_members": 64,
+    "max_array_items": 16,
+    "key_pattern": "^[a-z][a-z0-9_]{0,47}$",
+    "scalar_pattern": "^[a-z0-9][a-z0-9_.-]{0,47}$",
+    "max_digit_part_length": 12,
+    "max_part_length": 16,
+    "redacted_placeholder": "[redacted]"
+  },
+  "collector_address": {
+    "allowed_schemes": ["http", "https"],
+    "metadata_ips": ["169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254"],
+    "link_local_cidrs": ["169.254.0.0/16", "fe80::/10"],
+    "private_cidrs": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"],
+    "disallowed_cidrs": ["0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4", "::/128", "ff00::/8"],
+    "loopback_hosts": ["localhost", "127.0.0.1", "::1"]
+  }
+}

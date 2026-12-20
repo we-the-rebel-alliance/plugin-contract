@@ -1,0 +1,1001 @@
+/**
+ * The `capabilities` manifest, written once in zod (contract §4). zod is the source of truth inside the package and
+ * never leaves it: this module exports the validator, the plain types and the generated JSON Schema.
+ *
+ * Validation is strict. A key the manifest does not define is an error named by its path, and only `x-<app>` keys are
+ * allowed beyond the manifest's own. The rules a schema cannot express alone — the host range, a commit target that
+ * plans, one pinned method, a source id in the plugin's namespace, two services with one label — are checked here too,
+ * so a consumer needs no second pass.
+ */
+import * as z from "zod"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { ERROR_CODES, EVENT_KINDS, FACT_TYPES, isEventKindIn } from "../internal/events.ts"
+import { inlineOutputSchema, isExtensionOutput, isOutputName } from "../outputs.ts"
+import type { Checked, Validator } from "../internal/checked.ts"
+import { paramSchemaProblems } from "../internal/param-schema.ts"
+import { canonicalJson, manifestHash } from "./canonical.ts"
+import { URL_SCHEMES_MAX, urlSchemeProblem } from "./url-schemes.ts"
+import {
+  ACTION_EFFECTS,
+  ACCOUNT_MECHANISMS,
+  AUDIENCE_NAME,
+  AUDIENCES_LIMIT,
+  COST_CLASSES,
+  DETAIL_FIELDS,
+  ERROR_SURFACES,
+  EXTENSION_KEY,
+  hostInRange,
+  MANIFEST_VERSION,
+  MAX_BYTES_DEFAULT,
+  MAX_BYTES_LIMIT,
+  METHOD_ACCOUNTS,
+  METHOD_CLASSES,
+  METHOD_EFFECTS,
+  OPENCODE_RANGE,
+  PLUGIN_NAME,
+  SERVICE_CAPABILITIES,
+  SERVICE_HOST_CAPABILITIES,
+  SERVICE_ID_MAX,
+  SERVICE_LABEL_MAX,
+  SERVICE_NAME_MAX,
+  SERVICE_PROTOCOL,
+  SOURCE_CATEGORIES,
+  SOURCE_SIGNALS,
+  TESTED_OPENCODE,
+  TOOL_LIST_EVENTS,
+  isSharePreview,
+  type ActionItem,
+  type InstalledManifest,
+  type Manifest,
+  type MethodItem,
+  type SourceItem,
+} from "./types.ts"
+
+const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** The most characters a name, an operation or a line may take. */
+const METHOD_NAME = /^[a-z][a-z0-9_]*$/
+const MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/
+const SOURCE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
+/** A source prefix: one or more dotted lowercase segments, such as `gws` or `gws.gmail`. */
+const SOURCE_PREFIX = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/
+const SCOPE_KEY = /^[a-z][a-z0-9_]{0,31}$/
+const OPERATION = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/
+const HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+const SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/
+/**
+ * An identity service a source's actor ids belong to: one or more lowercase letters, digits or hyphens, starting and
+ * ending with a letter or digit. One letter passes, and a trailing hyphen does not. The lookahead refuses the schemes
+ * that name an address rather than a service (`mailto`, `tel`, `domain`, `http`, `https`, `urn`, `email`), because
+ * Identity would key the tuple on an address and turn the observed address into the subject. It is one pattern, so the
+ * published JSON Schema enforces the same rule as `checkManifest`.
+ */
+const SERVICE_NAME = /^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$/
+const VENDOR_ID = /^[a-z][a-z0-9-]{0,31}$/
+const DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/
+const ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/
+const FILE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.md$/
+const CATALOGUE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.json$/
+const SHA256_HEX = /^[0-9a-f]{64}$/
+const PRICE_PER = /^[a-z][a-z0-9-]{0,31}$/
+const ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/
+const PROFILE_REF = "#/options/properties/accounts/additionalProperties"
+
+const nonEmpty = (max: number) => z.string().min(1).max(max)
+
+const vendor = z
+  .strictObject({
+    id: z.string().regex(VENDOR_ID, { error: "must be a lowercase vendor id such as google" }),
+    name: nonEmpty(80),
+    domain: z.string().regex(DOMAIN, { error: "must be a domain such as google.com, with no scheme or path" }),
+  })
+  .describe("Who makes the provider the plugin talks to.")
+
+const icon = z
+  .strictObject({
+    src: z.string().min(1).max(200).describe("A path inside the installed package, such as assets/icon.svg."),
+    type: z.string().regex(ICON_TYPE, { error: "must be an image MIME type such as image/svg+xml" }),
+  })
+  .describe("One icon the package ships.")
+
+const host = z
+  .strictObject({
+    opencode: z.literal(OPENCODE_RANGE, { error: `must be exactly "${OPENCODE_RANGE}" in version 1 of the contract` }),
+    tested: z.array(z.string().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran. It includes ${TESTED_OPENCODE}.`),
+  })
+  .superRefine((value, context) => {
+    if (!value.tested.includes(TESTED_OPENCODE)) context.addIssue({ code: "custom", path: ["tested"], message: `must include ${TESTED_OPENCODE}, the release this contract is tested on` })
+    for (const release of value.tested) {
+      if (!RELEASE.test(release) || !hostInRange(release)) {
+        context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` })
+      }
+    }
+    if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" })
+  })
+  .describe("The OpenCode range, and the releases the plugin was tested on.")
+
+/** A released OpenCode version, such as `2.6.4`: three numbers, no pre-release suffix. */
+const RELEASE = /^\d+\.\d+\.\d+$/
+const HISTORICAL_OPENCODE_RANGES = [">=2.4.5 <2.6.0", ">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"] as const
+
+function hostInDeclaredRange(range: string, version: string): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version))
+  if (match === null) return false
+  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  if (range === OPENCODE_RANGE) return hostInRange(version)
+  if (range === ">=2.4.5 <2.6.0") return (major === 2 && minor === 5 && patch >= 1) || (major === 2 && minor === 4 && patch >= 5)
+  if (range === ">=2.5.1 <2.6.0") return major === 2 && minor === 5 && patch >= 1
+  if (range === ">=2.4.1 <2.5.0") return major === 2 && minor === 4 && patch >= 1
+  return false
+}
+
+/**
+ * The host field a released tag may declare, when `allowHistoricalTested` is set: every tested entry is a release
+ * inside the tag's declared range (`OPENCODE_RANGE` or a prior contract range), and none need be `TESTED_OPENCODE`.
+ * `scripts/supported-check.mjs` reads tags released before this contract's tested release and would otherwise fail on
+ * each one until its upgrade bump. A manifest read by a consumer, by `plugin-kit check` or by the conformance kit
+ * still uses `host`, which requires `OPENCODE_RANGE` and `TESTED_OPENCODE`.
+ */
+const hostHistorical = z
+  .strictObject({
+    opencode: z.union([
+      z.literal(OPENCODE_RANGE),
+      z.literal(HISTORICAL_OPENCODE_RANGES[0]),
+      z.literal(HISTORICAL_OPENCODE_RANGES[1]),
+      z.literal(HISTORICAL_OPENCODE_RANGES[2]),
+    ], { error: `must be "${OPENCODE_RANGE}" or a prior contract range` }),
+    tested: z.array(z.string().min(1).max(40)).min(1).describe("The OpenCode releases CI ran, each inside the declared range."),
+  })
+  .superRefine((value, context) => {
+    for (const release of value.tested) {
+      if (!RELEASE.test(release) || !hostInDeclaredRange(value.opencode, release)) {
+        context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${value.opencode}` })
+      }
+    }
+    if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" })
+  })
+  .describe("The OpenCode range, and the releases the plugin was tested on.")
+
+/** The plugin field, on the host schema the caller validates with, so the identity rules are written once. */
+const pluginOn = <H extends z.ZodType>(hostSchema: H) =>
+  z
+    .strictObject({
+      name: z.string().regex(PLUGIN_NAME, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
+      title: nonEmpty(80),
+      summary: nonEmpty(300),
+      vendor,
+      icons: z.array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
+      host: hostSchema,
+    })
+    .describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.")
+
+const plugin = pluginOn(host)
+const pluginHistorical = pluginOn(hostHistorical)
+
+const ATTRIBUTION_HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/
+
+const accountsAttribution = z
+  .strictObject({
+    kind: z.enum(["none", "on_behalf_of"]),
+    header: z
+      .string()
+      .regex(ATTRIBUTION_HEADER, { error: "must be an HTTP header name such as X-On-Behalf-Of" })
+      .optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.kind === "none" && value.header !== undefined) {
+      context.addIssue({ code: "custom", path: ["header"], message: 'cannot declare header when attribution.kind is "none"' })
+    }
+  })
+
+const accountsInfo = z
+  .strictObject({
+    via: z.enum(ACCOUNT_MECHANISMS),
+    profile: z
+      .strictObject({ $ref: z.literal(PROFILE_REF, { error: `must be { "$ref": "${PROFILE_REF}" }` }) })
+      .describe("A JSON-Schema $ref to the profile schema in options.")
+      .optional(),
+    owner: z.string().regex(SCHEME, { error: "must be a scheme such as mailto" }),
+    attribution: accountsAttribution.optional(),
+  })
+  .describe("How accounts work. Absent: the plugin signs in to nothing.")
+
+/**
+ * A host a plugin calls: the `urlHosts` pattern, and a last label that carries a letter, so `1.2.3.4` is refused as
+ * the IPv4 address it is rather than read as a DNS name.
+ */
+const EGRESS_HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+const egressHost = z
+  .string()
+  .min(1)
+  .max(253, { error: "must be at most 253 characters, the longest a DNS name may be" })
+  .regex(EGRESS_HOST, {
+    error: "must be a lowercase DNS name ending in a name label with a letter, or *. before one for its subdomains, with no scheme, port or path and no IPv4 address",
+  })
+  .describe("A host the plugin calls.")
+
+const egress = z
+  .strictObject({
+    hosts: z
+      .array(egressHost)
+      .min(1)
+      .describe("Every host the plugin's code, or a binary it runs, calls to read or act. Not a host it only displays as a link."),
+    authorization: z
+      .array(egressHost)
+      .describe("The authorisation server and token endpoint hosts a sign-in uses. Empty when sign-in is a key."),
+  })
+  .superRefine((value, context) => {
+    for (const field of ["hosts", "authorization"] as const) {
+      if (new Set(value[field]).size !== value[field].length) {
+        context.addIssue({ code: "custom", path: [field], message: "must not repeat a host" })
+      }
+    }
+  })
+  .describe("The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none.")
+
+const methodName = z
+  .string()
+  .refine((value) => METHOD_NAME.test(value) || MCP_METHOD_NAME.test(value), {
+    error: "must be a method name such as events_list, or mcp:<tool> / mcp:*",
+  })
+
+const methodItem = z
+  .strictObject({
+    class: z.enum(METHOD_CLASSES),
+    description: z.string().min(1).optional().describe("The tool's description. Not on mcp:*, which has no one tool."),
+    input: z.record(z.string(), z.unknown()).optional().describe("The tool's input, as JSON Schema 2020-12. Not on mcp:*, which has no one tool."),
+    accounts: z.enum(METHOD_ACCOUNTS).optional().describe("optional when the method takes an account, none when it does not. Defaults to none."),
+    operations: z.array(z.string().regex(OPERATION, { error: "must be a provider operation of letters, digits, dots, underscores or hyphens" })).min(1).optional(),
+    plans: z.literal(true).optional().describe("The method dry-runs a change and answers { planId, method }."),
+    commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
+    effect: z.enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
+    pinned: z.literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
+    intent: z.literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string."),
+  })
+  .superRefine((value, context) => {
+    if (value.plans === true && value.commits !== undefined) context.addIssue({ code: "custom", path: ["commits"], message: "a method either plans a change or commits one, not both" })
+    if (value.commits !== undefined && value.intent === true) context.addIssue({ code: "custom", path: ["intent"], message: "a commit method takes only { planId } and cannot declare intent" })
+    if (value.commits !== undefined && !METHOD_NAME.test(value.commits)) {
+      context.addIssue({ code: "custom", path: ["commits"], message: "must name a declared method" })
+    }
+    if (value.operations !== undefined && new Set(value.operations).size !== value.operations.length) {
+      context.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" })
+    }
+  })
+  .describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.")
+
+const serviceProduct = z
+  .strictObject({
+    id: z.string().min(1).max(SERVICE_ID_MAX),
+    label: z.string().min(1).max(SERVICE_LABEL_MAX),
+  })
+  .describe("A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label.")
+
+const serviceName = z
+  .string()
+  .min(1)
+  .max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` })
+  .regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" })
+  .describe("An identity service a source's actor ids belong to, such as slack or google.")
+
+const service = z
+  .union([serviceName, serviceProduct])
+  .describe("The outside system a source belongs to: a bare identity service name, or the product a person turns on or off.")
+
+const price = z.strictObject({
+  per: z.string().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
+  usd: z.number().finite().nonnegative(),
+})
+
+const cost = z
+  .strictObject({
+    class: z.enum(COST_CLASSES),
+    units: z.array(price).min(1).optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.class === "free" && value.units !== undefined) context.addIssue({ code: "custom", path: ["units"], message: "a free source states no price units" })
+    if (value.class !== "free" && value.units === undefined) context.addIssue({ code: "custom", path: ["units"], message: `a ${value.class} source must state its price units` })
+  })
+  .describe("What one read costs. A billed or metered source states its price units.")
+
+const scope = z
+  .strictObject({
+    keys: z
+      .array(z.string().regex(SCOPE_KEY, { error: "must be a lowercase scope key such as channels" }))
+      .min(1)
+      .describe("The keys a person confirms: labels, channels, repositories."),
+    describe: z.string().min(1).max(200),
+    suggest: z
+      .strictObject({ method: methodName, operations: z.array(z.string().regex(OPERATION)).min(1).optional() })
+      .describe("The read-only method that lists the values a person may pick.")
+      .optional(),
+  })
+  .superRefine((value, context) => {
+    if (new Set(value.keys).size !== value.keys.length) context.addIssue({ code: "custom", path: ["keys"], message: "must not repeat a key" })
+  })
+  .describe("What a person confirms at consent.")
+
+const cadence = z
+  .strictObject({
+    providerMinMinutes: z.number().int().positive().optional(),
+    suggestMinutes: z.number().int().positive().optional(),
+  })
+  .describe("The provider's floor between reads, and a suggested cadence, in minutes.")
+
+const detail = z
+  .strictObject({
+    id: z.string().regex(SOURCE_ID, { error: "must be a dotted, lowercase detail id such as gws.gmail.message" }),
+    method: methodName,
+    from: z.array(z.enum(DETAIL_FIELDS)).min(1).describe("The event fields the detail's input comes from: identifiers, never the event's prose."),
+  })
+  .describe("One follow-up read of an event's detail.")
+
+const sourceBase = {
+  id: z.string().regex(SOURCE_ID, { error: "must be a dotted, lowercase source id such as gws.gmail" }),
+  category: z.enum(SOURCE_CATEGORIES).optional().describe("The semantic category of what the source reads, such as email, chat or document."),
+  method: methodName.describe("The declared method that reads this source."),
+  input: z.record(z.string(), z.unknown()).optional().describe("The fixed input that selects this source."),
+  service: service.optional(),
+  operations: z.array(z.string().regex(OPERATION, { error: "must be a provider operation" })).min(1).optional(),
+  scope: scope.optional(),
+  cadence: cadence.optional(),
+  signals: z.array(z.enum(SOURCE_SIGNALS)).min(1).optional(),
+  private: z.boolean().optional(),
+  cost,
+  maxBytes: z.number().int().positive().max(MAX_BYTES_LIMIT, { error: `must be at most ${MAX_BYTES_LIMIT} (1 MB)` }).optional(),
+  details: z.array(detail).min(1).optional(),
+  facts: z.array(z.enum(FACT_TYPES)).min(1).optional(),
+  hints: z.array(z.string().max(200).regex(FILE_PATH, { error: "must be a relative path in the package ending in .md" })).min(1).optional(),
+  urlHosts: z
+    .array(z.string().regex(HOST, { error: "must be a lowercase domain, or *. and a domain for its subdomains" }))
+    .min(1)
+    .optional()
+    .describe("The hosts an event's url and thumbnail may point at."),
+}
+
+const eventsSource = z
+  .strictObject({
+    ...sourceBase,
+    kind: z.literal("events"),
+    reads: z.string().describe("A core event kind, or x-<name>/<kind>."),
+    thumbnails: z.literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts."),
+    urlSchemes: z
+      .array(z.string())
+      .min(1)
+      .max(URL_SCHEMES_MAX)
+      .optional()
+      .describe("The schemes besides https that an event's url may use, such as tg."),
+  })
+  .superRefine((value, context) => {
+    if (value.thumbnails === true && value.urlHosts === undefined) context.addIssue({ code: "custom", path: ["thumbnails"], message: "a source that declares thumbnails must declare urlHosts" })
+    if (value.signals !== undefined && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" })
+    if (value.details !== undefined && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" })
+    if (value.urlSchemes !== undefined) {
+      for (const [index, scheme] of value.urlSchemes.entries()) {
+        const problem = urlSchemeProblem(scheme)
+        if (problem !== null) context.addIssue({ code: "custom", path: ["urlSchemes", index], message: problem })
+      }
+      if (new Set(value.urlSchemes).size !== value.urlSchemes.length) context.addIssue({ code: "custom", path: ["urlSchemes"], message: "must not repeat a scheme" })
+    }
+  })
+  .describe("An events source: append-only items read with a cursor.")
+
+const paramSpec = z
+  .looseObject({
+    relative: z.boolean().optional().describe("The param resolves a relative time or a window at read time."),
+    me: z.boolean().optional().describe("The param may be $me, the signed-in account."),
+    required: z.union([z.boolean(), z.array(z.string())]).optional().describe("True when every read must supply it; a JSON Schema required list is part of the schema."),
+    describe: z.string().min(1).max(200).optional().describe("The sentence a person reads for this param."),
+  })
+  .describe("One param: a JSON Schema 2020-12 with optional annotations beside it.")
+
+const snapshotSource = z
+  .strictObject({
+    ...sourceBase,
+    kind: z.literal("snapshot"),
+    output: z.string().describe("A registry output name such as agenda, or x-<namespace>/<name>."),
+    outputSchema: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("The output's JSON Schema 2020-12 on an x- output, which the registry does not hold. A registry output keeps the registry's schema and refuses the key."),
+    params: z
+      .record(z.string().min(1), paramSpec)
+      .optional()
+      .describe("The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none."),
+  })
+  .superRefine((value, context) => {
+    const output = value.output
+    if (!isOutputName(output) && !isExtensionOutput(output)) context.addIssue({ code: "custom", path: ["output"], message: `"${output}" is not a registered output and not an x-<namespace>/<name>` })
+    if (isOutputName(output) && value.outputSchema !== undefined) {
+      context.addIssue({ code: "custom", path: ["outputSchema"], message: `"${output}" is a registry output, so it keeps the registry's schema and the source does not state one` })
+    }
+    if (isExtensionOutput(output) && value.outputSchema !== undefined) {
+      for (const problem of inlineProblems(value.outputSchema)) context.addIssue({ code: "custom", path: ["outputSchema"], message: problem })
+    }
+    if (value.signals !== undefined && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" })
+    if (value.details !== undefined) context.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" })
+  })
+  .describe("A snapshot source: the latest state, read on demand.")
+
+const source = z.discriminatedUnion("kind", [eventsSource, snapshotSource]).describe("A source: an events feed or a snapshot.")
+
+const actionEventBinding = z
+  .strictObject({
+    kind: z
+      .string()
+      .refine((value) => (EVENT_KINDS as readonly string[]).includes(value) || /^x-[a-z][a-z0-9-]{0,31}\/[a-z][a-z0-9-]{0,31}$/.test(value), {
+        error: `must be one of ${EVENT_KINDS.join(", ")}, or x-<plugin>/<kind>`,
+      })
+      .describe("The event kind that fills the action's input."),
+    input: z
+      .record(z.string().min(1).max(128), z.enum(DETAIL_FIELDS))
+      .refine((value) => Object.keys(value).length > 0, { error: "must name at least one input field" })
+      .describe("The action input's fields, each mapped to the event field it comes from."),
+  })
+  .describe("An event kind and the action input fields it fills.")
+
+const actionAppliesTo = z
+  .strictObject({
+    sources: z
+      .array(
+        z
+          .string()
+          .max(128)
+          .regex(SOURCE_PREFIX, { error: "must be a dotted, lowercase source prefix such as gws.gmail" }),
+      )
+      .min(1)
+      .describe("The source prefixes the action writes to."),
+    events: z.array(actionEventBinding).min(1).optional().describe("The event kinds that fill the action's input."),
+  })
+  .superRefine((value, context) => {
+    if (new Set(value.sources).size !== value.sources.length) context.addIssue({ code: "custom", path: ["sources"], message: "must not repeat a source prefix" })
+  })
+  .describe("What an action acts on: source prefixes, and optionally how an event fills its input.")
+
+const action = z
+  .strictObject({
+    id: z.string().regex(SOURCE_ID, { error: "must be a dotted, lowercase action id such as gws.gmail.send" }),
+    title: nonEmpty(80).optional().describe("The name a person reads, such as Send reply."),
+    description: nonEmpty(500).optional().describe("What the action does, in one sentence."),
+    reversible: z.boolean().optional().describe("True when the action can be undone. Independent of effect."),
+    appliesTo: actionAppliesTo.optional(),
+    effect: z.enum(ACTION_EFFECTS),
+    preview: methodName.describe("The declared method that previews the action. It writes nothing."),
+    commit: methodName.describe("The declared method that commits the action. A different method from preview."),
+    input: z.record(z.string(), z.unknown()).describe("JSON Schema 2020-12 for the caller's input."),
+    output: z.record(z.string(), z.unknown()).describe("JSON Schema 2020-12 for the answer's output."),
+  })
+  .describe("One write an app can offer a person.")
+
+const events = z
+  .strictObject({
+    changed: z.strictObject({}).optional().describe("The plugin knows a source changed."),
+    status: z.strictObject({}).optional().describe("The plugin's state changed."),
+    account: z.strictObject({}).optional().describe("An account signed in, out, or needs sign-in."),
+  })
+  .describe("The bus events the plugin emits. Each is declared with an empty object.")
+
+const telemetryField = z
+  .strictObject({
+    catalogue: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(CATALOGUE_PATH, { error: "must be a relative JSON path inside the package, such as telemetry/catalogue.json" })
+      .refine((value) => !value.split("/").some((segment) => segment === "." || segment === ".."), {
+        error: "must not contain . or .. path segments",
+      })
+      .describe("Relative path inside the package to the plugin's brick telemetry catalogue."),
+    sha256: z
+      .string()
+      .regex(SHA256_HEX, { error: "must be 64 lower-case hexadecimal digits" })
+      .optional()
+      .describe("Optional SHA-256 hex digest of the catalogue file."),
+  })
+  .describe("Optional telemetry catalogue declaration for plugin.<plugin>.<event>@<version> events.")
+
+const errorItem = z
+  .strictObject({
+    surface: z.enum(ERROR_SURFACES),
+    meaning: z
+      .string()
+      .min(1)
+      .max(200)
+      .refine((value) => !/[\u0000-\u001f\u007f]/.test(value), { error: "must be one line of plain text" }),
+  })
+  .describe("One error code the plugin declares beyond the contract's table.")
+
+const errorsField = z
+  .record(z.string(), errorItem)
+  .superRefine((codes, context) => {
+    for (const name of Object.keys(codes)) {
+      if (!ERROR_CODE.test(name) || name.length > 40) context.addIssue({ code: "custom", path: [name], message: "must be an upper-case code of at most 40 characters, such as SKILLS_INVALID" })
+      else if ((ERROR_CODES as readonly string[]).includes(name)) context.addIssue({ code: "custom", path: [name], message: "is in the contract's error table already, so the plugin does not declare it" })
+    }
+  })
+  .describe("The plugin's own error codes, beyond the contract's table (§12). Absent: the plugin uses only the contract's.")
+
+/** A JSON Schema this package can read, or the problems with it. */
+function jsonSchemaProblems(schema: unknown, what: string): string[] {
+  const inline = inlineOutputSchema(schema)
+  return inline.check === undefined ? [`${what} ${inline.problem}`] : []
+}
+
+/** The problems a JSON Schema a source states inline has, as the message under `outputSchema`. */
+function inlineProblems(schema: unknown): string[] {
+  const inline = inlineOutputSchema(schema)
+  return inline.check === undefined ? [inline.problem ?? "must be a JSON Schema object"] : []
+}
+
+/** The options schema's own rules: an object, `access`, and the plugin's extras that the manifest promises. */
+function optionProblems(schema: unknown): { path: string[]; message: string }[] {
+  if (!plain(schema)) return [{ path: [], message: "options must be a JSON Schema object" }]
+  if (schema["type"] !== "object") return [{ path: ["type"], message: 'options must be a JSON Schema object, with "type": "object"' }]
+  const properties = schema["properties"]
+  if (!plain(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }]
+  const problems: { path: string[]; message: string }[] = []
+  if (!Object.hasOwn(properties, "access")) problems.push({ path: ["properties", "access"], message: "the options schema must include access" })
+  else if (!plain(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" })
+  for (const key of ["access", "accounts", "allowUntestedHost"] as const) {
+    const property = properties[key]
+    if (property !== undefined && !plain(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" })
+  }
+  if (problems.length > 0) return problems
+  try {
+    z.fromJSONSchema(schema as never)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read"
+    problems.push({ path: [], message: `options must be a JSON Schema 2020-12 object: ${reason}` })
+  }
+  return problems
+}
+
+const versionField = z.literal(MANIFEST_VERSION)
+const optionsField = z.record(z.string(), z.unknown()).describe("JSON Schema 2020-12 of the plugin's options. It must include access.")
+const audiencesField = z
+  .array(
+    z
+      .string()
+      .regex(AUDIENCE_NAME, { error: "must be a lowercase service audience such as artifacts or models" }),
+  )
+  .min(1)
+  .max(AUDIENCES_LIMIT, { error: `must declare at most ${AUDIENCES_LIMIT} audiences` })
+  .superRefine((values, context) => {
+    if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat an audience" })
+  })
+  .describe("Service audiences this plugin requests short-lived resource tokens for via resourceToken(audience). Absent: it requests none.")
+
+const serviceInfoField = z
+  .strictObject({
+    protocol: z.literal(SERVICE_PROTOCOL, { error: `must be ${SERVICE_PROTOCOL} in version 1 of the contract` }),
+    capabilities: z
+      .array(z.enum(SERVICE_CAPABILITIES))
+      .min(1)
+      .superRefine((values, context) => {
+        if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a capability" })
+      })
+      .describe("Host-embedding capabilities this service plugin offers."),
+    requires: z
+      .array(z.enum(SERVICE_HOST_CAPABILITIES))
+      .min(1)
+      .superRefine((values, context) => {
+        if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a host capability" })
+      })
+      .optional()
+      .describe("Host capabilities this service plugin requires; a host without one refuses with HOST_UNTESTED."),
+  })
+  .describe("Host-neutral service-embedding declaration. Absent: the plugin is not a host-embedded service plugin.")
+
+/**
+ * OpenCode 2.5.1's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
+ * `_` and `-` becomes `_`. Two MCP tool names that normalise to the same effective action would collide on the host, so
+ * a manifest refuses both, at both declared names. The comparison folds case because OpenCode's permission matcher is
+ * case-insensitive on Windows (`core/src/util/wildcard.ts`; the installed `chunks/model-resolver-rv14dqc6.js:17` adds
+ * the `i` flag when `process.platform === "win32"`), so names that differ only in case would collide there.
+ * `mcp:*` is a wildcard, not a tool name, and is excluded.
+ */
+const normalizedMCPTool = (tool: string): string => tool.replace(/[^A-Za-z0-9_-]/g, "_").toLowerCase()
+
+const guestToolsField = z
+  .array(z.string().regex(METHOD_NAME, { error: "must be a tool name such as done" }))
+  .max(64)
+  .describe("Tools a plugin's helper adds on another machine, such as the guest's done tool. They are names for T0, not methods this plugin registers.")
+
+const methodsField = z
+  .record(methodName, methodItem)
+  .superRefine((methods, context) => {
+    const wildcard = methods["mcp:*"]
+    for (const field of ["description", "input", "intent"] as const) {
+      if (wildcard?.[field] === undefined) continue
+      context.addIssue({
+        code: "custom",
+        path: ["mcp:*", field],
+        message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field === "description" ? "description" : field === "input" ? "input schema" : "intent flag"}; put it on an mcp:<tool> row`,
+      })
+    }
+    const groups = new Map<string, string[]>()
+    for (const name of Object.keys(methods)) {
+      if (!name.startsWith("mcp:") || name === "mcp:*") continue
+      const tool = name.slice("mcp:".length)
+      const effective = normalizedMCPTool(tool)
+      const group = groups.get(effective)
+      if (group === undefined) groups.set(effective, [name])
+      else group.push(name)
+    }
+    for (const [effective, names] of groups) {
+      if (names.length < 2) continue
+      for (const name of names) {
+        context.addIssue({
+          code: "custom",
+          path: [name],
+          message: `collides with ${names.filter((other) => other !== name).join(", ")}: OpenCode's tool action is ${effective} (punctuation becomes _, and Windows matches case-insensitively)`,
+        })
+      }
+    }
+  })
+  .describe("Every callable, including pass-through MCP tools.")
+const sourcesField = z.array(source)
+const actionsField = z.array(action)
+const eventsField = events
+
+/**
+ * Whether the plugin's tool list is stable, or the closed list of events that change it (§4). A host keeps its listing
+ * unless one of these events arrives; an event outside `changesOn` never clears it. The two shapes are exclusive:
+ * `stable: true` names no event, and a list that changes names at least one.
+ */
+const toolListField = z
+  .strictObject({
+    stable: z.literal(true).optional().describe("The tool list never changes after the plugin starts."),
+    changesOn: z.array(z.enum(TOOL_LIST_EVENTS)).min(1).optional().describe("The closed list of events that change the tool list."),
+  })
+  .superRefine((value, context) => {
+    if (value.stable !== true && value.changesOn === undefined) {
+      context.addIssue({ code: "custom", path: [], message: "must declare stable: true, or changesOn with at least one event" })
+    }
+    if (value.stable === true && value.changesOn !== undefined) {
+      context.addIssue({ code: "custom", path: ["changesOn"], message: "a stable tool list names no event" })
+    }
+    if (value.changesOn !== undefined && new Set(value.changesOn).size !== value.changesOn.length) {
+      context.addIssue({ code: "custom", path: ["changesOn"], message: "must not repeat an event" })
+    }
+  })
+  .describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.")
+
+/** The manifest's own keys, each with its schema and whether it is required, on the plugin schema the caller validates with. */
+const fieldsOf = <P extends z.ZodType>(pluginSchema: P) => ({
+  version: { schema: versionField, required: true },
+  plugin: { schema: pluginSchema, required: true },
+  accounts: { schema: accountsInfo, required: false },
+  audiences: { schema: audiencesField, required: false },
+  service: { schema: serviceInfoField, required: false },
+  egress: { schema: egress, required: false },
+  options: { schema: optionsField, required: true },
+  methods: { schema: methodsField, required: true },
+  toolList: { schema: toolListField, required: false },
+  guestTools: { schema: guestToolsField, required: false },
+  sources: { schema: sourcesField, required: true },
+  actions: { schema: actionsField, required: true },
+  telemetry: { schema: telemetryField, required: false },
+  events: { schema: eventsField, required: true },
+  errors: { schema: errorsField, required: false },
+} as const)
+
+const FIELDS = fieldsOf(plugin)
+
+/** The shape used only to generate the published JSON Schema. Values are checked field by field in `checkManifest`. */
+const top = z.looseObject({
+  version: versionField,
+  plugin,
+  accounts: accountsInfo.optional(),
+  audiences: audiencesField.optional(),
+  service: serviceInfoField.optional(),
+  egress: egress.optional(),
+  options: optionsField,
+  methods: methodsField,
+  toolList: toolListField.optional(),
+  guestTools: guestToolsField.optional(),
+  sources: sourcesField,
+  actions: actionsField,
+  telemetry: telemetryField.optional(),
+  events: eventsField,
+  errors: errorsField.optional(),
+})
+
+const asObject = (value: unknown): Record<string, unknown> | undefined => (plain(value) ? value : undefined)
+const objectRecord = (value: unknown): Record<string, unknown> => asObject(value) ?? {}
+const objectList = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(plain) : [])
+
+/**
+ * The rules a field's own schema cannot express: keys against paths, and the cross-references between fields. It runs
+ * on the raw values, so a bad field elsewhere does not hide a stray key or an undeclared method.
+ */
+function crossProblems(value: Record<string, unknown>, parsed: Record<string, unknown>): string[] {
+  const problems: string[] = []
+  const issue = (path: (string | number)[], message: string) => problems.push(`capabilities${pathText(path)}: ${message}`)
+
+  const plugin = asObject(parsed["plugin"]) ?? asObject(value["plugin"])
+  const name = typeof plugin?.["name"] === "string" ? plugin["name"] : undefined
+  const accounts = asObject(parsed["accounts"]) ?? asObject(value["accounts"])
+  const methods = objectRecord(parsed["methods"] ?? value["methods"])
+
+  // §11: status is every plugin's; probe belongs to every plugin with accounts.
+  if (!Object.hasOwn(methods, "status")) issue(["methods", "status"], "every plugin declares status")
+  if (accounts !== undefined && !Object.hasOwn(methods, "probe")) issue(["methods", "probe"], "a plugin with accounts declares probe")
+
+  // Every options schema includes access, and accounts when the manifest declares them.
+  if (value["options"] !== undefined) for (const problem of optionProblems(value["options"])) issue(["options", ...problem.path], problem.message)
+  if (accounts !== undefined) {
+    const options = asObject(value["options"])
+    const properties = options === undefined ? undefined : asObject(options["properties"])
+    if (properties === undefined) issue(["options", "properties", "accounts"], "an account-taking plugin declares accounts in its options schema")
+    else if (!Object.hasOwn(properties, "accounts")) issue(["options", "properties", "accounts"], "an account-taking plugin declares accounts in its options schema")
+    else {
+      const accountSchema = asObject(properties["accounts"])
+      if (accountSchema === undefined || !plain(accountSchema["additionalProperties"])) {
+        issue(["options", "properties", "accounts", "additionalProperties"], "must define the profile schema every alias is checked against")
+      }
+    }
+    const profile = asObject(accounts["profile"])
+    if (profile !== undefined && profile["$ref"] !== PROFILE_REF) issue(["accounts", "profile", "$ref"], `must be "${PROFILE_REF}"`)
+  }
+
+  let pinned = 0
+  for (const [methodNameValue, item] of Object.entries(methods)) {
+    const record = objectRecord(item)
+    if (record["pinned"] === true) pinned++
+    if (record["input"] !== undefined) for (const problem of jsonSchemaProblems(record["input"], "input")) issue(["methods", methodNameValue, "input"], problem.replace(/^input: /, ""))
+    const commits = record["commits"]
+    if (typeof commits === "string") {
+      const target = methods[commits]
+      if (target === undefined) issue(["methods", methodNameValue, "commits"], `"${commits}" is not a declared method`)
+      else if (objectRecord(target)["plans"] !== true) issue(["methods", methodNameValue, "commits"], `"${commits}" does not declare plans: true`)
+      if (commits === methodNameValue) issue(["methods", methodNameValue, "commits"], "a method cannot commit itself")
+    }
+    const named = methodNameValue.startsWith("mcp:") ? methodNameValue.slice(4) : methodNameValue
+    if (named !== "*") {
+      if (/^(?:delete|remove)_/.test(named) && record["class"] !== "delete") issue(["methods", methodNameValue, "class"], "a delete_* or remove_* method must be class delete")
+      if (/^(?:send|post)_/.test(named) && record["class"] !== "send") issue(["methods", methodNameValue, "class"], "a send_* or post_* method must be class send")
+      // A share preview writes nothing, so it may be class read; every other share_* method widens access and is class share.
+      if (/^share_/.test(named)) {
+        const allowed = isSharePreview(methodNameValue) ? (record["class"] === "read" || record["class"] === "share") : record["class"] === "share"
+        if (!allowed) {
+          issue(["methods", methodNameValue, "class"], isSharePreview(methodNameValue) ? "a share_* preview method must be class read or class share" : "a share_* method must be class share")
+        }
+      }
+    }
+  }
+  if (pinned > 1) issue(["methods"], "at most one method may be pinned")
+
+  const guestTools = Array.isArray(parsed["guestTools"]) ? parsed["guestTools"] : []
+  const seenGuestTools = new Set<string>()
+  for (const [index, tool] of guestTools.entries()) {
+    if (typeof tool !== "string") continue
+    if (seenGuestTools.has(tool)) issue(["guestTools", index], `"${tool}" is declared twice`)
+    seenGuestTools.add(tool)
+    if (Object.hasOwn(methods, tool)) issue(["guestTools", index], `"${tool}" is also a declared method; a guest tool is not a host method`)
+  }
+
+  const sourceIds = new Set<string>()
+  const serviceLabels = new Map<string, string>()
+  for (const [index, item] of objectList(value["sources"]).entries()) {
+    const id = item["id"]
+    if (typeof id === "string") {
+      if (name !== undefined && id.split(".")[0] !== name) issue(["sources", index, "id"], `must begin with the plugin's name "${name}"`)
+      if (sourceIds.has(id)) issue(["sources", index, "id"], `"${id}" is declared twice`)
+      sourceIds.add(id)
+    }
+    const method = item["method"]
+    if (typeof method === "string" && methods[method] === undefined) issue(["sources", index, "method"], `"${method}" is not a declared method`)
+    const kind = item["kind"]
+    if (kind === "events") {
+      const reads = item["reads"]
+      if (typeof reads === "string" && name !== undefined && !isEventKindIn(reads, name)) issue(["sources", index, "reads"], `must be one of ${EVENT_KINDS.join(", ")}, or x-${name}/<kind>`)
+    } else if (kind === "snapshot") {
+      const output = item["output"]
+      if (typeof output === "string") {
+        if (!isOutputName(output) && !isExtensionOutput(output)) issue(["sources", index, "output"], `"${output}" is not a registered output and not an x-<namespace>/<name>`)
+        else if (isExtensionOutput(output) && name !== undefined && !output.startsWith(`x-${name}/`)) issue(["sources", index, "output"], `an extension output must be in the plugin's namespace, x-${name}/<name>`)
+      }
+      for (const [param, spec] of Object.entries(objectRecord(item["params"]))) {
+        for (const problem of paramSchemaProblems(spec, "param")) issue(["sources", index, "params", param], problem.replace(/^param: /, ""))
+      }
+    }
+    const service = asObject(item["service"])
+    if (service !== undefined && typeof service["id"] === "string" && typeof service["label"] === "string") {
+      const seen = serviceLabels.get(service["id"])
+      if (seen !== undefined && seen !== service["label"]) issue(["sources", index, "service", "label"], `is "${service["label"]}", and ${service["id"]} says "${seen}" everywhere else`)
+      else serviceLabels.set(service["id"], service["label"])
+    }
+    const scope = asObject(item["scope"])
+    const suggest = scope === undefined ? undefined : asObject(scope["suggest"])
+    const suggested = suggest?.["method"]
+    if (typeof suggested === "string" && methods[suggested] === undefined) issue(["sources", index, "scope", "suggest", "method"], `"${suggested}" is not a declared method`)
+    for (const [detailIndex, entry] of objectList(item["details"]).entries()) {
+      const detailMethod = entry["method"]
+      if (typeof detailMethod === "string" && methods[detailMethod] === undefined) issue(["sources", index, "details", detailIndex, "method"], `"${detailMethod}" is not a declared method`)
+    }
+  }
+
+  const actionIds = new Set<string>()
+  for (const [index, item] of objectList(value["actions"]).entries()) {
+    const id = item["id"]
+    if (typeof id === "string") {
+      if (name !== undefined && id.split(".")[0] !== name) issue(["actions", index, "id"], `must begin with the plugin's name "${name}"`)
+      if (actionIds.has(id)) issue(["actions", index, "id"], `"${id}" is declared twice`)
+      actionIds.add(id)
+    }
+    const preview = item["preview"]
+    const commit = item["commit"]
+    if (typeof preview === "string" && preview === commit) issue(["actions", index, "commit"], "the commit must be a different method from the preview")
+    if (typeof preview === "string" && methods[preview] === undefined) issue(["actions", index, "preview"], `"${preview}" is not a declared method`)
+    if (typeof commit === "string" && methods[commit] === undefined) issue(["actions", index, "commit"], `"${commit}" is not a declared method`)
+    if (item["input"] !== undefined) for (const problem of jsonSchemaProblems(item["input"], "input")) issue(["actions", index, "input"], problem.replace(/^input: /, ""))
+    if (item["output"] !== undefined) for (const problem of jsonSchemaProblems(item["output"], "output")) issue(["actions", index, "output"], problem.replace(/^output: /, ""))
+    const appliesTo = asObject(item["appliesTo"])
+    if (appliesTo !== undefined) {
+      const declared = objectList(value["sources"]).flatMap((source) => (typeof source["id"] === "string" ? [source["id"]] : []))
+      const prefixes = appliesTo["sources"]
+      if (Array.isArray(prefixes)) {
+        for (const [sourceIndex, prefix] of prefixes.entries()) {
+          if (typeof prefix !== "string") continue
+          if (!declared.some((source) => source === prefix || source.startsWith(`${prefix}.`))) {
+            issue(["actions", index, "appliesTo", "sources", sourceIndex], `"${prefix}" is not a declared source or a prefix of one`)
+          }
+        }
+      }
+    }
+  }
+  return problems
+}
+
+/** A path as a person reads it: `.methods.send.class`, `[2].id`, or nothing for the root. */
+function pathText(path: readonly PropertyKey[]): string {
+  return path.map((part) => (typeof part === "number" ? `[${part}]` : `.${String(part)}`)).join("")
+}
+
+/** The manifest's problems from a zod error, paths rooted at `capabilities`. */
+function problemsOf(error: z.ZodError): string[] {
+  const problems: string[] = []
+  for (const issue of error.issues) {
+    if (issue.code === "unrecognized_keys") {
+      for (const key of issue.keys) problems.push(`capabilities${pathText([...issue.path, key])}: is not a key the manifest defines; app-only hints use x-<app>`)
+      continue
+    }
+    problems.push(`capabilities${pathText(issue.path)}: ${issue.message}`)
+  }
+  return problems
+}
+
+/**
+ * The options a caller may pass to `checkManifest`. `allowHistoricalTested` is for `scripts/supported-check.mjs` only:
+ * it reads rows whose tag was released before this contract's tested release, so a tested list of released versions
+ * inside `OPENCODE_RANGE` is accepted there, while every other rule still applies. No consumer, kit command or grant
+ * may set it: a manifest those read must list `TESTED_OPENCODE`.
+ */
+export interface CheckManifestOptions {
+  readonly allowHistoricalTested?: boolean
+}
+
+/** The `capabilities` value checked; problems name their path, such as `capabilities.methods.send.class`. */
+export function checkManifest(value: unknown, options: CheckManifestOptions = {}): Checked<Manifest> {
+  if (!plain(value)) return { ok: false, problems: ["capabilities: must be an object"] }
+  const fields: Record<string, { readonly schema: z.ZodType; readonly required: boolean }> = options.allowHistoricalTested === true ? fieldsOf(pluginHistorical) : FIELDS
+  const problems: string[] = []
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(fields, key) && !EXTENSION_KEY.test(key)) {
+      problems.push(`capabilities.${key}: is not a key the manifest defines; app-only hints use x-<app>`)
+    }
+  }
+  const parsed: Record<string, unknown> = {}
+  for (const key of Object.keys(value)) if (EXTENSION_KEY.test(key)) parsed[key] = value[key]
+  for (const [key, field] of Object.entries(fields)) {
+    const raw = value[key]
+    if (raw === undefined) {
+      if (field.required) problems.push(`capabilities.${key}: Required`)
+      continue
+    }
+    const result = field.schema.safeParse(raw)
+    if (result.success) parsed[key] = result.data
+    else problems.push(...problemsOf(result.error).map((problem) => `capabilities.${key}${problem.slice("capabilities".length)}`))
+  }
+  problems.push(...crossProblems(value, parsed))
+  return problems.length === 0 ? { ok: true, value: parsed as unknown as Manifest } : { ok: false, problems }
+}
+
+/** The manifest's problems, one sentence each; empty when it validates. */
+export function manifestProblems(value: unknown): readonly string[] {
+  const checked = checkManifest(value)
+  return checked.ok ? [] : checked.problems
+}
+
+/** The validator a module publishes: zod stays inside the package, and the JSON Schema is generated from it. */
+export const MANIFEST_SCHEMA: Validator<Manifest> = {
+  name: "capabilities",
+  check: checkManifest,
+  parse(value) {
+    const checked = checkManifest(value)
+    if (checked.ok) return checked.value
+    throw new Error(`capabilities: the manifest breaks the schema:\n- ${checked.problems.join("\n- ")}`)
+  },
+  jsonSchema() {
+    // zod cannot express a key pattern that is the only allowed unknown key, so the published schema is corrected
+    // here: the manifest's own keys are the properties, only x-<app> may be added, and nothing else. The zod validator
+    // above remains the source of truth for values.
+    const generated = z.toJSONSchema(top, { target: "draft-2020-12", unrepresentable: "any" }) as Record<string, unknown>
+    return {
+      ...generated,
+      additionalProperties: false,
+      patternProperties: { "^x-[a-z][a-z0-9-]*$": {} },
+    }
+  },
+}
+
+/**
+ * The manifest of the package installed at `directory`: its package.json's `capabilities`, checked and hashed. With
+ * `version`, the package.json must say that version, so a consumer reads the package it believes is installed.
+ */
+export function readInstalledManifest(directory: string, options: { readonly version?: string } = {}): Checked<InstalledManifest> {
+  const file = join(directory, "package.json")
+  let pkg: unknown
+  try {
+    pkg = JSON.parse(readFileSync(file, "utf8"))
+  } catch (error) {
+    const reason = (error as NodeJS.ErrnoException).code === "ENOENT" ? "there is no package.json there" : "its package.json is not JSON"
+    return { ok: false, problems: [`no manifest at ${directory}: ${reason}`] }
+  }
+  if (!plain(pkg)) return { ok: false, problems: [`no manifest at ${directory}: its package.json is not an object`] }
+  const { name, version, capabilities } = pkg
+  if (typeof name !== "string" || typeof version !== "string") return { ok: false, problems: [`no manifest at ${directory}: its package.json has no name and version`] }
+  if (options.version !== undefined && options.version !== version) {
+    return { ok: false, problems: [`${name} at ${directory} is version ${version}, not the ${options.version} the install names`] }
+  }
+  if (capabilities === undefined) return { ok: false, problems: [`${name} ${version} declares no manifest (no top-level "capabilities" key)`] }
+  const checked = checkManifest(capabilities)
+  if (!checked.ok) return { ok: false, problems: checked.problems.map((problem) => `${name} ${version}: ${problem}`) }
+  return { ok: true, value: { package: name, version, directory, manifest: checked.value, hash: manifestHash(capabilities) } }
+}
+
+/**
+ * The directory of the package `name` as Node would find it installed from `from`: the nearest
+ * `node_modules/<name>/package.json` at or above it. Undefined when none is installed.
+ */
+export function findInstalledPackage(name: string, from: string): string | undefined {
+  if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) return undefined
+  let directory = from
+  for (;;) {
+    const candidate = join(directory, "node_modules", ...name.split("/"))
+    if (existsSync(join(candidate, "package.json"))) return candidate
+    const parent = dirname(directory)
+    if (parent === directory) return undefined
+    directory = parent
+  }
+}
+
+/** A source by id, from a manifest. */
+export function findSource(manifest: Manifest, id: string): SourceItem | undefined {
+  return manifest.sources.find((source) => source.id === id)
+}
+
+/** An action by id, from a manifest. */
+export function findAction(manifest: Manifest, id: string): ActionItem | undefined {
+  return manifest.actions.find((action) => action.id === id)
+}
+
+/** A method by name, from a manifest. */
+export function findMethod(manifest: Manifest, name: string): MethodItem | undefined {
+  return manifest.methods[name]
+}
+
+/** Whether a method takes an account: `optional` or `none`, `none` when it does not say. */
+export function methodAccounts(method: Pick<MethodItem, "accounts">): "optional" | "none" {
+  return method.accounts ?? "none"
+}
+
+/** The most bytes one answer of this source may take: its `maxBytes`, or 64 KB. */
+export function maxBytesOf(source: { readonly maxBytes?: number | undefined }): number {
+  return source.maxBytes ?? MAX_BYTES_DEFAULT
+}
+
+export { canonicalJson, manifestHash }

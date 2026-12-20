@@ -1,0 +1,125 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "metal"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "metal.events",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796314320123456789",
+              "eventName": "agent.turn@1",
+              "body": {
+                "stringValue": "{\"duration_ms\":4200,\"model\":\"model_fixture_a\",\"outcome\":\"ok\",\"tokens\":{\"cached\":120,\"input\":1000,\"output\":250,\"reasoning\":30}}"
+              },
+              "attributes": [
+                {
+                  "key": "cloudevents.specversion",
+                  "value": {
+                    "stringValue": "1.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.id",
+                  "value": {
+                    "stringValue": "0190f1rst-fixture-host-agent"
+                  }
+                },
+                {
+                  "key": "cloudevents.source",
+                  "value": {
+                    "stringValue": "host://metal/0.9.9"
+                  }
+                },
+                {
+                  "key": "cloudevents.type",
+                  "value": {
+                    "stringValue": "agent.turn@1"
+                  }
+                },
+                {
+                  "key": "cloudevents.time",
+                  "value": {
+                    "stringValue": "2026-12-03T16:12:00.123456789Z"
+                  }
+                },
+                {
+                  "key": "acct_p",
+                  "value": {
+                    "stringValue": "acct_p_dzYI7t38pqZVpMpwnYn5cZ"
+                  }
+                },
+                {
+                  "key": "host_p",
+                  "value": {
+                    "stringValue": "host_p_Sll-NR-h2l9T8hIr7p9Ipt"
+                  }
+                },
+                {
+                  "key": "agent_p",
+                  "value": {
+                    "stringValue": "agent_p_lvFQ-0uoJ9zjKPFBBU0Lsb"
+                  }
+                },
+                {
+                  "key": "session_p",
+                  "value": {
+                    "stringValue": "session_p_rTXCm6zIcWRxT2zI7417qz"
+                  }
+                },
+                {
+                  "key": "turn_p",
+                  "value": {
+                    "stringValue": "turn_p_EA7OGdRWp0o8igD0RqSHDf"
+                  }
+                },
+                {
+                  "key": "stage",
+                  "value": {
+                    "stringValue": "s2"
+                  }
+                },
+                {
+                  "key": "release",
+                  "value": {
+                    "stringValue": "0.9.9"
+                  }
+                },
+                {
+                  "key": "plan",
+                  "value": {
+                    "stringValue": "pro"
+                  }
+                },
+                {
+                  "key": "subject",
+                  "value": {
+                    "stringValue": "agent_p_lvFQ-0uoJ9zjKPFBBU0Lsb"
+                  }
+                },
+                {
+                  "key": "v",
+                  "value": {
+                    "intValue": "1"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

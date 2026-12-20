@@ -1,0 +1,281 @@
+{
+  "format": 1,
+  "namespace": "core",
+  "events": [
+    {
+      "type": "agent.turn@1",
+      "stage": "s2",
+      "public": false,
+      "aliases": ["turn.used"],
+      "summary": "One agent turn: the provider and model, the token counts, the latency and the outcome.",
+      "fields": [
+        { "pointer": "/provider", "type": "string", "class": "metadata" },
+        { "pointer": "/sub_provider", "type": "string", "class": "metadata" },
+        { "pointer": "/model", "type": "string", "class": "metadata" },
+        { "pointer": "/surface", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/error_code", "type": "string", "class": "metadata" },
+        { "pointer": "/error_class", "type": "string", "class": "metadata" },
+        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/ttft_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/tokens", "type": "object", "class": "metadata" },
+        { "pointer": "/tokens/input", "type": "number", "class": "metadata" },
+        { "pointer": "/tokens/output", "type": "number", "class": "metadata" },
+        { "pointer": "/tokens/reasoning", "type": "number", "class": "metadata" },
+        { "pointer": "/tokens/cached", "type": "number", "class": "metadata" },
+        { "pointer": "/prompt", "type": "string", "class": "content" },
+        { "pointer": "/completion", "type": "string", "class": "content" }
+      ]
+    },
+    {
+      "type": "audit.record@1",
+      "stage": "s1",
+      "public": false,
+      "summary": "One hash-chained audit record committed with a mutation and stored write-once.",
+      "fields": [
+        { "pointer": "/chain", "type": "string", "class": "metadata" },
+        { "pointer": "/seq", "type": "number", "class": "metadata" },
+        { "pointer": "/at", "type": "string", "class": "metadata" },
+        { "pointer": "/actor", "type": "object", "class": "metadata" },
+        { "pointer": "/on_behalf_of", "type": "object", "class": "metadata" },
+        { "pointer": "/action", "type": "string", "class": "metadata" },
+        { "pointer": "/resource", "type": "object", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/reason", "type": "string", "class": "metadata" },
+        { "pointer": "/request_id", "type": "string", "class": "metadata" },
+        { "pointer": "/prev_hash", "type": "string", "class": "metadata" },
+        { "pointer": "/hash", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "audit.recorded@1",
+      "stage": "s1",
+      "public": false,
+      "summary": "One collector-derived audit shadow with pseudonymised actor and no resource identifier.",
+      "fields": [
+        { "pointer": "/chain", "type": "string", "class": "metadata" },
+        { "pointer": "/seq", "type": "number", "class": "metadata" },
+        { "pointer": "/at", "type": "string", "class": "metadata" },
+        { "pointer": "/actor_kind", "type": "string", "class": "metadata" },
+        { "pointer": "/actor_p", "type": "string", "class": "metadata" },
+        { "pointer": "/on_behalf_of_kind", "type": "string", "class": "metadata" },
+        { "pointer": "/on_behalf_of_p", "type": "string", "class": "metadata" },
+        { "pointer": "/action", "type": "string", "class": "metadata" },
+        { "pointer": "/resource_type", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/reason", "type": "string", "class": "metadata" },
+        { "pointer": "/request_id", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "auth.pkce_failed@1",
+      "stage": "s1",
+      "public": true,
+      "summary": "One failed PKCE sign-in attempt before a person receives a session.",
+      "fields": [
+        { "pointer": "/reason", "type": "string", "class": "metadata" },
+        { "pointer": "/surface", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "client.boot_failed@1",
+      "stage": "s1",
+      "public": true,
+      "summary": "One client boot failure before authentication or telemetry preferences load.",
+      "fields": [
+        { "pointer": "/stage", "type": "string", "class": "metadata" },
+        { "pointer": "/error_class", "type": "string", "class": "metadata" },
+        { "pointer": "/error_code", "type": "string", "class": "metadata" },
+        { "pointer": "/surface", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "client.error@1",
+      "stage": "s1",
+      "public": true,
+      "summary": "One client crash or unhandled error report.",
+      "fields": [
+        { "pointer": "/error_class", "type": "string", "class": "metadata" },
+        { "pointer": "/error_code", "type": "string", "class": "metadata" },
+        { "pointer": "/fatal", "type": "boolean", "class": "metadata" },
+        { "pointer": "/surface", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "client.started@1",
+      "stage": "s2",
+      "public": true,
+      "summary": "One client launch reporting app surface, release, platform and architecture.",
+      "fields": [
+        { "pointer": "/app", "type": "string", "class": "metadata" },
+        { "pointer": "/surface", "type": "string", "class": "metadata" },
+        { "pointer": "/release", "type": "string", "class": "metadata" },
+        { "pointer": "/platform", "type": "string", "class": "metadata" },
+        { "pointer": "/arch", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "client.vitals@1",
+      "stage": "s3",
+      "public": true,
+      "summary": "One client performance measurement such as frame timing or web vital.",
+      "fields": [
+        { "pointer": "/metric", "type": "string", "class": "metadata" },
+        { "pointer": "/value", "type": "number", "class": "metadata" },
+        { "pointer": "/rating", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "cost.line@2",
+      "stage": "s2",
+      "public": false,
+      "aliases": ["models.cost"],
+      "summary": "One cost line: the quantity of one meter, priced once, in one currency, by one provider, under one version of the price list.",
+      "fields": [
+        { "pointer": "/payer", "type": "string", "class": "personal", "pseudonym": "acct" },
+        { "pointer": "/org", "type": "string", "class": "personal", "pseudonym": "org" },
+        { "pointer": "/plan", "type": "string", "class": "metadata" },
+        { "pointer": "/app", "type": "string", "class": "metadata" },
+        { "pointer": "/service", "type": "string", "class": "metadata" },
+        { "pointer": "/meter", "type": "string", "class": "metadata" },
+        { "pointer": "/quantity", "type": "number", "class": "metadata" },
+        { "pointer": "/unit_price", "type": "number", "class": "metadata" },
+        { "pointer": "/cost", "type": "number", "class": "metadata" },
+        { "pointer": "/currency", "type": "string", "class": "metadata" },
+        { "pointer": "/provider", "type": "string", "class": "metadata" },
+        { "pointer": "/sub_provider", "type": "string", "class": "metadata" },
+        { "pointer": "/model", "type": "string", "class": "metadata" },
+        { "pointer": "/price_version", "type": "string", "class": "metadata" },
+        { "pointer": "/request_id", "type": "string", "class": "metadata" },
+        { "pointer": "/host", "type": "string", "class": "personal", "pseudonym": "host" },
+        { "pointer": "/agent", "type": "string", "class": "personal", "pseudonym": "agent" },
+        { "pointer": "/session", "type": "string", "class": "personal", "pseudonym": "session" }
+      ]
+    },
+    {
+      "type": "host.health@1",
+      "stage": "s1",
+      "public": false,
+      "summary": "One periodic host health reading: resource buckets, awake engines, telemetry queue depth and failed flushes.",
+      "fields": [
+        { "pointer": "/calls_open", "type": "number", "class": "metadata" },
+        { "pointer": "/cpu_pct_bucket", "type": "number", "class": "metadata" },
+        { "pointer": "/disk_free_pct_bucket", "type": "number", "class": "metadata" },
+        { "pointer": "/engines_awake", "type": "number", "class": "metadata" },
+        { "pointer": "/engines_limit", "type": "number", "class": "metadata" },
+        { "pointer": "/memory_state", "type": "string", "class": "metadata" },
+        { "pointer": "/rss_mb_bucket", "type": "number", "class": "metadata" },
+        { "pointer": "/sse_streams", "type": "number", "class": "metadata" },
+        { "pointer": "/telemetry_failed_flushes", "type": "number", "class": "metadata" },
+        { "pointer": "/telemetry_oldest_s", "type": "number", "class": "metadata" },
+        { "pointer": "/telemetry_queue", "type": "number", "class": "metadata" },
+        { "pointer": "/turns_without_trace", "type": "number", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "host.loop_measured@1",
+      "stage": "s1",
+      "public": false,
+      "summary": "One host event-loop measurement window: the longest block duration and the count of slow blocks.",
+      "fields": [
+        { "pointer": "/blocks", "type": "object", "class": "metadata" },
+        { "pointer": "/blocks/over_10", "type": "number", "class": "metadata" },
+        { "pointer": "/max_ms", "type": "number", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "rpc.call@1",
+      "stage": "s1",
+      "public": false,
+      "aliases": ["rpc.called"],
+      "summary": "One remote procedure call: the method, the arguments and result, the duration, retries and the outcome.",
+      "fields": [
+        { "pointer": "/service", "type": "string", "class": "metadata" },
+        { "pointer": "/kind", "type": "string", "class": "metadata" },
+        { "pointer": "/tool", "type": "string", "class": "metadata" },
+        { "pointer": "/method", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/error_code", "type": "string", "class": "metadata" },
+        { "pointer": "/error_class", "type": "string", "class": "metadata" },
+        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/confirmed", "type": "boolean", "class": "metadata" },
+        { "pointer": "/retry", "type": "boolean", "class": "metadata" },
+        { "pointer": "/retries", "type": "number", "class": "metadata" },
+        { "pointer": "/arguments", "type": "array", "class": "content" },
+        { "pointer": "/result", "type": "object", "class": "content" }
+      ]
+    },
+    {
+      "type": "session.started@1",
+      "stage": "s2",
+      "public": false,
+      "summary": "A person started a session in a product surface.",
+      "fields": [
+        { "pointer": "/surface", "type": "string", "class": "metadata" },
+        { "pointer": "/platform", "type": "string", "class": "metadata" },
+        { "pointer": "/arch", "type": "string", "class": "metadata" },
+        { "pointer": "/device_class", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "slo.check@1",
+      "stage": "s1",
+      "public": false,
+      "summary": "One service-objective check: the objective, the measured value and whether it was met.",
+      "fields": [
+        { "pointer": "/slo", "type": "string", "class": "metadata" },
+        { "pointer": "/objective", "type": "number", "class": "metadata" },
+        { "pointer": "/value", "type": "number", "class": "metadata" },
+        { "pointer": "/good", "type": "boolean", "class": "metadata" },
+        { "pointer": "/service", "type": "string", "class": "metadata" },
+        { "pointer": "/release", "type": "string", "class": "metadata" },
+        { "pointer": "/check_p", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "slo.missed@1",
+      "stage": "s1",
+      "public": false,
+      "summary": "One service-objective miss: the objective and the measured value that missed it.",
+      "fields": [
+        { "pointer": "/slo", "type": "string", "class": "metadata" },
+        { "pointer": "/objective", "type": "number", "class": "metadata" },
+        { "pointer": "/value", "type": "number", "class": "metadata" },
+        { "pointer": "/service", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "telemetry.dropped@1",
+      "stage": "s1",
+      "public": false,
+      "summary": "One drop report: the number of telemetry events dropped before reaching the collector.",
+      "fields": [
+        { "pointer": "/count", "type": "number", "class": "metadata" },
+        { "pointer": "/reason", "type": "string", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "tool.call@1",
+      "stage": "s1",
+      "public": false,
+      "aliases": ["tool.called"],
+      "summary": "One tool call: the tool, the arguments and result, the duration, confirmations, retries and the outcome.",
+      "fields": [
+        { "pointer": "/service", "type": "string", "class": "metadata" },
+        { "pointer": "/kind", "type": "string", "class": "metadata" },
+        { "pointer": "/tool", "type": "string", "class": "metadata" },
+        { "pointer": "/plugin", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/error_code", "type": "string", "class": "metadata" },
+        { "pointer": "/error_class", "type": "string", "class": "metadata" },
+        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/confirmed", "type": "boolean", "class": "metadata" },
+        { "pointer": "/retry", "type": "boolean", "class": "metadata" },
+        { "pointer": "/retries", "type": "number", "class": "metadata" },
+        { "pointer": "/confirmations", "type": "number", "class": "metadata" },
+        { "pointer": "/arguments", "type": "object", "class": "content" },
+        { "pointer": "/result", "type": "string", "class": "content" }
+      ]
+    }
+  ]
+}

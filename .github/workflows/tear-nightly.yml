@@ -1,0 +1,21 @@
+name: tear nightly
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  nightly:
+    permissions:
+      contents: read
+      issues: write
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-tear-nightly.yml@master
+    with:
+      runner: boxd-public
+      kind: ts
+      target: tear/contract.tear.ts

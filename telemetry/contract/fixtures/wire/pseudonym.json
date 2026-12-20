@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "purpose_key": "base64url-unpadded(HMAC-SHA256(secret as UTF-8 bytes, \"telemetry/<purpose>/v1\"))",
+  "pseudonym": "\"<kind>_p_[<kid>_]\" + first 22 characters of base64url-unpadded(HMAC-SHA256(purpose_key as UTF-8 bytes, \"<kind>:<id>\"))",
+  "vectors": [
+    {
+      "name": "usage-acct",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "usage",
+      "purpose_key": "qPhC0FYil_dBI__OBdQ0bjMg5yQ2wu14WzNkcxBy8zU",
+      "kind": "acct",
+      "id": "acct_fixture_0001",
+      "pseudonym": "acct_p_dzYI7t38pqZVpMpwnYn5cZ"
+    },
+    {
+      "name": "usage-org",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "usage",
+      "purpose_key": "qPhC0FYil_dBI__OBdQ0bjMg5yQ2wu14WzNkcxBy8zU",
+      "kind": "org",
+      "id": "org_fixture_0001",
+      "pseudonym": "org_p_nGkNMXEkGLGhMtoysV6M0J"
+    },
+    {
+      "name": "usage-tenant",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "usage",
+      "purpose_key": "qPhC0FYil_dBI__OBdQ0bjMg5yQ2wu14WzNkcxBy8zU",
+      "kind": "tenant",
+      "id": "tenant_fixture_0001",
+      "pseudonym": "tenant_p_gJ2MKZTrGT0KzNhpH7Suzk"
+    },
+    {
+      "name": "ops-host",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "host",
+      "id": "host_fixture_0001",
+      "pseudonym": "host_p_Sll-NR-h2l9T8hIr7p9Ipt"
+    },
+    {
+      "name": "ops-agent",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "agent",
+      "id": "agent_fixture_0001",
+      "pseudonym": "agent_p_lvFQ-0uoJ9zjKPFBBU0Lsb"
+    },
+    {
+      "name": "ops-session",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "session",
+      "id": "session_fixture_0001",
+      "pseudonym": "session_p_rTXCm6zIcWRxT2zI7417qz"
+    },
+    {
+      "name": "ops-turn",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "turn",
+      "id": "turn_fixture_0001",
+      "pseudonym": "turn_p_EA7OGdRWp0o8igD0RqSHDf"
+    },
+    {
+      "name": "ops-call",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "call",
+      "id": "call_fixture_0001",
+      "pseudonym": "call_p_8veNJ6PIZ7YlUQtRqWgzFV"
+    },
+    {
+      "name": "ops-routine",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "routine",
+      "id": "routine_fixture_0001",
+      "pseudonym": "routine_p_Re9SUG4lyodKNFhlwUqMJm"
+    },
+    {
+      "name": "ops-device",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "device",
+      "id": "device_fixture_0001",
+      "pseudonym": "device_p_hb9BElsBqJIc1hEF2YyO0g"
+    },
+    {
+      "name": "ops-ip",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "ip",
+      "id": "198.51.100.42",
+      "pseudonym": "ip_p_1d2UcHdWS40cY7aDvCMYun"
+    },
+    {
+      "name": "ops-ref",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "ops",
+      "purpose_key": "6Nyx8pJNyk4-i1mOs4rU4lzNPqFz_g-FIoEpxu45y4Q",
+      "kind": "ref",
+      "id": "ref_fixture_0001",
+      "pseudonym": "ref_p_WaTRsPoONf3tfKqpJD5TGS"
+    },
+    {
+      "name": "usage-acct-spaces",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "usage",
+      "purpose_key": "qPhC0FYil_dBI__OBdQ0bjMg5yQ2wu14WzNkcxBy8zU",
+      "kind": "acct",
+      "id": "account with spaces and é",
+      "pseudonym": "acct_p_C0TXEF7flnloKRE4PMbuJl"
+    }
+  ],
+  "versioned_vectors": [
+    {
+      "name": "usage-acct-k0",
+      "secret": "wire-fixture-secret-do-not-use-0001",
+      "purpose": "usage",
+      "purpose_key": "qPhC0FYil_dBI__OBdQ0bjMg5yQ2wu14WzNkcxBy8zU",
+      "kind": "acct",
+      "id": "acct_fixture_0001",
+      "kid": "k0",
+      "pseudonym": "acct_p_k0_dzYI7t38pqZVpMpwnYn5cZ"
+    },
+    {
+      "name": "usage-acct-k1",
+      "secret": "wire-fixture-secret-do-not-use-0002",
+      "purpose": "usage",
+      "purpose_key": "7GfWx3NIuvh2o_Y77qO3P0Z_y5uulVNix3KcBu7_SfM",
+      "kind": "acct",
+      "id": "acct_fixture_0001",
+      "kid": "k1",
+      "pseudonym": "acct_p_k1_0WcI_unqTwgbCXR3uJXxVr"
+    },
+    {
+      "name": "usage-tenant-k1",
+      "secret": "wire-fixture-secret-do-not-use-0002",
+      "purpose": "usage",
+      "purpose_key": "7GfWx3NIuvh2o_Y77qO3P0Z_y5uulVNix3KcBu7_SfM",
+      "kind": "tenant",
+      "id": "tenant_fixture_0001",
+      "kid": "k1",
+      "pseudonym": "tenant_p_k1_ZhXG_vWwDmxaO3_DLq8w6E"
+    },
+    {
+      "name": "ops-ip-k1",
+      "secret": "wire-fixture-secret-do-not-use-0002",
+      "purpose": "ops",
+      "purpose_key": "pTgkLCQLQaY6FS_IQ03b5rav7s341doix786Byld7sY",
+      "kind": "ip",
+      "id": "198.51.100.42",
+      "kid": "k1",
+      "pseudonym": "ip_p_k1_3kuDgQiPjLn6IXSGv0Kjee"
+    }
+  ]
+}

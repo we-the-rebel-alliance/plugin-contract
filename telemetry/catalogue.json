@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "namespace": "plugin",
+  "events": [
+    {
+      "type": "plugin.read@1",
+      "stage": "s1",
+      "summary": "One read through a plugin door returned, with the count of events and call metadata.",
+      "fields": [
+        { "pointer": "/method", "type": "string", "class": "metadata" },
+        { "pointer": "/method_class", "type": "string", "class": "metadata" },
+        { "pointer": "/effect", "type": "string", "class": "metadata" },
+        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/consumer", "type": "string", "class": "metadata" },
+        { "pointer": "/allowed_by", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/intent", "type": "string", "class": "content" },
+        { "pointer": "/agent_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] },
+        { "pointer": "/count", "type": "number", "class": "metadata" }
+      ]
+    },
+    {
+      "type": "plugin.plan@1",
+      "stage": "s1",
+      "summary": "One planning call through a plugin door returned a plan without writing anything.",
+      "fields": [
+        { "pointer": "/method", "type": "string", "class": "metadata" },
+        { "pointer": "/method_class", "type": "string", "class": "metadata" },
+        { "pointer": "/effect", "type": "string", "class": "metadata" },
+        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/consumer", "type": "string", "class": "metadata" },
+        { "pointer": "/allowed_by", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/intent", "type": "string", "class": "content" },
+        { "pointer": "/agent_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] }
+      ]
+    },
+    {
+      "type": "plugin.commit@1",
+      "stage": "s1",
+      "summary": "One act or commit through a plugin door completed.",
+      "fields": [
+        { "pointer": "/method", "type": "string", "class": "metadata" },
+        { "pointer": "/method_class", "type": "string", "class": "metadata" },
+        { "pointer": "/effect", "type": "string", "class": "metadata" },
+        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/consumer", "type": "string", "class": "metadata" },
+        { "pointer": "/allowed_by", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/intent", "type": "string", "class": "content" },
+        { "pointer": "/agent_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] }
+      ]
+    },
+    {
+      "type": "plugin.refused@1",
+      "stage": "s1",
+      "summary": "One plugin call was refused with a contract error code.",
+      "fields": [
+        { "pointer": "/method", "type": "string", "class": "metadata" },
+        { "pointer": "/method_class", "type": "string", "class": "metadata" },
+        { "pointer": "/effect", "type": "string", "class": "metadata" },
+        { "pointer": "/account", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/consumer", "type": "string", "class": "metadata" },
+        { "pointer": "/allowed_by", "type": "string", "class": "metadata" },
+        { "pointer": "/outcome", "type": "string", "class": "metadata" },
+        { "pointer": "/duration_ms", "type": "number", "class": "metadata" },
+        { "pointer": "/intent", "type": "string", "class": "content" },
+        { "pointer": "/agent_id", "type": "string", "class": "metadata" },
+        { "pointer": "/project_id", "type": "string", "class": "personal", "pseudonym": "ref" },
+        { "pointer": "/project_role", "type": "string", "class": "metadata", "enum": ["owner", "manage", "edit", "view"] },
+        { "pointer": "/problem_code", "type": "string", "class": "metadata", "pattern": "^[a-z0-9_]{1,48}$" },
+        { "pointer": "/problem_path", "type": "string", "class": "metadata" },
+        { "pointer": "/problem_count", "type": "number", "class": "metadata" },
+        { "pointer": "/unknown_key_count", "type": "number", "class": "metadata" }
+      ]
+    }
+  ]
+}

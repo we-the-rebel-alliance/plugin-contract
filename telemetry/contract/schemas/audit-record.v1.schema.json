@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/we-the-rebel-alliance/telemetry/packages/contract/schemas/audit-record.v1.schema.json",
+  "title": "audit.record@1",
+  "description": "One hash-chained audit record (decision 0053 section 10). Written in the mutation transaction with opaque actor ids only, never pseudonymised.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["chain", "seq", "at", "actor", "action", "resource", "outcome", "prev_hash", "hash"],
+  "properties": {
+    "chain": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Chain identifier scoped to one brick and one tenant."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic 1-based sequence number inside the chain."
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z$",
+      "description": "RFC 3339 UTC timestamp when the audited act occurred."
+    },
+    "actor": {
+      "$ref": "#/$defs/principal"
+    },
+    "on_behalf_of": {
+      "oneOf": [{ "$ref": "#/$defs/principal" }, { "type": "null" }]
+    },
+    "action": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "Action name such as grant.created or account.erased."
+    },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "outcome": {
+      "enum": ["allowed", "denied", "failed"]
+    },
+    "reason": {
+      "type": ["string", "null"]
+    },
+    "request_id": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lower-case hex SHA-256 of the preceding row, or 64 zeros at seq 1."
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lower-case hex SHA-256 over canonical JSON of this object without hash."
+    }
+  },
+  "$defs": {
+    "principal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["person", "agent", "service", "operator"] },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "namespace": "boxd",
+  "events": [
+    {
+      "type": "boxd.vm.started@1",
+      "stage": "s1",
+      "fields": [{ "pointer": "/region", "type": "string", "class": "metadata" }]
+    }
+  ]
+}

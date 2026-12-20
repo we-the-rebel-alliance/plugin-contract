@@ -1,0 +1,107 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "models"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "models.gateway",
+            "version": "1.0.0"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1796314321000000001",
+              "eventName": "session.started@1",
+              "body": {
+                "stringValue": "{\"surface\":\"api\"}"
+              },
+              "attributes": [
+                {
+                  "key": "cloudevents.specversion",
+                  "value": {
+                    "stringValue": "1.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.id",
+                  "value": {
+                    "stringValue": "0190f1rst-fixture-service-no-host"
+                  }
+                },
+                {
+                  "key": "cloudevents.source",
+                  "value": {
+                    "stringValue": "models://gateway/1.4.0"
+                  }
+                },
+                {
+                  "key": "cloudevents.type",
+                  "value": {
+                    "stringValue": "session.started@1"
+                  }
+                },
+                {
+                  "key": "cloudevents.time",
+                  "value": {
+                    "stringValue": "2026-12-03T16:12:01.000000001Z"
+                  }
+                },
+                {
+                  "key": "service",
+                  "value": {
+                    "stringValue": "models"
+                  }
+                },
+                {
+                  "key": "acct_p",
+                  "value": {
+                    "stringValue": "acct_p_dzYI7t38pqZVpMpwnYn5cZ"
+                  }
+                },
+                {
+                  "key": "org_p",
+                  "value": {
+                    "stringValue": "org_p_nGkNMXEkGLGhMtoysV6M0J"
+                  }
+                },
+                {
+                  "key": "session_p",
+                  "value": {
+                    "stringValue": "session_p_rTXCm6zIcWRxT2zI7417qz"
+                  }
+                },
+                {
+                  "key": "stage",
+                  "value": {
+                    "stringValue": "s2"
+                  }
+                },
+                {
+                  "key": "release",
+                  "value": {
+                    "stringValue": "1.4.0"
+                  }
+                },
+                {
+                  "key": "plan",
+                  "value": {
+                    "stringValue": "pro"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
