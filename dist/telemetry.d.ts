@@ -5,7 +5,7 @@
 export { canonicalJson, parseJson } from "./telemetry/canonical.js";
 export { isEventTime, isUnixNanoText, parseTimeToUnixNano, unixNanoToTime } from "./telemetry/time.js";
 export { AUDIT_RECORD_SCHEMA, auditHashInput, computeAuditHash, GENESIS_PREV_HASH, sealAuditRecord, validateAuditRecord, verifyAuditChain, } from "./telemetry/audit.js";
-export type { AuditPrincipal, AuditRecord, AuditRecordInput, AuditResource, AuditValidationResult } from "./telemetry/audit.js";
+export type { AuditGrantBinding, AuditPrincipal, AuditRecord, AuditRecordInput, AuditResource, AuditValidationResult } from "./telemetry/audit.js";
 export { COST_LINE_FIELDS, COST_LINE_SCHEMA, validateCostLine } from "./telemetry/cost-line.js";
 export type { CostLine, CostLineValidationResult } from "./telemetry/cost-line.js";
 export { ACCOUNT_CATALOGUE, BRICK_CATALOGUE_SCHEMA, catalogueEvent, catalogueEvents, CONTENT_LEVELS, CONTRACT_CATALOGUES, CORE_CATALOGUE, EVENT_STAGES, EVENT_TYPE_PATTERN, eventType, isEventType, parseEventType, PLUGIN_CATALOGUE, PLUGIN_EVENT_TYPES, TELEMETRY_CATALOGUE, TELEMETRY_FIELD_CLASSES, TELEMETRY_FIELD_TYPES, validateBrickCatalogue, } from "./telemetry/definition.js";

@@ -23,6 +23,8 @@
 import { effectFor, evaluate, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
+import type { RecordedPrincipalCase } from "./fixture.ts"
+import { principalCaseFindings } from "./principals.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { telemetryFindings, telemetryStart } from "./telemetry.ts"
 
@@ -56,7 +58,7 @@ export interface HostInspection {
 }
 
 /** Every T1 finding for one host, and the real run when it happened. */
-export async function inspectHost(directory: string, manifest: Manifest, host: string, options: { readonly accounts?: readonly string[]; readonly realAccounts?: boolean | undefined; readonly accountMethod?: string | undefined; readonly accountCursor?: { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown } | undefined; readonly inputs?: Readonly<Record<string, unknown>> } = {}): Promise<HostInspection> {
+export async function inspectHost(directory: string, manifest: Manifest, host: string, options: { readonly accounts?: readonly string[]; readonly realAccounts?: boolean | undefined; readonly accountMethod?: string | undefined; readonly accountCursor?: { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown } | undefined; readonly inputs?: Readonly<Record<string, unknown>>; readonly principals?: readonly RecordedPrincipalCase[] | undefined } = {}): Promise<HostInspection> {
   const runtime = hostRuntimeProblem()
   if (runtime !== undefined) return { findings: [runtime] }
   const supported = hostInRange(host)
@@ -122,11 +124,13 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...(await grantAliasFindings(manifest, run, options.accounts ?? [])))
     if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor)))
     if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry, directory)))
+    if ((options.principals ?? []).length > 0) findings.push(...(await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [])))
     const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions", "T1.policies"]
     if (run.rpc !== undefined) checks.push("T1.rpc-confirmation", "T1.telemetry")
     if (Object.values(manifest.methods).some((item) => item.commits !== undefined)) checks.push("T1.replay-safe")
     if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias")
     if (options.realAccounts === true && manifest.accounts !== undefined && (options.accounts ?? []).length >= 2) checks.push("T1.accounts")
+    if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims")
     return { run, findings, checks }
   } finally {
     await run.close()
@@ -149,7 +153,7 @@ export async function namespaceOf(directory: string, manifest: Manifest, host = 
 }
 
 /** T1 findings only, for `t1`. */
-export async function hostFindings(directory: string, manifest: Manifest, host: string, options: { readonly accounts?: readonly string[]; readonly realAccounts?: boolean | undefined; readonly accountMethod?: string | undefined; readonly accountCursor?: { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown } | undefined; readonly inputs?: Readonly<Record<string, unknown>> } = {}): Promise<Finding[]> {
+export async function hostFindings(directory: string, manifest: Manifest, host: string, options: { readonly accounts?: readonly string[]; readonly realAccounts?: boolean | undefined; readonly accountMethod?: string | undefined; readonly accountCursor?: { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown } | undefined; readonly inputs?: Readonly<Record<string, unknown>>; readonly principals?: readonly RecordedPrincipalCase[] | undefined } = {}): Promise<Finding[]> {
   return [...(await inspectHost(directory, manifest, host, options)).findings]
 }
 

@@ -31,6 +31,10 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 
 const LEGACY_SYMBOL_NAME = ["met", "al.identity"].join("")
 
+const assertEqualsCode = (actual: string, expected: string): void => {
+  assert.equal(actual, expected)
+}
+
 function withAudiences(audiences?: readonly string[]): Manifest {
   const checked = checkManifest(
     manifest((m) => {
@@ -444,6 +448,193 @@ describe("resourceToken(audience)", () => {
     if (!none.ok) assert.equal(none.code, "NEEDS_SIGN_IN")
   })
 
+  test("project-scoped resourceToken sends project on HTTP JSON/SSE and sealed bridge wires, confirms the scope and never falls back (#216)", async () => {
+    clearGlobalBridges()
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const received: { body: unknown; projectHeader: string | null }[] = []
+    let status = 200
+    let contentType = "application/json"
+    let payload: unknown = {
+      accessToken: "jwt_project_artifacts",
+      expiresAt: 1_800_000_600,
+      project: "prj_alpha_1",
+      project_role: "edit",
+    }
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        received.push({
+          body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+          projectHeader: typeof req.headers["x-opencode-project"] === "string" ? req.headers["x-opencode-project"] : null,
+        })
+        res.writeHead(status, { "content-type": contentType })
+        res.end(typeof payload === "string" ? payload : JSON.stringify(payload))
+      })
+    })
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready))
+    const address = server.address()
+    assert.ok(address !== null && typeof address === "object")
+    const endpoint = `http://127.0.0.1:${address.port}/resource-tokens`
+    const declared = withAudiences(["artifacts"])
+
+    try {
+      const ok = await resourceToken("artifacts", {
+        manifest: declared,
+        account: "work",
+        sessionID: "ses_1",
+        project: "prj_alpha_1",
+        env: { [RESOURCE_TOKEN_URL_ENV]: endpoint, [RESOURCE_TOKEN_AUTH_ENV]: "broker_secret" },
+      })
+      assert.equal(ok.ok, true)
+      if (ok.ok) {
+        assert.equal(ok.value.project, "prj_alpha_1")
+        assert.equal(ok.value.projectRole, "edit")
+        assert.equal(ok.value.audience, "artifacts")
+        assert.equal(ok.value.expiresAt, 1_800_000_600)
+      }
+      assert.deepEqual(received[0]?.body, { audience: "artifacts", account: "work", sessionID: "ses_1", project: "prj_alpha_1" })
+      assert.equal(received[0]?.projectHeader, "prj_alpha_1")
+
+      // SSE stream parity: the same scoped answer is parsed from text/event-stream.
+      contentType = "text/event-stream"
+      payload = `event: token\ndata: ${JSON.stringify({ accessToken: "jwt_project_sse", expiresAt: 1_800_000_600, project: "prj_alpha_1", projectRole: "view" })}\n\ndata: [DONE]\n\n`
+      const sse = await resourceToken("artifacts", { manifest: declared, project: "prj_alpha_1", env: { [RESOURCE_TOKEN_URL_ENV]: endpoint } })
+      assert.equal(sse.ok, true)
+      if (sse.ok) {
+        assert.equal(sse.value.accessToken, "jwt_project_sse")
+        assert.equal(sse.value.project, "prj_alpha_1")
+        assert.equal(sse.value.projectRole, "view")
+      }
+
+      // Missing or mismatched project confirmation is refused, never treated as a wider token.
+      contentType = "application/json"
+      status = 200
+      payload = { accessToken: "jwt_unscoped", expiresAt: 1_800_000_600 }
+      const unconfirmed = await resourceToken("artifacts", {
+        manifest: declared,
+        project: "prj_alpha_1",
+        staticToken: "standalone_wider_token",
+        env: { [RESOURCE_TOKEN_URL_ENV]: endpoint },
+      })
+      assert.equal(unconfirmed.ok, false)
+      if (!unconfirmed.ok) assertEqualsCode(unconfirmed.code, "PERMISSION_DENIED")
+      payload = { accessToken: "jwt_wrong_project", project: "prj_beta_2" }
+      const mismatched = await resourceToken("artifacts", { manifest: declared, project: "prj_alpha_1", env: { [RESOURCE_TOKEN_URL_ENV]: endpoint } })
+      assert.equal(mismatched.ok, false)
+      if (!mismatched.ok) assertEqualsCode(mismatched.code, "PERMISSION_DENIED")
+
+      // Host refusals map by status and never fall back to a static token.
+      for (const [code, expected] of [
+        [401, "NEEDS_SIGN_IN"],
+        [403, "PERMISSION_DENIED"],
+        [404, "PERMISSION_DENIED"],
+        [400, "INPUT_INVALID"],
+        [422, "INPUT_INVALID"],
+        [502, "UNAVAILABLE"],
+      ] as const) {
+        status = code
+        payload = { error: "refused" }
+        const refused = await resourceToken("artifacts", {
+          manifest: declared,
+          project: "prj_alpha_1",
+          staticToken: "standalone_wider_token",
+          env: { [RESOURCE_TOKEN_URL_ENV]: endpoint },
+        })
+        assert.equal(refused.ok, false)
+        if (!refused.ok) assertEqualsCode(refused.code, expected)
+      }
+
+      // Invalid project id is INPUT_INVALID, while the audience allowlist is checked first.
+      const badProject = await resourceToken("artifacts", { manifest: declared, project: "not-a-project", staticToken: "standalone" })
+      assert.equal(badProject.ok, false)
+      if (!badProject.ok) assertEqualsCode(badProject.code, "INPUT_INVALID")
+      const undeclaredAudience = await resourceToken("models", { manifest: declared, project: "not-a-project" })
+      assert.equal(undeclaredAudience.ok, false)
+      if (!undeclaredAudience.ok) {
+        assertEqualsCode(undeclaredAudience.code, "PERMISSION_DENIED")
+        assert.match(undeclaredAudience.message, /does not declare audience "models"/)
+      }
+
+      // Standalone OpenCode cannot verify a project: refuse, never return a wider stored/static token.
+      for (const standalone of [
+        { manifest: withAudiences(["artifacts"]), project: "prj_alpha_1", staticToken: "standalone_wider_token" },
+        { manifest: withAudiences(["artifacts"]), project: "prj_alpha_1", oidcToken: async () => ({ accessToken: "oidc_wider" }) },
+        { manifest: withAudiences(["artifacts"]), project: "prj_alpha_1", options: { token: "option_wider" } },
+      ]) {
+        const refused = await resourceToken("artifacts", standalone)
+        assert.equal(refused.ok, false)
+        if (!refused.ok) {
+          assertEqualsCode(refused.code, "PERMISSION_DENIED")
+          assert.equal(refused.message.includes("wider"), false)
+        }
+      }
+      assert.equal(received.some((entry) => entry.body && typeof entry.body === "object" && (entry.body as Record<string, unknown>)["project"] === "prj_alpha_1"), true)
+
+      // Sealed bridge receives project and confirms it; two projects never share a call result/cache entry.
+      const bridgeCalls: { audience: string; project?: string | undefined }[] = []
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async resourceToken(audience: string, opts?: { project?: string }) {
+          bridgeCalls.push({ audience, project: opts?.project })
+          return {
+            accessToken: `jwt_${opts?.project ?? "none"}`,
+            expiresAt: 1_800_000_600,
+            project: opts?.project,
+            project_role: "view",
+          }
+        },
+      }
+      const first = await resourceToken("artifacts", { manifest: declared, project: "prj_alpha_1", staticToken: "standalone" })
+      const second = await resourceToken("artifacts", { manifest: declared, project: "prj_beta_2", staticToken: "standalone" })
+      assert.equal(first.ok, true)
+      assert.equal(second.ok, true)
+      if (first.ok && second.ok) {
+        assert.equal(first.value.accessToken, "jwt_prj_alpha_1")
+        assert.equal(second.value.accessToken, "jwt_prj_beta_2")
+        assert.equal(first.value.project, "prj_alpha_1")
+        assert.equal(second.value.project, "prj_beta_2")
+      }
+      assert.deepEqual(bridgeCalls, [
+        { audience: "artifacts", project: "prj_alpha_1" },
+        { audience: "artifacts", project: "prj_beta_2" },
+      ])
+
+      // A bridge that omits confirmation or returns a structured refusal is refused with no wider fallback.
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = { async resourceToken() { return { accessToken: "jwt_unscoped" } } }
+      const bridgeUnconfirmed = await resourceToken("artifacts", { manifest: declared, project: "prj_alpha_1", staticToken: "standalone" })
+      assert.equal(bridgeUnconfirmed.ok, false)
+      if (!bridgeUnconfirmed.ok) assertEqualsCode(bridgeUnconfirmed.code, "PERMISSION_DENIED")
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async resourceToken() {
+          return { ok: false, code: "PERMISSION_DENIED", what: "project is not bound to this session", next: "Bind the project to the session, then try again." }
+        },
+      }
+      const bridgeRefused = await resourceToken("artifacts", { manifest: declared, project: "prj_alpha_1", staticToken: "standalone" })
+      assert.equal(bridgeRefused.ok, false)
+      if (!bridgeRefused.ok) {
+        assertEqualsCode(bridgeRefused.code, "PERMISSION_DENIED")
+        assert.match(bridgeRefused.message, /not bound to this session/)
+      }
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async resourceToken() {
+          throw Object.assign(new Error("forbidden"), { code: "PROJECT_UNBOUND" })
+        },
+      }
+      const bridgeThrown = await resourceToken("artifacts", { manifest: declared, project: "prj_alpha_1", staticToken: "standalone" })
+      assert.equal(bridgeThrown.ok, false)
+      if (!bridgeThrown.ok) assertEqualsCode(bridgeThrown.code, "PERMISSION_DENIED")
+
+      // Accessor forwards project too.
+      const accessor = createResourceTokenAccessor({ manifest: declared, staticToken: "accessor_unscoped" })
+      const accessorRefused = await accessor.token("artifacts", { project: "prj_alpha_1" })
+      assert.equal(accessorRefused.ok, false)
+      if (!accessorRefused.ok) assertEqualsCode(accessorRefused.code, "PERMISSION_DENIED")
+    } finally {
+      clearGlobalBridges()
+      await new Promise<void>((closed) => server.close(() => closed()))
+    }
+  })
+
   test("createResourceTokenAccessor and register() wire call.resourceToken(audience) into handlers", async () => {
     clearGlobalBridges()
     const declared = withAudiences(["artifacts"])
@@ -514,6 +705,58 @@ describe("resourceToken(audience)", () => {
       )
       assert.deepEqual(answer.output, { token: "registered_call_token" })
     } finally {
+      await registration.dispose()
+    }
+  })
+
+  test("register() forwards call.resourceToken(audience, { project }) to the host bridge (#216)", async () => {
+    clearGlobalBridges()
+    const store = globalThis as unknown as Record<symbol, unknown>
+    const seen: { audience: string; opts: unknown }[] = []
+    store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = Object.freeze({
+      resourceToken: async (audience: string, opts?: unknown) => {
+        seen.push({ audience, opts })
+        const project = (opts as { project?: string } | undefined)?.project
+        return { accessToken: `jwt_${project}`, expiresAt: 1_800_000_600, project, project_role: "edit" }
+      },
+    })
+    const declared = withAudiences(["artifacts"])
+    const harness = makeHarness({ options: { access: "all", accounts: { work: {} } } })
+    const EMPTY = { type: "object", properties: {}, additionalProperties: false }
+    const OK = { type: "object", properties: { token: { type: "string" }, project: { type: "string" } }, required: ["token", "project"], additionalProperties: false }
+    const handlers: HandlerTable = {
+      status: { description: "Status.", input: EMPTY, output: { type: "object", properties: { ok: { type: "boolean" } }, additionalProperties: false }, run: async () => ({ ok: true }) },
+      probe: {
+        description: "Probe.",
+        input: EMPTY,
+        output: OK,
+        run: async (_input, call) => {
+          const got = await call.resourceToken?.("artifacts", { project: "prj_call_1" })
+          assert.ok(got && got.ok)
+          return { token: got.value.accessToken, project: got.value.project ?? "" }
+        },
+      },
+      events_list: { description: "Events.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      events_detail: { description: "Detail.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      list_channels: { description: "Channels.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+      plan_send: { description: "Plan.", input: EMPTY, output: { type: "object", additionalProperties: true }, run: async () => ({ method: "send_message" }) },
+      send_message: { description: "Send.", input: EMPTY, output: EMPTY, run: async () => ({}) },
+    }
+    const registration = await register(harness.ctx, declared, handlers, { telemetry: { path: join(scratch, "reg-project.jsonl"), version: "0.6.0" } })
+    try {
+      const answer = await harness.tools.get("demo_probe")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c1", signal: new AbortController().signal, progress: async () => {} },
+      )
+      assert.deepEqual(answer.output, { token: "jwt_prj_call_1", project: "prj_call_1" })
+      assert.equal(seen[0]?.audience, "artifacts")
+      const opts = seen[0]?.opts as Record<string, unknown>
+      assert.equal(opts["sessionID"], "s1")
+      assert.equal(opts["account"], "work")
+      assert.equal(opts["project"], "prj_call_1")
+      assert.equal(typeof opts["traceparent"], "string")
+    } finally {
+      clearGlobalBridges()
       await registration.dispose()
     }
   })

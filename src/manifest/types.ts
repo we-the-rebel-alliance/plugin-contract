@@ -36,6 +36,29 @@ export const AUDIENCE_NAME = /^[a-z][a-z0-9._-]{0,63}$/
 /** The most service audiences one plugin manifest may declare. */
 export const AUDIENCES_LIMIT = 16 as const
 
+/** The host-neutral service-embedding declaration protocol version (ADR 0004/0007, #217). */
+export const SERVICE_PROTOCOL = 1 as const
+
+/** Capabilities a service plugin may declare for host embedding. */
+export const SERVICE_CAPABILITIES = ["ticket", "renewal", "wake", "delivery", "narrow", "announcement"] as const
+export type ServiceCapability = (typeof SERVICE_CAPABILITIES)[number]
+
+/** Host capabilities a service plugin may require before it accepts embedded mode. */
+export const SERVICE_HOST_CAPABILITIES = ["service.ticket@1", "service.renewal@1", "service.wake@1", "service.delivery@1"] as const
+export type HostServiceCapability = (typeof SERVICE_HOST_CAPABILITIES)[number]
+
+/**
+ * Host-neutral service-embedding declaration a service plugin puts under `capabilities.service` (#217).
+ *
+ * It says which protocol version and capabilities the plugin offers and which host capabilities it requires; it names
+ * no host product. A host that does not offer a required capability refuses with `HOST_UNTESTED`.
+ */
+export interface ServiceInfo {
+  readonly protocol: typeof SERVICE_PROTOCOL
+  readonly capabilities: readonly ServiceCapability[]
+  readonly requires?: readonly HostServiceCapability[] | undefined
+}
+
 /** A plugin's name: 1–31 lowercase letters or digits, no hyphen, which separates an account alias (§3). */
 export const PLUGIN_NAME = /^[a-z0-9]{1,31}$/
 
@@ -506,6 +529,8 @@ export interface Manifest {
   readonly accounts?: AccountsInfo | undefined
   /** Service audiences this plugin requests short-lived resource tokens for via `resourceToken(audience)`. */
   readonly audiences?: readonly string[] | undefined
+  /** Host-neutral service-embedding declaration for a service plugin (`./service`, #217). */
+  readonly service?: ServiceInfo | undefined
   /** The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none. */
   readonly egress?: Egress | undefined
   /** JSON Schema 2020-12 of the plugin's options. It must include `access`. */

@@ -55,7 +55,7 @@ import {
   validateCostLine,
   validateEvent,
   verifyAuditChain
-} from "./chunks/chunk-AFOVGCRD.js";
+} from "./chunks/chunk-DV2YI66E.js";
 import {
   PSEUDONYM_KINDS,
   SUBJECT_KINDS,

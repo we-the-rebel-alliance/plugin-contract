@@ -44,6 +44,7 @@
   "docs/reference/read.md",
   "docs/reference/register.md",
   "docs/reference/schemas.md",
+  "docs/reference/service.md",
   "docs/reference/sign-in.md",
   "docs/reference/telemetry.md",
   "docs/requirements.txt",

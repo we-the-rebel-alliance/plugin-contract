@@ -9,6 +9,11 @@ export interface AuditResource {
     readonly type: string;
     readonly id: string;
 }
+/** One grant binding recorded on an audit row (`grant_id` + `grant_rev`). */
+export interface AuditGrantBinding {
+    readonly grant_id: string;
+    readonly grant_rev: number;
+}
 /** A hash-chained audit row before `hash` is computed. */
 export interface AuditRecordInput {
     readonly chain: string;
@@ -16,6 +21,14 @@ export interface AuditRecordInput {
     readonly at: string;
     readonly actor: AuditPrincipal;
     readonly on_behalf_of?: AuditPrincipal | null | undefined;
+    readonly agent_id?: string | null | undefined;
+    readonly project_id?: string | null | undefined;
+    readonly project_role?: "owner" | "manage" | "edit" | "view" | null | undefined;
+    readonly session_id?: string | null | undefined;
+    readonly turn_id?: string | null | undefined;
+    readonly ask_id?: string | null | undefined;
+    readonly grants?: readonly AuditGrantBinding[] | null | undefined;
+    readonly claims_version?: number | null | undefined;
     readonly action: string;
     readonly resource: AuditResource;
     readonly outcome: "allowed" | "denied" | "failed";
@@ -30,6 +43,14 @@ export interface AuditRecord {
     readonly at: string;
     readonly actor: AuditPrincipal;
     readonly on_behalf_of?: AuditPrincipal | null | undefined;
+    readonly agent_id?: string | null | undefined;
+    readonly project_id?: string | null | undefined;
+    readonly project_role?: "owner" | "manage" | "edit" | "view" | null | undefined;
+    readonly session_id?: string | null | undefined;
+    readonly turn_id?: string | null | undefined;
+    readonly ask_id?: string | null | undefined;
+    readonly grants?: readonly AuditGrantBinding[] | null | undefined;
+    readonly claims_version?: number | null | undefined;
     readonly action: string;
     readonly resource: AuditResource;
     readonly outcome: "allowed" | "denied" | "failed";

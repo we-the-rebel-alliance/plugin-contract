@@ -1,30 +1,34 @@
 // @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
 import {
+  DEFAULT_SERVICE_BRIDGE_SYMBOL,
+  serviceTicket
+} from "./chunk-OKB42PTL.js";
+import {
   verifyGrant
 } from "./chunk-DJBLJXSZ.js";
 import {
   acceptAnswer
-} from "./chunk-PLMMCH2Q.js";
+} from "./chunk-AWTAASPA.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-CSFD2ARU.js";
+} from "./chunk-RZRWDVX6.js";
 import {
-  canonicalJson,
+  canonicalJson as canonicalJson2,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest,
   resolveSourceCategory
-} from "./chunk-3WTNO4I6.js";
+} from "./chunk-45HX75GM.js";
 import {
   paramSchemaProblems
 } from "./chunk-RH6UXNGC.js";
 import {
   checkOutput
-} from "./chunk-QQR5Z7PL.js";
+} from "./chunk-7YOYXMR6.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -38,27 +42,30 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-7RYBK6XZ.js";
+} from "./chunk-OX6Q6TFP.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-GHTB75QG.js";
+} from "./chunk-HRM5LMXY.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
   CORE_CATALOGUE,
   PLUGIN_CATALOGUE,
+  canonicalJson,
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-AFOVGCRD.js";
+} from "./chunk-DV2YI66E.js";
 import {
+  DEFAULT_RESOURCE_TOKEN_SYMBOL,
   aliasProblem,
-  isAlias
-} from "./chunk-6ZTRXR7C.js";
+  isAlias,
+  resourceToken
+} from "./chunk-ZO7E63RH.js";
 import {
   isTraceparent
 } from "./chunk-UE6UUMRP.js";
@@ -69,9 +76,11 @@ import {
   BUS_EVENTS,
   METHOD_CLASSES,
   OPENCODE_RANGE,
+  SERVICE_HOST_CAPABILITIES,
+  SERVICE_PROTOCOL,
   SOURCE_CATEGORIES,
   hostInRange
-} from "./chunk-QQIVT27X.js";
+} from "./chunk-NFYAEBIA.js";
 import {
   secretKinds
 } from "./chunk-Y2ITSI22.js";
@@ -11713,9 +11722,6 @@ function emptyRun(options, entry, failure) {
   };
 }
 
-// src/internal/conformance/telemetry.ts
-import { readFileSync as readFileSync4 } from "node:fs";
-
 // src/internal/conformance/static.ts
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync as readFileSync3, realpathSync, readdirSync, statSync } from "node:fs";
@@ -12151,6 +12157,7 @@ function staticFindings(directory, manifest, options = {}) {
 }
 
 // src/internal/conformance/telemetry.ts
+import { readFileSync as readFileSync4 } from "node:fs";
 function completeBytes(text) {
   const last = text.lastIndexOf("\n");
   return last + 1;
@@ -12224,6 +12231,115 @@ function coverageFindings(manifest, run, events) {
   }
   return findings;
 }
+function expectedAgentOf(principal) {
+  const explicit = principal.agent?.id?.trim();
+  if (explicit !== void 0 && explicit !== "") return explicit;
+  if (principal.actor.kind === "agent" && principal.actor.id.trim() !== "") return principal.actor.id.trim();
+  return null;
+}
+function expectedOnBehalfOfOf(principal) {
+  if (principal.onBehalfOf === null || principal.onBehalfOf === void 0) return null;
+  const id = principal.onBehalfOf.id.trim();
+  return id === "" ? null : { kind: "person", id };
+}
+function principalEventFindings(events, principal) {
+  if (principal === void 0) return [];
+  const findings = [];
+  const expectedAgent = expectedAgentOf(principal);
+  const expectedProject = principal.project === null || principal.project === void 0 ? null : principal.project.trim() || null;
+  const expectedRole = principal.projectRole ?? null;
+  const callTypes = /* @__PURE__ */ new Set(["plugin.read@1", "plugin.plan@1", "plugin.commit@1", "plugin.refused@1"]);
+  for (const event of events) {
+    if (!callTypes.has(event.type)) continue;
+    const method = typeof event.data["method"] === "string" ? event.data["method"] : "(unknown)";
+    const agent = typeof event.data["agent_id"] === "string" ? event.data["agent_id"] : null;
+    if (agent !== expectedAgent) {
+      findings.push(
+        error("T1.telemetry", `${event.type} for ${method} carries agent_id ${JSON.stringify(agent)}, and the host-asserted principal gives ${JSON.stringify(expectedAgent)}`, {
+          path: "telemetry",
+          fix: "Derive plugin event agent_id strictly from the host-asserted principal; never let a plugin set it."
+        })
+      );
+    }
+    const project = typeof event.data["project_id"] === "string" ? event.data["project_id"] : null;
+    if (project !== expectedProject) {
+      findings.push(
+        error("T1.telemetry", `${event.type} for ${method} carries project_id ${JSON.stringify(project)}, and the host-asserted principal gives ${JSON.stringify(expectedProject)}`, {
+          path: "telemetry",
+          fix: "Derive plugin event project_id strictly from the host-asserted principal; never let a plugin set it."
+        })
+      );
+    }
+    const role = typeof event.data["project_role"] === "string" ? event.data["project_role"] : null;
+    if (role !== expectedRole) {
+      findings.push(
+        error("T1.telemetry", `${event.type} for ${method} carries project_role ${JSON.stringify(role)}, and the host-asserted principal gives ${JSON.stringify(expectedRole)}`, {
+          path: "telemetry",
+          fix: "Derive plugin event project_role strictly from the host-asserted principal; never let a plugin set it."
+        })
+      );
+    }
+  }
+  return findings;
+}
+function expectedPayerOf(principal) {
+  if (principal.onBehalfOf !== null && principal.onBehalfOf !== void 0 && principal.onBehalfOf.id.trim() !== "") return principal.onBehalfOf.id.trim();
+  if (principal.actor.kind === "person" && principal.actor.id.trim() !== "") return principal.actor.id.trim();
+  return principal.owner?.id?.trim() ?? null;
+}
+function costLineFindings(events, principal) {
+  if (principal === void 0) return [];
+  const findings = [];
+  const expectedPayer = expectedPayerOf(principal);
+  const expectedAgent = expectedAgentOf(principal);
+  const expectedOrg = principal.org ?? (principal.owner?.kind === "org" ? principal.owner.id : null);
+  const expectedSession = principal.session === null || principal.session === void 0 ? null : principal.session.trim() || null;
+  for (const event of events) {
+    if (event.type !== "cost.line@2") continue;
+    const payer = typeof event.data["payer"] === "string" ? event.data["payer"] : null;
+    if (payer !== expectedPayer) {
+      findings.push(
+        error("T1.telemetry", `cost.line@2 payer ${JSON.stringify(payer)} does not match the host-asserted principal payer ${JSON.stringify(expectedPayer)}`, {
+          path: "telemetry",
+          fix: "Derive cost.line@2 payer strictly from the host-asserted principal (asker on_behalf_of, person actor or owner); never accept a handler-supplied payer."
+        })
+      );
+    }
+    const agent = typeof event.data["agent"] === "string" ? event.data["agent"] : null;
+    if (expectedAgent !== null && agent !== expectedAgent) {
+      findings.push(
+        error("T1.telemetry", `cost.line@2 agent ${JSON.stringify(agent)} does not match the host-asserted principal agent ${JSON.stringify(expectedAgent)}`, {
+          path: "telemetry",
+          fix: "Derive cost.line@2 agent (and session) strictly from the host-asserted principal; never accept a handler-supplied agent."
+        })
+      );
+    }
+    const org = typeof event.data["org"] === "string" ? event.data["org"] : null;
+    if (org !== expectedOrg) {
+      findings.push(
+        error("T1.telemetry", `cost.line@2 org ${JSON.stringify(org)} does not match the host-asserted principal org ${JSON.stringify(expectedOrg)}`, {
+          path: "telemetry",
+          fix: "Derive cost.line@2 org strictly from the host-asserted principal."
+        })
+      );
+    }
+    if (expectedSession !== null) {
+      const session = typeof event.data["session"] === "string" ? event.data["session"] : null;
+      if (session !== expectedSession) {
+        findings.push(
+          error("T1.telemetry", `cost.line@2 session ${JSON.stringify(session)} does not match the host-asserted principal session ${JSON.stringify(expectedSession)}`, {
+            path: "telemetry",
+            fix: "Derive cost.line@2 session strictly from the host-asserted principal."
+          })
+        );
+      }
+    }
+  }
+  return findings;
+}
+function principalTelemetryFindings(manifest, events, principal) {
+  return [...auditCoverageFindings(manifest, events, principal), ...principalEventFindings(events, principal), ...costLineFindings(events, principal)];
+}
 function auditCoverageFindings(manifest, events, principal) {
   const findings = [];
   const audits = [];
@@ -12236,7 +12352,7 @@ function auditCoverageFindings(manifest, events, principal) {
     list2.push(row);
     chains.set(row.chain, list2);
     if (principal !== void 0) {
-      if (row.actor.kind !== principal.actor.kind || row.actor.id !== principal.actor.id) {
+      if (row.actor.kind !== principal.actor.kind || row.actor.id !== principal.actor.id.trim()) {
         findings.push(
           error("T1.telemetry", `audit.record@1 actor (${row.actor.kind}:${row.actor.id}) does not match the host-asserted principal (${principal.actor.kind}:${principal.actor.id})`, {
             path: "telemetry",
@@ -12244,15 +12360,91 @@ function auditCoverageFindings(manifest, events, principal) {
           })
         );
       }
-      const expectedKind = principal.onBehalfOf?.kind ?? null;
-      const expectedId = principal.onBehalfOf?.id ?? null;
+      const expectedObo = expectedOnBehalfOfOf(principal);
       const actualKind = row.on_behalf_of?.kind ?? null;
       const actualId = row.on_behalf_of?.id ?? null;
-      if (actualKind !== expectedKind || actualId !== expectedId) {
+      if (actualKind !== (expectedObo?.kind ?? null) || actualId !== (expectedObo?.id ?? null)) {
         findings.push(
           error("T1.telemetry", `audit.record@1 on_behalf_of does not match the host-asserted principal`, {
             path: "telemetry",
             fix: "Derive audit.record@1 on_behalf_of strictly from the host-asserted principal; never set payer or on_behalf_of from plugin wiring."
+          })
+        );
+      }
+      const expectedAgent = expectedAgentOf(principal);
+      const actualAgent = row.agent_id ?? null;
+      if (actualAgent !== expectedAgent) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 agent_id ${JSON.stringify(actualAgent)} does not match the host-asserted principal agent ${JSON.stringify(expectedAgent)}`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 agent_id strictly from the host-asserted principal; never let a plugin set its own agent."
+          })
+        );
+      }
+      const expectedProject = principal.project === null || principal.project === void 0 ? null : principal.project.trim() || null;
+      const actualProject = row.project_id ?? null;
+      if (actualProject !== expectedProject) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 project_id ${JSON.stringify(actualProject)} does not match the host-asserted principal project ${JSON.stringify(expectedProject)}`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 project_id strictly from the host-asserted principal; never let a plugin set its own project."
+          })
+        );
+      }
+      const expectedRole = principal.projectRole ?? null;
+      const actualRole = row.project_role ?? null;
+      if (actualRole !== expectedRole) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 project_role ${JSON.stringify(actualRole)} does not match the host-asserted principal role ${JSON.stringify(expectedRole)}`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 project_role strictly from the host-asserted principal; never let a plugin set its own project role."
+          })
+        );
+      }
+      const expectedGrants = principal.grants !== null && principal.grants !== void 0 && principal.grants.length > 0 ? principal.grants.map((grant) => ({ grant_id: grant.grantId, grant_rev: grant.grantRev })) : principal.grantId !== null && principal.grantId !== void 0 ? [{ grant_id: principal.grantId, grant_rev: principal.grantRev ?? 0 }] : null;
+      const actualGrants = row.grants === null || row.grants === void 0 ? null : row.grants.map((grant) => ({ grant_id: grant.grant_id, grant_rev: grant.grant_rev }));
+      if (canonicalJson(actualGrants) !== canonicalJson(expectedGrants)) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 grants do not match the host-asserted principal grant bindings`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 grant bindings strictly from the host-asserted principal; never let a plugin set grants."
+          })
+        );
+      }
+      const expectedClaimsVersion = principal.claimsVersion ?? null;
+      if ((row.claims_version ?? null) !== expectedClaimsVersion) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 claims_version ${JSON.stringify(row.claims_version ?? null)} does not match the host-asserted principal ${JSON.stringify(expectedClaimsVersion)}`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 claims_version strictly from the host-asserted principal."
+          })
+        );
+      }
+      if (principal.session !== null && principal.session !== void 0 && principal.session.trim() !== "") {
+        if ((row.session_id ?? null) !== principal.session.trim()) {
+          findings.push(
+            error("T1.telemetry", `audit.record@1 session_id ${JSON.stringify(row.session_id ?? null)} does not match the host-asserted principal session ${JSON.stringify(principal.session.trim())}`, {
+              path: "telemetry",
+              fix: "Derive audit.record@1 session_id strictly from the host-asserted principal when it supplies one."
+            })
+          );
+        }
+      }
+      const expectedTurn = principal.turn === null || principal.turn === void 0 ? null : principal.turn.trim() || null;
+      if ((row.turn_id ?? null) !== expectedTurn) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 turn_id ${JSON.stringify(row.turn_id ?? null)} does not match the host-asserted principal turn ${JSON.stringify(expectedTurn)}`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 turn_id strictly from the host-asserted principal."
+          })
+        );
+      }
+      const expectedAsk = principal.ask === null || principal.ask === void 0 ? null : principal.ask.trim() || null;
+      if ((row.ask_id ?? null) !== expectedAsk) {
+        findings.push(
+          error("T1.telemetry", `audit.record@1 ask_id ${JSON.stringify(row.ask_id ?? null)} does not match the host-asserted principal ask ${JSON.stringify(expectedAsk)}`, {
+            path: "telemetry",
+            fix: "Derive audit.record@1 ask_id strictly from the host-asserted principal."
           })
         );
       }
@@ -12319,15 +12511,8 @@ function accountFindings2(manifest, status, events) {
   }
   return findings;
 }
-async function telemetryFindings(manifest, run, start, directory) {
-  const status = await run.call("status", {});
+function readSpoolEvents(start, catalogues) {
   const findings = [];
-  const catalogues = [...CONTRACT_CATALOGUES];
-  if (directory !== void 0) {
-    const pluginCat = loadPluginTelemetryCatalogue(directory, manifest);
-    findings.push(...pluginCat.findings);
-    if (pluginCat.catalogue !== void 0) catalogues.push(pluginCat.catalogue);
-  }
   const events = [];
   for (const line of appended(start.path, start.from)) {
     let value;
@@ -12362,9 +12547,74 @@ async function telemetryFindings(manifest, run, start, directory) {
     }
     events.push(checked.value);
   }
+  return { events, findings };
+}
+async function telemetryFindings(manifest, run, start, directory) {
+  const status = await run.call("status", {});
+  const findings = [];
+  const catalogues = [...CONTRACT_CATALOGUES];
+  if (directory !== void 0) {
+    const pluginCat = loadPluginTelemetryCatalogue(directory, manifest);
+    findings.push(...pluginCat.findings);
+    if (pluginCat.catalogue !== void 0) catalogues.push(pluginCat.catalogue);
+  }
+  const read = readSpoolEvents(start, catalogues);
+  findings.push(...read.findings);
+  const events = read.events;
   findings.push(...coverageFindings(manifest, run, events));
-  findings.push(...auditCoverageFindings(manifest, events, run.principal));
+  findings.push(...principalTelemetryFindings(manifest, events, run.principal));
   findings.push(...accountFindings2(manifest, status.ok ? status.output : void 0, events));
+  return findings;
+}
+
+// src/internal/conformance/principals.ts
+var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+async function principalCaseFindings(directory, manifest, host, pluginOptions, cases) {
+  const findings = [];
+  const catalogues = [...CONTRACT_CATALOGUES];
+  const pluginCatalogue = loadPluginTelemetryCatalogue(directory, manifest);
+  if (pluginCatalogue.catalogue !== void 0) catalogues.push(pluginCatalogue.catalogue);
+  const nonRead = Object.entries(manifest.methods).find(([method, item]) => item.class !== "read" && !method.startsWith("mcp:"));
+  for (const [index, entry] of cases.entries()) {
+    const label = entry.label ?? `principal case ${index + 1}`;
+    if (!plain2(entry.principal) || !plain2(entry.principal.actor) || typeof entry.principal.actor.kind !== "string" || typeof entry.principal.actor.id !== "string") {
+      findings.push(error("T1.principal-claims", `${label} records no well-formed host principal`, { path: "fixtures/conformance.json" }));
+      continue;
+    }
+    const principal = entry.principal;
+    const start = telemetryStart(manifest);
+    const run = await createHost({ directory, version: host, pluginId: manifest.plugin.name, options: pluginOptions, principal });
+    try {
+      if (run.refusal !== void 0 || run.failure !== void 0) {
+        findings.push(
+          error("T1.principal-claims", `${label} could not load the plugin under that host principal: ${(run.refusal ?? run.failure ?? "").slice(0, 160)}`, {
+            path: "fixtures/conformance.json"
+          })
+        );
+        continue;
+      }
+      await run.call("status", {});
+      if (nonRead !== void 0) {
+        await run.call(nonRead[0], nonRead[1].commits === void 0 ? {} : { planId: "missing" }, { rules: [{ action: "*", resource: "*", effect: "allow" }] });
+      }
+      const read = readSpoolEvents(start, catalogues);
+      findings.push(...read.findings.map((finding2) => ({ ...finding2, id: finding2.id === "T1.telemetry" ? "T1.principal-claims" : finding2.id })));
+      const events = read.events;
+      if (nonRead !== void 0 && !events.some((event) => event.type === "audit.record@1")) {
+        findings.push(
+          error("T1.principal-claims", `${label} made a non-read call under the recorded principal and the spool holds no audit.record@1`, {
+            path: "fixtures/conformance.json",
+            fix: "Let register write a chained audit.record@1 for every act and refusal under every host principal."
+          })
+        );
+      }
+      for (const finding2 of principalTelemetryFindings(manifest, events, principal)) {
+        findings.push({ ...finding2, id: "T1.principal-claims" });
+      }
+    } finally {
+      await run.close();
+    }
+  }
   return findings;
 }
 
@@ -12440,11 +12690,13 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...await grantAliasFindings(manifest, run, options.accounts ?? []));
     if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor));
     if (run.rpc !== void 0) findings.push(...await telemetryFindings(manifest, run, telemetry, directory));
+    if ((options.principals ?? []).length > 0) findings.push(...await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? []));
     const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions", "T1.policies"];
     if (run.rpc !== void 0) checks.push("T1.rpc-confirmation", "T1.telemetry");
     if (Object.values(manifest.methods).some((item) => item.commits !== void 0)) checks.push("T1.replay-safe");
     if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias");
     if (options.realAccounts === true && manifest.accounts !== void 0 && (options.accounts ?? []).length >= 2) checks.push("T1.accounts");
+    if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims");
     return { run, findings, checks };
   } finally {
     await run.close();
@@ -12520,7 +12772,7 @@ function methodFindings(manifest, run) {
 }
 function sameJson(left, right) {
   try {
-    return canonicalJson(left) === canonicalJson(right);
+    return canonicalJson2(left) === canonicalJson2(right);
   } catch {
     return false;
   }
@@ -12811,10 +13063,10 @@ async function accountFindings3(manifest, run, aliases, inputs, preferred, curso
 }
 
 // src/internal/conformance/shortfalls.ts
-var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var SHORTFALL_KEYS = ["what", "fix", "signIn"];
 function shortfallProblems(value, where) {
-  if (!plain2(value)) return [`${where} must be an object with what and fix`];
+  if (!plain3(value)) return [`${where} must be an object with what and fix`];
   const problems = [];
   for (const key of Object.keys(value)) if (!SHORTFALL_KEYS.includes(key)) problems.push(`${where} carries ${key}, which contract \xA712 does not define`);
   const what = value["what"];
@@ -12825,7 +13077,7 @@ function shortfallProblems(value, where) {
     problems.push(`${where}.fix is ${JSON.stringify(value["fix"])}, not one of ${SHORTFALL_FIXES.join(", ")}`);
   }
   const signIn = value["signIn"];
-  if (signIn !== void 0 && !plain2(signIn)) problems.push(`${where}.signIn must be an object of the plugin's own sign-in answers`);
+  if (signIn !== void 0 && !plain3(signIn)) problems.push(`${where}.signIn must be an object of the plugin's own sign-in answers`);
   return problems;
 }
 function refusalFindings(manifest, recorded, aliases) {
@@ -12869,7 +13121,7 @@ function refusalFindings(manifest, recorded, aliases) {
 }
 
 // src/internal/conformance/status.ts
-var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function busFindings(manifest, recorded, options = {}) {
   const findings = [];
   const declared = Object.keys(manifest.events);
@@ -12901,7 +13153,7 @@ var CREDENTIAL_KEYS = ["credentialID", "active", "email", "workspace", "user"];
 var CREDENTIAL_STRING_KEYS = ["credentialID", "email", "workspace", "user"];
 var HOST_KEYS = ["version", "range", "tested"];
 function statusFindings(manifest, version, answer, aliases) {
-  if (!plain3(answer)) return [error("status.shape", "the fixture records no status answer", { path: "fixtures/conformance.json" })];
+  if (!plain4(answer)) return [error("status.shape", "the fixture records no status answer", { path: "fixtures/conformance.json" })];
   const findings = [];
   for (const key of Object.keys(answer)) if (!STATUS_KEYS.includes(key)) findings.push(error("status.shape", `status carries ${key}, which contract \xA711 does not define`, { path: "fixtures/conformance.json" }));
   if (answer["name"] !== manifest.plugin.name) findings.push(error("status.name", `status names ${JSON.stringify(answer["name"])}, not ${manifest.plugin.name}`, { path: "fixtures/conformance.json" }));
@@ -12918,7 +13170,7 @@ function statusFindings(manifest, version, answer, aliases) {
     findings.push(error("status.code", `status.nextStep starts with ${leading}, which is neither in the contract's error table nor declared in capabilities.errors`, { path: "capabilities.errors", fix: `Declare ${leading} in capabilities.errors with surface "status" and its meaning, or use a code from the contract's table.` }));
   }
   const host = answer["host"];
-  if (!plain3(host)) findings.push(error("status.host", "status.host must be { version, range, tested }", { path: "fixtures/conformance.json" }));
+  if (!plain4(host)) findings.push(error("status.host", "status.host must be { version, range, tested }", { path: "fixtures/conformance.json" }));
   else {
     for (const key of Object.keys(host)) if (!HOST_KEYS.includes(key)) findings.push(error("status.host", `status.host carries ${key}, which contract \xA711 does not define`, { path: "fixtures/conformance.json" }));
     if (typeof host["version"] !== "string" || host["version"].length === 0) findings.push(error("status.host", "status.host.version must name the OpenCode release it ran on", { path: "fixtures/conformance.json" }));
@@ -12930,7 +13182,7 @@ function statusFindings(manifest, version, answer, aliases) {
   else {
     const seen = /* @__PURE__ */ new Set();
     for (const [index, entry] of accounts.entries()) {
-      if (!plain3(entry)) {
+      if (!plain4(entry)) {
         findings.push(error("status.accounts", `status.accounts[${index}] must be an object with an alias and a state`, { path: "fixtures/conformance.json" }));
         continue;
       }
@@ -12955,7 +13207,7 @@ function statusFindings(manifest, version, answer, aliases) {
           let active = 0;
           for (const [position, credential] of credentials.entries()) {
             const at = `status.accounts[${index}].credentials[${position}]`;
-            if (!plain3(credential)) {
+            if (!plain4(credential)) {
               findings.push(error("status.accounts", `${at} must be an object with a credentialID and active`, { path: "fixtures/conformance.json" }));
               continue;
             }
@@ -13005,15 +13257,426 @@ function statusFindings(manifest, version, answer, aliases) {
   return findings;
 }
 
+// src/internal/conformance/tokens.ts
+var CLAIMS_VERSION = 2;
+var CLAIM_TYP = /^(?:[a-z][a-z0-9-]*-)?resource\+jwt$/;
+var ALLOWED_CLAIMS = /* @__PURE__ */ new Set([
+  "iss",
+  "aud",
+  "sub",
+  "jti",
+  "iat",
+  "exp",
+  "hst",
+  "ses",
+  "agt",
+  "on_behalf_of",
+  "project",
+  "project_role",
+  "role",
+  "org",
+  "org_domain",
+  "teams",
+  "plan",
+  "app",
+  "scope",
+  "tenancy",
+  "rev",
+  "cnf",
+  "grant_id",
+  "grant_rev",
+  "grants",
+  "cv",
+  "src",
+  "device_kind",
+  "email",
+  "email_verified",
+  "typ"
+]);
+var REQUIRED_PROJECT_CLAIMS = ["sub", "agt", "on_behalf_of", "project", "project_role", "cv", "grants"];
+var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function statusForCode(code) {
+  switch (code) {
+    case "NEEDS_SIGN_IN":
+      return 401;
+    case "PERMISSION_DENIED":
+      return 403;
+    case "INPUT_INVALID":
+      return 400;
+    case "HOST_UNTESTED":
+      return 501;
+    default:
+      return 502;
+  }
+}
+function claimFindings(recorded, hasProjectCase) {
+  if (recorded === void 0) return [];
+  const findings = [];
+  const claims = recorded.claims;
+  if (claims === void 0) {
+    if ((recorded.cases ?? []).length > 0) {
+      findings.push(
+        error("T1.claim-contract", "the fixture records resourceToken cases without a claims block", {
+          path: "fixtures/conformance.json",
+          fix: 'Record "resourceToken.claims": { "version": 2, "typ": "resource+jwt", "denyUnknownFields": true, "fields": [...] }.'
+        })
+      );
+    }
+    return findings;
+  }
+  const version = claims.version;
+  if (!Number.isInteger(version) || version < 1) {
+    findings.push(error("T1.claim-contract", `resourceToken.claims.version is ${JSON.stringify(version)}, not a positive integer claim-contract version`, { path: "fixtures/conformance.json" }));
+  } else if (hasProjectCase && version < CLAIMS_VERSION) {
+    findings.push(
+      error("T1.claim-contract", `project-scoped resourceToken cases require claim version ${CLAIMS_VERSION}, and the fixture records ${String(version)}`, {
+        path: "fixtures/conformance.json",
+        fix: "Mint project-scoped tokens with claim version 2 (cv: 2) and record that version."
+      })
+    );
+  }
+  if (typeof claims.typ !== "string" || !CLAIM_TYP.test(claims.typ)) {
+    findings.push(error("T1.claim-contract", `resourceToken.claims.typ is ${JSON.stringify(claims.typ)}, not a resource+jwt token type`, { path: "fixtures/conformance.json" }));
+  }
+  if (claims.denyUnknownFields !== true) {
+    findings.push(
+      error("T1.claim-contract", "the fixture does not declare denyUnknownFields: true for the host broker and Identity claim wire", {
+        path: "fixtures/conformance.json",
+        fix: "Record denyUnknownFields: true, matching the strict broker and mint request bodies."
+      })
+    );
+  }
+  if (claims.fields !== void 0) {
+    if (!Array.isArray(claims.fields) || claims.fields.some((field2) => typeof field2 !== "string" || !ALLOWED_CLAIMS.has(field2))) {
+      const unknown = Array.isArray(claims.fields) ? claims.fields.filter((field2) => typeof field2 !== "string" || !ALLOWED_CLAIMS.has(field2)) : [claims.fields];
+      findings.push(error("T1.claim-contract", `resourceToken.claims.fields names fields outside the claim contract: ${unknown.map((field2) => JSON.stringify(field2)).join(", ")}`, { path: "fixtures/conformance.json" }));
+    } else if (new Set(claims.fields).size !== claims.fields.length) {
+      findings.push(error("T1.claim-contract", "resourceToken.claims.fields repeats a claim", { path: "fixtures/conformance.json" }));
+    } else if (hasProjectCase) {
+      const missing = REQUIRED_PROJECT_CLAIMS.filter((field2) => !claims.fields.includes(field2));
+      if (missing.length > 0) {
+        findings.push(error("T1.claim-contract", `resourceToken.claims.fields omits ${missing.join(", ")}, which project-scoped claims require`, { path: "fixtures/conformance.json" }));
+      }
+    }
+  } else if (hasProjectCase) {
+    findings.push(error("T1.claim-contract", "project-scoped resourceToken cases do not list the claim-contract fields", { path: "fixtures/conformance.json" }));
+  }
+  return findings;
+}
+function brokerPayload(case_, token) {
+  const broker = case_.broker;
+  if (broker.ok === false || broker.code !== void 0) {
+    const code = broker.code ?? "PERMISSION_DENIED";
+    return { ok: false, code, what: "the recorded host refused the resource token", next: "Ask the host owner or operator to allow this resource and project membership." };
+  }
+  const request = case_.request;
+  const project = broker.project === null ? void 0 : broker.project ?? request.project;
+  return {
+    accessToken: token,
+    expiresAt: broker.expiresAt ?? 1800000600,
+    ...project === void 0 ? {} : { project },
+    ...broker.projectRole === void 0 ? {} : { projectRole: broker.projectRole }
+  };
+}
+function sameOutcome(left, right) {
+  if (left.ok !== right.ok) return false;
+  if (left.ok && right.ok) {
+    return left.value.project === right.value.project && left.value.projectRole === right.value.projectRole && left.value.expiresAt === right.value.expiresAt;
+  }
+  if (!left.ok && !right.ok) return left.code === right.code;
+  return false;
+}
+async function replayCase(manifest, case_, index, transport) {
+  const request = case_.request;
+  const token = `conformance_token_${index}`;
+  const label = case_.label ?? `case ${index + 1}`;
+  const tokenOptions = {
+    manifest,
+    env: {},
+    account: request.account,
+    sessionID: request.sessionID,
+    project: request.project,
+    staticToken: "standalone_wider_token"
+  };
+  if (transport === "sealed") {
+    const store = globalThis;
+    const previous = store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)];
+    const broker = case_.broker;
+    store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+      async resourceToken() {
+        if (broker.status !== void 0) throw Object.assign(new Error("host refused"), { status: broker.status });
+        return brokerPayload(case_, token);
+      }
+    };
+    try {
+      return { result: await resourceToken(request.audience, tokenOptions) };
+    } finally {
+      if (previous === void 0) delete store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)];
+      else store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = previous;
+    }
+  }
+  let capturedBody;
+  let capturedProjectHeader = null;
+  const fetchImpl = (async (_url, init) => {
+    const headers = new Headers(init?.headers);
+    capturedProjectHeader = headers.get("x-opencode-project");
+    capturedBody = typeof init?.body === "string" ? JSON.parse(init.body) : void 0;
+    const broker = case_.broker;
+    if (broker.status !== void 0) return new Response(JSON.stringify({ error: "host refused" }), { status: broker.status, headers: { "content-type": "application/json" } });
+    if (broker.ok === false || broker.code !== void 0) {
+      return new Response(JSON.stringify({ error: "host refused" }), { status: statusForCode(broker.code ?? "PERMISSION_DENIED"), headers: { "content-type": "application/json" } });
+    }
+    const payload = brokerPayload(case_, token);
+    if (transport === "sse") {
+      return new Response(`event: token
+data: ${JSON.stringify(payload)}
+
+data: [DONE]
+
+`, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  const result = await resourceToken(request.audience, {
+    ...tokenOptions,
+    endpoint: "http://host.test/v1/auth/resource-tokens",
+    fetch: fetchImpl
+  });
+  if (plain5(capturedBody)) {
+    const allowed = ["audience", "account", "sessionID", "project"];
+    const keys = Object.keys(capturedBody);
+    const unexpected = keys.filter((key) => !allowed.includes(key));
+    if (unexpected.length > 0) {
+      return { result, finding: error("T1.resource-token-project", `${label} HTTP ${transport} request carries unknown fields: ${unexpected.join(", ")}`, { path: "fixtures/conformance.json" }) };
+    }
+    if (capturedBody["project"] !== request.project) {
+      return { result, finding: error("T1.resource-token-project", `${label} HTTP ${transport} request project ${JSON.stringify(capturedBody["project"])} does not match the requested ${JSON.stringify(request.project)}`, { path: "fixtures/conformance.json" }) };
+    }
+  }
+  if (request.project !== void 0 && capturedProjectHeader !== request.project) {
+    return { result, finding: error("T1.resource-token-project", `${label} HTTP ${transport} request header x-opencode-project is ${JSON.stringify(capturedProjectHeader)}, not ${JSON.stringify(request.project)}`, { path: "fixtures/conformance.json" }) };
+  }
+  return { result };
+}
+async function resourceTokenFindings(manifest, recorded, options = {}) {
+  const findings = [];
+  const cases = recorded?.cases ?? [];
+  const hasProjectCase = cases.some((entry) => entry.request.project !== void 0);
+  findings.push(...claimFindings(recorded, hasProjectCase));
+  if (recorded === void 0 || cases.length === 0) {
+    if (manifest.audiences !== void 0 && manifest.audiences.length > 0) {
+      findings.push(
+        options.record === true ? warning("resourceToken.recorded", `${manifest.plugin.name} declares audiences and records no project-scoped resourceToken case`, { path: "fixtures/conformance.json" }) : error("resourceToken.recorded", `${manifest.plugin.name} declares audiences and records no project-scoped resourceToken case`, {
+          path: "fixtures/conformance.json",
+          fix: "Record bound-project success and unbound/unknown/unauthorised refusal cases, with claim-contract metadata."
+        })
+      );
+    }
+    return findings;
+  }
+  let success = false;
+  let refusal = false;
+  for (const [index, case_] of cases.entries()) {
+    const label = case_.label ?? `case ${index + 1}`;
+    if (case_.expect.ok) success = true;
+    else refusal = true;
+    const outcomes = [];
+    for (const transport of ["sealed", "json", "sse"]) {
+      const { result, finding: finding2 } = await replayCase(manifest, case_, index, transport);
+      if (finding2 !== void 0) findings.push(finding2);
+      outcomes.push(result);
+      const ok = result.ok;
+      if (ok !== case_.expect.ok) {
+        findings.push(
+          error("T1.resource-token-project", `${label} over ${transport} answered ${ok ? "a token" : result.code}, and the recording expects ${case_.expect.ok ? "a token" : String(case_.expect.code ?? "a refusal")}`, {
+            path: "fixtures/conformance.json",
+            fix: "Fix the host broker answer, project validation or refusal mapping so the recorded outcome holds on every transport."
+          })
+        );
+        continue;
+      }
+      if (!result.ok) {
+        if (case_.expect.code !== void 0 && result.code !== case_.expect.code) {
+          findings.push(error("T1.resource-token-project", `${label} over ${transport} refused with ${result.code}, not the recorded ${case_.expect.code}`, { path: "fixtures/conformance.json" }));
+        }
+        if (result.message.includes("standalone_wider_token")) {
+          findings.push(error("T1.resource-token-project", `${label} over ${transport} leaked the standalone fallback token in a refusal`, { path: "fixtures/conformance.json" }));
+        }
+        continue;
+      }
+      if (result.value.accessToken === "standalone_wider_token") {
+        findings.push(error("T1.resource-token-project", `${label} over ${transport} fell back to the standalone wider token`, { path: "fixtures/conformance.json" }));
+      }
+      if (case_.request.project !== void 0) {
+        if (result.value.project !== (case_.expect.project ?? case_.request.project)) {
+          findings.push(error("T1.resource-token-project", `${label} over ${transport} returned project ${JSON.stringify(result.value.project)}, not the requested ${JSON.stringify(case_.request.project)}`, { path: "fixtures/conformance.json" }));
+        }
+        if (case_.expect.projectRole !== void 0 && result.value.projectRole !== case_.expect.projectRole) {
+          findings.push(error("T1.resource-token-project", `${label} over ${transport} returned project role ${JSON.stringify(result.value.projectRole)}, not ${JSON.stringify(case_.expect.projectRole)}`, { path: "fixtures/conformance.json" }));
+        }
+      }
+    }
+    const [sealed, json, sse] = outcomes;
+    if (sealed !== void 0 && json !== void 0 && !sameOutcome(sealed, json)) {
+      findings.push(error("T1.resource-token-project", `${label} gives different outcomes over the sealed bridge and HTTP JSON`, { path: "fixtures/conformance.json" }));
+    }
+    if (json !== void 0 && sse !== void 0 && !sameOutcome(json, sse)) {
+      findings.push(error("T1.resource-token-project", `${label} gives different outcomes over HTTP JSON and HTTP SSE`, { path: "fixtures/conformance.json" }));
+    }
+  }
+  if (!success) findings.push(error("T1.resource-token-project", "no recorded project-scoped resourceToken case succeeds: a refusal-only recording does not prove project tokens mint", { path: "fixtures/conformance.json" }));
+  if (!refusal) findings.push(error("T1.resource-token-project", "no recorded project-scoped resourceToken case proves an unbound, unknown or unauthorised project refusal", { path: "fixtures/conformance.json" }));
+  return findings;
+}
+function serviceResponse(case_, request, ticket) {
+  const broker = case_.broker;
+  if (broker.ok === false || broker.code !== void 0) {
+    return { ok: false, code: broker.code ?? "PERMISSION_DENIED", what: "the recorded host refused the service ticket", next: "Ask the host owner or operator to allow this service address and project membership." };
+  }
+  const project = broker.project === null ? void 0 : broker.project ?? request.project;
+  const service = broker.service ?? request.service;
+  const name = broker.agentName ?? request.name;
+  const agent = broker.agent ?? request.agent;
+  return {
+    ticket,
+    expiresAt: broker.expiresAt ?? 1800000600,
+    service,
+    name,
+    agent,
+    ...project === void 0 ? {} : { project }
+  };
+}
+async function replayServiceCase(manifest, case_, index) {
+  const store = globalThis;
+  const previous = store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)];
+  const calls = [];
+  const baseRequest = {
+    service: case_.request.service,
+    name: case_.request.agentName,
+    agent: case_.request.agent,
+    ...case_.request.project === void 0 ? {} : { project: case_.request.project },
+    ...case_.request.scope === void 0 ? {} : { scope: case_.request.scope }
+  };
+  const make = (current) => {
+    const broker = case_.broker;
+    if (broker.status !== void 0) throw Object.assign(new Error("host refused"), { status: broker.status });
+    return serviceResponse(case_, current, `conformance_ticket_${calls.length}`);
+  };
+  const bridge = {
+    protocol: case_.host?.protocol ?? SERVICE_PROTOCOL,
+    capabilities: case_.host?.capabilities ?? [...SERVICE_HOST_CAPABILITIES],
+    async serviceTicket(request) {
+      calls.push(request);
+      return make(request);
+    },
+    async renew(request) {
+      calls.push(request);
+      return make(request);
+    }
+  };
+  store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = bridge;
+  try {
+    const first = await serviceTicket(baseRequest, { manifest, env: {} });
+    const results = [first];
+    if (case_.renew === true) results.push(await serviceTicket({ ...baseRequest, renew: true }, { manifest, env: {} }));
+    return { results, calls };
+  } finally {
+    if (previous === void 0) delete store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)];
+    else store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = previous;
+  }
+}
+async function serviceDeclarationFindings(manifest, recorded, options = {}) {
+  const findings = [];
+  const cases = recorded?.cases ?? [];
+  if (manifest.service === void 0 && recorded === void 0) return findings;
+  if (cases.length === 0) {
+    if (manifest.service !== void 0) {
+      findings.push(
+        options.record === true ? warning("service.recorded", `${manifest.plugin.name} declares service embedding and records no service ticket case`, { path: "fixtures/conformance.json" }) : error("service.recorded", `${manifest.plugin.name} declares service embedding and records no service ticket case`, {
+          path: "fixtures/conformance.json",
+          fix: "Record ticket, renewal and unsupported-host refusal cases under service.cases."
+        })
+      );
+    }
+    return findings;
+  }
+  if (manifest.service === void 0) {
+    findings.push(error("service.declared", "the fixture records service ticket cases and capabilities.service does not declare service embedding", { path: "capabilities.service" }));
+  }
+  let success = false;
+  let refusal = false;
+  let renewal = false;
+  for (const [index, case_] of cases.entries()) {
+    const label = case_.label ?? `case ${index + 1}`;
+    if (case_.expect.ok) success = true;
+    else refusal = true;
+    if (case_.renew === true) renewal = true;
+    const { results, calls } = await replayServiceCase(manifest, case_, index);
+    const first = results[0];
+    if (first.ok !== case_.expect.ok) {
+      findings.push(
+        error("T1.service-declarations", `${label} answered ${first.ok ? "a ticket" : first.code}, and the recording expects ${case_.expect.ok ? "a ticket" : String(case_.expect.code ?? "a refusal")}`, {
+          path: "fixtures/conformance.json",
+          fix: "Fix the service declaration, ticket identity checks or host-capability refusal."
+        })
+      );
+      continue;
+    }
+    if (!first.ok) {
+      if (case_.expect.code !== void 0 && first.code !== case_.expect.code) {
+        findings.push(error("T1.service-declarations", `${label} refused with ${first.code}, not the recorded ${case_.expect.code}`, { path: "fixtures/conformance.json" }));
+      }
+      if (!first.message.startsWith(`${first.code}: `) || !first.message.includes("Next step: ")) {
+        findings.push(error("T1.service-declarations", `${label} refusal does not keep the contract sentence form`, { path: "fixtures/conformance.json" }));
+      }
+    } else {
+      if (first.value.service !== case_.request.service || first.value.name !== case_.request.agentName || first.value.agent !== case_.request.agent) {
+        findings.push(error("T1.service-declarations", `${label} issued a ticket for another stable identity than ${case_.request.service}/${case_.request.agentName}`, { path: "fixtures/conformance.json" }));
+      }
+      if (case_.request.project !== void 0 && first.value.project !== (case_.expect.project ?? case_.request.project)) {
+        findings.push(error("T1.service-declarations", `${label} returned project ${JSON.stringify(first.value.project)}, not the requested ${JSON.stringify(case_.request.project)}`, { path: "fixtures/conformance.json" }));
+      }
+      if (case_.expect.expiresAt !== void 0 && first.value.expiresAt !== case_.expect.expiresAt) {
+        findings.push(error("T1.service-declarations", `${label} returned expiresAt ${JSON.stringify(first.value.expiresAt)}, not ${JSON.stringify(case_.expect.expiresAt)}`, { path: "fixtures/conformance.json" }));
+      }
+    }
+    if (case_.renew === true) {
+      const second = results[1];
+      if (second === void 0 || !second.ok) {
+        findings.push(error("T1.service-declarations", `${label} renewal did not issue a fresh ticket`, { path: "fixtures/conformance.json" }));
+      } else if (calls.length < 2) {
+        findings.push(error("T1.service-declarations", `${label} renewal did not call the host bridge again`, { path: "fixtures/conformance.json" }));
+      } else {
+        const [firstCall, secondCall] = calls;
+        if (firstCall === void 0 || secondCall === void 0 || firstCall.service !== secondCall.service || firstCall.name !== secondCall.name || firstCall.agent !== secondCall.agent || firstCall.project !== secondCall.project || secondCall.renew !== true) {
+          findings.push(error("T1.service-declarations", `${label} renewal changed the stable agent/address identity instead of requesting the same one`, { path: "fixtures/conformance.json" }));
+        }
+        if (first.ok && second.value.ticket === first.value.ticket) {
+          findings.push(error("T1.service-declarations", `${label} renewal returned the same ticket instead of a fresh one`, { path: "fixtures/conformance.json" }));
+        }
+      }
+    }
+  }
+  if (!success) findings.push(error("T1.service-declarations", "no recorded service ticket case succeeds", { path: "fixtures/conformance.json" }));
+  if (!refusal) findings.push(error("T1.service-declarations", "no recorded service ticket case proves a refusal", { path: "fixtures/conformance.json" }));
+  if (manifest.service?.capabilities.includes("renewal") === true && !renewal) {
+    findings.push(error("T1.service-declarations", "the service declaration includes renewal and no recorded case proves automatic renewal", { path: "fixtures/conformance.json" }));
+  }
+  if ((manifest.service?.requires ?? []).length > 0 && !cases.some((case_) => case_.expect.code === "HOST_UNTESTED")) {
+    findings.push(error("T1.service-declarations", "the service declaration requires host capabilities and no recorded case proves HOST_UNTESTED when the host lacks one", { path: "fixtures/conformance.json" }));
+  }
+  return findings;
+}
+
 // src/internal/events-conformance.ts
 function pageSourceName(source) {
   const named = source.input?.["source"];
   return typeof named === "string" ? named : source.id;
 }
-var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var plain6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var codesOf = (expect) => {
   if (typeof expect === "string" && !["page", "empty", "expired"].includes(expect)) return expect;
-  if (plain4(expect) && typeof expect["refuses"] === "string") return expect["refuses"].split(":", 1)[0] ?? void 0;
+  if (plain6(expect) && typeof expect["refuses"] === "string") return expect["refuses"].split(":", 1)[0] ?? void 0;
   return void 0;
 };
 function refusalFindings2(item, where) {
@@ -13066,14 +13729,14 @@ function eventsFindings(options) {
         if (event["thumbnail"] !== void 0) findings.push(error("pages.thumbnail", `${where} answers a thumbnail although the read did not ask for one`, { path: "fixtures/conformance.json" }));
       }
     }
-    const account = plain4(answer) && typeof answer["account"] === "string" ? answer["account"] : "default";
+    const account = plain6(answer) && typeof answer["account"] === "string" ? answer["account"] : "default";
     const limit = typeof input["limit"] === "number" && Number.isInteger(input["limit"]) ? input["limit"] : PAGE.max;
     const accepted = acceptAnswer(source, account, answer, { limit, ...asked ? { thumbnails: true } : {} });
     if (!accepted.ok) {
       findings.push(error("pages.shape", `${where}: ${accepted.failure.message}`, { path: "fixtures/conformance.json", fix: "Fix the page the method answers, then record it again." }));
       continue;
     }
-    if (!plain4(answer)) continue;
+    if (!plain6(answer)) continue;
     const page = answer;
     if (service !== void 0 && !sawService) sawService = page.events.some((event) => carriesScheme(event, `${service}:`));
     const requestedAccount = typeof input["account"] === "string" ? input["account"] : void 0;
@@ -13091,7 +13754,7 @@ function eventsFindings(options) {
     }
     if (Array.isArray(page.refused)) {
       for (const [at, entry] of page.refused.entries()) {
-        if (plain4(entry) && !REFUSAL_REASONS.includes(entry["reason"])) findings.push(error("pages.refused", `${where} refused[${at}] names no reason of ${REFUSAL_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }));
+        if (plain6(entry) && !REFUSAL_REASONS.includes(entry["reason"])) findings.push(error("pages.refused", `${where} refused[${at}] names no reason of ${REFUSAL_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }));
       }
     }
     findings.push(...removalProblems(page).map((problem) => error("pages.removals", `${where}: ${problem}`, { path: "fixtures/conformance.json" })));
@@ -13136,12 +13799,12 @@ function gapFindings(source, item, page, cases) {
     findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) carries a gap reason outside ${GAP_REASONS.join(", ")}`, { path: "fixtures/conformance.json" }));
   }
   if (page.gap === void 0 || page.more !== true) return findings;
-  const next = cases.find((entry) => plain4(entry.input) && entry.input["cursor"] === page.cursor);
+  const next = cases.find((entry) => plain6(entry.input) && entry.input["cursor"] === page.cursor);
   if (next === void 0) {
     findings.push(warning("pages.gap", `events_list(${item.name ?? "a case"}) carries a gap and more: true, and the page its cursor names is not recorded, so the gap is not shown answered once`, { path: "fixtures/conformance.json" }));
     return findings;
   }
-  if (plain4(next.answer) && next.answer["gap"] !== void 0) findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) answers a gap, and the page its cursor names answers another`, { path: "fixtures/conformance.json", fix: "A consumer counts one resync per gap." }));
+  if (plain6(next.answer) && next.answer["gap"] !== void 0) findings.push(error("pages.gap", `events_list(${item.name ?? "a case"}) answers a gap, and the page its cursor names answers another`, { path: "fixtures/conformance.json", fix: "A consumer counts one resync per gap." }));
   return findings;
 }
 function thumbnailFindings(where, event, source) {
@@ -13159,9 +13822,9 @@ function thumbnailFindings(where, event, source) {
   }
   return findings;
 }
-var eventsOf = (answer) => plain4(answer) && Array.isArray(answer["events"]) ? answer["events"].filter(plain4) : [];
+var eventsOf = (answer) => plain6(answer) && Array.isArray(answer["events"]) ? answer["events"].filter(plain6) : [];
 function probeFindings(source, answer, account) {
-  if (!plain4(answer)) return [error("probe.shape", `probe(${source.id}) records no answer`, { path: "fixtures/conformance.json" })];
+  if (!plain6(answer)) return [error("probe.shape", `probe(${source.id}) records no answer`, { path: "fixtures/conformance.json" })];
   const findings = [];
   const keys = ["source", "account", "owner", "scopes", "cost", "trust"];
   for (const key of Object.keys(answer)) if (!keys.includes(key)) findings.push(error("probe.shape", `probe(${source.id}) carries ${key}: a probe reads the account, never content`, { path: "fixtures/conformance.json" }));
@@ -13169,7 +13832,7 @@ function probeFindings(source, answer, account) {
   if (typeof answer["account"] !== "string" || answer["account"].length === 0) findings.push(error("probe.shape", `probe(${source.id}) names no account`, { path: "fixtures/conformance.json" }));
   else if (account !== void 0 && answer["account"] !== account) findings.push(error("probe.shape", `probe(${source.id}) names ${answer["account"]}, not the account it was asked about`, { path: "fixtures/conformance.json" }));
   findings.push(...ownerProblems(answer["owner"], `probe(${source.id}).owner`).map((problem) => error("probe.shape", problem, { path: "fixtures/conformance.json" })));
-  if (plain4(answer["owner"]) && typeof answer["owner"]["id"] === "string" && !/^[a-z][a-z0-9+.-]*:/.test(answer["owner"]["id"])) {
+  if (plain6(answer["owner"]) && typeof answer["owner"]["id"] === "string" && !/^[a-z][a-z0-9+.-]*:/.test(answer["owner"]["id"])) {
     findings.push(error("probe.shape", `probe(${source.id}).owner.id must be scheme-qualified, such as mailto:someone@example.com or slack:U0123`, { path: "fixtures/conformance.json" }));
   }
   if (answer["owner"] === null) findings.push(error("probe.shape", `probe(${source.id}) answers owner: null: an account that is not signed in refuses with NEEDS_SIGN_IN`, { path: "fixtures/conformance.json" }));
@@ -13200,7 +13863,7 @@ function detailFindings(source, recorded, account) {
       continue;
     }
     findings.push(...detailInputFindings(detail, item));
-    const answerAccount = plain4(item.answer) && typeof item.answer["account"] === "string" ? item.answer["account"] : account;
+    const answerAccount = plain6(item.answer) && typeof item.answer["account"] === "string" ? item.answer["account"] : account;
     const accepted = acceptAnswer(source, answerAccount, item.answer);
     if (!accepted.ok) findings.push(error("details.shape", `details(${item.id}): ${accepted.failure.message}`, { path: "fixtures/conformance.json" }));
   }
@@ -13221,14 +13884,14 @@ function detailInputFindings(detail, item) {
 }
 function suggestFindings(source, answer) {
   const where = `scope.suggest(${source.scope?.suggest?.method ?? "none"})`;
-  if (!plain4(answer)) return [error("suggest.answer", `${where} records no answer`, { path: "fixtures/conformance.json" })];
+  if (!plain6(answer)) return [error("suggest.answer", `${where} records no answer`, { path: "fixtures/conformance.json" })];
   const options = answer["options"];
   if (!Array.isArray(options)) return [error("suggest.answer", `${where} options must be a list, empty when there is nothing to offer`, { path: "fixtures/conformance.json" })];
   const findings = [];
   if (options.length > 64) findings.push(error("suggest.answer", `${where} offers ${options.length} options, over 64`, { path: "fixtures/conformance.json" }));
   const ids = /* @__PURE__ */ new Set();
   for (const [index, option] of options.entries()) {
-    if (!plain4(option) || typeof option["id"] !== "string" || option["id"].length === 0 || option["id"].length > 200) {
+    if (!plain6(option) || typeof option["id"] !== "string" || option["id"].length === 0 || option["id"].length > 200) {
       findings.push(error("suggest.answer", `${where} options[${index}] must be { id, label? }`, { path: "fixtures/conformance.json" }));
       continue;
     }
@@ -13242,7 +13905,7 @@ function snapshotFindings(source, answer, account) {
   const findings = [];
   const accepted = acceptAnswer(source, account, answer);
   if (!accepted.ok) findings.push(error("snapshot.shape", `snapshot(${source.id}): ${accepted.failure.message}`, { path: "fixtures/conformance.json" }));
-  if (plain4(answer)) {
+  if (plain6(answer)) {
     if (typeof answer["asOf"] !== "string" || !Number.isFinite(Date.parse(answer["asOf"]))) findings.push(error("snapshot.shape", `snapshot(${source.id}) has no asOf time`, { path: "fixtures/conformance.json" }));
     const checked = checkOutput(source.output, answer["data"], source.outputSchema);
     if (!checked.ok) findings.push(...checked.problems.map((problem) => error("snapshot.shape", `snapshot(${source.id}) data: ${problem}`, { path: "fixtures/conformance.json" })));
@@ -13267,13 +13930,18 @@ async function t1(pluginDir, host) {
   const installed = readInstalledManifest(directory);
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }));
   const read = readFixture(directory).fixture;
-  return hostFindings(directory, installed.value.manifest, host, {
-    ...read?.accounts?.aliases === void 0 ? {} : { accounts: read.accounts.aliases },
-    ...read?.accounts?.real === true ? { realAccounts: true } : {},
-    ...typeof read?.accounts?.required?.method === "string" ? { accountMethod: read.accounts.required.method } : {},
-    ...read?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: read.accounts.cursors[0] },
-    ...read?.rpc?.inputs === void 0 ? {} : { inputs: read.rpc.inputs }
-  });
+  return [
+    ...await hostFindings(directory, installed.value.manifest, host, {
+      ...read?.accounts?.aliases === void 0 ? {} : { accounts: read.accounts.aliases },
+      ...read?.accounts?.real === true ? { realAccounts: true } : {},
+      ...typeof read?.accounts?.required?.method === "string" ? { accountMethod: read.accounts.required.method } : {},
+      ...read?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: read.accounts.cursors[0] },
+      ...read?.rpc?.inputs === void 0 ? {} : { inputs: read.rpc.inputs },
+      ...read?.principals === void 0 ? {} : { principals: read.principals }
+    }),
+    ...await resourceTokenFindings(installed.value.manifest, read?.resourceToken, {}),
+    ...await serviceDeclarationFindings(installed.value.manifest, read?.service, {})
+  ];
 }
 async function runConformance(pluginDir, options = {}) {
   const directory = resolve2(pluginDir);
@@ -13354,6 +14022,11 @@ async function runConformance(pluginDir, options = {}) {
   findings.push(...actionFindings(manifest, fixture?.actions, { record }));
   findings.push(...await grantFindings(manifest, fixture?.grants, { record }));
   findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc, { record }));
+  findings.push(...await resourceTokenFindings(manifest, fixture?.resourceToken, { record }));
+  findings.push(...await serviceDeclarationFindings(manifest, fixture?.service, { record }));
+  if (fixture?.resourceToken !== void 0) checks.add("T1.claim-contract");
+  if (manifest.audiences !== void 0 || fixture?.resourceToken !== void 0) checks.add("T1.resource-token-project");
+  if (manifest.service !== void 0 || fixture?.service !== void 0) checks.add("T1.service-declarations");
   const hosts = options.hosts ?? manifest.plugin.host.tested;
   if (hosts.length === 0) {
     findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.5.1"], or run plugin-kit hosts.' }));
@@ -13365,7 +14038,8 @@ async function runConformance(pluginDir, options = {}) {
       ...fixture?.accounts?.real === true ? { realAccounts: true } : {},
       ...typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {},
       ...fixture?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: fixture.accounts.cursors[0] },
-      ...fixture?.rpc?.inputs === void 0 ? {} : { inputs: fixture.rpc.inputs }
+      ...fixture?.rpc?.inputs === void 0 ? {} : { inputs: fixture.rpc.inputs },
+      ...fixture?.principals === void 0 ? {} : { principals: fixture.principals }
     });
     findings.push(...inspection.findings);
     for (const check of inspection.checks ?? []) checks.add(check);

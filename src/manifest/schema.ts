@@ -34,9 +34,12 @@ import {
   METHOD_EFFECTS,
   OPENCODE_RANGE,
   PLUGIN_NAME,
+  SERVICE_CAPABILITIES,
+  SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SERVICE_PROTOCOL,
   SOURCE_CATEGORIES,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
@@ -564,6 +567,27 @@ const audiencesField = z
   })
   .describe("Service audiences this plugin requests short-lived resource tokens for via resourceToken(audience). Absent: it requests none.")
 
+const serviceInfoField = z
+  .strictObject({
+    protocol: z.literal(SERVICE_PROTOCOL, { error: `must be ${SERVICE_PROTOCOL} in version 1 of the contract` }),
+    capabilities: z
+      .array(z.enum(SERVICE_CAPABILITIES))
+      .min(1)
+      .superRefine((values, context) => {
+        if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a capability" })
+      })
+      .describe("Host-embedding capabilities this service plugin offers."),
+    requires: z
+      .array(z.enum(SERVICE_HOST_CAPABILITIES))
+      .min(1)
+      .superRefine((values, context) => {
+        if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a host capability" })
+      })
+      .optional()
+      .describe("Host capabilities this service plugin requires; a host without one refuses with HOST_UNTESTED."),
+  })
+  .describe("Host-neutral service-embedding declaration. Absent: the plugin is not a host-embedded service plugin.")
+
 /**
  * OpenCode 2.5.1's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
  * `_` and `-` becomes `_`. Two MCP tool names that normalise to the same effective action would collide on the host, so
@@ -645,6 +669,7 @@ const fieldsOf = <P extends z.ZodType>(pluginSchema: P) => ({
   plugin: { schema: pluginSchema, required: true },
   accounts: { schema: accountsInfo, required: false },
   audiences: { schema: audiencesField, required: false },
+  service: { schema: serviceInfoField, required: false },
   egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
@@ -665,6 +690,7 @@ const top = z.looseObject({
   plugin,
   accounts: accountsInfo.optional(),
   audiences: audiencesField.optional(),
+  service: serviceInfoField.optional(),
   egress: egress.optional(),
   options: optionsField,
   methods: methodsField,

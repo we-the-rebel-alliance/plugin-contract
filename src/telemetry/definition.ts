@@ -366,6 +366,9 @@ const CALL_FIELDS: readonly BrickCatalogueField[] = [
   { pointer: "/outcome", type: "string", class: "metadata" },
   { pointer: "/duration_ms", type: "number", class: "metadata" },
   { pointer: "/intent", type: "string", class: "content" },
+  { pointer: "/agent_id", type: "string", class: "metadata" },
+  { pointer: "/project_id", type: "string", class: "personal", pseudonym: "ref" },
+  { pointer: "/project_role", type: "string", class: "metadata", enum: ["owner", "manage", "edit", "view"] },
 ]
 
 const ACCOUNT_FIELDS: readonly BrickCatalogueField[] = [
@@ -406,7 +409,7 @@ export const PLUGIN_CATALOGUE: BrickCatalogue = freezeCatalogue({
         { pointer: "/problem_code", type: "string", class: "metadata", pattern: "^[a-z0-9_]{1,48}$" },
         { pointer: "/problem_path", type: "string", class: "metadata" },
         { pointer: "/problem_count", type: "number", class: "metadata" },
-        { pointer: "/unknown_keys", type: "array", class: "content" },
+        { pointer: "/unknown_key_count", type: "number", class: "metadata" },
       ],
     },
   ],

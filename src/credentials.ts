@@ -45,6 +45,8 @@ export const CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH" as const
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_ERROR_TEXT = 200
 const CONNECTOR_KIND = /^[a-z0-9][a-z0-9_-]{0,63}$/
+/** A project id (`prj_…`) as Identity issues it. */
+const PROJECT_ID = /^prj_[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 const plain = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -62,6 +64,10 @@ export interface ResourceToken {
   readonly audience: string
   readonly source: ResourceTokenSource
   readonly expiresAt?: number | undefined
+  /** Project scope (`prj_…`) the host confirmed, present only for a project-scoped request (#216). */
+  readonly project?: string | undefined
+  /** Project role the host confirmed for a project-scoped token (`owner`, `manage`, `edit` or `view`). */
+  readonly projectRole?: ProjectRole | undefined
 }
 
 /** Result of `resourceToken(audience)`. Never throws for missing credentials or host refusals. */
@@ -90,6 +96,7 @@ export interface HostResourceTokenBridge {
     options?: {
       readonly sessionID?: string | undefined
       readonly account?: string | undefined
+      readonly project?: string | undefined
       readonly traceparent?: string | undefined
       readonly tracestate?: string | undefined
     },
@@ -100,6 +107,7 @@ export interface HostResourceTokenBridge {
       readonly session?: string | undefined
       readonly sessionID?: string | undefined
       readonly account?: string | undefined
+      readonly project?: string | undefined
       readonly traceparent?: string | undefined
       readonly tracestate?: string | undefined
     },
@@ -118,6 +126,8 @@ export type ResourceTokenResolution =
 export interface ResourceTokenCallOptions {
   readonly account?: string | undefined
   readonly sessionID?: string | undefined
+  /** Optional project (`prj_…`) to request a project-scoped token for; the host verifies the binding and membership. */
+  readonly project?: string | undefined
   readonly traceparent?: string | undefined
   readonly tracestate?: string | undefined
   readonly signal?: AbortSignal | undefined
@@ -235,6 +245,9 @@ function parseTokenPayload(
   } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
     expiresAt = Math.floor(nowMs / 1000) + Math.max(0, Math.floor(payload["expires_in"]))
   }
+  const project = nonEmptyString(payload["project"]) ?? nonEmptyString(payload["project_id"])
+  const rawRole = nonEmptyString(payload["projectRole"]) ?? nonEmptyString(payload["project_role"])
+  const projectRole = rawRole !== undefined && (PROJECT_ROLES as readonly string[]).includes(rawRole) ? (rawRole as ProjectRole) : undefined
   return {
     ok: true,
     value: {
@@ -243,7 +256,49 @@ function parseTokenPayload(
       audience,
       source,
       ...(expiresAt === undefined ? {} : { expiresAt }),
+      ...(project === undefined ? {} : { project }),
+      ...(projectRole === undefined ? {} : { projectRole }),
     },
+  }
+}
+
+/** A project-scoped response must confirm the exact requested project; never accept a wider or unconfirmed token. */
+function projectScopedResult(parsed: ResourceTokenResult, audience: string, project: string | undefined): ResourceTokenResult {
+  if (project === undefined) return parsed
+  if (!parsed.ok) return parsed
+  if (parsed.value.project !== project) {
+    return fail(
+      "PERMISSION_DENIED",
+      `the host did not confirm a resource token scoped to project ${project} for ${audience}`,
+      "Request the project-scoped token through a host that verifies project membership, or omit project.",
+    )
+  }
+  return parsed
+}
+
+/** Parse a broker answer: plain JSON, or an SSE (`text/event-stream`) stream whose last `data:` frame is the JSON answer. */
+function parseBrokerBody(text: string, contentType: string | null): unknown {
+  const trimmed = text.trim()
+  if (trimmed === "") return undefined
+  if (contentType !== null && contentType.toLowerCase().includes("text/event-stream")) {
+    let last: string | undefined
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^data:\s?(.*)$/.exec(line)
+      if (match === null) continue
+      const value = match[1]!.trim()
+      if (value !== "" && value !== "[DONE]") last = value
+    }
+    if (last === undefined) return undefined
+    try {
+      return JSON.parse(last) as unknown
+    } catch {
+      return last
+    }
+  }
+  try {
+    return JSON.parse(trimmed) as unknown
+  } catch {
+    return trimmed
   }
 }
 
@@ -304,6 +359,7 @@ async function resolveFromEndpoint(
     ...traceHeaders(options),
   }
   if (brokerToken !== undefined) headers["authorization"] = `Bearer ${brokerToken}`
+  if (options.project !== undefined) headers["x-opencode-project"] = options.project
 
   try {
     const response = await fetchImpl(url.toString(), {
@@ -313,24 +369,33 @@ async function resolveFromEndpoint(
         audience,
         account,
         ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
+        ...(options.project === undefined ? {} : { project: options.project }),
       }),
       redirect: "error",
       signal,
     })
     const text = await response.text().catch(() => "")
-    let body: unknown = undefined
-    if (text.trim() !== "") {
-      try {
-        body = JSON.parse(text) as unknown
-      } catch {
-        body = text
-      }
-    }
+    const body = parseBrokerBody(text, response.headers.get("content-type"))
     if (response.status === 401) {
       return fail("NEEDS_SIGN_IN", `the host could not authenticate the request for ${audience}`, "Sign in, then try again.")
     }
-    if (response.status === 403) {
-      return fail("PERMISSION_DENIED", `the host denied a resource token for ${audience}`, "Ask the host owner or operator to allow this audience.")
+    if (response.status === 403 || response.status === 404) {
+      const scope = options.project === undefined ? "" : ` in project ${options.project}`
+      return fail(
+        "PERMISSION_DENIED",
+        `the host denied a resource token for ${audience}${scope}`,
+        options.project === undefined
+          ? "Ask the host owner or operator to allow this audience."
+          : "Ask the host owner or operator to allow this audience and project membership.",
+      )
+    }
+    if (response.status === 400 || response.status === 422) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      return fail(
+        "INPUT_INVALID",
+        detail === "" ? `the host rejected the resource token request for ${audience}` : `the host rejected the resource token request for ${audience}: ${detail}`,
+        "Check the declared audience and project, then try again.",
+      )
     }
     if (response.status < 200 || response.status >= 300) {
       const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
@@ -344,7 +409,7 @@ async function resolveFromEndpoint(
     if (parsed === undefined) {
       return fail("UNAVAILABLE", `the host resource token endpoint returned no access token for ${audience}`, "Check the host resource token response format and try again.")
     }
-    return parsed
+    return projectScopedResult(parsed, audience, options.project)
   } catch (error) {
     if (options.signal?.aborted) {
       return fail("UNAVAILABLE", `the resource token request for ${audience} was cancelled`, "Try again.")
@@ -373,6 +438,7 @@ async function resolveFromBridge(
       raw = await bridge.resourceToken(audience, {
         sessionID: options.sessionID,
         account,
+        ...(options.project === undefined ? {} : { project: options.project }),
         traceparent: options.traceparent,
         tracestate: options.tracestate,
       })
@@ -381,12 +447,21 @@ async function resolveFromBridge(
         session: options.sessionID,
         sessionID: options.sessionID,
         account,
+        ...(options.project === undefined ? {} : { project: options.project }),
         traceparent: options.traceparent,
         tracestate: options.tracestate,
       })
     }
+    if (plain(raw) && raw["ok"] === false) {
+      const code = raw["code"]
+      const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"])
+      const next = safeDetail(raw["next"]) || (options.project === undefined ? "Sign in, or ask the host to grant this session access." : "Ask the host owner or operator to allow this audience and project membership.")
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+        return fail(code, detail === "" ? `the host could not issue a resource token for ${audience}` : detail, next)
+      }
+    }
     const parsed = parseTokenPayload(raw, audience, source, Date.now())
-    if (parsed !== undefined) return parsed
+    if (parsed !== undefined) return projectScopedResult(parsed, audience, options.project)
     return fail(
       "NEEDS_SIGN_IN",
       `the host could not issue a resource token for ${audience}`,
@@ -397,11 +472,15 @@ async function resolveFromBridge(
     const status = plain(error) && typeof error["status"] === "number" ? error["status"] : undefined
     const rawCode = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : ""
     const upper = rawCode.toUpperCase()
-    if (status === 403 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed") {
-      return fail("PERMISSION_DENIED", `the host denied a resource token for ${audience}`, "Ask your workspace administrator to allow this resource.")
+    if (status === 403 || status === 404 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed" || upper === "PROJECT_UNBOUND" || upper === "PROJECT_FORBIDDEN") {
+      return fail(
+        "PERMISSION_DENIED",
+        `the host denied a resource token for ${audience}${options.project === undefined ? "" : ` in project ${options.project}`}`,
+        options.project === undefined ? "Ask your workspace administrator to allow this resource." : "Ask your workspace administrator to allow this audience and project membership.",
+      )
     }
-    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request") {
-      return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and options.")
+    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
+      return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and project, then try again.")
     }
     if ((status !== undefined && status >= 500) || upper === "UNAVAILABLE" || rawCode === "unavailable") {
       return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.")
@@ -504,6 +583,16 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
     }
   }
 
+  const project = nonEmptyString(options.project)
+  if (options.project !== undefined && (project === undefined || !PROJECT_ID.test(project))) {
+    return fail(
+      "INPUT_INVALID",
+      `project ${JSON.stringify(options.project)} is not a valid project id`,
+      "Pass a project id such as prj_0123456789abcdef, or omit project.",
+    )
+  }
+  if (project !== undefined && project !== options.project) options = { ...options, project }
+
   const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS
   const env = options.env ?? process.env
 
@@ -547,6 +636,16 @@ export async function resourceToken(audience: string, options: ResourceTokenOpti
   const defaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL)
   if (defaultNeutralBridge !== undefined) {
     return resolveFromBridge(defaultNeutralBridge, audience, account, options, "host")
+  }
+
+  // A project-scoped request needs a host that verifies the session/agent/project binding and membership; never fall
+  // back to a standalone credential that could be wider than the requested project (#216).
+  if (project !== undefined) {
+    return fail(
+      "PERMISSION_DENIED",
+      `project-scoped resource tokens for ${audience} need a host credential broker, and standalone OpenCode cannot verify ${project}`,
+      "Configure a host resource token broker, or omit project.",
+    )
   }
 
   // 3. Standalone OpenCode 2.5.1 fallback: OpenCode integration store -> OIDC resolver -> static/file token.
@@ -1101,15 +1200,62 @@ export interface PrincipalActor {
   readonly id: string
 }
 
+/** Roles a principal may hold on a project (ADR 0001 §4, ADR 0007 `project_role`). */
+export const PROJECT_ROLES = ["owner", "manage", "edit", "view"] as const
+export type ProjectRole = (typeof PROJECT_ROLES)[number]
+
+/** The owner account or organisation of an acting agent or host, distinct from the asker `onBehalfOf` (ADR 0002/0007). */
+export interface PrincipalOwner {
+  readonly kind: "account" | "org"
+  readonly id: string
+}
+
+/** One Standing Capability Grant bound to a call (ADR 0007 `grant_id` + `grant_rev`). */
+export interface PrincipalGrant {
+  readonly grantId: string
+  readonly grantRev: number
+}
+
 /**
- * Host-asserted principal for a plugin call (`decision 0057`, `#186`).
+ * Host-asserted principal for a plugin call (`decision 0057`, ADR 0004/0007, `#186`, `#215`).
  *
- * Only the host supplies `actor`, `onBehalfOf`, `org`, `plan`, `app` and `host`; a plugin cannot fabricate or override
- * them. Audit `actor`, `on_behalf_of` and `cost.line@2` `payer` derive strictly from this value.
+ * Only the host supplies the principal; a plugin cannot fabricate or override `actor`, agent principal (`agent`),
+ * asker `onBehalfOf`, `owner`, `project`/`projectRole`, grant bindings, claims version, trace ids, `org`, `plan`, `app`
+ * or `host`. Audit `actor`, `on_behalf_of`, `agent_id`, `project_id`, `project_role` and `cost.line@2` `payer` derive
+ * strictly from this value.
+ *
+ * - Person call: `actor` is the person; `onBehalfOf` is absent.
+ * - Personal agent acting for its owner / org shared agent acting for an asker: `actor` (and/or explicit `agent`) is
+ *   the `agt_…` principal, `onBehalfOf` is the asker `acc_…`, and `owner` names the owning account or org.
+ * - Agent-initiated/unattended call: `actor`/`agent` is the `agt_…` principal, `onBehalfOf` is null or absent, and
+ *   authority is the agent's own granted context.
  */
 export interface HostPrincipal {
   readonly actor: PrincipalActor
+  /** Agent principal (`agt_…`) when the call is agent-scoped; explicit for services. */
+  readonly agent?: PrincipalActor | null | undefined
+  /** Asker person/account principal (`acc_…`) only on person-initiated agent calls; null/absent otherwise. */
   readonly onBehalfOf?: { readonly kind: "person"; readonly id: string } | null | undefined
+  /** Owner account (`acc_…`) or organisation (`org_…`) of the acting agent or host, distinct from asker `onBehalfOf`. */
+  readonly owner?: PrincipalOwner | null | undefined
+  /** Project scope (`prj_…`) when the call is project-scoped; paired with `projectRole`. */
+  readonly project?: string | null | undefined
+  /** The principal's role in `project` (`owner`, `manage`, `edit` or `view`); paired with `project`. */
+  readonly projectRole?: ProjectRole | null | undefined
+  /** Single grant binding (`grant_id`) when one grant backs the call; paired with `grantRev`. */
+  readonly grantId?: string | null | undefined
+  /** Single grant revision (`grant_rev`) paired with `grantId`. */
+  readonly grantRev?: number | null | undefined
+  /** Multiple grant bindings (`grants: [{ grant_id, grant_rev }]`); mutually exclusive with `grantId`/`grantRev`. */
+  readonly grants?: readonly PrincipalGrant[] | null | undefined
+  /** Token claim-contract version supplied by the host (ADR 0007 additive claims version, e.g. 2). */
+  readonly claimsVersion?: number | null | undefined
+  /** Session id attributed by the host when it is known in trace context; defaults to the call's session. */
+  readonly session?: string | null | undefined
+  /** Turn id attributed in trace context when available. */
+  readonly turn?: string | null | undefined
+  /** Durable ask id attributed in trace context when available. */
+  readonly ask?: string | null | undefined
   readonly org?: string | undefined
   readonly plan?: string | undefined
   readonly app?: string | undefined

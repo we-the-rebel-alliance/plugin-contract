@@ -337,7 +337,7 @@ describe("the plugin-kit package entry", () => {
             problem_code: "invalid_type",
             problem_path: "/cursor",
             problem_count: 1,
-            unknown_keys: ["CANARY_PRIVATE_KEY"],
+            unknown_key_count: 1,
           },
         }),
         JSON.stringify({

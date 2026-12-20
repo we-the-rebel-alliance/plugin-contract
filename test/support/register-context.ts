@@ -64,6 +64,8 @@ export interface HarnessOptions {
   readonly answerAsks?: boolean
   /** Whether an ask waits for `releaseAsks`. Default false; a test that re-records or aborts while the ask waits sets it true. */
   readonly holdAsks?: boolean
+  /** Tools the synthetic host exposes through `ctx.tool.list`; absent when the host exposes no tool list. */
+  readonly hostTools?: readonly string[]
 }
 
 export interface Harness {
@@ -155,6 +157,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
           },
         }
       },
+      ...(options.hostTools === undefined ? {} : { async list() { return (options.hostTools ?? []).map((name) => ({ id: name, name })) } }),
     },
     session: {
       async get(input) {

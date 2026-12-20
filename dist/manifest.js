@@ -17,9 +17,9 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-3WTNO4I6.js";
+} from "./chunks/chunk-45HX75GM.js";
 import "./chunks/chunk-RH6UXNGC.js";
-import "./chunks/chunk-QQR5Z7PL.js";
+import "./chunks/chunk-7YOYXMR6.js";
 import {
   FORBIDDEN_URL_SCHEMES,
   SCHEME_QUALIFIED,
@@ -32,7 +32,7 @@ import {
   thumbnailUrlProblems,
   urlSchemeOf,
   urlSchemeProblem
-} from "./chunks/chunk-7RYBK6XZ.js";
+} from "./chunks/chunk-OX6Q6TFP.js";
 import "./chunks/chunk-HEBUU5BO.js";
 import "./chunks/chunk-T2TMOIKD.js";
 import "./chunks/chunk-LOQLGI5M.js";
@@ -56,9 +56,12 @@ import {
   OPENCODE_RANGE,
   OWNER_ORGS_LIMIT,
   PLUGIN_NAME,
+  SERVICE_CAPABILITIES,
+  SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SERVICE_PROTOCOL,
   SOURCE_CATEGORIES,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
@@ -67,7 +70,7 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunks/chunk-QQIVT27X.js";
+} from "./chunks/chunk-NFYAEBIA.js";
 import "./chunks/chunk-Y2ITSI22.js";
 import "./chunks/chunk-QCRHH557.js";
 export {
@@ -93,9 +96,12 @@ export {
   OWNER_ORGS_LIMIT,
   PLUGIN_NAME,
   SCHEME_QUALIFIED,
+  SERVICE_CAPABILITIES,
+  SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SERVICE_PROTOCOL,
   SOURCE_CATEGORIES,
   SOURCE_CATEGORY_TOKENS,
   SOURCE_KINDS,

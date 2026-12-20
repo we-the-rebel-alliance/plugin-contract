@@ -53,7 +53,19 @@ const handlers = {
 | `description` | The agent tool's description. |
 | `input` | The method's own JSON Schema object, without `account`. The register adds the account selector. |
 | `output` | The answer's JSON Schema. A `plans` method answers `{ method, … }`; the register mints the `planId` and the door publishes `PLAN_OUTPUT`. |
-| `run(input, call)` | The work. `call` carries the session, agent, message id, call id, signal, progress, resolved `account`, `bus`, `unguardedAgents()` and door. |
+| `run(input, call)` | The work. `call` carries the session, agent, message id, call id, signal, progress, resolved `account`, `principal`, `bus`, `unguardedAgents()` and door. |
+
+## Host-asserted principal
+
+`ctx.principal` is supplied by the host and is never settable by a plugin. It carries `actor`, optional `agent`
+(`agt_…`), `onBehalfOf` (asker person on person-initiated agent calls; absent or `null` on person and agent-initiated
+calls), `owner` (account or org context), paired `project`/`projectRole`, grant bindings (`grantId`/`grantRev` or
+`grants`), `claimsVersion`, optional `session`/`turn`/`ask` trace ids and `org`/`plan`/`app`/`host`. Audit, cost and
+telemetry fields derive strictly from it; a person actor carrying `onBehalfOf`, a mismatched agent id, project without
+a role, an invalid role or combined grant forms is refused with `OPTIONS_INVALID`. Wiring keys for any principal,
+payer, claim or grant field are refused with `OPTIONS_INVALID`. See [credentials](credentials.md#host-asserted-principal)
+for the derivation table. `accounts.attribution.kind: "on_behalf_of"` accepts asker `onBehalfOf` or a person actor and
+fails closed with `NEEDS_SIGN_IN` for agent-initiated calls.
 
 A method's `capabilities.methods` entry may also carry the handler's `description` and the live tool's full `input`
 schema: `account` for a method that takes one, and `{ planId }` for a commit. Conformance (`T1.methods`) checks them
@@ -152,9 +164,15 @@ The register resolves the account through the `accounts` module before the handl
 - The handler receives the resolved alias as `call.account`, and the input without the selector.
 
 The input is checked against the handler's schema (`INPUT_INVALID`), the answer against its output schema
-(`SCHEMA_VIOLATION`). A schema with `additionalProperties: false` also refuses an unknown key. After a second consecutive
-`INPUT_INVALID` on the same `(session, method)`, `register` appends a concise `Next step` nudge noting that
-`report_friction` is available if the schema or docs are unclear; `PERMISSION_DENIED` never receives any friction nudge.
+(`SCHEMA_VIOLATION`). A handler's answer, for a plan method as for any other, is normalised to JSON semantics before
+validation: undefined object properties are omitted, undefined array entries become null, a top-level undefined
+becomes null, and a value JSON cannot carry is `SCHEMA_VIOLATION`. A schema with `additionalProperties: false` also
+refuses an unknown key. After a second consecutive
+`INPUT_INVALID` on the same `(session, method)`, `register` appends a concise `Next step` nudge; it names the shared
+`report_friction` tool only when the host's tool list (`ctx.tool.list`) exposes it, and otherwise says to report the
+friction to the plugin's maintainers without naming a tool the host may not have (#207). `PERMISSION_DENIED` never
+receives any friction nudge. The refused-call telemetry records only `unknown_key_count`, never undeclared key names
+(#206).
 A method declared `intent: true` adds an optional `intent` string to its input schema and records it strictly in the
 `content` class of `plugin.*@1` telemetry. A plugin reuses the
 package's output schemas instead of copying them: `STATUS_SCHEMA` from `accounts` for `status`, `PAGE_SCHEMA`
@@ -266,8 +284,12 @@ answers:
 The event carries the method, its class and effect, the resolved account alias (`unknown` when the call was refused
 before it resolved), the consumer, `allowed_by` (`grant`, `ask`, `rule` or `none`), the outcome (`ok` or the code), and
 the duration. A `plugin.read@1` also carries the number of events the page returned (zero when the answer has no page).
-Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool, carrying plain `payer` from
-the host-asserted principal (`ctx.principal`). Plugins cannot supply `payer`, `actor` or `on_behalf_of` in `wiring`.
+Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool, carrying plain `payer` and
+`agent` derived from the host-asserted principal (`ctx.principal`); a handler cannot override payer, agent or session.
+Plugins cannot supply `payer`, `actor`, `agent`, `on_behalf_of`, `owner`, `project`, `projectRole`, `role`, grant
+bindings, `claimsVersion`, trace ids, `org`, `plan`, `app` or `host` in `wiring`; any such key is `OPTIONS_INVALID`.
+When the host supplies them, call events carry metadata `agent_id`, `project_id` and `project_role`, and audit rows
+carry `agent_id`, `project_id`, `project_role`, `session_id`, `turn_id`, `ask_id`, `grants` and `claims_version`.
 
 Every act and every refusal also writes a chained `audit.record@1` in the same spool. Acts check spool writability before
 running the handler and fail closed (`UNAVAILABLE`) when the spool or audit record cannot be written; reads succeed on an

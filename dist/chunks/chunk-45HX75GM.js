@@ -6,7 +6,7 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-QQR5Z7PL.js";
+} from "./chunk-7YOYXMR6.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
@@ -14,7 +14,7 @@ import {
   URL_SCHEMES_MAX,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-7RYBK6XZ.js";
+} from "./chunk-OX6Q6TFP.js";
 import {
   _enum,
   array,
@@ -48,16 +48,19 @@ import {
   METHOD_EFFECTS,
   OPENCODE_RANGE,
   PLUGIN_NAME,
+  SERVICE_CAPABILITIES,
+  SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,
   SERVICE_LABEL_MAX,
   SERVICE_NAME_MAX,
+  SERVICE_PROTOCOL,
   SOURCE_CATEGORIES,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunk-QQIVT27X.js";
+} from "./chunk-NFYAEBIA.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -513,6 +516,15 @@ var audiencesField = array(
 ).min(1).max(AUDIENCES_LIMIT, { error: `must declare at most ${AUDIENCES_LIMIT} audiences` }).superRefine((values, context) => {
   if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat an audience" });
 }).describe("Service audiences this plugin requests short-lived resource tokens for via resourceToken(audience). Absent: it requests none.");
+var serviceInfoField = strictObject({
+  protocol: literal(SERVICE_PROTOCOL, { error: `must be ${SERVICE_PROTOCOL} in version 1 of the contract` }),
+  capabilities: array(_enum(SERVICE_CAPABILITIES)).min(1).superRefine((values, context) => {
+    if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a capability" });
+  }).describe("Host-embedding capabilities this service plugin offers."),
+  requires: array(_enum(SERVICE_HOST_CAPABILITIES)).min(1).superRefine((values, context) => {
+    if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a host capability" });
+  }).optional().describe("Host capabilities this service plugin requires; a host without one refuses with HOST_UNTESTED.")
+}).describe("Host-neutral service-embedding declaration. Absent: the plugin is not a host-embedded service plugin.");
 var normalizedMCPTool = (tool) => tool.replace(/[^A-Za-z0-9_-]/g, "_").toLowerCase();
 var guestToolsField = array(string().regex(METHOD_NAME, { error: "must be a tool name such as done" })).max(64).describe("Tools a plugin's helper adds on another machine, such as the guest's done tool. They are names for T0, not methods this plugin registers.");
 var methodsField = record(methodName, methodItem).superRefine((methods, context) => {
@@ -567,6 +579,7 @@ var fieldsOf = (pluginSchema) => ({
   plugin: { schema: pluginSchema, required: true },
   accounts: { schema: accountsInfo, required: false },
   audiences: { schema: audiencesField, required: false },
+  service: { schema: serviceInfoField, required: false },
   egress: { schema: egress, required: false },
   options: { schema: optionsField, required: true },
   methods: { schema: methodsField, required: true },
@@ -584,6 +597,7 @@ var top = looseObject({
   plugin,
   accounts: accountsInfo.optional(),
   audiences: audiencesField.optional(),
+  service: serviceInfoField.optional(),
   egress: egress.optional(),
   options: optionsField,
   methods: methodsField,

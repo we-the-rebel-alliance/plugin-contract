@@ -117,6 +117,7 @@ nav:
           - cursor: reference/cursor.md
           - bus: reference/bus.md
           - credentials: reference/credentials.md
+          - service: reference/service.md
           - grant: reference/grant.md
           - presentation: reference/presentation.md
           - sign-in: reference/sign-in.md

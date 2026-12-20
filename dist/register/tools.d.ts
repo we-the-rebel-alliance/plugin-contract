@@ -1,4 +1,4 @@
-import { type BusReader, type CallEnvironment } from "./invoke.js";
+import { type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.js";
 import { type RpcContext } from "./rpc.js";
 /** The tool context an executor receives, as much of OpenCode's `ToolContext` as this module uses. */
 export interface ToolCallContext {
@@ -62,6 +62,8 @@ export interface ToolContext {
         readonly transform: (callback: (editor: unknown) => void) => Promise<{
             dispose(): Promise<void>;
         }>;
+        /** OpenCode 2.6.4 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
+        readonly list?: () => Promise<readonly HostToolEntry[]>;
     };
 }
 /** The tool registrations, built once, so a test can inspect them before OpenCode runs them. */

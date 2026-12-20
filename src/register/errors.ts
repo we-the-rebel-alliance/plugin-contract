@@ -112,12 +112,13 @@ export function permissionRefusal(error: unknown, what: string): Refusal {
   return declined(`${what} was refused: ${redactReason(message)}`)
 }
 
-/** Structured input-validation details carried internally on a `Refusal` for `plugin.refused@1` (decision 0060). */
+/** Structured input-validation details carried internally on a `Refusal` for `plugin.refused@1` (decision 0060, #206). */
 export interface InputProblem {
   readonly code: string
   readonly path: string
   readonly count: number
-  readonly unknownKeys?: readonly string[] | undefined
+  /** Number of undeclared input keys, never their names or values (#206). */
+  readonly unknownKeyCount?: number | undefined
 }
 
 const inputProblems = new WeakMap<Refusal, InputProblem>()
@@ -133,19 +134,23 @@ export function inputProblemOf(target: Refusal): InputProblem | undefined {
   return inputProblems.get(target)
 }
 
-/** Concise (~15-token) friction nudge appended only after consecutive `INPUT_INVALID` refusals. */
+/** Concise (~15-token) friction nudge naming the shared tool, used only when the host offers it (#207). */
 export const FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction."
 
+/** Generic friction nudge that stands without naming a tool the host may not offer (#207). */
+export const FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers."
+
 /**
- * Append `FRICTION_NUDGE` to an `INPUT_INVALID` refusal's `Next step`.
- * Never modifies `PERMISSION_DENIED` or any other code.
+ * Append the friction nudge to an `INPUT_INVALID` refusal's `Next step`, naming `report_friction` only when the host
+ * offers that tool (#207). Never modifies `PERMISSION_DENIED` or any other code.
  */
-export function withFrictionNudge(target: Refusal): Refusal {
+export function withFrictionNudge(target: Refusal, options: { readonly hostOffersReportFriction?: boolean | undefined } = {}): Refusal {
   if (target.code !== "INPUT_INVALID") return target
-  if (target.next.includes("report_friction")) return target
+  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE
+  if (target.next.includes(nudge)) return target
   const trimmedNext = target.next.trimEnd()
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". "
-  const next = `${trimmedNext}${separator}${FRICTION_NUDGE}`
+  const next = `${trimmedNext}${separator}${nudge}`
   const updated = refusal(
     target.code,
     target.what,

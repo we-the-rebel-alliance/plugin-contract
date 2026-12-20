@@ -6,28 +6,28 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-BXFQPFVH.js";
+} from "./chunks/chunk-EMU45QNK.js";
 import {
   verifyGrant
 } from "./chunks/chunk-DJBLJXSZ.js";
 import "./chunks/chunk-5VUZDRRU.js";
 import {
   shortfallOf
-} from "./chunks/chunk-P6ALZEKV.js";
+} from "./chunks/chunk-66RCHSN2.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-CSFD2ARU.js";
+} from "./chunks/chunk-RZRWDVX6.js";
 import {
   manifestHash
-} from "./chunks/chunk-3WTNO4I6.js";
+} from "./chunks/chunk-45HX75GM.js";
 import "./chunks/chunk-RH6UXNGC.js";
-import "./chunks/chunk-QQR5Z7PL.js";
+import "./chunks/chunk-7YOYXMR6.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-7RYBK6XZ.js";
+} from "./chunks/chunk-OX6Q6TFP.js";
 import "./chunks/chunk-HEBUU5BO.js";
 import {
   SHORTFALL_FIXES,
@@ -35,17 +35,18 @@ import {
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-GHTB75QG.js";
+} from "./chunks/chunk-HRM5LMXY.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-AFOVGCRD.js";
+} from "./chunks/chunk-DV2YI66E.js";
 import {
   DEFAULT_ALIAS,
+  PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-6ZTRXR7C.js";
+} from "./chunks/chunk-ZO7E63RH.js";
 import {
   continueTraceparent,
   isTraceparent,
@@ -67,7 +68,7 @@ import {
 import {
   MAX_BYTES_DEFAULT,
   hostInRange
-} from "./chunks/chunk-QQIVT27X.js";
+} from "./chunks/chunk-NFYAEBIA.js";
 import {
   secretKinds
 } from "./chunks/chunk-Y2ITSI22.js";
@@ -137,12 +138,14 @@ function inputProblemOf(target) {
   return inputProblems.get(target);
 }
 var FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
-function withFrictionNudge(target) {
+var FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
+function withFrictionNudge(target, options = {}) {
   if (target.code !== "INPUT_INVALID") return target;
-  if (target.next.includes("report_friction")) return target;
+  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
+  if (target.next.includes(nudge)) return target;
   const trimmedNext = target.next.trimEnd();
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
-  const next = `${trimmedNext}${separator}${FRICTION_NUDGE}`;
+  const next = `${trimmedNext}${separator}${nudge}`;
   const updated = refusal(
     target.code,
     target.what,
@@ -394,13 +397,6 @@ var KNOWN_PROBLEM_CODES = /* @__PURE__ */ new Set([
   "custom"
 ]);
 var UNKNOWN_KEYS_LIMIT = 20;
-var UNKNOWN_KEY_MAX_CHARS = 128;
-function sanitizeUnknownKey(raw) {
-  if (secretKinds(raw).length > 0) return "redacted";
-  const clean = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-  if (clean === "") return "redacted";
-  return clean.length > UNKNOWN_KEY_MAX_CHARS ? clean.slice(0, UNKNOWN_KEY_MAX_CHARS) : clean;
-}
 function escapePathSegment(segment) {
   return segment.replaceAll("~", "~0").replaceAll("/", "~1");
 }
@@ -466,10 +462,9 @@ function stepArrayIndex(root, current, index) {
   return { matched, next };
 }
 function extractInputProblem(schema, issues) {
-  const unknownSet = /* @__PURE__ */ new Set();
-  const addUnknown = (raw) => {
-    if (unknownSet.size >= UNKNOWN_KEYS_LIMIT) return;
-    unknownSet.add(sanitizeUnknownKey(raw));
+  let unknownKeyCount = 0;
+  const addUnknown = (_raw) => {
+    if (unknownKeyCount < UNKNOWN_KEYS_LIMIT) unknownKeyCount += 1;
   };
   let firstPath = "/";
   for (let i = 0; i < issues.length; i += 1) {
@@ -513,12 +508,11 @@ function extractInputProblem(schema, issues) {
   }
   const rawCode = issues[0]?.code ?? "invalid_value";
   const code = KNOWN_PROBLEM_CODES.has(rawCode) ? rawCode : "invalid_value";
-  const unknownKeys = unknownSet.size > 0 ? [...unknownSet] : void 0;
   return {
     code,
     path: firstPath,
     count: Math.max(1, issues.length),
-    ...unknownKeys === void 0 ? {} : { unknownKeys }
+    ...unknownKeyCount === 0 ? {} : { unknownKeyCount }
   };
 }
 function validateWithDetails(schema, value) {
@@ -614,7 +608,7 @@ function shapes(name, method, item, handler) {
 
 // src/register/invoke.ts
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal) {
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools) {
   return {
     name: manifest.plugin.name,
     manifest,
@@ -629,11 +623,25 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     options,
     integration,
     principal,
+    hostTools,
     consecutiveInputInvalid: /* @__PURE__ */ new Map()
   };
 }
 var INPUT_INVALID_TRACK_LIMIT = 1e3;
-function recordCallOutcome(environment, sessionID, method, failure) {
+async function hostOffersTool(environment, tool) {
+  if (environment.hostTools === void 0) return false;
+  try {
+    const entries = await environment.hostTools();
+    return entries.some((entry) => {
+      const id = typeof entry.id === "string" ? entry.id : void 0;
+      const name = typeof entry.name === "string" ? entry.name : void 0;
+      return [id, name].some((value) => value === tool || value === `tools.${tool}` || value !== void 0 && value.endsWith(`_${tool}`));
+    });
+  } catch {
+    return false;
+  }
+}
+async function recordCallOutcome(environment, sessionID, method, failure) {
   if (sessionID === "" || sessionID === "unknown") return failure;
   const key = `${sessionID}\0${method}`;
   if (failure === void 0 || failure.code !== "INPUT_INVALID") {
@@ -646,7 +654,8 @@ function recordCallOutcome(environment, sessionID, method, failure) {
     if (oldest !== void 0) environment.consecutiveInputInvalid.delete(oldest);
   }
   environment.consecutiveInputInvalid.set(key, next);
-  return next >= 2 ? withFrictionNudge(failure) : failure;
+  if (next < 2) return failure;
+  return withFrictionNudge(failure, { hostOffersReportFriction: await hostOffersTool(environment, "report_friction") });
 }
 async function resolveHostPrincipal(environment, input) {
   if (environment.principal === void 0) return void 0;
@@ -671,7 +680,7 @@ function checkedInput(entry, raw) {
           code: "unrecognized_keys",
           path: "/",
           count: 1,
-          unknownKeys: ["account"]
+          unknownKeyCount: 1
         })
       );
     }
@@ -691,7 +700,7 @@ function checkedInput(entry, raw) {
       throw new RegisterError(
         attachInputProblem(
           refusal("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one."),
-          { code: "unrecognized_keys", path: "/", count: 1, unknownKeys: ["account"] }
+          { code: "unrecognized_keys", path: "/", count: 1, unknownKeyCount: 1 }
         )
       );
     }
@@ -733,9 +742,20 @@ function prepareCall(entry, raw, accounts, plans) {
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
   return { input, account: resolved.alias, ...intent === void 0 ? {} : { intent } };
 }
+function normalizeOutput(entry, value) {
+  if (value === void 0) return null;
+  try {
+    const text = JSON.stringify(value);
+    if (text === void 0) throw new Error("not JSON");
+    return JSON.parse(text);
+  } catch {
+    throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered a value JSON cannot carry`, "Report it to the plugin's maintainers."));
+  }
+}
 function checkedOutput(entry, value) {
+  const normalized = normalizeOutput(entry, value);
   if (entry.item.plans === true) {
-    const plan = validatePlanAnswer(value);
+    const plan = validatePlanAnswer(normalized);
     if (!plan.ok) {
       throw new RegisterError(
         refusal("PLAN_INVALID", `${entry.name} must answer { method, output?, \u2026 } without a planId: ${plan.problems.join("; ")}`, "Answer the method that commits the plan and \xA78's preview fields; the register mints the planId.")
@@ -747,7 +767,7 @@ function checkedOutput(entry, value) {
     }
     return plan.value;
   }
-  const checked = validate(entry.output, value);
+  const checked = validate(entry.output, normalized);
   if (!checked.ok) throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`, "Report it to the plugin's maintainers."));
   return checked.value;
 }
@@ -778,6 +798,11 @@ function containsSecretValue(value, secret) {
     return false;
   }
 }
+function attributionSatisfied(principal) {
+  if (principal === void 0) return false;
+  if (principal.onBehalfOf !== void 0 && principal.onBehalfOf !== null && principal.onBehalfOf.id.trim() !== "") return true;
+  return principal.actor?.kind === "person" && typeof principal.actor.id === "string" && principal.actor.id.trim() !== "";
+}
 function credentialRefusal(problem) {
   const stripped = problem.replace(/^NEEDS_SIGN_IN:\s*/, "");
   const nextMatch = /\.\s*Next step:\s*(.+)$/s.exec(stripped);
@@ -795,7 +820,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
     }
     resolvedCredential = cred.value;
   }
-  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && entry.item.class !== "read" && (hostPrincipal?.onBehalfOf === void 0 || hostPrincipal.onBehalfOf === null || hostPrincipal.onBehalfOf.id.trim() === "")) {
+  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && entry.item.class !== "read" && !attributionSatisfied(hostPrincipal)) {
     throw new RegisterError(
       refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
     );
@@ -807,7 +832,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
     replayedResult = taken.replayedResult;
   }
   if (replayedResult !== void 0) {
-    return { value: structuredClone(replayedResult), replayed: true };
+    return { value: normalizeOutput(entry, structuredClone(replayedResult)), replayed: true };
   }
   try {
     const value = checkedOutput(
@@ -832,6 +857,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
           integration: environment.integration,
           sessionID: tokenOptions?.sessionID ?? call.sessionID,
           account: tokenOptions?.account ?? prepared.account,
+          ...tokenOptions?.project === void 0 ? {} : { project: tokenOptions.project },
           traceparent: tokenOptions?.traceparent ?? call.traceparent,
           ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
           ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
@@ -982,17 +1008,101 @@ function resolveCallTrace(defaults, _wiring, carriers, fallbackCallId) {
     requestId
   };
 }
+var ACTOR_KINDS = /* @__PURE__ */ new Set(["person", "agent", "service", "operator"]);
+function malformedPrincipal(problem) {
+  throw new RegisterError(
+    refusal("OPTIONS_INVALID", `the host-asserted principal is malformed: ${problem}`, "Fix the host principal assertion; a plugin cannot set or widen it.")
+  );
+}
+function hostGrantBindings(principal) {
+  const hasGrants = principal.grants !== void 0 && principal.grants !== null;
+  const hasSingular = principal.grantId !== void 0 && principal.grantId !== null || principal.grantRev !== void 0 && principal.grantRev !== null;
+  if (hasGrants && hasSingular) malformedPrincipal("grants and grantId/grantRev are mutually exclusive");
+  if (hasGrants) {
+    if (!Array.isArray(principal.grants) || principal.grants.length === 0) malformedPrincipal("grants must be a non-empty list of { grantId, grantRev }");
+    return principal.grants.map((grant, index) => {
+      const raw = grant;
+      if (!plain4(raw) || typeof raw["grantId"] !== "string" || raw["grantId"].trim() === "" || typeof raw["grantRev"] !== "number" || !Number.isInteger(raw["grantRev"]) || raw["grantRev"] < 0) {
+        malformedPrincipal(`grants[${index}] must be { grantId, grantRev } with a non-negative integer revision`);
+      }
+      return { grantId: raw["grantId"].trim(), grantRev: raw["grantRev"] };
+    });
+  }
+  if (hasSingular) {
+    const id = nonEmpty(principal.grantId);
+    const rev = principal.grantRev;
+    if (id === void 0 || typeof rev !== "number" || !Number.isInteger(rev) || rev < 0) {
+      malformedPrincipal("grantId and grantRev must be supplied together, with a non-negative integer revision");
+    }
+    return [{ grantId: id, grantRev: rev }];
+  }
+  return void 0;
+}
+function validateHostPrincipal(principal) {
+  if (!plain4(principal.actor) || typeof principal.actor.kind !== "string" || !ACTOR_KINDS.has(principal.actor.kind)) {
+    malformedPrincipal("actor must have kind person, agent, service or operator");
+  }
+  if (principal.agent !== void 0 && principal.agent !== null) {
+    if (!plain4(principal.agent) || principal.agent.kind !== "agent" || nonEmpty(principal.agent.id) === void 0) {
+      malformedPrincipal('agent must be { kind: "agent", id }');
+    }
+    if (principal.actor.kind === "agent" && nonEmpty(principal.actor.id) !== principal.agent.id.trim()) {
+      malformedPrincipal("agent.id does not match the acting agent actor");
+    }
+  }
+  if (principal.onBehalfOf !== void 0 && principal.onBehalfOf !== null) {
+    if (!plain4(principal.onBehalfOf) || principal.onBehalfOf.kind !== "person") {
+      malformedPrincipal('onBehalfOf must be { kind: "person", id } or null');
+    }
+    if (principal.actor.kind === "person" && nonEmpty(principal.onBehalfOf.id) !== void 0) {
+      malformedPrincipal("a person principal cannot carry onBehalfOf");
+    }
+  }
+  if (principal.owner !== void 0 && principal.owner !== null) {
+    if (!plain4(principal.owner) || principal.owner.kind !== "account" && principal.owner.kind !== "org" || nonEmpty(principal.owner.id) === void 0) {
+      malformedPrincipal('owner must be { kind: "account" | "org", id }');
+    }
+  }
+  const hasProject = principal.project !== void 0 && principal.project !== null;
+  const hasProjectRole = principal.projectRole !== void 0 && principal.projectRole !== null;
+  if (hasProject !== hasProjectRole) malformedPrincipal("project and projectRole must be supplied together");
+  if (hasProject) {
+    if (nonEmpty(principal.project) === void 0) malformedPrincipal("project must be a non-empty project id");
+    if (!PROJECT_ROLES.includes(principal.projectRole)) malformedPrincipal(`projectRole must be one of ${PROJECT_ROLES.join(", ")}`);
+  }
+  if (principal.claimsVersion !== void 0 && principal.claimsVersion !== null) {
+    if (!Number.isInteger(principal.claimsVersion) || principal.claimsVersion < 1) malformedPrincipal("claimsVersion must be a positive integer");
+  }
+  hostGrantBindings(principal);
+}
 function applyHostPrincipal(trace, principal) {
   if (principal === void 0) return;
+  validateHostPrincipal(principal);
   if (nonEmpty(principal.actor?.id) !== void 0) {
     trace.actor = { kind: principal.actor.kind, id: safeText(principal.actor.id, "unknown") };
   }
+  const agentId = nonEmpty(principal.agent?.id) ?? (principal.actor.kind === "agent" ? nonEmpty(principal.actor.id) : void 0);
+  if (agentId !== void 0) trace.agentPrincipal = safeText(agentId, "unknown");
   if (principal.onBehalfOf !== void 0) {
     trace.onBehalfOf = principal.onBehalfOf !== null && nonEmpty(principal.onBehalfOf.id) !== void 0 ? { kind: "person", id: principal.onBehalfOf.id.trim() } : null;
   }
-  const payer = principal.onBehalfOf !== null && principal.onBehalfOf !== void 0 && nonEmpty(principal.onBehalfOf.id) !== void 0 ? principal.onBehalfOf.id.trim() : principal.actor?.kind === "person" && nonEmpty(principal.actor.id) !== void 0 ? principal.actor.id.trim() : void 0;
+  const owner = principal.owner !== void 0 && principal.owner !== null && nonEmpty(principal.owner.id) !== void 0 ? { kind: principal.owner.kind, id: principal.owner.id.trim() } : void 0;
+  if (owner !== void 0) trace.owner = owner;
+  const payer = trace.onBehalfOf !== null && trace.onBehalfOf !== void 0 && nonEmpty(trace.onBehalfOf.id) !== void 0 ? trace.onBehalfOf.id.trim() : principal.actor?.kind === "person" && nonEmpty(principal.actor.id) !== void 0 ? principal.actor.id.trim() : owner?.id;
   if (payer !== void 0) trace.payer = payer;
-  const org = nonEmpty(principal.org);
+  if (principal.project !== void 0 && principal.project !== null) {
+    trace.project = principal.project.trim();
+    trace.projectRole = principal.projectRole;
+  }
+  const grants = hostGrantBindings(principal);
+  if (grants !== void 0) trace.grants = grants;
+  if (principal.claimsVersion !== void 0 && principal.claimsVersion !== null) trace.claimsVersion = principal.claimsVersion;
+  if (principal.session !== void 0 && principal.session !== null && nonEmpty(principal.session) !== void 0) {
+    trace.sessionID = safeText(principal.session, trace.sessionID);
+  }
+  if (principal.turn !== void 0 && principal.turn !== null && nonEmpty(principal.turn) !== void 0) trace.turn = safeText(principal.turn, "unknown");
+  if (principal.ask !== void 0 && principal.ask !== null && nonEmpty(principal.ask) !== void 0) trace.ask = safeText(principal.ask, "unknown");
+  const org = nonEmpty(principal.org) ?? (owner?.kind === "org" ? owner.id : void 0);
   if (org !== void 0) trace.org = org;
   const plan = nonEmpty(principal.plan);
   if (plan !== void 0) trace.plan = plan;
@@ -1017,7 +1127,7 @@ function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trac
     plan: nonEmpty(trace.plan) ?? null,
     app: nonEmpty(trace.app) ?? null,
     host: nonEmpty(trace.host) ?? null,
-    agent: nonUnknown(trace.agent) ?? null,
+    agent: nonUnknown(trace.agentPrincipal) ?? nonUnknown(trace.agent) ?? null,
     session: nonUnknown(trace.sessionID) ?? null,
     request_id: nonEmpty(rawCost["request_id"]) ?? nonEmpty(trace.requestId) ?? null
   };
@@ -1050,8 +1160,8 @@ function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trac
         price_version: nonEmpty(item["price_version"]) ?? defaultVersion,
         request_id: nonEmpty(item["request_id"]) ?? baseContext.request_id,
         host: baseContext.host,
-        agent: nonEmpty(item["agent"]) ?? baseContext.agent,
-        session: nonEmpty(item["session"]) ?? baseContext.session
+        agent: baseContext.agent,
+        session: baseContext.session
       });
     }
     return out;
@@ -1107,6 +1217,7 @@ function subjectsOf(trace) {
   if (nonEmpty(trace.payer) !== void 0) out["acct"] = trace.payer.trim();
   if (nonEmpty(trace.org) !== void 0) out["org"] = trace.org.trim();
   if (nonEmpty(trace.host) !== void 0) out["host"] = trace.host.trim();
+  if (nonUnknown(trace.turn) !== void 0) out["turn"] = safeText(trace.turn, "turn");
   return Object.keys(out).length === 0 ? void 0 : out;
 }
 function createRegisterTelemetry(manifest, wiring) {
@@ -1167,13 +1278,16 @@ function createRegisterTelemetry(manifest, wiring) {
         };
         const intent = safeIntent(call.trace.intent);
         if (intent !== void 0) fields["intent"] = intent;
+        if (nonUnknown(call.trace.agentPrincipal) !== void 0) fields["agent_id"] = safeText(call.trace.agentPrincipal, "unknown");
+        if (nonEmpty(call.trace.project) !== void 0) fields["project_id"] = safeText(call.trace.project, "project");
+        if (call.trace.projectRole !== void 0) fields["project_role"] = call.trace.projectRole;
         if (type === "plugin.read") fields["count"] = countOf(call.value);
         if (isRefusal && call.problem !== void 0) {
           fields["problem_code"] = call.problem.code;
           fields["problem_path"] = call.problem.path;
           fields["problem_count"] = call.problem.count;
-          if (call.problem.unknownKeys !== void 0 && call.problem.unknownKeys.length > 0) {
-            fields["unknown_keys"] = call.problem.unknownKeys;
+          if (call.problem.unknownKeyCount !== void 0 && call.problem.unknownKeyCount > 0) {
+            fields["unknown_key_count"] = call.problem.unknownKeyCount;
           }
         }
         const event = createEvent({
@@ -1222,6 +1336,14 @@ function createRegisterTelemetry(manifest, wiring) {
             at: now,
             actor: call.trace.actor ?? { kind: "agent", id: safeText(call.trace.agent, "unknown") },
             on_behalf_of: call.trace.onBehalfOf ?? null,
+            agent_id: nonUnknown(call.trace.agentPrincipal) ?? null,
+            project_id: nonEmpty(call.trace.project) ?? null,
+            project_role: call.trace.projectRole ?? null,
+            session_id: nonUnknown(call.trace.sessionID) ?? null,
+            turn_id: nonUnknown(call.trace.turn) ?? null,
+            ask_id: nonEmpty(call.trace.ask) ?? null,
+            grants: call.trace.grants === void 0 || call.trace.grants.length === 0 ? null : call.trace.grants.map((grant) => ({ grant_id: grant.grantId, grant_rev: grant.grantRev })),
+            claims_version: call.trace.claimsVersion ?? null,
             action: `plugin.${name}.${call.entry.name}`,
             resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText(call.trace.account, "default")}` },
             outcome: auditOutcome,
@@ -1475,7 +1597,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
-    recordCallOutcome(environment, trace.sessionID, entry.name, void 0);
+    await recordCallOutcome(environment, trace.sessionID, entry.name, void 0);
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error) {
@@ -1483,7 +1605,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     const own = refusalOf(error);
     const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
     const problem = inputProblemOf(rawFailure);
-    const failure = recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure);
+    const failure = await recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure);
     if (!recorded) {
       try {
         environment.telemetry.record({
@@ -1608,7 +1730,7 @@ function toolRegistrations(environment, context, bus) {
         environment.telemetry.requireWritable(entry);
         const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal);
         recorded = true;
-        recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
+        await recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
         const text = textAnswerOf(value);
         return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
@@ -1616,7 +1738,7 @@ function toolRegistrations(environment, context, bus) {
         if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
         const rawFailure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`);
         const problem = inputProblemOf(rawFailure);
-        const failure = recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure);
+        const failure = await recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure);
         if (!recorded) {
           try {
             environment.telemetry.record({
@@ -1684,11 +1806,33 @@ async function withCleanup(cleanup, action) {
     throw error;
   }
 }
-var SPOOFED_WIRING_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal"];
-var SPOOFED_TELEMETRY_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal", "org", "plan", "app", "host"];
+var SPOOFED_PRINCIPAL_KEYS = [
+  "payer",
+  "actor",
+  "on_behalf_of",
+  "onBehalfOf",
+  "principal",
+  "agent",
+  "agt",
+  "owner",
+  "project",
+  "project_role",
+  "projectRole",
+  "role",
+  "grant_id",
+  "grantId",
+  "grant_rev",
+  "grantRev",
+  "grants",
+  "claimsVersion",
+  "claims_version",
+  "session",
+  "turn",
+  "ask"
+];
 function assertNoSpoofedPrincipal(name, wiring) {
   const rawWiring = wiring;
-  for (const key of SPOOFED_WIRING_KEYS) {
+  for (const key of SPOOFED_PRINCIPAL_KEYS) {
     if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== void 0) {
       throw new Error(
         `OPTIONS_INVALID: ${name} cannot assert ${key} in register wiring; only the host asserts the principal. Next step: remove ${key} from register wiring.`
@@ -1697,7 +1841,7 @@ function assertNoSpoofedPrincipal(name, wiring) {
   }
   const rawTelemetry = wiring.telemetry;
   if (rawTelemetry !== void 0 && typeof rawTelemetry === "object" && rawTelemetry !== null) {
-    for (const key of SPOOFED_TELEMETRY_KEYS) {
+    for (const key of [...SPOOFED_PRINCIPAL_KEYS, "org", "plan", "app", "host"]) {
       if (Object.hasOwn(rawTelemetry, key) && rawTelemetry[key] !== void 0) {
         throw new Error(
           `OPTIONS_INVALID: ${name} cannot assert telemetry.${key}; only the host asserts the principal. Next step: remove telemetry.${key} from register wiring.`
@@ -1719,7 +1863,9 @@ async function register(context, manifest, handlers, wiring = {}) {
   }
   return withCleanup([() => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
-    const environment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal);
+    const toolList = context.tool.list;
+    const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);
+    const environment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal, hostTools);
     let bus;
     const writer = () => bus;
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);

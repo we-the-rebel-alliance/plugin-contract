@@ -4,7 +4,7 @@ import {
 } from "./chunk-UE6UUMRP.js";
 import {
   AUDIENCE_NAME
-} from "./chunk-QQIVT27X.js";
+} from "./chunk-NFYAEBIA.js";
 import {
   secretKinds
 } from "./chunk-Y2ITSI22.js";
@@ -45,6 +45,7 @@ var CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH";
 var DEFAULT_TIMEOUT_MS = 1e4;
 var MAX_ERROR_TEXT = 200;
 var CONNECTOR_KIND = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+var PROJECT_ID = /^prj_[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function fail(code, what, next) {
   const cleanWhat = what.replace(/[.\s]+$/u, "");
@@ -103,6 +104,9 @@ function parseTokenPayload(payload, audience, source, nowMs) {
   } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
     expiresAt = Math.floor(nowMs / 1e3) + Math.max(0, Math.floor(payload["expires_in"]));
   }
+  const project = nonEmptyString(payload["project"]) ?? nonEmptyString(payload["project_id"]);
+  const rawRole = nonEmptyString(payload["projectRole"]) ?? nonEmptyString(payload["project_role"]);
+  const projectRole = rawRole !== void 0 && PROJECT_ROLES.includes(rawRole) ? rawRole : void 0;
   return {
     ok: true,
     value: {
@@ -110,9 +114,47 @@ function parseTokenPayload(payload, audience, source, nowMs) {
       tokenType: "Bearer",
       audience,
       source,
-      ...expiresAt === void 0 ? {} : { expiresAt }
+      ...expiresAt === void 0 ? {} : { expiresAt },
+      ...project === void 0 ? {} : { project },
+      ...projectRole === void 0 ? {} : { projectRole }
     }
   };
+}
+function projectScopedResult(parsed, audience, project) {
+  if (project === void 0) return parsed;
+  if (!parsed.ok) return parsed;
+  if (parsed.value.project !== project) {
+    return fail(
+      "PERMISSION_DENIED",
+      `the host did not confirm a resource token scoped to project ${project} for ${audience}`,
+      "Request the project-scoped token through a host that verifies project membership, or omit project."
+    );
+  }
+  return parsed;
+}
+function parseBrokerBody(text, contentType) {
+  const trimmed = text.trim();
+  if (trimmed === "") return void 0;
+  if (contentType !== null && contentType.toLowerCase().includes("text/event-stream")) {
+    let last;
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^data:\s?(.*)$/.exec(line);
+      if (match === null) continue;
+      const value = match[1].trim();
+      if (value !== "" && value !== "[DONE]") last = value;
+    }
+    if (last === void 0) return void 0;
+    try {
+      return JSON.parse(last);
+    } catch {
+      return last;
+    }
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return trimmed;
+  }
 }
 function readSymbolBridge(name) {
   try {
@@ -157,6 +199,7 @@ async function resolveFromEndpoint(endpoint, audience, account, options, isExpli
     ...traceHeaders(options)
   };
   if (brokerToken !== void 0) headers["authorization"] = `Bearer ${brokerToken}`;
+  if (options.project !== void 0) headers["x-opencode-project"] = options.project;
   try {
     const response = await fetchImpl(url.toString(), {
       method: "POST",
@@ -164,25 +207,32 @@ async function resolveFromEndpoint(endpoint, audience, account, options, isExpli
       body: JSON.stringify({
         audience,
         account,
-        ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID }
+        ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+        ...options.project === void 0 ? {} : { project: options.project }
       }),
       redirect: "error",
       signal
     });
     const text = await response.text().catch(() => "");
-    let body = void 0;
-    if (text.trim() !== "") {
-      try {
-        body = JSON.parse(text);
-      } catch {
-        body = text;
-      }
-    }
+    const body = parseBrokerBody(text, response.headers.get("content-type"));
     if (response.status === 401) {
       return fail("NEEDS_SIGN_IN", `the host could not authenticate the request for ${audience}`, "Sign in, then try again.");
     }
-    if (response.status === 403) {
-      return fail("PERMISSION_DENIED", `the host denied a resource token for ${audience}`, "Ask the host owner or operator to allow this audience.");
+    if (response.status === 403 || response.status === 404) {
+      const scope = options.project === void 0 ? "" : ` in project ${options.project}`;
+      return fail(
+        "PERMISSION_DENIED",
+        `the host denied a resource token for ${audience}${scope}`,
+        options.project === void 0 ? "Ask the host owner or operator to allow this audience." : "Ask the host owner or operator to allow this audience and project membership."
+      );
+    }
+    if (response.status === 400 || response.status === 422) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "INPUT_INVALID",
+        detail === "" ? `the host rejected the resource token request for ${audience}` : `the host rejected the resource token request for ${audience}: ${detail}`,
+        "Check the declared audience and project, then try again."
+      );
     }
     if (response.status < 200 || response.status >= 300) {
       const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body);
@@ -196,7 +246,7 @@ async function resolveFromEndpoint(endpoint, audience, account, options, isExpli
     if (parsed === void 0) {
       return fail("UNAVAILABLE", `the host resource token endpoint returned no access token for ${audience}`, "Check the host resource token response format and try again.");
     }
-    return parsed;
+    return projectScopedResult(parsed, audience, options.project);
   } catch (error) {
     if (options.signal?.aborted) {
       return fail("UNAVAILABLE", `the resource token request for ${audience} was cancelled`, "Try again.");
@@ -218,6 +268,7 @@ async function resolveFromBridge(bridge, audience, account, options, source) {
       raw = await bridge.resourceToken(audience, {
         sessionID: options.sessionID,
         account,
+        ...options.project === void 0 ? {} : { project: options.project },
         traceparent: options.traceparent,
         tracestate: options.tracestate
       });
@@ -226,12 +277,21 @@ async function resolveFromBridge(bridge, audience, account, options, source) {
         session: options.sessionID,
         sessionID: options.sessionID,
         account,
+        ...options.project === void 0 ? {} : { project: options.project },
         traceparent: options.traceparent,
         tracestate: options.tracestate
       });
     }
+    if (plain(raw) && raw["ok"] === false) {
+      const code = raw["code"];
+      const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
+      const next = safeDetail(raw["next"]) || (options.project === void 0 ? "Sign in, or ask the host to grant this session access." : "Ask the host owner or operator to allow this audience and project membership.");
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+        return fail(code, detail === "" ? `the host could not issue a resource token for ${audience}` : detail, next);
+      }
+    }
     const parsed = parseTokenPayload(raw, audience, source, Date.now());
-    if (parsed !== void 0) return parsed;
+    if (parsed !== void 0) return projectScopedResult(parsed, audience, options.project);
     return fail(
       "NEEDS_SIGN_IN",
       `the host could not issue a resource token for ${audience}`,
@@ -241,11 +301,15 @@ async function resolveFromBridge(bridge, audience, account, options, source) {
     const status = plain(error) && typeof error["status"] === "number" ? error["status"] : void 0;
     const rawCode = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : "";
     const upper = rawCode.toUpperCase();
-    if (status === 403 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed") {
-      return fail("PERMISSION_DENIED", `the host denied a resource token for ${audience}`, "Ask your workspace administrator to allow this resource.");
+    if (status === 403 || status === 404 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed" || upper === "PROJECT_UNBOUND" || upper === "PROJECT_FORBIDDEN") {
+      return fail(
+        "PERMISSION_DENIED",
+        `the host denied a resource token for ${audience}${options.project === void 0 ? "" : ` in project ${options.project}`}`,
+        options.project === void 0 ? "Ask your workspace administrator to allow this resource." : "Ask your workspace administrator to allow this audience and project membership."
+      );
     }
-    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request") {
-      return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and options.");
+    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
+      return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and project, then try again.");
     }
     if (status !== void 0 && status >= 500 || upper === "UNAVAILABLE" || rawCode === "unavailable") {
       return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.");
@@ -330,6 +394,15 @@ async function resourceToken(audience, options = {}) {
       );
     }
   }
+  const project = nonEmptyString(options.project);
+  if (options.project !== void 0 && (project === void 0 || !PROJECT_ID.test(project))) {
+    return fail(
+      "INPUT_INVALID",
+      `project ${JSON.stringify(options.project)} is not a valid project id`,
+      "Pass a project id such as prj_0123456789abcdef, or omit project."
+    );
+  }
+  if (project !== void 0 && project !== options.project) options = { ...options, project };
   const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
   const env = options.env ?? process.env;
   const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor");
@@ -357,6 +430,13 @@ async function resourceToken(audience, options = {}) {
   const defaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL);
   if (defaultNeutralBridge !== void 0) {
     return resolveFromBridge(defaultNeutralBridge, audience, account, options, "host");
+  }
+  if (project !== void 0) {
+    return fail(
+      "PERMISSION_DENIED",
+      `project-scoped resource tokens for ${audience} need a host credential broker, and standalone OpenCode cannot verify ${project}`,
+      "Configure a host resource token broker, or omit project."
+    );
   }
   const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? audience;
   if (options.integration !== void 0) {
@@ -711,6 +791,7 @@ function createConnectorTokenAccessor(defaults = {}) {
     }
   };
 }
+var PROJECT_ROLES = ["owner", "manage", "edit", "view"];
 var ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 function resolveCredential(profile, env = process.env) {
   const rawProfile = profile.profile;
@@ -758,5 +839,6 @@ export {
   createResourceTokenAccessor,
   connectorToken,
   createConnectorTokenAccessor,
+  PROJECT_ROLES,
   resolveCredential
 };

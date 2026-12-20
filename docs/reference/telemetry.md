@@ -78,7 +78,7 @@ copy of the shared 17-entry core catalogue (`CORE_CATALOGUE`, copied from `telem
 | `plugin.read@1` | `s1` | A read returned, with call metadata and `count` |
 | `plugin.plan@1` | `s1` | A planning call returned a plan without writing anything |
 | `plugin.commit@1` | `s1` | An act or commit completed |
-| `plugin.refused@1` | `s1` | A call was refused with a contract error code; input validation refusals include `problem_code`, schema-declared `problem_path`, `problem_count` and content-class `unknown_keys` |
+| `plugin.refused@1` | `s1` | A call was refused with a contract error code; input validation refusals include `problem_code`, schema-declared `problem_path`, `problem_count` and metadata `unknown_key_count`, the number of undeclared input keys (their names and values are never recorded, #206) |
 | `account.signed_in@1` | `s1` | An account became ready |
 | `account.signed_out@1` | `s1` | An account signed out |
 | `account.needs_sign_in@1` | `s1` | An account needs a person to sign in again |
@@ -97,12 +97,20 @@ fields (enforced by `validateEvent`).
 ## Audit chains and cost lines
 
 - **Audit (`audit.record@1`):** Every act and refusal writes a chained `audit.record@1` row (`chain`, monotonic `seq`,
-  `at`, opaque `actor` and `on_behalf_of`, `action`, `resource`, `outcome`, `reason`, `request_id`, `prev_hash` and
-  `hash = sha256(canonicalJson(row without hash))`). `appendAudit` maintains chains across process restarts, and acts fail
-  closed when the spool cannot be written.
+  `at`, opaque `actor` and `on_behalf_of`, optional `agent_id`, `project_id`, `project_role`, `session_id`, `turn_id`,
+  `ask_id`, `grants` (`[{ grant_id, grant_rev }]`) and `claims_version`, `action`, `resource`, `outcome`, `reason`,
+  `request_id`, `prev_hash` and `hash = sha256(canonicalJson(row without hash))`). `on_behalf_of` is `null` for
+  agent-initiated calls; all attribution fields derive strictly from the host-asserted principal. `appendAudit`
+  maintains chains across process restarts, and acts fail closed when the spool cannot be written.
 - **Cost (`cost.line@2`):** Provider-reported monetary charges on completed reads and commits (`plans !== true`, excluding idempotent replays) emit
-  18-field `cost.line@2` records (`COST_LINE_FIELDS`), validated by `validateCostLine` and carrying plain `payer` from
-  the host-asserted principal (`ctx.principal`). Dry-run previews (`plans: true`) carry only estimated confirmation `cost` and never emit `cost.line@2`.
+  18-field `cost.line@2` records (`COST_LINE_FIELDS`), validated by `validateCostLine` and carrying plain `payer` and
+  `agent` from the host-asserted principal (`ctx.principal`; payer is asker `onBehalfOf`, person actor or owner, and
+  agent is the `agt_…` principal when present). A handler cannot override payer, agent or session. Dry-run previews
+  (`plans: true`) carry only estimated confirmation `cost` and never emit `cost.line@2`.
+- **Call events (`plugin.*@1`):** when the host supplies them, call events carry metadata `agent_id` and
+  `project_role`, and personal-with-`ref` `project_id` (never metadata, since the `_id` suffix is denied for metadata);
+  `plugin.refused@1` input refusals carry `problem_code`, schema-declared `problem_path`, `problem_count` and
+  metadata `unknown_key_count` only, never undeclared key names (#206).
 
 ## Exports
 
@@ -111,7 +119,7 @@ fields (enforced by `validateEvent`).
 | `canonicalJson`, `parseJson` | canonical JSON serialisation and strict parsing |
 | `isEventTime`, `isUnixNanoText`, `parseTimeToUnixNano`, `unixNanoToTime` | RFC 3339 to exact `BigInt` nanosecond conversions |
 | `AUDIT_RECORD_SCHEMA`, `auditHashInput`, `computeAuditHash`, `GENESIS_PREV_HASH`, `sealAuditRecord`, `validateAuditRecord`, `verifyAuditChain` | `audit.record@1` schema, canonical SHA-256 chain sealing and verification |
-| `AuditPrincipal`, `AuditRecord`, `AuditRecordInput`, `AuditResource`, `AuditValidationResult` | types for chained `audit.record@1` rows |
+| `AuditGrantBinding`, `AuditPrincipal`, `AuditRecord`, `AuditRecordInput`, `AuditResource`, `AuditValidationResult` | types for chained `audit.record@1` rows |
 | `COST_LINE_FIELDS`, `COST_LINE_SCHEMA`, `validateCostLine`, `CostLine`, `CostLineValidationResult` | 18-field `cost.line@2` validator and types |
 | `ACCOUNT_CATALOGUE`, `BRICK_CATALOGUE_SCHEMA`, `catalogueEvent`, `catalogueEvents`, `CONTENT_LEVELS`, `CONTRACT_CATALOGUES`, `CORE_CATALOGUE`, `EVENT_STAGES`, `EVENT_TYPE_PATTERN`, `eventType`, `isEventType`, `parseEventType`, `PLUGIN_CATALOGUE`, `PLUGIN_EVENT_TYPES`, `TELEMETRY_CATALOGUE`, `TELEMETRY_FIELD_CLASSES`, `TELEMETRY_FIELD_TYPES`, `validateBrickCatalogue` | v2 brick catalogues, core/plugin/account catalogues and type parsers |
 | `BrickCatalogue`, `BrickCatalogueEvent`, `BrickCatalogueField`, `BrickCatalogueProblem`, `BrickCatalogueResult`, `BrickCatalogueRule`, `EventContentLevel`, `EventStage`, `ParsedEventType`, `PluginEventType`, `TelemetryCatalogue`, `TelemetryEvent`, `TelemetryFieldClass`, `TelemetryFieldType` | catalogue and CloudEvent TypeScript interfaces |

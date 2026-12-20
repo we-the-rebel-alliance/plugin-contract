@@ -178,6 +178,51 @@
       },
       "description": "Service audiences this plugin requests short-lived resource tokens for via resourceToken(audience). Absent: it requests none."
     },
+    "service": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "number",
+          "const": 1
+        },
+        "capabilities": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "ticket",
+              "renewal",
+              "wake",
+              "delivery",
+              "narrow",
+              "announcement"
+            ]
+          },
+          "description": "Host-embedding capabilities this service plugin offers."
+        },
+        "requires": {
+          "description": "Host capabilities this service plugin requires; a host without one refuses with HOST_UNTESTED.",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "service.ticket@1",
+              "service.renewal@1",
+              "service.wake@1",
+              "service.delivery@1"
+            ]
+          }
+        }
+      },
+      "required": [
+        "protocol",
+        "capabilities"
+      ],
+      "additionalProperties": false,
+      "description": "Host-neutral service-embedding declaration. Absent: the plugin is not a host-embedded service plugin."
+    },
     "egress": {
       "type": "object",
       "properties": {

@@ -13,7 +13,7 @@ export {
   validateAuditRecord,
   verifyAuditChain,
 } from "./telemetry/audit.ts"
-export type { AuditPrincipal, AuditRecord, AuditRecordInput, AuditResource, AuditValidationResult } from "./telemetry/audit.ts"
+export type { AuditGrantBinding, AuditPrincipal, AuditRecord, AuditRecordInput, AuditResource, AuditValidationResult } from "./telemetry/audit.ts"
 export { COST_LINE_FIELDS, COST_LINE_SCHEMA, validateCostLine } from "./telemetry/cost-line.ts"
 export type { CostLine, CostLineValidationResult } from "./telemetry/cost-line.ts"
 export {

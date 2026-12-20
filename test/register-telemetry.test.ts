@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
 import { signGrant } from "../src/grant.ts"
+import type { HostPrincipal } from "../src/credentials.ts"
 import { manifestHash } from "../src/manifest.ts"
 import { register, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { defaultEventLogPath } from "../src/register/telemetry.ts"
@@ -163,6 +164,203 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     const text = readFileSync(path, "utf8")
     assert.equal(text.includes("ghp_abcdefghijklmnop1234"), false)
     assert.equal(text.includes("provider secret text"), false)
+  })
+
+  test("derives actor, on_behalf_of, agent, project, grants and cost payer strictly from each HostPrincipal shape (#215)", async () => {
+    const cases: readonly { readonly name: string; readonly principal: HostPrincipal; readonly payer: string | null; readonly agent: string | null }[] = [
+      {
+        name: "person",
+        principal: { actor: { kind: "person", id: "acc_person_1" } },
+        payer: "acc_person_1",
+        agent: null,
+      },
+      {
+        name: "personal agent for owner",
+        principal: {
+          actor: { kind: "agent", id: "agt_personal_1" },
+          onBehalfOf: { kind: "person", id: "acc_owner_1" },
+          owner: { kind: "account", id: "acc_owner_1" },
+          project: "prj_personal_1",
+          projectRole: "edit",
+          grantId: "grn_personal_1",
+          grantRev: 3,
+          claimsVersion: 2,
+          turn: "turn_1",
+          ask: "ask_1",
+        },
+        payer: "acc_owner_1",
+        agent: "agt_personal_1",
+      },
+      {
+        name: "org shared agent for asker with multiple grants",
+        principal: {
+          actor: { kind: "agent", id: "agt_shared_1" },
+          agent: { kind: "agent", id: "agt_shared_1" },
+          onBehalfOf: { kind: "person", id: "acc_asker_2" },
+          owner: { kind: "org", id: "org_team_1" },
+          project: "prj_team_9",
+          projectRole: "manage",
+          grants: [
+            { grantId: "grn_a", grantRev: 1 },
+            { grantId: "grn_b", grantRev: 4 },
+          ],
+          claimsVersion: 2,
+          session: "ses_host_9",
+          turn: "turn_9",
+        },
+        payer: "acc_asker_2",
+        agent: "agt_shared_1",
+      },
+      {
+        name: "agent-initiated unattended",
+        principal: {
+          actor: { kind: "agent", id: "agt_personal_1" },
+          onBehalfOf: null,
+          owner: { kind: "account", id: "acc_owner_1" },
+          grants: [{ grantId: "grn_routine", grantRev: 2 }],
+          claimsVersion: 2,
+        },
+        payer: "acc_owner_1",
+        agent: "agt_personal_1",
+      },
+    ]
+    for (const entry of cases) {
+      const h = makeHarness({ principal: entry.principal })
+      const path = logPath()
+      await register(h.ctx, demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
+      await h.tools.get("demo_events_list")!.tool.execute({}, context({ sessionID: "s1" }))
+      const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context({ sessionID: "s1" }))
+      const planId = (plan.output as { planId: string }).planId
+      await h.tools.get("demo_send_message")!.tool.execute({ planId }, context({ sessionID: "s1" }))
+
+      const events = eventsOf(path)
+      const read = events.find((event) => event.type === "plugin.read@1")!
+      const cost = events.find((event) => event.type === "cost.line@2")!.data as unknown as CostLine
+      const audit = events.find((event) => event.type === "audit.record@1")!.data as unknown as AuditRecord
+      const expectedAgent = entry.agent
+      const expectedObo = entry.principal.onBehalfOf !== null && entry.principal.onBehalfOf !== undefined ? entry.principal.onBehalfOf : null
+      const expectedProject = entry.principal.project ?? null
+      const expectedRole = entry.principal.projectRole ?? null
+
+      assert.equal(audit.actor.kind, entry.principal.actor.kind, entry.name)
+      assert.equal(audit.actor.id, entry.principal.actor.id, entry.name)
+      assert.deepEqual(audit.on_behalf_of ?? null, expectedObo, entry.name)
+      assert.equal(audit.agent_id ?? null, expectedAgent, entry.name)
+      assert.equal(audit.project_id ?? null, expectedProject, entry.name)
+      assert.equal(audit.project_role ?? null, expectedRole, entry.name)
+      assert.equal(audit.session_id ?? null, entry.principal.session ?? "s1", entry.name)
+      assert.equal(audit.turn_id ?? null, entry.principal.turn ?? null, entry.name)
+      assert.equal(audit.ask_id ?? null, entry.principal.ask ?? null, entry.name)
+      assert.equal(audit.claims_version ?? null, entry.principal.claimsVersion ?? null, entry.name)
+      const expectedGrants =
+        entry.principal.grants !== undefined && entry.principal.grants !== null
+          ? entry.principal.grants.map((grant) => ({ grant_id: grant.grantId, grant_rev: grant.grantRev }))
+          : entry.principal.grantId !== undefined
+            ? [{ grant_id: entry.principal.grantId, grant_rev: entry.principal.grantRev }]
+            : null
+      assert.deepEqual(audit.grants ?? null, expectedGrants, entry.name)
+
+      assert.equal(cost.payer, entry.payer, entry.name)
+      assert.equal(cost.agent, expectedAgent ?? "build", entry.name)
+      assert.equal(cost.session, entry.principal.session ?? "s1", entry.name)
+      assert.equal(cost.org ?? null, entry.principal.org ?? (entry.principal.owner?.kind === "org" ? entry.principal.owner.id : null), entry.name)
+
+      assert.equal(read.data["agent_id"] ?? null, expectedAgent, entry.name)
+      assert.equal(read.data["project_id"] ?? null, expectedProject, entry.name)
+      assert.equal(read.data["project_role"] ?? null, expectedRole, entry.name)
+      assert.equal(read.subjects?.["acct"], entry.payer ?? undefined, entry.name)
+      assert.equal(read.subjects?.["turn"], entry.principal.turn ?? undefined, entry.name)
+      const serialised = readFileSync(path, "utf8")
+      assert.equal(serialised.includes("prj_unrelated"), false, entry.name)
+    }
+  })
+
+  test("refuses malformed or mismatched host principal fields and all plugin settable claim/grant fields (#215)", async () => {
+    const malformed: readonly unknown[] = [
+      { actor: { kind: "person", id: "acc_1" }, onBehalfOf: { kind: "person", id: "acc_other" } },
+      { actor: { kind: "agent", id: "agt_1" }, agent: { kind: "agent", id: "agt_2" } },
+      { actor: { kind: "agent", id: "agt_1" }, project: "prj_1" },
+      { actor: { kind: "agent", id: "agt_1" }, projectRole: "edit" },
+      { actor: { kind: "agent", id: "agt_1" }, project: "prj_1", projectRole: "superuser" },
+      { actor: { kind: "agent", id: "agt_1" }, grantId: "grn_1" },
+      { actor: { kind: "agent", id: "agt_1" }, grants: [{ grantId: "grn_1", grantRev: 1 }], grantId: "grn_2", grantRev: 2 },
+      { actor: { kind: "agent", id: "agt_1" }, owner: { kind: "team", id: "tm_1" } },
+    ]
+    for (const principal of malformed) {
+      const h = makeHarness({ principal: principal as HostPrincipal })
+      const path = logPath()
+      await register(h.ctx, demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
+      await assert.rejects(
+        h.tools.get("demo_events_list")!.tool.execute({}, context({ sessionID: "s1" })),
+        (error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error)
+          return message.startsWith("OPTIONS_INVALID:") && message.includes("host-asserted principal is malformed")
+        },
+      )
+    }
+
+    const h = makeHarness()
+    const path = logPath()
+    const spoofKeys: readonly [string, unknown][] = [
+      ["payer", "acct_spoof"],
+      ["actor", { kind: "person", id: "acc_spoof" }],
+      ["on_behalf_of", "acc_spoof"],
+      ["onBehalfOf", { kind: "person", id: "acc_spoof" }],
+      ["principal", { actor: { kind: "person", id: "acc_spoof" } }],
+      ["agent", { kind: "agent", id: "agt_spoof" }],
+      ["agt", "agt_spoof"],
+      ["owner", { kind: "account", id: "acc_spoof" }],
+      ["project", "prj_spoof"],
+      ["project_role", "owner"],
+      ["projectRole", "owner"],
+      ["role", "owner"],
+      ["grant_id", "grn_spoof"],
+      ["grantId", "grn_spoof"],
+      ["grant_rev", 1],
+      ["grantRev", 1],
+      ["grants", [{ grantId: "grn_spoof", grantRev: 1 }]],
+      ["claimsVersion", 2],
+      ["claims_version", 2],
+      ["session", "ses_spoof"],
+      ["turn", "turn_spoof"],
+      ["ask", "ask_spoof"],
+    ]
+    for (const [key, value] of spoofKeys) {
+      await assert.rejects(
+        register(h.ctx, demo(), handlers(), { [key]: value, telemetry: { path } } as never),
+        /OPTIONS_INVALID: .*cannot assert /,
+      )
+      await assert.rejects(
+        register(h.ctx, demo(), handlers(), { telemetry: { path, [key]: value } } as never),
+        /OPTIONS_INVALID: .*cannot assert telemetry\./,
+      )
+    }
+  })
+
+  test("attribution on_behalf_of passes for person-initiated agent-for-person, passes direct person, and fails closed for agent-initiated (#215)", async () => {
+    const attributed = manifest((m: any) => {
+      m.accounts.attribution = { kind: "on_behalf_of" }
+    })
+    const handlersFor = (): HandlerTable => ({
+      status: handler({ run: async () => ({ ok: true }) }),
+      probe: handler({ run: async () => ({ ok: true }) }),
+      events_list: handler({ run: async () => ({ ok: true }) }),
+      events_detail: handler({ run: async () => ({ ok: true }) }),
+      list_channels: handler({ run: async () => ({ ok: true }) }),
+      plan_send: handler({ run: async () => ({ method: "send_message" }) }),
+      send_message: handler({ run: async () => ({ sent: true }) }),
+    })
+    const send = async (principal: HostPrincipal | undefined) => {
+      const h = makeHarness({ ...(principal === undefined ? {} : { principal }), options: { access: "all" } })
+      await register(h.ctx, attributed, handlersFor(), { telemetry: { path: logPath(), version: "1.2.3" } })
+      const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context({ sessionID: "s1" }))
+      const planId = (plan.output as { planId: string }).planId
+      return h.tools.get("demo_send_message")!.tool.execute({ planId }, context({ sessionID: "s1" }))
+    }
+    assert.deepEqual((await send({ actor: { kind: "agent", id: "agt_1" }, onBehalfOf: { kind: "person", id: "acc_asker" } })).output, { sent: true })
+    assert.deepEqual((await send({ actor: { kind: "person", id: "acc_direct" } })).output, { sent: true })
+    await assert.rejects(send({ actor: { kind: "agent", id: "agt_1" }, onBehalfOf: null }), /NEEDS_SIGN_IN: .*on_behalf_of/)
+    await assert.rejects(send(undefined), /NEEDS_SIGN_IN: .*on_behalf_of/)
   })
 
   test("continues host traceparent and tracestate onto MethodCall and all emitted events", async () => {
@@ -470,7 +668,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     assert.equal(events.filter((e) => e.type === "cost.line@2").length, 1, "replaying a completed commit must not emit a duplicate cost.line@2")
   })
 
-  test("enriches plugin.refused@1 with schema-declared problem_path and isolates undeclared canary keys into content-only unknown_keys", async () => {
+  test("enriches plugin.refused@1 with problem_path and records only a count of undeclared keys, never their names (#206)", async () => {
     const h = makeHarness()
     const path = logPath()
     const own = demo()
@@ -501,8 +699,9 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     )
 
     const canary = "CANARY_AGENT_KEY_9911"
+    const secretKey = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
     await assert.rejects(
-      h.tools.get("demo_query")!.tool.execute({ filter: { [canary]: { decoy: 123 } }, ghp_abcdefghijklmnopqrstuvwxyz0123456789: 1 }, context()),
+      h.tools.get("demo_query")!.tool.execute({ filter: { [canary]: { decoy: 123 } }, [secretKey]: 1 }, context()),
       /INPUT_INVALID/,
     )
 
@@ -513,14 +712,15 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     assert.equal(typeof refused.data["problem_count"], "number")
     assert.ok(Number(refused.data["problem_count"]) >= 2)
     assert.equal(String(refused.data["problem_path"]).includes(canary), false, "undeclared canary key must never reach metadata problem_path")
-    const unknownKeys = refused.data["unknown_keys"] as string[]
-    assert.ok(Array.isArray(unknownKeys))
-    assert.ok(unknownKeys.includes(canary))
-    assert.ok(unknownKeys.includes("redacted"))
+    assert.equal(Object.hasOwn(refused.data, "unknown_keys"), false)
+    assert.equal(refused.data["unknown_key_count"], 2)
+    const spoolText = readFileSync(path, "utf8")
+    assert.equal(spoolText.includes(canary), false, "undeclared key names are never stored as typed")
+    assert.equal(spoolText.includes(secretKey), false, "secret-shaped undeclared key names are never stored")
   })
 
-  test("appends report_friction nudge only after second consecutive INPUT_INVALID and never on PERMISSION_DENIED", async () => {
-    const h = makeHarness()
+  test("appends report_friction nudge only after second consecutive INPUT_INVALID when the host exposes the tool (#207)", async () => {
+    const h = makeHarness({ hostTools: ["report_friction"] })
     const path = logPath()
     const own = demo()
     own.methods["send_direct"] = { class: "send", accounts: "none", effect: "deny" }
@@ -564,6 +764,26 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
           err.message.startsWith("PERMISSION_DENIED:") &&
           !err.message.includes("report_friction") &&
           err.message.endsWith("Tell the person it was not done."),
+      )
+    }
+  })
+
+  test("uses generic friction wording when the host lacks report_friction or exposes no tool list (#207)", async () => {
+    for (const hostTools of [undefined, ["demo_status"]] as const) {
+      const h = makeHarness(hostTools === undefined ? {} : { hostTools })
+      const path = logPath()
+      await register(h.ctx, demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
+      await assert.rejects(
+        h.tools.get("demo_events_list")!.tool.execute({ cursor: 1 }, context({ sessionID: "s1" })),
+        (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && !err.message.includes("report_friction"),
+      )
+      await assert.rejects(
+        h.tools.get("demo_events_list")!.tool.execute({ cursor: 2 }, context({ sessionID: "s1" })),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.message.startsWith("INPUT_INVALID:") &&
+          err.message.endsWith("If the schema or docs are unclear, report the friction to the plugin's maintainers.") &&
+          !err.message.includes("report_friction"),
       )
     }
   })

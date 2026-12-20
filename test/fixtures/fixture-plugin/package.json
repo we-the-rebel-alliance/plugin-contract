@@ -22,6 +22,12 @@
       "profile": { "$ref": "#/options/properties/accounts/additionalProperties" },
       "owner": "mailto"
     },
+    "audiences": ["artifacts"],
+    "service": {
+      "protocol": 1,
+      "capabilities": ["ticket", "renewal"],
+      "requires": ["service.ticket@1", "service.renewal@1"]
+    },
     "options": {
       "type": "object",
       "properties": {

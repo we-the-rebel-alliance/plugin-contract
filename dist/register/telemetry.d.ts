@@ -1,4 +1,4 @@
-import type { HostPrincipal } from "../credentials.js";
+import { type HostPrincipal, type PrincipalGrant, type PrincipalOwner, type ProjectRole } from "../credentials.js";
 import { defaultEventLogPath } from "../internal/data-path.js";
 import type { Manifest } from "../manifest.js";
 import { type AuditPrincipal } from "../telemetry.js";
@@ -34,11 +34,21 @@ export interface CallTrace {
         readonly kind: "person";
         readonly id: string;
     } | null | undefined;
+    /** Host-asserted agent principal (`agt_…`), when the call is agent-scoped. */
+    agentPrincipal?: string | undefined;
+    /** Host-asserted owner account/org context, distinct from the asker `onBehalfOf`. */
+    owner?: PrincipalOwner | undefined;
+    project?: string | undefined;
+    projectRole?: ProjectRole | undefined;
+    grants?: readonly PrincipalGrant[] | undefined;
+    claimsVersion?: number | undefined;
     payer?: string | undefined;
     org?: string | undefined;
     plan?: string | undefined;
     app?: string | undefined;
     host?: string | undefined;
+    turn?: string | undefined;
+    ask?: string | undefined;
     requestId?: string | undefined;
     intent?: string | undefined;
 }
