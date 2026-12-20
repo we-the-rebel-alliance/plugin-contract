@@ -107,7 +107,7 @@ fetch, and the kit checks that none of it duplicates the kit.
   "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
     "@opencode/plugin": "2.6.4", "@opencode/sdk": "2.6.4", "@opencode/client": "2.6.4",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.9.0",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.9.1",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }

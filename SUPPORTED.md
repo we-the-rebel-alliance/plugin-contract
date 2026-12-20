@@ -15,7 +15,7 @@ Every existing row below was released on OpenCode 2.4.5 and names `tested: ["2.4
 in its manifest at that tag. `supported-check` accepts prior contract ranges while each plugin upgrades onto the
 OpenCode `2.5.1` primary target (`>=2.4.5 <2.6.0`; `tested: ["2.5.1"]`; `2.4.5` retained as a temporary 1-release compatibility floor).
 
-Contract: `plugin-contract` **v0.9.0**. OpenCode: **2.6.4** primary target (`>=2.5.1 <2.7.0`; `tested: ["2.6.4"]`; `2.5.1` retained as a temporary 1-release compatibility floor).
+Contract: `plugin-contract` **v0.9.1**. OpenCode: **2.6.4** primary target (`>=2.5.1 <2.7.0`; `tested: ["2.6.4"]`; `2.5.1` retained as a temporary 1-release compatibility floor).
 
 Legend:
 - **Tag:** the plugin's released tag the row was read at: `v<version>` from its `package.json`.

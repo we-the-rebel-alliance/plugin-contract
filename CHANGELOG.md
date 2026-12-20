@@ -4,6 +4,11 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.9.1] - 2026-12-20
+
+- **JSON-safe tool answers (`./register`):** normalises handler answers to JSON semantics before output and plan validation on the tool and Code Mode doors: undefined object properties are omitted, undefined array entries become null, a top-level undefined becomes null, and values JSON cannot carry (BigInt, cycles) refuse with `SCHEMA_VIOLATION`. Commit replay results are normalised too; RPC output stays clean. Adds `test/json-output.test.ts`.
+- **Documentation refresh:** README latest release is `v0.9.1`; `SUPPORTED.md` gws row is `v0.0.10` and its pinned matrix test matches; host-range documentation matches the schema `>=2.5.1 <2.7.0`; `docs/reference/register.md` notes JSON normalisation.
+
 ## [0.9.0] - 2026-12-19
 
 Upgrades the host matrix and SDK pins to stock OpenCode `2.6.4` (`a448ad5c1c124f63b3395a2099a9f19269282247`) with a temporary 1-release `2.5.1` compatibility floor, and fixes managed-host `connectorToken` / `resourceToken` wire parity:
