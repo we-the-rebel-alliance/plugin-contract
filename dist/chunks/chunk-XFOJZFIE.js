@@ -1,30 +1,30 @@
-// @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-73XR4RKK.js";
+} from "./chunk-DJBLJXSZ.js";
 import {
   acceptAnswer
-} from "./chunk-ZDZGCDC7.js";
+} from "./chunk-PLMMCH2Q.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-AM6GIU3F.js";
+} from "./chunk-CSFD2ARU.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest,
   resolveSourceCategory
-} from "./chunk-4RLINWTY.js";
+} from "./chunk-3WTNO4I6.js";
 import {
   paramSchemaProblems
-} from "./chunk-XNEYZJB4.js";
+} from "./chunk-RH6UXNGC.js";
 import {
   checkOutput
-} from "./chunk-DU6SVGCV.js";
+} from "./chunk-QQR5Z7PL.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -38,14 +38,14 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-WQZBRNDP.js";
+} from "./chunk-7RYBK6XZ.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-6BDC3J3X.js";
+} from "./chunk-GHTB75QG.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -54,27 +54,27 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-4S6VIIDY.js";
+} from "./chunk-AFOVGCRD.js";
 import {
   aliasProblem,
   isAlias
-} from "./chunk-WEWT7DN2.js";
+} from "./chunk-6ZTRXR7C.js";
 import {
   isTraceparent
-} from "./chunk-UYG23E6F.js";
+} from "./chunk-UE6UUMRP.js";
 import {
   fromJSONSchema
-} from "./chunk-T3GECWIT.js";
+} from "./chunk-LOQLGI5M.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
   OPENCODE_RANGE,
   SOURCE_CATEGORIES,
   hostInRange
-} from "./chunk-X6ZRPT4S.js";
+} from "./chunk-QQIVT27X.js";
 import {
   secretKinds
-} from "./chunk-ZIUVLJ4Q.js";
+} from "./chunk-Y2ITSI22.js";
 
 // src/conformance.ts
 import { resolve as resolve2 } from "node:path";

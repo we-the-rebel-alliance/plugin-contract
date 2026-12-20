@@ -4,6 +4,12 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.10.0] - 2026-12-20
+
+- Added optional `presentation.v1.json` metadata and JSON Schema for provider icons, account instructions and scope descriptions (#221). The capabilities manifest and its grant hash are unchanged.
+- Added the `./presentation` view model, browser component, embeddable card and passive return page. The host supplies branding, authorisation and current evidence for the selected account.
+- Added `indexPresentation` to `./kit` and package checks to `plugin-kit check` for plugins that opt in. Consumers can verify package-relative artwork before displaying it.
+
 ## [0.9.0] - 2026-12-19
 
 Upgrades the host matrix and SDK pins to stock OpenCode `2.6.4` (`a448ad5c1c124f63b3395a2099a9f19269282247`) with a temporary 1-release `2.5.1` compatibility floor, and fixes managed-host `connectorToken` / `resourceToken` wire parity:
