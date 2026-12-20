@@ -240,6 +240,7 @@ is how this package's tests run every command without a network or a repository.
 | Export | Does |
 |---|---|
 | `COMMANDS`, `HELP`, `main`, `Command`, `MainOptions`, `KitError` | the binary's command table, its help, and the programmatic entry |
+| `indexPresentation` | validate [presentation metadata](presentation.md) and index the packaged artwork and hashes without running the plugin |
 | `checkPlugin`, `forbiddenFindings`, `ForbiddenOptions`, `loadConformance`, `ConformanceOptions`, `ConformanceReport`, `ConformanceRunner`, `Finding` | the checks the kit runs without spawning a process |
 | `SUPPORTED_HEADERS`, `supportedCells`, `supportedRow` | the `SUPPORTED.md` columns and the row `supported` prints, as a program builds it |
 | `defaultPluginDataDir`, `formatFrictionSummary`, `summarizeFriction`, `FrictionCluster`, `FrictionSummary`, `RefusalCluster` | local PII-free spool summary for `plugin.refused@1` and `tool.friction@1` |
