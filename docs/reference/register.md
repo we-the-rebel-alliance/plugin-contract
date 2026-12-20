@@ -152,7 +152,10 @@ The register resolves the account through the `accounts` module before the handl
 - The handler receives the resolved alias as `call.account`, and the input without the selector.
 
 The input is checked against the handler's schema (`INPUT_INVALID`), the answer against its output schema
-(`SCHEMA_VIOLATION`). A schema with `additionalProperties: false` also refuses an unknown key. After a second consecutive
+(`SCHEMA_VIOLATION`). A handler's answer, for a plan method as for any other, is normalised to JSON semantics before
+validation: undefined object properties are omitted, undefined array entries become null, a top-level undefined
+becomes null, and a value JSON cannot carry is `SCHEMA_VIOLATION`. A schema with `additionalProperties: false` also
+refuses an unknown key. After a second consecutive
 `INPUT_INVALID` on the same `(session, method)`, `register` appends a concise `Next step` nudge noting that
 `report_friction` is available if the schema or docs are unclear; `PERMISSION_DENIED` never receives any friction nudge.
 A method declared `intent: true` adds an optional `intent` string to its input schema and records it strictly in the

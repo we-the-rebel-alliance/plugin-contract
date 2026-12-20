@@ -206,9 +206,26 @@ export function prepareCall(entry: MethodEntry, raw: unknown, accounts: readonly
   return { input, account: resolved.alias, ...(intent === undefined ? {} : { intent }) }
 }
 
+/**
+ * Normalise a handler's answer to JSON semantics before validation, matching the RPC door's round-trip: undefined
+ * object properties are omitted, undefined array entries become null, a top-level undefined becomes null, and a value
+ * JSON cannot carry is refused with `SCHEMA_VIOLATION` rather than crashing the host.
+ */
+function normalizeOutput(entry: MethodEntry, value: unknown): unknown {
+  if (value === undefined) return null
+  try {
+    const text = JSON.stringify(value)
+    if (text === undefined) throw new Error("not JSON")
+    return JSON.parse(text)
+  } catch {
+    throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered a value JSON cannot carry`, "Report it to the plugin's maintainers."))
+  }
+}
+
 export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
+  const normalized = normalizeOutput(entry, value)
   if (entry.item.plans === true) {
-    const plan = validatePlanAnswer(value)
+    const plan = validatePlanAnswer(normalized)
     if (!plan.ok) {
       throw new RegisterError(
         refusal("PLAN_INVALID", `${entry.name} must answer { method, output?, … } without a planId: ${plan.problems.join("; ")}`, "Answer the method that commits the plan and §8's preview fields; the register mints the planId."),
@@ -220,7 +237,7 @@ export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
     }
     return plan.value
   }
-  const checked = validate(entry.output, value)
+  const checked = validate(entry.output, normalized)
   if (!checked.ok) throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`, "Report it to the plugin's maintainers."))
   return checked.value
 }
@@ -305,7 +322,7 @@ export async function execute(
     replayedResult = taken.replayedResult
   }
   if (replayedResult !== undefined) {
-    return { value: structuredClone(replayedResult), replayed: true }
+    return { value: normalizeOutput(entry, structuredClone(replayedResult)), replayed: true }
   }
 
   try {

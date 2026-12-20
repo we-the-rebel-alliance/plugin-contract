@@ -26,7 +26,7 @@ publishes.
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.9.0` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.9.1` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
@@ -51,7 +51,7 @@ Node built-ins.
 
 The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
-`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.6.4 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor).
+`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.5.1 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor).
 
 ## 1. Principles
 
@@ -134,7 +134,7 @@ the installed package, discovers methods and verifies the selected account. Disp
     "summary": "Gmail, Calendar, Drive, Docs and Sheets.",
     "vendor": { "id": "google", "name": "Google", "domain": "google.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.6.4 <2.7.0", "tested": ["2.6.4"] }
+    "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
   },
   "accounts": {
     "via": "integration",

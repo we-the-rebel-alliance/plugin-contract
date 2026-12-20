@@ -107,7 +107,7 @@ fetch, and the kit checks that none of it duplicates the kit.
   "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
     "@opencode/plugin": "2.6.4", "@opencode/sdk": "2.6.4", "@opencode/client": "2.6.4",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.9.0",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.9.1",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -122,7 +122,7 @@ fetch, and the kit checks that none of it duplicates the kit.
 1. **Public API only:** `@opencode/plugin` 2.6.4. The kit's `forbidden` check bans internal APIs. One documented
    exception: utilities' `utilities_sessions_grep` stopgap reads OpenCode's SQLite database over a read-only connection,
    refuses cleanly on an unknown schema, keeps a pinned host range, and is deleted when OpenCode ships exact-text search.
-2. **Host range:** `capabilities.plugin.host.opencode` is `>=2.6.4 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor), and `tested` lists the releases CI runs. Outside the
+2. **Host range:** `capabilities.plugin.host.opencode` is `>=2.5.1 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor), and `tested` lists the releases CI runs. Outside the
    range the plugin refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set.
 3. **One `register` call** wires every method through doors 1 to 3. Handlers never touch tools, RPC or permissions directly.
 4. **Accounts** through the contract's `accounts` module: profiles in `options.accounts`, names per contract §3, `account` on
