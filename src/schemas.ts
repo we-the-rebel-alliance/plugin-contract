@@ -8,11 +8,13 @@ import { HINT_SCHEMA } from "./hints.ts"
 import { EVENT_SCHEMA, PAGE_SCHEMA, REMOVAL_SCHEMA } from "./internal/events.ts"
 import { jsonSchemaValidator } from "./internal/validator.ts"
 import { MANIFEST_SCHEMA } from "./manifest.ts"
+import { PRESENTATION_SCHEMA } from "./presentation.ts"
 import { OUTPUTS } from "./outputs.ts"
 import { FACT_SCHEMAS } from "./internal/schema/facts.ts"
 import { AUDIT_RECORD_SCHEMA, BRICK_CATALOGUE_SCHEMA, COST_LINE_SCHEMA, TELEMETRY_EVENT_SCHEMA } from "./telemetry.ts"
 
 export const SCHEMAS: readonly Validator<unknown>[] = [
+  PRESENTATION_SCHEMA,
   MANIFEST_SCHEMA,
   jsonSchemaValidator("events.event", EVENT_SCHEMA),
   jsonSchemaValidator("events.page", PAGE_SCHEMA),

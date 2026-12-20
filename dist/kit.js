@@ -1,4 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.9.0. Built by scripts/build.mjs; do not edit.
+import {
+  parsePresentation
+} from "./chunks/chunk-TWUT5HNA.js";
 import "./chunks/chunk-JCROQF7G.js";
 import {
   DOC_FILES,
@@ -23,6 +26,7 @@ import "./chunks/chunk-S7KLDZD3.js";
 import "./chunks/chunk-AM6GIU3F.js";
 import {
   checkManifest,
+  manifestHash,
   readInstalledManifest
 } from "./chunks/chunk-4RLINWTY.js";
 import "./chunks/chunk-XNEYZJB4.js";
@@ -273,9 +277,9 @@ function walkPages(root) {
   visit(join3(root, "docs"));
   return found.sort();
 }
-function readPages(file) {
+function readPages(file2) {
   try {
-    const value = JSON.parse(readFileSync3(file, "utf8"));
+    const value = JSON.parse(readFileSync3(file2, "utf8"));
     return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : void 0;
   } catch {
     return void 0;
@@ -285,8 +289,8 @@ function contractPages() {
   let at = dirname(fileURLToPath(import.meta.url));
   for (let level = 0; level < 5; level++) {
     if (existsSync2(join3(at, "src", "kit", "contract-links.ts")) && existsSync2(join3(at, "docs", "reference", "contract.md"))) return walkPages(at);
-    for (const file of [join3(at, PAGES_FILE), join3(at, "dist", PAGES_FILE)]) {
-      const pages = readPages(file);
+    for (const file2 of [join3(at, PAGES_FILE), join3(at, "dist", PAGES_FILE)]) {
+      const pages = readPages(file2);
       if (pages !== void 0) return pages;
     }
     const parent = dirname(at);
@@ -511,7 +515,7 @@ async function runDocs(context, options) {
   const result = rendered(context.dir, plugin.manifest);
   const changed = [];
   if (!hasError(result.findings)) {
-    for (const [file, text] of result.files) if (writeTextIfChanged(join5(context.dir, file), text)) changed.push(file);
+    for (const [file2, text] of result.files) if (writeTextIfChanged(join5(context.dir, file2), text)) changed.push(file2);
   }
   if (context.json) {
     context.io.stdout(`${JSON.stringify({ command: "docs", ok: !hasError(result.findings), changed, findings: result.findings }, null, 2)}
@@ -899,10 +903,10 @@ function packageFindings(dir, pkg) {
       fix: "Remove the registry token; a plugin publishes a GitHub Release, never an npm package."
     });
   }
-  for (const file of workflowFiles(dir)) {
-    const text = readText(file);
+  for (const file2 of workflowFiles(dir)) {
+    const text = readText(file2);
     if (text === void 0) continue;
-    const path = relativePath(dir, file);
+    const path = relativePath(dir, file2);
     if (NPM_PUBLISH.test(text)) {
       findings.push({
         id: "KIT_PACKAGE.publish",
@@ -935,8 +939,8 @@ function minisigFiles(directory) {
 function sumsFindings(dir) {
   const findings = [];
   for (const relative3 of SUMS_FILES) {
-    const file = join7(dir, relative3);
-    const text = readText(file);
+    const file2 = join7(dir, relative3);
+    const text = readText(file2);
     if (text === void 0) continue;
     const listed = /* @__PURE__ */ new Set();
     let entries = 0;
@@ -998,7 +1002,7 @@ function sumsFindings(dir) {
         fix: "List every released file by its bare name."
       });
     }
-    for (const signature2 of minisigFiles(dirname2(file))) {
+    for (const signature2 of minisigFiles(dirname2(file2))) {
       if (listed.has(signature2)) continue;
       findings.push({
         id: "KIT_SUMS.minisig",
@@ -1010,6 +1014,68 @@ function sumsFindings(dir) {
     }
   }
   return findings;
+}
+
+// src/kit/presentation.ts
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync as readFileSync4 } from "node:fs";
+import { join as join8 } from "node:path";
+var file = "presentation.v1.json";
+var subpath = "./" + file;
+var digest = (data) => "sha256:" + createHash("sha256").update(data).digest("hex");
+function localFile(dir, src, maxBytes) {
+  let path = dir;
+  for (const segment of src.split("/")) {
+    path = join8(path, segment);
+    if (lstatSync(path).isSymbolicLink()) throw new Error("Presentation files cannot be links");
+  }
+  const stat = lstatSync(path);
+  if (!stat.isFile() || !stat.size || stat.size > maxBytes) throw new Error("Invalid presentation file or size");
+  return readFileSync4(path);
+}
+function validate(plugin) {
+  const { name, version, exports } = plugin.package;
+  if (typeof name !== "string" || !name || typeof version !== "string" || !version) throw new Error("Missing package identity");
+  if (exports !== void 0 && (!exports || typeof exports !== "object" || Reflect.get(exports, subpath) !== subpath || Reflect.get(exports, "./package.json") !== "./package.json")) throw new Error("Missing presentation or package export");
+  const manifest = requireManifest(plugin);
+  const raw = localFile(plugin.dir, file, 65536);
+  const presentation = parsePresentation(JSON.parse(raw.toString("utf8")), manifest);
+  const artwork = presentation.artwork.map((art) => {
+    const { src, type } = manifest.plugin.icons[art.iconIndex];
+    if (exports && !Object.entries(exports).some(([key, path]) => key.startsWith("./") && !key.includes("*") && path === "./" + src)) {
+      throw new Error("Missing artwork export");
+    }
+    const data = localFile(plugin.dir, src, 96 * 1024 - 24);
+    if (type === "image/png") {
+      if (data.length < 45 || data.toString("hex", 0, 16) !== "89504e470d0a1a0a0000000d49484452" || data.toString("ascii", data.length - 8, data.length - 4) !== "IEND" || data.readUInt32BE(16) !== art.size || data.readUInt32BE(20) !== art.size) {
+        throw new Error("Invalid PNG header, dimensions or trailer");
+      }
+    } else if (!/^\s*<svg[\s>]/i.test(data.toString("utf8"))) {
+      throw new Error("Expected an SVG asset");
+    }
+    return { ...art, src, type, bytes: data.length, hash: digest(data) };
+  });
+  return { name, version, manifestHash: manifestHash(manifest), presentationHash: digest(raw), presentation, artwork };
+}
+function indexPresentation(dir) {
+  localFile(dir, "package.json", 4 * 1024 * 1024);
+  return validate(readPlugin(dir));
+}
+function presentationFindings(plugin) {
+  const exports = plugin.package.exports;
+  if (!(exports && typeof exports === "object" && Object.hasOwn(exports, subpath)) && !lstatSync(join8(plugin.dir, file), { throwIfNoEntry: false })) return [];
+  try {
+    validate(plugin);
+    return [];
+  } catch {
+    return [{
+      id: "KIT_PRESENTATION",
+      level: "error",
+      path: file,
+      message: "Invalid presentation, package exports or referenced artwork",
+      fix: "check the sidecar, manifest, exports and local icon files against docs/reference/presentation.md"
+    }];
+  }
 }
 
 // src/kit/check.ts
@@ -1033,6 +1099,7 @@ async function checkPlugin(context, options = {}) {
   findings.push(...contractLinkFindings(context.dir));
   findings.push(...forbiddenFindings(context.dir));
   findings.push(...packageFindings(context.dir, plugin.package));
+  findings.push(...presentationFindings(plugin));
   findings.push(...sumsFindings(context.dir));
   findings.push(...bundledFindings(context.dir));
   return sortFindings(findings);
@@ -1081,14 +1148,14 @@ async function runConformance(context, options = {}) {
 }
 
 // src/kit/friction.ts
-import { existsSync as existsSync3, readdirSync as readdirSync4, readFileSync as readFileSync4 } from "node:fs";
+import { existsSync as existsSync3, readdirSync as readdirSync4, readFileSync as readFileSync5 } from "node:fs";
 import { homedir } from "node:os";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 var MAX_CLUSTER_ROWS = 20;
 var SAFE_CELL_MAX = 64;
 function defaultPluginDataDir() {
-  const data = process.env["XDG_DATA_HOME"] || join8(homedir(), ".local", "share");
-  return join8(data, "opencode", "plugin-data");
+  const data = process.env["XDG_DATA_HOME"] || join9(homedir(), ".local", "share");
+  return join9(data, "opencode", "plugin-data");
 }
 function safeCell(value, fallback = "-") {
   if (typeof value !== "string") return fallback;
@@ -1124,11 +1191,11 @@ function summarizeFriction(dataDir = defaultPluginDataDir()) {
     return { filesRead: 0, refusalEvents: 0, frictionEvents: 0, refusals: [], friction: [] };
   }
   for (const dirName of entries) {
-    const spoolPath = join8(dataDir, dirName, "events.jsonl");
+    const spoolPath = join9(dataDir, dirName, "events.jsonl");
     if (!existsSync3(spoolPath)) continue;
     let raw;
     try {
-      raw = readFileSync4(spoolPath, "utf8");
+      raw = readFileSync5(spoolPath, "utf8");
     } catch {
       continue;
     }
@@ -1230,7 +1297,7 @@ async function runHosts(context) {
 }
 
 // src/kit/record.ts
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 var PLACEHOLDER = {
   secret: "<redacted:secret>",
   email: "<redacted:email>",
@@ -1404,13 +1471,13 @@ function fixtureAliases(value) {
   return Array.isArray(aliases) ? aliases.filter((alias) => typeof alias === "string") : [];
 }
 async function runRecord(context, options) {
-  const file = join9(context.dir, FIXTURE_FILE);
+  const file2 = join10(context.dir, FIXTURE_FILE);
   const report = recordReport(options.check ? { ok: true, findings: [] } : await (await context.conformance()).runConformance(context.dir, { record: true }));
-  const display = relativePath(context.dir, file);
-  const read = fixtureAt(file, display);
+  const display = relativePath(context.dir, file2);
+  const read = fixtureAt(file2, display);
   if ("finding" in read) {
     const findings2 = [...report.findings, read.finding];
-    printResult(context, findings2, options, file, 0, report, "missing");
+    printResult(context, findings2, options, file2, 0, report, "missing");
     return 1;
   }
   const aliases = fixtureAliases(read.value);
@@ -1422,24 +1489,24 @@ async function runRecord(context, options) {
   const output = `${JSON.stringify(redacted, null, 2)}
 `;
   const changed = output !== read.text;
-  if (changed && !options.check) writeJsonIfChanged(file, redacted);
+  if (changed && !options.check) writeJsonIfChanged(file2, redacted);
   const findings = [...report.findings, ...redaction.findings, ...changed && options.check ? [{ id: "RECORD.unredacted", level: "error", path: display, message: "the fixture still holds a secret or personal data", fix: "run plugin-kit record without --check and commit the redacted fixture" }] : []];
-  printResult(context, findings, options, file, changed ? 1 : 0, report, changed ? options.check ? "needs redaction" : "redacted" : "unchanged");
+  printResult(context, findings, options, file2, changed ? 1 : 0, report, changed ? options.check ? "needs redaction" : "redacted" : "unchanged");
   return report.ok && !hasError(findings) ? 0 : 1;
 }
-function printResult(context, findings, options, file, changed, report, state) {
+function printResult(context, findings, options, file2, changed, report, state) {
   if (context.json) {
-    context.io.stdout(`${JSON.stringify({ command: "record", ok: report.ok && !hasError(findings), account: options.account, fixture: relativePath(context.dir, file), changed, state, report, findings }, null, 2)}
+    context.io.stdout(`${JSON.stringify({ command: "record", ok: report.ok && !hasError(findings), account: options.account, fixture: relativePath(context.dir, file2), changed, state, report, findings }, null, 2)}
 `);
     return;
   }
   for (const finding of sortFindings(findings)) printFinding(context, finding);
-  context.io.stdout(`record: ${relativePath(context.dir, file)} ${options.check ? "checked" : "written"}, ${state}; conformance ${options.check ? "not run (--check)" : report.ok ? "ok" : "failed"}
+  context.io.stdout(`record: ${relativePath(context.dir, file2)} ${options.check ? "checked" : "written"}, ${state}; conformance ${options.check ? "not run (--check)" : report.ok ? "ok" : "failed"}
 `);
 }
 
 // src/kit/release.ts
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 var VERSION = /^0\.0\.\d+$/;
 var tagOf = (version) => `v${version}`;
 function isReleaseVersion(version) {
@@ -1459,7 +1526,7 @@ function prepared(plugin, version) {
       fix: `Prepare the release in its pull request: set package.json and package-lock.json to ${version}, then run release again.`
     });
   }
-  const changelog = readText(join10(plugin.dir, "CHANGELOG.md"));
+  const changelog = readText(join11(plugin.dir, "CHANGELOG.md"));
   if (changelog === void 0) {
     findings.push({ id: "KIT_RELEASE.changelog", level: "error", path: "CHANGELOG.md", message: "CHANGELOG.md is missing", fix: `Add a "## [${version}]" section in the release pull request.` });
   } else if (!hasChangelogSection(changelog, version)) {
@@ -1770,6 +1837,7 @@ export {
   defaultPluginDataDir,
   forbiddenFindings,
   formatFrictionSummary,
+  indexPresentation,
   loadConformance,
   main,
   mcpAddress,

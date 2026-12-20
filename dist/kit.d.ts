@@ -13,6 +13,7 @@ export { KIT_BUNDLE_MARKER } from "./kit/bundled.js";
 export type { Command, MainOptions } from "./kit/cli.js";
 export type { ConformanceOptions, ConformanceReport, ConformanceRunner, Finding, Git, GitResult, Io } from "./kit/types.js";
 export { KitError } from "./kit/types.js";
+export { indexPresentation } from "./kit/presentation.js";
 export { checkPlugin } from "./kit/check.js";
 export { forbiddenFindings } from "./kit/forbidden.js";
 export { SUPPORTED_HEADERS, supportedCells, supportedRow } from "./kit/supported.js";

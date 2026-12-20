@@ -132,6 +132,7 @@ bundles only what it imports.
 | `bus` | plugin | typed `changed`, `status` and `account` nudges, and the reader that decodes them | [bus](docs/reference/bus.md) |
 | `credentials` | plugin | host-neutral `resourceToken(audience)`, `connectorToken(kind)`, host-asserted principal types and hosted workspace credentials | [credentials](docs/reference/credentials.md) |
 | `grant` | plugin | the host-signed, single-use action grant: signer, verifier and codes | [grant](docs/reference/grant.md) |
+| `presentation` | both | provider metadata, icon references, verified connection state and a neutral browser renderer | [presentation](docs/reference/presentation.md) |
 | `sign-in` | app | the five-call client over OpenCode's sign-in routes, its device code and its fake OpenCode | [sign-in](docs/reference/sign-in.md) |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas | [outputs](docs/reference/outputs.md) |
 | `read` | app | fenced reads, detail reads and `probe`, through the catalogue or embedded | [read](docs/reference/read.md) |
