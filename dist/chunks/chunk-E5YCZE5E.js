@@ -1,12 +1,12 @@
-// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.10.1. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-RH6UXNGC.js";
+} from "./chunk-CFWYNKDF.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-QQR5Z7PL.js";
+} from "./chunk-UQKZFH5Z.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
@@ -14,7 +14,7 @@ import {
   URL_SCHEMES_MAX,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-7RYBK6XZ.js";
+} from "./chunk-ORUT6EH7.js";
 import {
   _enum,
   array,
@@ -30,7 +30,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-LOQLGI5M.js";
+} from "./chunk-LEZSY4BA.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -57,7 +57,7 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunk-QQIVT27X.js";
+} from "./chunk-6GBB52D5.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";

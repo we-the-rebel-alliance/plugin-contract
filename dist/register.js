@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.10.1. Built by scripts/build.mjs; do not edit.
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,55 +6,55 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-BXFQPFVH.js";
+} from "./chunks/chunk-7FRKAZIN.js";
 import {
   verifyGrant
-} from "./chunks/chunk-DJBLJXSZ.js";
-import "./chunks/chunk-5VUZDRRU.js";
+} from "./chunks/chunk-P3RMEKLQ.js";
+import "./chunks/chunk-FNWMAWZC.js";
 import {
   shortfallOf
-} from "./chunks/chunk-P6ALZEKV.js";
+} from "./chunks/chunk-G7E5RR5U.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-CSFD2ARU.js";
+} from "./chunks/chunk-GOE6DSF2.js";
 import {
   manifestHash
-} from "./chunks/chunk-3WTNO4I6.js";
-import "./chunks/chunk-RH6UXNGC.js";
-import "./chunks/chunk-QQR5Z7PL.js";
+} from "./chunks/chunk-E5YCZE5E.js";
+import "./chunks/chunk-CFWYNKDF.js";
+import "./chunks/chunk-UQKZFH5Z.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-7RYBK6XZ.js";
-import "./chunks/chunk-HEBUU5BO.js";
+} from "./chunks/chunk-ORUT6EH7.js";
+import "./chunks/chunk-HBRUDYJ6.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-GHTB75QG.js";
+} from "./chunks/chunk-DM442DOL.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-AFOVGCRD.js";
+} from "./chunks/chunk-W3MN3QHF.js";
 import {
   DEFAULT_ALIAS,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-6ZTRXR7C.js";
+} from "./chunks/chunk-4IO5PUE2.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-UE6UUMRP.js";
+} from "./chunks/chunk-F7GRSL42.js";
 import {
   problemsOf
-} from "./chunks/chunk-T2TMOIKD.js";
+} from "./chunks/chunk-ZGFACF4U.js";
 import {
   array,
   fromJSONSchema,
@@ -63,15 +63,15 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-LOQLGI5M.js";
+} from "./chunks/chunk-LEZSY4BA.js";
 import {
   MAX_BYTES_DEFAULT,
   hostInRange
-} from "./chunks/chunk-QQIVT27X.js";
+} from "./chunks/chunk-6GBB52D5.js";
 import {
   secretKinds
-} from "./chunks/chunk-Y2ITSI22.js";
-import "./chunks/chunk-QCRHH557.js";
+} from "./chunks/chunk-H4NTUNNK.js";
+import "./chunks/chunk-N6F4JNKY.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
@@ -733,9 +733,20 @@ function prepareCall(entry, raw, accounts, plans) {
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
   return { input, account: resolved.alias, ...intent === void 0 ? {} : { intent } };
 }
+function normalizeOutput(entry, value) {
+  if (value === void 0) return null;
+  try {
+    const text = JSON.stringify(value);
+    if (text === void 0) throw new Error("not JSON");
+    return JSON.parse(text);
+  } catch {
+    throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered a value JSON cannot carry`, "Report it to the plugin's maintainers."));
+  }
+}
 function checkedOutput(entry, value) {
+  const normalized = normalizeOutput(entry, value);
   if (entry.item.plans === true) {
-    const plan = validatePlanAnswer(value);
+    const plan = validatePlanAnswer(normalized);
     if (!plan.ok) {
       throw new RegisterError(
         refusal("PLAN_INVALID", `${entry.name} must answer { method, output?, \u2026 } without a planId: ${plan.problems.join("; ")}`, "Answer the method that commits the plan and \xA78's preview fields; the register mints the planId.")
@@ -747,7 +758,7 @@ function checkedOutput(entry, value) {
     }
     return plan.value;
   }
-  const checked = validate(entry.output, value);
+  const checked = validate(entry.output, normalized);
   if (!checked.ok) throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`, "Report it to the plugin's maintainers."));
   return checked.value;
 }
@@ -807,7 +818,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
     replayedResult = taken.replayedResult;
   }
   if (replayedResult !== void 0) {
-    return { value: structuredClone(replayedResult), replayed: true };
+    return { value: normalizeOutput(entry, structuredClone(replayedResult)), replayed: true };
   }
   try {
     const value = checkedOutput(

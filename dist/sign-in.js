@@ -1,8 +1,8 @@
-// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.10.1. Built by scripts/build.mjs; do not edit.
 import {
   traceHeaders
-} from "./chunks/chunk-UE6UUMRP.js";
-import "./chunks/chunk-QCRHH557.js";
+} from "./chunks/chunk-F7GRSL42.js";
+import "./chunks/chunk-N6F4JNKY.js";
 
 // src/sign-in/methods.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

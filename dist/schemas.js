@@ -1,23 +1,23 @@
-// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-2JKGYMX5.js";
+// @we-the-rebel-alliance/plugin-contract 0.10.1. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-GO67KSXZ.js";
 import {
   HINT_SCHEMA
-} from "./chunks/chunk-5YRUJWRY.js";
+} from "./chunks/chunk-OU45E6RX.js";
 import {
   PRESENTATION_SCHEMA
-} from "./chunks/chunk-QM3KRB7Y.js";
+} from "./chunks/chunk-EAUJYLSG.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-6IHPSWUR.js";
-import "./chunks/chunk-5VUZDRRU.js";
-import "./chunks/chunk-CSFD2ARU.js";
+} from "./chunks/chunk-HZ4SJC46.js";
+import "./chunks/chunk-FNWMAWZC.js";
+import "./chunks/chunk-GOE6DSF2.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-3WTNO4I6.js";
-import "./chunks/chunk-RH6UXNGC.js";
+} from "./chunks/chunk-E5YCZE5E.js";
+import "./chunks/chunk-CFWYNKDF.js";
 import {
   OUTPUTS
-} from "./chunks/chunk-QQR5Z7PL.js";
+} from "./chunks/chunk-UQKZFH5Z.js";
 import {
   ATTENDANCE_RESPONSES,
   COMMITMENT_STATES,
@@ -25,31 +25,31 @@ import {
   EVENT_SCHEMA,
   PAGE_SCHEMA,
   REMOVAL_SCHEMA
-} from "./chunks/chunk-7RYBK6XZ.js";
-import "./chunks/chunk-HEBUU5BO.js";
-import "./chunks/chunk-GHTB75QG.js";
+} from "./chunks/chunk-ORUT6EH7.js";
+import "./chunks/chunk-HBRUDYJ6.js";
+import "./chunks/chunk-DM442DOL.js";
 import {
   AUDIT_RECORD_SCHEMA,
   BRICK_CATALOGUE_SCHEMA,
   COST_LINE_SCHEMA,
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-AFOVGCRD.js";
-import "./chunks/chunk-6ZTRXR7C.js";
-import "./chunks/chunk-UE6UUMRP.js";
+} from "./chunks/chunk-W3MN3QHF.js";
+import "./chunks/chunk-4IO5PUE2.js";
+import "./chunks/chunk-F7GRSL42.js";
 import {
   jsonSchemaValidator,
   validator
-} from "./chunks/chunk-T2TMOIKD.js";
+} from "./chunks/chunk-ZGFACF4U.js";
 import {
   _enum,
   boolean,
   literal,
   object,
   string
-} from "./chunks/chunk-LOQLGI5M.js";
-import "./chunks/chunk-QQIVT27X.js";
-import "./chunks/chunk-Y2ITSI22.js";
-import "./chunks/chunk-QCRHH557.js";
+} from "./chunks/chunk-LEZSY4BA.js";
+import "./chunks/chunk-6GBB52D5.js";
+import "./chunks/chunk-H4NTUNNK.js";
+import "./chunks/chunk-N6F4JNKY.js";
 
 // src/internal/schema/facts.ts
 var actorId = string().min(1).max(EVENT_LIMITS.actorId).describe("An actor id on the same event.");

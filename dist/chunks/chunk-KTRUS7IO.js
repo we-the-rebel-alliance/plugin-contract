@@ -1,30 +1,30 @@
-// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.10.1. Built by scripts/build.mjs; do not edit.
 import {
   verifyGrant
-} from "./chunk-DJBLJXSZ.js";
+} from "./chunk-P3RMEKLQ.js";
 import {
   acceptAnswer
-} from "./chunk-PLMMCH2Q.js";
+} from "./chunk-VPWH4MSZ.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-CSFD2ARU.js";
+} from "./chunk-GOE6DSF2.js";
 import {
   canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest,
   resolveSourceCategory
-} from "./chunk-3WTNO4I6.js";
+} from "./chunk-E5YCZE5E.js";
 import {
   paramSchemaProblems
-} from "./chunk-RH6UXNGC.js";
+} from "./chunk-CFWYNKDF.js";
 import {
   checkOutput
-} from "./chunk-QQR5Z7PL.js";
+} from "./chunk-UQKZFH5Z.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -38,14 +38,14 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-7RYBK6XZ.js";
+} from "./chunk-ORUT6EH7.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-GHTB75QG.js";
+} from "./chunk-DM442DOL.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -54,27 +54,27 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-AFOVGCRD.js";
+} from "./chunk-W3MN3QHF.js";
 import {
   aliasProblem,
   isAlias
-} from "./chunk-6ZTRXR7C.js";
+} from "./chunk-4IO5PUE2.js";
 import {
   isTraceparent
-} from "./chunk-UE6UUMRP.js";
+} from "./chunk-F7GRSL42.js";
 import {
   fromJSONSchema
-} from "./chunk-LOQLGI5M.js";
+} from "./chunk-LEZSY4BA.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
   OPENCODE_RANGE,
   SOURCE_CATEGORIES,
   hostInRange
-} from "./chunk-QQIVT27X.js";
+} from "./chunk-6GBB52D5.js";
 import {
   secretKinds
-} from "./chunk-Y2ITSI22.js";
+} from "./chunk-H4NTUNNK.js";
 
 // src/conformance.ts
 import { resolve as resolve2 } from "node:path";

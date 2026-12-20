@@ -1,7 +1,7 @@
-// @we-the-rebel-alliance/plugin-contract 0.10.0. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.10.1. Built by scripts/build.mjs; do not edit.
 import {
   validator
-} from "./chunk-T2TMOIKD.js";
+} from "./chunk-ZGFACF4U.js";
 import {
   _enum,
   array,
@@ -11,7 +11,7 @@ import {
   record,
   strictObject,
   string
-} from "./chunk-LOQLGI5M.js";
+} from "./chunk-LEZSY4BA.js";
 
 // src/presentation/schema.ts
 var line = (max) => string().min(1).max(max).regex(/^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/u).refine((s) => s.trim() === s);
