@@ -50,7 +50,7 @@ companion order is:
 2. Hosts accept the strict resource-token body `{ audience, account, sessionID?, project? }`, confirm
    `project`/`project_role` responses, supply the extended host principal, and optionally register the neutral service
    bridge `Symbol.for("opencode.plugin.services")` with host capabilities.
-3. `plugin-contract` ships this wave as the next compatible minor (`0.10.0`) with the recorded conformance fixtures
+3. `plugin-contract` ships this wave as the next compatible minor at the programme release stage, with the recorded conformance fixtures
    (`principals`, `resourceToken`, `service`) and rebuilt `dist/` and schema bundle.
 4. Service plugins and hosts feature-detect the new fields, run `plugin-kit conformance` with the new fixture sections,
    and pin the new tag together; the OpenCode baseline stays `>=2.5.1 <2.7.0` with `2.6.4` tested.
