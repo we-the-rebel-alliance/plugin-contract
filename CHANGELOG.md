@@ -13,6 +13,7 @@ as it applies before 1.0: while `0.x`, a minor release may break, so plugins and
 - **Wire versioning, migration and release plan (`#219`):** documents the additive manifest wire v1 policy, cv 2 claim version and `resource+jwt` typ, `deny_unknown_fields` rollout order, companion release order, migration checklist and rollback pin; updates contract, credentials, register, manifest, telemetry, conformance, service reference docs and the service module in the site nav. Package version and release tags remain for the programme release stage.
 - **Telemetry redaction of undeclared input keys (`#206`):** `plugin.refused@1` no longer stores undeclared input key names (as typed or short form); it records only metadata `unknown_key_count`, so a caller that mistypes a secret as a key name cannot leak it into the spool, audit or cost path.
 - **Host-gated `INPUT_INVALID` friction nudge (`#207`):** the second-consecutive-`INPUT_INVALID` next step names `report_friction` only when the host's tool list exposes it, and otherwise uses generic wording that stands without that tool.
+- **JSON-safe handler answers (`#223`):** handler answers, plans and commit replays are normalised to JSON semantics before output validation: undefined object properties are omitted, undefined array entries become null, a top-level undefined becomes null, and values JSON cannot carry (BigInt, cycles) refuse with `SCHEMA_VIOLATION`. Adds `test/json-output.test.ts`.
 
 ## [0.10.0] - 2026-12-20
 

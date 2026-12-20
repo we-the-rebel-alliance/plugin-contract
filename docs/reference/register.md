@@ -164,7 +164,10 @@ The register resolves the account through the `accounts` module before the handl
 - The handler receives the resolved alias as `call.account`, and the input without the selector.
 
 The input is checked against the handler's schema (`INPUT_INVALID`), the answer against its output schema
-(`SCHEMA_VIOLATION`). A schema with `additionalProperties: false` also refuses an unknown key. After a second consecutive
+(`SCHEMA_VIOLATION`). A handler's answer, for a plan method as for any other, is normalised to JSON semantics before
+validation: undefined object properties are omitted, undefined array entries become null, a top-level undefined
+becomes null, and a value JSON cannot carry is `SCHEMA_VIOLATION`. A schema with `additionalProperties: false` also
+refuses an unknown key. After a second consecutive
 `INPUT_INVALID` on the same `(session, method)`, `register` appends a concise `Next step` nudge; it names the shared
 `report_friction` tool only when the host's tool list (`ctx.tool.list`) exposes it, and otherwise says to report the
 friction to the plugin's maintainers without naming a tool the host may not have (#207). `PERMISSION_DENIED` never
