@@ -121,6 +121,10 @@ One top-level `capabilities` key in the plugin's `package.json`. It is read **fr
 validated strictly, and hashed (`sha256:` of canonical JSON). A grant stores the hash, so a changed manifest asks the person
 again. Nothing said over RPC is trusted as a manifest.
 
+A package may also ship [presentation.v1.json](presentation.md) beside the manifest for connection screens and artwork.
+It references manifest icons by index. Updating display copy leaves the grant hash unchanged. The host still checks
+the installed package, discovers methods and verifies the selected account. Display metadata has no authority.
+
 ```json
 "capabilities": {
   "version": 1,
@@ -535,6 +539,7 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 | `bus` | plugin | typed `changed`, `status`, `account` emitters |
 | `credentials` | plugin | host-neutral `resourceToken(audience)`, `connectorToken(kind)`, host-asserted principal types and hosted workspace credentials |
 | `grant` | plugin | action-grant verifier (#40) |
+| `presentation` | both | optional display metadata and connection screens, independent of the manifest wire version |
 | `sign-in` | app | the five-call client over OpenCode's `/api/integration`: methods, attempts, device code and the fake OpenCode |
 | `read`, `act` | app | fenced reads and actions, through the catalogue or embedded |
 | `audit` | app | what each installed plugin may read and do for a person, with the grant behind it, and its Markdown report |

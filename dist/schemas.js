@@ -1,7 +1,11 @@
 // @we-the-rebel-alliance/plugin-contract 0.9.1. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-GPBCYWRR.js";
 import {
   HINT_SCHEMA
 } from "./chunks/chunk-4XU2HEZC.js";
+import {
+  PRESENTATION_SCHEMA
+} from "./chunks/chunk-5BQ2C3FN.js";
 import {
   AUDIT_SCHEMA
 } from "./chunks/chunk-AZGX43SN.js";
@@ -83,6 +87,7 @@ var FACT_SCHEMAS = {
 
 // src/schemas.ts
 var SCHEMAS = [
+  PRESENTATION_SCHEMA,
   MANIFEST_SCHEMA,
   jsonSchemaValidator("events.event", EVENT_SCHEMA),
   jsonSchemaValidator("events.page", PAGE_SCHEMA),

@@ -14,6 +14,7 @@ import { contractLinkFindings } from "./contract-links.ts"
 import { missingDocFiles } from "./docs.ts"
 import { forbiddenFindings } from "./forbidden.ts"
 import { packageFindings, sumsFindings } from "./package-rules.ts"
+import { presentationFindings } from "./presentation.ts"
 import { readPlugin } from "./plugin.ts"
 import { print } from "./output.ts"
 import type { CommandContext, Finding } from "./types.ts"
@@ -40,6 +41,7 @@ export async function checkPlugin(context: CommandContext, options: { readonly h
   findings.push(...contractLinkFindings(context.dir))
   findings.push(...forbiddenFindings(context.dir))
   findings.push(...packageFindings(context.dir, plugin.package))
+  findings.push(...presentationFindings(plugin))
   findings.push(...sumsFindings(context.dir))
   findings.push(...bundledFindings(context.dir))
   return sortFindings(findings)

@@ -118,6 +118,7 @@ nav:
           - bus: reference/bus.md
           - credentials: reference/credentials.md
           - grant: reference/grant.md
+          - presentation: reference/presentation.md
           - sign-in: reference/sign-in.md
           - outputs: reference/outputs.md
           - read: reference/read.md
