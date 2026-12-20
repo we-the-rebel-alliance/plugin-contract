@@ -39,8 +39,8 @@ inside its declared prior or current range, and every other rule still applies. 
 plugins upgrade onto the `2.6.4` baseline.
 
 A private repository cannot be read with that token. A row whose repository is named in
-`.github/supported-private.json`, with a reason, is skipped with a `SUPPORTED.private` warning. The file currently names
-`docusign-plugin`; remove the entry when its repository becomes public. An entry with no row fails, so the list cannot
+`.github/supported-private.json`, with a reason, is skipped with a `SUPPORTED.private` warning. Remove an entry when its repository
+becomes public. An entry with no row fails, so the list cannot
 go stale.
 
 The job runs on a pull request that touches `SUPPORTED.md`, `src/kit/supported.ts`, `scripts/supported-check.mjs` or the
