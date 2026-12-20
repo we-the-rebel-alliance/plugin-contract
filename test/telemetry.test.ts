@@ -68,7 +68,7 @@ const SAMPLE: Readonly<Record<string, unknown>> = {
   problem_code: "invalid_type",
   problem_path: "/cursor",
   problem_count: 1,
-  unknown_keys: ["extra"],
+  unknown_key_count: 2,
   state: "ready",
   reason: "the provider answered",
 }

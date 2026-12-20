@@ -72,8 +72,12 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | `T1.replay-safe` | replaying a completed `planId` commit returns the first result idempotently without re-executing |
 | `T1.grant-alias` | a grant for one account alias allows that alias's MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that asks is a finding and never a hang; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a bare tool operation |
 | `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, and a cursor does not cross accounts |
-| `T1.telemetry` | every event the run wrote validates against the contract's and plugin's catalogues (§19), every record carries a valid W3C `traceparent`, every call left its `<name>@1` event, every act and refusal left a verified chained `audit.record@1` whose `actor` and `on_behalf_of` match the host-asserted principal, a ready account left its `account.signed_in@1` event, and no line carries a secret |
-| `T1.unsupported-host` | a release outside `>=2.6.4 <2.7.0` is refused with `HOST_UNTESTED` and a next step |
+| `T1.telemetry` | every event the run wrote validates against the contract's and plugin's catalogues (§19), every record carries a valid W3C `traceparent`, every call left its `<name>@1` event, every act and refusal left a verified chained `audit.record@1` whose `actor`, `on_behalf_of` (absent for agent-initiated), `agent_id`, `project_id`, `project_role`, grants and trace ids match the host-asserted principal, `cost.line@2` payer/agent/session/org match, plugin-event metadata matches, a ready account left its `account.signed_in@1` event, and no line carries a secret |
+| `T1.principal-claims` | recorded `principals` cases boot the host with person, personal-agent, org-shared-agent, project-scoped and grant-bound principals and run the same derivation checks |
+| `T1.claim-contract` | recorded `resourceToken.claims` state a positive claim version (`2` when project claims are used), a `resource+jwt` type, `denyUnknownFields: true` and only published claim names |
+| `T1.resource-token-project` | recorded project-scoped `resourceToken` cases replay over the sealed bridge and HTTP JSON/SSE wires with parity, requiring confirmed bound-project tokens and coded refusals with no wider or standalone fallback |
+| `T1.service-declarations` | recorded `service.cases` replay stable `agt` + address identity tickets, renewal, identity/project mismatch refusal and clean `HOST_UNTESTED` when a required host capability is absent |
+| `T1.unsupported-host` | a release outside `>=2.5.1 <2.7.0` is refused with `HOST_UNTESTED` and a next step |
 
 T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
 `dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.6.4 host: it creates a session, prompts once so the
@@ -196,7 +200,26 @@ needs one says so:
     "identifiers": [{ "method": "post", "path": ["name"] }],
     "calls": [{ "method": "post", "ask": "denied", "expect": { "code": "PERMISSION_DENIED" } }]
   },
-  "pinned": { "events_list": "41 of 44 sessions call it" }
+  "pinned": { "events_list": "41 of 44 sessions call it" },
+  "principals": [
+    { "label": "person", "principal": { "actor": { "kind": "person", "id": "acc_1" } } },
+    { "label": "agent for owner", "principal": { "actor": { "kind": "agent", "id": "agt_1" }, "onBehalfOf": { "kind": "person", "id": "acc_1" }, "owner": { "kind": "account", "id": "acc_1" }, "project": "prj_1", "projectRole": "edit", "grantId": "grn_1", "grantRev": 1, "claimsVersion": 2 } },
+    { "label": "agent-initiated", "principal": { "actor": { "kind": "agent", "id": "agt_1" }, "onBehalfOf": null, "owner": { "kind": "account", "id": "acc_1" }, "grants": [{ "grantId": "grn_1", "grantRev": 1 }], "claimsVersion": 2 } }
+  ],
+  "resourceToken": {
+    "claims": { "version": 2, "typ": "resource+jwt", "denyUnknownFields": true, "fields": ["sub", "agt", "on_behalf_of", "project", "project_role", "cv", "grants"] },
+    "cases": [
+      { "label": "bound project", "request": { "audience": "artifacts", "project": "prj_1" }, "broker": { "projectRole": "edit", "expiresAt": 1800000600 }, "expect": { "ok": true, "project": "prj_1", "projectRole": "edit" } },
+      { "label": "unauthorised project", "request": { "audience": "artifacts", "project": "prj_2" }, "broker": { "ok": false, "code": "PERMISSION_DENIED" }, "expect": { "ok": false, "code": "PERMISSION_DENIED" } }
+    ]
+  },
+  "service": {
+    "cases": [
+      { "label": "ticket", "request": { "service": "messaging", "address": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800000600 }, "expect": { "ok": true, "expiresAt": 1800000600 } },
+      { "label": "renewal", "request": { "service": "messaging", "address": "assistant", "agent": "agt_1" }, "broker": { "expiresAt": 1800001200 }, "renew": true, "expect": { "ok": true, "expiresAt": 1800001200 } },
+      { "label": "unsupported host", "request": { "service": "messaging", "address": "assistant", "agent": "agt_1" }, "host": { "protocol": 1, "capabilities": ["service.ticket@1"] }, "broker": {}, "expect": { "ok": false, "code": "HOST_UNTESTED" } }
+    ]
+  }
 }
 ```
 

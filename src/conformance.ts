@@ -31,6 +31,7 @@ import { error, isOk, warning, type ConformanceReport, type Finding } from "./in
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
 import { refusalFindings } from "./internal/conformance/shortfalls.ts"
+import { resourceTokenFindings, serviceDeclarationFindings } from "./internal/conformance/tokens.ts"
 import { detailFindings, eventsFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
 
 export type { ConformanceReport, Finding } from "./internal/conformance/report.ts"
@@ -67,13 +68,18 @@ export async function t1(pluginDir: string, host: string): Promise<Finding[]> {
   const installed = readInstalledManifest(directory)
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }))
   const read = readFixture(directory).fixture
-  return hostFindings(directory, installed.value.manifest, host, {
-    ...(read?.accounts?.aliases === undefined ? {} : { accounts: read.accounts.aliases }),
-    ...(read?.accounts?.real === true ? { realAccounts: true } : {}),
-    ...(typeof read?.accounts?.required?.method === "string" ? { accountMethod: read.accounts.required.method } : {}),
-    ...(read?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: read.accounts.cursors[0] }),
-    ...(read?.rpc?.inputs === undefined ? {} : { inputs: read.rpc.inputs }),
-  })
+  return [
+    ...(await hostFindings(directory, installed.value.manifest, host, {
+      ...(read?.accounts?.aliases === undefined ? {} : { accounts: read.accounts.aliases }),
+      ...(read?.accounts?.real === true ? { realAccounts: true } : {}),
+      ...(typeof read?.accounts?.required?.method === "string" ? { accountMethod: read.accounts.required.method } : {}),
+      ...(read?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: read.accounts.cursors[0] }),
+      ...(read?.rpc?.inputs === undefined ? {} : { inputs: read.rpc.inputs }),
+      ...(read?.principals === undefined ? {} : { principals: read.principals }),
+    })),
+    ...(await resourceTokenFindings(installed.value.manifest, read?.resourceToken, {})),
+    ...(await serviceDeclarationFindings(installed.value.manifest, read?.service, {})),
+  ]
 }
 
 /**
@@ -169,6 +175,11 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   findings.push(...actionFindings(manifest, fixture?.actions, { record }))
   findings.push(...(await grantFindings(manifest, fixture?.grants, { record })))
   findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc, { record }))
+  findings.push(...(await resourceTokenFindings(manifest, fixture?.resourceToken, { record })))
+  findings.push(...(await serviceDeclarationFindings(manifest, fixture?.service, { record })))
+  if (fixture?.resourceToken !== undefined) checks.add("T1.claim-contract")
+  if (manifest.audiences !== undefined || fixture?.resourceToken !== undefined) checks.add("T1.resource-token-project")
+  if (manifest.service !== undefined || fixture?.service !== undefined) checks.add("T1.service-declarations")
 
   const hosts = options.hosts ?? manifest.plugin.host.tested
   if (hosts.length === 0) {
@@ -182,6 +193,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
       ...(typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {}),
       ...(fixture?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: fixture.accounts.cursors[0] }),
       ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
+      ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
     })
     findings.push(...inspection.findings)
     for (const check of inspection.checks ?? []) checks.add(check)

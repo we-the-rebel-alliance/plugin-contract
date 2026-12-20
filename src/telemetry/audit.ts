@@ -24,6 +24,12 @@ export interface AuditResource {
   readonly id: string
 }
 
+/** One grant binding recorded on an audit row (`grant_id` + `grant_rev`). */
+export interface AuditGrantBinding {
+  readonly grant_id: string
+  readonly grant_rev: number
+}
+
 /** A hash-chained audit row before `hash` is computed. */
 export interface AuditRecordInput {
   readonly chain: string
@@ -31,6 +37,14 @@ export interface AuditRecordInput {
   readonly at: string
   readonly actor: AuditPrincipal
   readonly on_behalf_of?: AuditPrincipal | null | undefined
+  readonly agent_id?: string | null | undefined
+  readonly project_id?: string | null | undefined
+  readonly project_role?: "owner" | "manage" | "edit" | "view" | null | undefined
+  readonly session_id?: string | null | undefined
+  readonly turn_id?: string | null | undefined
+  readonly ask_id?: string | null | undefined
+  readonly grants?: readonly AuditGrantBinding[] | null | undefined
+  readonly claims_version?: number | null | undefined
   readonly action: string
   readonly resource: AuditResource
   readonly outcome: "allowed" | "denied" | "failed"
@@ -46,6 +60,14 @@ export interface AuditRecord {
   readonly at: string
   readonly actor: AuditPrincipal
   readonly on_behalf_of?: AuditPrincipal | null | undefined
+  readonly agent_id?: string | null | undefined
+  readonly project_id?: string | null | undefined
+  readonly project_role?: "owner" | "manage" | "edit" | "view" | null | undefined
+  readonly session_id?: string | null | undefined
+  readonly turn_id?: string | null | undefined
+  readonly ask_id?: string | null | undefined
+  readonly grants?: readonly AuditGrantBinding[] | null | undefined
+  readonly claims_version?: number | null | undefined
   readonly action: string
   readonly resource: AuditResource
   readonly outcome: "allowed" | "denied" | "failed"
@@ -73,12 +95,25 @@ const principalSchema = z.strictObject({
   id: z.string().min(1),
 })
 
+const grantBindingSchema = z.strictObject({
+  grant_id: z.string().min(1),
+  grant_rev: z.number().int().min(0),
+})
+
 const auditRecordZod = z.strictObject({
   chain: z.string().min(1),
   seq: z.number().int().min(1),
   at: z.string().regex(AT_PATTERN, { error: "must be an RFC 3339 UTC timestamp" }).refine(isEventTime, { error: "must be a valid instant" }),
   actor: principalSchema,
   on_behalf_of: principalSchema.nullable().optional(),
+  agent_id: z.string().min(1).nullable().optional(),
+  project_id: z.string().min(1).nullable().optional(),
+  project_role: z.enum(["owner", "manage", "edit", "view"]).nullable().optional(),
+  session_id: z.string().min(1).nullable().optional(),
+  turn_id: z.string().min(1).nullable().optional(),
+  ask_id: z.string().min(1).nullable().optional(),
+  grants: z.array(grantBindingSchema).nullable().optional(),
+  claims_version: z.number().int().min(1).nullable().optional(),
   action: z.string().regex(ACTION_PATTERN, { error: "must be a dotted lowercase action such as plugin.demo.send" }),
   resource: z.strictObject({ type: z.string().min(1), id: z.string().min(1) }),
   outcome: z.enum(["allowed", "denied", "failed"]),

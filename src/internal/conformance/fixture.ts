@@ -19,11 +19,92 @@
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import type { HostPrincipal } from "../../credentials.ts"
 import type { RecordedAccounts } from "./accounts.ts"
 import type { RecordedSource } from "../events-conformance.ts"
 import type { RecordedEvents } from "./status.ts"
 import type { RecordedRefusal } from "./shortfalls.ts"
 import type { RecordedGrants, RecordedRpc } from "./grants.ts"
+
+/** One recorded host-principal scenario (#218). */
+export interface RecordedPrincipalCase {
+  readonly label?: string | undefined
+  readonly principal: HostPrincipal
+}
+
+/** One recorded project-scoped resource-token broker case (#218). */
+export interface RecordedResourceTokenCase {
+  readonly label?: string | undefined
+  readonly request: {
+    readonly audience: string
+    readonly project?: string | undefined
+    readonly account?: string | undefined
+    readonly sessionID?: string | undefined
+  }
+  readonly broker: {
+    readonly ok?: boolean | undefined
+    readonly code?: string | undefined
+    readonly status?: number | undefined
+    readonly project?: string | null | undefined
+    readonly projectRole?: string | undefined
+    readonly expiresAt?: number | undefined
+  }
+  readonly expect: {
+    readonly ok: boolean
+    readonly code?: string | undefined
+    readonly project?: string | undefined
+    readonly projectRole?: string | undefined
+  }
+}
+
+/** Recorded project-request cases and claim-contract expectations (#218). */
+export interface RecordedResourceTokens {
+  readonly claims?: {
+    readonly version?: unknown
+    readonly typ?: unknown
+    readonly fields?: readonly unknown[] | undefined
+    readonly denyUnknownFields?: unknown
+  } | undefined
+  readonly cases?: readonly RecordedResourceTokenCase[] | undefined
+}
+
+/** One recorded service-embedding ticket case (#218). */
+export interface RecordedServiceCase {
+  readonly label?: string | undefined
+  readonly request: {
+    readonly service: string
+    readonly address: string
+    readonly agent: string
+    readonly project?: string | undefined
+    readonly scope?: string | undefined
+  }
+  readonly host?: {
+    readonly protocol?: number | undefined
+    readonly capabilities?: readonly string[] | undefined
+  } | undefined
+  readonly broker: {
+    readonly ok?: boolean | undefined
+    readonly code?: string | undefined
+    readonly status?: number | undefined
+    readonly service?: string | undefined
+    readonly address?: string | undefined
+    readonly agent?: string | undefined
+    readonly project?: string | null | undefined
+    readonly expiresAt?: number | undefined
+  }
+  readonly renew?: boolean | undefined
+  readonly expect: {
+    readonly ok: boolean
+    readonly code?: string | undefined
+    readonly project?: string | undefined
+    readonly expiresAt?: number | undefined
+  }
+}
+
+/** Recorded service declaration and ticket lifecycle cases (#218). */
+export interface RecordedServiceDeclarations {
+  readonly cases?: readonly RecordedServiceCase[] | undefined
+}
 
 /** One recorded action: the preview it answered and the commit it ran. */
 export interface RecordedAction {
@@ -45,6 +126,9 @@ export interface Fixture {
   readonly grants?: RecordedGrants | undefined
   readonly rpc?: RecordedRpc | undefined
   readonly pinned?: Readonly<Record<string, unknown>> | undefined
+  readonly principals?: readonly RecordedPrincipalCase[] | undefined
+  readonly resourceToken?: RecordedResourceTokens | undefined
+  readonly service?: RecordedServiceDeclarations | undefined
 }
 
 /** The fixture, or why it cannot be read. `absent` is not an error: a check says what it needs. */

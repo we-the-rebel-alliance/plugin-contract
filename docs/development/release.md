@@ -39,3 +39,23 @@ node scripts/release.mjs --dry-run
 
 The `CHANGELOG.md` section lists the features and fixes the release ships. [CI](ci.md) describes the gate the tagged
 commit must pass.
+
+## Principal, project and service-declaration wave plan
+
+The wave (#206, #207, #215-#219) stays in the `Unreleased` changelog section until the programme's release stage. Its
+companion order is:
+
+1. Identity mints the additive claim version (`cv: 2`) with `agt`, asker `on_behalf_of`, `project`, `project_role`,
+   `grant_id`/`grant_rev` and `grants`, and accepts project-scoped host requests.
+2. Hosts accept the strict resource-token body `{ audience, account, sessionID?, project? }`, confirm
+   `project`/`project_role` responses, supply the extended host principal, and optionally register the neutral service
+   bridge `Symbol.for("opencode.plugin.services")` with host capabilities.
+3. `plugin-contract` ships this wave as the next compatible minor (`0.10.0`) with the recorded conformance fixtures
+   (`principals`, `resourceToken`, `service`) and rebuilt `dist/` and schema bundle.
+4. Service plugins and hosts feature-detect the new fields, run `plugin-kit conformance` with the new fixture sections,
+   and pin the new tag together; the OpenCode baseline stays `>=2.5.1 <2.7.0` with `2.6.4` tested.
+5. `normal-deploy` refreshes the BOM pins after the companion releases, and the programme's integration suite runs the
+   Metal, Identity, plugin-contract and service-plugin round trip before any beta tag.
+
+Rollback is a pin back to `v0.9.0`: all new manifest and credential fields are additive, and a host without project
+support refuses project requests without issuing a wider token.

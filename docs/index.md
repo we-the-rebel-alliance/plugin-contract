@@ -42,7 +42,8 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 - [telemetry](reference/telemetry.md): the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool.
 - [cursor](reference/cursor.md): the opaque cursor, bound to plugin, source, account and scope.
 - [bus](reference/bus.md): typed `changed`, `status` and `account` nudges, and the reader that decodes them.
-- [credentials](reference/credentials.md): host-neutral `resourceToken(audience)` and `connectorToken(kind)` credential access across managed hosts and standalone OpenCode.
+- [credentials](reference/credentials.md): host-neutral `resourceToken(audience, { project? })` and `connectorToken(kind)` credential access, host-asserted principal, across managed hosts and standalone OpenCode.
+- [service](reference/service.md): host-neutral service-embedding declarations and stable-identity service tickets for embedded service plugins.
 - [grant](reference/grant.md): the host-signed, single-use action grant, its signer, verifier and codes.
 - [hints](reference/hints.md): the generic hint file a source may ship for a model-based consumer.
 - [schemas](reference/schemas.md): every JSON Schema the package publishes, by name.

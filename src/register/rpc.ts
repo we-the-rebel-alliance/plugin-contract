@@ -343,7 +343,7 @@ async function invoke(
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true
-    recordCallOutcome(environment, trace.sessionID, entry.name, undefined)
+    await recordCallOutcome(environment, trace.sessionID, entry.name, undefined)
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed })
     return answer
   } catch (error) {
@@ -351,7 +351,7 @@ async function invoke(
     const own = refusalOf(error)
     const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.")
     const problem = inputProblemOf(rawFailure)
-    const failure = recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure)
+    const failure = await recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure)
     if (!recorded) {
       try {
         environment.telemetry.record({

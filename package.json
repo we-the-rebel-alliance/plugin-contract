@@ -114,6 +114,10 @@
       "types": "./dist/presentation.d.ts",
       "default": "./dist/presentation.js"
     },
+    "./service": {
+      "types": "./dist/service.d.ts",
+      "default": "./dist/service.js"
+    },
     "./sign-in": {
       "types": "./dist/sign-in.d.ts",
       "default": "./dist/sign-in.js"

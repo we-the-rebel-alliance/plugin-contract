@@ -20,6 +20,15 @@ export type HostPrincipalSource =
   | HostPrincipal
   | ((input: { readonly sessionID: string; readonly agent: string; readonly messageID: string }) => HostPrincipal | undefined | Promise<HostPrincipal | undefined>)
 
+/** One tool the host lists, as much as the friction nudge gate reads (#207). */
+export interface HostToolEntry {
+  readonly id?: unknown
+  readonly name?: unknown
+}
+
+/** Reads the host's currently registered tools, when the host exposes them. */
+export type HostToolList = () => Promise<readonly HostToolEntry[]>
+
 /** The environment one call runs in, resolved once by `register`. */
 export interface CallEnvironment {
   readonly name: string
@@ -44,6 +53,8 @@ export interface CallEnvironment {
   readonly integration?: ResourceTokenIntegrationContext | undefined
   /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
   readonly principal?: HostPrincipalSource | undefined
+  /** Host tool list reader, when the host exposes one, for host-gated friction wording (#207). */
+  readonly hostTools?: HostToolList | undefined
   /** Consecutive `INPUT_INVALID` count per `(session, method)` for second-error friction nudges. */
   readonly consecutiveInputInvalid: Map<string, number>
 }
@@ -62,6 +73,7 @@ export function prepare(
   options?: Readonly<Record<string, unknown>> | undefined,
   integration?: ResourceTokenIntegrationContext | undefined,
   principal?: HostPrincipalSource | undefined,
+  hostTools?: HostToolList | undefined,
 ): CallEnvironment {
   return {
     name: manifest.plugin.name,
@@ -77,19 +89,36 @@ export function prepare(
     options,
     integration,
     principal,
+    hostTools,
     consecutiveInputInvalid: new Map(),
   }
 }
 
 const INPUT_INVALID_TRACK_LIMIT = 1000
 
+/** True when the host currently exposes a tool named `tool` (or a namespaced form ending in `_<tool>`). */
+async function hostOffersTool(environment: CallEnvironment, tool: string): Promise<boolean> {
+  if (environment.hostTools === undefined) return false
+  try {
+    const entries = await environment.hostTools()
+    return entries.some((entry) => {
+      const id = typeof entry.id === "string" ? entry.id : undefined
+      const name = typeof entry.name === "string" ? entry.name : undefined
+      return [id, name].some((value) => value === tool || value === `tools.${tool}` || (value !== undefined && value.endsWith(`_${tool}`)))
+    })
+  } catch {
+    return false
+  }
+}
+
 /**
  * Track consecutive `INPUT_INVALID` refusals per `(session, method)` and append the concise friction nudge on the
- * second consecutive `INPUT_INVALID`. Never modifies `PERMISSION_DENIED`.
+ * second consecutive `INPUT_INVALID`, naming `report_friction` only when the host exposes that tool (#207). Never
+ * modifies `PERMISSION_DENIED`.
  */
-export function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): undefined
-export function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Refusal
-export function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal | undefined): Refusal | undefined {
+export async function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): Promise<undefined>
+export async function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Promise<Refusal>
+export async function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal | undefined): Promise<Refusal | undefined> {
   if (sessionID === "" || sessionID === "unknown") return failure
   const key = `${sessionID}\0${method}`
   if (failure === undefined || failure.code !== "INPUT_INVALID") {
@@ -102,7 +131,8 @@ export function recordCallOutcome(environment: CallEnvironment, sessionID: strin
     if (oldest !== undefined) environment.consecutiveInputInvalid.delete(oldest)
   }
   environment.consecutiveInputInvalid.set(key, next)
-  return next >= 2 ? withFrictionNudge(failure) : failure
+  if (next < 2) return failure
+  return withFrictionNudge(failure, { hostOffersReportFriction: await hostOffersTool(environment, "report_friction") })
 }
 
 /** Resolve the host-asserted principal for a call, strictly from the host context. */
@@ -133,7 +163,7 @@ function checkedInput(entry: MethodEntry, raw: unknown): { readonly input: Recor
           code: "unrecognized_keys",
           path: "/",
           count: 1,
-          unknownKeys: ["account"],
+          unknownKeyCount: 1,
         }),
       )
     }
@@ -153,7 +183,7 @@ function checkedInput(entry: MethodEntry, raw: unknown): { readonly input: Recor
       throw new RegisterError(
         attachInputProblem(
           refusal("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one."),
-          { code: "unrecognized_keys", path: "/", count: 1, unknownKeys: ["account"] },
+          { code: "unrecognized_keys", path: "/", count: 1, unknownKeyCount: 1 },
         ),
       )
     }
@@ -256,6 +286,17 @@ function containsSecretValue(value: unknown, secret: string): boolean {
   }
 }
 
+/**
+ * `accounts.attribution.kind: "on_behalf_of"` is satisfied for person-initiated agent-for-person calls (asker
+ * `onBehalfOf`) and direct person calls (`actor.kind === "person"`). Agent-initiated/unattended calls carry no asker
+ * and fail closed (#215).
+ */
+function attributionSatisfied(principal: HostPrincipal | undefined): boolean {
+  if (principal === undefined) return false
+  if (principal.onBehalfOf !== undefined && principal.onBehalfOf !== null && principal.onBehalfOf.id.trim() !== "") return true
+  return principal.actor?.kind === "person" && typeof principal.actor.id === "string" && principal.actor.id.trim() !== ""
+}
+
 function credentialRefusal(problem: string): Refusal {
   const stripped = problem.replace(/^NEEDS_SIGN_IN:\s*/, "")
   const nextMatch = /\.\s*Next step:\s*(.+)$/s.exec(stripped)
@@ -291,7 +332,7 @@ export async function execute(
   if (
     environment.manifest.accounts?.attribution?.kind === "on_behalf_of" &&
     entry.item.class !== "read" &&
-    (hostPrincipal?.onBehalfOf === undefined || hostPrincipal.onBehalfOf === null || hostPrincipal.onBehalfOf.id.trim() === "")
+    !attributionSatisfied(hostPrincipal)
   ) {
     throw new RegisterError(
       refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal."),
@@ -332,6 +373,7 @@ export async function execute(
             integration: environment.integration,
             sessionID: tokenOptions?.sessionID ?? call.sessionID,
             account: tokenOptions?.account ?? prepared.account,
+            ...(tokenOptions?.project === undefined ? {} : { project: tokenOptions.project }),
             traceparent: tokenOptions?.traceparent ?? call.traceparent,
             ...(tokenOptions?.tracestate !== undefined ? { tracestate: tokenOptions.tracestate } : call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),

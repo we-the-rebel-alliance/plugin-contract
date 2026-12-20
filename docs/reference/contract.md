@@ -51,7 +51,7 @@ Node built-ins.
 
 The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
-`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.6.4 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor).
+`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.5.1 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor).
 
 ## 1. Principles
 
@@ -134,7 +134,7 @@ the installed package, discovers methods and verifies the selected account. Disp
     "summary": "Gmail, Calendar, Drive, Docs and Sheets.",
     "vendor": { "id": "google", "name": "Google", "domain": "google.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.6.4 <2.7.0", "tested": ["2.6.4"] }
+    "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
   },
   "accounts": {
     "via": "integration",
@@ -179,6 +179,7 @@ the installed package, discovers methods and verifies the selected account. Disp
 | `plugin` | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. Replaces the old `opencode` and app-specific keys. |
 | `accounts` | How accounts work (§5). Absent: the plugin signs in to nothing. |
 | `audiences` | Optional. Up to 16 target audience names (`^[a-z][a-z0-9._-]{0,63}$`) that `call.resourceToken(audience)` may request. |
+| `service` | Optional host-neutral service-embedding declaration: `protocol: 1`, declared `capabilities` (`ticket`, `renewal`, `wake`, `delivery`, `narrow`, `announcement`) and optional required host `requires` capabilities (#217). |
 | `egress` | Optional. The hosts the plugin calls, and the authorisation server a sign-in uses, for a host to review and later enforce. Absent: the plugin declares none. |
 | `options` | JSON Schema of the plugin's options. Titles and descriptions double as form labels. Must include `access`; must include `accounts` when `accounts` is declared; may include `allowUntestedHost`. |
 | `methods` | Every callable: contract methods, plugin tools and pass-through MCP tools (`mcp:<tool>` or `mcp:*`) (§6). |
@@ -235,7 +236,11 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   plugin and lists them again, as it does for a plugin that declares nothing. An event on another plugin clears no
   listing here.
 - **Attribution** (`accounts.attribution`): optional `{ kind: "on_behalf_of", header?: "<header>" }`. When declared,
-  non-read calls require a host-asserted `onBehalfOf` principal and refuse with `NEEDS_SIGN_IN` if absent.
+  non-read calls require attribution: a person-initiated agent-for-person call carries the asker `onBehalfOf`, and a
+  direct person call carries a person `actor`. An agent-initiated/unattended call has no asker and fails closed with
+  `NEEDS_SIGN_IN` (#215). A plugin cannot set or widen the host-asserted principal (`actor`, `agent`, `onBehalfOf`,
+  `owner`, `project`, `projectRole`, grants, trace ids, `org`, `plan`, `app` or `host`); supplying one in wiring is
+  `OPTIONS_INVALID`.
 - **Permissions:** resources are `<alias>:<operation>`; MCP tools are `<name>-<alias>_<tool>`. Default rules from
   `access` cover every alias with `<name>-*`.
 - **Cursors** are bound to plugin, capability, account and scope.
@@ -537,7 +542,8 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 | `telemetry` | plugin | the CloudEvents 1.0 envelope, catalogues, chained audit records, cost lines, trace propagation, OTLP codec and local spool |
 | `cursor` | plugin | bound cursor codec |
 | `bus` | plugin | typed `changed`, `status`, `account` emitters |
-| `credentials` | plugin | host-neutral `resourceToken(audience)`, `connectorToken(kind)`, host-asserted principal types and hosted workspace credentials |
+| `credentials` | plugin | host-neutral `resourceToken(audience, { project? })`, `connectorToken(kind)`, host-asserted principal types and hosted workspace credentials |
+| `service` | plugin | host-neutral service-embedding declarations and stable-identity service tickets (#217) |
 | `grant` | plugin | action-grant verifier (#40) |
 | `presentation` | both | optional display metadata and connection screens, independent of the manifest wire version |
 | `sign-in` | app | the five-call client over OpenCode's `/api/integration`: methods, attempts, device code and the fake OpenCode |
@@ -575,13 +581,29 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
   `capabilities.telemetry` brick catalogue); every method call carries a W3C `traceparent` and leaves its
   `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` event; every act and refusal leaves a
   chained `audit.record@1`; a ready account leaves its `account.signed_in@1` event; and no event carries a secret or
-  undeclared field.
+  undeclared field. Audit `actor`, `on_behalf_of` (absent for agent-initiated), `agent_id`, `project_id`,
+  `project_role`, `grants`, `claims_version` and trace ids, `cost.line@2` payer/agent/session/org and plugin-event
+  `agent_id`/`project_id`/`project_role` derive strictly from the host-asserted principal (#215, #218).
+- **T1.principal-claims:** recorded `principals` cases boot the host with person, personal-agent, org-shared-agent,
+  project-scoped and grant-bound principals and check the derived audit, cost and telemetry fields, including absence
+  of `on_behalf_of` for agent-initiated calls.
+- **T1.claim-contract:** the fixture's claim block states a positive claim version (`2` when project claims are used),
+  a `resource+jwt` type, `denyUnknownFields: true` and only claims from the published set.
+- **T1.resource-token-project:** recorded project-scoped `resourceToken` cases replay over the sealed bridge and HTTP
+  JSON/SSE wires with parity: bound projects return confirmed tokens, unbound/unknown/unauthorised projects refuse and
+  never fall back to a wider or standalone token, and claims stay strict.
+- **T1.service-declarations:** recorded service ticket cases replay the stable `agt` and address identity, renewal,
+  identity/project mismatch refusal and clean `HOST_UNTESTED` refusal when a required host capability is absent.
 
-## 17. Versions
+## 17. Versions and wire compatibility
 
-- **Package:** semver from `v0.0.0`. While `0.x`, a minor release may break: plugins and apps pin exact tags and move together.
-- **From `1.0.0`:** the manifest and pages only grow within wire version 1. Apps update their copy of the contract first; plugins then use the new fields.
+- **Package:** semver from `v0.0.0`. While `0.x`, a minor release may break: plugins and apps pin exact tags and move together. The principal/project/service-declaration wave is planned for the next compatible minor (`0.10.0`) at the programme release stage.
+- **Manifest wire version:** stays `1`. The `service` declaration, `audiences` project requests and new event metadata fields are additive; a host that does not read `service` ignores it, and a plugin that does not declare it is unchanged.
+- **Credential wire (`resourceToken`):** when `project` is omitted the request and answer are unchanged. When supplied, the strict HTTP body is `{ audience, account, sessionID?, project? }` with header `x-opencode-project`; unknown fields remain errors (`deny_unknown_fields` hosts). JSON and SSE answers parse identically. Hosts deploy in this order: (1) accept and validate `project` and return confirmed `project`/`project_role`; (2) plugins send project requests; (3) once every host in a deployment supports project tokens, host caches key by project. Before step (1), a project request is safely refused (`400`/`403`) and never widens.
+- **Claim contract:** token claims are versioned additively. Person-only tokens keep their shape; the wave adds `agt`, optional `on_behalf_of` (asker only), `project`, `project_role`, `grant_id`+`grant_rev` or `grants[{grant_id,grant_rev}]` and `cv: 2`. `role` keeps its org/account meaning. A verifier accepts unknown claims only after its issuer's mint is updated, and strict (`deny_unknown_fields`) token/request schemas roll out together: mint and verify must agree on the version before `cv: 2` tokens are accepted. Services fail closed on unknown restrictive grants or malformed claim combinations.
+- **Service embedding:** `service.protocol` is `1`; a host supporting a different protocol or lacking a required host capability answers `HOST_UNTESTED`. Existing service plugins migrate through a host-side adapter that registers the neutral bridge, and may run their standalone mode meanwhile.
 - **Forward compatibility:** a host ignores a field an event, a page, a removal or an action's metadata carries and its wire version does not define. The published events schemas set `additionalProperties: true` for that reason; a manifest stays strict, so a misspelt key fails where its author can fix it.
+- **Migration checklist:** (1) host principal carries `agent`, `onBehalfOf`, `owner`, `project`/`projectRole`, grants and trace ids; (2) plugins feature-detect `host.principal` and fall back to person-only behaviour; (3) hosts expose the project-scoped broker body and confirm project responses; (4) service hosts register `Symbol.for("opencode.plugin.services")` and publish capabilities; (5) run `plugin-kit conformance` with recorded `principals`, `resourceToken` and `service` fixture sections; (6) update pins in companion repositories in the order Identity mint, host broker, plugin-contract, service plugins.
 - **Plugins** share the version line: each starts at `v0.0.0` in the new org.
 
 ## 18. From source-contract v0.3
@@ -641,10 +663,15 @@ remains the host bus.
 `register` continues any valid W3C `traceparent` and `tracestate` from the host context (or starts a fresh trace), writes
 it onto every spooled record, hands `call.traceparent` and `call.tracestate` to the handler, and lets clients propagate
 trace headers to first-party bricks while stripping them on external services (`createBrickFetch`). For every call,
-`register` writes `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` with plain `agent` and
-`session` subjects; for every act and refusal it appends a chained `audit.record@1` in the same spool, failing closed
-(`UNAVAILABLE`) before running an act or if writing its audit record fails. Provider-reported monetary charges emit
-18-field `cost.line@2` records carrying plain `payer` from the host-asserted principal (`ctx.principal`); audit `actor` and `on_behalf_of` derive strictly from `ctx.principal` and cannot be set by a plugin. Reads succeed on an unwritable spool
+`register` writes `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` with plain `agent`,
+`session`, `acct`, `org`, `host` and optional `turn` subjects; when the host supplies them, call events also carry
+metadata `agent_id`, `project_id` and `project_role`, classified as metadata, never content. For every act and refusal
+it appends a chained `audit.record@1` in the same spool, failing closed (`UNAVAILABLE`) before running an act or if
+writing its audit record fails. Audit rows derive `actor`, `on_behalf_of`, `agent_id`, `project_id`, `project_role`,
+`session_id`, `turn_id`, `ask_id`, `grants` and `claims_version` strictly from `ctx.principal`; `on_behalf_of` is
+absent/`null` for agent-initiated calls. Provider-reported monetary charges emit 18-field `cost.line@2` records carrying
+plain `payer` and `agent` derived strictly from the host-asserted principal (`ctx.principal`), and handlers cannot
+override payer, agent or session. None of these fields can be set by plugin wiring. Reads succeed on an unwritable spool
 unless `telemetry.failClosed: "all"` is configured.
 
 `accounts` writes an account's event when the plugin gives its status list to `createAccountTelemetry(...).record`.

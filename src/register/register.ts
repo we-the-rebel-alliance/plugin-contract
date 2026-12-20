@@ -85,12 +85,34 @@ async function withCleanup<T>(cleanup: readonly (() => Promise<void>)[], action:
   }
 }
 
-const SPOOFED_WIRING_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal"] as const
-const SPOOFED_TELEMETRY_KEYS = ["payer", "actor", "on_behalf_of", "onBehalfOf", "principal", "org", "plan", "app", "host"] as const
+const SPOOFED_PRINCIPAL_KEYS = [
+  "payer",
+  "actor",
+  "on_behalf_of",
+  "onBehalfOf",
+  "principal",
+  "agent",
+  "agt",
+  "owner",
+  "project",
+  "project_role",
+  "projectRole",
+  "role",
+  "grant_id",
+  "grantId",
+  "grant_rev",
+  "grantRev",
+  "grants",
+  "claimsVersion",
+  "claims_version",
+  "session",
+  "turn",
+  "ask",
+] as const
 
 function assertNoSpoofedPrincipal(name: string, wiring: RegisterWiring): void {
   const rawWiring = wiring as unknown as Record<string, unknown>
-  for (const key of SPOOFED_WIRING_KEYS) {
+  for (const key of SPOOFED_PRINCIPAL_KEYS) {
     if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== undefined) {
       throw new Error(
         `OPTIONS_INVALID: ${name} cannot assert ${key} in register wiring; only the host asserts the principal. Next step: remove ${key} from register wiring.`,
@@ -99,7 +121,7 @@ function assertNoSpoofedPrincipal(name: string, wiring: RegisterWiring): void {
   }
   const rawTelemetry = wiring.telemetry as unknown as Record<string, unknown> | undefined
   if (rawTelemetry !== undefined && typeof rawTelemetry === "object" && rawTelemetry !== null) {
-    for (const key of SPOOFED_TELEMETRY_KEYS) {
+    for (const key of [...SPOOFED_PRINCIPAL_KEYS, "org", "plan", "app", "host"]) {
       if (Object.hasOwn(rawTelemetry, key) && rawTelemetry[key] !== undefined) {
         throw new Error(
           `OPTIONS_INVALID: ${name} cannot assert telemetry.${key}; only the host asserts the principal. Next step: remove telemetry.${key} from register wiring.`,
@@ -129,7 +151,9 @@ export async function register(context: RegisterContext, manifest: Manifest, han
   }
   return withCleanup([() => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry)
-    const environment: CallEnvironment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal)
+    const toolList = context.tool.list
+    const hostTools = toolList === undefined ? undefined : () => toolList.call(context.tool)
+    const environment: CallEnvironment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal, hostTools)
     // The RPC registration comes first: the bus wraps its events emitter, and every door reads the one writer. The
     // reader is filled before `register` returns, and no door can run before `setup` returns.
     let bus!: Bus

@@ -5,7 +5,7 @@ import type { Plugin } from "@opencode/plugin"
 import { callEffect, gate } from "./assertions.ts"
 import { inputProblemOf, permissionRefusal, RegisterError } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, prepareCall, recordCallOutcome, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { execute, prepareCall, recordCallOutcome, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
 import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 
@@ -54,7 +54,11 @@ export interface ToolContext {
   }
   readonly session: RpcContext["session"]
   readonly agent: RpcContext["agent"]
-  readonly tool: { readonly transform: (callback: (editor: unknown) => void) => Promise<{ dispose(): Promise<void> }> }
+  readonly tool: {
+    readonly transform: (callback: (editor: unknown) => void) => Promise<{ dispose(): Promise<void> }>
+    /** OpenCode 2.6.4 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
+    readonly list?: () => Promise<readonly HostToolEntry[]>
+  }
 }
 
 const hostContextIsToolContext = (context: Pick<Plugin.Context, "tool" | "permission" | "session" | "agent">): ToolContext => context
@@ -141,7 +145,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         environment.telemetry.requireWritable(entry)
         const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal)
         recorded = true
-        recordCallOutcome(environment, callContext.sessionID, entry.name, undefined)
+        await recordCallOutcome(environment, callContext.sessionID, entry.name, undefined)
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed })
         const text = textAnswerOf(value)
         return text === undefined
@@ -151,7 +155,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         if (prepared?.reservation !== undefined) environment.plans.release(prepared.reservation)
         const rawFailure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`)
         const problem = inputProblemOf(rawFailure)
-        const failure = recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure)
+        const failure = await recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure)
         if (!recorded) {
           try {
             environment.telemetry.record({

@@ -2,7 +2,7 @@
 
 `credentials`: host-neutral service resource tokens and connector tokens (`decision 0055` §3; contract row 23). `connectorToken` serves two classes of kind: OAuth and registration. The registration class is provisional.
 
-A plugin declares the service audiences it needs in `capabilities.audiences` (for example `["artifacts"]` or `["models"]`) and requests short-lived single-audience `resource+jwt` tokens through `resourceToken(audience)` or `call.resourceToken(audience)` inside a `register` handler, without naming any host runtime. For third-party OAuth connectors (such as `"slack"` or `"gws"`), `connectorToken(kind, options)` or `call.connectorToken(kind, options)` resolves short-lived access tokens from the host connector broker while keeping `client_secret` and `refresh_token` material outside the engine VM.
+A plugin declares the service audiences it needs in `capabilities.audiences` (for example `["artifacts"]` or `["models"]`) and requests short-lived single-audience `resource+jwt` tokens through `resourceToken(audience)` or `call.resourceToken(audience)` inside a `register` handler, without naming any host runtime. A project-scoped request uses the same call with `{ project: "prj_…" }` (#216). For third-party OAuth connectors (such as `"slack"` or `"gws"`), `connectorToken(kind, options)` or `call.connectorToken(kind, options)` resolves short-lived access tokens from the host connector broker while keeping `client_secret` and `refresh_token` material outside the engine VM.
 
 ```ts
 import { connectorToken, resourceToken } from "@we-the-rebel-alliance/plugin-contract/credentials"
@@ -31,7 +31,50 @@ const connector = await connectorToken("slack", {
 ## Two backends
 
 1. **Managed host:** When `OPENCODE_RESOURCE_TOKEN_URL` / `resourceTokenEndpoint` or a `globalThis` bridge (`Symbol.for("opencode.plugin.resourceToken")`) is present, the host supplies short-lived single-audience tokens while keeping long-lived host keys outside the engine process. When `OPENCODE_RESOURCE_TOKEN_URL` is set in the environment without `OPENCODE_RESOURCE_TOKEN_AUTH` and a sealed `globalThis` bridge (`Symbol.for("opencode.plugin.resourceToken")`) exists, `resourceToken` prefers the neutral bridge rather than sending an unauthenticated HTTP request. Likewise, `OPENCODE_CONNECTOR_TOKEN_URL` or `Symbol.for("opencode.plugin.connectorToken")` supplies short-lived third-party connector access tokens (`connectorToken`). Managed-host accessors are exclusive: a host refusal never falls back to the standalone `/connect` credential.
-2. **Standalone OpenCode:** When no managed host backend is active, `resourceToken` and `connectorToken` resolve from OpenCode's own `ctx.integration.connection` store (or `oidcToken` / configured `token` / `tokenFile` for `resourceToken`).
+2. **Standalone OpenCode:** When no managed host backend is active, `resourceToken` and `connectorToken` resolve from OpenCode's own `ctx.integration.connection` store (or `oidcToken` / configured `token` / `tokenFile` for `resourceToken`). A project-scoped request is never served from this standalone path: it refuses with `PERMISSION_DENIED` rather than return a wider credential.
+
+## Project-scoped resource tokens
+
+`resourceToken(audience, { project })` and `call.resourceToken(audience, { project })` request a token scoped to a project `prj_…` (ADR 0007 item 5, #216). The host validates that the host-verified session or agent context is bound to that project and that the actor holds a project role; Identity then mints `project` and `project_role` (`owner`, `manage`, `edit` or `view`) claims.
+
+- The audience allowlist is checked first: an undeclared audience is `PERMISSION_DENIED` before any project or host call.
+- A malformed project id is `INPUT_INVALID`.
+- On the HTTP broker, the strict JSON request body is `{ audience, account, sessionID?, project? }` (no other fields), also carrying `x-opencode-project: <project>` when project is supplied; the host endpoint must accept the strict body. JSON and SSE (`text/event-stream`) answers parse to the same result. The sealed bridge receives `{ sessionID, account, project?, traceparent?, tracestate? }`.
+- A successful project response must confirm the exact requested `project`; `projectRole` is carried when the host supplies it. A missing or mismatched confirmation is `PERMISSION_DENIED`, and a refused request never falls back to a wider or standalone token.
+- Host refusals map crisply: `401` is `NEEDS_SIGN_IN`, `403` and `404` are `PERMISSION_DENIED`, `400` and `422` are `INPUT_INVALID`, and `5xx` is `UNAVAILABLE`. A structured bridge refusal `{ ok: false, code, what, next }` keeps its coded outcome.
+- There is no client-side token cache: every call reaches the host, whose cache key must include project, audience, session and account alias so project tokens never share entries.
+- Omitting `project` keeps the pre-wave behaviour and wire shape unchanged.
+
+## Host-asserted principal
+
+The host supplies `RegisterContext.principal`; a plugin cannot fabricate or override `actor`, agent principal (`agent`), asker `onBehalfOf`, `owner`, `project`/`projectRole`, grant bindings, claims version, trace ids, `org`, `plan`, `app` or `host`. Supplying any such key in register wiring or telemetry wiring is refused with `OPTIONS_INVALID` (#215, #216, #218).
+
+| Field | Meaning |
+|---|---|
+| `actor` | The acting principal `{ kind, id }`: a person `acc_…`, an agent principal `agt_…`, a service or an operator. |
+| `agent` | Optional explicit agent principal (`agt_…`); equals `actor.id` when `actor.kind` is `agent`. |
+| `onBehalfOf` | The asker person `acc_…` on person-initiated agent calls; absent or `null` on person calls and on agent-initiated/unattended calls. |
+| `owner` | `{ kind: "account" | "org", id }` owner context of the acting agent or host, distinct from the asker. |
+| `project`, `projectRole` | Supplied together for a project-scoped call (`prj_…`, `owner|manage|edit|view`). |
+| `grantId`, `grantRev` or `grants` | Standing Capability Grant bindings (`grant_id` and `grant_rev`); singular and list forms are mutually exclusive. |
+| `claimsVersion` | Optional token claim-contract version (`cv`, 2 for the project/agent wave). |
+| `session`, `turn`, `ask` | Optional trace attribution ids when the host knows them. |
+| `org`, `plan`, `app`, `host` | Deployment, plan and host context as before. |
+
+Derivation rules:
+
+- Audit `actor` is the host `actor`; `on_behalf_of` is the asker on person-initiated agent calls and `null` otherwise; `agent_id`, `project_id`, `project_role`, `session_id`, `turn_id`, `ask_id`, `grants` and `claims_version` come strictly from the principal.
+- `cost.line@2` `payer` is the asker `on_behalfOf` when present, else a person actor, else the `owner` id; `agent` uses the agent principal when present (falling back to the OpenCode agent name for legacy person-only host contexts). A handler cannot override payer, agent or session in a cost line.
+- `plugin.*@1` events carry `agent_id`, `project_id` and `project_role` as metadata when present; subjects carry plain `agent`, `session`, `acct`, `org`, `host` and `turn`. No raw content or PII enters metadata.
+- `accounts.attribution.kind: "on_behalf_of"` is satisfied for person-initiated agent-for-person calls (asker `onBehalfOf`) and direct person calls (`actor.kind: "person"`); an agent-initiated/unattended call carries no asker and fails closed with `NEEDS_SIGN_IN`.
+- Malformed or mismatched principals (for example a person actor carrying `onBehalfOf`, a mismatched `agent.id`, `project` without `projectRole`, an invalid role, or combined singular and list grants) are refused with `OPTIONS_INVALID`.
+- Legacy person-only principals (just `actor` plus optional `onBehalfOf`, `org`, `plan`, `app`, `host`) keep working.
+
+## Migration from 0.9.0
+
+- Plugin authors: keep `resourceToken(audience)` unchanged; add `{ project }` only where project context is needed, and handle `PERMISSION_DENIED` as a final refusal without retrying with a wider request.
+- Host authors: accept the strict `{ audience, account, sessionID?, project? }` body on the resource-token endpoint and return confirmed `project`/`project_role` fields; provide `host.principal` with `agent`, `onBehalfOf`, `owner`, `project`, `projectRole` and grant bindings; refuse with `HOST_UNTESTED` when a required service capability is missing.
+- The manifest wire version stays `1`; new manifest fields (`service`) and credential request/response fields are additive. Claim additions are gated by claim version `cv: 2` and resource token `typ`.
 
 ## Migration from v0.7.0
 
@@ -107,4 +150,4 @@ The rule for when a plugin may use the class is in the [plugin standard](plugin-
 |---|---|
 | `DEFAULT_RESOURCE_TOKEN_SYMBOL`, `RESOURCE_TOKEN_URL_ENV`, `RESOURCE_TOKEN_AUTH_ENV`, `DEFAULT_CONNECTOR_TOKEN_SYMBOL`, `CONNECTOR_TOKEN_URL_ENV`, `CONNECTOR_TOKEN_AUTH_ENV` | host-neutral bridge symbols and broker environment variable names |
 | `resourceToken`, `createResourceTokenAccessor`, `connectorToken`, `createConnectorTokenAccessor`, `resolveCredential` | resolve a short-lived resource or connector bearer token, build a setup-bound accessor, or resolve a hosted workspace key |
-| `ResourceToken`, `ResourceTokenAccessor`, `ResourceTokenCallOptions`, `ResourceTokenCode`, `ResourceTokenIntegrationContext`, `ResourceTokenOptions`, `ResourceTokenResolution`, `ResourceTokenResult`, `ResourceTokenSource`, `HostResourceTokenBridge`, `ConnectorToken`, `ConnectorTokenAccessor`, `ConnectorTokenCallOptions`, `ConnectorTokenCode`, `ConnectorTokenOptions`, `ConnectorTokenResult`, `ConnectorTokenSource`, `HostConnectorTokenBridge`, `HostPrincipal`, `PrincipalActor`, `PrincipalActorKind`, `CredentialSource`, `AccountCredentialValue` | token results, host-asserted principal, hosted credential shapes, error codes, backend types and OpenCode integration context |
+| `ResourceToken`, `ResourceTokenAccessor`, `ResourceTokenCallOptions`, `ResourceTokenCode`, `ResourceTokenIntegrationContext`, `ResourceTokenOptions`, `ResourceTokenResolution`, `ResourceTokenResult`, `ResourceTokenSource`, `HostResourceTokenBridge`, `PROJECT_ROLES`, `ProjectRole`, `ConnectorToken`, `ConnectorTokenAccessor`, `ConnectorTokenCallOptions`, `ConnectorTokenCode`, `ConnectorTokenOptions`, `ConnectorTokenResult`, `ConnectorTokenSource`, `HostConnectorTokenBridge`, `HostPrincipal`, `PrincipalActor`, `PrincipalActorKind`, `PrincipalOwner`, `PrincipalGrant`, `CredentialSource`, `AccountCredentialValue` | token results, project roles, host-asserted principal, hosted credential shapes, error codes, backend types and OpenCode integration context |

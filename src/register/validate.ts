@@ -11,7 +11,6 @@
  */
 import * as z from "zod"
 import type { Checked } from "../internal/checked.ts"
-import { secretKinds } from "../internal/secrets.ts"
 import type { JsonSchema } from "../manifest.ts"
 import { problemsOf } from "../internal/validator.ts"
 import type { InputProblem } from "./errors.ts"
@@ -119,14 +118,6 @@ const KNOWN_PROBLEM_CODES = new Set([
 ])
 
 const UNKNOWN_KEYS_LIMIT = 20
-const UNKNOWN_KEY_MAX_CHARS = 128
-
-function sanitizeUnknownKey(raw: string): string {
-  if (secretKinds(raw).length > 0) return "redacted"
-  const clean = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
-  if (clean === "") return "redacted"
-  return clean.length > UNKNOWN_KEY_MAX_CHARS ? clean.slice(0, UNKNOWN_KEY_MAX_CHARS) : clean
-}
 
 function escapePathSegment(segment: string): string {
   return segment.replaceAll("~", "~0").replaceAll("/", "~1")
@@ -209,14 +200,14 @@ export interface ValidationIssue {
 }
 
 /**
- * Extract closed `problem_code`, schema-declared `problem_path`, `problem_count`, and content-only `unknown_keys`
- * from Zod issues against a JSON Schema. Never leaks agent-invented keys into `problem_path`.
+ * Extract closed `problem_code`, schema-declared `problem_path`, `problem_count` and the count of undeclared keys from
+ * Zod issues against a JSON Schema. Undeclared key names are never recorded as typed (#206): a key name is caller
+ * text and could carry a secret, so only the count is kept.
  */
 export function extractInputProblem(schema: JsonSchema, issues: readonly ValidationIssue[]): InputProblem {
-  const unknownSet = new Set<string>()
-  const addUnknown = (raw: string): void => {
-    if (unknownSet.size >= UNKNOWN_KEYS_LIMIT) return
-    unknownSet.add(sanitizeUnknownKey(raw))
+  let unknownKeyCount = 0
+  const addUnknown = (_raw: string): void => {
+    if (unknownKeyCount < UNKNOWN_KEYS_LIMIT) unknownKeyCount += 1
   }
 
   let firstPath = "/"
@@ -265,12 +256,11 @@ export function extractInputProblem(schema: JsonSchema, issues: readonly Validat
 
   const rawCode = issues[0]?.code ?? "invalid_value"
   const code = KNOWN_PROBLEM_CODES.has(rawCode) ? rawCode : "invalid_value"
-  const unknownKeys = unknownSet.size > 0 ? [...unknownSet] : undefined
   return {
     code,
     path: firstPath,
     count: Math.max(1, issues.length),
-    ...(unknownKeys === undefined ? {} : { unknownKeys }),
+    ...(unknownKeyCount === 0 ? {} : { unknownKeyCount }),
   }
 }
 

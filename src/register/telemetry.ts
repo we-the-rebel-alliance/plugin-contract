@@ -10,7 +10,7 @@
  * - Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool.
  */
 import { randomUUID } from "node:crypto"
-import type { HostPrincipal } from "../credentials.ts"
+import { PROJECT_ROLES, type HostPrincipal, type PrincipalGrant, type PrincipalOwner, type ProjectRole } from "../credentials.ts"
 import { defaultEventLogPath } from "../internal/data-path.ts"
 import { secretKinds } from "../internal/secrets.ts"
 import type { Manifest } from "../manifest.ts"
@@ -61,11 +61,21 @@ export interface CallTrace {
   tracestate?: string | undefined
   actor?: AuditPrincipal | undefined
   onBehalfOf?: { readonly kind: "person"; readonly id: string } | null | undefined
+  /** Host-asserted agent principal (`agt_…`), when the call is agent-scoped. */
+  agentPrincipal?: string | undefined
+  /** Host-asserted owner account/org context, distinct from the asker `onBehalfOf`. */
+  owner?: PrincipalOwner | undefined
+  project?: string | undefined
+  projectRole?: ProjectRole | undefined
+  grants?: readonly PrincipalGrant[] | undefined
+  claimsVersion?: number | undefined
   payer?: string | undefined
   org?: string | undefined
   plan?: string | undefined
   app?: string | undefined
   host?: string | undefined
+  turn?: string | undefined
+  ask?: string | undefined
   requestId?: string | undefined
   intent?: string | undefined
 }
@@ -206,26 +216,118 @@ export function resolveCallTrace(
   }
 }
 
+const ACTOR_KINDS = new Set(["person", "agent", "service", "operator"])
+
+function malformedPrincipal(problem: string): never {
+  throw new RegisterError(
+    refusal("OPTIONS_INVALID", `the host-asserted principal is malformed: ${problem}`, "Fix the host principal assertion; a plugin cannot set or widen it."),
+  )
+}
+
+function hostGrantBindings(principal: HostPrincipal): readonly PrincipalGrant[] | undefined {
+  const hasGrants = principal.grants !== undefined && principal.grants !== null
+  const hasSingular = (principal.grantId !== undefined && principal.grantId !== null) || (principal.grantRev !== undefined && principal.grantRev !== null)
+  if (hasGrants && hasSingular) malformedPrincipal("grants and grantId/grantRev are mutually exclusive")
+  if (hasGrants) {
+    if (!Array.isArray(principal.grants) || principal.grants.length === 0) malformedPrincipal("grants must be a non-empty list of { grantId, grantRev }")
+    return principal.grants.map((grant, index) => {
+      const raw = grant as unknown
+      if (!plain(raw) || typeof raw["grantId"] !== "string" || raw["grantId"].trim() === "" || typeof raw["grantRev"] !== "number" || !Number.isInteger(raw["grantRev"]) || raw["grantRev"] < 0) {
+        malformedPrincipal(`grants[${index}] must be { grantId, grantRev } with a non-negative integer revision`)
+      }
+      return { grantId: raw["grantId"].trim(), grantRev: raw["grantRev"] }
+    })
+  }
+  if (hasSingular) {
+    const id = nonEmpty(principal.grantId)
+    const rev = principal.grantRev
+    if (id === undefined || typeof rev !== "number" || !Number.isInteger(rev) || rev < 0) {
+      malformedPrincipal("grantId and grantRev must be supplied together, with a non-negative integer revision")
+    }
+    return [{ grantId: id, grantRev: rev }]
+  }
+  return undefined
+}
+
+/** Check the host principal's fields for structural mismatches that would widen or contradict attribution (#215). */
+function validateHostPrincipal(principal: HostPrincipal): void {
+  if (!plain(principal.actor) || typeof principal.actor.kind !== "string" || !ACTOR_KINDS.has(principal.actor.kind)) {
+    malformedPrincipal("actor must have kind person, agent, service or operator")
+  }
+  if (principal.agent !== undefined && principal.agent !== null) {
+    if (!plain(principal.agent) || principal.agent.kind !== "agent" || nonEmpty(principal.agent.id) === undefined) {
+      malformedPrincipal('agent must be { kind: "agent", id }')
+    }
+    if (principal.actor.kind === "agent" && nonEmpty(principal.actor.id) !== principal.agent.id.trim()) {
+      malformedPrincipal("agent.id does not match the acting agent actor")
+    }
+  }
+  if (principal.onBehalfOf !== undefined && principal.onBehalfOf !== null) {
+    if (!plain(principal.onBehalfOf) || principal.onBehalfOf.kind !== "person") {
+      malformedPrincipal('onBehalfOf must be { kind: "person", id } or null')
+    }
+    if (principal.actor.kind === "person" && nonEmpty(principal.onBehalfOf.id) !== undefined) {
+      malformedPrincipal("a person principal cannot carry onBehalfOf")
+    }
+  }
+  if (principal.owner !== undefined && principal.owner !== null) {
+    if (!plain(principal.owner) || (principal.owner.kind !== "account" && principal.owner.kind !== "org") || nonEmpty(principal.owner.id) === undefined) {
+      malformedPrincipal('owner must be { kind: "account" | "org", id }')
+    }
+  }
+  const hasProject = principal.project !== undefined && principal.project !== null
+  const hasProjectRole = principal.projectRole !== undefined && principal.projectRole !== null
+  if (hasProject !== hasProjectRole) malformedPrincipal("project and projectRole must be supplied together")
+  if (hasProject) {
+    if (nonEmpty(principal.project) === undefined) malformedPrincipal("project must be a non-empty project id")
+    if (!(PROJECT_ROLES as readonly unknown[]).includes(principal.projectRole)) malformedPrincipal(`projectRole must be one of ${PROJECT_ROLES.join(", ")}`)
+  }
+  if (principal.claimsVersion !== undefined && principal.claimsVersion !== null) {
+    if (!Number.isInteger(principal.claimsVersion) || principal.claimsVersion < 1) malformedPrincipal("claimsVersion must be a positive integer")
+  }
+  hostGrantBindings(principal)
+}
+
 /** Apply a host-asserted principal strictly from the host context onto `CallTrace`. */
 export function applyHostPrincipal(trace: CallTrace, principal: HostPrincipal | undefined): void {
   if (principal === undefined) return
+  validateHostPrincipal(principal)
   if (nonEmpty(principal.actor?.id) !== undefined) {
     trace.actor = { kind: principal.actor.kind, id: safeText(principal.actor.id, "unknown") }
   }
+  const agentId = nonEmpty(principal.agent?.id) ?? (principal.actor.kind === "agent" ? nonEmpty(principal.actor.id) : undefined)
+  if (agentId !== undefined) trace.agentPrincipal = safeText(agentId, "unknown")
   if (principal.onBehalfOf !== undefined) {
     trace.onBehalfOf =
       principal.onBehalfOf !== null && nonEmpty(principal.onBehalfOf.id) !== undefined
         ? { kind: "person", id: principal.onBehalfOf.id.trim() }
         : null
   }
+  const owner =
+    principal.owner !== undefined && principal.owner !== null && nonEmpty(principal.owner.id) !== undefined
+      ? { kind: principal.owner.kind, id: principal.owner.id.trim() }
+      : undefined
+  if (owner !== undefined) trace.owner = owner
   const payer =
-    principal.onBehalfOf !== null && principal.onBehalfOf !== undefined && nonEmpty(principal.onBehalfOf.id) !== undefined
-      ? principal.onBehalfOf.id.trim()
+    trace.onBehalfOf !== null && trace.onBehalfOf !== undefined && nonEmpty(trace.onBehalfOf.id) !== undefined
+      ? trace.onBehalfOf.id.trim()
       : principal.actor?.kind === "person" && nonEmpty(principal.actor.id) !== undefined
         ? principal.actor.id.trim()
-        : undefined
+        : owner?.id
   if (payer !== undefined) trace.payer = payer
-  const org = nonEmpty(principal.org)
+  if (principal.project !== undefined && principal.project !== null) {
+    trace.project = principal.project.trim()
+    trace.projectRole = principal.projectRole as ProjectRole
+  }
+  const grants = hostGrantBindings(principal)
+  if (grants !== undefined) trace.grants = grants
+  if (principal.claimsVersion !== undefined && principal.claimsVersion !== null) trace.claimsVersion = principal.claimsVersion
+  if (principal.session !== undefined && principal.session !== null && nonEmpty(principal.session) !== undefined) {
+    trace.sessionID = safeText(principal.session, trace.sessionID)
+  }
+  if (principal.turn !== undefined && principal.turn !== null && nonEmpty(principal.turn) !== undefined) trace.turn = safeText(principal.turn, "unknown")
+  if (principal.ask !== undefined && principal.ask !== null && nonEmpty(principal.ask) !== undefined) trace.ask = safeText(principal.ask, "unknown")
+  const org = nonEmpty(principal.org) ?? (owner?.kind === "org" ? owner.id : undefined)
   if (org !== undefined) trace.org = org
   const plan = nonEmpty(principal.plan)
   if (plan !== undefined) trace.plan = plan
@@ -259,7 +361,7 @@ function extractCostLines(
     plan: nonEmpty(trace.plan) ?? null,
     app: nonEmpty(trace.app) ?? null,
     host: nonEmpty(trace.host) ?? null,
-    agent: nonUnknown(trace.agent) ?? null,
+    agent: nonUnknown(trace.agentPrincipal) ?? nonUnknown(trace.agent) ?? null,
     session: nonUnknown(trace.sessionID) ?? null,
     request_id: nonEmpty(rawCost["request_id"]) ?? nonEmpty(trace.requestId) ?? null,
   }
@@ -293,8 +395,8 @@ function extractCostLines(
         price_version: nonEmpty(item["price_version"]) ?? defaultVersion,
         request_id: nonEmpty(item["request_id"]) ?? baseContext.request_id,
         host: baseContext.host,
-        agent: nonEmpty(item["agent"]) ?? baseContext.agent,
-        session: nonEmpty(item["session"]) ?? baseContext.session,
+        agent: baseContext.agent,
+        session: baseContext.session,
       })
     }
     return out
@@ -357,6 +459,7 @@ function subjectsOf(trace: CallTrace): TelemetrySubject | undefined {
   if (nonEmpty(trace.payer) !== undefined) out["acct"] = trace.payer!.trim()
   if (nonEmpty(trace.org) !== undefined) out["org"] = trace.org!.trim()
   if (nonEmpty(trace.host) !== undefined) out["host"] = trace.host!.trim()
+  if (nonUnknown(trace.turn) !== undefined) out["turn"] = safeText(trace.turn!, "turn")
   return Object.keys(out).length === 0 ? undefined : (out as TelemetrySubject)
 }
 
@@ -428,13 +531,16 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
         }
         const intent = safeIntent(call.trace.intent)
         if (intent !== undefined) fields["intent"] = intent
+        if (nonUnknown(call.trace.agentPrincipal) !== undefined) fields["agent_id"] = safeText(call.trace.agentPrincipal!, "unknown")
+        if (nonEmpty(call.trace.project) !== undefined) fields["project_id"] = safeText(call.trace.project!, "project")
+        if (call.trace.projectRole !== undefined) fields["project_role"] = call.trace.projectRole
         if (type === "plugin.read") fields["count"] = countOf(call.value)
         if (isRefusal && call.problem !== undefined) {
           fields["problem_code"] = call.problem.code
           fields["problem_path"] = call.problem.path
           fields["problem_count"] = call.problem.count
-          if (call.problem.unknownKeys !== undefined && call.problem.unknownKeys.length > 0) {
-            fields["unknown_keys"] = call.problem.unknownKeys
+          if (call.problem.unknownKeyCount !== undefined && call.problem.unknownKeyCount > 0) {
+            fields["unknown_key_count"] = call.problem.unknownKeyCount
           }
         }
 
@@ -491,6 +597,17 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
             at: now,
             actor: call.trace.actor ?? { kind: "agent", id: safeText(call.trace.agent, "unknown") },
             on_behalf_of: call.trace.onBehalfOf ?? null,
+            agent_id: nonUnknown(call.trace.agentPrincipal) ?? null,
+            project_id: nonEmpty(call.trace.project) ?? null,
+            project_role: call.trace.projectRole ?? null,
+            session_id: nonUnknown(call.trace.sessionID) ?? null,
+            turn_id: nonUnknown(call.trace.turn) ?? null,
+            ask_id: nonEmpty(call.trace.ask) ?? null,
+            grants:
+              call.trace.grants === undefined || call.trace.grants.length === 0
+                ? null
+                : call.trace.grants.map((grant) => ({ grant_id: grant.grantId, grant_rev: grant.grantRev })),
+            claims_version: call.trace.claimsVersion ?? null,
             action: `plugin.${name}.${call.entry.name}`,
             resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText(call.trace.account, "default")}` },
             outcome: auditOutcome,
