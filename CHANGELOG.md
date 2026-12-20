@@ -4,6 +4,11 @@ Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.10.1] - 2026-12-20
+
+- Normalise handler answers to JSON semantics before output and plan validation on the tool and Code Mode doors: undefined object properties are omitted, undefined array entries become null, top-level undefined becomes null, and non-JSON values refuse with `SCHEMA_VIOLATION`. Commit replay results are normalised too.
+- Add regression coverage for tool, Code Mode, plan, commit replay, required output, RPC and non-JSON outputs.
+
 ## [0.10.0] - 2026-12-20
 
 - Added optional `presentation.v1.json` metadata and JSON Schema for provider icons, account instructions and scope descriptions (#221). The capabilities manifest and its grant hash are unchanged.

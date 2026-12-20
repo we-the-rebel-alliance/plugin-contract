@@ -95,7 +95,7 @@ on it under a person's grant.
 Node 22 or later. Install the latest published tag and ask the kit for its tested hosts:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.10.0
+npm install github:we-the-rebel-alliance/plugin-contract#v0.10.1
 npx plugin-kit hosts
 ```
 
