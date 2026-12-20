@@ -39,7 +39,7 @@ Legend:
 
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| gws | `gws-plugin` | v0.0.3 | mcp (profile per alias) | gws.gmail (events: message), gws.gmail.attention (snapshot: inbox), gws.calendar (events: meeting), gws.calendar.today (snapshot: agenda), gws.image (snapshot: image) | write, send, share, delete, export, admin | bus | 2 min | pilot | supported |
+| gws | `gws-plugin` | v0.0.10 | mcp (profile per alias) | gws.gmail (events: message), gws.gmail.attention (snapshot: inbox), gws.calendar (events: meeting), gws.calendar.today (snapshot: agenda), gws.image (snapshot: image) | write, send, share, delete, export, admin | bus | 2 min | pilot | supported |
 | slack | `slack-plugin` | v0.0.5 | mcp (profile per alias) | slack.workspace (events: message), slack.mentions (events: message), slack.direct (events: message) | write, send, share, delete | bus | 2 min | pilot | supported |
 | x | `x-plugin` | v0.0.4 | mcp (profile per alias) | x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message) | write, send, delete, export, admin | none | 5 min | pilot | supported |
 | github | `github-plugin` | v0.0.7 | mcp (profile per alias) | github.activity (events: event), github.issues (snapshot: table) | write, send, delete, admin | bus | 2 min | A | supported |

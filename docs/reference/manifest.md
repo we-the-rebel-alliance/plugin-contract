@@ -65,7 +65,7 @@ app ignores and no app may require.
   "summary": "Messages, channels and files.",
   "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
   "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-  "host": { "opencode": ">=2.6.4 <2.7.0", "tested": ["2.6.4"] }
+  "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
 }
 ```
 
@@ -75,7 +75,7 @@ app ignores and no app may require.
 - `title`, `summary`: what a person reads.
 - `vendor`: the provider's stable id, name and main domain. No scheme or path in `domain`.
 - `icons`: at least one; `src` is a path inside the installed package.
-- `host`: `opencode` is `>=2.6.4 <2.7.0` in v0.6 (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor while host master cuts over to `v0.1.0`), and `tested` includes `2.6.4` (D8). Outside the range a plugin
+- `host`: `opencode` is `>=2.5.1 <2.7.0` in v0.6 (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor while host master cuts over to `v0.1.0`), and `tested` includes `2.6.4` (D8). Outside the range a plugin
   refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set. `hostInRange(version)` is the one predicate;
   `assertHost(ctx, manifest)` in `register` reads it and throws the refusal.
 
@@ -599,7 +599,7 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
     "summary": "Messages, channels and files.",
     "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.6.4 <2.7.0", "tested": ["2.6.4"] }
+    "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
   },
   "accounts": {
     "via": "integration",

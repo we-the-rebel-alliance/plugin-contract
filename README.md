@@ -101,7 +101,7 @@ npx plugin-kit hosts
 
 It prints `[2.6.4, 2.5.1]` (`2.6.4` is the primary target and `2.5.1` is the temporary 1-release compatibility floor). A plugin adds the package as a `devDependency`, starts from
 [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. The latest
-published release is `v0.8.0`; pin the exact tag you test.
+published release is `v0.9.0`; pin the exact tag you test.
 
 ## Documentation
 

@@ -73,7 +73,7 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | `T1.grant-alias` | a grant for one account alias allows that alias's MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that asks is a finding and never a hang; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a bare tool operation |
 | `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, and a cursor does not cross accounts |
 | `T1.telemetry` | every event the run wrote validates against the contract's and plugin's catalogues (§19), every record carries a valid W3C `traceparent`, every call left its `<name>@1` event, every act and refusal left a verified chained `audit.record@1` whose `actor` and `on_behalf_of` match the host-asserted principal, a ready account left its `account.signed_in@1` event, and no line carries a secret |
-| `T1.unsupported-host` | a release outside `>=2.6.4 <2.7.0` is refused with `HOST_UNTESTED` and a next step |
+| `T1.unsupported-host` | a release outside `>=2.5.1 <2.7.0` is refused with `HOST_UNTESTED` and a next step |
 
 T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
 `dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.6.4 host: it creates a session, prompts once so the
