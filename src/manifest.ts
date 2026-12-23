@@ -1,5 +1,5 @@
 /**
- * `manifest`: the v0 `capabilities` key (contract §4).
+ * `manifest`: the v2 `capabilities` key (contract §4).
  *
  *   const installed = readInstalledManifest("/path/to/node_modules/@scope/plugin", { version: "1.2.3" })
  *   if (installed.ok) installed.value.hash   // "sha256:…": a grant stores it; a changed manifest asks again
@@ -10,7 +10,7 @@
  */
 export { canonicalJson, manifestHash } from "./manifest/canonical.ts"
 export { ownerOrgProblems, ownerProblems, SCHEME_QUALIFIED } from "./manifest/owner.ts"
-export { resolveSourceCategory, SOURCE_CATEGORY_TOKENS, sourceCategoryOf } from "./manifest/category.ts"
+export { resolveSourceCategory, sourceCategoryOf } from "./manifest/category.ts"
 export { identityServiceOf, productOf } from "./manifest/service.ts"
 export { hostInRange } from "./manifest/types.ts"
 export { hostMatches, thumbnailUrlProblems } from "./manifest/thumbnail.ts"
@@ -37,7 +37,6 @@ export {
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
-  FLOOR_OPENCODE,
   MANIFEST_VERSION,
   MAX_BYTES_DEFAULT,
   MAX_BYTES_LIMIT,
@@ -111,4 +110,4 @@ export type {
   ToolListEvent,
   Vendor,
 } from "./manifest/types.ts"
-export type { CheckManifestOptions } from "./manifest/schema.ts"
+export { consentProjection, consentHash } from "./manifest/schema.ts"

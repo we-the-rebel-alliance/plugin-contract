@@ -20,20 +20,20 @@ publishes.
 - **Publishes:** a GitHub Release for each `v<version>` tag, holding:
 
   - `plugin-contract-<version>.tgz`, the package as `npm pack` makes it, implementing contract v0 and manifest wire
-    version 1;
+    version 2;
   - `plugin-contract-conformance-<version>.mjs`, the conformance kit as one ES module, at the same package version and
     implementing contract v0;
-  - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 1;
+  - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 2;
   - `SHA256SUMS`, the SHA-256 digest of each file.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#beta-v0.0.0` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from <https://publicsuffix.org/list/public_suffix_list.dat> on 2026-11-13 with no version pin. Its build and tests use
-  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.6.4, the host API it targets, pinned exactly in `devDependencies`
+  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.6.6, the host API it targets, pinned exactly in `devDependencies`
   and `package-lock.json` with their integrity digests, and the rest of its toolchain from npm, pinned the same way. Its
   workflows pin every action by commit and actionlint 1.7.12 by version, checked against its release's SHA-256
   checksums.
@@ -44,14 +44,14 @@ publishes.
 
 ### The line in code
 
-From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.6.4 host API, and the conformance kit
+From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.6.6 host API, and the conformance kit
 loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin or
 app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
 Node built-ins.
 
 The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
-`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `>=2.5.1 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor).
+`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `2.6.6`.
 
 ## 1. Principles
 
@@ -61,7 +61,7 @@ use them. It is greenfield at v0: no compatibility shims, no legacy aliases, not
 2. **Declare meaning, never placement.** A manifest says what a plugin reads and does, how risky each call is, and which accounts it serves.
    It never names an app. An app-only hint is allowed only as an `x-<app>` key, which every other app ignores and no
    app may require.
-3. **One implementation, wired doors.** Every method is written once and exposed through the wired doors (`register` wires agent tool, Code Mode, RPC and bus events; `accounts` wires vendor MCP servers, and OpenCode `2.6.4` handles MCP Events natively) (§9).
+3. **One implementation, wired doors.** Every method is written once and exposed through the wired doors (`register` wires agent tool, Code Mode, RPC and bus events; `accounts` wires vendor MCP servers, and OpenCode `2.6.6` handles MCP Events natively) (§9).
 4. **Consent is the unit of trust; OpenCode enforces it.** A grant compiles to OpenCode session rules. The plugin's
    `access` option is the ceiling. Hosts and brokers may only narrow.
    - A host shows a person's sign-in choice and may preselect it. It never answers it for them; its own settings answer
@@ -118,8 +118,7 @@ extension key; the two never share a namespace.
 ## 4. The manifest
 
 One top-level `capabilities` key in the plugin's `package.json`. It is read **from the installed package on disk**,
-validated strictly, and hashed (`sha256:` of canonical JSON). A grant stores the hash, so a changed manifest asks the person
-again. Nothing said over RPC is trusted as a manifest.
+validated strictly, and hashed (`sha256:` of canonical JSON). A session grant binds the full hash. Compare [consent hashes](manifest.md#canonical-hashing) separately. Nothing said over RPC is trusted as a manifest.
 
 A package may also ship [presentation.v1.json](presentation.md) beside the manifest for connection screens and artwork.
 It references manifest icons by index. Updating display copy leaves the grant hash unchanged. The host still checks
@@ -127,14 +126,14 @@ the installed package, discovers methods and verifies the selected account. Disp
 
 ```json
 "capabilities": {
-  "version": 1,
+  "version": 2,
   "plugin": {
     "name": "gws",
     "title": "Google Workspace",
     "summary": "Gmail, Calendar, Drive, Docs and Sheets.",
     "vendor": { "id": "google", "name": "Google", "domain": "google.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
+    "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
   },
   "accounts": {
     "via": "integration",
@@ -145,7 +144,7 @@ the installed package, discovers methods and verifies the selected account. Disp
     "hosts": ["gmail.googleapis.com", "*.googleapis.com"],
     "authorization": ["accounts.google.com", "oauth2.googleapis.com"]
   },
-  "options": { "type": "object", "properties": { "access": {}, "accounts": {}, "allowUntestedHost": {} } },
+  "options": { "type": "object", "properties": { "access": {}, "accounts": { "type": "object", "additionalProperties": {} } } },
   "methods": {
     "status":      { "class": "read", "accounts": "none",
                      "description": "Read the plugin's state and its accounts.",
@@ -159,14 +158,14 @@ the installed package, discovers methods and verifies the selected account. Disp
   "sources": [
     {
       "id": "gws.gmail", "kind": "events", "reads": "message", "method": "events_list", "input": { "source": "gmail" },
-      "service": { "id": "gws.gmail", "label": "Gmail" },
+      "category": "email", "service": { "id": "gws.gmail", "label": "Gmail" },
       "operations": ["gmail.users.history.list", "gmail.users.messages.get"],
       "cadence": { "suggestMinutes": 2 }, "signals": ["bus"],
       "private": true, "cost": { "class": "free" }, "maxBytes": 262144
     }
   ],
   "actions": [
-    { "id": "gws.gmail.send", "effect": "notify", "preview": "plan", "commit": "send",
+    { "id": "gws.gmail.send", "title": "Send message", "description": "Send the reviewed message.", "reversible": false, "effects": ["notify"], "preview": "plan", "commit": "send",
       "input": { "type": "object" }, "output": { "type": "object" } }
   ],
   "events": { "changed": {}, "status": {}, "account": {} }
@@ -175,7 +174,7 @@ the installed package, discovers methods and verifies the selected account. Disp
 
 | Key | Meaning |
 |---|---|
-| `version` | The manifest's wire version, `1`. Independent of the package's semver. |
+| `version` | The manifest's wire version, `2`. Independent of the package's semver. |
 | `plugin` | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. Replaces the old `opencode` and app-specific keys. |
 | `accounts` | How accounts work (§5). Absent: the plugin signs in to nothing. |
 | `audiences` | Optional. Up to 16 target audience names (`^[a-z][a-z0-9._-]{0,63}$`) that `call.resourceToken(audience)` may request. |
@@ -290,7 +289,9 @@ to name and no preview and commit for an action to name. Such a plugin shows tha
 through its `class` (`send`, `write`) and an `effect` of `ask`, which the access rules enforce. An `mcp:<tool>` row may
 also carry `description` and `input` from the vendor's tool definition as the plugin's own claim; `mcp:*` carries
 neither. The kit warns (`methods.mcp-wildcard`) about an `mcp:<tool>` row only when it repeats `mcp:*` exactly, so a row
-with its own class, `effect` or `operations` is kept and raises no warning (operations compared as a set).
+with its own class, `effect` or `operations` is kept and raises no warning (operations compared as a set). Pass-through
+MCP rows are not callable plugin gateways: they cannot carry `plans` or `commits`, and no plan, commit, action, source,
+detail or suggestion reference may name `mcp:<tool>` or `mcp:*`.
 
 ## 7. Sources (reads)
 
@@ -298,11 +299,12 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 |---|---|
 | `id` | `<name>.<capability>` |
 | `kind` | `events` (a feed with a cursor) or `snapshot` (latest state) |
-| `category` | optional semantic category from the closed host-neutral set: `email`, `chat`, `meeting`, `calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social` |
+| `category` | required semantic category from the closed host-neutral set: `email`, `chat`, `meeting`, `calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social` |
 | `reads` / `output` | events: an event kind; snapshot: an output shape from the registry, or `x-<name>/<name>` |
 | `outputSchema` | snapshot only: the JSON Schema 2020-12 of an `x-` output, stated inline. A registry output keeps the registry's schema and refuses the key |
 | `method`, `input` | the method that reads it, and the fixed input that selects it |
-| `service` | a bare string is the identity service its actor ids belong to, such as `slack`; lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64, and an address scheme such as `mailto` is refused. `{ id, label }` is the product a person turns on or off (Gmail, not gws). One form, not both; only the string enables identity bindings |
+| `service` | optional product toggle `{ id, label }`, one label per id |
+| `identityService` | optional registered provider namespace, independent of the product |
 | `operations` | provider operations, for grants |
 | `scope` | `{ keys, describe, suggest? }`: what a person confirms (labels, channels, repositories) |
 | `cadence` | `{ providerMinMinutes?, suggestMinutes? }` |
@@ -311,38 +313,18 @@ with its own class, `effect` or `operations` is kept and raises no warning (oper
 | `details`, `facts`, `hints` | follow-up reads, structured facts, reading hints for model-based consumers |
 | `params` | snapshot only: a map of name to JSON Schema 2020-12 for a value the consumer supplies at read time |
 
-**Category.** A source may declare `category` from the closed host-neutral set (`email`, `chat`, `meeting`, `calendar`,
-`session`, `document`, `file`, `web`, `work`, `code`, `social`) so consumers can classify sources without hardcoding
-plugin package names or vendor identifiers (#197). When `category` is omitted, `resolveSourceCategory` and
-`sourceCategoryOf` derive it deterministically in order: declared `category`, unambiguous core `reads` (`meeting`,
-`session`, `bookmark`, `issue`, `task`, `pr`, `commit`, `doc`, `file`) or registry `output` (`agenda`, `links`, `note`,
-`image`), then generic vendor-neutral domain words in the capability segment(s) of `id`, then `service`. Ambiguous
-matches fail closed rather than guessing, and conformance warns when an events source cannot be categorised without
-declaring `category`.
+**Classification.** Require `category`, `private`, nonempty unique `operations` and `cost` on every source.
+Classify the most sensitive possible output. Mixed or unknown data stays personal. A shared destination requires
+`private: false` and separate audience authority. Omitted signals mean pull only. Never infer a category.
 
-**Service and identity.** A source names the outside system it belongs to in `service`, in one form, not both. A bare
-string is the identity service its actors belong to, such as `slack` or `google`: lowercase letters, digits and
-hyphens, starting and ending with a letter or digit, at most 64 characters, and the scheme each actor `id` carries
-(`slack:U0123`), as does an additional id in `actors[].identities`. An address scheme, such as `mailto`, `tel`, `urn`
-or `https`, is refused: it would turn the observed address into a subject. `{ id, label }` names the product a person
-turns on or off, such as Gmail rather than gws, and declares no identity service. A value such as `slack-team` is an
-organisation or tenant scheme, not the person's provider service: the service names the provider account, the host's
-binding names the tenant, and conformance proves a scheme is present, not that it is a person service. A source that
-names its identity service gives up a per-product toggle and groups with the plugin as one service; a later version may
-carry both. On a snapshot a bare name is the identity service of the account's owner, and no recording checks it,
-because a snapshot carries no actors. A source with neither form produces no identity binding and stays address-only.
-
-The service name is never the provider tenant. Three names mean three things:
-
-- `account` is a source account alias (`work`, `personal`), a read-scope name and never a tenant.
-- `actor.id` is the vendor's subject, scheme-qualified (`slack:U0123`, `mailto:ana@example.com`).
-- `actors[].identities` carries the actor's other ids and email bases, each with its `strength` and `basis`.
-
-The host's source binding holds the verified issuer and tenant, taken from the plugin's sign-in or probe, and Identity
-keys the link `(service, issuer, subject)` to an `acc_`. A consumer therefore never infers a tenant from the account
-alias, and never parses an actor id into a person key. The binding is subject-only: an observed address stays primary,
-and no binding backs membership, coverage or an access list. Conformance checks the declaration against the recording:
-an events source that declares a string `service` records at least one actor `id` or `identities[].id` in that scheme.
+**Identity.** Both fields can coexist. Use [the provider namespace rules](manifest.md#sources). The host verifies
+the credential, tenant and issuer. A missing or mismatched issuer leaves attribution unresolved. The read still
+requires its own trusted binding. Address observations stay address-only: a source without `identityService` needs no
+subject proof, while an opted-in events source needs at least one genuine provider subject in the exact declared scheme
+across its accepted pages and may still carry legal address-only observations on other pages. Any subject actually
+declared in that scheme that is empty, malformed, an address mislabelled as provider, or an email-basis identity is
+refused even alongside a valid one; opaque provider subjects keep every byte after the first colon. Never derive
+membership, links or access from observations.
 
 **Event:** `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (role, id, name, kind,
 identities, self), `title` (300), `text` (4,096), `url`, `labels`, `thumbnail?` (#42), `reply_to`, `audience`, `domains`,
@@ -380,17 +362,16 @@ method's input beside the source's fixed `input`, the account and the scope. An 
 | Field | Meaning |
 |---|---|
 | `id` | `<name>.<action>` |
-| `title`, `description` | optional text a person reads, and what the action does |
-| `reversible` | optional boolean, independent of `effect`: whether the action can be undone |
+| `title`, `description` | required text a person reads, and what the action does |
+| `reversible` | required boolean. True requires `undo`, the id of a separate tested action, and excludes `irreversible`; conformance requires an undo proof bound to that exact action with independent before, after and restored observations, including for `local` actions |
 | `appliesTo` | optional `{ sources, events? }`: the source prefixes it writes to, and how an event kind fills its input |
-| `effect` | `local`, `notify` (reaches someone), `spend` (costs money), `irreversible` |
+| `effects` | nonempty unique list: exclusive `local`, or any combination of `notify` (reaches someone), `spend` (costs money), `irreversible` |
 | `preview`, `commit` | two different methods; the preview writes nothing |
 | `input`, `output` | JSON Schema 2020-12 |
 
 `appliesTo.sources` names one or more source prefixes, each a declared source id or a dotted prefix of one.
 `appliesTo.events[]` is `{ kind, input }`, where `input` maps each action input field to one event field: `external_id`,
-`kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. The four keys are optional, so a manifest that
-omits them validates unchanged.
+`kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. Only `appliesTo` and its event mappings are optional. Title every rendered input field, including nested fields. Method `effect` still narrows access independently. Local consequences never grant permission.
 
 A preview is the action's `plans: true` method: it writes nothing and answers `{ method, output?, reaches?, changes?,
 cost?, trust }`. The register mints the plan's `planId` with 128 random bits and adds it to the public answer
@@ -424,7 +405,7 @@ is how a person and a reviewer read it.
 | 2 | Code Mode and automations | scripts, automations | `tools.<name>.<method>(…)` |
 | 3 | RPC | apps, scripts, the catalogue | `POST /api/rpc/<name>/<method>` with `{ sessionID, input }`, run under that session's rules |
 | 4 | Bus | apps | `rpc.<name>.<event>` on `/api/event` (§10) |
-| 5 | MCP & MCP Events | agents, event automations | `accounts` (`ctx.mcp.transform`) registers vendor MCP servers; OpenCode `2.6.4` delivers `experimental.mcp.event` natively |
+| 5 | MCP & MCP Events | agents, event automations | `accounts` (`ctx.mcp.transform`) registers vendor MCP servers; OpenCode `2.6.6` delivers `experimental.mcp.event` natively |
 
 `register(ctx, manifest, handlers)` in the library wires doors 1 to 3 (agent tool, Code Mode and RPC) plus the bus writer (door 4) from one handler table. It checks input and output
 against the manifest, resolves the account, asserts permissions on `<alias>:<operation>` (so OpenCode `policies` and session rules apply across every door), and maps errors. No plugin writes door code. There is no separate contract policy vocabulary: OpenCode's native `policies` statements are the vocabulary. Confined Code Mode scripts run on pinned `psychoscript` (`0.20.0`, Rust `0.9.0`) with host functions only.
@@ -564,8 +545,9 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 - `options` validates the plugin's defaults; `accounts` behaviour holds with two recorded aliases
   (`ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`), plus a per-account cursor that does not cross over only when the plugin
   declares an events source.
-- Events pages: the existing checks (sizes, kinds, hash, one author, gap once, removals, failed holds the cursor, secrets refused).
-- Snapshots validate against their output shape, the registry's or the source's inline `outputSchema`; previews write nothing (recorded); actions' preview and commit differ.
+- Events pages: the existing checks (sizes, kinds, hash, one author, gap once, removals, failed holds the cursor, secrets refused). An opted-in `identityService` source demonstrates at least one valid provider subject across its accepted pages; legal address-only observations on other pages stay valid, while every invalid declared subject in that scheme is refused even alongside a valid one and identity errors stop before any host run.
+- Snapshots validate against their output shape, the registry's or the source's inline `outputSchema`; previews write nothing (recorded); actions' preview and commit differ, each preview and commit belongs to one action, and a plan has one commit method.
+- Reversible actions, including `local` ones, record an undo proof bound to their exact declared inverse action with independent before, after and restored evidence showing a change and restoration.
 - A non-`read` method called over RPC (door 3) without a permission ask or a valid action grant is refused (§8).
 - A recorded `SCOPE_MISSING` refusal carries its account and shortfall, and every shortfall's `fix` is one of the four
   values in §12.
@@ -597,8 +579,8 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 
 ## 17. Versions and wire compatibility
 
-- **Package:** semver from `v0.0.0`. While `0.x`, a minor release may break: plugins and apps pin exact tags and move together. The principal/project/service-declaration wave is planned for the next compatible minor at the programme release stage. The OpenCode baseline stays `>=2.5.1 <2.7.0` with `2.6.4` tested (ADR 0008, `#208`).
-- **Manifest wire version:** stays `1`. The `service` declaration, `audiences` project requests and new event metadata fields are additive; a host that does not read `service` ignores it, and a plugin that does not declare it is unchanged.
+- **Package:** pin the exact installed release line. The first beta targets stock OpenCode `2.6.6` only.
+- **Manifest wire version:** `2`. Keep v1 consumers on separate v1 installations. Reject mixed installations before registration. Presentation stays at v1.
 - **Credential wire (`resourceToken`):** when `project` is omitted the request and answer are unchanged. When supplied, the strict HTTP body is `{ audience, account, sessionID?, project? }` with header `x-opencode-project`; unknown fields remain errors (`deny_unknown_fields` hosts). JSON and SSE answers parse identically. Hosts deploy in this order: (1) accept and validate `project` and return confirmed `project`/`project_role`; (2) plugins send project requests; (3) once every host in a deployment supports project tokens, host caches key by project. Before step (1), a project request is safely refused (`400`/`403`) and never widens.
 - **Claim contract:** token claims are versioned additively. Person-only tokens keep their shape; the wave adds `agt`, optional `on_behalf_of` (asker only), `project`, `project_role`, `grant_id`+`grant_rev` or `grants[{grant_id,grant_rev}]` and `cv: 2`. `role` keeps its org/account meaning. A verifier accepts unknown claims only after its issuer's mint is updated, and strict (`deny_unknown_fields`) token/request schemas roll out together: mint and verify must agree on the version before `cv: 2` tokens are accepted. Services fail closed on unknown restrictive grants or malformed claim combinations.
 - **Service embedding:** `service.protocol` is `1`; a host supporting a different protocol or lacking a required host capability answers `HOST_UNTESTED`. Existing service plugins migrate through a host-side adapter that registers the neutral bridge, and may run their standalone mode meanwhile.
@@ -610,7 +592,7 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 
 | v0.3 | v0 of plugin-contract |
 |---|---|
-| `sources` key, `contractVersion` | `capabilities` key, `version: 1` |
+| `sources` key, `contractVersion` | `capabilities` key, `version: 2` |
 | acts | `actions`, with `methods` carrying `plans` and `commits` (#44) |
 | `opencode` and app-specific keys | `capabilities.plugin`, `options`, `methods`; app placement moves into each app |
 | `tools-rpc` (`<plugin>.tools`) | `register`, RPC id `<name>` |

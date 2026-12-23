@@ -74,7 +74,7 @@ Derivation rules:
 
 - Plugin authors: keep `resourceToken(audience)` unchanged; add `{ project }` only where project context is needed, and handle `PERMISSION_DENIED` as a final refusal without retrying with a wider request.
 - Host authors: accept the strict `{ audience, account, sessionID?, project? }` body on the resource-token endpoint and return confirmed `project`/`project_role` fields; provide `host.principal` with `agent`, `onBehalfOf`, `owner`, `project`, `projectRole` and grant bindings; refuse with `HOST_UNTESTED` when a required service capability is missing.
-- The manifest wire version stays `1`; new manifest fields (`service`) and credential request/response fields are additive. Claim additions are gated by claim version `cv: 2` and resource token `typ`.
+- The manifest wire version is `2`; new manifest fields (`service`) and credential request/response fields are additive. Claim additions are gated by claim version `cv: 2` and resource token `typ`.
 
 ## Migration from v0.7.0
 

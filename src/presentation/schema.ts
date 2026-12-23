@@ -1,6 +1,7 @@
 import * as z from "zod"
 import type { Validator } from "../internal/checked.ts"
 import { validator } from "../internal/validator.ts"
+import { MANIFEST_VERSION } from "../manifest/types.ts"
 
 /** Static display metadata only. A host discovers methods and grants separately. */
 export interface PluginPresentation {
@@ -45,7 +46,7 @@ export const PRESENTATION_SCHEMA: Validator<PluginPresentation> = validator("pre
 
 // Read only the identity and account fields here. The full manifest checker lives in the Node entry.
 const projection = z.object({
-  version: z.literal(1),
+  version: z.literal(MANIFEST_VERSION),
   plugin: z.object({
     name, title: line(80),
     icons: z.array(z.object({ src: z.string().max(200), type: z.string() })).min(1),

@@ -6,6 +6,20 @@ as it applies before 1.0: while `0.x`, a minor release may break, so plugins and
 
 ## [Unreleased]
 
+- **Manifest v2 (#228):** require source classification and action forms, separate product and identity,
+  support combined effects and publish full and consent hash vectors. Target exactly OpenCode 2.6.6.
+  Install v1 consumers on a separate release line. Presentation remains at v1. Refuse reserved `__proto__`
+  keys and non-finite numbers recursively, require own declared class-correct method references, require
+  non-read action commits while keeping the metered read commit pair outside actions, and keep validation
+  hashes equal to raw manifest hashes. Pass-through MCP declarations (`mcp:<tool>` and `mcp:*`) stay separate from
+  callable gateway methods and cannot feed plans, actions, sources, details or suggestions; validation accepts only
+  plain own JSON data and compares canonical input and output before consent or registration. Each action preview and
+  commit belongs to one action, each action preview has one aligned commit method, and registration requires actual
+  handlers for both. Conformance requires a meaningful undo proof for every reversible action, including local actions,
+  and requires at least one genuine provider subject for an identity-service source while refusing every invalid
+  declared provider subject even beside a valid one; legal address-only observations on other pages stay valid and
+  identity errors stop before running the host.
+
 - **Extended host-asserted principal (`#215`, ADR 0004/0007):** `HostPrincipal` gains explicit agent principal (`agent`/`agt`), asker `onBehalfOf` semantics (present for person-initiated agent calls, absent for agent-initiated/unattended), `owner` account/org context, paired `project`/`projectRole`, grant bindings (`grantId`/`grantRev` or `grants`), `claimsVersion` and optional `session`/`turn`/`ask` trace ids. Audit rows gain `agent_id`, `project_id`, `project_role`, `session_id`, `turn_id`, `ask_id`, `grants` and `claims_version`; `cost.line@2` payer/agent/session/org and `plugin.*@1` metadata derive strictly from the principal; all plugin-settable payer/principal/claim/grant fields in wiring and telemetry are refused with `OPTIONS_INVALID`; malformed principals are refused; `accounts.attribution.kind: "on_behalf_of"` accepts person-initiated agent and direct person calls and fails closed for agent-initiated calls.
 - **Project-scoped `resourceToken(audience, { project })` (`#216`):** adds structured project requests across `resourceToken`, `createResourceTokenAccessor`, `call.resourceToken`, the sealed `opencode.plugin.resourceToken` bridge options and the HTTP broker strict body (`project` plus `x-opencode-project`) with JSON/SSE response parity. A bound project must be confirmed by the host (`project`/`projectRole`), missing or mismatched confirmation and unbound/unknown/unauthorised projects refuse with coded outcomes and never fall back to a wider or standalone token; audience allowlist stays first; invalid project ids are `INPUT_INVALID`; no client-side cache exists, and host caches must key by project/audience/session/account.
 - **Host-neutral service declarations and tickets (`#217`):** adds `capabilities.service` (`protocol: 1`, `capabilities`, `requires` host capabilities) and the `./service` module: `serviceTicket`, `createServiceTicketAccessor`, `HostServiceBridge`, neutral `Symbol.for("opencode.plugin.services")` bridge, `OPENCODE_SERVICE_TICKET_URL`/`_AUTH` HTTP broker, stable-identity tickets keyed to `agt` + service/address name (never a session id), renewal, identity/project confirmation and `HOST_UNTESTED` refusal when host capabilities or protocol are unsupported.

@@ -239,13 +239,16 @@ describe("Gate C1: golden wire parity and in-repo stub collector", () => {
     })
     const spoolPath = join(temp, "c1-events.jsonl")
     const baseManifest = manifest()
+    baseManifest.sources = []
     baseManifest.methods = {
+      probe: { class: "read", accounts: "optional" },
       status: { class: "read", accounts: "none" },
       events_list: { class: "read", accounts: "optional" },
       plan_send: { class: "read", accounts: "optional", plans: true },
       send_message: { class: "send", accounts: "optional", commits: "plan_send" },
     } as unknown as typeof baseManifest.methods
     const handlers: HandlerTable = {
+      probe: { description: "probe", input: { type: "object" }, output: { type: "object" }, run: async () => ({}) },
       status: { description: "status", input: { type: "object", properties: {}, additionalProperties: false }, output: { type: "object", additionalProperties: true }, run: async () => ({ ok: true }) },
       events_list: {
         description: "events",

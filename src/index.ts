@@ -6,9 +6,9 @@
  */
 
 /** The manifest's wire version (contract §4). */
-export const CONTRACT_VERSION = 1
+export const CONTRACT_VERSION = 2
 
 /** The manifest wire versions this package reads. */
-export const SUPPORTED_CONTRACT_VERSIONS: readonly number[] = [1]
+export const SUPPORTED_CONTRACT_VERSIONS: readonly number[] = Object.freeze([CONTRACT_VERSION])
 
 export type { Checked, Validator } from "./internal/checked.ts"

@@ -49,7 +49,7 @@ so the defaults remain safe.
 | `TABLE_LIMITS` | the `table` bounds: columns, rows, cell length and JSON bytes |
 
 An `x-` shape has no registry schema: its source carries the JSON Schema inline as `outputSchema`, and `checkOutput`
-uses it. A source that states none is a problem, not a throw. The registry only grows within wire version 1: a name is
+uses it. A source that states none is a problem, not a throw. The registry only grows within wire version 2: a name is
 never removed or narrowed, so a source that validates today still validates under a later minor version.
 
 `npm run build` writes each shape to `dist/schemas/output.<name>.json`.

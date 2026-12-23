@@ -27,8 +27,7 @@ A plugin never calls `ctx.rpc.register` itself, never adds a tool itself, and ne
 ## The host gate
 
 `assertHost(ctx, manifest)` reads `ctx.app.version` and the manifest's `plugin.host.opencode` range and refuses an
-untested release with `HOST_UNTESTED` and a next step (`hostInRange` is the one predicate). A supported host returns, and
-so does `options.allowUntestedHost: true`. Call it first in `setup`, before registering anything, so an untested host
+untested release with `HOST_UNTESTED` and a next step (`hostInRange` is the one predicate). Only a supported host returns. Call it first in `setup`, before registering anything, so an untested host
 leaves no half-wired plugin behind.
 
 ## The handler table
@@ -73,7 +72,9 @@ against the tool the register builds. A pass-through MCP row describes the vendo
 values are the plugin's own claim; `mcp:*` carries neither field.
 
 `register` refuses a declared method with no handler, a handler the manifest does not declare, and a handler for a
-pass-through MCP method (`mcp:*`). A pass-through MCP method is declared in `methods` for its class and access rule; the
+pass-through MCP method (`mcp:*` or concrete `mcp:<tool>`). The handler table is read by own entries only: inherited
+prototype properties never satisfy a handler, and a legitimate own entry named `constructor` still works. A pass-through
+MCP method is declared in `methods` for its class and access rule; the
 vendor's server owns its tool, so this module does not register or proxy it. Its tool name keeps the vendor's case,
 so the action is `<server>_getJiraIssue`, not a lowercased rewrite.
 
@@ -108,7 +109,7 @@ POST /api/rpc/<name>/<method>
 The call runs as the session and agent it names, under the agent's rules followed by the session's (the order OpenCode
 uses). The envelope is strict: an unknown key is `rpc.invalid_input`, not silently dropped.
 
-Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.6.4 `PermissionDomain.assert`,
+Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.6.6 `PermissionDomain.assert`,
 `@opencode/plugin/dist/promise/permission.d.ts`). A tool's `permission` option only hides a fully denied tool and
 `tool.add` adds no ask, so the register calls the gate itself for every door. A **read** runs when the rules
 allow it, or asks when they say `ask`; a `deny` refuses it. The plugin's own `access` level is final: a method
@@ -311,9 +312,9 @@ const registration = await register(ctx, manifest, handlers, {
 })
 ```
 
-## OpenCode 2.6.4 types
+## OpenCode 2.6.6 types
 
-The register uses only the public plugin context (`@opencode/plugin` 2.6.4): `Plugin.Context.agent`, `.tool`, `.rpc`,
+The register uses only the public plugin context (`@opencode/plugin` 2.6.6): `Plugin.Context.agent`, `.tool`, `.rpc`,
 `.session`, `.permission` and `.options` (`dist/promise/plugin.d.ts`); `setup` returns a cleanup function or nothing. The structural declarations in
 `src/register/*.ts` keep those types out of the published `.d.ts`; the compile-time checks name the host types. The tool
 registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise/tool.d.ts`,

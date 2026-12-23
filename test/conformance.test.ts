@@ -59,11 +59,11 @@ function writeCustom(directory: string, options: { readonly rules?: boolean; rea
 import { effectFor, withRules } from ${JSON.stringify(join(here, "..", "dist", "access.js"))}
 const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).capabilities
 const settings = ${JSON.stringify(settings)}
-function inRange(version) { const m = /^(\\d+)\\.(\\d+)\\.(\\d+)/.exec(String(version)); return m !== null && ((Number(m[1]) === 2 && Number(m[2]) === 6) || (Number(m[1]) === 2 && Number(m[2]) === 5 && Number(m[3]) >= 1)) }
+function inRange(version) { return version === "2.6.6" }
 export default {
   id: settings.id,
   async setup(context) {
-    if (settings.hostRange && !inRange(context.app.version) && context.options?.allowUntestedHost !== true) throw new Error("HOST_UNTESTED: no. Next step: use 2.6.4.")
+    if (settings.hostRange && !inRange(context.app.version) && context.options?.allowUntestedHost !== true) throw new Error("HOST_UNTESTED: no. Next step: use 2.6.6.")
     const methods = Object.entries(manifest.methods).filter(([method]) => !method.startsWith("mcp:"))
     await context.tool.transform((tool) => {
       tool.namespace({ name: "fixture", description: manifest.plugin.summary })
@@ -163,21 +163,20 @@ describe("the fixture plugin, and the real host", () => {
     if (installed.ok) assert.equal(installed.value.manifest.egress, undefined)
   })
 
-  test("T1 loads it on 2.6.4 (and 2.5.1 floor) and refuses 2.7.0", { skip: skipHost, timeout: 120_000 }, async () => {
-    assert.deepEqual(await t1(fixtureDirectory, "2.6.4"), [])
-    assert.deepEqual(await t1(fixtureDirectory, "2.5.1"), [])
+  test("T1 loads it on 2.6.6 and refuses 2.7.0", { skip: skipHost, timeout: 120_000 }, async () => {
+    assert.deepEqual(await t1(fixtureDirectory, "2.6.6"), [])
     assert.deepEqual(await t1(fixtureDirectory, "2.7.0"), [])
   })
 
   test("T1.policies fails when a door bypasses OpenCode policies deny", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { policyBypass: true })
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.policies"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.policies"))
   })
 
   test("HostRun.assert answers ok for an allow and PERMISSION_DENIED for the host's own deny", { skip: skipHost, timeout: 60_000 }, async () => {
     const { createHost } = await import("../src/internal/host/index.ts")
-    const run = await createHost({ directory: fixtureDirectory, version: "2.6.4", pluginId: "fixture", options: { access: "all" } })
+    const run = await createHost({ directory: fixtureDirectory, version: "2.6.6", pluginId: "fixture", options: { access: "all" } })
     try {
       assert.equal(run.failure, undefined, run.failure ?? "")
       const allowed = await run.session([])
@@ -195,7 +194,7 @@ describe("the fixture plugin, and the real host", () => {
   test("T1 records the real namespace, tools, Code Mode entries and RPC events", { skip: skipHost, timeout: 90_000 }, async () => {
     const namespace = await import("../src/internal/conformance/host.ts").then((module) => module.namespaceOf(fixtureDirectory, fixture().manifest))
     assert.equal(namespace, fixture().manifest.plugin.summary)
-    const inspection = await import("../src/internal/conformance/host.ts").then((module) => module.inspectHost(fixtureDirectory, fixture().manifest, "2.6.4", { accounts: ["work", "personal"], realAccounts: true, inputs: fixture().recorded.rpc.inputs }))
+    const inspection = await import("../src/internal/conformance/host.ts").then((module) => module.inspectHost(fixtureDirectory, fixture().manifest, "2.6.6", { accounts: ["work", "personal"], realAccounts: true, inputs: fixture().recorded.rpc.inputs }))
     assert.deepEqual(inspection.findings, [])
     assert.ok(inspection.checks?.includes("T1.policies"), "T1 records T1.policies")
     assert.ok(inspection.checks?.includes("T1.replay-safe"), "T1 records T1.replay-safe")
@@ -206,26 +205,26 @@ describe("the fixture plugin, and the real host", () => {
   test("a plugin with no permission rules is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { rules: false })
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.permissions"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.permissions"))
   })
 
   test("LD-5: a non-read RPC with an allow rule and no grant must be refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { unchecked: true })
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.rpc-confirmation"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.rpc-confirmation"))
   })
 
   test("LD-5 direct: an allow rule is not a confirmation even when the handler asks", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { rules: true, unchecked: false })
-    const found = await t1(directory, "2.6.4")
+    const found = await t1(directory, "2.6.6")
     assert.ok(ids(found).includes("T1.rpc-confirmation"))
   })
 
   test("a tool outside Code Mode is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { codemode: false })
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.codemode"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.codemode"))
   })
 
   test("a method description that is not the live tool's is refused", { skip: skipHost, timeout: 60_000 }, async () => {
@@ -234,7 +233,7 @@ describe("the fixture plugin, and the real host", () => {
     const pkg = JSON.parse(readFileSync(file, "utf8"))
     pkg.capabilities.methods.status.description = "Read something else."
     writeFileSync(file, JSON.stringify(pkg, null, 2))
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.methods"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.methods"))
   })
 
   test("a method input that is not the live tool's is refused", { skip: skipHost, timeout: 60_000 }, async () => {
@@ -243,13 +242,13 @@ describe("the fixture plugin, and the real host", () => {
     const pkg = JSON.parse(readFileSync(file, "utf8"))
     pkg.capabilities.methods.events_list.input.properties.cursor = { type: "number" }
     writeFileSync(file, JSON.stringify(pkg, null, 2))
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.methods"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.methods"))
   })
 
   test("an RPC events block that does not match the manifest is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { events: false })
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.events"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.events"))
   })
 
   test("a plugin that does not refuse an unsupported host is refused", { skip: skipHost, timeout: 60_000 }, async () => {
@@ -261,26 +260,26 @@ describe("the fixture plugin, and the real host", () => {
   test("a pinned entry that is not in the manifest, and a missing pin, are refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { pinned: false })
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.codemode"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.codemode"))
   })
 
   test("a pinned tool over the token budget is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     const entry = join(directory, "index.js")
     writeFileSync(entry, readFileSync(entry, "utf8").replace('description: "Read the pinned status."', `description: "${"x".repeat(5000)}"`))
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.pinned-budget"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.pinned-budget"))
   })
 
   test("real account behaviour: a plugin that ignores its two aliases is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, {})
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.accounts"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.accounts"))
   })
 
   test("a setup error holding a secret is not printed", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeFileSync(join(directory, "index.js"), 'export default { id: "fixture", async setup() { throw new Error("ghp_0123456789abcdefghijklmnopqrstuvwxyz") } }\n')
-    const found = await t1(directory, "2.6.4")
+    const found = await t1(directory, "2.6.6")
     const text = found.map((finding) => finding.message).join("\n")
     assert.ok(ids(found).includes("T1.load"))
     assert.equal(text.includes("ghp_"), false)
@@ -289,20 +288,20 @@ describe("the fixture plugin, and the real host", () => {
   test("a plugin with no server entry does not load", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     rmSync(join(directory, "index.js"))
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.load"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.load"))
   })
 
   test("a declared method with no tool is a doors finding", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { missingTool: "status" })
-    const found = await t1(directory, "2.6.4")
+    const found = await t1(directory, "2.6.6")
     assert.ok(found.some((finding) => finding.id === "T1.doors" && finding.path === "capabilities.methods.status"))
   })
 
   test("a plugin with the wrong id is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, { id: "other" })
-    assert.ok(ids(await t1(directory, "2.6.4")).includes("T1.id"))
+    assert.ok(ids(await t1(directory, "2.6.6")).includes("T1.id"))
   })
 
   test("record:true and no fixture is warnings only", async () => {
@@ -318,6 +317,20 @@ describe("the fixture plugin, and the real host", () => {
     assert.equal(report.ok, true)
     assert.ok(ids(report.findings).includes("T1.unchecked"))
   })
+
+  test("an identity proof error stops before inspectHost", async () => {
+    const directory = copy()
+    const file = join(directory, "package.json")
+    const pkg = JSON.parse(readFileSync(file, "utf8"))
+    pkg.capabilities.sources[0].identityService = "slack"
+    writeFileSync(file, JSON.stringify(pkg, null, 2))
+    // Were the host run, this missing server entry would be a T1.load finding.
+    rmSync(join(directory, "index.js"))
+    const report = await runConformance(directory)
+    assert.equal(report.ok, false)
+    assert.ok(ids(report.findings).includes("sources.service"), report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(report.findings.some((finding) => finding.id.startsWith("T1.")), false)
+  })
 })
 
 describe("T1.telemetry: the catalogue test", () => {
@@ -332,7 +345,7 @@ describe("T1.telemetry: the catalogue test", () => {
   test("an unknown type written during the run is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeTelemetryLine(directory, telemetryLine("plugin.unknown@1", {}, `unknown-${++sequence}`))
-    const found = await t1(directory, "2.6.4")
+    const found = await t1(directory, "2.6.6")
     const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
     assert.ok(messages.some((message) => message.includes("not in the catalogue")), messages.join("\n"))
   })
@@ -343,7 +356,7 @@ describe("T1.telemetry: the catalogue test", () => {
       directory,
       telemetryLine("plugin.read@1", { ...CALL_DATA, account: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" }, `secret-${++sequence}`),
     )
-    const found = await t1(directory, "2.6.4")
+    const found = await t1(directory, "2.6.6")
     const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
     assert.ok(messages.some((message) => /secret/.test(message)), messages.join("\n"))
   })
@@ -351,7 +364,7 @@ describe("T1.telemetry: the catalogue test", () => {
   test("a read with no event is refused", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = copy()
     writeCustom(directory, {})
-    const found = await t1(directory, "2.6.4")
+    const found = await t1(directory, "2.6.6")
     const messages = found.filter((finding) => finding.id === "T1.telemetry").map((finding) => finding.message)
     assert.ok(messages.some((message) => message.includes("no plugin.read@1 event")), messages.join("\n"))
   })
@@ -534,17 +547,17 @@ describe("the declaration", () => {
     assert.ok(ids(declarationFindings({ ...installed, package: "@example/other-plugin" })).includes("names.package"))
   })
 
-  test("source category: warns when an events source cannot be categorised, and refuses an unknown category (#197)", () => {
+  test("source category: refuses missing classification, and refuses an unknown category (#197)", () => {
     const { installed } = fixture()
     // Fixture declares category: "chat" on fixture.messages, so declarationFindings produces no sources.category finding.
     assert.equal(declarationFindings(installed).some((finding) => finding.id === "sources.category"), false)
 
-    // Removing category on reads: "message" with generic "Messages" label produces a non-blocking warning.
+    // Removing category on reads: "message" with generic "Messages" label produces an error.
     const uncategorised = clone(installed.manifest) as any
     delete uncategorised.sources[0].category
     const warnFindings = declarationFindings({ ...installed, manifest: uncategorised }).filter((finding) => finding.id === "sources.category")
     assert.equal(warnFindings.length, 1)
-    assert.equal(warnFindings[0]!.level, "warning")
+    assert.equal(warnFindings[0]!.level, "error")
 
     // Ambiguous capability tokens produce a warning naming the colliding candidates.
     const ambiguous = clone(installed.manifest) as any
@@ -552,8 +565,8 @@ describe("the declaration", () => {
     ambiguous.sources[0].id = "fixture.mail-chat"
     const ambFindings = declarationFindings({ ...installed, manifest: ambiguous }).filter((finding) => finding.id === "sources.category")
     assert.equal(ambFindings.length, 1)
-    assert.equal(ambFindings[0]!.level, "warning")
-    assert.match(ambFindings[0]!.message, /email, chat/)
+    assert.equal(ambFindings[0]!.level, "error")
+    assert.match(ambFindings[0]!.message, /declared category/)
 
     // An out-of-enum category passed directly to declarationFindings is an error.
     const invalid = clone(installed.manifest) as any
@@ -628,7 +641,7 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     const entry = clone(recorded.sources["fixture.messages"])
     const declared = (service: string): any => {
       const value = clone(manifest) as any
-      value.sources[0].service = service
+      value.sources[0].identityService = service
       return value.sources[0]
     }
     /** The fixture's pages with every first actor moved into `scheme`, and their hashes recomputed. */
@@ -645,14 +658,14 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     // The recorded actors are `mailto:` addresses, so a `slack` declaration is not proven by them.
     const missing = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: entry })
     assert.ok(ids(missing).includes("sources.service"))
-    assert.equal(missing[0]!.path, "capabilities.sources.fixture.messages.service")
+    assert.equal(missing[0]!.path, "capabilities.sources.fixture.messages.identityService")
     assert.match(missing[0]!.fix ?? "", /slack:/)
     assert.match(missing[0]!.fix ?? "", /address-only/)
     // A page whose actors carry the scheme proves it, and only the exact scheme does: `slack-team:` is not `slack:`.
     assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: inScheme("slack") }), [])
     const other = eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source: declared("slack"), recorded: inScheme("slack-team") })
     assert.ok(ids(other).includes("sources.service"))
-    // An additional identity id in the scheme proves it too.
+    // An additional identity id in the scheme proves it too; another address-only page is a legal observation.
     const byIdentity = clone(entry)
     const identityEvent = byIdentity.cases[0].answer.events[0]
     identityEvent.actors[0].identities = [{ id: "slack:U0123", strength: "weak", basis: "fixture.profile" }]
@@ -675,6 +688,235 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     assert.ok(ids(malformedFindings).includes("sources.service"))
     // The product form names no identity service, so it stays address-only and is not checked against an actor scheme.
     assert.deepEqual(eventsFindings({ plugin: "@we-the-rebel-alliance/fixture-plugin", source, recorded: entry }), [])
+  })
+
+  test("an identity service needs a genuine subject, rejects invalid declared subjects and permits legal address pages", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const entry = clone(recorded.sources["fixture.messages"])
+    const declared = (service: string): any => {
+      const value = clone(manifest) as any
+      value.sources[0].identityService = service
+      return value.sources[0]
+    }
+    const hashPages = (copy: any): any => {
+      for (const item of copy.cases) {
+        for (const event of item.answer?.events ?? []) event.hash = eventHash(event)
+      }
+      return copy
+    }
+    const plugin = "@we-the-rebel-alliance/fixture-plugin"
+    // A page with an address scheme or an email address inside the service scheme is not a provider subject.
+    for (const actorId of ["slack:mailto:user@example.test", "slack:user@example.test"]) {
+      const disguised = clone(entry)
+      for (const item of disguised.cases) {
+        for (const event of item.answer?.events ?? []) event.actors[0].id = actorId
+      }
+      hashPages(disguised)
+      const found = eventsFindings({ plugin, source: declared("slack"), recorded: disguised })
+      assert.ok(ids(found).includes("sources.service"), actorId)
+    }
+    // One valid provider subject proves the source; legal address-only observations on other pages do not make
+    // pagination change conformance, and address-only identities never become identity proof.
+    const paginated = clone(entry)
+    for (const event of paginated.cases[0].answer.events) event.actors[0].id = "slack:U0123"
+    hashPages(paginated)
+    assert.deepEqual(eventsFindings({ plugin, source: declared("slack"), recorded: paginated }), [])
+    const addressIdentity = clone(entry)
+    for (const item of addressIdentity.cases) {
+      for (const event of item.answer?.events ?? []) {
+        event.actors[0].identities = [{ id: "mailto:guest@example.test", strength: "strong", basis: "fixture.profile" }]
+      }
+    }
+    hashPages(addressIdentity)
+    assert.ok(ids(eventsFindings({ plugin, source: declared("slack"), recorded: addressIdentity })).includes("sources.service"))
+    // Every declared subject in the scheme must be valid, even beside a valid one: empty, malformed and mislabelled
+    // addresses fail on any page.
+    for (const actorId of ["slack:", "slack:bad subject", "slack:mailto:user@example.test", "slack:user@example.test"]) {
+      const invalidAlongside = clone(paginated)
+      for (const event of invalidAlongside.cases[1].answer.events) event.actors[0].id = actorId
+      hashPages(invalidAlongside)
+      const found = eventsFindings({ plugin, source: declared("slack"), recorded: invalidAlongside })
+      assert.ok(ids(found).includes("sources.service"), actorId)
+    }
+    // An email-basis identity claimed in the declared scheme is an invalid declared subject, even beside a valid one.
+    const emailBasis = clone(entry)
+    for (const item of emailBasis.cases) {
+      for (const event of item.answer?.events ?? []) {
+        event.actors[0].identities = [{ id: "slack:U0123", strength: "strong", basis: "slack.profile.email" }]
+      }
+    }
+    hashPages(emailBasis)
+    assert.ok(ids(eventsFindings({ plugin, source: declared("slack"), recorded: emailBasis })).includes("sources.service"))
+    const emailBasisAlongside = clone(paginated)
+    for (const event of emailBasisAlongside.cases[0].answer.events) {
+      event.actors[0].identities = [{ id: "slack:U0124", strength: "strong", basis: "slack.profile.email" }]
+    }
+    hashPages(emailBasisAlongside)
+    assert.ok(ids(eventsFindings({ plugin, source: declared("slack"), recorded: emailBasisAlongside })).includes("sources.service"))
+    // A non-email additional identity in the exact scheme proves it, opaque provider subjects keep every byte after
+    // the first colon, and an empty collection while recording is only a missing-recording warning.
+    const identityProof = clone(entry)
+    for (const item of identityProof.cases) {
+      for (const event of item.answer?.events ?? []) {
+        event.actors[0].identities = [{ id: "slack:U0123", strength: "weak", basis: "fixture.profile" }]
+      }
+    }
+    hashPages(identityProof)
+    assert.deepEqual(eventsFindings({ plugin, source: declared("slack"), recorded: identityProof }), [])
+    const opaque = clone(entry)
+    for (const item of opaque.cases) {
+      for (const event of item.answer?.events ?? []) event.actors[0].id = "provider:urn:example:123"
+    }
+    hashPages(opaque)
+    assert.deepEqual(eventsFindings({ plugin, source: declared("provider"), recorded: opaque }), [])
+    // An address-only actor remains a legitimate observation on a page that also proves a provider subject.
+    const mixedActors = clone(entry)
+    for (const item of mixedActors.cases) {
+      for (const event of item.answer?.events ?? []) {
+        event.actors[0].id = "slack:U0123"
+        event.actors.push({ role: "to", id: "mailto:guest@example.test", name: "Guest" })
+      }
+    }
+    hashPages(mixedActors)
+    assert.deepEqual(eventsFindings({ plugin, source: declared("slack"), recorded: mixedActors }), [])
+    const collecting = eventsFindings({ plugin, source: declared("slack"), recorded: {}, record: true })
+    assert.equal(errors(collecting).length, 0)
+    assert.ok(collecting.some((finding) => finding.id === "pages.recorded" && finding.level === "warning"))
+  })
+
+  test("an identity service requires recorded cases and valid subjects on detail pages", async () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const plugin = "@we-the-rebel-alliance/fixture-plugin"
+    const declared = (service: string): any => {
+      const value = clone(manifest) as any
+      value.sources[0].identityService = service
+      return value.sources[0]
+    }
+    const slack = declared("slack")
+    const entry = clone(recorded.sources["fixture.messages"])
+    for (const empty of [{}, { cases: [] }]) {
+      const found = eventsFindings({ plugin, source: slack, recorded: empty })
+      assert.ok(found.some((finding) => finding.level === "error" && finding.id === "sources.service"), JSON.stringify(empty))
+    }
+    assert.equal(eventsFindings({ plugin, source, recorded: {} }).some((finding) => finding.id === "sources.service"), false)
+    // A valid feed page proves the service, so an invalid detail subject is the only reason the detail fails.
+    const feedProof = clone(entry)
+    for (const item of feedProof.cases) {
+      for (const event of item.answer?.events ?? []) event.actors[0].id = "slack:U0123"
+      for (const event of item.answer?.events ?? []) event.hash = eventHash(event)
+    }
+    assert.deepEqual(eventsFindings({ plugin, source: slack, recorded: feedProof }), [])
+    const detailsWith = (mutate: (event: any) => void): any => {
+      const copy = clone(feedProof)
+      const event = copy.details[0].answer.events[0]
+      mutate(event)
+      event.hash = eventHash(event)
+      return copy.details
+    }
+    for (const id of ["slack:", "slack:mailto:user@example.test", "slack:user@example.test"]) {
+      const found = detailFindings(slack, detailsWith((event) => (event.actors[0].id = id)), "work")
+      assert.ok(found.some((finding) => finding.level === "error" && finding.id === "sources.service"), id)
+    }
+    const emailBasis = detailFindings(
+      slack,
+      detailsWith((event) => {
+        event.actors[0].identities = [{ id: "slack:U0124", strength: "strong", basis: "slack.profile.email" }]
+      }),
+      "work",
+    )
+    assert.ok(emailBasis.some((finding) => finding.level === "error" && finding.id === "sources.service"))
+    // Opaque provider subjects keep every byte after the first colon.
+    const provider = declared("provider")
+    assert.deepEqual(detailFindings(provider, detailsWith((event) => (event.actors[0].id = "provider:urn:example:123")), "work"), [])
+    // An address-only detail observation stays legal when the feed independently proves the service.
+    assert.deepEqual(detailFindings(slack, detailsWith((event) => (event.actors[0].id = "mailto:guest@example.test")), "work"), [])
+    // A missing recording or empty cases produces sources.service and stops before host access.
+    for (const variant of ["missing", "empty"]) {
+      const directory = copy()
+      const packageFile = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(packageFile, "utf8"))
+      pkg.capabilities.sources[0].identityService = "slack"
+      writeFileSync(packageFile, JSON.stringify(pkg, null, 2))
+      const fixtureFile = join(directory, "fixtures", "conformance.json")
+      const value = JSON.parse(readFileSync(fixtureFile, "utf8"))
+      if (variant === "missing") delete value.sources["fixture.messages"]
+      else value.sources["fixture.messages"] = { cases: [] }
+      writeFileSync(fixtureFile, JSON.stringify(value, null, 2))
+      rmSync(join(directory, "index.js"))
+      const report = await runConformance(directory)
+      assert.equal(report.ok, false, variant)
+      assert.ok(ids(report.findings).includes("sources.service"), report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+      assert.equal(report.findings.some((finding) => finding.id.startsWith("T1.")), false, variant)
+    }
+    // During recording, missing or empty identity recordings stay warning-only so they can be bootstrapped.
+    for (const variant of ["missing", "empty"]) {
+      const directory = copy()
+      const packageFile = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(packageFile, "utf8"))
+      pkg.capabilities.sources[0].identityService = "slack"
+      writeFileSync(packageFile, JSON.stringify(pkg, null, 2))
+      const fixtureFile = join(directory, "fixtures", "conformance.json")
+      const value = JSON.parse(readFileSync(fixtureFile, "utf8"))
+      if (variant === "missing") delete value.sources["fixture.messages"]
+      else value.sources["fixture.messages"] = { cases: [] }
+      writeFileSync(fixtureFile, JSON.stringify(value, null, 2))
+      const report = await runConformance(directory, { hosts: [], record: true })
+      assert.equal(errors(report.findings).length, 0, `${variant}: ${report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n")}`)
+      assert.equal(ids(report.findings).includes("sources.service"), false, variant)
+    }
+    // A valid feed proof does not hide an invalid declared subject on a detail answer page.
+    const detailDirectory = copy()
+    const packageFile = join(detailDirectory, "package.json")
+    const pkg = JSON.parse(readFileSync(packageFile, "utf8"))
+    pkg.capabilities.sources[0].identityService = "slack"
+    writeFileSync(packageFile, JSON.stringify(pkg, null, 2))
+    const fixtureFile = join(detailDirectory, "fixtures", "conformance.json")
+    const value = JSON.parse(readFileSync(fixtureFile, "utf8"))
+    for (const item of value.sources["fixture.messages"].cases) {
+      for (const event of item.answer?.events ?? []) {
+        event.actors[0].id = "slack:U0123"
+        event.hash = eventHash(event)
+      }
+    }
+    const detailEvent = value.sources["fixture.messages"].details[0].answer.events[0]
+    detailEvent.actors[0].id = "slack:mailto:user@example.test"
+    detailEvent.hash = eventHash(detailEvent)
+    writeFileSync(fixtureFile, JSON.stringify(value, null, 2))
+    rmSync(join(detailDirectory, "index.js"))
+    const detailReport = await runConformance(detailDirectory)
+    assert.equal(detailReport.ok, false)
+    assert.ok(ids(detailReport.findings).includes("sources.service"), detailReport.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(detailReport.findings.some((finding) => finding.id.startsWith("T1.")), false)
+
+    // Neither a contradictory refusal nor a stale detail declaration exempts the recorded answer.
+    for (const variant of ["detail-refusal", "unknown-detail", "removed-details", "page-refusal"]) {
+      const current = clone(value)
+      const source = current.sources["fixture.messages"]
+      const detail = source.details[0]
+      if (variant === "detail-refusal") detail.expect = "PERMISSION_DENIED"
+      if (variant === "unknown-detail") detail.id = "unlisted"
+      if (variant === "removed-details") {
+        const updated = clone(pkg)
+        delete updated.capabilities.sources[0].details
+        writeFileSync(packageFile, JSON.stringify(updated))
+      } else {
+        writeFileSync(packageFile, JSON.stringify(pkg))
+      }
+      if (variant === "page-refusal") {
+        source.cases.push({ name: "refused", expect: { refuses: "PERMISSION_DENIED: Out of scope." }, answer: detail.answer })
+        source.details = []
+      }
+      writeFileSync(fixtureFile, JSON.stringify(current))
+      const report = await runConformance(detailDirectory)
+      assert.ok(ids(report.findings).includes("sources.service"), `${variant}: ${ids(report.findings).join(", ")}`)
+      assert.equal(report.findings.some((finding) => finding.id === "sources.service" && finding.message.includes("user@example.test")), false)
+      assert.equal(report.findings.some((finding) => finding.id.startsWith("T1.")), false, variant)
+      assert.ok(ids(report.findings).includes(variant === "page-refusal" ? "pages.answer" : variant === "detail-refusal" ? "details.answer" : "details.declared"))
+    }
   })
 
   test("one alias, the wrong refusal codes, and no cursor are refused", () => {
@@ -739,6 +981,102 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     const action = clone(recorded.actions)
     action[0].preview = undefined
     assert.ok(ids(actionFindings(manifest, action)).includes("actions.recorded"))
+  })
+
+  test("reversible actions need an exact, independent undo proof, including local actions", () => {
+    const base = fixture().manifest
+    const value = clone(base) as any
+    value.methods.plan_remove = { class: "read", plans: true, accounts: "none" }
+    value.methods.remove_message = { class: "delete", commits: "plan_remove", accounts: "none" }
+    value.actions = [
+      {
+        id: "fixture.messages.send",
+        effects: ["local"],
+        title: "Local save",
+        description: "Save locally.",
+        reversible: true,
+        undo: "fixture.messages.remove",
+        preview: "plan_send",
+        commit: "send_message",
+        input: { type: "object" },
+        output: { type: "object" },
+      },
+      {
+        id: "fixture.messages.remove",
+        effects: ["local"],
+        title: "Remove local save",
+        description: "Remove the local save.",
+        reversible: false,
+        preview: "plan_remove",
+        commit: "remove_message",
+        input: { type: "object" },
+        output: { type: "object" },
+      },
+    ]
+    const checked = checkManifest(value)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    const reversible = checked.value
+    const proof = {
+      id: "fixture.messages.send",
+      preview: { answer: { output: {}, trust: "untrusted" } },
+      commit: { answer: { ok: true } },
+      undo: {
+        action: "fixture.messages.remove",
+        observer: "events_list",
+        input: { source: "messages" },
+        before: { messages: ["draft"] },
+        after: { messages: ["draft", "saved"] },
+        restored: { messages: ["draft"] },
+      },
+    }
+    assert.deepEqual(actionFindings(reversible, [proof]), [])
+    // Missing proof on a local reversible action is an error, and a warning while recording.
+    const noUndo = clone(proof)
+    delete (noUndo as any).undo
+    assert.ok(ids(actionFindings(reversible, [noUndo])).includes("actions.undo"))
+    const recording = actionFindings(reversible, [noUndo], { record: true })
+    assert.equal(errors(recording).length, 0)
+    assert.ok(recording.some((finding) => finding.id === "actions.recorded" && finding.level === "warning"))
+    // The proof must bind the exact declared inverse and an independent plain read.
+    const wrongAction = clone(proof) as any
+    wrongAction.undo.action = "fixture.messages.send"
+    assert.ok(ids(actionFindings(reversible, [wrongAction])).includes("actions.undo"))
+    const wrongObserver = clone(proof) as any
+    wrongObserver.undo.observer = "plan_send"
+    assert.ok(ids(actionFindings(reversible, [wrongObserver])).includes("actions.undo"))
+    const writeObserver = clone(proof) as any
+    writeObserver.undo.observer = "write_note"
+    assert.ok(ids(actionFindings(reversible, [writeObserver])).includes("actions.undo"))
+    // No change after commit, no restoration, or empty evidence is refused.
+    const noChange = clone(proof) as any
+    noChange.undo.after = clone(proof.undo.before)
+    assert.ok(ids(actionFindings(reversible, [noChange])).includes("actions.undo"))
+    const notRestored = clone(proof) as any
+    notRestored.undo.restored = { messages: ["draft", "saved"] }
+    assert.ok(ids(actionFindings(reversible, [notRestored])).includes("actions.undo"))
+    const vacuous = clone(proof) as any
+    vacuous.undo.before = {}
+    vacuous.undo.after = { messages: ["saved"] }
+    vacuous.undo.restored = {}
+    assert.ok(ids(actionFindings(reversible, [vacuous])).includes("actions.undo"))
+    const empty = clone(proof) as any
+    empty.undo.before = {}
+    empty.undo.after = {}
+    empty.undo.restored = {}
+    assert.ok(ids(actionFindings(reversible, [empty])).includes("actions.undo"))
+    const missingEvidence = clone(proof) as any
+    delete missingEvidence.undo.restored
+    assert.ok(ids(actionFindings(reversible, [missingEvidence])).includes("actions.undo"))
+    // A non-local reversible action needs the same proof in addition to its preview and commit.
+    const nonLocal = clone(reversible) as any
+    nonLocal.actions[0].effects = ["notify"]
+    assert.ok(ids(actionFindings(nonLocal, [noUndo])).includes("actions.undo"))
+    assert.deepEqual(actionFindings(nonLocal, [proof]), [])
+    // A non-reversible action cannot record an undo proof.
+    const plainAction = clone(base) as any
+    plainAction.actions[0].effects = ["notify"]
+    assert.ok(ids(actionFindings(plainAction, [proof])).includes("actions.undo"))
   })
 
   test("a code that leads status.nextStep is in the contract's table or declared in capabilities.errors", () => {
@@ -889,7 +1227,7 @@ describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never 
   function stubRun(assert: HostRun["assert"]): HostRun {
     return {
       host: "embedded-sdk",
-      version: "2.6.4",
+      version: "2.6.6",
       tools: [],
       agents: [],
       asks: [],

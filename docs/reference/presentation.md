@@ -5,7 +5,8 @@ web component. A local callback can show a passive page. No renderer performs si
 
 ## Package metadata
 
-Keep `capabilities` unchanged. A plugin can ship `presentation.v1.json` next to `package.json`. Include both files
+The v2 reader accepts `capabilities.version: 2` with `schemaVersion: 1` on the sidecar.
+A plugin can ship `presentation.v1.json` next to `package.json`. Include both files
 and the referenced icons in the packed archive. A package with an export map exposes `./presentation.v1.json` and
 `./package.json` under those exact names. Also expose the icons as subpaths for bundlers.
 

@@ -385,14 +385,14 @@ describe("status per alias", () => {
 
 describe("statusAnswer", () => {
   const value = checkedManifest()
-  const base = { manifest: value, version: "1.2.3", hostVersion: "2.6.4" }
+  const base = { manifest: value, version: "1.2.3", hostVersion: "2.6.6" }
 
   test("assembles the identity, the host block and every alias, and the answer is what STATUS_SCHEMA describes", () => {
     const answer = statusAnswer({ ...base, accounts: accountStatuses([{ alias: "work" }], { work: { state: "ready", owner: { id: "mailto:ana@example.com", label: "Ana" } } }), unguardedAgents: { ok: true, agents: [] } })
     assert.deepEqual(answer, {
       name: "demo",
       version: "1.2.3",
-      host: { version: "2.6.4", range: ">=2.5.1 <2.7.0", tested: ["2.6.4"] },
+      host: { version: "2.6.6", range: "2.6.6", tested: ["2.6.6"] },
       state: "ready",
       accounts: [{ alias: "work", state: "ready", owner: { id: "mailto:ana@example.com", label: "Ana" } }],
       unguardedAgents: [],

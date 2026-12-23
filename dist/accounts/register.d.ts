@@ -1,4 +1,4 @@
-import type { AccountMechanism, Manifest } from "../manifest/types.js";
+import { type AccountMechanism, type Manifest } from "../manifest.js";
 import type { AccountProfile } from "./profiles.js";
 /**
  * The editor inside `ctx.integration.transform`, as this module uses it. The host's own type is wider; the

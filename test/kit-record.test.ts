@@ -131,14 +131,14 @@ describe("plugin-kit record", () => {
     private: true,
     type: "module",
     capabilities: {
-      version: 1,
+      version: 2,
       plugin: {
         name: "theme",
         title: "Theme fixture",
         summary: "A fixture whose planning inputs carry a theme name pattern, an enum and personal names.",
         vendor: { id: "theme", name: "Theme", domain: "theme.example" },
         icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
-        host: { opencode: ">=2.5.1 <2.7.0", tested: ["2.6.4"] },
+        host: { opencode: "2.6.6", tested: ["2.6.6"] },
       },
       options: { type: "object", properties: { access: { type: "string", enum: ["all", "ask-changes", "read-only"] } }, additionalProperties: false },
       methods: {

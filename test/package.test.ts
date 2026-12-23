@@ -22,15 +22,15 @@ describe("the package", () => {
     assert.equal(pkg.exports["./broker-client"], undefined)
   })
 
-  test("pins Psychoscript 0.20.0 matching OpenCode 2.6.4 @opencode/codemode", () => {
+  test("pins Psychoscript 0.20.0 matching OpenCode 2.6.6 @opencode/codemode", () => {
     const psycho = JSON.parse(readFileSync(new URL("../node_modules/psychoscript/package.json", import.meta.url), "utf8"))
     const codemode = JSON.parse(readFileSync(new URL("../node_modules/@opencode/codemode/package.json", import.meta.url), "utf8"))
     assert.equal(psycho.version, PSYCHOSCRIPT_PIN.npm)
     assert.equal(codemode.dependencies.psychoscript, PSYCHOSCRIPT_PIN.npm)
   })
 
-  test("implements contract version 1 and reads it", () => {
-    assert.equal(CONTRACT_VERSION, 1)
+  test("implements contract version 2 and reads it", () => {
+    assert.equal(CONTRACT_VERSION, 2)
     assert.ok(SUPPORTED_CONTRACT_VERSIONS.includes(CONTRACT_VERSION))
   })
 

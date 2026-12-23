@@ -1,0 +1,162 @@
+{
+  "version": 2,
+  "plugin": {
+    "name": "glyph",
+    "title": "Glyph",
+    "summary": "List notes and preview sending a note.",
+    "vendor": {
+      "id": "glyph",
+      "name": "Glyph",
+      "domain": "glyph.example"
+    },
+    "icons": [
+      {
+        "src": "assets/icon.svg",
+        "type": "image/svg+xml"
+      }
+    ],
+    "host": {
+      "opencode": "2.6.6",
+      "tested": []
+    }
+  },
+  "options": {
+    "type": "object",
+    "properties": {
+      "access": {
+        "type": "string",
+        "enum": [
+          "all",
+          "ask-changes",
+          "read-only"
+        ],
+        "default": "all",
+        "description": "How much the plugin's methods may do."
+      },
+      "accounts": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "methods": {
+    "list": {
+      "class": "read",
+      "operations": [
+        "notes.list"
+      ],
+      "accounts": "optional"
+    },
+    "plan": {
+      "class": "read",
+      "plans": true
+    },
+    "send": {
+      "class": "send",
+      "effect": "ask",
+      "commits": "plan",
+      "operations": [
+        "notes.send"
+      ]
+    },
+    "plan_remove": {
+      "class": "read",
+      "plans": true
+    },
+    "remove": {
+      "class": "delete",
+      "commits": "plan_remove",
+      "operations": [
+        "notes.remove"
+      ]
+    },
+    "status": {
+      "class": "read",
+      "accounts": "none"
+    },
+    "probe": {
+      "class": "read",
+      "accounts": "optional",
+      "operations": [
+        "account.get"
+      ]
+    }
+  },
+  "sources": [
+    {
+      "id": "glyph.notes",
+      "kind": "snapshot",
+      "category": "document",
+      "private": true,
+      "operations": [
+        "notes.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "method": "list",
+      "service": {
+        "id": "glyph.notes",
+        "label": "Notes"
+      },
+      "identityService": "quill"
+    }
+  ],
+  "actions": [
+    {
+      "id": "glyph.send",
+      "title": "Send note",
+      "description": "Send to the selected recipient.",
+      "reversible": false,
+      "effects": [
+        "notify",
+        "spend"
+      ],
+      "preview": "plan",
+      "commit": "send",
+      "input": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "object",
+            "title": "Note",
+            "properties": {
+              "body": {
+                "type": "string",
+                "title": "Text"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "type": "object"
+      }
+    }
+  ],
+  "events": {
+    "changed": {}
+  },
+  "x-sample": {
+    "title": "Keep this",
+    "": 0.125,
+    "🌍": [
+      "é",
+      "é",
+      "a\nb"
+    ]
+  },
+  "accounts": {
+    "via": "integration",
+    "profile": {
+      "$ref": "#/options/properties/accounts/additionalProperties"
+    },
+    "owner": "mailto"
+  }
+}

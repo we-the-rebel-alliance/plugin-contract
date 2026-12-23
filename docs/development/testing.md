@@ -1,5 +1,9 @@
 # Testing
 
+For the wire transition install each packed release line into a separate clean project. Run
+`node scripts/check-wire.mjs <v1-package-dir> <v2-package-dir>` with the two installed package directories
+under `node_modules/@we-the-rebel-alliance/`. This checks rejection in both directions and the v2 package exports.
+
 You need Node 22.18 or later. Bun is optional; it runs the same tests locally.
 
 ```sh
@@ -15,7 +19,7 @@ npm run check
 | `npm run build` | `dist/` is built, with one bundled ES module per export, its declarations, the JSON Schemas and the notices of what is bundled |
 | `npm run check:dist` | `dist/` imports only Node built-ins, its declarations name nothing outside the package, and every export loads from a bare copy |
 | `npm test` | the tests pass on Node |
-| `npm run test:sign-in-host` | the sign-in client's five calls pass on the real OpenCode 2.6.4 routes, alone so the real host does not compete with the other tests |
+| `npm run test:sign-in-host` | the sign-in client's five calls pass on the real OpenCode 2.6.6 routes, alone so the real host does not compete with the other tests |
 | `npm run conformance:self-test` | the kit accepts every example under `examples/`, from `dist/` as it ships |
 
 A module's tests live in `test/<name>.test.ts` and include the negative cases: what the module refuses, not only what it

@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
 import {
   parsePresentation
-} from "./chunks/chunk-WVDZMZOL.js";
+} from "./chunks/chunk-AGWO4JV3.js";
 import "./chunks/chunk-EWJA3LKF.js";
 import {
   DOC_FILES,
@@ -16,42 +16,41 @@ import {
   renderGeneratedDocs,
   runAutomation,
   waitForActivation
-} from "./chunks/chunk-YPB4J245.js";
-import "./chunks/chunk-SR2KYDFQ.js";
+} from "./chunks/chunk-NY2P25YK.js";
+import "./chunks/chunk-BRLCACQJ.js";
 import "./chunks/chunk-5CW3WLJK.js";
 import "./chunks/chunk-ESRZ32FY.js";
-import "./chunks/chunk-S4IRQNFM.js";
+import "./chunks/chunk-YF5HWUZW.js";
 import "./chunks/chunk-7YXI4WMP.js";
-import "./chunks/chunk-DBZUGSK2.js";
-import "./chunks/chunk-FXPG7K3Y.js";
-import "./chunks/chunk-PZK3MQA2.js";
+import "./chunks/chunk-SPIPGXQA.js";
+import "./chunks/chunk-KPKDVC2T.js";
+import "./chunks/chunk-D4RGZJJ7.js";
+import "./chunks/chunk-VV6RAEBH.js";
+import {
+  TELEMETRY_EVENT_SCHEMA
+} from "./chunks/chunk-TW3OPT3Q.js";
+import "./chunks/chunk-7LRTS24T.js";
+import "./chunks/chunk-WQKJFZFP.js";
 import {
   checkManifest,
   manifestHash,
   readInstalledManifest
-} from "./chunks/chunk-RZ4ULITW.js";
+} from "./chunks/chunk-UPT5QXMC.js";
 import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-AS3IUVQX.js";
-import {
-  eventHash
-} from "./chunks/chunk-VJVCF4DZ.js";
-import "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-NLUAUE3G.js";
-import {
-  TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-TW3OPT3Q.js";
-import "./chunks/chunk-ZC6XAFWO.js";
-import "./chunks/chunk-WQKJFZFP.js";
+import "./chunks/chunk-LJTGBZTO.js";
 import "./chunks/chunk-DCENCSYP.js";
 import "./chunks/chunk-S5NTRWWY.js";
 import {
-  FLOOR_OPENCODE,
-  TESTED_OPENCODE
-} from "./chunks/chunk-LHSSMKLR.js";
+  eventHash
+} from "./chunks/chunk-57TLBAIE.js";
 import {
   secretFindings,
   secretKinds
 } from "./chunks/chunk-LK5ZUGIF.js";
+import {
+  TESTED_OPENCODE
+} from "./chunks/chunk-3J5WAT7A.js";
+import "./chunks/chunk-RCSIRPO7.js";
 import "./chunks/chunk-LM4KVT5S.js";
 
 // src/kit/cli.ts
@@ -1286,7 +1285,7 @@ async function runFriction(context, options = {}) {
 }
 
 // src/kit/hosts.ts
-var HOSTS = Object.freeze([TESTED_OPENCODE, FLOOR_OPENCODE]);
+var HOSTS = Object.freeze([TESTED_OPENCODE]);
 function formatHosts(hosts2 = HOSTS) {
   return `[${hosts2.join(", ")}]`;
 }

@@ -8,14 +8,14 @@
     "./server": "./index.js"
   },
   "capabilities": {
-    "version": 1,
+    "version": 2,
     "plugin": {
       "name": "harbour",
       "title": "Harbour",
       "summary": "Notes from Harbour, as contract events, with a sign-in per account.",
       "vendor": { "id": "harbour", "name": "Harbour", "domain": "harbour.example.com" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
+      "host": { "opencode": "2.6.6", "tested": [] }
     },
     "accounts": {
       "via": "integration",
@@ -35,7 +35,7 @@
             "additionalProperties": false
           }
         },
-        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Start outside the tested OpenCode range." }
+        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.6." }
       },
       "additionalProperties": false
     },
@@ -50,6 +50,7 @@
       {
         "id": "harbour.notes",
         "kind": "events",
+        "category": "document",
         "reads": "doc",
         "method": "events_list",
         "input": { "source": "notes" },
@@ -57,7 +58,7 @@
         "operations": ["harbour.users.get", "harbour.notes.list", "harbour.notes.get"],
         "scope": {
           "keys": ["spaces"],
-          "describe": "The spaces to read. Every space is read when none is confirmed.",
+          "describe": "The spaces to read. Reading all spaces requires whole-source consent.",
           "suggest": { "method": "list_spaces", "operations": ["harbour.spaces.list"] }
         },
         "cadence": { "suggestMinutes": 5 },

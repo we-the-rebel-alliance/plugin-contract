@@ -29,6 +29,10 @@ const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
 
 test("the sidecar binds provider, account mechanism and local assets to one installed manifest", () => {
   assert.deepEqual(parsePresentation(presentation, manifest()), presentation)
+  for (const version of [undefined, 1, "2", 3]) {
+    assert.throws(() => parsePresentation(presentation, { ...manifest(), version }))
+  }
+  assert.throws(() => parsePresentation({ ...presentation, schemaVersion: 2 }, manifest()))
   assert.equal(PRESENTATION_SCHEMA.check(presentation).ok, true)
   for (const bad of [
     { schemaVersion: 2 }, { provider: { id: "other", label: "Demo" } }, { brand: "Host" },

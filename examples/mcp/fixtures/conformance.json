@@ -387,11 +387,9 @@
       "name": "trellis",
       "version": "0.0.0",
       "host": {
-        "version": "2.6.4",
-        "range": ">=2.5.1 <2.7.0",
-        "tested": [
-          "2.6.4"
-        ]
+        "version": "2.6.6",
+        "range": "2.6.6",
+        "tested": []
       },
       "state": "ready",
       "accounts": [

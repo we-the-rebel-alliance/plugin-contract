@@ -11,7 +11,7 @@
  * copied.
  */
 import type { UnguardedAgentsResult } from "../access/agents.js";
-import type { JsonSchema, Manifest, Owner } from "../manifest/types.js";
+import { type JsonSchema, type Manifest, type Owner } from "../manifest/types.js";
 import type { AccountProfile } from "./profiles.js";
 /** What an account can be. */
 export declare const ACCOUNT_STATES: readonly ["ready", "needs_sign_in", "error"];

@@ -1,15 +1,15 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
 import {
-  MAX_CURSOR_LENGTH,
-  canonicalScope
-} from "./chunk-RCSIRPO7.js";
+  secretKinds
+} from "./chunk-LK5ZUGIF.js";
 import {
   OWNER_ORGS_LIMIT,
   THUMBNAIL_URL_MAX
-} from "./chunk-LHSSMKLR.js";
+} from "./chunk-3J5WAT7A.js";
 import {
-  secretKinds
-} from "./chunk-LK5ZUGIF.js";
+  MAX_CURSOR_LENGTH,
+  canonicalScope
+} from "./chunk-RCSIRPO7.js";
 
 // src/manifest/owner.ts
 var SCHEME_QUALIFIED = /^[a-z][a-z0-9+.-]*:\S+$/;

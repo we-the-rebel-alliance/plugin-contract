@@ -79,13 +79,13 @@ function renderCapabilities(manifest: Manifest): string {
   for (const [method, item] of Object.entries(manifest.methods)) {
     methods.push(`| \`${cell(method)}\` | ${cell(item.class)} | ${item.accounts ?? "none"} | ${list(item.operations)} |`)
   }
-  const sources: string[] = ["| Source | Kind | Reads or output | Method | Cost |", "|---|---|---|---|---|"]
+  const sources: string[] = ["| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |", "|---|---|---|---|---|---|---|---|"]
   for (const source of manifest.sources) {
-    sources.push(`| \`${cell(source.id)}\` | ${source.kind} | \`${cell(source.kind === "events" ? source.reads : source.output)}\` | \`${cell(source.method)}\` | ${source.cost.class} |`)
+    sources.push(`| \`${cell(source.id)}\` | ${source.kind} | \`${cell(source.kind === "events" ? source.reads : source.output)}\` | \`${cell(source.method)}\` | ${source.category} | ${source.private} | ${list(source.operations)} | ${source.cost.class} |`)
   }
-  const actions: string[] = ["| Action | Effect | Preview | Commit |", "|---|---|---|---|"]
+  const actions: string[] = ["| Action | Effects | Preview | Commit |", "|---|---|---|---|"]
   for (const action of manifest.actions) {
-    actions.push(`| \`${cell(action.id)}\` | ${action.effect} | \`${cell(action.preview)}\` | \`${cell(action.commit)}\` |`)
+    actions.push(`| \`${cell(action.id)}\` | ${action.effects.join(", ")} | \`${cell(action.preview)}\` | \`${cell(action.commit)}\` |`)
   }
   const events = Object.keys(manifest.events)
   return [

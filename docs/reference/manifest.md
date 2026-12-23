@@ -9,7 +9,7 @@ Nothing said over RPC is trusted as a manifest: an RPC id has no owner, so anoth
   "name": "@we-the-rebel-alliance/example-plugin",
   "version": "0.0.0",
   "capabilities": {
-    "version": 1,
+    "version": 2,
     "plugin": {},
     "options": {},
     "methods": {},
@@ -28,7 +28,7 @@ import { checkManifest, manifestHash, readInstalledManifest, findSource } from "
 const checked = readInstalledManifest("/path/to/node_modules/@we-the-rebel-alliance/example-plugin", { version: "0.0.0" })
 if (checked.ok) {
   checked.value.manifest            // the validated capabilities value
-  checked.value.hash                // "sha256:…": a grant stores it, so a changed manifest asks again
+  checked.value.hash                // "sha256:…": a grant stores it, so a changed manifest invalidates the session
   findSource(checked.value.manifest, "example.messages")
 }
 ```
@@ -40,7 +40,7 @@ app ignores and no app may require.
 
 | Key | Required | Meaning |
 |---|---|---|
-| `version` | yes | The wire version. Exactly `1` in v0. Independent of the package's semver. |
+| `version` | yes | The wire version. Exactly `2`. Independent of the package's semver. |
 | `plugin` | yes | Identity, title, summary, vendor, icons, and the OpenCode range with its tested releases. |
 | `accounts` | no | How accounts work (§5). Absent: the plugin signs in to nothing. |
 | `audiences` | no | Declared `resourceToken(audience)` target services for host credential brokering. |
@@ -66,7 +66,7 @@ app ignores and no app may require.
   "summary": "Messages, channels and files.",
   "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
   "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-  "host": { "opencode": ">=2.6.4 <2.7.0", "tested": ["2.6.4"] }
+  "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
 }
 ```
 
@@ -76,9 +76,7 @@ app ignores and no app may require.
 - `title`, `summary`: what a person reads.
 - `vendor`: the provider's stable id, name and main domain. No scheme or path in `domain`.
 - `icons`: at least one; `src` is a path inside the installed package.
-- `host`: `opencode` is `>=2.5.1 <2.7.0` in v1 (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor), and `tested` includes `2.6.4` (D8). Outside the range a plugin
-  refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set. `hostInRange(version)` is the one predicate;
-  `assertHost(ctx, manifest)` in `register` reads it and throws the refusal.
+- `host.opencode`: exactly `2.6.6`. `tested` is empty pending stock binary evidence. A release must have evidence for `2.6.6`. `assertHost` rejects any other version with `HOST_UNTESTED`.
 
 ### `accounts`
 
@@ -210,7 +208,9 @@ are optional, and a method without them is unchanged.
 Rules:
 
 - `status` is required on every plugin; `probe` is required on every plugin that declares `accounts` (§11).
-- A `commits` target exists, declares `plans: true`, and is not the method itself. A method cannot both plan and commit.
+- A `commits` target is an own declared method that declares `plans: true` and is class `read`, and it is not the method itself. A method cannot both plan and commit. A plan has one commit method. A read-class commit method that commits a read plan stays valid outside actions, for example a metered query pair.
+- A source `method`, a detail `method` and `scope.suggest.method` name own declared methods that are class `read`.
+- An action `preview` names an own declared class `read` method with `plans: true`, and belongs to one action. An action `commit` names an own declared method that commits that preview and is not class `read`, belongs to one action, and is the preview's only commit method. Method reference lookups never accept a name inherited from `Object.prototype`, and action previews and commits require actual handlers at registration.
 - **Commit naming (P1-3):** a commit method is named `commit_<action>`, and the plan it commits is `plan_<action>`, with
   the same `<action>` in both, such as `plan_send_invoice` and `commit_send_invoice`. The pair reads as one change in
   an audit, a session rule and a tool listing, and a reviewer can tell a commit from another write by its name alone.
@@ -226,6 +226,7 @@ Rules:
   `read`, and every other `share_*` method stays class `share`. The rule applies to contract method names, not to
   `mcp:<tool>`.
 - Pass-through MCP tools are declared as `mcp:<tool>` or `mcp:*` and keep the vendor's case (`mcp:getJiraIssue`). Two tool names that normalise to the same effective OpenCode action (`files.delete` and `files_delete`), or that differ only in case (OpenCode's matcher is case-insensitive on Windows), are refused at both names.
+- A concrete `mcp:<tool>` row is a reviewed pass-through declaration, separate from a callable plugin method. It carries its class, effect, operations, optional accounts and optional description and input as the plugin's claim from the vendor's tool definition. Pass-through declarations cannot declare `plans` or `commits`, and no plan, commit, action preview or commit, source method, detail method or suggestion method may name one. The wildcard `mcp:*` is a policy row and carries no `description`, `input`, `plans` or `commits`; no gateway reference may name it either.
 - `mcp:*` is a wildcard and carries no `description` or `input`; an `mcp:<tool>` row may carry them as the plugin's own claim from the vendor's tool definition, which T1 does not check because the vendor's server owns the tool.
 - A tools-only plugin over a vendor's MCP server declares `mcp:*` and `mcp:<tool>` rows, with `sources` and `actions` empty (contract §6). It marks a tool that reaches someone or costs money with its class and `effect: "ask"`. `methods.mcp-wildcard` warns only about a row that has the same class, `effect` and `operations` as `mcp:*`; a row that differs is kept, in either direction, so a plugin's reviewer is the check on a row that lowers a tool's class below `mcp:*`.
 - `guestTools` names the tools a plugin's helper adds on another machine, such as the guest's `done` tool. They are not methods this plugin registers: T0 accepts `<plugin>_<guestTool>` in a skill, and the name must not collide with a declared method.
@@ -275,10 +276,11 @@ A source is an events feed with a cursor, or a snapshot of the latest state.
 |---|---|---|
 | `id` | both | `<plugin>.<capability>`, such as `example.messages`. The first segment is the plugin's name. |
 | `kind` | both | `events` or `snapshot`. |
-| `category` | both | Optional semantic category (`email`, `chat`, `meeting`, `calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social`). Included in `manifestHash`. |
+| `category` | both | Required semantic category (`email`, `chat`, `meeting`, `calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social`). Included in `manifestHash`. |
 | `method` | both | The declared method that reads it. |
 | `input` | both | The fixed input that selects it, such as `{ "source": "messages" }`. |
-| `service` | both | A bare string is the identity service its actor ids belong to, such as `slack`: lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64, and never an address scheme such as `mailto`. `{ id, label }` is the product a person turns on or off, and declares no identity service. One form, not both. Absent: the source cannot produce identity bindings. |
+| `service` | both | Optional product `{ id, label }`. A repeated id has one reviewed label. Omission groups with the plugin. |
+| `identityService` | both | Optional registered provider namespace. May coexist with the product. |
 | `operations` | both | The provider operations its reads assert. |
 | `scope` | both | `{ keys, describe, suggest? }`: what a person confirms. `suggest.method` is a declared read that lists values. |
 | `cadence` | both | `{ providerMinMinutes?, suggestMinutes? }`. |
@@ -317,25 +319,23 @@ read that misses a required one. It then merges the resolved params into the met
 `input`, the account and the scope still win. An events source declares no `params`: its `since`, `cursor`, `limit` and
 `thumbnails` are the contract's. See [params](params.md).
 
-A source may declare `service` as a bare name: the identity service its actor ids belong to, such as `slack` or
-`google`. The value is lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 64
-characters, and it is the scheme of each actor `id` (`slack:U0123`); an additional id in `actors[].identities` carries
-the same scheme. An address scheme, such as `mailto`, `tel`, `urn` or `https`, is refused: it would turn the observed
-address into a subject. A value such as `slack-team` is an organisation or tenant scheme, not the person's provider
-service: the service names the provider account, and the host's binding names the tenant. Conformance proves a scheme
-is present, not that it is a person service. A validator without lookaround must read the published pattern's anchored
-negative lookahead as that exact exclusion set of address schemes, not reject the schema; the contract's own validator
-is JavaScript. The name is never the provider tenant: `account` is a source account alias, `actor.id` is the vendor's
-subject, `identities` carry the actor's other ids and email bases, and the host's binding names the verified issuer and
-tenant from the plugin's sign-in or probe. Identity owns the link `(service, issuer, subject)` to an `acc_`. A consumer
-never infers a tenant from the account alias, and never parses an actor id into a person key.
-The binding is subject-only: an observed address stays primary, and no binding backs membership, coverage or an access
-list. A source declares one form, not both: one that names its identity service gives up a per-product toggle and
-groups with the plugin as one service, and a later version may carry both. On a snapshot a bare name is the identity
-service of the account's owner, and no recording checks it, because a snapshot carries no actors. A source without a
-string `service` stays address-only. Conformance refuses an events source that declares one name and records no actor
-id in that scheme (`sources.service`). The `{ id, label }` form stays the product a person turns on or off and declares
-no identity service.
+`identityService` uses 1 to 64 lowercase letters, digits or hyphens, with alphanumeric ends. Exclude address
+schemes. The host checks the registered mapping, refuses conflicts and verifies the exact configured issuer from
+credential-bound evidence. Use the configured authorisation origin only when no explicit issuer is configured.
+Workspace-local ids need a verified workspace issuer. An alias, product, callback or plugin probe proves nothing.
+Split `provider:subject` at the first colon. Preserve the subject bytes and case. Look up only the exact tuple
+`(identityService, verified issuer, subject)`. Unknown providers, unavailable evidence and mismatches leave attribution
+unresolved. Addresses stay addresses: a source with no `identityService`, or only the product `service: { id, label }`,
+stays address-only, and `mailto:` or `email:` actors never prove a provider subject. Require at least one genuine
+provider-subject example in the exact declared scheme across the accepted event-feed recording; legal address-only
+observations on other pages stay allowed, while any declared subject in that scheme that is empty, malformed, an
+address mislabelled as provider, or an email-basis identity fails even alongside a valid one. Opaque provider subjects
+preserve every byte after the first colon, such as `provider:urn:example:123`. A snapshot can identify only a verified
+account owner. These fields confer no authority.
+
+Require explicit `category`, boolean `private`, unique nonempty `operations` and `cost`. Mixed data stays personal.
+`resolveSourceCategory` returns `unmatched` for a missing declaration. `sourceCategoryOf` then returns `undefined`.
+Neither helper infers a category. With no `signals` the source is pull only.
 
 A snapshot whose output is an `x-<plugin>/<name>` states the output's JSON Schema 2020-12 inline as `outputSchema`
 (D1494). The registry does not hold the shape, so the source carries it: `read` checks the answer's `data` against it
@@ -380,7 +380,8 @@ schema is what makes `read` check the data (D301).
 ```json
 {
   "id": "example.messages.send",
-  "effect": "notify",
+  "title": "Send message", "description": "Send the reviewed message.", "reversible": false,
+  "effects": ["notify"],
   "preview": "plan_send",
   "commit": "send_message",
   "input": { "type": "object" },
@@ -389,10 +390,12 @@ schema is what makes `read` check the data (D301).
 ```
 
 - `id`: `<plugin>.<action>`.
-- `title`, `description`, `reversible`, `appliesTo`: optional metadata a generic client renders. `reversible` is
-  independent of `effect`, and `appliesTo` names the source prefixes the action writes to and, optionally, how an event
-  kind fills its input.
-- `effect`: `local`, `notify` (reaches someone), `spend` (costs money) or `irreversible`.
+- `title`, `description` and `reversible` are required. Title every rendered property, including nested form fields.
+- `effects` is a nonempty unique list. Use `local` alone or combine `notify`, `spend` and `irreversible`.
+  Method `effect: ask|deny` is independent. A local action still needs permission.
+- A reversible action requires `undo`, another declared action id, and conformance requires a recorded undo proof bound
+  to that exact action with independent before, after and restored observations (including for `local` actions). Test
+  the inverse action separately. Exclude `irreversible`. Omit `undo` for other actions. `appliesTo` is optional.
 - `preview`, `commit`: two **different** declared methods. The preview writes nothing.
 - `input`, `output`: JSON Schema 2020-12.
 
@@ -406,7 +409,7 @@ schema is what makes `read` check the data (D301).
     "sources": ["example.messages"],
     "events": [{ "kind": "message", "input": { "messageId": "external_id" } }]
   },
-  "effect": "notify",
+  "effects": ["notify"],
   "preview": "plan_reply",
   "commit": "send_reply",
   "input": { "type": "object" },
@@ -416,8 +419,7 @@ schema is what makes `read` check the data (D301).
 
 `appliesTo.sources` holds one or more source prefixes, each a declared source id or a dotted prefix of one, such as
 `example` for `example.messages`. `appliesTo.events[].input` maps each action input field to an event field the contract
-defines: `external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. A manifest that omits the
-four keys is unchanged.
+defines: `external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`.
 
 ### `events`
 
@@ -485,15 +487,19 @@ capabilities.options.properties.access: the options schema must include access
 capabilities.extra: is not a key the manifest defines; app-only hints use x-<app>
 ```
 
-`manifestProblems(value)` is the same list, or `[]`. `readInstalledManifest(directory, { version? })` reads the installed
-`package.json`, checks the version when one is named, validates `capabilities` and hashes the declared value. Its problems
-name the package and version first.
+`manifestProblems(value)` is the same list, or `[]`. Validation requires plain own JSON data recursively. It refuses
+a member named `__proto__`, undefined and non-finite numbers, inherited or exotic objects, getters, non-enumerable or
+symbol members and cycles, because object assignment or record parsing would change the value and a non-finite value
+cannot be hashed. It also compares the full canonical JSON of the input with the validated value, so every consent,
+registration and installed path receives only a manifest whose canonical form and hashes are unchanged. Every accepted
+manifest keeps its exact JSON value through validation, so its full and consent hashes equal the hashes of its input.
+`readInstalledManifest(directory, { version? })` reads the installed `package.json`, checks the version when one is
+named, validates `capabilities` and hashes the declared value. Its problems name the package and version first. A hash
+failure or a value that changes on validation returns a problem rather than throwing.
 
-`checkManifest(value, { allowHistoricalTested })` is the one option. A tag released before the contract's tested release
-lists the release it ran on in `plugin.host.tested`, such as `["2.4.1"]`. With `allowHistoricalTested: true`, every tested
-entry must be a three-number release inside `OPENCODE_RANGE`, but none need be `TESTED_OPENCODE`; every other rule,
-including a stray key under `host`, still applies. Only `scripts/supported-check.mjs` passes it, to read those tags. A
-manifest a consumer, `plugin-kit check` or the conformance kit reads uses the default, which requires `TESTED_OPENCODE`.
+Keep v1 plugins and consumers on separate installed v1 release lines. Each reader accepts only its own numeric
+wire version. Reject missing, malformed, unsupported and mixed declarations before registration or consent. Never
+coerce a version or retry another reader. The optional presentation sidecar stays at version 1.
 
 ## Canonical hashing
 
@@ -504,45 +510,31 @@ The hash is `sha256:` and the hex digest of the **canonical JSON** of `capabilit
 - an object member whose value is `undefined` is left out; `undefined` inside an array becomes `null`;
 - strings use JSON's escaping; numbers must be finite; `-0` is written `0`.
 
-Key order cannot change a hash; any value can. `canonicalJson(value)` and `manifestHash(value)` are exported. A grant
-stores the hash, so moving a source to another service, renaming a method or changing a thumbnail declaration is a real
-change for consent.
+Use UTF-8 bytes without whitespace, BOM or final newline. Use ECMAScript JSON string escaping and finite number
+formatting. `manifestHash` covers the entire capabilities object. `consentProjection` validates v2 and omits only
+`plugin.title`, `plugin.summary`, `plugin.icons` and each source product's `service.label`. It retains `version: 2`,
+all extensions, product ids, action copy and array order. `consentHash` hashes this projection the same way.
+Keep the original consent record. A covered change needs fresh consent. For display changes verify the package and
+both projections, invalidate stale sessions, plans, baked data and caches, then issue a new grant on the full hash.
+Authority, destination or binding changes require fresh authorisation regardless of the digest.
+
+The package exports `./fixtures/v2/*.json` and `./schemas/*.json`. Start with `capabilities.json`. Each row of
+`validation.json` changes one path in a fresh copy. Set `value` if present, otherwise remove the key. Numeric array
+indices are decimal strings. `valid` is the expected validator verdict. `legacy.json` is a v1 negative control.
+`hashes.json` contains exact canonical full and consent strings and both digests. `identity.json` supplies host
+lookup inputs and expected tuples or null. Only `quill` is registered in this synthetic directory.
+A tuple is a lookup request only. Run the same JSON in every language.
+The generated schema describes structure. Check references, form titles, undo semantics and other cross-field rules
+with the validator too.
 
 ## Built-in declarations
 
-### `category` (#197)
-
-A source may declare `category` from the closed host-neutral set `SOURCE_CATEGORIES` (`email`, `chat`, `meeting`,
-`calendar`, `session`, `document`, `file`, `web`, `work`, `code`, `social`). Consumers map this closed set to their own
-internal categories without hardcoding plugin package names, source ids or vendor names. The field is optional on both
-`events` and `snapshot` sources and is part of the manifest hash.
-
-When `category` is absent, `resolveSourceCategory(source)` and `sourceCategoryOf(source)` apply one deterministic
-precedence rule:
-
-1. Declared `source.category` (`via: "declared"`).
-2. Unambiguous core `reads` on an events source (`meeting`, `session`, `bookmark`, `issue`, `task`, `pr`, `commit`, `doc`, `file`, `via: "reads"`).
-3. Unambiguous registry `output` on a snapshot source (`agenda`, `links`, `note`, `image`, `via: "output"`).
-4. Generic, vendor-neutral domain words (`SOURCE_CATEGORY_TOKENS`) in the capability segment(s) of `source.id` after the first dot (`via: "id"`).
-5. Generic, vendor-neutral domain words in `source.service` (`via: "service"`).
-
-If two categories match at the same token tier, resolution stops and returns `{ ok: false, reason: "ambiguous", candidates, via }` rather than guessing. When no rule matches, it returns `{ ok: false, reason: "unmatched" }`. Conformance warns (`sources.category`) when an events source cannot be categorised without declaring `category`, or when tokens are ambiguous.
-
-### `service`
-
-A source names the outside system it belongs to in one form, not both. A bare string is the identity service its actor
-ids belong to, such as `slack` or `google`: lowercase letters, digits and hyphens, starting and ending with a letter or
-digit, at most 64 characters, and it is the scheme each actor id carries. It is the form that enables an identity
-binding, and it gives up a per-product toggle: the source groups with the plugin as one service. An address scheme,
-such as `mailto` or `https`, is refused. A later version may carry both forms. `{ id, label }` is the product a person
-turns on or off, such as Gmail rather than gws: sources with the same `id` are one product with one `label`, at most 64
-characters, and the form declares no identity service. A source with no `service` means the plugin is one service named
-after itself, and produces no identity binding. The declaration is part of the hash.
 
 ### `methods`: `plans` and `commits` (#44 item 2)
 
 `plans: true` says the method dry-runs a change. `commits: "<method>"` says this method commits that exact plan, and a
-consumer refuses any input but `{ planId }`. The validator checks the target exists, plans, and is another method.
+consumer refuses any input but `{ planId }`. The validator checks the target is an own callable method, plans, is class
+`read`, and is another method. A pass-through MCP declaration cannot be either side of a plan edge.
 
 ### `owner.orgs` (#44 item 2)
 
@@ -611,14 +603,14 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "plugin": {
     "name": "example",
     "title": "Example",
     "summary": "Messages, channels and files.",
     "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
+    "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
   },
   "accounts": {
     "via": "integration",
@@ -658,6 +650,7 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
       "reads": "message",
       "method": "events_list",
       "input": { "source": "messages" },
+      "category": "chat",
       "service": { "id": "example.chat", "label": "Chat" },
       "operations": ["example.messages.list", "example.messages.get"],
       "scope": { "keys": ["channels"], "describe": "Channels to read.", "suggest": { "method": "list_channels" } },
@@ -675,6 +668,7 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
       "kind": "snapshot",
       "output": "list",
       "method": "list_channels",
+      "category": "chat", "private": true,
       "service": { "id": "example.chat", "label": "Chat" },
       "operations": ["example.channels.list"],
       "cost": { "class": "free" }
@@ -683,10 +677,11 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
   "actions": [
     {
       "id": "example.messages.send",
-      "effect": "notify",
+      "title": "Send message", "description": "Send the reviewed message.", "reversible": false,
+      "effects": ["notify"],
       "preview": "plan_send",
       "commit": "send_message",
-      "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+      "input": { "type": "object", "properties": { "text": { "type": "string", "title": "Message" } }, "required": ["text"] },
       "output": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
     }
   ],
@@ -701,8 +696,7 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
 
 | Export | Does |
 |---|---|
-| `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `FLOOR_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash` | the schema, the validator, the installed read and the canonical hash |
-| `CheckManifestOptions` | the options for `checkManifest`: `{ allowHistoricalTested }` relaxes only the `tested` membership rule, for `scripts/supported-check.mjs` reading a tag released before the tested release |
-| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `resolveSourceCategory`, `sourceCategoryOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `SERVICE_PROTOCOL`, `SERVICE_CAPABILITIES`, `SERVICE_HOST_CAPABILITIES`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, the two readings of a source's `service`, deterministic source category resolution, the host-range predicate, the share-preview class predicate, the service-embedding declaration constants and the published limits |
-| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_CATEGORIES`, `SOURCE_CATEGORY_TOKENS`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `URL_SCHEME_PATTERN`, `URL_SCHEMES_MAX`, `FORBIDDEN_URL_SCHEMES`, `hostMatches`, `thumbnailUrlProblems`, `urlSchemeProblem`, `urlSchemeOf`, `eventUrlAllowed`, `ownerProblems`, `ownerOrgProblems` | the closed sets, the vendor-neutral source category vocabulary, the link scheme rule and the checks built on them |
+| `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash`, `consentProjection`, `consentHash` | the schema, the validator, the installed read and the canonical hash |
+| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `resolveSourceCategory`, `sourceCategoryOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `SERVICE_PROTOCOL`, `SERVICE_CAPABILITIES`, `SERVICE_HOST_CAPABILITIES`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, product and identity, deterministic source category resolution, the host-range predicate, the share-preview class predicate, the service-embedding declaration constants and the published limits |
+| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_CATEGORIES`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `URL_SCHEME_PATTERN`, `URL_SCHEMES_MAX`, `FORBIDDEN_URL_SCHEMES`, `hostMatches`, `thumbnailUrlProblems`, `urlSchemeProblem`, `urlSchemeOf`, `eventUrlAllowed`, `ownerProblems`, `ownerOrgProblems` | the closed sets, the vendor-neutral source category vocabulary, the link scheme rule and the checks built on them |
 | `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountAttribution`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `HostServiceCapability`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `ServiceCapability`, `ServiceInfo`, `SourceCategory`, `SourceCategoryResolution`, `SourceCategoryVia`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

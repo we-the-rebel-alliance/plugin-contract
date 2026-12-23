@@ -81,7 +81,7 @@ export function statusFindings(manifest: Manifest, version: string, answer: unkn
     for (const key of Object.keys(host)) if (!HOST_KEYS.includes(key)) findings.push(error("status.host", `status.host carries ${key}, which contract §11 does not define`, { path: "fixtures/conformance.json" }))
     if (typeof host["version"] !== "string" || host["version"].length === 0) findings.push(error("status.host", "status.host.version must name the OpenCode release it ran on", { path: "fixtures/conformance.json" }))
     if (host["range"] !== OPENCODE_RANGE) findings.push(error("status.host", `status.host.range is ${JSON.stringify(host["range"])}, and the manifest's is ${OPENCODE_RANGE}`, { path: "fixtures/conformance.json" }))
-    if (!Array.isArray(host["tested"]) || host["tested"].length === 0 || host["tested"].some((tested) => typeof tested !== "string")) findings.push(error("status.host", "status.host.tested must list the releases CI ran", { path: "fixtures/conformance.json" }))
+    if (!Array.isArray(host["tested"]) || JSON.stringify(host["tested"]) !== JSON.stringify(manifest.plugin.host.tested)) findings.push(error("status.host", "status.host.tested must list the releases CI ran", { path: "fixtures/conformance.json" }))
   }
   const accounts = answer["accounts"]
   if (!Array.isArray(accounts)) findings.push(error("status.accounts", "status.accounts must be a list, one entry per alias", { path: "fixtures/conformance.json" }))

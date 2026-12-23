@@ -87,6 +87,7 @@ export function eventsFindings(options: {
 }): Finding[] {
   const { plugin, source, recorded } = options
   const cases = recorded.cases ?? []
+  const service = source.identityService
   const findings: Finding[] = []
   if (cases.length === 0) {
     findings.push(
@@ -97,12 +98,13 @@ export function eventsFindings(options: {
             fix: "Record at least one page from a real account with plugin-kit record.",
           }),
     )
+    if (options.record !== true && service !== undefined) findings.push(...missingServiceFindings(source))
     return findings
   }
   const hashes = new Map<string, string>()
   let sawThumbnail = false
-  const service = typeof source.service === "string" ? source.service : undefined
   let sawService = false
+  const invalidSubjects: string[] = []
   for (const [index, item] of cases.entries()) {
     const where = `events_list(${item.name ?? `case ${index + 1}`})`
     const refusal = codesOf(item.expect)
@@ -112,11 +114,14 @@ export function eventsFindings(options: {
       if (item.expect === "expired" && item.refuses === undefined) findings.push(error("pages.answer", `${where} is an expired-cursor case with neither a gap nor a CURSOR_EXPIRED refusal`, { path: "fixtures/conformance.json" }))
       continue
     }
+    const answer = item.answer
+    if (service !== undefined) {
+      for (const problem of declaredSubjectProblems(answer, service)) invalidSubjects.push(`${where}: ${problem}`)
+    }
     if (refusal !== undefined) {
       findings.push(error("pages.answer", `${where} expects the refusal ${refusal} and records an answer`, { path: "fixtures/conformance.json" }))
       continue
     }
-    const answer = item.answer
     const input = item.input ?? {}
     const asked = input["thumbnails"] === true
     if (asked && source.thumbnails !== true) {
@@ -137,7 +142,7 @@ export function eventsFindings(options: {
     }
     if (!plain(answer)) continue
     const page = answer as unknown as EventsListResult
-    if (service !== undefined && !sawService) sawService = page.events.some((event) => carriesScheme(event, `${service}:`))
+    if (service !== undefined && page.events.some((event) => carriesProviderSubject(event, service))) sawService = true
     const requestedAccount = typeof input["account"] === "string" ? input["account"] : undefined
     if (requestedAccount !== undefined && page.account !== requestedAccount) findings.push(error("pages.account", `${where} was read for ${requestedAccount} and names ${page.account}`, { path: "fixtures/conformance.json" }))
     if (page.plugin !== undefined && page.plugin !== plugin) findings.push(error("pages.plugin", `${where} names the plugin ${page.plugin}, not ${plugin}`, { path: "fixtures/conformance.json" }))
@@ -176,31 +181,106 @@ export function eventsFindings(options: {
   if (source.thumbnails === true && !sawThumbnail) {
     findings.push(warning("pages.thumbnail", `${source.id} declares thumbnails, and no recorded page carries one`, { path: "fixtures/conformance.json", fix: "Record one page with thumbnails: true, or stop declaring them." }))
   }
-  findings.push(...serviceFindings(source, service, sawService))
+  findings.push(...serviceFindings(source, service, sawService, invalidSubjects))
   return findings
 }
 
 /**
- * A source that names an identity service says its actors carry an id in that scheme, so one accepted page does. A
- * source that names none, or that names a product as `{ id, label }`, stays address-only and is unchanged. This reads
- * only pages `acceptAnswer` accepted, so a malformed page that happens to carry the scheme does not satisfy it. It is
- * a check on the source's declaration and its recording, never on the event schema: `actors[].identities` already
- * carries every additional id.
+ * A source that names an identity service opts into provider-subject attribution. Its accepted recording must show at
+ * least one genuine provider subject in exactly that scheme; other pages may still carry legal address-only
+ * observations, such as `mailto:` external senders, without changing conformance. A source that names none, or names
+ * a product as `{ id, label }`, stays address-only and is unchanged. Any subject actually declared in the provider
+ * scheme must be valid, including alongside a valid one: empty or malformed subjects, addresses mislabelled with the
+ * provider scheme, and email-basis identities claiming that scheme are refused. Opaque provider subjects such as
+ * `provider:urn:example:123` keep every byte after the first colon. Malformed pages that `acceptAnswer` refused never
+ * satisfy the proof.
  */
-function serviceFindings(source: Extract<SourceItem, { kind: "events" }>, service: string | undefined, sawService: boolean): Finding[] {
-  if (service === undefined || sawService) return []
+function serviceFindings(source: Extract<SourceItem, { kind: "events" }>, service: string | undefined, sawService: boolean, invalidSubjects: readonly string[]): Finding[] {
+  if (service === undefined) return []
+  const invalid = invalidServiceFindings(source, service, invalidSubjects)
+  if (invalid.length > 0) return invalid
+  if (!sawService) {
+    return [
+      error("sources.service", `${source.id} declares the identity service ${service}, and no accepted page carries a valid ${service}: provider subject`, {
+        path: `capabilities.sources.${source.id}.identityService`,
+        fix: `Record a page whose actors carry a valid ${service}: provider subject, or remove the declaration so the source stays address-only.`,
+      }),
+    ]
+  }
+  return []
+}
+
+/** One error for the declared provider subjects in one source recording that are not genuine provider subjects. */
+function invalidServiceFindings(source: Extract<SourceItem, { kind: "events" }>, service: string, invalidSubjects: readonly string[]): Finding[] {
+  const invalid = [...new Set(invalidSubjects)]
+  if (invalid.length === 0) return []
+  const sample = invalid.slice(0, 3).join("; ")
+  const more = invalid.length > 3 ? ` and ${invalid.length - 3} more` : ""
   return [
-    error("sources.service", `${source.id} declares the identity service ${service}, and no accepted page carries an actor id in the ${service}: scheme`, {
-      path: `capabilities.sources.${source.id}.service`,
-      fix: `Record a page whose actors carry a ${service}: id or identity, or remove the declaration so the source stays address-only.`,
+    error("sources.service", `${source.id} declares the identity service ${service} and records an invalid ${service}: subject: ${sample}${more}`, {
+      path: `capabilities.sources.${source.id}.identityService`,
+      fix: `Record genuine ${service}: provider subjects and keep address observations in their address scheme, or remove the declaration so the source stays address-only.`,
     }),
   ]
 }
 
-/** True when an event carries an actor id, or an additional identity id, in the scheme with a subject after it. */
-function carriesScheme(event: SourceEvent, scheme: string): boolean {
-  const inScheme = (id: unknown): boolean => typeof id === "string" && id.startsWith(scheme) && id.length > scheme.length
-  return event.actors.some((actor) => inScheme(actor.id) || (actor.identities ?? []).some((identity) => inScheme(identity.id)))
+/** A declared identity service with no recorded page or cases has no proof; its error blocks host checks outside recording. */
+export function missingServiceFindings(source: SourceItem): Finding[] {
+  if (source.kind !== "events" || source.identityService === undefined) return []
+  return serviceFindings(source, source.identityService, false, [])
+}
+
+const ADDRESS_SUBJECT = /^(?:mailto|email|tel|domain|http|https):/i
+const EMAIL_SUBJECT = /^[^@\s]+@[^@\s]+$/
+const ADDRESS_BASIS = /e-?mail|mail/i
+
+/** The raw subject after an exact declared scheme, including an empty or malformed one, or undefined for another scheme. */
+function providerSubject(id: unknown, scheme: string): string | undefined {
+  if (typeof id !== "string" || !id.startsWith(`${scheme}:`)) return undefined
+  return id.slice(scheme.length + 1)
+}
+
+/** Why a declared subject is not a genuine provider subject, or undefined when it is valid. */
+function subjectProblem(subject: string, basis?: unknown): string | undefined {
+  if (subject.length === 0) return "has an empty provider subject"
+  if (/[\s\u0000-\u001f\u007f]/.test(subject)) return "has a malformed provider subject"
+  if (ADDRESS_SUBJECT.test(subject) || EMAIL_SUBJECT.test(subject)) return "is an address mislabelled as a provider subject"
+  if (basis !== undefined && (typeof basis !== "string" || ADDRESS_BASIS.test(basis))) return "claims an email basis in the declared provider scheme"
+  return undefined
+}
+
+/** Every invalid subject actually declared in the provider scheme in one recorded answer, accepted or not. */
+function declaredSubjectProblems(answer: unknown, service: string): string[] {
+  const problems: string[] = []
+  const inspect = (id: unknown, basis: unknown, where: string): void => {
+    const subject = providerSubject(id, service)
+    if (subject === undefined) return
+    const problem = subjectProblem(subject, basis)
+    if (problem !== undefined) problems.push(`${where} ${problem}`)
+  }
+  for (const [eventIndex, event] of eventsOf(answer).entries()) {
+    const actors = Array.isArray(event["actors"]) ? event["actors"].filter(plain) : []
+    for (const [actorIndex, actor] of actors.entries()) {
+      inspect(actor["id"], undefined, `events[${eventIndex}].actors[${actorIndex}].id`)
+      const identities = Array.isArray(actor["identities"]) ? actor["identities"].filter(plain) : []
+      for (const [identityIndex, identity] of identities.entries()) {
+        inspect(identity["id"], identity["basis"], `events[${eventIndex}].actors[${actorIndex}].identities[${identityIndex}].id`)
+      }
+    }
+  }
+  return problems
+}
+
+/** True when an event carries a genuine provider-subject actor id or non-email additional identity in the scheme. */
+function carriesProviderSubject(event: SourceEvent, scheme: string): boolean {
+  return event.actors.some((actor) => {
+    const own = providerSubject(actor.id, scheme)
+    if (own !== undefined && subjectProblem(own) === undefined) return true
+    return (actor.identities ?? []).some((identity) => {
+      const subject = providerSubject(identity.id, scheme)
+      return subject !== undefined && subjectProblem(subject, identity.basis) === undefined
+    })
+  })
 }
 
 /** A gap is answered once per read: the page its cursor names, when recorded, carries none. */
@@ -260,6 +340,10 @@ export function probeFindings(source: SourceItem, answer: unknown, account?: str
 export function detailFindings(source: SourceItem, recorded: readonly RecordedDetail[], account: string): Finding[] {
   const findings: Finding[] = []
   for (const item of recorded) {
+    if (source.kind === "events" && source.identityService !== undefined && item.answer !== undefined) {
+      const invalid = declaredSubjectProblems(item.answer, source.identityService).map((problem) => `details(${item.id}): ${problem}`)
+      findings.push(...invalidServiceFindings(source, source.identityService, invalid))
+    }
     const detail = source.details?.find((entry) => entry.id === item.id)
     if (detail === undefined) {
       findings.push(error("details.declared", `the fixture records the detail ${item.id}, which ${source.id} does not declare`, { path: "fixtures/conformance.json" }))

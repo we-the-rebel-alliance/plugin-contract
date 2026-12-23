@@ -3,13 +3,13 @@ import {
   traceHeaders
 } from "./chunk-WQKJFZFP.js";
 import {
+  secretKinds
+} from "./chunk-LK5ZUGIF.js";
+import {
   AUDIENCE_NAME,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_PROTOCOL
-} from "./chunk-LHSSMKLR.js";
-import {
-  secretKinds
-} from "./chunk-LK5ZUGIF.js";
+} from "./chunk-3J5WAT7A.js";
 
 // src/service.ts
 var DEFAULT_SERVICE_BRIDGE_SYMBOL = "opencode.plugin.services";

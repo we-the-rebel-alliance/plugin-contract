@@ -60,7 +60,7 @@ function kidOf(token: string): string | undefined {
 /** Every grant finding: the verifier over the recorded cases, and the cases #40 requires. */
 export async function grantFindings(manifest: Manifest, recorded: RecordedGrants | undefined, options: { readonly record?: boolean | undefined } = {}): Promise<Finding[]> {
   const findings: Finding[] = []
-  const nonLocal = manifest.actions.filter((action) => action.effect !== "local")
+  const nonLocal = manifest.actions.filter((action) => !action.effects.includes("local"))
   if (nonLocal.length === 0) return findings
   if (recorded === undefined || (recorded.cases ?? []).length === 0) {
     findings.push(

@@ -226,7 +226,7 @@ type ConfirmationRule = "required" | "optional"
   `GRANT_CONFIRMATION_INVALID`.
 - `optional`: `cfm` may be absent or `true`; any other value is `GRANT_CONFIRMATION_INVALID`.
 
-Map the plugin's manifest to the rule: an action whose `effect` is not `local` is `required`; a `local` action is
+Map the plugin's manifest to the rule: an action whose `effects` exclude `local` is `required`; a `local` action is
 `optional`. The module does not decide that for the plugin, because the manifest is the plugin's own declaration.
 
 `cfm` is a Boolean claim with exactly one accepted value. A host that signs `cfm: false`, `cfm: "always"` or

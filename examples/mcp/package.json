@@ -8,14 +8,14 @@
     "./server": "./index.js"
   },
   "capabilities": {
-    "version": 1,
+    "version": 2,
     "plugin": {
       "name": "trellis",
       "title": "Trellis",
       "summary": "Channels, threads and direct messages from Trellis, with the vendor's MCP tools passed through.",
       "vendor": { "id": "trellis", "name": "Trellis", "domain": "trellis.example.com" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
+      "host": { "opencode": "2.6.6", "tested": [] }
     },
     "accounts": {
       "via": "mcp",
@@ -35,7 +35,7 @@
             "additionalProperties": false
           }
         },
-        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Start outside the tested OpenCode range." }
+        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.6." }
       },
       "additionalProperties": false
     },
@@ -73,6 +73,8 @@
       {
         "id": "trellis.channels",
         "kind": "snapshot",
+        "category": "chat",
+        "private": true,
         "output": "x-trellis/channels",
         "outputSchema": {
           "type": "object",

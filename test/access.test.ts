@@ -304,7 +304,7 @@ describe("sessionRules", () => {
 
   test("a grant for work uses work's MCP server and cannot reach the default alias's tools", () => {
     const recordings = value((m) => {
-      m.sources = [{ id: "demo.recordings", kind: "events", reads: "meeting", method: "events_list", operations: ["list_files"], cost: { class: "free" } }]
+      m.sources = [{ id: "demo.recordings", kind: "events", category: "meeting", private: true, reads: "meeting", method: "events_list", operations: ["list_files"], cost: { class: "free" } }]
     }).sources[0]!
     const work = rulesOf(sessionRules(recordings, { source: "demo.recordings", account: "work" }, ["work"]))
     assert.deepEqual(work, [
@@ -329,7 +329,7 @@ describe("sessionRules", () => {
     assert.equal(missing.ok, false, "a missing alias list does not fall back to the grant's own account")
     if (!missing.ok) assert.match(missing.problems[0]!, /not an account alias|not one this plugin declares/)
     assert.equal(sessionRules(messages, { source: "demo.messages", account: "work" }, ["default"]).ok, false, "a dotted operation also checks the alias")
-    const noOperations = { ...channels, operations: undefined } as typeof channels
+    const noOperations = { ...channels, operations: undefined } as unknown as typeof channels
     assert.equal(sessionRules(noOperations, { source: "demo.channels", account: "work" }, ["default"]).ok, false, "a source without operations also checks the alias")
   })
 

@@ -281,7 +281,7 @@ function reportOf(installed: InstalledManifest, level: AccessLevel): MutablePlug
       method: source.method,
       operations: [...(source.operations ?? [])],
       accounts: method(source.method)?.accounts ?? "none",
-      private: source.private ?? false,
+      private: source.private !== false,
       cost: {
         class: source.cost.class,
         ...(source.cost.units === undefined ? {} : { units: source.cost.units.map((unit) => ({ per: unit.per, usd: unit.usd })) }),
@@ -293,7 +293,7 @@ function reportOf(installed: InstalledManifest, level: AccessLevel): MutablePlug
       preview: action.preview,
       commit: action.commit,
       operations: operationsOf(method(action.preview), method(action.commit)),
-      confirmation: action.effect === "local" ? "optional" : "required",
+      confirmation: action.effects.includes("local") ? "optional" : "required",
       grants: [],
     })),
     methods: Object.entries(manifest.methods).map(([name, item]) => methodOf(name, item, level)),

@@ -115,7 +115,7 @@ function readData(answer) {
     return {
       refused: refused(
         "OpenCode answered without a data envelope",
-        "Check that this is an OpenCode 2.5.1 server, then try again."
+        "Check that this is an OpenCode 2.6.6 server, then try again."
       )
     };
   }
@@ -266,7 +266,7 @@ function createSignIn(options) {
       const read = readData(answered);
       if ("refused" in read) return read.refused;
       if (!Array.isArray(read.data)) {
-        return refused("OpenCode answered the integration list with no list", "Check that this is an OpenCode 2.5.1 server, then try again.");
+        return refused("OpenCode answered the integration list with no list", "Check that this is an OpenCode 2.6.6 server, then try again.");
       }
       const found = read.data.find((entry) => plain2(entry) && entry["id"] === integration);
       if (found === void 0) {

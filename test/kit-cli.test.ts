@@ -30,11 +30,11 @@ describe("plugin-kit's command line", () => {
     assert.match(typo.err, /KIT_USAGE: "chek" is not a command\. Next step: /)
   })
 
-  test("hosts prints [2.6.4, 2.5.1], as text and as JSON", async () => {
-    assert.deepEqual(await run(["hosts"]), { code: 0, out: "[2.6.4, 2.5.1]\n", err: "" })
+  test("hosts prints [2.6.6], as text and as JSON", async () => {
+    assert.deepEqual(await run(["hosts"]), { code: 0, out: "[2.6.6]\n", err: "" })
     const json = await run(["hosts", "--json"])
     assert.equal(json.code, 0)
-    assert.deepEqual(JSON.parse(json.out), ["2.6.4", "2.5.1"])
+    assert.deepEqual(JSON.parse(json.out), ["2.6.6"])
   })
 
   test("supported prints the SUPPORTED.md row for the manifest", async () => {
@@ -89,13 +89,13 @@ describe("plugin-kit's command line", () => {
         probe: { class: "read", accounts: "optional" },
         events_list: { class: "read", accounts: "optional" },
         plan: { class: "read", plans: true, accounts: "optional" },
-        send: { class: "send", accounts: "optional" },
+        send: { class: "send", accounts: "optional", commits: "plan" },
         delete_item: { class: "delete", accounts: "optional" },
         share_item: { class: "share", accounts: "optional" },
       },
       sources: [
-        { id: "acme.feed", kind: "events", reads: "message", method: "events_list", signals: ["bus", "webhook"], cadence: { suggestMinutes: 10 }, cost: { class: "free" } },
-        { id: "acme.inbox", kind: "snapshot", output: "x-acme/inbox", method: "status", cost: { class: "free" } },
+        { id: "acme.feed", kind: "events", private: true, category: "work", operations: ["notes.list"], reads: "message", method: "events_list", signals: ["bus", "webhook"], cadence: { suggestMinutes: 10 }, cost: { class: "free" } },
+        { id: "acme.inbox", kind: "snapshot", private: true, category: "work", operations: ["notes.list"], output: "x-acme/inbox", method: "status", cost: { class: "free" } },
       ],
     })
     const plugin = pluginDir("acme", value)
@@ -211,9 +211,9 @@ describe("plugin-kit's command line", () => {
     const plugin = fullPlugin()
     try {
       const runner = fakeConformance({ report: { ok: false, findings: [finding({ id: "T1.host", message: "the plugin refused" })] } })
-      const answer = await run(["conformance", "--dir", plugin.dir, "--host", "2.6.4", "--record", "--json"], { conformance: async () => runner })
+      const answer = await run(["conformance", "--dir", plugin.dir, "--host", "2.6.6", "--record", "--json"], { conformance: async () => runner })
       assert.equal(answer.code, 1)
-      assert.deepEqual(runner.calls.run, [{ dir: plugin.dir, options: { hosts: ["2.6.4"], record: true } }])
+      assert.deepEqual(runner.calls.run, [{ dir: plugin.dir, options: { hosts: ["2.6.6"], record: true } }])
       assert.equal((JSON.parse(answer.out) as { ok: boolean }).ok, false)
     } finally {
       plugin.cleanup()
@@ -305,7 +305,7 @@ describe("the plugin-kit package entry", () => {
     const bin = new URL("../bin/plugin-kit.js", import.meta.url).pathname
     assert.match(readFileSync(bin, "utf8"), /from "\.\.\/dist\/kit\.js"/)
     assert.notEqual(statSync(bin).mode & 0o111, 0, "bin/plugin-kit.js is executable")
-    assert.equal(execFileSync(process.execPath, [bin, "hosts"], { encoding: "utf8" }), "[2.6.4, 2.5.1]\n")
+    assert.equal(execFileSync(process.execPath, [bin, "hosts"], { encoding: "utf8" }), "[2.6.6]\n")
   })
 
   test("friction summarises local plugin.refused@1 and tool.friction@1 spools without PII", async () => {

@@ -10,7 +10,7 @@
  *   }
  *
  * `ctx.app.version` is the running OpenCode release; the manifest's `plugin.host.opencode` is the range. Outside it the
- * gate refuses with `HOST_UNTESTED` and a next step, unless `options.allowUntestedHost` is `true`. The range predicate is
+ * gate refuses with `HOST_UNTESTED` and a next step, without an override. The range predicate is
  * `hostInRange` in `manifest`, so a plugin and the conformance kit never disagree about which releases are supported.
  */
 import { hostInRange, type Manifest } from "../manifest.ts"
@@ -21,13 +21,10 @@ export interface HostContext {
   readonly options?: Readonly<Record<string, unknown>> | undefined
 }
 
-/**
- * Refuse a host outside the manifest's range, unless the person allowed an untested one. Supported hosts, and
- * `allowUntestedHost: true`, return without doing anything.
- */
+/** Refuse a host outside the beta support set. */
 export function assertHost(context: HostContext, manifest: Manifest): void {
-  if (hostInRange(context.app.version) || context.options?.["allowUntestedHost"] === true) return
+  if (hostInRange(context.app.version)) return
   throw new Error(
-    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.6.4, or set allowUntestedHost.`,
+    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.6.6.`,
   )
 }

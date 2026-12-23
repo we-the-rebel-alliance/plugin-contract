@@ -1,7 +1,7 @@
 /**
  * The declaration checks: what a v0 manifest must say about itself, beyond the schema.
  *
- * `readInstalledManifest` already refuses names that break §3, a host range other than `>=2.4.5 <2.6.0`, a stray
+ * `readInstalledManifest` already refuses names that break §3, a host other than `2.6.6`, a stray
  * top-level key, a `delete_*`/`send_*`/`share_*` method whose class disagrees, a commit that does not plan, and a
  * source or action outside the plugin's namespace. This module carries the rules the schema cannot state alone:
  *
@@ -14,7 +14,6 @@
  */
 import {
   METHOD_CLASSES,
-  resolveSourceCategory,
   SOURCE_CATEGORIES,
   type ActionItem,
   type Manifest,
@@ -248,40 +247,11 @@ export function declarationFindings(installed: { readonly package: string; reado
         }
       }
     }
-    if (source.category !== undefined) {
-      if ((SOURCE_CATEGORIES as readonly string[]).includes(source.category) === false) {
-        findings.push(
-          error("sources.category", `${source.id} declares category ${JSON.stringify(source.category)}, which the contract does not define`, {
-            path: `capabilities.sources.${source.id}.category`,
-            fix: `Set category to one of ${SOURCE_CATEGORIES.join(", ")}.`,
-          }),
-        )
-      }
-    } else {
-      const resolved = resolveSourceCategory(source)
-      if (!resolved.ok && resolved.reason === "ambiguous") {
-        findings.push(
-          warning(
-            "sources.category",
-            `${source.id} matches multiple categories (${resolved.candidates.join(", ")}) and declares no category`,
-            {
-              path: `capabilities.sources.${source.id}.category`,
-              fix: `Declare category explicitly on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`,
-            },
-          ),
-        )
-      } else if (!resolved.ok && source.kind === "events") {
-        findings.push(
-          warning(
-            "sources.category",
-            `${source.id} reads ${source.reads} and has no declared or derivable category`,
-            {
-              path: `capabilities.sources.${source.id}.category`,
-              fix: `Declare category on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`,
-            },
-          ),
-        )
-      }
+    if (!SOURCE_CATEGORIES.includes(source.category)) {
+      findings.push(error("sources.category", `${source.id} requires a declared category`, {
+        path: `capabilities.sources.${source.id}.category`,
+        fix: `Set category to one of ${SOURCE_CATEGORIES.join(", ")}.`,
+      }))
     }
   }
 

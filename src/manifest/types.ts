@@ -1,5 +1,5 @@
 /**
- * The plain types and constants of the v0 manifest: the one top-level `capabilities` key of a plugin's
+ * The plain types and constants of the v2 manifest: the one top-level `capabilities` key of a plugin's
  * `package.json` (contract §4).
  *
  * A manifest declares what a plugin can do, never where an app should put it. Everything here is JSON: the types
@@ -7,27 +7,14 @@
  */
 
 /** The manifest's wire version. Independent of the package's semver (contract §4). */
-export const MANIFEST_VERSION = 1 as const
+export const MANIFEST_VERSION = 2 as const
 
-/** The OpenCode range a v0 manifest declares (D7, #184, #186). Allows 2.6.4+ target and temporary 2.5.1 1-release floor. */
-export const OPENCODE_RANGE = ">=2.5.1 <2.7.0" as const
+/** Exact host supported by this wire revision. */
+export const OPENCODE_RANGE = "2.6.6" as const
+export const TESTED_OPENCODE = OPENCODE_RANGE
 
-/** The primary OpenCode release the v0 contract is built and tested against (D8). */
-export const TESTED_OPENCODE = "2.6.4" as const
-
-/** Temporary 1-release compatibility floor retained while hosts upgrade from 2.5.1 to 2.6.4. */
-export const FLOOR_OPENCODE = "2.5.1" as const
-
-/**
- * True when `version` is inside the v0 OpenCode range (`>=2.6.4 <2.7.0`, plus the temporary `2.5.1` 1-release floor).
- * A plugin refuses to start outside it with `HOST_UNTESTED`, unless `allowUntestedHost` is set. The conformance kit's
- * unsupported-host check and `register`'s `assertHost` both read this one predicate.
- */
 export function hostInRange(version: string): boolean {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version))
-  if (match === null) return false
-  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  return (major === 2 && minor === 6) || (major === 2 && minor === 5 && patch >= 1)
+  return version === OPENCODE_RANGE
 }
 
 /** A service audience a plugin requests short-lived resource tokens for (decision 0055). */
@@ -116,17 +103,11 @@ export const SOURCE_CATEGORIES = [
 export type SourceCategory = (typeof SOURCE_CATEGORIES)[number]
 
 /** How `resolveSourceCategory` settled a source's category (#197). */
-export type SourceCategoryVia = "declared" | "reads" | "output" | "id" | "service"
+export type SourceCategoryVia = "declared"
 
 /** The result of `resolveSourceCategory`: one settled category with its provenance, or why none could be settled. */
 export type SourceCategoryResolution =
   | { readonly ok: true; readonly category: SourceCategory; readonly via: SourceCategoryVia }
-  | {
-      readonly ok: false
-      readonly reason: "ambiguous"
-      readonly candidates: readonly SourceCategory[]
-      readonly via: "id" | "service"
-    }
   | { readonly ok: false; readonly reason: "unmatched" }
 
 /** How a source can nudge a consumer (§7). */
@@ -173,7 +154,7 @@ export const SERVICE_ID_MAX = 128
 export const SERVICE_LABEL_MAX = 64
 
 /**
- * The most characters a source's `service` name may take: the identity service its actor ids belong to, such as
+ * The most characters a source's `identityService` name may take: the identity service its actor ids belong to, such as
  * `slack`. The value is open: a plugin names the service its deployment's Identity knows, and this contract does not
  * hold a list.
  */
@@ -208,10 +189,10 @@ export interface Icon {
 
 /** The OpenCode range and the releases the plugin was tested on (§4, D7). */
 export interface HostRange {
-  /** Exactly `>=2.4.5 <2.6.0` in v0.6 (2.5.1 primary target plus temporary 2.4.5 1-release floor). */
+  /** The exact supported release. */
   readonly opencode: typeof OPENCODE_RANGE
-  /** The releases CI ran. It includes `2.5.1`. */
-  readonly tested: readonly string[]
+  /** The releases CI ran. Empty until verified. */
+  readonly tested: readonly (typeof TESTED_OPENCODE)[]
 }
 
 /** A plugin's identity (§3, §4). */
@@ -293,8 +274,7 @@ export interface MethodItem {
 
 /**
  * The product a source belongs to (#44 item 1): what a person turns on and off, such as Gmail rather than gws.
- * Sources with the same `id` are one service with one label. A source that names its identity service writes the bare
- * name instead, such as `google`, which is a different granularity and enables identity bindings.
+ * Sources with the same `id` are one service with one label. The independent identityService names a provider.
  */
 export interface Service {
   /** At most 128 characters, such as `gws.gmail`. */
@@ -376,36 +356,25 @@ export interface ParamSpec {
 export interface SourceCommon {
   /** `<name>.<capability>`, such as `gws.gmail`. */
   readonly id: string
-  /** Optional semantic category of what this source reads (§7, #197), such as `email`, `chat` or `document`. */
-  readonly category?: SourceCategory | undefined
+  /** The semantic category of what this source reads (§7, #197), such as `email`, `chat` or `document`. */
+  readonly category: SourceCategory
   /** The declared method that reads this source. */
   readonly method: string
   /** The fixed input that selects this source, such as `{ source: "gmail" }`. */
   readonly input?: Readonly<Record<string, unknown>> | undefined
-  /**
-   * The outside system this source belongs to. A bare name is the identity service its actor ids belong to, such as
-   * `slack` or `google`: one or more lowercase letters, digits or hyphens, starting and ending with a letter or digit,
-   * at most 64 characters, and the scheme of each actor `id` and of each actor identity's `id`. An address scheme such
-   * as `mailto` is not a service, and a value such as `slack-team` is an organisation or tenant scheme, not the
-   * person's provider service: the service names the provider account, the host's binding names the tenant, and
-   * conformance proves a scheme is present, not that it is a person service.
-   * `{ id, label }` names the product a person turns on or off, and declares no identity service. A source declares one form, not both: one that names its identity service gives up a per-product toggle
-   * and groups with the plugin as one service, and a later version may carry both. On a snapshot a bare name is the
-   * identity service of the account's owner, and no recording checks it because a snapshot carries no actors. Absent,
-   * the source produces no identity binding and its events stay address-only. The name is never the provider tenant:
-   * the host's source binding names the verified issuer, and Identity keys the link on `(service, issuer, subject)`.
-   */
-  readonly service?: Service | string | undefined
-  /** The provider operations this source's reads assert. */
-  readonly operations?: readonly string[] | undefined
+  /** The product toggle, independent of provider identity. */
+  readonly service?: Service | undefined
+  /** Registered provider namespace. The host verifies the issuer independently. */
+  readonly identityService?: string | undefined
+  readonly operations: readonly string[]
   /** What a person confirms at consent. */
   readonly scope?: Scope | undefined
   /** The provider's floor, and a suggested cadence. */
   readonly cadence?: Cadence | undefined
   /** How the source can nudge a consumer. */
   readonly signals?: readonly SourceSignal[] | undefined
-  /** True when everything the source reads is personal. Shown at consent. */
-  readonly private?: boolean | undefined
+  /** True when any result may be personal. Shown at consent. */
+  readonly private: boolean
   /** What one read costs. */
   readonly cost: Cost
   /** The most bytes one answer may take: default 64 KB, at most 1 MB. */
@@ -487,15 +456,16 @@ export interface ActionItem {
   /** `<name>.<action>`, such as `gws.gmail.send`. */
   readonly id: string
   /** The name a person reads, such as `Send reply`. */
-  readonly title?: string | undefined
+  readonly title: string
   /** What the action does, in one sentence. */
-  readonly description?: string | undefined
-  /** True when the action can be undone. Independent of `effect`. */
-  readonly reversible?: boolean | undefined
+  readonly description: string
+  /** True when the action can be undone. Requires an undo action. */
+  readonly reversible: boolean
+  readonly undo?: string | undefined
   /** The sources it writes to, and how an event fills its input. */
   readonly appliesTo?: ActionAppliesTo | undefined
   /** `local`, or an effect that reaches someone, spends, or cannot be undone. */
-  readonly effect: ActionEffect
+  readonly effects: readonly ActionEffect[]
   /** The declared method that previews the action. It writes nothing, and it is not the commit. */
   readonly preview: string
   /** The declared method that commits the action. */

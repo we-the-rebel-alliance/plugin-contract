@@ -6,36 +6,27 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-RVPZ4BX3.js";
+} from "./chunks/chunk-GVJJBCCE.js";
 import {
   verifyGrant
 } from "./chunks/chunk-5CW3WLJK.js";
 import "./chunks/chunk-ESRZ32FY.js";
 import {
   shortfallOf
-} from "./chunks/chunk-FXPG7K3Y.js";
+} from "./chunks/chunk-KPKDVC2T.js";
 import {
   applyAccess,
   evaluate,
   methodAction,
   unguardedAgents
-} from "./chunks/chunk-PZK3MQA2.js";
-import {
-  manifestHash
-} from "./chunks/chunk-RZ4ULITW.js";
-import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-AS3IUVQX.js";
-import {
-  errorCodeOf
-} from "./chunks/chunk-VJVCF4DZ.js";
-import "./chunks/chunk-RCSIRPO7.js";
+} from "./chunks/chunk-D4RGZJJ7.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
   defaultEventLogPath,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-NLUAUE3G.js";
+} from "./chunks/chunk-VV6RAEBH.js";
 import {
   createEvent,
   createEventLog
@@ -46,13 +37,19 @@ import {
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-ZC6XAFWO.js";
+} from "./chunks/chunk-7LRTS24T.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
 } from "./chunks/chunk-WQKJFZFP.js";
+import {
+  MANIFEST_SCHEMA,
+  manifestHash
+} from "./chunks/chunk-UPT5QXMC.js";
+import "./chunks/chunk-SRWXWC45.js";
+import "./chunks/chunk-LJTGBZTO.js";
 import {
   problemsOf
 } from "./chunks/chunk-DCENCSYP.js";
@@ -66,12 +63,16 @@ import {
   unknown
 } from "./chunks/chunk-S5NTRWWY.js";
 import {
-  MAX_BYTES_DEFAULT,
-  hostInRange
-} from "./chunks/chunk-LHSSMKLR.js";
+  errorCodeOf
+} from "./chunks/chunk-57TLBAIE.js";
 import {
   secretKinds
 } from "./chunks/chunk-LK5ZUGIF.js";
+import {
+  MAX_BYTES_DEFAULT,
+  hostInRange
+} from "./chunks/chunk-3J5WAT7A.js";
+import "./chunks/chunk-RCSIRPO7.js";
 import "./chunks/chunk-LM4KVT5S.js";
 
 // src/register/rpc.ts
@@ -573,11 +574,11 @@ function methodEntries(manifest, handlers) {
       }
       continue;
     }
-    const handler = handlers[name];
+    const handler = Object.hasOwn(handlers, name) ? handlers[name] : void 0;
     if (handler === void 0) {
       refuse("UNAVAILABLE", `${manifest.plugin.name}.${name} is declared but has no handler`, `Add the ${name} handler to register's handler table, or remove ${name} from the manifest's methods.`);
     }
-    const commit2 = item.plans === true ? Object.entries(manifest.methods).filter(([, held]) => held.commits === name).map(([held]) => held) : [];
+    const commit2 = item.plans === true ? Object.entries(manifest.methods).filter(([heldName, held]) => !heldName.startsWith("mcp:") && held.commits === name).map(([heldName]) => heldName) : [];
     if (item.plans === true && commit2.length !== 1) {
       refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${name} is a plan but ${commit2.length === 0 ? "no method commits it" : "more than one method commits it"}`, "Declare exactly one method with commits naming this plan.");
     }
@@ -587,6 +588,39 @@ function methodEntries(manifest, handlers) {
     if (!Object.hasOwn(manifest.methods, name)) {
       refuse("UNAVAILABLE", `${manifest.plugin.name} has a handler for ${name}, which the manifest does not declare`, `Declare ${name} in the manifest's methods, or remove its handler.`);
     }
+  }
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  const previewOwners = /* @__PURE__ */ new Map();
+  const commitOwners = /* @__PURE__ */ new Map();
+  for (const action of manifest.actions) {
+    const preview = byName.get(action.preview);
+    const commit2 = byName.get(action.commit);
+    if (preview === void 0 || commit2 === void 0) {
+      const missing = preview === void 0 ? action.preview : action.commit;
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id} references ${missing}, which is not a callable plugin method with a handler`, "Declare the preview and commit methods and give each a handler.");
+    }
+    if (preview.item.class !== "read" || preview.item.plans !== true) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s preview ${action.preview} must be a read method with plans: true`, `Declare ${action.preview} as class read with plans: true.`);
+    }
+    if (commit2.item.commits !== action.preview) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s commit ${action.commit} must declare commits: "${action.preview}"`, `Declare ${action.commit} with commits naming the action's preview.`);
+    }
+    if (commit2.item.class === "read") {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s commit ${action.commit} must not be class read`, `Class ${action.commit} by what it does.`);
+    }
+    if (preview.commit !== action.commit) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s preview ${action.preview} is committed by ${preview.commit ?? "no method"}, not ${action.commit}`, `Give the preview one commit method, ${action.commit}.`);
+    }
+    const previewOwner = previewOwners.get(action.preview);
+    if (previewOwner !== void 0) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.preview} is the preview of both ${previewOwner} and ${action.id}`, "Give each action its own preview method.");
+    }
+    previewOwners.set(action.preview, action.id);
+    const commitOwner = commitOwners.get(action.commit);
+    if (commitOwner !== void 0) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.commit} is the commit of both ${commitOwner} and ${action.id}`, "Give each action its own commit method.");
+    }
+    commitOwners.set(action.commit, action.id);
   }
   return entries;
 }
@@ -1415,7 +1449,13 @@ function strictEnvelope(input) {
   });
 }
 function grantAct(environment, entry) {
-  return environment.manifest.actions.find((action) => action.commit === entry.name)?.id ?? methodAction(environment.name, entry.name);
+  const owners = environment.manifest.actions.filter((action) => action.commit === entry.name);
+  if (owners.length > 1) {
+    throw new RegisterError(
+      refusal("OPTIONS_INVALID", `${environment.name} declares more than one action for the commit ${entry.name}`, "Give each action one unambiguous commit method.")
+    );
+  }
+  return owners[0]?.id ?? methodAction(environment.name, entry.name);
 }
 function grantActions(environment) {
   const actions = {};
@@ -1851,6 +1891,7 @@ function assertNoSpoofedPrincipal(name, wiring) {
   }
 }
 async function register(context, manifest, handlers, wiring = {}) {
+  manifest = MANIFEST_SCHEMA.parse(manifest);
   const name = manifest.plugin.name;
   assertPluginName(name);
   assertNoSpoofedPrincipal(name, wiring);
@@ -1887,9 +1928,9 @@ async function register(context, manifest, handlers, wiring = {}) {
 
 // src/register/host.ts
 function assertHost(context, manifest) {
-  if (hostInRange(context.app.version) || context.options?.["allowUntestedHost"] === true) return;
+  if (hostInRange(context.app.version)) return;
   throw new Error(
-    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.6.4, or set allowUntestedHost.`
+    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.6.6.`
   );
 }
 export {

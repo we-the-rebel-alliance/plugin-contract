@@ -8,14 +8,14 @@
     "./server": "./index.js"
   },
   "capabilities": {
-    "version": 1,
+    "version": 2,
     "plugin": {
       "name": "fixture",
       "title": "Fixture",
       "summary": "A fixture plugin for the conformance kit, with reads, writes and an action.",
       "vendor": { "id": "fixture", "name": "Fixture", "domain": "fixture.example" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": ">=2.5.1 <2.7.0", "tested": ["2.6.4"] }
+      "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
     },
     "accounts": {
       "via": "integration",
@@ -41,7 +41,7 @@
             "additionalProperties": false
           }
         },
-        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Start outside the tested OpenCode range." }
+        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.6." }
       },
       "additionalProperties": false
     },
@@ -119,6 +119,8 @@
       {
         "id": "fixture.channels",
         "kind": "snapshot",
+        "category": "chat",
+        "private": true,
         "output": "x-fixture/channels",
         "outputSchema": {
           "type": "object",
@@ -150,7 +152,10 @@
     "actions": [
       {
         "id": "fixture.messages.send",
-        "effect": "notify",
+        "effects": ["notify"],
+        "title": "Send message",
+        "description": "Send a message to the selected channel.",
+        "reversible": false,
         "preview": "plan_send",
         "commit": "send_message",
         "input": { "type": "object", "additionalProperties": true },

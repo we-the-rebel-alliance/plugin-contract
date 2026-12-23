@@ -11,7 +11,7 @@
  * copied.
  */
 import type { UnguardedAgentsResult } from "../access/agents.ts"
-import type { JsonSchema, Manifest, Owner } from "../manifest/types.ts"
+import { TESTED_OPENCODE, type JsonSchema, type Manifest, type Owner } from "../manifest/types.ts"
 import type { AccountProfile } from "./profiles.ts"
 
 /** What an account can be. */
@@ -230,7 +230,7 @@ export const STATUS_SCHEMA: JsonSchema = {
       properties: {
         version: { type: "string", minLength: 1 },
         range: { type: "string", minLength: 1 },
-        tested: { type: "array", minItems: 1, items: { type: "string" } },
+        tested: { type: "array", maxItems: 1, items: { type: "string", enum: [TESTED_OPENCODE] } },
       },
       required: ["version", "range", "tested"],
       additionalProperties: false,

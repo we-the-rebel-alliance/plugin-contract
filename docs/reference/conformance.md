@@ -30,8 +30,8 @@ interface Finding { id: string; level: "error" | "warning"; message: string; pat
 from another across releases. `checks` names the T1 checks the run actually performed, such as `T1.grant-alias`, so a
 report shows what was proven and not only what failed. `ok` is false when any finding is an error. A warning names
 something the kit could not prove. `record: true` turns a missing recording into a warning while a fixture is being
-written. `hosts` defaults to the manifest's `plugin.host.tested`; when any host is requested, the first unsupported
-release (`2.7.0`) is run as well, for the clean refusal.
+written. `hosts` defaults to the exact beta target (`2.6.6`) even when the binary evidence list is empty.
+When any host is requested, `2.7.0` is run as well for the clean refusal. These checks use the embedded SDK.
 
 `t0` is static: it reads the namespace text recorded in `fixtures/conformance.json`. `runConformance` measures it live
 from T1 instead, so the CI gate always uses the registered text. `t1` loads the plugin on one OpenCode release. `runConformance` runs T0, the declaration and its recordings, and
@@ -58,7 +58,7 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | Check | Proves |
 |---|---|
 | `T1.load` | the package's server entry imports and exports `Plugin.define({ id, setup })` |
-| `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.6.4 are installed as the plugin repository's devDependencies |
+| `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.6.6 are installed as the plugin repository's devDependencies |
 | `T1.host-unavailable` | T1 ran on Node 24 or Bun; on Node 22 the embedded host cannot parse `await using`, and this is an error |
 | `T1.id` | the plugin's id is `capabilities.plugin.name` |
 | `T1.doors` | every non-MCP method is an agent tool with permission `<name>.<method>` and an RPC method under id `<name>`, and nothing else is registered |
@@ -77,16 +77,16 @@ is not a T0 finding: the file set belongs to the kit's `docs` and `forbidden` ch
 | `T1.claim-contract` | recorded `resourceToken.claims` state a positive claim version (`2` when project claims are used), a `resource+jwt` type, `denyUnknownFields: true` and only published claim names |
 | `T1.resource-token-project` | recorded project-scoped `resourceToken` cases replay over the sealed bridge and HTTP JSON/SSE wires with parity, requiring confirmed bound-project tokens and coded refusals with no wider or standalone fallback |
 | `T1.service-declarations` | recorded `service.cases` replay stable `agt` + address identity tickets, renewal, identity/project mismatch refusal and clean `HOST_UNTESTED` when a required host capability is absent |
-| `T1.unsupported-host` | a release outside `>=2.5.1 <2.7.0` is refused with `HOST_UNTESTED` and a next step |
+| `T1.unsupported-host` | a release outside `2.6.6` is refused with `HOST_UNTESTED` and a next step |
 
 T1 loads the built server entry through OpenCode's own `Plugin.Host.resolve` (`./server`, then `.`; never `main` or
-`dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.6.4 host: it creates a session, prompts once so the
+`dist/index.js`) and runs it in the embedded `@opencode/sdk` 2.6.6 host: it creates a session, prompts once so the
 plugin instance activates, waits for the plugin list, and records the real `ctx` registrations. It imports no private
 OpenCode code. The host harness lives in `src/internal/host/` and is owned by conformance; `plugin-kit` is to import this module rather than carry a copy. It
 handles the six 2.4+ behaviours standard §8 lists: activation before the first RPC, the embedded host never running
 automations, no `experimental.schedule`, MCP `server/discover` with 401/403 final, nested Code Mode call ids, and a
 turn's first tool step arriving before the start. A plugin repository carries `@opencode/plugin` and `@opencode/sdk`
-2.6.4 as devDependencies (standard §3); `dist/` still bundles neither.
+2.6.6 as devDependencies (standard §3); `dist/` still bundles neither.
 
 ## The declaration
 
@@ -104,7 +104,7 @@ source. These findings carry the rest:
 | `sources.params` | a snapshot's params are JSON Schemas this package can read, and none replaces the fixed input, the account or the scope |
 | `sources.thumbnails` | a source that declares thumbnails declares `urlHosts` (#42) |
 | `sources.urlSchemes` | an events source's `urlSchemes` are lowercase scheme names that are not `https` or forbidden, do not repeat and number at most eight (#202) |
-| `sources.service` | an events source that names a bare identity service records an actor `id` or `identities[].id` in that scheme; a snapshot's owner service is not checked, because it carries no actors |
+| `sources.service` | an events source that declares `identityService` demonstrates at least one genuine provider subject in that exact scheme on an accepted page; legal address-only observations on other pages remain allowed; every declared subject in that scheme that is empty, malformed, an address mislabelled as provider or an email-basis identity is refused even alongside a valid one, including on detail answer pages; a missing or empty recording is refused outside record mode and stops before any host run; a snapshot's owner service is not checked, because it carries no actors |
 | `actions.preview`, `actions.commit` | a preview is a read, a commit is not, and they are different methods |
 | `options.*` | `access` is the three levels and defaults to `all`; `allowUntestedHost` defaults to false; a wrong default is an error; an account-taking plugin declares `accounts` |
 
@@ -121,10 +121,22 @@ safety check (a `*.github.io` thumbnail does not), and is outside the event's ha
 A snapshot validates against its registry output; a probe reads the account and nothing else; a detail read takes only
 the fields its `from` names; a suggest answer lists `{ id, label? }` at most 64 times.
 
-An events source that declares a bare `service` is checked against its accepted pages only: one actor carries an `id`
-or an `identities[].id` whose scheme is exactly that service, with a subject after the colon. A malformed page that
-fails `pages.shape` does not satisfy it. A snapshot that declares one names its owner's identity service and is not
-checked against a recording, because a snapshot carries no actors.
+An events source that declares `identityService` must demonstrate at least one genuine provider subject on an
+accepted feed page. The subject belongs in an actor `id` or a non-address `identities[].id`
+whose scheme is exactly that service with a valid subject after the first colon. Other pages may carry legal
+address-only observations such as `mailto:` external senders. The check inspects every recorded feed and detail
+answer, even when the case expects a refusal or the source no longer declares that detail. Diagnostics identify the
+field without printing the subject. Any subject actually declared in the provider scheme must be valid: an
+empty or malformed subject, an address mislabelled with the provider scheme such as `service:mailto:…` or
+`service:user@example.com`, and an additional identity whose `basis` names an email field while claiming the provider
+scheme are refused even alongside a valid subject. Address observations stay addresses: they never prove the
+declaration and never become identity proof. Opaque provider subjects keep every byte after the first colon, such as
+`provider:urn:example:123`. A malformed page that fails `pages.shape` does not satisfy the proof. A source that
+declares `identityService` and records no source or no cases is refused with `sources.service` outside `record: true`,
+and an identity error stops before any host check; `record: true` keeps the missing recording warning-only so it can be
+bootstrapped. A source with no `identityService`, or only the product `service: { id, label }`, stays legitimately
+address-only and needs no subject proof. A snapshot that declares `identityService` names its owner's identity service
+and is not checked against a recording, because a snapshot carries no actors.
 
 | Check | Proves |
 |---|---|
@@ -155,6 +167,7 @@ it, so the account behaviour is proven by execution, not only by a recording.
 | `status.shortfalls` | every shortfall on an account has one line of at most 160 characters and a `fix` of the four |
 | `actions.preview` | a recorded preview is `{ output, …, trust: "untrusted" }` |
 | `actions.recorded` | every non-local action records a preview and a commit |
+| `actions.undo` | every reversible action, including a `local` one, records a meaningful undo proof; missing proofs warn only while `record: true` is collecting |
 | `grants.*` | the recorded grants verify, and #40's wrong audience, replay, expiry and digest mismatch are refused |
 | `rpc.confirmation` | a recorded non-read RPC call with the ask denied is refused |
 
@@ -162,6 +175,30 @@ The grant check calls the `grant` module over the plugin's recorded host public 
 a private key. A non-local action without a recorded grant is a finding. T1 is the live half of the same rule: it calls
 each non-read method over RPC with a session whose rules allow it and no grant, and requires `PERMISSION_DENIED`; a
 plugin whose rules permit the call fails conformance.
+
+A reversible action's fixture entry carries an `undo` proof beside its preview and commit:
+
+```json
+{
+  "id": "acme.notes.save",
+  "preview": { "answer": { "output": {}, "trust": "untrusted" } },
+  "commit": { "answer": { "ok": true } },
+  "undo": {
+    "action": "acme.notes.remove",
+    "observer": "acme.notes.list",
+    "input": {},
+    "before": { "notes": ["draft"] },
+    "after": { "notes": ["draft", "saved"] },
+    "restored": { "notes": ["draft"] }
+  }
+}
+```
+
+`action` must equal the action's declared `undo` action id. `observer` must be an independent declared read method, not
+the action's or its undo action's preview or commit. `before`, `after` and `restored` are non-empty JSON observations
+from that read: the action must change the observed state (`after` differs from `before`) and the exact declared inverse
+must restore it (`restored` equals `before`, compared as canonical JSON). A reference to an undo action or equality
+between empty observations proves nothing. A plugin with a reversible `local` action needs the same proof.
 
 ## The fixture
 

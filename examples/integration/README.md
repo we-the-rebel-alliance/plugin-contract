@@ -45,9 +45,9 @@ an app or person narrows with `effect` asks or is off without changing anyone el
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
-| `harbour.notes` | events | `doc` | `events_list` | free |
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
+| `harbour.notes` | events | `doc` | `events_list` | document | true | `harbour.users.get`, `harbour.notes.list`, `harbour.notes.get` | free |
 
 ### Actions
 

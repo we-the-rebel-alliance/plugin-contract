@@ -1,17 +1,8 @@
 import type { Checked, Validator } from "../internal/checked.js";
 import { canonicalJson, manifestHash } from "./canonical.js";
-import { type ActionItem, type InstalledManifest, type Manifest, type MethodItem, type SourceItem } from "./types.js";
-/**
- * The options a caller may pass to `checkManifest`. `allowHistoricalTested` is for `scripts/supported-check.mjs` only:
- * it reads rows whose tag was released before this contract's tested release, so a tested list of released versions
- * inside `OPENCODE_RANGE` is accepted there, while every other rule still applies. No consumer, kit command or grant
- * may set it: a manifest those read must list `TESTED_OPENCODE`.
- */
-export interface CheckManifestOptions {
-    readonly allowHistoricalTested?: boolean;
-}
+import { MANIFEST_VERSION, type ActionItem, type InstalledManifest, type Manifest, type MethodItem, type SourceItem } from "./types.js";
 /** The `capabilities` value checked; problems name their path, such as `capabilities.methods.send.class`. */
-export declare function checkManifest(value: unknown, options?: CheckManifestOptions): Checked<Manifest>;
+export declare function checkManifest(value: unknown): Checked<Manifest>;
 /** The manifest's problems, one sentence each; empty when it validates. */
 export declare function manifestProblems(value: unknown): readonly string[];
 /** The validator a module publishes: zod stays inside the package, and the JSON Schema is generated from it. */
@@ -40,4 +31,127 @@ export declare function methodAccounts(method: Pick<MethodItem, "accounts">): "o
 export declare function maxBytesOf(source: {
     readonly maxBytes?: number | undefined;
 }): number;
+/** Projection version is the retained capabilities.version. Preserve all extensions. */
+export declare function consentProjection(capabilities: unknown): {
+    plugin: {
+        name: string;
+        vendor: import("./types.js").Vendor;
+        host: import("./types.js").HostRange;
+    };
+    sources: ({
+        kind: "events";
+        reads: string;
+        thumbnails?: true | undefined;
+        urlSchemes?: readonly string[] | undefined;
+        output?: undefined;
+        params?: undefined;
+        id: string;
+        category: import("./types.js").SourceCategory;
+        method: string;
+        input?: Readonly<Record<string, unknown>> | undefined;
+        identityService?: string | undefined;
+        operations: readonly string[];
+        scope?: import("./types.js").Scope | undefined;
+        cadence?: import("./types.js").Cadence | undefined;
+        signals?: readonly import("./types.js").SourceSignal[] | undefined;
+        private: boolean;
+        cost: import("./types.js").Cost;
+        maxBytes?: number | undefined;
+        details?: readonly import("./types.js").Detail[] | undefined;
+        facts?: readonly string[] | undefined;
+        hints?: readonly string[] | undefined;
+        urlHosts?: readonly string[] | undefined;
+    } | {
+        kind: "snapshot";
+        output: string;
+        outputSchema?: import("./types.js").JsonSchema | undefined;
+        params?: Readonly<Record<string, import("./types.js").ParamSpec>> | undefined;
+        reads?: undefined;
+        thumbnails?: undefined;
+        urlSchemes?: undefined;
+        id: string;
+        category: import("./types.js").SourceCategory;
+        method: string;
+        input?: Readonly<Record<string, unknown>> | undefined;
+        identityService?: string | undefined;
+        operations: readonly string[];
+        scope?: import("./types.js").Scope | undefined;
+        cadence?: import("./types.js").Cadence | undefined;
+        signals?: readonly import("./types.js").SourceSignal[] | undefined;
+        private: boolean;
+        cost: import("./types.js").Cost;
+        maxBytes?: number | undefined;
+        details?: readonly import("./types.js").Detail[] | undefined;
+        facts?: readonly string[] | undefined;
+        hints?: readonly string[] | undefined;
+        urlHosts?: readonly string[] | undefined;
+    } | {
+        service: {
+            id: string;
+        };
+        kind: "events";
+        reads: string;
+        thumbnails?: true | undefined;
+        urlSchemes?: readonly string[] | undefined;
+        output?: undefined;
+        params?: undefined;
+        id: string;
+        category: import("./types.js").SourceCategory;
+        method: string;
+        input?: Readonly<Record<string, unknown>> | undefined;
+        identityService?: string | undefined;
+        operations: readonly string[];
+        scope?: import("./types.js").Scope | undefined;
+        cadence?: import("./types.js").Cadence | undefined;
+        signals?: readonly import("./types.js").SourceSignal[] | undefined;
+        private: boolean;
+        cost: import("./types.js").Cost;
+        maxBytes?: number | undefined;
+        details?: readonly import("./types.js").Detail[] | undefined;
+        facts?: readonly string[] | undefined;
+        hints?: readonly string[] | undefined;
+        urlHosts?: readonly string[] | undefined;
+    } | {
+        service: {
+            id: string;
+        };
+        kind: "snapshot";
+        output: string;
+        outputSchema?: import("./types.js").JsonSchema | undefined;
+        params?: Readonly<Record<string, import("./types.js").ParamSpec>> | undefined;
+        reads?: undefined;
+        thumbnails?: undefined;
+        urlSchemes?: undefined;
+        id: string;
+        category: import("./types.js").SourceCategory;
+        method: string;
+        input?: Readonly<Record<string, unknown>> | undefined;
+        identityService?: string | undefined;
+        operations: readonly string[];
+        scope?: import("./types.js").Scope | undefined;
+        cadence?: import("./types.js").Cadence | undefined;
+        signals?: readonly import("./types.js").SourceSignal[] | undefined;
+        private: boolean;
+        cost: import("./types.js").Cost;
+        maxBytes?: number | undefined;
+        details?: readonly import("./types.js").Detail[] | undefined;
+        facts?: readonly string[] | undefined;
+        hints?: readonly string[] | undefined;
+        urlHosts?: readonly string[] | undefined;
+    })[];
+    version: typeof MANIFEST_VERSION;
+    accounts?: import("./types.js").AccountsInfo | undefined;
+    audiences?: readonly string[] | undefined;
+    service?: import("./types.js").ServiceInfo | undefined;
+    egress?: import("./types.js").Egress | undefined;
+    options: import("./types.js").JsonSchema;
+    methods: Readonly<Record<string, MethodItem>>;
+    toolList?: import("./types.js").ToolList | undefined;
+    guestTools?: readonly string[] | undefined;
+    actions: readonly ActionItem[];
+    telemetry?: import("./types.js").TelemetryInfo | undefined;
+    events: import("./types.js").ManifestEvents;
+    errors?: Readonly<Record<string, import("./types.js").ErrorItem>> | undefined;
+};
+export declare function consentHash(capabilities: unknown): string;
 export { canonicalJson, manifestHash };

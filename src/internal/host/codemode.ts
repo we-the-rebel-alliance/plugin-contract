@@ -11,7 +11,7 @@
 export const PSYCHOSCRIPT_PIN = Object.freeze({
   npm: "0.20.0",
   rust: "0.9.0",
-  opencode: "2.6.4",
+  opencode: "2.6.6",
 } as const)
 
 /** Confined scripting invariants enforced by Psychoscript: no ambient network, filesystem or eval. */

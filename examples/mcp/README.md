@@ -55,10 +55,10 @@ against it. `trellis.messages` is an events source and reads a page with a curso
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
-| `trellis.messages` | events | `message` | `events_list` | free |
-| `trellis.channels` | snapshot | `x-trellis/channels` | `channels_overview` | free |
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
+| `trellis.messages` | events | `message` | `events_list` | chat | true | `trellis.users.get`, `messages_search`, `messages_read` | free |
+| `trellis.channels` | snapshot | `x-trellis/channels` | `channels_overview` | chat | true | `trellis.channels.list` | free |
 
 ### Actions
 

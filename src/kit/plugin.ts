@@ -92,7 +92,7 @@ export function repositoryOwner(repository: PackageJson["repository"]): string |
 
 /** The hosts a plugin's CI must run T1 on. Absent manifest: the release this contract is tested on. */
 export function hostsOf(plugin: Plugin): string[] {
-  return [...(plugin.manifest?.plugin.host.tested ?? [TESTED_OPENCODE])]
+  return [plugin.manifest?.plugin.host.opencode ?? TESTED_OPENCODE]
 }
 
 /** The plugin's manifest, or a `KIT_MANIFEST` error naming every problem. */

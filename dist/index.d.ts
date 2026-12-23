@@ -5,7 +5,7 @@
  * what it uses. This entry holds the wire version and re-exports nothing heavy.
  */
 /** The manifest's wire version (contract §4). */
-export declare const CONTRACT_VERSION = 1;
+export declare const CONTRACT_VERSION = 2;
 /** The manifest wire versions this package reads. */
 export declare const SUPPORTED_CONTRACT_VERSIONS: readonly number[];
 export type { Checked, Validator } from "./internal/checked.js";

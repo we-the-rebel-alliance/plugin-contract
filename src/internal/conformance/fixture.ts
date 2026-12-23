@@ -107,11 +107,33 @@ export interface RecordedServiceDeclarations {
   readonly cases?: readonly RecordedServiceCase[] | undefined
 }
 
-/** One recorded action: the preview it answered and the commit it ran. */
+/**
+ * What proves a reversible action was undone: the exact declared undo action, an independent read method used to
+ * observe the state, and non-empty before, after and restored observations. The action changed the observed state
+ * (`after` differs from `before`), and the declared inverse restored it (`restored` equals `before`). A host records
+ * these values from its own reads; a declaration alone proves nothing.
+ */
+export interface RecordedUndoProof {
+  /** The exact declared `undo` action id from the reversible action. */
+  readonly action: string
+  /** An independent declared read method, not the action's or its undo action's preview or commit. */
+  readonly observer: string
+  /** Optional input passed to the observer read. */
+  readonly input?: Readonly<Record<string, unknown>> | undefined
+  /** The observed state before the action committed. */
+  readonly before: unknown
+  /** The observed state after the action committed and before its undo action. */
+  readonly after: unknown
+  /** The observed state after the declared undo action committed. */
+  readonly restored: unknown
+}
+
+/** One recorded action: the preview it answered, the commit it ran and, when reversible, its undo proof. */
 export interface RecordedAction {
   readonly id: string
   readonly preview?: { readonly answer?: unknown } | undefined
   readonly commit?: { readonly answer?: unknown } | undefined
+  readonly undo?: RecordedUndoProof | undefined
 }
 
 /** The whole fixture. */

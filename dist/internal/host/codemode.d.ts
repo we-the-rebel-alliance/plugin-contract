@@ -10,7 +10,7 @@
 export declare const PSYCHOSCRIPT_PIN: Readonly<{
     readonly npm: "0.20.0";
     readonly rust: "0.9.0";
-    readonly opencode: "2.6.4";
+    readonly opencode: "2.6.6";
 }>;
 /** Confined scripting invariants enforced by Psychoscript: no ambient network, filesystem or eval. */
 export declare const PSYCHOSCRIPT_CONFINEMENT: {

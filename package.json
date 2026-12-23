@@ -18,6 +18,7 @@
   "files": [
     "dist",
     "bin",
+    "fixtures/v2",
     "telemetry/catalogue.json",
     "telemetry/account.catalogue.json",
     "telemetry/contract",
@@ -126,7 +127,9 @@
       "types": "./dist/telemetry.d.ts",
       "default": "./dist/telemetry.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./fixtures/v2/*.json": "./fixtures/v2/*.json",
+    "./schemas/*.json": "./dist/schemas/*.json"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -142,9 +145,9 @@
   },
   "devDependencies": {
     "@anomaly/tear": "0.3.1",
-    "@opencode/plugin": "^2.6.4",
-    "@opencode/sdk": "^2.6.4",
-    "@opencode/server": "^2.6.4",
+    "@opencode/plugin": "2.6.6",
+    "@opencode/sdk": "2.6.6",
+    "@opencode/server": "2.6.6",
     "@types/node": "24.19.2",
     "effect": "4.1.0",
     "esbuild": "0.28.2",

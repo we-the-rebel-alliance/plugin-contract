@@ -6,7 +6,7 @@ import {
   ACCESS_LEVELS,
   accessLevel,
   effectFor
-} from "./chunk-PZK3MQA2.js";
+} from "./chunk-D4RGZJJ7.js";
 import {
   validator
 } from "./chunk-DCENCSYP.js";
@@ -27,7 +27,7 @@ import {
   METHOD_ACCOUNTS,
   METHOD_CLASSES,
   METHOD_EFFECTS
-} from "./chunk-LHSSMKLR.js";
+} from "./chunk-3J5WAT7A.js";
 
 // src/audit/report.ts
 var auditAccess = _enum(["runs", "asks first", "off"]);
@@ -141,7 +141,7 @@ function reportOf(installed, level) {
       method: source.method,
       operations: [...source.operations ?? []],
       accounts: method(source.method)?.accounts ?? "none",
-      private: source.private ?? false,
+      private: source.private !== false,
       cost: {
         class: source.cost.class,
         ...source.cost.units === void 0 ? {} : { units: source.cost.units.map((unit) => ({ per: unit.per, usd: unit.usd })) }
@@ -153,7 +153,7 @@ function reportOf(installed, level) {
       preview: action.preview,
       commit: action.commit,
       operations: operationsOf(method(action.preview), method(action.commit)),
-      confirmation: action.effect === "local" ? "optional" : "required",
+      confirmation: action.effects.includes("local") ? "optional" : "required",
       grants: []
     })),
     methods: Object.entries(manifest.methods).map(([name, item]) => methodOf(name, item, level))

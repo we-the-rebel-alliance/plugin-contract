@@ -28,7 +28,7 @@ import { register, type HandlerTable, type MethodHandler } from "../src/register
 import { installed, manifest } from "./support/manifest.ts"
 
 const EMPTY = { type: "object", properties: {}, additionalProperties: false } as const
-const TEXT = { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false } as const
+const TEXT = { type: "object", properties: { text: { type: "string", title: "Text" } }, required: ["text"], additionalProperties: false } as const
 /** The action's declared output: what the preview and the commit put in their `output`. */
 const OUTPUT = {
   type: "object",
@@ -73,7 +73,7 @@ const demo = value((m) => {
   m.actions = [
     {
       id: "actdemo.save",
-      effect: "notify",
+      effects: ["notify"], title: "Save", description: "Save the changes.", reversible: false,
       preview: "plan_note",
       commit: "save_note",
       input: TEXT,

@@ -4,7 +4,7 @@
   "properties": {
     "version": {
       "type": "number",
-      "const": 1
+      "const": 2
     },
     "plugin": {
       "type": "object",
@@ -16,12 +16,14 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 80,
+          "pattern": "\\S"
         },
         "summary": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 300
+          "maxLength": 300,
+          "pattern": "\\S"
         },
         "vendor": {
           "type": "object",
@@ -33,7 +35,8 @@
             "name": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 80
+              "maxLength": 80,
+              "pattern": "\\S"
             },
             "domain": {
               "type": "string",
@@ -79,25 +82,23 @@
           "properties": {
             "opencode": {
               "type": "string",
-              "const": ">=2.5.1 <2.7.0"
+              "const": "2.6.6"
             },
             "tested": {
-              "minItems": 1,
+              "maxItems": 1,
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 40
+                "const": "2.6.6"
               },
-              "description": "The OpenCode releases CI ran. It includes 2.6.4."
+              "description": "Verified stock releases only. Empty pending verification."
             }
           },
           "required": [
             "opencode",
             "tested"
           ],
-          "additionalProperties": false,
-          "description": "The OpenCode range, and the releases the plugin was tested on."
+          "additionalProperties": false
         }
       },
       "required": [
@@ -397,7 +398,6 @@
                 "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$"
               },
               "category": {
-                "description": "The semantic category of what the source reads, such as email, chat or document.",
                 "type": "string",
                 "enum": [
                   "email",
@@ -411,7 +411,8 @@
                   "work",
                   "code",
                   "social"
-                ]
+                ],
+                "description": "The semantic category of what the source reads, such as email, chat or document."
               },
               "method": {
                 "type": "string",
@@ -426,37 +427,34 @@
                 "additionalProperties": {}
               },
               "service": {
-                "anyOf": [
-                  {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "\\S"
+                  },
+                  "label": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64,
-                    "pattern": "^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$",
-                    "description": "An identity service a source's actor ids belong to, such as slack or google."
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 128
-                      },
-                      "label": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 64
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "label"
-                    ],
-                    "additionalProperties": false,
-                    "description": "A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label."
+                    "pattern": "\\S"
                   }
+                },
+                "required": [
+                  "id",
+                  "label"
                 ],
-                "description": "The outside system a source belongs to: a bare identity service name, or the product a person turns on or off."
+                "additionalProperties": false,
+                "description": "A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label."
+              },
+              "identityService": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$",
+                "description": "An identity service a source's actor ids belong to, such as slack or google."
               },
               "operations": {
                 "minItems": 1,
@@ -464,7 +462,8 @@
                 "items": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,199}$"
-                }
+                },
+                "uniqueItems": true
               },
               "scope": {
                 "type": "object",
@@ -685,7 +684,10 @@
             },
             "required": [
               "id",
+              "category",
               "method",
+              "operations",
+              "private",
               "cost",
               "kind",
               "reads"
@@ -701,7 +703,6 @@
                 "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$"
               },
               "category": {
-                "description": "The semantic category of what the source reads, such as email, chat or document.",
                 "type": "string",
                 "enum": [
                   "email",
@@ -715,7 +716,8 @@
                   "work",
                   "code",
                   "social"
-                ]
+                ],
+                "description": "The semantic category of what the source reads, such as email, chat or document."
               },
               "method": {
                 "type": "string",
@@ -730,37 +732,34 @@
                 "additionalProperties": {}
               },
               "service": {
-                "anyOf": [
-                  {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "\\S"
+                  },
+                  "label": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64,
-                    "pattern": "^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$",
-                    "description": "An identity service a source's actor ids belong to, such as slack or google."
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 128
-                      },
-                      "label": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 64
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "label"
-                    ],
-                    "additionalProperties": false,
-                    "description": "A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label."
+                    "pattern": "\\S"
                   }
+                },
+                "required": [
+                  "id",
+                  "label"
                 ],
-                "description": "The outside system a source belongs to: a bare identity service name, or the product a person turns on or off."
+                "additionalProperties": false,
+                "description": "A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label."
+              },
+              "identityService": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$",
+                "description": "An identity service a source's actor ids belong to, such as slack or google."
               },
               "operations": {
                 "minItems": 1,
@@ -768,7 +767,8 @@
                 "items": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,199}$"
-                }
+                },
+                "uniqueItems": true
               },
               "scope": {
                 "type": "object",
@@ -1026,7 +1026,10 @@
             },
             "required": [
               "id",
+              "category",
               "method",
+              "operations",
+              "private",
               "cost",
               "kind",
               "output"
@@ -1048,20 +1051,26 @@
             "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$"
           },
           "title": {
-            "description": "The name a person reads, such as Send reply.",
             "type": "string",
             "minLength": 1,
-            "maxLength": 80
+            "maxLength": 80,
+            "pattern": "\\S",
+            "description": "The name a person reads, such as Send reply."
           },
           "description": {
-            "description": "What the action does, in one sentence.",
             "type": "string",
             "minLength": 1,
-            "maxLength": 500
+            "maxLength": 500,
+            "pattern": "\\S",
+            "description": "What the action does, in one sentence."
           },
           "reversible": {
-            "description": "True when the action can be undone. Independent of effect.",
             "type": "boolean"
+          },
+          "undo": {
+            "description": "The id of a separate undo action.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)+$"
           },
           "appliesTo": {
             "type": "object",
@@ -1125,13 +1134,31 @@
             "additionalProperties": false,
             "description": "What an action acts on: source prefixes, and optionally how an event fills its input."
           },
-          "effect": {
-            "type": "string",
-            "enum": [
-              "local",
-              "notify",
-              "spend",
-              "irreversible"
+          "effects": {
+            "anyOf": [
+              {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "const": "local"
+                }
+              },
+              {
+                "minItems": 1,
+                "maxItems": 3,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "notify",
+                    "spend",
+                    "irreversible"
+                  ]
+                },
+                "uniqueItems": true
+              }
             ]
           },
           "preview": {
@@ -1161,7 +1188,10 @@
         },
         "required": [
           "id",
-          "effect",
+          "title",
+          "description",
+          "reversible",
+          "effects",
           "preview",
           "commit",
           "input",

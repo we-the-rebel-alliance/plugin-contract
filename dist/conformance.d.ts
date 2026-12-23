@@ -3,7 +3,7 @@ export type { ConformanceReport, Finding } from "./internal/conformance/report.j
 export { renderGeneratedDocs } from "./internal/conformance/docs.js";
 /** What `runConformance` checks that the caller chooses. */
 export interface ConformanceOptions {
-    /** The OpenCode releases to load the plugin on. Default: the manifest's `plugin.host.tested`. */
+    /** The OpenCode releases to load the plugin on. Default: the exact beta host. */
     readonly hosts?: readonly string[] | undefined;
     /** While recording: a missing recording is a warning, not an error. */
     readonly record?: boolean | undefined;
