@@ -786,6 +786,139 @@ describe("recorded sources, accounts, status, actions and grants", () => {
     assert.ok(collecting.some((finding) => finding.id === "pages.recorded" && finding.level === "warning"))
   })
 
+  test("an identity service requires recorded cases and valid subjects on detail pages", async () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    if (source.kind !== "events") throw new Error("fixture")
+    const plugin = "@we-the-rebel-alliance/fixture-plugin"
+    const declared = (service: string): any => {
+      const value = clone(manifest) as any
+      value.sources[0].identityService = service
+      return value.sources[0]
+    }
+    const slack = declared("slack")
+    const entry = clone(recorded.sources["fixture.messages"])
+    for (const empty of [{}, { cases: [] }]) {
+      const found = eventsFindings({ plugin, source: slack, recorded: empty })
+      assert.ok(found.some((finding) => finding.level === "error" && finding.id === "sources.service"), JSON.stringify(empty))
+    }
+    assert.equal(eventsFindings({ plugin, source, recorded: {} }).some((finding) => finding.id === "sources.service"), false)
+    // A valid feed page proves the service, so an invalid detail subject is the only reason the detail fails.
+    const feedProof = clone(entry)
+    for (const item of feedProof.cases) {
+      for (const event of item.answer?.events ?? []) event.actors[0].id = "slack:U0123"
+      for (const event of item.answer?.events ?? []) event.hash = eventHash(event)
+    }
+    assert.deepEqual(eventsFindings({ plugin, source: slack, recorded: feedProof }), [])
+    const detailsWith = (mutate: (event: any) => void): any => {
+      const copy = clone(feedProof)
+      const event = copy.details[0].answer.events[0]
+      mutate(event)
+      event.hash = eventHash(event)
+      return copy.details
+    }
+    for (const id of ["slack:", "slack:mailto:user@example.test", "slack:user@example.test"]) {
+      const found = detailFindings(slack, detailsWith((event) => (event.actors[0].id = id)), "work")
+      assert.ok(found.some((finding) => finding.level === "error" && finding.id === "sources.service"), id)
+    }
+    const emailBasis = detailFindings(
+      slack,
+      detailsWith((event) => {
+        event.actors[0].identities = [{ id: "slack:U0124", strength: "strong", basis: "slack.profile.email" }]
+      }),
+      "work",
+    )
+    assert.ok(emailBasis.some((finding) => finding.level === "error" && finding.id === "sources.service"))
+    // Opaque provider subjects keep every byte after the first colon.
+    const provider = declared("provider")
+    assert.deepEqual(detailFindings(provider, detailsWith((event) => (event.actors[0].id = "provider:urn:example:123")), "work"), [])
+    // An address-only detail observation stays legal when the feed independently proves the service.
+    assert.deepEqual(detailFindings(slack, detailsWith((event) => (event.actors[0].id = "mailto:guest@example.test")), "work"), [])
+    // A missing recording or empty cases produces sources.service and stops before host access.
+    for (const variant of ["missing", "empty"]) {
+      const directory = copy()
+      const packageFile = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(packageFile, "utf8"))
+      pkg.capabilities.sources[0].identityService = "slack"
+      writeFileSync(packageFile, JSON.stringify(pkg, null, 2))
+      const fixtureFile = join(directory, "fixtures", "conformance.json")
+      const value = JSON.parse(readFileSync(fixtureFile, "utf8"))
+      if (variant === "missing") delete value.sources["fixture.messages"]
+      else value.sources["fixture.messages"] = { cases: [] }
+      writeFileSync(fixtureFile, JSON.stringify(value, null, 2))
+      rmSync(join(directory, "index.js"))
+      const report = await runConformance(directory)
+      assert.equal(report.ok, false, variant)
+      assert.ok(ids(report.findings).includes("sources.service"), report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+      assert.equal(report.findings.some((finding) => finding.id.startsWith("T1.")), false, variant)
+    }
+    // During recording, missing or empty identity recordings stay warning-only so they can be bootstrapped.
+    for (const variant of ["missing", "empty"]) {
+      const directory = copy()
+      const packageFile = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(packageFile, "utf8"))
+      pkg.capabilities.sources[0].identityService = "slack"
+      writeFileSync(packageFile, JSON.stringify(pkg, null, 2))
+      const fixtureFile = join(directory, "fixtures", "conformance.json")
+      const value = JSON.parse(readFileSync(fixtureFile, "utf8"))
+      if (variant === "missing") delete value.sources["fixture.messages"]
+      else value.sources["fixture.messages"] = { cases: [] }
+      writeFileSync(fixtureFile, JSON.stringify(value, null, 2))
+      const report = await runConformance(directory, { hosts: [], record: true })
+      assert.equal(errors(report.findings).length, 0, `${variant}: ${report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n")}`)
+      assert.equal(ids(report.findings).includes("sources.service"), false, variant)
+    }
+    // A valid feed proof does not hide an invalid declared subject on a detail answer page.
+    const detailDirectory = copy()
+    const packageFile = join(detailDirectory, "package.json")
+    const pkg = JSON.parse(readFileSync(packageFile, "utf8"))
+    pkg.capabilities.sources[0].identityService = "slack"
+    writeFileSync(packageFile, JSON.stringify(pkg, null, 2))
+    const fixtureFile = join(detailDirectory, "fixtures", "conformance.json")
+    const value = JSON.parse(readFileSync(fixtureFile, "utf8"))
+    for (const item of value.sources["fixture.messages"].cases) {
+      for (const event of item.answer?.events ?? []) {
+        event.actors[0].id = "slack:U0123"
+        event.hash = eventHash(event)
+      }
+    }
+    const detailEvent = value.sources["fixture.messages"].details[0].answer.events[0]
+    detailEvent.actors[0].id = "slack:mailto:user@example.test"
+    detailEvent.hash = eventHash(detailEvent)
+    writeFileSync(fixtureFile, JSON.stringify(value, null, 2))
+    rmSync(join(detailDirectory, "index.js"))
+    const detailReport = await runConformance(detailDirectory)
+    assert.equal(detailReport.ok, false)
+    assert.ok(ids(detailReport.findings).includes("sources.service"), detailReport.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(detailReport.findings.some((finding) => finding.id.startsWith("T1.")), false)
+
+    // Neither a contradictory refusal nor a stale detail declaration exempts the recorded answer.
+    for (const variant of ["detail-refusal", "unknown-detail", "removed-details", "page-refusal"]) {
+      const current = clone(value)
+      const source = current.sources["fixture.messages"]
+      const detail = source.details[0]
+      if (variant === "detail-refusal") detail.expect = "PERMISSION_DENIED"
+      if (variant === "unknown-detail") detail.id = "unlisted"
+      if (variant === "removed-details") {
+        const updated = clone(pkg)
+        delete updated.capabilities.sources[0].details
+        writeFileSync(packageFile, JSON.stringify(updated))
+      } else {
+        writeFileSync(packageFile, JSON.stringify(pkg))
+      }
+      if (variant === "page-refusal") {
+        source.cases.push({ name: "refused", expect: { refuses: "PERMISSION_DENIED: Out of scope." }, answer: detail.answer })
+        source.details = []
+      }
+      writeFileSync(fixtureFile, JSON.stringify(current))
+      const report = await runConformance(detailDirectory)
+      assert.ok(ids(report.findings).includes("sources.service"), `${variant}: ${ids(report.findings).join(", ")}`)
+      assert.equal(report.findings.some((finding) => finding.id === "sources.service" && finding.message.includes("user@example.test")), false)
+      assert.equal(report.findings.some((finding) => finding.id.startsWith("T1.")), false, variant)
+      assert.ok(ids(report.findings).includes(variant === "page-refusal" ? "pages.answer" : variant === "detail-refusal" ? "details.answer" : "details.declared"))
+    }
+  })
+
   test("one alias, the wrong refusal codes, and no cursor are refused", () => {
     const { manifest, recorded } = fixture()
     const one = clone(recorded.accounts)

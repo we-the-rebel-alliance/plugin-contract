@@ -104,7 +104,7 @@ source. These findings carry the rest:
 | `sources.params` | a snapshot's params are JSON Schemas this package can read, and none replaces the fixed input, the account or the scope |
 | `sources.thumbnails` | a source that declares thumbnails declares `urlHosts` (#42) |
 | `sources.urlSchemes` | an events source's `urlSchemes` are lowercase scheme names that are not `https` or forbidden, do not repeat and number at most eight (#202) |
-| `sources.service` | an events source that declares `identityService` demonstrates at least one genuine provider subject in that exact scheme on an accepted page; legal address-only observations on other pages remain allowed; every declared subject in that scheme that is empty, malformed, an address mislabelled as provider or an email-basis identity is refused even alongside a valid one; a snapshot's owner service is not checked, because it carries no actors |
+| `sources.service` | an events source that declares `identityService` demonstrates at least one genuine provider subject in that exact scheme on an accepted page; legal address-only observations on other pages remain allowed; every declared subject in that scheme that is empty, malformed, an address mislabelled as provider or an email-basis identity is refused even alongside a valid one, including on detail answer pages; a missing or empty recording is refused outside record mode and stops before any host run; a snapshot's owner service is not checked, because it carries no actors |
 | `actions.preview`, `actions.commit` | a preview is a read, a commit is not, and they are different methods |
 | `options.*` | `access` is the three levels and defaults to `all`; `allowUntestedHost` defaults to false; a wrong default is an error; an account-taking plugin declares `accounts` |
 
@@ -121,19 +121,22 @@ safety check (a `*.github.io` thumbnail does not), and is outside the event's ha
 A snapshot validates against its registry output; a probe reads the account and nothing else; a detail read takes only
 the fields its `from` names; a suggest answer lists `{ id, label? }` at most 64 times.
 
-An events source that declares `identityService` is checked against its accepted pages only: its recorded accepted
-pages must demonstrate at least one genuine provider subject in an actor `id`, or a non-address `identities[].id`,
+An events source that declares `identityService` must demonstrate at least one genuine provider subject on an
+accepted feed page. The subject belongs in an actor `id` or a non-address `identities[].id`
 whose scheme is exactly that service with a valid subject after the first colon. Other pages may carry legal
-address-only observations such as `mailto:` external senders; pagination does not change conformance. Any subject
-actually declared in the provider scheme must be valid: an empty or malformed subject, an address mislabelled with the
-provider scheme such as `service:mailto:…` or `service:user@example.com`, and an additional identity whose `basis`
-names an email field while claiming the provider scheme are refused even alongside a valid subject. Address
-observations stay addresses: they never prove the declaration and never become identity proof. Opaque provider
-subjects keep every byte after the first colon, such as `provider:urn:example:123`. A malformed page that fails
-`pages.shape` does not satisfy the proof. A source with no `identityService`, or only the product
-`service: { id, label }`, stays legitimately address-only and needs no subject proof. A snapshot that declares
-`identityService` names its owner's identity service and is not checked against a recording, because a snapshot
-carries no actors.
+address-only observations such as `mailto:` external senders. The check inspects every recorded feed and detail
+answer, even when the case expects a refusal or the source no longer declares that detail. Diagnostics identify the
+field without printing the subject. Any subject actually declared in the provider scheme must be valid: an
+empty or malformed subject, an address mislabelled with the provider scheme such as `service:mailto:…` or
+`service:user@example.com`, and an additional identity whose `basis` names an email field while claiming the provider
+scheme are refused even alongside a valid subject. Address observations stay addresses: they never prove the
+declaration and never become identity proof. Opaque provider subjects keep every byte after the first colon, such as
+`provider:urn:example:123`. A malformed page that fails `pages.shape` does not satisfy the proof. A source that
+declares `identityService` and records no source or no cases is refused with `sources.service` outside `record: true`,
+and an identity error stops before any host check; `record: true` keeps the missing recording warning-only so it can be
+bootstrapped. A source with no `identityService`, or only the product `service: { id, label }`, stays legitimately
+address-only and needs no subject proof. A snapshot that declares `identityService` names its owner's identity service
+and is not checked against a recording, because a snapshot carries no actors.
 
 | Check | Proves |
 |---|---|

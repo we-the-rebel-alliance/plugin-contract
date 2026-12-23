@@ -32,7 +32,7 @@ import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
 import { refusalFindings } from "./internal/conformance/shortfalls.ts"
 import { resourceTokenFindings, serviceDeclarationFindings } from "./internal/conformance/tokens.ts"
-import { detailFindings, eventsFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
+import { detailFindings, eventsFindings, missingServiceFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
 
 export type { ConformanceReport, Finding } from "./internal/conformance/report.ts"
 export { renderGeneratedDocs } from "./internal/conformance/docs.ts"
@@ -122,16 +122,15 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
               fix: "Record it with plugin-kit record.",
             }),
       )
+      if (!record) findings.push(...missingServiceFindings(source))
       continue
     }
     if (source.kind === "events") {
       findings.push(...eventsFindings({ plugin: packageName, source, recorded, record }))
-      if (source.details !== undefined && source.details.length > 0) {
-        if (recorded.details === undefined || recorded.details.length === 0) {
-          findings.push(record ? warning("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json" }) : error("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json", fix: "Record one read inside the scope, and one outside it." }))
-        } else {
-          findings.push(...detailFindings(source, recorded.details, account))
-        }
+      if (recorded.details !== undefined && recorded.details.length > 0) {
+        findings.push(...detailFindings(source, recorded.details, account))
+      } else if (source.details !== undefined && source.details.length > 0) {
+        findings.push(record ? warning("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json" }) : error("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json", fix: "Record one read inside the scope, and one outside it." }))
       }
       if (source.scope?.suggest !== undefined) {
         if (recorded.suggest?.answer === undefined) {

@@ -87,6 +87,7 @@ export function eventsFindings(options: {
 }): Finding[] {
   const { plugin, source, recorded } = options
   const cases = recorded.cases ?? []
+  const service = source.identityService
   const findings: Finding[] = []
   if (cases.length === 0) {
     findings.push(
@@ -97,11 +98,11 @@ export function eventsFindings(options: {
             fix: "Record at least one page from a real account with plugin-kit record.",
           }),
     )
+    if (options.record !== true && service !== undefined) findings.push(...missingServiceFindings(source))
     return findings
   }
   const hashes = new Map<string, string>()
   let sawThumbnail = false
-  const service = source.identityService
   let sawService = false
   const invalidSubjects: string[] = []
   for (const [index, item] of cases.entries()) {
@@ -113,15 +114,15 @@ export function eventsFindings(options: {
       if (item.expect === "expired" && item.refuses === undefined) findings.push(error("pages.answer", `${where} is an expired-cursor case with neither a gap nor a CURSOR_EXPIRED refusal`, { path: "fixtures/conformance.json" }))
       continue
     }
+    const answer = item.answer
+    if (service !== undefined) {
+      for (const problem of declaredSubjectProblems(answer, service)) invalidSubjects.push(`${where}: ${problem}`)
+    }
     if (refusal !== undefined) {
       findings.push(error("pages.answer", `${where} expects the refusal ${refusal} and records an answer`, { path: "fixtures/conformance.json" }))
       continue
     }
-    const answer = item.answer
     const input = item.input ?? {}
-    if (service !== undefined) {
-      for (const problem of declaredSubjectProblems(answer, service)) invalidSubjects.push(`${where}: ${problem}`)
-    }
     const asked = input["thumbnails"] === true
     if (asked && source.thumbnails !== true) {
       findings.push(error("pages.thumbnail", `${where} asks for thumbnails, and ${source.id} does not declare thumbnails`, { path: `capabilities.sources.${source.id}.thumbnails`, fix: "Declare thumbnails: true and urlHosts, or stop asking." }))
@@ -196,27 +197,37 @@ export function eventsFindings(options: {
  */
 function serviceFindings(source: Extract<SourceItem, { kind: "events" }>, service: string | undefined, sawService: boolean, invalidSubjects: readonly string[]): Finding[] {
   if (service === undefined) return []
-  const path = `capabilities.sources.${source.id}.identityService`
-  const invalid = [...new Set(invalidSubjects)]
-  if (invalid.length > 0) {
-    const sample = invalid.slice(0, 3).join("; ")
-    const more = invalid.length > 3 ? ` and ${invalid.length - 3} more` : ""
-    return [
-      error("sources.service", `${source.id} declares the identity service ${service} and records an invalid ${service}: subject: ${sample}${more}`, {
-        path,
-        fix: `Record genuine ${service}: provider subjects and keep address observations in their address scheme, or remove the declaration so the source stays address-only.`,
-      }),
-    ]
-  }
+  const invalid = invalidServiceFindings(source, service, invalidSubjects)
+  if (invalid.length > 0) return invalid
   if (!sawService) {
     return [
       error("sources.service", `${source.id} declares the identity service ${service}, and no accepted page carries a valid ${service}: provider subject`, {
-        path,
+        path: `capabilities.sources.${source.id}.identityService`,
         fix: `Record a page whose actors carry a valid ${service}: provider subject, or remove the declaration so the source stays address-only.`,
       }),
     ]
   }
   return []
+}
+
+/** One error for the declared provider subjects in one source recording that are not genuine provider subjects. */
+function invalidServiceFindings(source: Extract<SourceItem, { kind: "events" }>, service: string, invalidSubjects: readonly string[]): Finding[] {
+  const invalid = [...new Set(invalidSubjects)]
+  if (invalid.length === 0) return []
+  const sample = invalid.slice(0, 3).join("; ")
+  const more = invalid.length > 3 ? ` and ${invalid.length - 3} more` : ""
+  return [
+    error("sources.service", `${source.id} declares the identity service ${service} and records an invalid ${service}: subject: ${sample}${more}`, {
+      path: `capabilities.sources.${source.id}.identityService`,
+      fix: `Record genuine ${service}: provider subjects and keep address observations in their address scheme, or remove the declaration so the source stays address-only.`,
+    }),
+  ]
+}
+
+/** A declared identity service with no recorded page or cases has no proof; its error blocks host checks outside recording. */
+export function missingServiceFindings(source: SourceItem): Finding[] {
+  if (source.kind !== "events" || source.identityService === undefined) return []
+  return serviceFindings(source, source.identityService, false, [])
 }
 
 const ADDRESS_SUBJECT = /^(?:mailto|email|tel|domain|http|https):/i
@@ -245,7 +256,7 @@ function declaredSubjectProblems(answer: unknown, service: string): string[] {
     const subject = providerSubject(id, service)
     if (subject === undefined) return
     const problem = subjectProblem(subject, basis)
-    if (problem !== undefined) problems.push(`${where} ${JSON.stringify(id)} ${problem}`)
+    if (problem !== undefined) problems.push(`${where} ${problem}`)
   }
   for (const [eventIndex, event] of eventsOf(answer).entries()) {
     const actors = Array.isArray(event["actors"]) ? event["actors"].filter(plain) : []
@@ -329,6 +340,10 @@ export function probeFindings(source: SourceItem, answer: unknown, account?: str
 export function detailFindings(source: SourceItem, recorded: readonly RecordedDetail[], account: string): Finding[] {
   const findings: Finding[] = []
   for (const item of recorded) {
+    if (source.kind === "events" && source.identityService !== undefined && item.answer !== undefined) {
+      const invalid = declaredSubjectProblems(item.answer, source.identityService).map((problem) => `details(${item.id}): ${problem}`)
+      findings.push(...invalidServiceFindings(source, source.identityService, invalid))
+    }
     const detail = source.details?.find((entry) => entry.id === item.id)
     if (detail === undefined) {
       findings.push(error("details.declared", `the fixture records the detail ${item.id}, which ${source.id} does not declare`, { path: "fixtures/conformance.json" }))

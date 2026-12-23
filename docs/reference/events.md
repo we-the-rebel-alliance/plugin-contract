@@ -75,8 +75,10 @@ preserving every opaque byte, such as `provider:urn:example:123`. Addresses rema
 actor is an observed address and never a verified provider subject, while an address mislabelled with the provider
 scheme, an email-basis identity claiming that scheme, or an empty or malformed subject is an invalid declared subject.
 A source that declares no `identityService` stays address-only. For a source that opts in, conformance requires at
-least one genuine provider subject across its accepted pages, permits legal address-only observations on other pages,
-and refuses every invalid declared subject in the provider scheme even alongside a valid one.
+least one genuine provider subject across its accepted feed pages, permits legal address-only observations on other
+pages, and refuses every invalid declared subject in the provider scheme even alongside a valid one, including on
+detail answer pages. A declared service with no recorded source or no recorded cases fails conformance with
+`sources.service` outside recording mode.
 
 A `signal` event carries `signal` metadata and another kind carries none. The vocabulary stays opaque and generic:
 `condition` names a computed condition, `subject` names what it is about, and `metrics` cites scalar measures

@@ -13759,6 +13759,7 @@ function refusalFindings2(item, where) {
 function eventsFindings(options) {
   const { plugin, source, recorded } = options;
   const cases = recorded.cases ?? [];
+  const service = source.identityService;
   const findings = [];
   if (cases.length === 0) {
     findings.push(
@@ -13767,11 +13768,11 @@ function eventsFindings(options) {
         fix: "Record at least one page from a real account with plugin-kit record."
       })
     );
+    if (options.record !== true && service !== void 0) findings.push(...missingServiceFindings(source));
     return findings;
   }
   const hashes = /* @__PURE__ */ new Map();
   let sawThumbnail = false;
-  const service = source.identityService;
   let sawService = false;
   const invalidSubjects = [];
   for (const [index, item] of cases.entries()) {
@@ -13783,15 +13784,15 @@ function eventsFindings(options) {
       if (item.expect === "expired" && item.refuses === void 0) findings.push(error("pages.answer", `${where} is an expired-cursor case with neither a gap nor a CURSOR_EXPIRED refusal`, { path: "fixtures/conformance.json" }));
       continue;
     }
+    const answer = item.answer;
+    if (service !== void 0) {
+      for (const problem of declaredSubjectProblems(answer, service)) invalidSubjects.push(`${where}: ${problem}`);
+    }
     if (refusal !== void 0) {
       findings.push(error("pages.answer", `${where} expects the refusal ${refusal} and records an answer`, { path: "fixtures/conformance.json" }));
       continue;
     }
-    const answer = item.answer;
     const input = item.input ?? {};
-    if (service !== void 0) {
-      for (const problem of declaredSubjectProblems(answer, service)) invalidSubjects.push(`${where}: ${problem}`);
-    }
     const asked = input["thumbnails"] === true;
     if (asked && source.thumbnails !== true) {
       findings.push(error("pages.thumbnail", `${where} asks for thumbnails, and ${source.id} does not declare thumbnails`, { path: `capabilities.sources.${source.id}.thumbnails`, fix: "Declare thumbnails: true and urlHosts, or stop asking." }));
@@ -13854,27 +13855,33 @@ function eventsFindings(options) {
 }
 function serviceFindings(source, service, sawService, invalidSubjects) {
   if (service === void 0) return [];
-  const path = `capabilities.sources.${source.id}.identityService`;
-  const invalid = [...new Set(invalidSubjects)];
-  if (invalid.length > 0) {
-    const sample = invalid.slice(0, 3).join("; ");
-    const more = invalid.length > 3 ? ` and ${invalid.length - 3} more` : "";
-    return [
-      error("sources.service", `${source.id} declares the identity service ${service} and records an invalid ${service}: subject: ${sample}${more}`, {
-        path,
-        fix: `Record genuine ${service}: provider subjects and keep address observations in their address scheme, or remove the declaration so the source stays address-only.`
-      })
-    ];
-  }
+  const invalid = invalidServiceFindings(source, service, invalidSubjects);
+  if (invalid.length > 0) return invalid;
   if (!sawService) {
     return [
       error("sources.service", `${source.id} declares the identity service ${service}, and no accepted page carries a valid ${service}: provider subject`, {
-        path,
+        path: `capabilities.sources.${source.id}.identityService`,
         fix: `Record a page whose actors carry a valid ${service}: provider subject, or remove the declaration so the source stays address-only.`
       })
     ];
   }
   return [];
+}
+function invalidServiceFindings(source, service, invalidSubjects) {
+  const invalid = [...new Set(invalidSubjects)];
+  if (invalid.length === 0) return [];
+  const sample = invalid.slice(0, 3).join("; ");
+  const more = invalid.length > 3 ? ` and ${invalid.length - 3} more` : "";
+  return [
+    error("sources.service", `${source.id} declares the identity service ${service} and records an invalid ${service}: subject: ${sample}${more}`, {
+      path: `capabilities.sources.${source.id}.identityService`,
+      fix: `Record genuine ${service}: provider subjects and keep address observations in their address scheme, or remove the declaration so the source stays address-only.`
+    })
+  ];
+}
+function missingServiceFindings(source) {
+  if (source.kind !== "events" || source.identityService === void 0) return [];
+  return serviceFindings(source, source.identityService, false, []);
 }
 var ADDRESS_SUBJECT = /^(?:mailto|email|tel|domain|http|https):/i;
 var EMAIL_SUBJECT = /^[^@\s]+@[^@\s]+$/;
@@ -13896,7 +13903,7 @@ function declaredSubjectProblems(answer, service) {
     const subject = providerSubject(id, service);
     if (subject === void 0) return;
     const problem = subjectProblem(subject, basis);
-    if (problem !== void 0) problems.push(`${where} ${JSON.stringify(id)} ${problem}`);
+    if (problem !== void 0) problems.push(`${where} ${problem}`);
   };
   for (const [eventIndex, event] of eventsOf(answer).entries()) {
     const actors = Array.isArray(event["actors"]) ? event["actors"].filter(plain6) : [];
@@ -13969,6 +13976,10 @@ function probeFindings(source, answer, account) {
 function detailFindings(source, recorded, account) {
   const findings = [];
   for (const item of recorded) {
+    if (source.kind === "events" && source.identityService !== void 0 && item.answer !== void 0) {
+      const invalid = declaredSubjectProblems(item.answer, source.identityService).map((problem) => `details(${item.id}): ${problem}`);
+      findings.push(...invalidServiceFindings(source, source.identityService, invalid));
+    }
     const detail = source.details?.find((entry) => entry.id === item.id);
     if (detail === void 0) {
       findings.push(error("details.declared", `the fixture records the detail ${item.id}, which ${source.id} does not declare`, { path: "fixtures/conformance.json" }));
@@ -14100,16 +14111,15 @@ async function runConformance(pluginDir, options = {}) {
           fix: "Record it with plugin-kit record."
         })
       );
+      if (!record) findings.push(...missingServiceFindings(source));
       continue;
     }
     if (source.kind === "events") {
       findings.push(...eventsFindings({ plugin: packageName, source, recorded, record }));
-      if (source.details !== void 0 && source.details.length > 0) {
-        if (recorded.details === void 0 || recorded.details.length === 0) {
-          findings.push(record ? warning("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json" }) : error("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json", fix: "Record one read inside the scope, and one outside it." }));
-        } else {
-          findings.push(...detailFindings(source, recorded.details, account));
-        }
+      if (recorded.details !== void 0 && recorded.details.length > 0) {
+        findings.push(...detailFindings(source, recorded.details, account));
+      } else if (source.details !== void 0 && source.details.length > 0) {
+        findings.push(record ? warning("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json" }) : error("details.recorded", `${source.id} declares detail reads and records none`, { path: "fixtures/conformance.json", fix: "Record one read inside the scope, and one outside it." }));
       }
       if (source.scope?.suggest !== void 0) {
         if (recorded.suggest?.answer === void 0) {
