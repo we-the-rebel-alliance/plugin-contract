@@ -32,7 +32,7 @@ async function bundledPackages(): Promise<Bundled[]> {
     readonly exports: Readonly<Record<string, { readonly default: string; readonly types: string }>>
   }
   const entries = Object.keys(pkg.exports)
-    .filter((key) => key !== "./package.json")
+    .filter((key) => !key.endsWith(".json"))
     .map((key) => ({ in: join(root, "src", key === "." ? "index.ts" : `${key.slice(2)}.ts`), out: key === "." ? "index" : key.slice(2) }))
   const result = await build({
     entryPoints: entries,

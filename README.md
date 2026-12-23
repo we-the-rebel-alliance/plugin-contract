@@ -1,7 +1,7 @@
 # plugin-contract
 
 <!-- header:start -->
-<!-- header:meta {"title":"Plugin Contract","tagline_1":"The contract between OpenCode plugins and the apps that use them.","tagline_2":"One manifest, one data model, one error table, one conformance kit.","strip":"wire v1 \u00b7 5 doors \u00b7 Decision 0053 telemetry \u00b7 T0/T1 kit","licence":"MIT","lang":"TypeScript","has_release":true} -->
+<!-- header:meta {"title":"Plugin Contract","tagline_1":"The contract between OpenCode plugins and the apps that use them.","tagline_2":"One manifest, one data model, one error table, one conformance kit.","strip":"wire v2 \u00b7 5 doors \u00b7 Decision 0053 telemetry \u00b7 T0/T1 kit","licence":"MIT","lang":"TypeScript","has_release":true} -->
 
 <div align="center">
 
@@ -28,7 +28,7 @@
 <div align="center">
 
 **The contract between OpenCode plugins and the apps that use them. One manifest, one data model, one error table, one conformance kit.**
-wire v1 · 5 doors · Decision 0053 telemetry · T0/T1 kit
+wire v2 · 5 doors · Decision 0053 telemetry · T0/T1 kit
 
 [Docs](https://we-the-rebel-alliance.github.io/plugin-contract/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/plugin-contract/security/policy)
 
@@ -62,14 +62,14 @@ on it under a person's grant.
   host, whose own repository holds sign-in, permissions, sessions, scheduling and transport; or an app's placement,
   rendering, consent screens, cadence and caches, which each app holds in its own repository.
 - **Publishes:** a GitHub Release for each `v<version>` tag, holding `plugin-contract-<version>.tgz` (the package at that
-  version, implementing contract v0 and manifest wire version 1), `plugin-contract-conformance-<version>.mjs` (the
+  version, implementing contract v0 and manifest wire version 2), `plugin-contract-conformance-<version>.mjs` (the
   conformance kit at the same package version, implementing contract v0), `plugin-contract-schemas-<version>.json`
-  (every JSON Schema, with `manifestVersion` 1) and `SHA256SUMS` (the SHA-256 of each file). Nothing is published to
+  (every JSON Schema, with `manifestVersion` 2) and `SHA256SUMS` (the SHA-256 of each file). Nothing is published to
   npm; a consumer pins the tag, and the committed `dist/` means that install runs no build.
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from publicsuffix.org with no version pin. Its build and tests use OpenCode's `@opencode/plugin` and `@opencode/sdk`
-  2.6.4, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
+  2.6.6, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
   pinned the same way. Its workflows pin every action by commit and actionlint 1.7.12 by version, checked against its
   release's SHA-256 checksums.
 - **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
@@ -78,7 +78,7 @@ on it under a person's grant.
 
 ## Highlights
 
-- **Wired doors from one handler table.** `register` wires the agent tool, Code Mode and RPC doors plus the typed bus writer (`rpc.<name>.<event>`); `accounts` wires vendor MCP servers, and OpenCode `2.6.4` handles MCP Events natively. A plugin writes no door code.
+- **Wired doors from one handler table.** `register` wires the agent tool, Code Mode and RPC doors plus the typed bus writer (`rpc.<name>.<event>`); `accounts` wires vendor MCP servers, and OpenCode `2.6.6` handles MCP Events natively. A plugin writes no door code.
 - **No runtime dependencies.** `dist/` imports only Node built-ins, and a published declaration names nothing outside the
   package. A plugin bundles what it imports.
 - **Host-neutral.** No module, page or test names an app. An app-only hint is an `x-<app>` key that every other app
@@ -92,16 +92,16 @@ on it under a person's grant.
 
 ## 30-second start
 
-Node 22 or later. Install the latest published tag and ask the kit for its tested hosts:
+Node 22 or later. Install a verified v2 package and ask the kit for its host target. The tag example applies after publication:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta
+npm install github:we-the-rebel-alliance/plugin-contract#beta-v0.0.0
 npx plugin-kit hosts
 ```
 
-It prints `[2.6.4, 2.5.1]` (`2.6.4` is the primary target and `2.5.1` is the temporary 1-release compatibility floor). A plugin adds the package as a `devDependency`, starts from
-[`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. The latest
-published release is `v0.8.0`; pin the exact tag you test.
+It prints `[2.6.6]`. A plugin adds the package as a `devDependency`, starts from
+[`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. Keep v1 consumers on a separate installation. The v2 reader rejects v1 before registration.
+See [manifest v2](docs/reference/manifest.md#canonical-hashing) for consent rules and [shared vectors](fixtures/v2/).
 
 ## Documentation
 
@@ -163,8 +163,8 @@ when a finding is an error, and `2` for a usage mistake.
 | `npx plugin-kit check` | everything a pull request needs: the conformance report, the doc file set, forbidden patterns, no bundled kit |
 | `npx plugin-kit docs --check` | every generated doc section matches the manifest |
 | `npx plugin-kit record --account work` | the record pass, then redact `fixtures/conformance.json` |
-| `npx plugin-kit conformance --host 2.6.4` | the whole report; `--record` while a fixture is being written |
-| `npx plugin-kit hosts` | the OpenCode release matrix: `[2.6.4, 2.5.1]` |
+| `npx plugin-kit conformance --host 2.6.6` | the whole report; `--record` while a fixture is being written |
+| `npx plugin-kit hosts` | the OpenCode release matrix: `[2.6.6]` |
 | `npx plugin-kit release 0.0.0 --dry-run` | the release guard and the tag plan; the owner pushes the tag |
 | `npx plugin-kit supported --wave A --status planned` | this plugin's `SUPPORTED.md` row |
 | `npx plugin-kit forbidden` | app identifiers, `main`-branch links and secrets |

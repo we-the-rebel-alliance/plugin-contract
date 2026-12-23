@@ -2,10 +2,10 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, normalize, relative, resolve } from "node:path"
 
-/** `{ key, name, source, js, types }` for every export but ./package.json. */
+/** `{ key, name, source, js, types }` for every module export. */
 export function entryPoints(pkg, root) {
   return Object.entries(pkg.exports)
-    .filter(([key]) => key !== "./package.json")
+    .filter(([key]) => !key.endsWith(".json"))
     .map(([key, target]) => {
       const name = key === "." ? "index" : key.slice(2)
       if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`entries: the export "${key}" is not "./<lowercase name>"`)
@@ -40,7 +40,7 @@ const files = (dir) =>
 /** The declaration files the exports reach, following relative imports. */
 export function reachableDeclarations(pkg, dist) {
   const start = Object.entries(pkg.exports)
-    .filter(([key]) => key !== "./package.json")
+    .filter(([key]) => !key.endsWith(".json"))
     .map(([, target]) => resolve(dist, "..", target.types))
   const seen = new Set()
   const queue = [...start]

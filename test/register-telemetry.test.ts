@@ -34,6 +34,7 @@ const EMPTY = { type: "object", properties: {}, additionalProperties: false } as
 const demo = (): any => {
   const value = manifest()
   value.methods = {
+    probe: { class: "read", accounts: "optional" },
     status: { class: "read", accounts: "none" },
     events_list: { class: "read", accounts: "optional" },
     plan_send: { class: "read", accounts: "optional", plans: true },
@@ -56,6 +57,7 @@ const handler = (over: Partial<MethodHandler> = {}): MethodHandler => ({
 
 function handlers(over: Partial<Record<string, MethodHandler>> = {}): HandlerTable {
   return {
+    probe: handler(),
     status: handler({ run: async () => ({ ok: true }) }),
     events_list: handler({
       input: { type: "object", properties: { cursor: { type: "string" } }, additionalProperties: false },

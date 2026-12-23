@@ -25,7 +25,6 @@ import {
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
-  hostInRange,
   MANIFEST_VERSION,
   MAX_BYTES_DEFAULT,
   MAX_BYTES_LIMIT,
@@ -82,7 +81,7 @@ const PRICE_PER = /^[a-z][a-z0-9-]{0,31}$/
 const ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/
 const PROFILE_REF = "#/options/properties/accounts/additionalProperties"
 
-const nonEmpty = (max: number) => z.string().min(1).max(max)
+const nonEmpty = (max: number) => z.string().min(1).max(max).regex(/\S/)
 
 const vendor = z
   .strictObject({
@@ -99,79 +98,21 @@ const icon = z
   })
   .describe("One icon the package ships.")
 
-const host = z
+const host = z.strictObject({
+  opencode: z.literal(OPENCODE_RANGE),
+  tested: z.array(z.literal(TESTED_OPENCODE)).max(1).describe("Verified stock releases only. Empty pending verification."),
+})
+
+const plugin = z
   .strictObject({
-    opencode: z.literal(OPENCODE_RANGE, { error: `must be exactly "${OPENCODE_RANGE}" in version 1 of the contract` }),
-    tested: z.array(z.string().min(1).max(40)).min(1).describe(`The OpenCode releases CI ran. It includes ${TESTED_OPENCODE}.`),
+    name: z.string().regex(PLUGIN_NAME, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
+    title: nonEmpty(80),
+    summary: nonEmpty(300),
+    vendor,
+    icons: z.array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
+    host,
   })
-  .superRefine((value, context) => {
-    if (!value.tested.includes(TESTED_OPENCODE)) context.addIssue({ code: "custom", path: ["tested"], message: `must include ${TESTED_OPENCODE}, the release this contract is tested on` })
-    for (const release of value.tested) {
-      if (!RELEASE.test(release) || !hostInRange(release)) {
-        context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${OPENCODE_RANGE}` })
-      }
-    }
-    if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" })
-  })
-  .describe("The OpenCode range, and the releases the plugin was tested on.")
-
-/** A released OpenCode version, such as `2.6.4`: three numbers, no pre-release suffix. */
-const RELEASE = /^\d+\.\d+\.\d+$/
-const HISTORICAL_OPENCODE_RANGES = [">=2.4.5 <2.6.0", ">=2.5.1 <2.6.0", ">=2.4.1 <2.5.0"] as const
-
-function hostInDeclaredRange(range: string, version: string): boolean {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version))
-  if (match === null) return false
-  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  if (range === OPENCODE_RANGE) return hostInRange(version)
-  if (range === ">=2.4.5 <2.6.0") return (major === 2 && minor === 5 && patch >= 1) || (major === 2 && minor === 4 && patch >= 5)
-  if (range === ">=2.5.1 <2.6.0") return major === 2 && minor === 5 && patch >= 1
-  if (range === ">=2.4.1 <2.5.0") return major === 2 && minor === 4 && patch >= 1
-  return false
-}
-
-/**
- * The host field a released tag may declare, when `allowHistoricalTested` is set: every tested entry is a release
- * inside the tag's declared range (`OPENCODE_RANGE` or a prior contract range), and none need be `TESTED_OPENCODE`.
- * `scripts/supported-check.mjs` reads tags released before this contract's tested release and would otherwise fail on
- * each one until its upgrade bump. A manifest read by a consumer, by `plugin-kit check` or by the conformance kit
- * still uses `host`, which requires `OPENCODE_RANGE` and `TESTED_OPENCODE`.
- */
-const hostHistorical = z
-  .strictObject({
-    opencode: z.union([
-      z.literal(OPENCODE_RANGE),
-      z.literal(HISTORICAL_OPENCODE_RANGES[0]),
-      z.literal(HISTORICAL_OPENCODE_RANGES[1]),
-      z.literal(HISTORICAL_OPENCODE_RANGES[2]),
-    ], { error: `must be "${OPENCODE_RANGE}" or a prior contract range` }),
-    tested: z.array(z.string().min(1).max(40)).min(1).describe("The OpenCode releases CI ran, each inside the declared range."),
-  })
-  .superRefine((value, context) => {
-    for (const release of value.tested) {
-      if (!RELEASE.test(release) || !hostInDeclaredRange(value.opencode, release)) {
-        context.addIssue({ code: "custom", path: ["tested"], message: `must list released OpenCode versions inside ${value.opencode}` })
-      }
-    }
-    if (new Set(value.tested).size !== value.tested.length) context.addIssue({ code: "custom", path: ["tested"], message: "must not repeat a release" })
-  })
-  .describe("The OpenCode range, and the releases the plugin was tested on.")
-
-/** The plugin field, on the host schema the caller validates with, so the identity rules are written once. */
-const pluginOn = <H extends z.ZodType>(hostSchema: H) =>
-  z
-    .strictObject({
-      name: z.string().regex(PLUGIN_NAME, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
-      title: nonEmpty(80),
-      summary: nonEmpty(300),
-      vendor,
-      icons: z.array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
-      host: hostSchema,
-    })
-    .describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.")
-
-const plugin = pluginOn(host)
-const pluginHistorical = pluginOn(hostHistorical)
+  .describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.")
 
 const ATTRIBUTION_HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/
 
@@ -268,8 +209,8 @@ const methodItem = z
 
 const serviceProduct = z
   .strictObject({
-    id: z.string().min(1).max(SERVICE_ID_MAX),
-    label: z.string().min(1).max(SERVICE_LABEL_MAX),
+    id: nonEmpty(SERVICE_ID_MAX),
+    label: nonEmpty(SERVICE_LABEL_MAX),
   })
   .describe("A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label.")
 
@@ -279,10 +220,6 @@ const serviceName = z
   .max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` })
   .regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" })
   .describe("An identity service a source's actor ids belong to, such as slack or google.")
-
-const service = z
-  .union([serviceName, serviceProduct])
-  .describe("The outside system a source belongs to: a bare identity service name, or the product a person turns on or off.")
 
 const price = z.strictObject({
   per: z.string().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
@@ -334,15 +271,18 @@ const detail = z
 
 const sourceBase = {
   id: z.string().regex(SOURCE_ID, { error: "must be a dotted, lowercase source id such as gws.gmail" }),
-  category: z.enum(SOURCE_CATEGORIES).optional().describe("The semantic category of what the source reads, such as email, chat or document."),
+  category: z.enum(SOURCE_CATEGORIES).describe("The semantic category of what the source reads, such as email, chat or document."),
   method: methodName.describe("The declared method that reads this source."),
   input: z.record(z.string(), z.unknown()).optional().describe("The fixed input that selects this source."),
-  service: service.optional(),
-  operations: z.array(z.string().regex(OPERATION, { error: "must be a provider operation" })).min(1).optional(),
+  service: serviceProduct.optional(),
+  identityService: serviceName.optional(),
+  operations: z.array(z.string().regex(OPERATION, { error: "must be a provider operation" })).min(1)
+    .refine((ops) => new Set(ops).size === ops.length, "must not repeat an operation")
+    .meta({ uniqueItems: true }),
   scope: scope.optional(),
   cadence: cadence.optional(),
   signals: z.array(z.enum(SOURCE_SIGNALS)).min(1).optional(),
-  private: z.boolean().optional(),
+  private: z.boolean(),
   cost,
   maxBytes: z.number().int().positive().max(MAX_BYTES_LIMIT, { error: `must be at most ${MAX_BYTES_LIMIT} (1 MB)` }).optional(),
   details: z.array(detail).min(1).optional(),
@@ -457,11 +397,17 @@ const actionAppliesTo = z
 const action = z
   .strictObject({
     id: z.string().regex(SOURCE_ID, { error: "must be a dotted, lowercase action id such as gws.gmail.send" }),
-    title: nonEmpty(80).optional().describe("The name a person reads, such as Send reply."),
-    description: nonEmpty(500).optional().describe("What the action does, in one sentence."),
-    reversible: z.boolean().optional().describe("True when the action can be undone. Independent of effect."),
+    title: nonEmpty(80).describe("The name a person reads, such as Send reply."),
+    description: nonEmpty(500).describe("What the action does, in one sentence."),
+    reversible: z.boolean(),
+    undo: z.string().regex(SOURCE_ID).optional().describe("The id of a separate undo action."),
     appliesTo: actionAppliesTo.optional(),
-    effect: z.enum(ACTION_EFFECTS),
+    effects: z.union([
+      z.array(z.literal("local")).length(1),
+      z.array(z.enum(ACTION_EFFECTS).exclude(["local"])).min(1).max(3)
+        .refine((items) => new Set(items).size === items.length, "effects must be unique")
+        .meta({ uniqueItems: true }),
+    ]),
     preview: methodName.describe("The declared method that previews the action. It writes nothing."),
     commit: methodName.describe("The declared method that commits the action. A different method from preview."),
     input: z.record(z.string(), z.unknown()).describe("JSON Schema 2020-12 for the caller's input."),
@@ -569,7 +515,7 @@ const audiencesField = z
 
 const serviceInfoField = z
   .strictObject({
-    protocol: z.literal(SERVICE_PROTOCOL, { error: `must be ${SERVICE_PROTOCOL} in version 1 of the contract` }),
+    protocol: z.literal(SERVICE_PROTOCOL, { error: `must be ${SERVICE_PROTOCOL} in version 2 of the contract` }),
     capabilities: z
       .array(z.enum(SERVICE_CAPABILITIES))
       .min(1)
@@ -589,7 +535,7 @@ const serviceInfoField = z
   .describe("Host-neutral service-embedding declaration. Absent: the plugin is not a host-embedded service plugin.")
 
 /**
- * OpenCode 2.5.1's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
+ * OpenCode 2.6.6's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
  * `_` and `-` becomes `_`. Two MCP tool names that normalise to the same effective action would collide on the host, so
  * a manifest refuses both, at both declared names. The comparison folds case because OpenCode's permission matcher is
  * case-insensitive on Windows (`core/src/util/wildcard.ts`; the installed `chunks/model-resolver-rv14dqc6.js:17` adds
@@ -663,10 +609,10 @@ const toolListField = z
   })
   .describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.")
 
-/** The manifest's own keys, each with its schema and whether it is required, on the plugin schema the caller validates with. */
-const fieldsOf = <P extends z.ZodType>(pluginSchema: P) => ({
+/** The manifest's own keys, each with its schema and whether it is required. */
+const FIELDS = {
   version: { schema: versionField, required: true },
-  plugin: { schema: pluginSchema, required: true },
+  plugin: { schema: plugin, required: true },
   accounts: { schema: accountsInfo, required: false },
   audiences: { schema: audiencesField, required: false },
   service: { schema: serviceInfoField, required: false },
@@ -680,9 +626,7 @@ const fieldsOf = <P extends z.ZodType>(pluginSchema: P) => ({
   telemetry: { schema: telemetryField, required: false },
   events: { schema: eventsField, required: true },
   errors: { schema: errorsField, required: false },
-} as const)
-
-const FIELDS = fieldsOf(plugin)
+} as const
 
 /** The shape used only to generate the published JSON Schema. Values are checked field by field in `checkManifest`. */
 const top = z.looseObject({
@@ -706,6 +650,12 @@ const top = z.looseObject({
 const asObject = (value: unknown): Record<string, unknown> | undefined => (plain(value) ? value : undefined)
 const objectRecord = (value: unknown): Record<string, unknown> => asObject(value) ?? {}
 const objectList = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(plain) : [])
+/**
+ * A callable method the manifest declares itself: an ordinary method entry, never a name inherited from
+ * Object.prototype and never an `mcp:*` wildcard or `mcp:<tool>` pass-through declaration.
+ */
+const declaredMethod = (methods: Record<string, unknown>, name: string): Record<string, unknown> | undefined =>
+  METHOD_NAME.test(name) && Object.hasOwn(methods, name) ? asObject(methods[name]) : undefined
 
 /**
  * The rules a field's own schema cannot express: keys against paths, and the cross-references between fields. It runs
@@ -719,6 +669,15 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
   const name = typeof plugin?.["name"] === "string" ? plugin["name"] : undefined
   const accounts = asObject(parsed["accounts"]) ?? asObject(value["accounts"])
   const methods = objectRecord(parsed["methods"] ?? value["methods"])
+  /** Resolve a callable plugin method reference, refusing MCP wildcard and pass-through declarations. */
+  const callable = (name: string): { readonly method?: Record<string, unknown>; readonly problem?: string } => {
+    if (name.startsWith("mcp:")) {
+      const kind = name === "mcp:*" ? "the MCP wildcard" : "a pass-through MCP declaration"
+      return { problem: `"${name}" is ${kind}, not a callable method` }
+    }
+    const method = declaredMethod(methods, name)
+    return method === undefined ? { problem: `"${name}" is not a declared method` } : { method }
+  }
 
   // §11: status is every plugin's; probe belongs to every plugin with accounts.
   if (!Object.hasOwn(methods, "status")) issue(["methods", "status"], "every plugin declares status")
@@ -742,16 +701,30 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
   }
 
   let pinned = 0
+  const commitEdges = new Map<string, string[]>()
   for (const [methodNameValue, item] of Object.entries(methods)) {
     const record = objectRecord(item)
+    if (methodNameValue.startsWith("mcp:")) {
+      if (record["plans"] === true) issue(["methods", methodNameValue, "plans"], "a pass-through MCP declaration cannot be a plugin plan")
+      if (record["commits"] !== undefined) issue(["methods", methodNameValue, "commits"], "a pass-through MCP declaration cannot commit a plugin plan")
+    }
     if (record["pinned"] === true) pinned++
     if (record["input"] !== undefined) for (const problem of jsonSchemaProblems(record["input"], "input")) issue(["methods", methodNameValue, "input"], problem.replace(/^input: /, ""))
+    if (record["plans"] === true && record["class"] !== "read") issue(["methods", methodNameValue, "class"], "a planning method must be class read")
     const commits = record["commits"]
     if (typeof commits === "string") {
-      const target = methods[commits]
-      if (target === undefined) issue(["methods", methodNameValue, "commits"], `"${commits}" is not a declared method`)
-      else if (objectRecord(target)["plans"] !== true) issue(["methods", methodNameValue, "commits"], `"${commits}" does not declare plans: true`)
+      const target = callable(commits)
+      if (target.problem !== undefined) issue(["methods", methodNameValue, "commits"], target.problem)
+      else {
+        if (target.method!["plans"] !== true) issue(["methods", methodNameValue, "commits"], `"${commits}" does not declare plans: true`)
+        if (target.method!["class"] !== "read") issue(["methods", methodNameValue, "commits"], `"${commits}" must be class read`)
+      }
       if (commits === methodNameValue) issue(["methods", methodNameValue, "commits"], "a method cannot commit itself")
+      else if (!methodNameValue.startsWith("mcp:") && target.problem === undefined && target.method!["plans"] === true) {
+        const edges = commitEdges.get(commits) ?? []
+        edges.push(methodNameValue)
+        commitEdges.set(commits, edges)
+      }
     }
     const named = methodNameValue.startsWith("mcp:") ? methodNameValue.slice(4) : methodNameValue
     if (named !== "*") {
@@ -767,6 +740,9 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
     }
   }
   if (pinned > 1) issue(["methods"], "at most one method may be pinned")
+  for (const [plan, committers] of commitEdges) {
+    if (committers.length > 1) issue(["methods", plan], `is committed by more than one method (${committers.join(", ")}): a plan has one commit method`)
+  }
 
   const guestTools = Array.isArray(parsed["guestTools"]) ? parsed["guestTools"] : []
   const seenGuestTools = new Set<string>()
@@ -787,7 +763,11 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
       sourceIds.add(id)
     }
     const method = item["method"]
-    if (typeof method === "string" && methods[method] === undefined) issue(["sources", index, "method"], `"${method}" is not a declared method`)
+    if (typeof method === "string") {
+      const declared = callable(method)
+      if (declared.problem !== undefined) issue(["sources", index, "method"], declared.problem)
+      else if (declared.method!["class"] !== "read") issue(["sources", index, "method"], `"${method}" must be class read`)
+    }
     const kind = item["kind"]
     if (kind === "events") {
       const reads = item["reads"]
@@ -811,15 +791,45 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
     const scope = asObject(item["scope"])
     const suggest = scope === undefined ? undefined : asObject(scope["suggest"])
     const suggested = suggest?.["method"]
-    if (typeof suggested === "string" && methods[suggested] === undefined) issue(["sources", index, "scope", "suggest", "method"], `"${suggested}" is not a declared method`)
+    if (typeof suggested === "string") {
+      const declared = callable(suggested)
+      if (declared.problem !== undefined) issue(["sources", index, "scope", "suggest", "method"], declared.problem)
+      else if (declared.method!["class"] !== "read") issue(["sources", index, "scope", "suggest", "method"], `"${suggested}" must be class read`)
+    }
     for (const [detailIndex, entry] of objectList(item["details"]).entries()) {
       const detailMethod = entry["method"]
-      if (typeof detailMethod === "string" && methods[detailMethod] === undefined) issue(["sources", index, "details", detailIndex, "method"], `"${detailMethod}" is not a declared method`)
+      if (typeof detailMethod === "string") {
+        const declared = callable(detailMethod)
+        if (declared.problem !== undefined) issue(["sources", index, "details", detailIndex, "method"], declared.problem)
+        else if (declared.method!["class"] !== "read") issue(["sources", index, "details", detailIndex, "method"], `"${detailMethod}" must be class read`)
+      }
     }
   }
 
   const actionIds = new Set<string>()
-  for (const [index, item] of objectList(value["actions"]).entries()) {
+  const actionPreviews = new Map<string, string[]>()
+  const actionCommits = new Map<string, string[]>()
+  const actions = objectList(value["actions"])
+  // Follow form fields and composition branches, never arbitrary example or default data.
+  function form(schema: unknown, path: (string | number)[], seen = new Set<object>()): void {
+    if (!plain(schema) || seen.has(schema)) return
+    seen.add(schema)
+    for (const [key, field] of Object.entries(objectRecord(schema["properties"]))) {
+      const child = [...path, "properties", key]
+      const title = objectRecord(field)["title"]
+      if (typeof title !== "string" || !title.trim()) issue([...child, "title"], "a rendered field needs a title")
+      form(field, child, seen)
+    }
+    for (const key of ["items", "additionalProperties", "if", "then", "else"]) form(schema[key], [...path, key], seen)
+    for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) {
+      const branches = schema[key]
+      if (Array.isArray(branches)) branches.forEach((branch, i) => form(branch, [...path, key, i], seen))
+    }
+    for (const key of ["$defs", "definitions", "dependentSchemas", "patternProperties"]) {
+      for (const [id, branch] of Object.entries(objectRecord(schema[key]))) form(branch, [...path, key, id], seen)
+    }
+  }
+  for (const [index, item] of actions.entries()) {
     const id = item["id"]
     if (typeof id === "string") {
       if (name !== undefined && id.split(".")[0] !== name) issue(["actions", index, "id"], `must begin with the plugin's name "${name}"`)
@@ -828,11 +838,47 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
     }
     const preview = item["preview"]
     const commit = item["commit"]
+    const owner = typeof id === "string" ? id : `actions[${index}]`
     if (typeof preview === "string" && preview === commit) issue(["actions", index, "commit"], "the commit must be a different method from the preview")
-    if (typeof preview === "string" && methods[preview] === undefined) issue(["actions", index, "preview"], `"${preview}" is not a declared method`)
-    if (typeof commit === "string" && methods[commit] === undefined) issue(["actions", index, "commit"], `"${commit}" is not a declared method`)
+    if (typeof preview === "string") {
+      const method = callable(preview)
+      if (method.problem !== undefined) issue(["actions", index, "preview"], method.problem)
+      else if (method.method!["class"] !== "read" || method.method!["plans"] !== true) issue(["actions", index, "preview"], "must name a read method with plans: true")
+      const owners = actionPreviews.get(preview) ?? []
+      owners.push(owner)
+      actionPreviews.set(preview, owners)
+      if (owners.length > 1) issue(["actions", index, "preview"], `"${preview}" is already the preview method of ${owners.slice(0, -1).join(", ")}, and each preview belongs to one action`)
+    }
+    if (typeof commit === "string") {
+      const method = callable(commit)
+      if (method.problem !== undefined) issue(["actions", index, "commit"], method.problem)
+      else {
+        if (method.method!["commits"] !== preview) issue(["actions", index, "commit"], "must name the declared commit for this preview")
+        if (method.method!["class"] === "read") issue(["actions", index, "commit"], "a commit for an action must not be class read")
+      }
+      const owners = actionCommits.get(commit) ?? []
+      owners.push(owner)
+      actionCommits.set(commit, owners)
+      if (owners.length > 1) issue(["actions", index, "commit"], `"${commit}" is already the commit method of ${owners.slice(0, -1).join(", ")}, and each commit belongs to one action`)
+    }
+    if (typeof preview === "string" && typeof commit === "string") {
+      const committers = commitEdges.get(preview) ?? []
+      if (committers.length > 0 && (committers.length !== 1 || committers[0] !== commit)) {
+        issue(["actions", index, "commit"], `must be the only method that commits ${preview}`)
+      }
+    }
     if (item["input"] !== undefined) for (const problem of jsonSchemaProblems(item["input"], "input")) issue(["actions", index, "input"], problem.replace(/^input: /, ""))
     if (item["output"] !== undefined) for (const problem of jsonSchemaProblems(item["output"], "output")) issue(["actions", index, "output"], problem.replace(/^output: /, ""))
+    form(item["input"], ["actions", index, "input"])
+    const undo = item["undo"]
+    if (item["reversible"] === true) {
+      if (typeof undo !== "string" || undo === id || !actions.some((other) => other["id"] === undo)) {
+        issue(["actions", index, "undo"], "must reference another declared action")
+      }
+      if (Array.isArray(item["effects"]) && item["effects"].includes("irreversible")) {
+        issue(["actions", index, "effects"], "a reversible action cannot be irreversible")
+      }
+    } else if (undo !== undefined) issue(["actions", index, "undo"], "requires reversible: true")
     const appliesTo = asObject(item["appliesTo"])
     if (appliesTo !== undefined) {
       const declared = objectList(value["sources"]).flatMap((source) => (typeof source["id"] === "string" ? [source["id"]] : []))
@@ -855,6 +901,78 @@ function pathText(path: readonly PropertyKey[]): string {
   return path.map((part) => (typeof part === "number" ? `[${part}]` : `.${String(part)}`)).join("")
 }
 
+/**
+ * Problems with raw manifest values that JSON parsing, validation or canonical hashing would refuse or change:
+ * a non-finite number, a non-JSON scalar or undefined, a cycle, an inherited or exotic declaration, a getter or
+ * non-enumerable member, or a member named `__proto__`. A JSON file can spell `1e999` and parse it as `Infinity`,
+ * and an own `__proto__` member is dropped by object assignment and record parsing. The manifest accepts only
+ * plain own JSON data, and rejects everything else recursively before zod or a hash sees the value.
+ */
+function rawValueProblems(value: unknown, path: (string | number)[] = [], active = new Set<object>()): string[] {
+  if (value === undefined) return [`capabilities${pathText(path)}: must be a JSON value`]
+  if (value === null) return []
+  const kind = typeof value
+  if (kind === "string" || kind === "boolean") return []
+  if (kind === "number") {
+    return Number.isFinite(value) ? [] : [`capabilities${pathText(path)}: must be a finite number`]
+  }
+  if (kind !== "object") return [`capabilities${pathText(path)}: must be a JSON value`]
+  if (active.has(value)) return [`capabilities${pathText(path)}: must not contain a cycle`]
+  const at = `capabilities${pathText(path)}`
+  active.add(value)
+  const problems: string[] = []
+  try {
+    if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) return [`${at}: must be a plain JSON array`]
+      for (const key in value) {
+        if (!Object.hasOwn(value, key)) return [`${at}: must not inherit members from a prototype`]
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        if (key === "length") continue
+        if (typeof key !== "string" || !/^(?:0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length) {
+          return [`${at}: must be a plain JSON array`]
+        }
+      }
+      for (let index = 0; index < value.length; index++) {
+        const item = Object.getOwnPropertyDescriptor(value, String(index))
+        if (item === undefined || !("value" in item) || !item.enumerable) {
+          problems.push(`${at}[${index}]: must be an own enumerable data member`)
+          continue
+        }
+        problems.push(...rawValueProblems(item.value, [...path, index], active))
+      }
+      return problems
+    }
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return [`${at}: must be a plain JSON object`]
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) {
+        problems.push(`${at}: must not inherit members from a prototype`)
+        break
+      }
+    }
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== "string") {
+        problems.push(`${at}: must not have symbol keys`)
+        continue
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)
+      if (descriptor === undefined || !("value" in descriptor) || !descriptor.enumerable) {
+        problems.push(`${at}${pathText([key])}: must be an own enumerable data member`)
+        continue
+      }
+      if (key === "__proto__") {
+        problems.push(`${at}${pathText([key])}: must not use the reserved key "__proto__"`)
+        continue
+      }
+      problems.push(...rawValueProblems(descriptor.value, [...path, key], active))
+    }
+    return problems
+  } finally {
+    active.delete(value)
+  }
+}
+
 /** The manifest's problems from a zod error, paths rooted at `capabilities`. */
 function problemsOf(error: z.ZodError): string[] {
   const problems: string[] = []
@@ -868,20 +986,21 @@ function problemsOf(error: z.ZodError): string[] {
   return problems
 }
 
-/**
- * The options a caller may pass to `checkManifest`. `allowHistoricalTested` is for `scripts/supported-check.mjs` only:
- * it reads rows whose tag was released before this contract's tested release, so a tested list of released versions
- * inside `OPENCODE_RANGE` is accepted there, while every other rule still applies. No consumer, kit command or grant
- * may set it: a manifest those read must list `TESTED_OPENCODE`.
- */
-export interface CheckManifestOptions {
-  readonly allowHistoricalTested?: boolean
-}
-
 /** The `capabilities` value checked; problems name their path, such as `capabilities.methods.send.class`. */
-export function checkManifest(value: unknown, options: CheckManifestOptions = {}): Checked<Manifest> {
+export function checkManifest(value: unknown): Checked<Manifest> {
   if (!plain(value)) return { ok: false, problems: ["capabilities: must be an object"] }
-  const fields: Record<string, { readonly schema: z.ZodType; readonly required: boolean }> = options.allowHistoricalTested === true ? fieldsOf(pluginHistorical) : FIELDS
+  let rawProblems: string[]
+  try {
+    rawProblems = rawValueProblems(value)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "it is not a plain JSON value"
+    return { ok: false, problems: [`capabilities: must be a plain JSON value: ${reason}`] }
+  }
+  if (rawProblems.length > 0) return { ok: false, problems: rawProblems }
+  if (!Object.hasOwn(value, "version") || value["version"] !== MANIFEST_VERSION) {
+    return { ok: false, problems: [`capabilities.version: must be the number ${MANIFEST_VERSION}`] }
+  }
+  const fields: Record<string, { readonly schema: z.ZodType; readonly required: boolean }> = FIELDS
   const problems: string[] = []
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(fields, key) && !EXTENSION_KEY.test(key)) {
@@ -901,6 +1020,16 @@ export function checkManifest(value: unknown, options: CheckManifestOptions = {}
     else problems.push(...problemsOf(result.error).map((problem) => `capabilities.${key}${problem.slice("capabilities".length)}`))
   }
   problems.push(...crossProblems(value, parsed))
+  if (problems.length === 0) {
+    try {
+      if (canonicalJson(value) !== canonicalJson(parsed)) {
+        problems.push("capabilities: validation changed the manifest value, so its canonical form must match the input exactly")
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "it cannot be represented as canonical JSON"
+      problems.push(`capabilities: validation could not compare the manifest value: ${reason}`)
+    }
+  }
   return problems.length === 0 ? { ok: true, value: parsed as unknown as Manifest } : { ok: false, problems }
 }
 
@@ -954,7 +1083,18 @@ export function readInstalledManifest(directory: string, options: { readonly ver
   if (capabilities === undefined) return { ok: false, problems: [`${name} ${version} declares no manifest (no top-level "capabilities" key)`] }
   const checked = checkManifest(capabilities)
   if (!checked.ok) return { ok: false, problems: checked.problems.map((problem) => `${name} ${version}: ${problem}`) }
-  return { ok: true, value: { package: name, version, directory, manifest: checked.value, hash: manifestHash(capabilities) } }
+  let hash: string
+  try {
+    const rawHash = manifestHash(capabilities)
+    if (rawHash !== manifestHash(checked.value)) {
+      return { ok: false, problems: [`${name} ${version}: capabilities changed when validated, so the installed hash would not match the manifest`] }
+    }
+    hash = rawHash
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "it cannot be hashed"
+    return { ok: false, problems: [`${name} ${version}: capabilities cannot be hashed: ${reason}`] }
+  }
+  return { ok: true, value: { package: name, version, directory, manifest: checked.value, hash } }
 }
 
 /**
@@ -985,7 +1125,7 @@ export function findAction(manifest: Manifest, id: string): ActionItem | undefin
 
 /** A method by name, from a manifest. */
 export function findMethod(manifest: Manifest, name: string): MethodItem | undefined {
-  return manifest.methods[name]
+  return Object.hasOwn(manifest.methods, name) ? manifest.methods[name] : undefined
 }
 
 /** Whether a method takes an account: `optional` or `none`, `none` when it does not say. */
@@ -996,6 +1136,26 @@ export function methodAccounts(method: Pick<MethodItem, "accounts">): "optional"
 /** The most bytes one answer of this source may take: its `maxBytes`, or 64 KB. */
 export function maxBytesOf(source: { readonly maxBytes?: number | undefined }): number {
   return source.maxBytes ?? MAX_BYTES_DEFAULT
+}
+
+/** Projection version is the retained capabilities.version. Preserve all extensions. */
+export function consentProjection(capabilities: unknown) {
+  const manifest = MANIFEST_SCHEMA.parse(capabilities)
+  const { plugin, sources, ...rest } = manifest
+  const { title, summary, icons, ...identity } = plugin
+  return {
+    ...rest,
+    plugin: identity,
+    sources: sources.map(({ service, ...source }) => {
+      if (!service) return source
+      const { label, ...product } = service
+      return { ...source, service: product }
+    }),
+  }
+}
+
+export function consentHash(capabilities: unknown): string {
+  return manifestHash(consentProjection(capabilities))
 }
 
 export { canonicalJson, manifestHash }

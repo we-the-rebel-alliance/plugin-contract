@@ -26,21 +26,21 @@ const value = (() => {
         preview_send: { class: "read", plans: true, accounts: "optional", operations: ["notes.read"] },
         send_note: { class: "send", commits: "preview_send", accounts: "none", operations: ["notes.create"] },
       }
-      m.sources = [{ id: "demo.notes", kind: "snapshot", output: "list", method: "list_notes", cost: { class: "free" } }]
+      m.sources = [{ id: "demo.notes", kind: "snapshot", private: true, category: "work", operations: ["notes.list"], output: "list", method: "list_notes", cost: { class: "free" } }]
       m.actions = [
         {
           id: "demo.save",
-          input: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false },
+          input: { type: "object", properties: { text: { type: "string", title: "Text" } }, required: ["text"], additionalProperties: false },
           output: { type: "object", properties: { saved: { type: "boolean" } }, required: ["saved"], additionalProperties: true },
-          effect: "local",
+          effects: ["local"], title: "Save", description: "Save the changes.", reversible: false,
           preview: "preview_note",
           commit: "save_note",
         },
         {
           id: "demo.notify",
-          input: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false },
+          input: { type: "object", properties: { text: { type: "string", title: "Text" } }, required: ["text"], additionalProperties: false },
           output: { type: "object", properties: { saved: { type: "boolean" } }, required: ["saved"], additionalProperties: true },
-          effect: "notify",
+          effects: ["notify"], title: "Save", description: "Save the changes.", reversible: false,
           preview: "preview_send",
           commit: "send_note",
         },
@@ -61,10 +61,9 @@ const unplanned = (() => {
   delete raw.methods["preview_note"]!["plans"]
   raw.methods["plan_other"] = { class: "read", plans: true, accounts: "none" }
   raw.methods["save_note"]!["commits"] = "plan_other"
-  const checked = checkManifest(raw)
-  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
-  if (!checked.ok) throw new Error("fixture")
-  return checked.value
+  assert.equal(checkManifest(raw).ok, false)
+  // Exercise the runtime defence even when the caller bypasses the wire validator.
+  return raw as unknown as typeof value
 })()
 
 /** A register-minted plan id: 16 random bytes as base64url. */

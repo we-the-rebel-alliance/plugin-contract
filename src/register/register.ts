@@ -19,7 +19,7 @@
  */
 import type { Plugin } from "@opencode/plugin"
 import { accountsOf, type AccountProfile } from "../accounts.ts"
-import type { Manifest } from "../manifest.ts"
+import { MANIFEST_SCHEMA, type Manifest } from "../manifest.ts"
 import { applyAccess, type AccessContext, type AgentLike } from "../access/agents.ts"
 import type { ResourceTokenIntegrationContext } from "../credentials.ts"
 import { installRpc, type GrantWiring, type RpcContext } from "./rpc.ts"
@@ -139,6 +139,7 @@ function assertNoSpoofedPrincipal(name: string, wiring: RegisterWiring): void {
  * one RPC registration, and every handler call carries it as `call.bus`.
  */
 export async function register(context: RegisterContext, manifest: Manifest, handlers: HandlerTable, wiring: RegisterWiring = {}): Promise<Registration> {
+  manifest = MANIFEST_SCHEMA.parse(manifest)
   const name = manifest.plugin.name
   assertPluginName(name)
   assertNoSpoofedPrincipal(name, wiring)

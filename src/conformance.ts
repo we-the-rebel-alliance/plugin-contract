@@ -6,7 +6,7 @@
  *
  *   const report = await runConformance("/path/to/plugin")       // T0, the declaration, recordings, T1
  *   const findings = await t0("/path/to/plugin")                 // static only: files, manifest, docs
- *   const findings = await t1("/path/to/plugin", "2.5.1")        // one host: load, doors, permissions, LD-5
+ *   const findings = await t1("/path/to/plugin", "2.6.6")        // one host: load, doors, permissions, LD-5
  *
  * A plugin is read from the installed package on disk: its `capabilities` manifest is validated and hashed by
  * `readInstalledManifest`, and its own tests record what it answers under `fixtures/conformance.json`. The report's
@@ -26,7 +26,7 @@ import { actionFindings } from "./internal/conformance/actions.ts"
 import { declarationFindings, optionsFindings } from "./internal/conformance/declaration.ts"
 import { readFixture } from "./internal/conformance/fixture.ts"
 import { grantFindings, rpcConfirmationFindings } from "./internal/conformance/grants.ts"
-import { hostFindings, inspectHost, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
+import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
 import { error, isOk, warning, type ConformanceReport, type Finding } from "./internal/conformance/report.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
@@ -39,7 +39,7 @@ export { renderGeneratedDocs } from "./internal/conformance/docs.ts"
 
 /** What `runConformance` checks that the caller chooses. */
 export interface ConformanceOptions {
-  /** The OpenCode releases to load the plugin on. Default: the manifest's `plugin.host.tested`. */
+  /** The OpenCode releases to load the plugin on. Default: the exact beta host. */
   readonly hosts?: readonly string[] | undefined
   /** While recording: a missing recording is a warning, not an error. */
   readonly record?: boolean | undefined
@@ -181,25 +181,28 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   if (manifest.audiences !== undefined || fixture?.resourceToken !== undefined) checks.add("T1.resource-token-project")
   if (manifest.service !== undefined || fixture?.service !== undefined) checks.add("T1.service-declarations")
 
-  const hosts = options.hosts ?? manifest.plugin.host.tested
+  const hosts = options.hosts ?? [SUPPORTED_HOST]
   if (hosts.length === 0) {
-    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.5.1\"], or run plugin-kit hosts." }))
+    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.6.6\"], or run plugin-kit hosts." }))
   }
+  const identityRefused = findings.some((finding) => finding.level === "error" && finding.id === "sources.service")
   let namespace: string | undefined
-  for (const host of hosts) {
-    const inspection = await inspectHost(directory, manifest, host, {
-      ...(aliases.length === 0 ? {} : { accounts: aliases }),
-      ...(fixture?.accounts?.real === true ? { realAccounts: true } : {}),
-      ...(typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {}),
-      ...(fixture?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: fixture.accounts.cursors[0] }),
-      ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
-      ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
-    })
-    findings.push(...inspection.findings)
-    for (const check of inspection.checks ?? []) checks.add(check)
-    if (namespace === undefined && inspection.run?.namespace !== undefined) namespace = inspection.run.namespace.description
+  if (!identityRefused) {
+    for (const host of hosts) {
+      const inspection = await inspectHost(directory, manifest, host, {
+        ...(aliases.length === 0 ? {} : { accounts: aliases }),
+        ...(fixture?.accounts?.real === true ? { realAccounts: true } : {}),
+        ...(typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {}),
+        ...(fixture?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: fixture.accounts.cursors[0] }),
+        ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
+        ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
+      })
+      findings.push(...inspection.findings)
+      for (const check of inspection.checks ?? []) checks.add(check)
+      if (namespace === undefined && inspection.run?.namespace !== undefined) namespace = inspection.run.namespace.description
+    }
+    if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) findings.push(...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, aliases.length === 0 ? {} : { accounts: aliases })))
   }
-  if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) findings.push(...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, aliases.length === 0 ? {} : { accounts: aliases })))
   const recordedNamespace = namespace ?? fixture?.namespace
   findings.unshift(...staticFindings(directory, manifest, { ...(recordedNamespace === undefined ? {} : { namespace: recordedNamespace }), record }))
 

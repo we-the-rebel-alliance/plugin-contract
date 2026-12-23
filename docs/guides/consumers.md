@@ -33,8 +33,10 @@ The catalogue plugin is its own repository; it serves this listing (`catalog.lis
 app that cannot read the disk receives the same `CatalogListing` from its catalogue plugin and trusts one pinned RPC id,
 never a manifest that arrived over RPC.
 
-`plugin.hash` is the manifest's hash. Store it with the person's consent; a changed manifest changes the hash, and
-`read` and `act` refuse a grant for another hash until the person consents again.
+`plugin.hash` binds a session to the full installed manifest. Store the original consent record separately with
+`consentHash(plugin.manifest)`. A changed full hash invalidates the session. For a display-only change verify both
+packages and projections, refresh the index, retire plans and cached results and issue a new session grant. A changed
+consent hash or authority requires fresh consent. See [canonical hashing](../reference/manifest.md#canonical-hashing).
 
 To classify a discovered source into an app's own domain kinds without hardcoding plugin package names or source ids,
 call `sourceCategoryOf(source)` or `resolveSourceCategory(source)` from `@we-the-rebel-alliance/plugin-contract/manifest`.
@@ -447,7 +449,7 @@ The report names every installed plugin with its package, version, manifest hash
 declared source and action with the grants behind it, and every method with its class and what the access level gives
 it: `runs`, `asks first` or `off`. A grant carries its consumer, account, canonical scope, manifest hash, `disabled` and
 `stale` marks, the person who gave it and the time they gave it. `stale` is true when the grant's manifest hash is not
-the installed manifest's hash, so the person must consent again.
+the installed manifest's hash. Recheck the consent record before issuing another grant.
 
 A grant whose plugin, source or action is not installed is listed under `problems`, with its reason and the whole
 grant. It is never dropped and never thrown. The report carries no credential, token or provider value: an auditor sees
@@ -525,7 +527,7 @@ A host that calls the plugin directly reads them there, and the `read` and `act`
 
 | The app keeps | Why |
 |---|---|
-| the consent screen and the grant | consent is the unit of trust; a changed manifest hash asks again |
+| the consent screen and the grant | a changed consent hash asks again |
 | its cursors | `read` is stateless; `failed[]` says when to hold the cursor back |
 | its cache and budgets | the plugin reports cost; the app enforces its own budget |
 | placement and rendering | plugins never render; shapes and events are data |

@@ -9,7 +9,7 @@
  * The transforms are cheap, synchronous and never throw: a failure is recorded in `problems` and shown in status.
  */
 import type { Mcp, Plugin } from "@opencode/plugin"
-import type { AccountMechanism, Manifest } from "../manifest/types.ts"
+import { checkManifest, type AccountMechanism, type Manifest } from "../manifest.ts"
 import type { AccountProfile } from "./profiles.ts"
 import { accountsOf } from "./profiles.ts"
 import { accountLabel, accountName } from "./names.ts"
@@ -90,6 +90,8 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
  * nothing: its one account is the machine's identity.
  */
 export async function registerAccounts(context: AccountsContext, request: RegisterAccountsRequest): Promise<AccountsRegistration> {
+  const checked = checkManifest(request.manifest)
+  if (!checked.ok) return { mechanism: undefined, accounts: [], problems: checked.problems }
   const plan = accountsOf(request.manifest, request.options ?? {})
   if (!plan.ok) return { mechanism: request.manifest.accounts?.via, accounts: [], problems: plan.problems }
   const { mechanism, accounts } = plan.value

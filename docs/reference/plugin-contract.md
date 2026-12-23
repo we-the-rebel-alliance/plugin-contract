@@ -35,6 +35,6 @@ never values. It is the same answer `check` and the fence helpers return, so a c
 
 | Export | Does |
 |---|---|
-| `CONTRACT_VERSION` | the manifest wire version this package writes, `1` |
-| `SUPPORTED_CONTRACT_VERSIONS` | the manifest wire versions this package reads, `[1]` |
+| `CONTRACT_VERSION` | the manifest wire version this package writes, `2` |
+| `SUPPORTED_CONTRACT_VERSIONS` | the manifest wire versions this package reads, `[2]` |
 | `Checked`, `Validator` | a value checked or every problem, and a named schema that checks and parses |

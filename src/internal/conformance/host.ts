@@ -1,5 +1,5 @@
 /**
- * T1, the host gate on the real embedded OpenCode 2.5.1 host.
+ * T1, the host gate on the real embedded OpenCode 2.6.6 host.
  *
  * The plugin is loaded by OpenCode's own resolver and run in the embedded `@opencode/sdk` host (`../host`). T1 does not
  * invent a context: it records what the real `ctx` registered and then checks the record:
@@ -18,7 +18,7 @@
  * - every event the run wrote validates against the contract's catalogue, every call left its event, and a ready account
  *   left its sign-in (`T1.telemetry`).
  *
- * An unsupported release must refuse with `HOST_UNTESTED` and a next step, unless `allowUntestedHost` is true.
+ * An unsupported release must refuse with `HOST_UNTESTED` and a next step, without an override.
  */
 import { effectFor, evaluate, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
@@ -28,16 +28,14 @@ import { principalCaseFindings } from "./principals.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { telemetryFindings, telemetryStart } from "./telemetry.ts"
 
-/** The primary release the contract is built and tested against. */
-export const SUPPORTED_HOST = "2.6.4"
+/** The exact beta host target. */
+export const SUPPORTED_HOST = "2.6.6"
 
-/** Temporary 1-release compatibility floor while hosts upgrade from 2.5.1 to 2.6.4. */
-export const FLOOR_HOST = "2.5.1"
 
-/** The first release outside the v0 range, for the unsupported-host check. */
+/** One release outside the beta support set, for the unsupported-host check. */
 export const UNSUPPORTED_HOST = "2.7.0"
 
-/** The Node major a real host needs: `@opencode/sdk` 2.6.4 uses `await using`. */
+/** The Node major a real host needs: `@opencode/sdk` 2.6.6 uses `await using`. */
 const nodeMajor = Number(process.versions.node.split(".")[0])
 
 /** The runtime's real-host problem, or undefined when T1 can run. Bun parses `await using` too. */
@@ -73,7 +71,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
           findings: [
             error("T1.unsupported-host", `OpenCode ${host} is outside ${OPENCODE_RANGE}, and the plugin ${refused.failure === undefined ? "started" : `failed with "${refused.failure}"`} instead of refusing with HOST_UNTESTED`, {
               path: "capabilities.plugin.host",
-              fix: "Refuse an untested host with HOST_UNTESTED and a next step, unless options.allowUntestedHost is true.",
+              fix: "Refuse an untested host with HOST_UNTESTED and a next step, without an override.",
             }),
           ],
         }
@@ -102,7 +100,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
         findings: [
           dependency === undefined
             ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." })
-            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.4 as a devDependency and run T1 again.` }),
+            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.6 as a devDependency and run T1 again.` }),
         ],
       }
     }

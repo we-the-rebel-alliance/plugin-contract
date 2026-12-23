@@ -124,7 +124,13 @@ function strictEnvelope(input: JsonSchema): JsonSchema {
 }
 
 function grantAct(environment: CallEnvironment, entry: MethodEntry): string {
-  return environment.manifest.actions.find((action) => action.commit === entry.name)?.id ?? methodAction(environment.name, entry.name)
+  const owners = environment.manifest.actions.filter((action) => action.commit === entry.name)
+  if (owners.length > 1) {
+    throw new RegisterError(
+      refusal("OPTIONS_INVALID", `${environment.name} declares more than one action for the commit ${entry.name}`, "Give each action one unambiguous commit method."),
+    )
+  }
+  return owners[0]?.id ?? methodAction(environment.name, entry.name)
 }
 
 function grantActions(environment: CallEnvironment): Readonly<Record<string, "required">> {

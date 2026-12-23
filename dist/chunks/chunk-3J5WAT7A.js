@@ -1,15 +1,11 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
 
 // src/manifest/types.ts
-var MANIFEST_VERSION = 1;
-var OPENCODE_RANGE = ">=2.5.1 <2.7.0";
-var TESTED_OPENCODE = "2.6.4";
-var FLOOR_OPENCODE = "2.5.1";
+var MANIFEST_VERSION = 2;
+var OPENCODE_RANGE = "2.6.6";
+var TESTED_OPENCODE = OPENCODE_RANGE;
 function hostInRange(version) {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version));
-  if (match === null) return false;
-  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  return major === 2 && minor === 6 || major === 2 && minor === 5 && patch >= 1;
+  return version === OPENCODE_RANGE;
 }
 var AUDIENCE_NAME = /^[a-z][a-z0-9._-]{0,63}$/;
 var AUDIENCES_LIMIT = 16;
@@ -59,7 +55,6 @@ export {
   MANIFEST_VERSION,
   OPENCODE_RANGE,
   TESTED_OPENCODE,
-  FLOOR_OPENCODE,
   hostInRange,
   AUDIENCE_NAME,
   AUDIENCES_LIMIT,

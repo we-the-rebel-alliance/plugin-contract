@@ -1,4 +1,4 @@
-import type { Manifest } from "../manifest.js";
+import { type Manifest } from "../manifest.js";
 import { type AccessContext, type AgentLike } from "../access/agents.js";
 import type { ResourceTokenIntegrationContext } from "../credentials.js";
 import { type GrantWiring, type RpcContext } from "./rpc.js";

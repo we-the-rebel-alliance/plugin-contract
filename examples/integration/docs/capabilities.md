@@ -15,9 +15,9 @@ Every method, source, action and bus event the manifest declares.
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
-| `harbour.notes` | events | `doc` | `events_list` | free |
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
+| `harbour.notes` | events | `doc` | `events_list` | document | true | `harbour.users.get`, `harbour.notes.list`, `harbour.notes.get` | free |
 
 ### Actions
 

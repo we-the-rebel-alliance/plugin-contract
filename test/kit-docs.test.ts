@@ -73,7 +73,7 @@ describe("the generated doc sections", () => {
   test("generated doc tables write none rather than em dashes for empty cells", () => {
     const bare = manifest({
       options: { type: "object", properties: { accounts: { type: "object", description: "One profile per alias." } } },
-      sources: [{ id: "acme.feed", kind: "events", reads: "message", method: "events_list", cost: { class: "free" } }],
+      sources: [{ id: "acme.feed", kind: "events", category: "chat", private: true, operations: ["acme.events.list"], reads: "message", method: "events_list", cost: { class: "free" } }],
     })
     const sections = renderGeneratedDocs(bare)
     for (const [name, body] of Object.entries(sections)) {

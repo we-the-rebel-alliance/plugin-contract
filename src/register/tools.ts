@@ -56,7 +56,7 @@ export interface ToolContext {
   readonly agent: RpcContext["agent"]
   readonly tool: {
     readonly transform: (callback: (editor: unknown) => void) => Promise<{ dispose(): Promise<void> }>
-    /** OpenCode 2.6.4 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
+    /** OpenCode 2.6.6 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
     readonly list?: () => Promise<readonly HostToolEntry[]>
   }
 }

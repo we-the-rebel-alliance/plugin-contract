@@ -294,7 +294,7 @@ describe("listInstalledPlugins", () => {
     const problem = (target: string) => listing.problems.find((entry) => entry.target === target)?.problems.join("\n") ?? ""
     assert.match(problem("@example/demo@2.0.0"), /is version 1\.0\.0, not the 2\.0\.0/)
     assert.match(problem("@example/bare"), /declares no manifest/)
-    assert.match(problem("@example/broken"), /capabilities\.plugin: Required/)
+    assert.match(problem("@example/broken"), /capabilities\.version: must be the number 2/)
     assert.match(problem("@example/missing"), /no installed package/)
     assert.match(problem("@example/impostor"), /the installed package is @example\/other, not the @example\/impostor the host names/)
   })

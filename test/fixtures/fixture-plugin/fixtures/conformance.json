@@ -231,10 +231,10 @@
       "name": "fixture",
       "version": "1.0.0",
       "host": {
-        "version": "2.6.4",
-        "range": ">=2.5.1 <2.7.0",
+        "version": "2.6.6",
+        "range": "2.6.6",
         "tested": [
-          "2.6.4"
+          "2.6.6"
         ]
       },
       "state": "ready",

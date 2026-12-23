@@ -1,9 +1,10 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
 import {
   MANIFEST_SCHEMA,
-  SOURCE_CATEGORY_TOKENS,
   canonicalJson,
   checkManifest,
+  consentHash,
+  consentProjection,
   findAction,
   findInstalledPackage,
   findMethod,
@@ -17,9 +18,11 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-RZ4ULITW.js";
+} from "./chunks/chunk-UPT5QXMC.js";
 import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-AS3IUVQX.js";
+import "./chunks/chunk-LJTGBZTO.js";
+import "./chunks/chunk-DCENCSYP.js";
+import "./chunks/chunk-S5NTRWWY.js";
 import {
   FORBIDDEN_URL_SCHEMES,
   SCHEME_QUALIFIED,
@@ -32,10 +35,8 @@ import {
   thumbnailUrlProblems,
   urlSchemeOf,
   urlSchemeProblem
-} from "./chunks/chunk-VJVCF4DZ.js";
-import "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-DCENCSYP.js";
-import "./chunks/chunk-S5NTRWWY.js";
+} from "./chunks/chunk-57TLBAIE.js";
+import "./chunks/chunk-LK5ZUGIF.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -46,7 +47,6 @@ import {
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
-  FLOOR_OPENCODE,
   MANIFEST_VERSION,
   MAX_BYTES_DEFAULT,
   MAX_BYTES_LIMIT,
@@ -70,8 +70,8 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunks/chunk-LHSSMKLR.js";
-import "./chunks/chunk-LK5ZUGIF.js";
+} from "./chunks/chunk-3J5WAT7A.js";
+import "./chunks/chunk-RCSIRPO7.js";
 import "./chunks/chunk-LM4KVT5S.js";
 export {
   ACCOUNT_MECHANISMS,
@@ -83,7 +83,6 @@ export {
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
-  FLOOR_OPENCODE,
   FORBIDDEN_URL_SCHEMES,
   MANIFEST_SCHEMA,
   MANIFEST_VERSION,
@@ -103,7 +102,6 @@ export {
   SERVICE_NAME_MAX,
   SERVICE_PROTOCOL,
   SOURCE_CATEGORIES,
-  SOURCE_CATEGORY_TOKENS,
   SOURCE_KINDS,
   SOURCE_SIGNALS,
   TESTED_OPENCODE,
@@ -113,6 +111,8 @@ export {
   URL_SCHEME_PATTERN,
   canonicalJson,
   checkManifest,
+  consentHash,
+  consentProjection,
   eventUrlAllowed,
   findAction,
   findInstalledPackage,

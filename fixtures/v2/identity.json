@@ -1,0 +1,138 @@
+[
+  {
+    "name": "first",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/A",
+    "actor": "quill:Ab:C",
+    "lookup": [
+      "quill",
+      "https://id.example/A",
+      "Ab:C"
+    ]
+  },
+  {
+    "name": "second",
+    "alias": "work",
+    "tenant": "B",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/B",
+    "verifiedIssuer": "https://id.example/B",
+    "actor": "quill:Ab:C",
+    "lookup": [
+      "quill",
+      "https://id.example/B",
+      "Ab:C"
+    ]
+  },
+  {
+    "name": "wrong workspace",
+    "alias": "work",
+    "tenant": "B",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/B",
+    "verifiedIssuer": "https://id.example/A",
+    "actor": "quill:Ab:C",
+    "lookup": null
+  },
+  {
+    "name": "issuer case",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/a",
+    "actor": "quill:Ab:C",
+    "lookup": null
+  },
+  {
+    "name": "unknown issuer",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": null,
+    "actor": "quill:Ab:C",
+    "lookup": null
+  },
+  {
+    "name": "address",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/A",
+    "actor": "mailto:user@example.org",
+    "lookup": null
+  },
+  {
+    "name": "wrong service",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/A",
+    "actor": "other:Ab:C",
+    "lookup": null
+  },
+  {
+    "name": "empty subject",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/A",
+    "actor": "quill:",
+    "lookup": null
+  },
+  {
+    "name": "subject case",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/A",
+    "actor": "quill:ab:C",
+    "lookup": [
+      "quill",
+      "https://id.example/A",
+      "ab:C"
+    ]
+  },
+  {
+    "name": "unregistered service",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "unknown",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/A",
+    "actor": "unknown:Ab:C",
+    "lookup": null
+  },
+  {
+    "name": "different alias in second workspace",
+    "alias": "personal",
+    "tenant": "B",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/B",
+    "verifiedIssuer": "https://id.example/B",
+    "actor": "quill:Ab:C",
+    "lookup": [
+      "quill",
+      "https://id.example/B",
+      "Ab:C"
+    ]
+  },
+  {
+    "name": "issuer trailing slash",
+    "alias": "work",
+    "tenant": "A",
+    "identityService": "quill",
+    "expectedIssuer": "https://id.example/A",
+    "verifiedIssuer": "https://id.example/A/",
+    "actor": "quill:Ab:C",
+    "lookup": null
+  }
+]

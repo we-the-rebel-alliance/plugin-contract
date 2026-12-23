@@ -1,13 +1,17 @@
 // Checks every plugin row of SUPPORTED.md against its plugin's manifest at the row's tag.
 //
 //   node scripts/supported-check.mjs
+//   node scripts/supported-check.mjs --reader historical
 //   GITHUB_TOKEN=... node scripts/supported-check.mjs
+//
+// By default the script checks v2 manifests strictly with the v2 `checkManifest`. It has no historical mode and
+// refuses v1 declarations. `--reader historical` is the temporary bridge for the v1 tags currently in SUPPORTED.md: it
+// delegates to `supported-check-historical.mjs`, which installs the pinned v1 reader from local Git objects and runs it
+// in isolation. #232 replaces that route with the verified beta release reader.
 //
 // For each row the script fetches we-the-rebel-alliance/<repository> at the row's tag, rebuilds the row with the kit's
 // `supportedCells`, and compares all ten cells. A `supported` row must also have a Release at that tag carrying
-// `conformance.json` with `"ok": true` and `SHA256SUMS`. A tag released before this contract's tested release lists the
-// release it was tested on, so the check validates the manifest with `allowHistoricalTested`: every tested entry is a
-// release inside `OPENCODE_RANGE`, but none need be `TESTED_OPENCODE`. Every other rule still applies. The requests are
+// `conformance.json` with `"ok": true` and `SHA256SUMS`. The requests are
 // public and read only; `GITHUB_TOKEN` only raises the rate limit. A repository listed in
 // `.github/supported-private.json` is private, so the workflow token cannot read it; its row is skipped with a
 // `SUPPORTED.private` warning and the reason from that file.
@@ -25,27 +29,31 @@ const { checkManifest } = manifestModule
 
 const OWNER = "we-the-rebel-alliance"
 const STATUSES = ["planned", "in progress", "supported", "failing"]
-const USAGE = "run node scripts/supported-check.mjs, or --matrix <copy of SUPPORTED.md> and --private <private list> with the tests"
+const USAGE = "run node scripts/supported-check.mjs [--reader v2|historical], or --matrix <copy of SUPPORTED.md> and --private <private list> with the tests"
 
-/** The three options the tests need; everything else is fixed by the matrix. */
+/** The options the tests need; everything else is fixed by the matrix. */
 function options(argv) {
   const parsed = {
+    reader: "v2",
     matrix: join(root, "SUPPORTED.md"),
     api: "https://api.github.com",
     private: join(root, ".github", "supported-private.json"),
   }
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]
-    const pair = /^--(matrix|api|private)=(.*)$/.exec(arg)
+    const pair = /^--(reader|matrix|api|private)=(.*)$/.exec(arg)
     if (pair !== null) {
       parsed[pair[1]] = pair[2]
       continue
     }
-    const match = /^--(matrix|api|private)$/.exec(arg)
+    const match = /^--(reader|matrix|api|private)$/.exec(arg)
     if (match === null) throw new KitError("SUPPORTED.usage", `"${arg}" is not an option`, USAGE)
     const value = argv[++index]
     if (value === undefined || value.startsWith("--")) throw new KitError("SUPPORTED.usage", `--${match[1]} needs a value`, USAGE)
     parsed[match[1]] = value
+  }
+  if (parsed.reader !== "v2" && parsed.reader !== "historical") {
+    throw new KitError("SUPPORTED.usage", `--reader ${JSON.stringify(parsed.reader)} is not "v2" or "historical"`, USAGE)
   }
   return parsed
 }
@@ -167,6 +175,15 @@ async function releaseProblems(plugin, repository, tag) {
 }
 
 const parsed = options(process.argv.slice(2))
+if (parsed.reader === "historical") {
+  const { runHistoricalSupportedCheck } = await import("./supported-check-historical.mjs")
+  try {
+    process.exit(runHistoricalSupportedCheck(["--matrix", parsed.matrix, "--api", parsed.api, "--private", parsed.private]))
+  } catch (error) {
+    console.error(`supported-check historical reader failed: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
+  }
+}
 const privateRepositories = privateRows(parsed.private)
 const problems = []
 const warnings = []
@@ -202,10 +219,7 @@ for (const cells of rows) {
   }
   try {
     const pkg = await packageAt(repository, tag)
-    // A row's tag may predate this contract's tested release: its manifest then lists `2.4.1`, and Wave 2 bumps it. Every
-    // schema rule still applies, and each tested entry must be a release inside `OPENCODE_RANGE`; only the exact
-    // `TESTED_OPENCODE` membership check is relaxed, here and nowhere a consumer reads a manifest.
-    const manifest = checkManifest(pkg?.capabilities, { allowHistoricalTested: true })
+    const manifest = checkManifest(pkg?.capabilities)
     if (!manifest.ok) {
       problems.push(new KitError("SUPPORTED.manifest", `${plugin}'s capabilities at ${tag} do not validate: ${manifest.problems.join("; ")}`, `Fix the manifest at ${tag}, then run the check again`).message)
       continue

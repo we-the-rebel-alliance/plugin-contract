@@ -104,10 +104,10 @@ fetch, and the kit checks that none of it duplicates the kit.
   "exports": { "./server": "./dist/index.js", "./tui": "./dist/tui.js" },
   "files": ["dist", "skills", "assets", "README.md", "LICENSE"],
   "repository": "github:we-the-rebel-alliance/<name>-plugin",
-  "capabilities": { "version": 1, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
+  "capabilities": { "version": 2, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
-    "@opencode/plugin": "2.6.4", "@opencode/sdk": "2.6.4", "@opencode/client": "2.6.4",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta",
+    "@opencode/plugin": "2.6.6", "@opencode/sdk": "2.6.6", "@opencode/client": "2.6.6",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#beta-v0.0.0",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -119,11 +119,12 @@ fetch, and the kit checks that none of it duplicates the kit.
 
 ## 4. Runtime rules
 
-1. **Public API only:** `@opencode/plugin` 2.6.4. The kit's `forbidden` check bans internal APIs. One documented
+1. **Public API only:** `@opencode/plugin` 2.6.6. The kit's `forbidden` check bans internal APIs. One documented
    exception: utilities' `utilities_sessions_grep` stopgap reads OpenCode's SQLite database over a read-only connection,
    refuses cleanly on an unknown schema, keeps a pinned host range, and is deleted when OpenCode ships exact-text search.
-2. **Host range:** `capabilities.plugin.host.opencode` is `>=2.5.1 <2.7.0` (`2.6.4` primary target, with `2.5.1` retained as a temporary 1-release compatibility floor), and `tested` lists the releases CI runs. Outside the
-   range the plugin refuses to start with `HOST_UNTESTED`, unless `allowUntestedHost` is set.
+2. **Host range:** `capabilities.plugin.host.opencode` is `2.6.6`. Leave `tested` empty pending stock binary
+   verification. Require that evidence and `tested: ["2.6.6"]` for release. An embedded SDK version string is
+   insufficient. The plugin refuses every other host with `HOST_UNTESTED`.
 3. **One `register` call** wires every method through doors 1 to 3. Handlers never touch tools, RPC or permissions directly.
 4. **Accounts** through the contract's `accounts` module: profiles in `options.accounts`, names per contract §3, `account` on
    every method that takes one, and `status` names every credential and the provider identity it can read for each alias
@@ -157,7 +158,7 @@ Every plugin's `options` schema has:
 |---|---|---|---|
 | `access` | `all` \| `ask-changes` \| `read-only` | `all` | how much the plugin's methods may do (contract §6) |
 | `accounts` | map of alias → profile | one `default` account | plugins with accounts only |
-| `allowUntestedHost` | boolean | `false` | start outside the tested OpenCode range |
+| `allowUntestedHost` | boolean | `false` | reserved, cannot override the beta host check |
 
 Plugin-specific options follow, each with a title, description and default. The kit generates the configuration doc from
 the schema and checks that the defaults validate.
@@ -204,8 +205,8 @@ There is no doc about any one app. App guides live in each app's own repository.
 
 Fixtures are recorded from real accounts with `plugin-kit record`, which redacts them before commit.
 
-**The host harness and OpenCode 2.6.4.** `plugin-kit`'s host harness handles the host behaviour established since
-the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried forward on OpenCode `2.6.4`:
+**The host harness and OpenCode 2.6.6.** `plugin-kit`'s host harness handles the host behaviour established since
+the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried forward on OpenCode `2.6.6`:
 
 1. Plugins load in the background: wait, with a bound, for the plugin to be active before the first RPC.
 2. The embedded `@opencode/sdk` host never runs automations; only `@opencode/server` starts the scheduler. Tests that

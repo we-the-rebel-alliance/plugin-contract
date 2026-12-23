@@ -1,0 +1,1435 @@
+[
+  {
+    "name": "version 1",
+    "path": [
+      "version"
+    ],
+    "valid": false,
+    "value": 1
+  },
+  {
+    "name": "version 3",
+    "path": [
+      "version"
+    ],
+    "valid": false,
+    "value": 3
+  },
+  {
+    "name": "version '2'",
+    "path": [
+      "version"
+    ],
+    "valid": false,
+    "value": "2"
+  },
+  {
+    "name": "version True",
+    "path": [
+      "version"
+    ],
+    "valid": false,
+    "value": true
+  },
+  {
+    "name": "version 2.1",
+    "path": [
+      "version"
+    ],
+    "valid": false,
+    "value": 2.1
+  },
+  {
+    "name": "version None",
+    "path": [
+      "version"
+    ],
+    "valid": false,
+    "value": null
+  },
+  {
+    "name": "missing version",
+    "path": [
+      "version"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing category",
+    "path": [
+      "sources",
+      "0",
+      "category"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing cost",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing private",
+    "path": [
+      "sources",
+      "0",
+      "private"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing operations",
+    "path": [
+      "sources",
+      "0",
+      "operations"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing title",
+    "path": [
+      "actions",
+      "0",
+      "title"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing description",
+    "path": [
+      "actions",
+      "0",
+      "description"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing effects",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing input",
+    "path": [
+      "actions",
+      "0",
+      "input"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing output",
+    "path": [
+      "actions",
+      "0",
+      "output"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing reversible",
+    "path": [
+      "actions",
+      "0",
+      "reversible"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing preview",
+    "path": [
+      "actions",
+      "0",
+      "preview"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing commit",
+    "path": [
+      "actions",
+      "0",
+      "commit"
+    ],
+    "valid": false
+  },
+  {
+    "name": "invalid namespace mailto",
+    "path": [
+      "sources",
+      "0",
+      "identityService"
+    ],
+    "valid": false,
+    "value": "mailto"
+  },
+  {
+    "name": "invalid namespace https",
+    "path": [
+      "sources",
+      "0",
+      "identityService"
+    ],
+    "valid": false,
+    "value": "https"
+  },
+  {
+    "name": "invalid namespace Quill",
+    "path": [
+      "sources",
+      "0",
+      "identityService"
+    ],
+    "valid": false,
+    "value": "Quill"
+  },
+  {
+    "name": "invalid namespace a.b",
+    "path": [
+      "sources",
+      "0",
+      "identityService"
+    ],
+    "valid": false,
+    "value": "a.b"
+  },
+  {
+    "name": "invalid namespace -tenant",
+    "path": [
+      "sources",
+      "0",
+      "identityService"
+    ],
+    "valid": false,
+    "value": "-tenant"
+  },
+  {
+    "name": "invalid namespace ",
+    "path": [
+      "sources",
+      "0",
+      "identityService"
+    ],
+    "valid": false,
+    "value": ""
+  },
+  {
+    "name": "address only",
+    "path": [
+      "sources",
+      "0",
+      "identityService"
+    ],
+    "valid": true
+  },
+  {
+    "name": "identity only",
+    "path": [
+      "sources",
+      "0",
+      "service"
+    ],
+    "valid": true
+  },
+  {
+    "name": "legacy product",
+    "path": [
+      "sources",
+      "0",
+      "service"
+    ],
+    "valid": false,
+    "value": "quill"
+  },
+  {
+    "name": "plugin issuer",
+    "path": [
+      "sources",
+      "0",
+      "issuer"
+    ],
+    "valid": false,
+    "value": "https://id.example"
+  },
+  {
+    "name": "empty operations",
+    "path": [
+      "sources",
+      "0",
+      "operations"
+    ],
+    "valid": false,
+    "value": []
+  },
+  {
+    "name": "duplicate operations",
+    "path": [
+      "sources",
+      "0",
+      "operations"
+    ],
+    "valid": false,
+    "value": [
+      "notes.list",
+      "notes.list"
+    ]
+  },
+  {
+    "name": "explicit sharing eligibility",
+    "path": [
+      "sources",
+      "0",
+      "private"
+    ],
+    "valid": true,
+    "value": false
+  },
+  {
+    "name": "privacy string",
+    "path": [
+      "sources",
+      "0",
+      "private"
+    ],
+    "valid": false,
+    "value": "false"
+  },
+  {
+    "name": "size ceiling",
+    "path": [
+      "sources",
+      "0",
+      "maxBytes"
+    ],
+    "valid": true,
+    "value": 1048576
+  },
+  {
+    "name": "oversize",
+    "path": [
+      "sources",
+      "0",
+      "maxBytes"
+    ],
+    "valid": false,
+    "value": 1048577
+  },
+  {
+    "name": "singular effect",
+    "path": [
+      "actions",
+      "0",
+      "effect"
+    ],
+    "valid": false,
+    "value": "notify"
+  },
+  {
+    "name": "method effects",
+    "path": [
+      "methods",
+      "send",
+      "effects"
+    ],
+    "valid": false,
+    "value": [
+      "notify"
+    ]
+  },
+  {
+    "name": "blank title",
+    "path": [
+      "actions",
+      "0",
+      "title"
+    ],
+    "valid": false,
+    "value": " "
+  },
+  {
+    "name": "untitled child",
+    "path": [
+      "actions",
+      "0",
+      "input",
+      "properties",
+      "note",
+      "properties",
+      "body",
+      "title"
+    ],
+    "valid": false
+  },
+  {
+    "name": "untitled parent",
+    "path": [
+      "actions",
+      "0",
+      "input",
+      "properties",
+      "note",
+      "title"
+    ],
+    "valid": false
+  },
+  {
+    "name": "missing undo",
+    "path": [
+      "actions",
+      "0",
+      "reversible"
+    ],
+    "valid": false,
+    "value": true
+  },
+  {
+    "name": "unknown prefix",
+    "path": [
+      "actions",
+      "0",
+      "appliesTo"
+    ],
+    "valid": false,
+    "value": {
+      "sources": [
+        "glyph.other"
+      ]
+    }
+  },
+  {
+    "name": "effects []",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": false,
+    "value": []
+  },
+  {
+    "name": "effects ['local', 'notify']",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": false,
+    "value": [
+      "local",
+      "notify"
+    ]
+  },
+  {
+    "name": "effects ['notify', 'notify']",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": false,
+    "value": [
+      "notify",
+      "notify"
+    ]
+  },
+  {
+    "name": "effects ['unknown']",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": false,
+    "value": [
+      "unknown"
+    ]
+  },
+  {
+    "name": "effects ['local']",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": true,
+    "value": [
+      "local"
+    ]
+  },
+  {
+    "name": "effects ['notify', 'spend', 'irreversible']",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": true,
+    "value": [
+      "notify",
+      "spend",
+      "irreversible"
+    ]
+  },
+  {
+    "name": "undo reference",
+    "path": [
+      "actions"
+    ],
+    "valid": true,
+    "value": [
+      {
+        "id": "glyph.send",
+        "title": "Send note",
+        "description": "Send to the selected recipient.",
+        "reversible": true,
+        "effects": [
+          "local"
+        ],
+        "preview": "plan",
+        "commit": "send",
+        "input": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "object",
+              "title": "Note",
+              "properties": {
+                "body": {
+                  "type": "string",
+                  "title": "Text"
+                }
+              }
+            }
+          }
+        },
+        "output": {
+          "type": "object"
+        },
+        "undo": "glyph.remove"
+      },
+      {
+        "id": "glyph.remove",
+        "title": "Remove",
+        "description": "Remove the note.",
+        "effects": [
+          "irreversible"
+        ],
+        "reversible": false,
+        "preview": "plan_remove",
+        "commit": "remove",
+        "input": {
+          "type": "object"
+        },
+        "output": {
+          "type": "object"
+        }
+      }
+    ]
+  },
+  {
+    "name": "invalid undo send",
+    "path": [
+      "actions"
+    ],
+    "valid": false,
+    "value": [
+      {
+        "id": "glyph.send",
+        "title": "Send note",
+        "description": "Send to the selected recipient.",
+        "reversible": true,
+        "effects": [
+          "local"
+        ],
+        "preview": "plan",
+        "commit": "send",
+        "input": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "object",
+              "title": "Note",
+              "properties": {
+                "body": {
+                  "type": "string",
+                  "title": "Text"
+                }
+              }
+            }
+          }
+        },
+        "output": {
+          "type": "object"
+        },
+        "undo": "glyph.send"
+      },
+      {
+        "id": "glyph.remove",
+        "title": "Remove",
+        "description": "Remove the note.",
+        "effects": [
+          "irreversible"
+        ],
+        "reversible": false,
+        "preview": "plan_remove",
+        "commit": "remove",
+        "input": {
+          "type": "object"
+        },
+        "output": {
+          "type": "object"
+        }
+      }
+    ]
+  },
+  {
+    "name": "invalid undo missing",
+    "path": [
+      "actions"
+    ],
+    "valid": false,
+    "value": [
+      {
+        "id": "glyph.send",
+        "title": "Send note",
+        "description": "Send to the selected recipient.",
+        "reversible": true,
+        "effects": [
+          "local"
+        ],
+        "preview": "plan",
+        "commit": "send",
+        "input": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "object",
+              "title": "Note",
+              "properties": {
+                "body": {
+                  "type": "string",
+                  "title": "Text"
+                }
+              }
+            }
+          }
+        },
+        "output": {
+          "type": "object"
+        },
+        "undo": "glyph.missing"
+      },
+      {
+        "id": "glyph.remove",
+        "title": "Remove",
+        "description": "Remove the note.",
+        "effects": [
+          "irreversible"
+        ],
+        "reversible": false,
+        "preview": "plan_remove",
+        "commit": "remove",
+        "input": {
+          "type": "object"
+        },
+        "output": {
+          "type": "object"
+        }
+      }
+    ]
+  },
+  {
+    "name": "invalid undo remove",
+    "path": [
+      "actions"
+    ],
+    "valid": false,
+    "value": [
+      {
+        "id": "glyph.send",
+        "title": "Send note",
+        "description": "Send to the selected recipient.",
+        "reversible": true,
+        "effects": [
+          "irreversible"
+        ],
+        "preview": "plan",
+        "commit": "send",
+        "input": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "object",
+              "title": "Note",
+              "properties": {
+                "body": {
+                  "type": "string",
+                  "title": "Text"
+                }
+              }
+            }
+          }
+        },
+        "output": {
+          "type": "object"
+        },
+        "undo": "glyph.remove"
+      },
+      {
+        "id": "glyph.remove",
+        "title": "Remove",
+        "description": "Remove the note.",
+        "effects": [
+          "irreversible"
+        ],
+        "reversible": false,
+        "preview": "plan_remove",
+        "commit": "remove",
+        "input": {
+          "type": "object"
+        },
+        "output": {
+          "type": "object"
+        }
+      }
+    ]
+  },
+  {
+    "name": "wrong commit pair",
+    "path": [
+      "actions",
+      "0",
+      "commit"
+    ],
+    "valid": false,
+    "value": "remove"
+  },
+  {
+    "name": "unplanned preview",
+    "path": [
+      "actions",
+      "0",
+      "preview"
+    ],
+    "valid": false,
+    "value": "list"
+  },
+  {
+    "name": "non-read preview",
+    "path": [
+      "methods",
+      "plan",
+      "class"
+    ],
+    "valid": false,
+    "value": "write"
+  },
+  {
+    "name": "blank product label",
+    "path": [
+      "sources",
+      "0",
+      "service",
+      "label"
+    ],
+    "valid": false,
+    "value": " "
+  },
+  {
+    "name": "legacy field only",
+    "path": [
+      "actions",
+      "0"
+    ],
+    "valid": false,
+    "value": {
+      "id": "glyph.send",
+      "title": "Send note",
+      "description": "Send to the selected recipient.",
+      "reversible": false,
+      "preview": "plan",
+      "commit": "send",
+      "input": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "object",
+            "title": "Note",
+            "properties": {
+              "body": {
+                "type": "string",
+                "title": "Text"
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "type": "object"
+      },
+      "effect": "notify"
+    }
+  },
+  {
+    "name": "unknown category",
+    "path": [
+      "sources",
+      "0",
+      "category"
+    ],
+    "valid": false,
+    "value": "unknown"
+  },
+  {
+    "name": "unknown consequence",
+    "path": [
+      "actions",
+      "0",
+      "effects"
+    ],
+    "valid": false,
+    "value": [
+      "ask"
+    ]
+  },
+  {
+    "name": "full host range",
+    "path": [
+      "plugin",
+      "host",
+      "opencode"
+    ],
+    "valid": false,
+    "value": ">=2.6.6"
+  },
+  {
+    "name": "unsupported host proof",
+    "path": [
+      "plugin",
+      "host",
+      "tested"
+    ],
+    "valid": false,
+    "value": [
+      "2.6.5"
+    ]
+  },
+  {
+    "name": "missing nested array title",
+    "path": [
+      "actions",
+      "0",
+      "input",
+      "properties",
+      "note"
+    ],
+    "valid": false,
+    "value": {
+      "type": "array",
+      "title": "Notes",
+      "items": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "inherited source method",
+    "path": [
+      "sources",
+      "0",
+      "method"
+    ],
+    "valid": false,
+    "value": "constructor",
+    "registration": true
+  },
+  {
+    "name": "missing source method",
+    "path": [
+      "sources",
+      "0",
+      "method"
+    ],
+    "valid": false,
+    "value": "no_such_method",
+    "registration": true
+  },
+  {
+    "name": "non-read source method",
+    "path": [
+      "sources",
+      "0",
+      "method"
+    ],
+    "valid": false,
+    "value": "send",
+    "registration": true
+  },
+  {
+    "name": "non-read plan method",
+    "path": [
+      "methods",
+      "plan",
+      "class"
+    ],
+    "valid": false,
+    "value": "write",
+    "registration": true
+  },
+  {
+    "name": "inherited commit target",
+    "path": [
+      "methods",
+      "send",
+      "commits"
+    ],
+    "valid": false,
+    "value": "constructor",
+    "registration": true
+  },
+  {
+    "name": "missing commit target",
+    "path": [
+      "methods",
+      "send",
+      "commits"
+    ],
+    "valid": false,
+    "value": "no_such_method",
+    "registration": true
+  },
+  {
+    "name": "inherited suggest method",
+    "path": [
+      "sources",
+      "0",
+      "scope"
+    ],
+    "valid": false,
+    "value": {
+      "keys": [
+        "channels"
+      ],
+      "describe": "Channels to read.",
+      "suggest": {
+        "method": "constructor"
+      }
+    },
+    "registration": true
+  },
+  {
+    "name": "missing suggest method",
+    "path": [
+      "sources",
+      "0",
+      "scope"
+    ],
+    "valid": false,
+    "value": {
+      "keys": [
+        "channels"
+      ],
+      "describe": "Channels to read.",
+      "suggest": {
+        "method": "no_such_method"
+      }
+    },
+    "registration": true
+  },
+  {
+    "name": "non-read suggest method",
+    "path": [
+      "sources",
+      "0",
+      "scope"
+    ],
+    "valid": false,
+    "value": {
+      "keys": [
+        "channels"
+      ],
+      "describe": "Channels to read.",
+      "suggest": {
+        "method": "send"
+      }
+    },
+    "registration": true
+  },
+  {
+    "name": "inherited detail method",
+    "path": [
+      "sources",
+      "0"
+    ],
+    "valid": false,
+    "value": {
+      "id": "glyph.notes",
+      "kind": "events",
+      "category": "document",
+      "private": true,
+      "reads": "message",
+      "operations": [
+        "notes.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "method": "list",
+      "details": [
+        {
+          "id": "glyph.notes.detail",
+          "method": "constructor",
+          "from": [
+            "thread"
+          ]
+        }
+      ]
+    },
+    "registration": true
+  },
+  {
+    "name": "missing detail method",
+    "path": [
+      "sources",
+      "0"
+    ],
+    "valid": false,
+    "value": {
+      "id": "glyph.notes",
+      "kind": "events",
+      "category": "document",
+      "private": true,
+      "reads": "message",
+      "operations": [
+        "notes.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "method": "list",
+      "details": [
+        {
+          "id": "glyph.notes.detail",
+          "method": "no_such_method",
+          "from": [
+            "thread"
+          ]
+        }
+      ]
+    },
+    "registration": true
+  },
+  {
+    "name": "non-read detail method",
+    "path": [
+      "sources",
+      "0"
+    ],
+    "valid": false,
+    "value": {
+      "id": "glyph.notes",
+      "kind": "events",
+      "category": "document",
+      "private": true,
+      "reads": "message",
+      "operations": [
+        "notes.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "method": "list",
+      "details": [
+        {
+          "id": "glyph.notes.detail",
+          "method": "send",
+          "from": [
+            "thread"
+          ]
+        }
+      ]
+    },
+    "registration": true
+  },
+  {
+    "name": "inherited preview method",
+    "path": [
+      "actions",
+      "0",
+      "preview"
+    ],
+    "valid": false,
+    "value": "constructor",
+    "registration": true
+  },
+  {
+    "name": "missing preview method",
+    "path": [
+      "actions",
+      "0",
+      "preview"
+    ],
+    "valid": false,
+    "value": "no_such_method",
+    "registration": true
+  },
+  {
+    "name": "non-read preview method",
+    "path": [
+      "actions",
+      "0",
+      "preview"
+    ],
+    "valid": false,
+    "value": "remove",
+    "registration": true
+  },
+  {
+    "name": "inherited action commit method",
+    "path": [
+      "actions",
+      "0",
+      "commit"
+    ],
+    "valid": false,
+    "value": "constructor",
+    "registration": true
+  },
+  {
+    "name": "missing action commit method",
+    "path": [
+      "actions",
+      "0",
+      "commit"
+    ],
+    "valid": false,
+    "value": "no_such_method",
+    "registration": true
+  },
+  {
+    "name": "read action commit",
+    "path": [
+      "methods",
+      "send",
+      "class"
+    ],
+    "valid": false,
+    "value": "read",
+    "registration": true
+  },
+  {
+    "name": "two actions claim one commit",
+    "path": [
+      "actions"
+    ],
+    "valid": false,
+    "value": [
+      {
+        "id": "glyph.send",
+        "title": "Send note",
+        "description": "Send to the selected recipient.",
+        "reversible": false,
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "preview": "plan",
+        "commit": "send",
+        "input": {
+          "type": "object"
+        },
+        "output": {
+          "type": "object"
+        }
+      },
+      {
+        "id": "glyph.resend",
+        "title": "Resend note",
+        "description": "Send the note again.",
+        "reversible": false,
+        "effects": [
+          "notify"
+        ],
+        "preview": "plan",
+        "commit": "send",
+        "input": {
+          "type": "object"
+        },
+        "output": {
+          "type": "object"
+        }
+      }
+    ],
+    "registration": true
+  },
+  {
+    "name": "two methods commit one plan",
+    "path": [
+      "methods",
+      "resend"
+    ],
+    "valid": false,
+    "value": {
+      "class": "send",
+      "commits": "plan",
+      "operations": [
+        "notes.resend"
+      ]
+    },
+    "registration": true
+  },
+  {
+    "name": "metered read commit pair",
+    "path": [
+      "methods"
+    ],
+    "valid": true,
+    "value": {
+      "list": {
+        "class": "read",
+        "operations": [
+          "notes.list"
+        ],
+        "accounts": "optional"
+      },
+      "plan": {
+        "class": "read",
+        "plans": true
+      },
+      "send": {
+        "class": "send",
+        "effect": "ask",
+        "commits": "plan",
+        "operations": [
+          "notes.send"
+        ]
+      },
+      "plan_remove": {
+        "class": "read",
+        "plans": true
+      },
+      "remove": {
+        "class": "delete",
+        "commits": "plan_remove",
+        "operations": [
+          "notes.remove"
+        ]
+      },
+      "status": {
+        "class": "read",
+        "accounts": "none"
+      },
+      "probe": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "account.get"
+        ]
+      },
+      "plan_query": {
+        "class": "read",
+        "plans": true
+      },
+      "run_query": {
+        "class": "read",
+        "effect": "ask",
+        "commits": "plan_query"
+      }
+    }
+  },
+  {
+    "name": "reserved __proto__ in extension",
+    "path": [
+      "x-sample",
+      "__proto__"
+    ],
+    "valid": false,
+    "value": {
+      "polluted": true
+    },
+    "registration": true
+  },
+  {
+    "name": "reserved __proto__ in source input",
+    "path": [
+      "sources",
+      "0",
+      "input"
+    ],
+    "valid": false,
+    "value": {
+      "source": "messages",
+      "__proto__": {
+        "polluted": true
+      }
+    },
+    "registration": true
+  },
+  {
+    "name": "reserved __proto__ in options properties",
+    "path": [
+      "options",
+      "properties",
+      "__proto__"
+    ],
+    "valid": false,
+    "value": {
+      "title": "Bad",
+      "type": "string"
+    },
+    "registration": true
+  },
+  {
+    "name": "reserved __proto__ in action input",
+    "path": [
+      "actions",
+      "0",
+      "input",
+      "properties",
+      "__proto__"
+    ],
+    "valid": false,
+    "value": {
+      "title": "Bad",
+      "type": "string"
+    },
+    "registration": true
+  },
+  {
+    "name": "nonfinite extension",
+    "path": [
+      "x-sample",
+      "ratio"
+    ],
+    "valid": false,
+    "nonfinite": "Infinity",
+    "registration": true
+  },
+  {
+    "name": "nonfinite nested extension",
+    "path": [
+      "x-sample",
+      "🌍",
+      "0"
+    ],
+    "valid": false,
+    "nonfinite": "NaN",
+    "registration": true
+  },
+  {
+    "name": "nonfinite source service",
+    "path": [
+      "sources",
+      "0",
+      "service",
+      "id"
+    ],
+    "valid": false,
+    "nonfinite": "-Infinity",
+    "registration": true
+  },
+  {
+    "name": "nonfinite options schema",
+    "path": [
+      "options",
+      "properties",
+      "access",
+      "x-limit"
+    ],
+    "valid": false,
+    "nonfinite": "Infinity",
+    "registration": true
+  },
+  {
+    "name": "wildcard MCP declaration",
+    "path": [
+      "methods",
+      "mcp:*"
+    ],
+    "valid": true,
+    "value": {
+      "class": "read"
+    }
+  },
+  {
+    "name": "concrete MCP declaration",
+    "path": [
+      "methods",
+      "mcp:list_files"
+    ],
+    "valid": true,
+    "value": {
+      "class": "read",
+      "description": "List files.",
+      "input": {
+        "type": "object"
+      }
+    }
+  },
+  {
+    "name": "wildcard MCP plan",
+    "path": [
+      "methods",
+      "mcp:*"
+    ],
+    "valid": false,
+    "value": {
+      "class": "read",
+      "plans": true
+    },
+    "registration": true
+  },
+  {
+    "name": "concrete MCP plan",
+    "path": [
+      "methods",
+      "mcp:list_files"
+    ],
+    "valid": false,
+    "value": {
+      "class": "read",
+      "plans": true
+    },
+    "registration": true
+  },
+  {
+    "name": "wildcard MCP commit edge",
+    "path": [
+      "methods",
+      "mcp:*"
+    ],
+    "valid": false,
+    "value": {
+      "class": "send",
+      "commits": "plan"
+    },
+    "registration": true
+  },
+  {
+    "name": "concrete MCP commit edge",
+    "path": [
+      "methods",
+      "mcp:list_files"
+    ],
+    "valid": false,
+    "value": {
+      "class": "send",
+      "commits": "plan"
+    },
+    "registration": true
+  }
+]

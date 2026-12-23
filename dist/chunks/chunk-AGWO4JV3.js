@@ -12,6 +12,9 @@ import {
   strictObject,
   string
 } from "./chunk-S5NTRWWY.js";
+import {
+  MANIFEST_VERSION
+} from "./chunk-3J5WAT7A.js";
 
 // src/presentation/schema.ts
 var line = (max) => string().min(1).max(max).regex(/^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/u).refine((s) => s.trim() === s);
@@ -36,7 +39,7 @@ var presentation = strictObject({
 });
 var PRESENTATION_SCHEMA = validator("presentation.v1", presentation);
 var projection = object({
-  version: literal(1),
+  version: literal(MANIFEST_VERSION),
   plugin: object({
     name,
     title: line(80),

@@ -200,7 +200,7 @@ interface PluginHostModule {
 /** The entry the real OpenCode resolver names, or a refusal: `./server` then `.`, never `main` or `dist/index.js`. */
 export async function pluginEntry(directory: string): Promise<{ readonly entry: string; readonly module: unknown }> {
   const host = await load<PluginHostModule>(PLUGIN_HOST)
-  if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.4 as a devDependency, and run T1 again")
+  if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.6 as a devDependency, and run T1 again")
   const resolved = host.resolve({ directory })
   if (resolved.server === undefined) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, "add an exports[\"./server\"] entry or an index.js to the plugin")
   return { entry: resolved.server, module: await host.load(resolved.server) }
@@ -247,7 +247,7 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
   }
   const sdk = await load<SdkModule>(SDK)
   if (sdk === undefined) {
-    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.6.4")
+    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.6.6")
   }
 
   const tools: RecordedTool[] = []

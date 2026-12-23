@@ -70,6 +70,14 @@ confirmation a scope needs.
 | `facts` | typed facts the source already holds in code: `commitment`, `person.attribute`, `meeting.attended` |
 | `signal` | structured metadata for a `kind: "signal"` event: `schema?`, `subject` (`{ type, id, label? }`), `condition`, `severity` (`info`, `watch` or `act`), `metrics?`, `confidence?`, `provenance?`, `artifactRef?` and `recipients?` |
 
+An actor id in the source's declared `identityService` scheme carries the provider subject after the first colon,
+preserving every opaque byte, such as `provider:urn:example:123`. Addresses remain addresses: a `mailto:` or `email:`
+actor is an observed address and never a verified provider subject, while an address mislabelled with the provider
+scheme, an email-basis identity claiming that scheme, or an empty or malformed subject is an invalid declared subject.
+A source that declares no `identityService` stays address-only. For a source that opts in, conformance requires at
+least one genuine provider subject across its accepted pages, permits legal address-only observations on other pages,
+and refuses every invalid declared subject in the provider scheme even alongside a valid one.
+
 A `signal` event carries `signal` metadata and another kind carries none. The vocabulary stays opaque and generic:
 `condition` names a computed condition, `subject` names what it is about, and `metrics` cites scalar measures
 (`{ name, value, unit?, baseline?, delta?, window?, at? }`). `confidence` may state `value`, `lower`, `upper`,

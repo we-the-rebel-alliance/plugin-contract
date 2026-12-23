@@ -1,16 +1,16 @@
-/** A valid v0 manifest, and a mutable copy for one test's change. */
+/** A valid v2 manifest, and a mutable copy for one test's change. */
 import { manifestHash } from "../../src/manifest.ts"
 
 export function manifest(change: (value: any) => void = () => {}): any {
   const value = {
-    version: 1,
+    version: 2,
     plugin: {
       name: "demo",
       title: "Demo",
       summary: "A demo connector, for tests.",
       vendor: { id: "demo", name: "Demo", domain: "demo.example" },
       icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
-      host: { opencode: ">=2.5.1 <2.7.0", tested: ["2.6.4"] },
+      host: { opencode: "2.6.6", tested: ["2.6.6"] },
     },
     accounts: {
       via: "integration",
@@ -41,7 +41,7 @@ export function manifest(change: (value: any) => void = () => {}): any {
     sources: [
       {
         id: "demo.messages",
-        kind: "events",
+        kind: "events", category: "chat",
         reads: "message",
         method: "events_list",
         input: { source: "messages" },
@@ -61,7 +61,7 @@ export function manifest(change: (value: any) => void = () => {}): any {
       },
       {
         id: "demo.channels",
-        kind: "snapshot",
+        kind: "snapshot", category: "chat", private: false,
         output: "list",
         method: "list_channels",
         service: { id: "demo.chat", label: "Chat" },
@@ -72,7 +72,7 @@ export function manifest(change: (value: any) => void = () => {}): any {
     actions: [
       {
         id: "demo.messages.send",
-        effect: "notify",
+        effects: ["notify"], title: "Save", description: "Save the changes.", reversible: false,
         preview: "plan_send",
         commit: "send_message",
         input: { type: "object", additionalProperties: true },
@@ -121,7 +121,7 @@ export function withChannels(change: (value: any) => void = () => {}): any {
   return manifest((m) => {
     m.sources[1] = {
       id: "demo.channels",
-      kind: "snapshot",
+      kind: "snapshot", category: "chat", private: false,
       output: "x-demo/channels",
       outputSchema: structuredClone(CHANNELS_SCHEMA),
       method: "list_channels",

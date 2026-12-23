@@ -2,33 +2,61 @@
 import {
   DEFAULT_SERVICE_BRIDGE_SYMBOL,
   serviceTicket
-} from "./chunk-SR2KYDFQ.js";
+} from "./chunk-BRLCACQJ.js";
 import {
   verifyGrant
 } from "./chunk-5CW3WLJK.js";
 import {
   acceptAnswer
-} from "./chunk-S4IRQNFM.js";
+} from "./chunk-YF5HWUZW.js";
 import {
   effectFor,
   evaluate,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-PZK3MQA2.js";
+} from "./chunk-D4RGZJJ7.js";
 import {
+  ACCOUNT_STATES,
+  IDENTITY_MAX,
+  REASON_MAX,
+  SHORTFALL_FIXES,
+  defaultEventLogPath
+} from "./chunk-VV6RAEBH.js";
+import {
+  ACCOUNT_CATALOGUE,
+  CONTRACT_CATALOGUES,
+  CORE_CATALOGUE,
+  PLUGIN_CATALOGUE,
   canonicalJson as canonicalJson2,
+  validateBrickCatalogue,
+  validateEvent,
+  verifyAuditChain
+} from "./chunk-TW3OPT3Q.js";
+import {
+  DEFAULT_RESOURCE_TOKEN_SYMBOL,
+  aliasProblem,
+  isAlias,
+  resourceToken
+} from "./chunk-7LRTS24T.js";
+import {
+  isTraceparent
+} from "./chunk-WQKJFZFP.js";
+import {
+  canonicalJson,
   maxBytesOf,
   methodAccounts,
-  readInstalledManifest,
-  resolveSourceCategory
-} from "./chunk-RZ4ULITW.js";
+  readInstalledManifest
+} from "./chunk-UPT5QXMC.js";
 import {
   paramSchemaProblems
 } from "./chunk-SRWXWC45.js";
 import {
   checkOutput
-} from "./chunk-AS3IUVQX.js";
+} from "./chunk-LJTGBZTO.js";
+import {
+  fromJSONSchema
+} from "./chunk-S5NTRWWY.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -42,36 +70,10 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-VJVCF4DZ.js";
+} from "./chunk-57TLBAIE.js";
 import {
-  ACCOUNT_STATES,
-  IDENTITY_MAX,
-  REASON_MAX,
-  SHORTFALL_FIXES,
-  defaultEventLogPath
-} from "./chunk-NLUAUE3G.js";
-import {
-  ACCOUNT_CATALOGUE,
-  CONTRACT_CATALOGUES,
-  CORE_CATALOGUE,
-  PLUGIN_CATALOGUE,
-  canonicalJson,
-  validateBrickCatalogue,
-  validateEvent,
-  verifyAuditChain
-} from "./chunk-TW3OPT3Q.js";
-import {
-  DEFAULT_RESOURCE_TOKEN_SYMBOL,
-  aliasProblem,
-  isAlias,
-  resourceToken
-} from "./chunk-ZC6XAFWO.js";
-import {
-  isTraceparent
-} from "./chunk-WQKJFZFP.js";
-import {
-  fromJSONSchema
-} from "./chunk-S5NTRWWY.js";
+  secretKinds
+} from "./chunk-LK5ZUGIF.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
@@ -80,10 +82,7 @@ import {
   SERVICE_PROTOCOL,
   SOURCE_CATEGORIES,
   hostInRange
-} from "./chunk-LHSSMKLR.js";
-import {
-  secretKinds
-} from "./chunk-LK5ZUGIF.js";
+} from "./chunk-3J5WAT7A.js";
 
 // src/conformance.ts
 import { resolve as resolve2 } from "node:path";
@@ -183,6 +182,89 @@ function accountFindings(manifest, recorded, options = {}) {
 // src/internal/conformance/actions.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var PREVIEW_KEYS = ["output", "reaches", "changes", "cost", "trust"];
+var UNDO_KEYS = ["action", "observer", "input", "before", "after", "restored"];
+function evidence(value) {
+  if (value === null || value === void 0) return void 0;
+  if (typeof value === "string") {
+    if (value.trim().length === 0) return void 0;
+  } else if (typeof value === "number") {
+    if (!Number.isFinite(value)) return void 0;
+  } else if (typeof value === "boolean") {
+  } else if (Array.isArray(value)) {
+    if (value.length === 0) return void 0;
+  } else if (plain(value)) {
+    if (Object.keys(value).length === 0) return void 0;
+  } else return void 0;
+  try {
+    return canonicalJson(value);
+  } catch {
+    return void 0;
+  }
+}
+function undoProofFindings(manifest, action, proof) {
+  const findings = [];
+  const path = "fixtures/conformance.json";
+  const fail = (message, fix) => {
+    findings.push(error("actions.undo", message, { path, ...fix === void 0 ? {} : { fix } }));
+  };
+  if (!plain(proof)) {
+    fail(`${action.id}'s undo proof is not an object`, `Record { "action", "observer", "before", "after", "restored" } for ${action.id}.`);
+    return findings;
+  }
+  const record = proof;
+  for (const key of Object.keys(record)) {
+    if (!UNDO_KEYS.includes(key)) fail(`${action.id}'s undo proof carries ${key}, which is not one of ${UNDO_KEYS.join(", ")}`);
+  }
+  const declaredUndo = action.undo;
+  if (typeof declaredUndo !== "string" || !manifest.actions.some((other) => other.id === declaredUndo)) {
+    fail(`${action.id} declares no declared undo action to bind its proof to`, `Declare undo as another action id on ${action.id}.`);
+  } else if (record["action"] !== declaredUndo) {
+    fail(
+      `${action.id}'s undo proof names ${typeof record["action"] === "string" ? `"${record["action"]}"` : "no action"}, and its declared undo action is "${declaredUndo}"`,
+      `Record the proof against ${declaredUndo}, the action's declared undo action.`
+    );
+  } else if (declaredUndo === action.id) {
+    fail(`${action.id}'s undo proof names itself, not another action`, `Declare a separate undo action for ${action.id}.`);
+  }
+  const observer = record["observer"];
+  if (typeof observer !== "string" || observer.length === 0) {
+    fail(`${action.id}'s undo proof names no observer read method`, "Name a declared read method that observed the state independently.");
+  } else {
+    const undoAction = typeof declaredUndo === "string" ? manifest.actions.find((other) => other.id === declaredUndo) : void 0;
+    const excluded = new Set(
+      [action.preview, action.commit, undoAction?.preview, undoAction?.commit].filter((name) => typeof name === "string")
+    );
+    const method = Object.hasOwn(manifest.methods, observer) ? manifest.methods[observer] : void 0;
+    if (observer.startsWith("mcp:") || method === void 0) {
+      fail(`${action.id}'s undo proof observer "${observer}" is not a declared callable read method`, "Name an own declared method that observes the restored state through a read.");
+    } else if (method.class !== "read" || method.plans === true || method.commits !== void 0) {
+      fail(`${action.id}'s undo proof observer "${observer}" is not a plain read method`, "Use a read method with no plan and no commit for the independent observation.");
+    } else if (excluded.has(observer)) {
+      fail(`${action.id}'s undo proof observer "${observer}" is one of the action's own methods, not an independent observation`, "Observe the state through a separate declared read method.");
+    }
+  }
+  if (record["input"] !== void 0 && !plain(record["input"])) {
+    fail(`${action.id}'s undo proof input must be an object when present`, "Pass the observer's input as an object, or omit it.");
+  }
+  const observations = /* @__PURE__ */ new Map();
+  for (const field2 of ["before", "after", "restored"]) {
+    if (!Object.hasOwn(record, field2)) {
+      fail(`${action.id}'s undo proof has no ${field2} observation`, "Record non-empty JSON evidence observed before the action, after the action and after its declared undo action.");
+      continue;
+    }
+    const text = evidence(record[field2]);
+    if (text === void 0) fail(`${action.id}'s undo proof ${field2} observation is not non-empty JSON evidence`, "Record the state the observer actually answered; empty or absent values prove nothing.");
+    else observations.set(field2, text);
+  }
+  if (observations.size === 3) {
+    const before = observations.get("before");
+    const after = observations.get("after");
+    const restored = observations.get("restored");
+    if (after === before) fail(`${action.id}'s undo proof observed no change after the action commit: after equals before`, "Observe the committed change before testing the undo action.");
+    if (restored !== before) fail(`${action.id}'s undo proof observations after the undo action do not equal the state before the action`, "Run the exact declared undo action and observe the restored state independently.");
+  }
+  return findings;
+}
 function actionFindings(manifest, recorded, options = {}) {
   const findings = [];
   const byId = new Map((recorded ?? []).map((entry) => [entry.id, entry]));
@@ -191,8 +273,22 @@ function actionFindings(manifest, recorded, options = {}) {
     findings.push(error("actions.declared", `the fixture records the action ${entry.id}, which capabilities.actions does not declare`, { path: "fixtures/conformance.json" }));
   }
   for (const action of manifest.actions) {
-    if (action.effect === "local") continue;
     const recording = byId.get(action.id);
+    if (action.reversible) {
+      if (recording?.undo === void 0) {
+        findings.push(
+          options.record === true ? warning("actions.recorded", `${action.id} records no undo proof yet`, { path: "fixtures/conformance.json" }) : error("actions.undo", `${action.id} is reversible and records no undo proof of its declared undo action ${action.undo ?? "(none)"}`, {
+            path: "fixtures/conformance.json",
+            fix: "Record the action and its declared undo action with an independent before, after and restored observation."
+          })
+        );
+      } else {
+        findings.push(...undoProofFindings(manifest, action, recording.undo));
+      }
+    } else if (recording?.undo !== void 0) {
+      findings.push(error("actions.undo", `${action.id} records an undo proof and is not reversible`, { path: "fixtures/conformance.json" }));
+    }
+    if (action.effects.includes("local")) continue;
     if (recording?.preview?.answer === void 0) {
       findings.push(
         options.record === true ? warning("actions.recorded", `${action.id} records no preview yet`, { path: "fixtures/conformance.json" }) : error("actions.recorded", `${action.id} records no preview, so nothing shows what its preview answers`, {
@@ -10961,40 +11057,11 @@ function declarationFindings(installed) {
         }
       }
     }
-    if (source.category !== void 0) {
-      if (SOURCE_CATEGORIES.includes(source.category) === false) {
-        findings.push(
-          error("sources.category", `${source.id} declares category ${JSON.stringify(source.category)}, which the contract does not define`, {
-            path: `capabilities.sources.${source.id}.category`,
-            fix: `Set category to one of ${SOURCE_CATEGORIES.join(", ")}.`
-          })
-        );
-      }
-    } else {
-      const resolved = resolveSourceCategory(source);
-      if (!resolved.ok && resolved.reason === "ambiguous") {
-        findings.push(
-          warning(
-            "sources.category",
-            `${source.id} matches multiple categories (${resolved.candidates.join(", ")}) and declares no category`,
-            {
-              path: `capabilities.sources.${source.id}.category`,
-              fix: `Declare category explicitly on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`
-            }
-          )
-        );
-      } else if (!resolved.ok && source.kind === "events") {
-        findings.push(
-          warning(
-            "sources.category",
-            `${source.id} reads ${source.reads} and has no declared or derivable category`,
-            {
-              path: `capabilities.sources.${source.id}.category`,
-              fix: `Declare category on ${source.id} using one of ${SOURCE_CATEGORIES.join(", ")}.`
-            }
-          )
-        );
-      }
+    if (!SOURCE_CATEGORIES.includes(source.category)) {
+      findings.push(error("sources.category", `${source.id} requires a declared category`, {
+        path: `capabilities.sources.${source.id}.category`,
+        fix: `Set category to one of ${SOURCE_CATEGORIES.join(", ")}.`
+      }));
     }
   }
   for (const action of manifest.actions) previewFindings(manifest, action, findings);
@@ -11103,7 +11170,7 @@ function kidOf(token) {
 }
 async function grantFindings(manifest, recorded, options = {}) {
   const findings = [];
-  const nonLocal = manifest.actions.filter((action) => action.effect !== "local");
+  const nonLocal = manifest.actions.filter((action) => !action.effects.includes("local"));
   if (nonLocal.length === 0) return findings;
   if (recorded === void 0 || (recorded.cases ?? []).length === 0) {
     findings.push(
@@ -11242,7 +11309,7 @@ async function waitForActivation(options) {
 var PSYCHOSCRIPT_PIN = Object.freeze({
   npm: "0.20.0",
   rust: "0.9.0",
-  opencode: "2.6.4"
+  opencode: "2.6.6"
 });
 var PSYCHOSCRIPT_CONFINEMENT = Object.freeze({
   blockedGlobals: Object.freeze("fetch fs process Bun require import eval Function globalThis".split(" ")),
@@ -11428,7 +11495,7 @@ async function load(specifier) {
 }
 async function pluginEntry(directory) {
   const host = await load(PLUGIN_HOST);
-  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.4 as a devDependency, and run T1 again");
+  if (host === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.6 as a devDependency, and run T1 again");
   const resolved = host.resolve({ directory });
   if (resolved.server === void 0) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, 'add an exports["./server"] entry or an index.js to the plugin');
   return { entry: resolved.server, module: await host.load(resolved.server) };
@@ -11469,7 +11536,7 @@ async function createHost(options) {
   }
   const sdk = await load(SDK);
   if (sdk === void 0) {
-    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.6.4");
+    return emptyRun(options, loaded.entry, "the conformance host cannot load @opencode/sdk 2.6.6");
   }
   const tools = [];
   const toolExecutors = /* @__PURE__ */ new Map();
@@ -11778,13 +11845,13 @@ function renderCapabilities(manifest) {
   for (const [method, item] of Object.entries(manifest.methods)) {
     methods.push(`| \`${cell(method)}\` | ${cell(item.class)} | ${item.accounts ?? "none"} | ${list(item.operations)} |`);
   }
-  const sources = ["| Source | Kind | Reads or output | Method | Cost |", "|---|---|---|---|---|"];
+  const sources = ["| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |", "|---|---|---|---|---|---|---|---|"];
   for (const source of manifest.sources) {
-    sources.push(`| \`${cell(source.id)}\` | ${source.kind} | \`${cell(source.kind === "events" ? source.reads : source.output)}\` | \`${cell(source.method)}\` | ${source.cost.class} |`);
+    sources.push(`| \`${cell(source.id)}\` | ${source.kind} | \`${cell(source.kind === "events" ? source.reads : source.output)}\` | \`${cell(source.method)}\` | ${source.category} | ${source.private} | ${list(source.operations)} | ${source.cost.class} |`);
   }
-  const actions = ["| Action | Effect | Preview | Commit |", "|---|---|---|---|"];
+  const actions = ["| Action | Effects | Preview | Commit |", "|---|---|---|---|"];
   for (const action of manifest.actions) {
-    actions.push(`| \`${cell(action.id)}\` | ${action.effect} | \`${cell(action.preview)}\` | \`${cell(action.commit)}\` |`);
+    actions.push(`| \`${cell(action.id)}\` | ${action.effects.join(", ")} | \`${cell(action.preview)}\` | \`${cell(action.commit)}\` |`);
   }
   const events = Object.keys(manifest.events);
   return [
@@ -12139,10 +12206,10 @@ function staticFindings(directory, manifest, options = {}) {
     if (known(method)) continue;
     findings.push(error("T0.tools", `the namespace line names the tool ${name}_${method}, which capabilities.methods does not declare`, { path: "src/index.ts" }));
   }
-  const evidence = pinnedEvidence(directory);
+  const evidence2 = pinnedEvidence(directory);
   for (const [method, item] of Object.entries(manifest.methods)) {
     if (item.pinned !== true) continue;
-    const reason = evidence[method];
+    const reason = evidence2[method];
     if (typeof reason === "string" && reason.trim() !== "") continue;
     findings.push(
       (options.record === true ? warning : error)("T0.pinned", `${method} is pinned, and nothing declares the session data that shows most sessions call it`, {
@@ -12403,7 +12470,7 @@ function auditCoverageFindings(manifest, events, principal) {
       }
       const expectedGrants = principal.grants !== null && principal.grants !== void 0 && principal.grants.length > 0 ? principal.grants.map((grant) => ({ grant_id: grant.grantId, grant_rev: grant.grantRev })) : principal.grantId !== null && principal.grantId !== void 0 ? [{ grant_id: principal.grantId, grant_rev: principal.grantRev ?? 0 }] : null;
       const actualGrants = row.grants === null || row.grants === void 0 ? null : row.grants.map((grant) => ({ grant_id: grant.grant_id, grant_rev: grant.grant_rev }));
-      if (canonicalJson(actualGrants) !== canonicalJson(expectedGrants)) {
+      if (canonicalJson2(actualGrants) !== canonicalJson2(expectedGrants)) {
         findings.push(
           error("T1.telemetry", `audit.record@1 grants do not match the host-asserted principal grant bindings`, {
             path: "telemetry",
@@ -12619,6 +12686,7 @@ async function principalCaseFindings(directory, manifest, host, pluginOptions, c
 }
 
 // src/internal/conformance/host.ts
+var SUPPORTED_HOST = "2.6.6";
 var UNSUPPORTED_HOST = "2.7.0";
 var nodeMajor = Number(process.versions.node.split(".")[0]);
 function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = process.versions.bun ?? null) {
@@ -12643,7 +12711,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
           findings: [
             error("T1.unsupported-host", `OpenCode ${host} is outside ${OPENCODE_RANGE}, and the plugin ${refused.failure === void 0 ? "started" : `failed with "${refused.failure}"`} instead of refusing with HOST_UNTESTED`, {
               path: "capabilities.plugin.host",
-              fix: "Refuse an untested host with HOST_UNTESTED and a next step, unless options.allowUntestedHost is true."
+              fix: "Refuse an untested host with HOST_UNTESTED and a next step, without an override."
             })
           ]
         };
@@ -12669,7 +12737,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
       return {
         run,
         findings: [
-          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.4 as a devDependency and run T1 again.` })
+          dependency === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.6 as a devDependency and run T1 again.` })
         ]
       };
     }
@@ -12772,7 +12840,7 @@ function methodFindings(manifest, run) {
 }
 function sameJson(left, right) {
   try {
-    return canonicalJson2(left) === canonicalJson2(right);
+    return canonicalJson(left) === canonicalJson(right);
   } catch {
     return false;
   }
@@ -13175,7 +13243,7 @@ function statusFindings(manifest, version, answer, aliases) {
     for (const key of Object.keys(host)) if (!HOST_KEYS.includes(key)) findings.push(error("status.host", `status.host carries ${key}, which contract \xA711 does not define`, { path: "fixtures/conformance.json" }));
     if (typeof host["version"] !== "string" || host["version"].length === 0) findings.push(error("status.host", "status.host.version must name the OpenCode release it ran on", { path: "fixtures/conformance.json" }));
     if (host["range"] !== OPENCODE_RANGE) findings.push(error("status.host", `status.host.range is ${JSON.stringify(host["range"])}, and the manifest's is ${OPENCODE_RANGE}`, { path: "fixtures/conformance.json" }));
-    if (!Array.isArray(host["tested"]) || host["tested"].length === 0 || host["tested"].some((tested) => typeof tested !== "string")) findings.push(error("status.host", "status.host.tested must list the releases CI ran", { path: "fixtures/conformance.json" }));
+    if (!Array.isArray(host["tested"]) || JSON.stringify(host["tested"]) !== JSON.stringify(manifest.plugin.host.tested)) findings.push(error("status.host", "status.host.tested must list the releases CI ran", { path: "fixtures/conformance.json" }));
   }
   const accounts = answer["accounts"];
   if (!Array.isArray(accounts)) findings.push(error("status.accounts", "status.accounts must be a list, one entry per alias", { path: "fixtures/conformance.json" }));
@@ -13703,8 +13771,9 @@ function eventsFindings(options) {
   }
   const hashes = /* @__PURE__ */ new Map();
   let sawThumbnail = false;
-  const service = typeof source.service === "string" ? source.service : void 0;
+  const service = source.identityService;
   let sawService = false;
+  const invalidSubjects = [];
   for (const [index, item] of cases.entries()) {
     const where = `events_list(${item.name ?? `case ${index + 1}`})`;
     const refusal = codesOf(item.expect);
@@ -13720,6 +13789,9 @@ function eventsFindings(options) {
     }
     const answer = item.answer;
     const input = item.input ?? {};
+    if (service !== void 0) {
+      for (const problem of declaredSubjectProblems(answer, service)) invalidSubjects.push(`${where}: ${problem}`);
+    }
     const asked = input["thumbnails"] === true;
     if (asked && source.thumbnails !== true) {
       findings.push(error("pages.thumbnail", `${where} asks for thumbnails, and ${source.id} does not declare thumbnails`, { path: `capabilities.sources.${source.id}.thumbnails`, fix: "Declare thumbnails: true and urlHosts, or stop asking." }));
@@ -13738,7 +13810,7 @@ function eventsFindings(options) {
     }
     if (!plain6(answer)) continue;
     const page = answer;
-    if (service !== void 0 && !sawService) sawService = page.events.some((event) => carriesScheme(event, `${service}:`));
+    if (service !== void 0 && page.events.some((event) => carriesProviderSubject(event, service))) sawService = true;
     const requestedAccount = typeof input["account"] === "string" ? input["account"] : void 0;
     if (requestedAccount !== void 0 && page.account !== requestedAccount) findings.push(error("pages.account", `${where} was read for ${requestedAccount} and names ${page.account}`, { path: "fixtures/conformance.json" }));
     if (page.plugin !== void 0 && page.plugin !== plugin) findings.push(error("pages.plugin", `${where} names the plugin ${page.plugin}, not ${plugin}`, { path: "fixtures/conformance.json" }));
@@ -13777,21 +13849,76 @@ function eventsFindings(options) {
   if (source.thumbnails === true && !sawThumbnail) {
     findings.push(warning("pages.thumbnail", `${source.id} declares thumbnails, and no recorded page carries one`, { path: "fixtures/conformance.json", fix: "Record one page with thumbnails: true, or stop declaring them." }));
   }
-  findings.push(...serviceFindings(source, service, sawService));
+  findings.push(...serviceFindings(source, service, sawService, invalidSubjects));
   return findings;
 }
-function serviceFindings(source, service, sawService) {
-  if (service === void 0 || sawService) return [];
-  return [
-    error("sources.service", `${source.id} declares the identity service ${service}, and no accepted page carries an actor id in the ${service}: scheme`, {
-      path: `capabilities.sources.${source.id}.service`,
-      fix: `Record a page whose actors carry a ${service}: id or identity, or remove the declaration so the source stays address-only.`
-    })
-  ];
+function serviceFindings(source, service, sawService, invalidSubjects) {
+  if (service === void 0) return [];
+  const path = `capabilities.sources.${source.id}.identityService`;
+  const invalid = [...new Set(invalidSubjects)];
+  if (invalid.length > 0) {
+    const sample = invalid.slice(0, 3).join("; ");
+    const more = invalid.length > 3 ? ` and ${invalid.length - 3} more` : "";
+    return [
+      error("sources.service", `${source.id} declares the identity service ${service} and records an invalid ${service}: subject: ${sample}${more}`, {
+        path,
+        fix: `Record genuine ${service}: provider subjects and keep address observations in their address scheme, or remove the declaration so the source stays address-only.`
+      })
+    ];
+  }
+  if (!sawService) {
+    return [
+      error("sources.service", `${source.id} declares the identity service ${service}, and no accepted page carries a valid ${service}: provider subject`, {
+        path,
+        fix: `Record a page whose actors carry a valid ${service}: provider subject, or remove the declaration so the source stays address-only.`
+      })
+    ];
+  }
+  return [];
 }
-function carriesScheme(event, scheme) {
-  const inScheme = (id) => typeof id === "string" && id.startsWith(scheme) && id.length > scheme.length;
-  return event.actors.some((actor) => inScheme(actor.id) || (actor.identities ?? []).some((identity) => inScheme(identity.id)));
+var ADDRESS_SUBJECT = /^(?:mailto|email|tel|domain|http|https):/i;
+var EMAIL_SUBJECT = /^[^@\s]+@[^@\s]+$/;
+var ADDRESS_BASIS = /e-?mail|mail/i;
+function providerSubject(id, scheme) {
+  if (typeof id !== "string" || !id.startsWith(`${scheme}:`)) return void 0;
+  return id.slice(scheme.length + 1);
+}
+function subjectProblem(subject, basis) {
+  if (subject.length === 0) return "has an empty provider subject";
+  if (/[\s\u0000-\u001f\u007f]/.test(subject)) return "has a malformed provider subject";
+  if (ADDRESS_SUBJECT.test(subject) || EMAIL_SUBJECT.test(subject)) return "is an address mislabelled as a provider subject";
+  if (basis !== void 0 && (typeof basis !== "string" || ADDRESS_BASIS.test(basis))) return "claims an email basis in the declared provider scheme";
+  return void 0;
+}
+function declaredSubjectProblems(answer, service) {
+  const problems = [];
+  const inspect = (id, basis, where) => {
+    const subject = providerSubject(id, service);
+    if (subject === void 0) return;
+    const problem = subjectProblem(subject, basis);
+    if (problem !== void 0) problems.push(`${where} ${JSON.stringify(id)} ${problem}`);
+  };
+  for (const [eventIndex, event] of eventsOf(answer).entries()) {
+    const actors = Array.isArray(event["actors"]) ? event["actors"].filter(plain6) : [];
+    for (const [actorIndex, actor] of actors.entries()) {
+      inspect(actor["id"], void 0, `events[${eventIndex}].actors[${actorIndex}].id`);
+      const identities = Array.isArray(actor["identities"]) ? actor["identities"].filter(plain6) : [];
+      for (const [identityIndex, identity] of identities.entries()) {
+        inspect(identity["id"], identity["basis"], `events[${eventIndex}].actors[${actorIndex}].identities[${identityIndex}].id`);
+      }
+    }
+  }
+  return problems;
+}
+function carriesProviderSubject(event, scheme) {
+  return event.actors.some((actor) => {
+    const own = providerSubject(actor.id, scheme);
+    if (own !== void 0 && subjectProblem(own) === void 0) return true;
+    return (actor.identities ?? []).some((identity) => {
+      const subject = providerSubject(identity.id, scheme);
+      return subject !== void 0 && subjectProblem(subject, identity.basis) === void 0;
+    });
+  });
 }
 function gapFindings(source, item, page, cases) {
   const findings = [];
@@ -14027,25 +14154,28 @@ async function runConformance(pluginDir, options = {}) {
   if (fixture?.resourceToken !== void 0) checks.add("T1.claim-contract");
   if (manifest.audiences !== void 0 || fixture?.resourceToken !== void 0) checks.add("T1.resource-token-project");
   if (manifest.service !== void 0 || fixture?.service !== void 0) checks.add("T1.service-declarations");
-  const hosts = options.hosts ?? manifest.plugin.host.tested;
+  const hosts = options.hosts ?? [SUPPORTED_HOST];
   if (hosts.length === 0) {
-    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.5.1"], or run plugin-kit hosts.' }));
+    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.6.6"], or run plugin-kit hosts.' }));
   }
+  const identityRefused = findings.some((finding2) => finding2.level === "error" && finding2.id === "sources.service");
   let namespace;
-  for (const host of hosts) {
-    const inspection = await inspectHost(directory, manifest, host, {
-      ...aliases.length === 0 ? {} : { accounts: aliases },
-      ...fixture?.accounts?.real === true ? { realAccounts: true } : {},
-      ...typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {},
-      ...fixture?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: fixture.accounts.cursors[0] },
-      ...fixture?.rpc?.inputs === void 0 ? {} : { inputs: fixture.rpc.inputs },
-      ...fixture?.principals === void 0 ? {} : { principals: fixture.principals }
-    });
-    findings.push(...inspection.findings);
-    for (const check of inspection.checks ?? []) checks.add(check);
-    if (namespace === void 0 && inspection.run?.namespace !== void 0) namespace = inspection.run.namespace.description;
+  if (!identityRefused) {
+    for (const host of hosts) {
+      const inspection = await inspectHost(directory, manifest, host, {
+        ...aliases.length === 0 ? {} : { accounts: aliases },
+        ...fixture?.accounts?.real === true ? { realAccounts: true } : {},
+        ...typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {},
+        ...fixture?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: fixture.accounts.cursors[0] },
+        ...fixture?.rpc?.inputs === void 0 ? {} : { inputs: fixture.rpc.inputs },
+        ...fixture?.principals === void 0 ? {} : { principals: fixture.principals }
+      });
+      findings.push(...inspection.findings);
+      for (const check of inspection.checks ?? []) checks.add(check);
+      if (namespace === void 0 && inspection.run?.namespace !== void 0) namespace = inspection.run.namespace.description;
+    }
+    if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) findings.push(...await hostFindings(directory, manifest, UNSUPPORTED_HOST, aliases.length === 0 ? {} : { accounts: aliases }));
   }
-  if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) findings.push(...await hostFindings(directory, manifest, UNSUPPORTED_HOST, aliases.length === 0 ? {} : { accounts: aliases }));
   const recordedNamespace = namespace ?? fixture?.namespace;
   findings.unshift(...staticFindings(directory, manifest, { ...recordedNamespace === void 0 ? {} : { namespace: recordedNamespace }, record }));
   return { ok: isOk(findings), findings, ...checks.size === 0 ? {} : { checks: [...checks] } };

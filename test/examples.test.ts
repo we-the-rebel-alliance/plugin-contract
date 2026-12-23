@@ -77,12 +77,11 @@ describe("the examples", () => {
     }
   })
 
-  test("T0 is clean, and T1 loads each plugin on 2.6.4 (and 2.5.1 floor) and refuses 2.7.0 cleanly", { skip: skipHost, timeout: 240_000 }, async () => {
+  test("T0 is clean, and T1 loads each plugin on 2.6.6 and refuses 2.7.0 cleanly", { skip: skipHost, timeout: 240_000 }, async () => {
     for (const name of exampleNames) {
       const directory = join(root, "examples", name)
       assert.deepEqual(await t0(directory), [], name)
-      assert.deepEqual(await t1(directory, "2.6.4"), [], name)
-      assert.deepEqual(await t1(directory, "2.5.1"), [], name)
+      assert.deepEqual(await t1(directory, "2.6.6"), [], name)
       assert.deepEqual(await t1(directory, "2.7.0"), [], name)
     }
   })
@@ -154,7 +153,7 @@ describe("the examples", () => {
 
   test("T1 proves on the real host that a grant for one alias cannot reach another alias's tools", { skip: skipHost, timeout: 60_000 }, async () => {
     const directory = join(root, "examples", "mcp")
-    const inspection = await inspectHost(directory, manifestOf("mcp"), "2.6.4", { accounts: ["work", "personal"] })
+    const inspection = await inspectHost(directory, manifestOf("mcp"), "2.6.6", { accounts: ["work", "personal"] })
     assert.deepEqual(inspection.findings, [])
     assert.ok(inspection.checks?.includes("T1.grant-alias"), `the report names the check it ran: ${inspection.checks?.join(", ")}`)
     const asserted = (inspection.run?.asks ?? []).map((ask) => ask.action)
@@ -167,7 +166,7 @@ describe("the examples", () => {
     const directory = join(root, "examples", "integration")
     const run = await createHost({
       directory,
-      version: "2.6.4",
+      version: "2.6.6",
       pluginId: "harbour",
       options: { accounts: { work: {}, personal: {} } },
     })
@@ -243,7 +242,7 @@ describe("the examples", () => {
     const toolsModule = (await import(pathToFileURL(join(root, "examples", "tools", "handlers.js")).href)) as {
       createHandlers(parts: object): { status: { run(input: unknown, call: object): Promise<{ state: string; unguardedAgents: string[]; nextStep: unknown }> } }
     }
-    const toolsStatus = await toolsModule.createHandlers({ manifest: manifestOf("tools"), version: "0.0.0", hostVersion: "2.6.4" }).status.run(undefined, failing)
+    const toolsStatus = await toolsModule.createHandlers({ manifest: manifestOf("tools"), version: "0.0.0", hostVersion: "2.6.6" }).status.run(undefined, failing)
     assert.equal(toolsStatus.state, "error")
     assert.deepEqual(toolsStatus.unguardedAgents, [], "the list is unknown, and the state says so")
     assert.match(String(toolsStatus.nextStep), /the agent list is unavailable/)
@@ -258,7 +257,7 @@ describe("the examples", () => {
         manifest: manifestOf("mcp"),
         options: { accounts: { work: {}, personal: {} } },
         version: "0.0.0",
-        hostVersion: "2.6.4",
+        hostVersion: "2.6.6",
         accountProblems: [],
       })
       .status.run(undefined, failing)
@@ -312,7 +311,7 @@ describe("the examples", () => {
       manifest,
       options: { accounts: { work: {}, personal: {} } },
       version: "0.0.0",
-      hostVersion: "2.6.4",
+      hostVersion: "2.6.6",
       accountProblems: [],
     })
 
@@ -387,7 +386,7 @@ describe("the examples", () => {
         manifest: manifestOf(item.name),
         options: { accounts: { work: {}, personal: {} } },
         version: "0.0.0",
-        hostVersion: "2.6.4",
+        hostVersion: "2.6.6",
         accountProblems: [],
         state: {},
       })
@@ -442,7 +441,7 @@ describe("the examples", () => {
         manifest: withSourceMaxBytes(manifest, "harbour.notes", maxBytes),
         options: { accounts: { work: {}, personal: {} } },
         version: "0.0.0",
-        hostVersion: "2.6.4",
+        hostVersion: "2.6.6",
         accountProblems: [],
       })
     const page = await at(262_144).read_note.run({ external_id: "note-work-1" }, call("work"))
@@ -490,7 +489,7 @@ describe("the examples", () => {
         manifest: withSourceMaxBytes(manifest, "trellis.messages", maxBytes),
         options: { accounts: { work: {}, personal: {} } },
         version: "0.0.0",
-        hostVersion: "2.6.4",
+        hostVersion: "2.6.6",
         accountProblems: [],
       })
     const thread = "trellis-thread:C-RESEARCH:M-WORK-1"
@@ -528,7 +527,7 @@ describe("the examples", () => {
     const handlers = handlersModule.createHandlers({
       manifest: manifestOf("tools"),
       version: "0.0.0",
-      hostVersion: "2.6.4",
+      hostVersion: "2.6.6",
     })
 
     assert.deepEqual(await handlers.word_count.run({ text: "One two three." }, call("default")), { words: 3, characters: 14 })

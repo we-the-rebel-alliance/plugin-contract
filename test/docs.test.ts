@@ -109,7 +109,7 @@ const moduleOf = (entry: string): { readonly page: string; readonly source: stri
     ? { page: "reference/plugin-contract", source: join("src", "index.ts") }
     : { page: `reference/${entry.slice(2)}`, source: join("src", `${entry.slice(2)}.ts`) }
 const modules = Object.keys(pkg.exports)
-  .filter((entry) => entry === "." || (entry.startsWith("./") && entry !== "./package.json"))
+  .filter((entry) => entry === "." || (entry.startsWith("./") && !entry.endsWith(".json")))
   .map(moduleOf)
   .sort((a, b) => a.page.localeCompare(b.page))
 

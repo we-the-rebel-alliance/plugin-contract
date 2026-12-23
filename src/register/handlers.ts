@@ -91,11 +91,13 @@ export function methodEntries(manifest: Manifest, handlers: HandlerTable): reado
       }
       continue
     }
-    const handler = handlers[name]
+    const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined
     if (handler === undefined) {
       refuse("UNAVAILABLE", `${manifest.plugin.name}.${name} is declared but has no handler`, `Add the ${name} handler to register's handler table, or remove ${name} from the manifest's methods.`)
     }
-    const commit = item.plans === true ? Object.entries(manifest.methods).filter(([, held]) => held.commits === name).map(([held]) => held) : []
+    const commit = item.plans === true
+      ? Object.entries(manifest.methods).filter(([heldName, held]) => !heldName.startsWith("mcp:") && held.commits === name).map(([heldName]) => heldName)
+      : []
     if (item.plans === true && commit.length !== 1) {
       refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${name} is a plan but ${commit.length === 0 ? "no method commits it" : "more than one method commits it"}`, "Declare exactly one method with commits naming this plan.")
     }
@@ -105,6 +107,39 @@ export function methodEntries(manifest: Manifest, handlers: HandlerTable): reado
     if (!Object.hasOwn(manifest.methods, name)) {
       refuse("UNAVAILABLE", `${manifest.plugin.name} has a handler for ${name}, which the manifest does not declare`, `Declare ${name} in the manifest's methods, or remove its handler.`)
     }
+  }
+  const byName = new Map(entries.map((entry) => [entry.name, entry]))
+  const previewOwners = new Map<string, string>()
+  const commitOwners = new Map<string, string>()
+  for (const action of manifest.actions) {
+    const preview = byName.get(action.preview)
+    const commit = byName.get(action.commit)
+    if (preview === undefined || commit === undefined) {
+      const missing = preview === undefined ? action.preview : action.commit
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id} references ${missing}, which is not a callable plugin method with a handler`, "Declare the preview and commit methods and give each a handler.")
+    }
+    if (preview.item.class !== "read" || preview.item.plans !== true) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s preview ${action.preview} must be a read method with plans: true`, `Declare ${action.preview} as class read with plans: true.`)
+    }
+    if (commit.item.commits !== action.preview) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s commit ${action.commit} must declare commits: "${action.preview}"`, `Declare ${action.commit} with commits naming the action's preview.`)
+    }
+    if (commit.item.class === "read") {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s commit ${action.commit} must not be class read`, `Class ${action.commit} by what it does.`)
+    }
+    if (preview.commit !== action.commit) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.id}'s preview ${action.preview} is committed by ${preview.commit ?? "no method"}, not ${action.commit}`, `Give the preview one commit method, ${action.commit}.`)
+    }
+    const previewOwner = previewOwners.get(action.preview)
+    if (previewOwner !== undefined) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.preview} is the preview of both ${previewOwner} and ${action.id}`, "Give each action its own preview method.")
+    }
+    previewOwners.set(action.preview, action.id)
+    const commitOwner = commitOwners.get(action.commit)
+    if (commitOwner !== undefined) {
+      refuse("OPTIONS_INVALID", `${manifest.plugin.name}.${action.commit} is the commit of both ${commitOwner} and ${action.id}`, "Give each action its own commit method.")
+    }
+    commitOwners.set(action.commit, action.id)
   }
   return entries
 }

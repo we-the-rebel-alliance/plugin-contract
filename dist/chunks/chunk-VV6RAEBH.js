@@ -9,18 +9,24 @@ import {
   accountName,
   aliasProblem,
   isAlias
-} from "./chunk-ZC6XAFWO.js";
+} from "./chunk-7LRTS24T.js";
 import {
   isTraceparent,
   isTracestate,
   startTraceparent
 } from "./chunk-WQKJFZFP.js";
 import {
+  checkManifest
+} from "./chunk-UPT5QXMC.js";
+import {
   fromJSONSchema
 } from "./chunk-S5NTRWWY.js";
 import {
   secretKinds
 } from "./chunk-LK5ZUGIF.js";
+import {
+  TESTED_OPENCODE
+} from "./chunk-3J5WAT7A.js";
 
 // src/accounts/sign-in-page.ts
 var HTML_ESCAPES = {
@@ -164,6 +170,8 @@ function hasAccount(plan, alias) {
 // src/accounts/register.ts
 var message = (error) => error instanceof Error ? error.message : String(error);
 async function registerAccounts(context, request) {
+  const checked = checkManifest(request.manifest);
+  if (!checked.ok) return { mechanism: void 0, accounts: [], problems: checked.problems };
   const plan = accountsOf(request.manifest, request.options ?? {});
   if (!plan.ok) return { mechanism: request.manifest.accounts?.via, accounts: [], problems: plan.problems };
   const { mechanism, accounts } = plan.value;
@@ -327,7 +335,7 @@ var STATUS_SCHEMA = {
       properties: {
         version: { type: "string", minLength: 1 },
         range: { type: "string", minLength: 1 },
-        tested: { type: "array", minItems: 1, items: { type: "string" } }
+        tested: { type: "array", maxItems: 1, items: { type: "string", enum: [TESTED_OPENCODE] } }
       },
       required: ["version", "range", "tested"],
       additionalProperties: false

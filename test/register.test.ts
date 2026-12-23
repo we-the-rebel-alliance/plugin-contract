@@ -5,7 +5,7 @@ import { sessionRules } from "../src/access.ts"
 import { EVENTS_LIST_INPUT_SCHEMA, eventsListResult, makeEvent, PAGE_SCHEMA } from "../src/events.ts"
 import { signGrant } from "../src/grant.ts"
 import { manifestHash, checkManifest, type Manifest } from "../src/manifest.ts"
-import { assertHost, DECLINED_NEXT_STEP, refusal, RegisterError, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
+import { assertHost, DECLINED_NEXT_STEP, methodEntries, refusal, RegisterError, register, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { PLAN_MAX_BYTES } from "../src/register/plans.ts"
 import { makeRpcHost, RpcDeclaredFailure, RpcFailure } from "./support/rpc-host.ts"
 import { agentRules, makeHarness } from "./support/register-context.ts"
@@ -106,6 +106,36 @@ describe("register: the tool table", () => {
     await assert.rejects(register(makeHarness().ctx, demo, extra), /UNAVAILABLE: .*not_declared.*does not declare/)
     const mcp = handlers({ "mcp:*": handler() })
     await assert.rejects(register(makeHarness().ctx, demo, mcp), /OPTIONS_INVALID: .*pass-through MCP method/)
+  })
+
+  test("an ambiguous action commit and action references without actual handlers are refused", async () => {
+    const duplicate = manifest((m) => {
+      m.actions.push({ ...m.actions[0], id: "demo.messages.resend" })
+    })
+    await assert.rejects(register(makeHarness().ctx, duplicate, handlers()), /capabilities.*each commit belongs to one action/)
+    const missingHandler = Object.fromEntries(Object.entries(handlers()).filter(([name]) => name !== "send_message")) as HandlerTable
+    assert.throws(() => methodEntries(demo, missingHandler), /UNAVAILABLE: .*send_message is declared but has no handler/)
+    const passThrough = manifest((m) => {
+      m.actions[0].commit = "mcp:send"
+    })
+    assert.throws(() => methodEntries(passThrough, handlers()), /OPTIONS_INVALID: .*not a callable plugin method with a handler/)
+  })
+
+  test("the handler table is read by own entries only, while a legitimate own constructor entry works", async () => {
+    const own = value((m) => {
+      m.methods["constructor"] = { class: "read", accounts: "none" }
+    })
+    assert.throws(() => methodEntries(own, handlers()), /UNAVAILABLE: .*constructor is declared but has no handler/)
+    const inherited = Object.create(handlers()) as HandlerTable
+    assert.throws(() => methodEntries(demo, inherited), /UNAVAILABLE: .*status is declared but has no handler/)
+    const ownConstructor = Object.fromEntries([...Object.entries(handlers()), ["constructor", handler()]]) as HandlerTable
+    assert.ok(methodEntries(own, ownConstructor).some((entry) => entry.name === "constructor"))
+    const withMcp = value((m) => {
+      m.methods["mcp:list_files"] = { class: "read" }
+    })
+    assert.equal(methodEntries(withMcp, handlers()).some((entry) => entry.name === "mcp:list_files"), false)
+    assert.throws(() => methodEntries(withMcp, handlers({ "mcp:list_files": handler() })), /OPTIONS_INVALID: .*pass-through MCP method/)
+    await assert.rejects(register(makeHarness().ctx, own, handlers()), /UNAVAILABLE: .*constructor is declared but has no handler/)
   })
 })
 
@@ -869,17 +899,11 @@ describe("register: door 3", () => {
 })
 
 describe("register: the host gate", () => {
-  test("a supported host starts; an unsupported one refuses with HOST_UNTESTED unless allowUntestedHost is set", () => {
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.6.4" }, options: {} }, demo))
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.6.9" } }, demo))
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.5.1" } }, demo), "2.5.1 is retained as a temporary 1-release compatibility floor")
-    assert.throws(
-      () => assertHost({ app: { version: "2.7.0" }, options: {} }, demo),
-      /^Error: HOST_UNTESTED: demo supports >=2\.5\.1 <2\.7\.0, and OpenCode 2\.7\.0 is outside it\. Next step: install OpenCode 2\.6\.4, or set allowUntestedHost\.$/,
-    )
-    assert.throws(() => assertHost({ app: { version: "2.5.0" } }, demo), /HOST_UNTESTED/)
-    assert.throws(() => assertHost({ app: { version: "2.4.5" } }, demo), /HOST_UNTESTED/)
-    assert.doesNotThrow(() => assertHost({ app: { version: "2.7.0" }, options: { allowUntestedHost: true } }, demo))
+  test("a supported host starts; an unsupported one refuses with HOST_UNTESTED even with an override", () => {
+    assert.doesNotThrow(() => assertHost({ app: { version: "2.6.6" }, options: {} }, demo))
+    for (const version of ["2.5.1", "2.6.5", "2.6.7", "2.6.6-beta", "2.6.6+build", "2.7.0"]) {
+      assert.throws(() => assertHost({ app: { version }, options: { allowUntestedHost: true } }, demo), /HOST_UNTESTED/)
+    }
   })
 })
 

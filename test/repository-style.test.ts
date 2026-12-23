@@ -205,6 +205,18 @@ describe("the repository style", () => {
     assert.equal(ci.match(/= "success"/g)?.length, 6, "ci requires success from all six jobs")
   })
 
+  test("every workflow that runs the gate checks out full history for the pinned historical reader", () => {
+    const ci = read(".github/workflows/ci.yml")
+    for (const name of ["check", "supported"]) {
+      const section = job(ci, name)
+      assert.ok(section, `the ci workflow has a ${name} job`)
+      assert.match(section, /^ {10}fetch-depth: 0$/m, `the ${name} job checks out full history`)
+    }
+    const release = job(read(".github/workflows/release.yml"), "build")
+    assert.ok(release, "the release workflow has a build job")
+    assert.match(release, /^ {10}fetch-depth: 0$/m, "the release build job checks out full history for npm run check")
+  })
+
   test("the docs site bundles OpenMono and Inter with font: false, and actionlint knows every runner label", () => {
     const config = read("mkdocs.yml")
     assert.match(config, /^ {2}font:\s*false\s*$/m)

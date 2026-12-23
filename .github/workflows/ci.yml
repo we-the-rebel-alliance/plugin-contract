@@ -41,9 +41,11 @@ jobs:
     runs-on: boxd-public
     timeout-minutes: 30
     steps:
+      # The checker tests install the pinned v1 historical reader from local Git objects.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -137,7 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           touches() {
-            git diff --name-only "$1" | grep -Eq '^(SUPPORTED\.md|src/kit/supported\.ts|scripts/supported-check\.mjs|\.github/workflows/ci\.yml)$'
+            git diff --name-only "$1" | grep -Eq '^(SUPPORTED\.md|src/kit/supported\.ts|scripts/supported-check\.mjs|scripts/supported-check-historical\.mjs|\.github/workflows/ci\.yml)$'
           }
           if [ "$EVENT" = "pull_request" ]; then
             git fetch --quiet --no-tags origin "$BASE_REF"
@@ -155,11 +157,11 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Every row at its manifest and Release
+      - name: Every historical v1 row at its manifest and Release
         if: steps.scope.outputs.needed == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/supported-check.mjs
+        run: node scripts/supported-check.mjs --reader historical
 
   brand:
     name: brand

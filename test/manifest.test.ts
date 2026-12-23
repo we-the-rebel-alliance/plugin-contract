@@ -24,7 +24,6 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   SOURCE_CATEGORIES,
-  SOURCE_CATEGORY_TOKENS,
   sourceCategoryOf,
   thumbnailUrlProblems,
   URL_SCHEME_PATTERN,
@@ -62,8 +61,8 @@ describe("the manifest", () => {
     assert.equal(checked.value.methods.send_message?.class, "send")
   })
 
-  test("refuses a version other than 1, and a plugin name with a hyphen, a capital or 32 characters", () => {
-    has(manifest((m) => (m.version = 2)), "capabilities.version")
+  test("refuses a version other than 2, and a plugin name with a hyphen, a capital or 32 characters", () => {
+    has(manifest((m) => (m.version = 1)), "capabilities.version")
     has(manifest((m) => (m.plugin.name = "demo-app")), "capabilities.plugin.name")
     has(manifest((m) => (m.plugin.name = "Demo")), "capabilities.plugin.name")
     has(manifest((m) => (m.plugin.name = "a".repeat(32))), "capabilities.plugin.name")
@@ -88,11 +87,11 @@ describe("the manifest", () => {
 
   test("enforces the v0 host range and the tested release (D7)", () => {
     has(manifest((m) => (m.plugin.host.opencode = ">=2.4.1 <2.5.0")), "capabilities.plugin.host.opencode")
-    has(manifest((m) => (m.plugin.host.opencode = "^2.6.4")), "capabilities.plugin.host.opencode")
+    has(manifest((m) => (m.plugin.host.opencode = "^2.6.6")), "capabilities.plugin.host.opencode")
     has(manifest((m) => (m.plugin.host.tested = ["2.5.0"])), "capabilities.plugin.host.tested")
-    has(manifest((m) => (m.plugin.host.tested = ["2.6.4", "2.6.4"])), "capabilities.plugin.host.tested")
-    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.6.4", "2.5.1"]))), [])
-    assert.deepEqual(problems(manifest((m) => (m.plugin.host.tested = ["2.6.4", "2.6.5"]))), [])
+    has(manifest((m) => (m.plugin.host.tested = ["2.6.6", "2.6.6"])), "capabilities.plugin.host.tested")
+    has(manifest((m) => (m.plugin.host.tested = ["2.6.6", "2.5.1"])), "capabilities.plugin.host.tested")
+    has(manifest((m) => (m.plugin.host.tested = ["2.6.6", "2.6.5"])), "capabilities.plugin.host.tested")
   })
 
   test("validates accounts.attribution (#172, #186)", () => {
@@ -109,36 +108,6 @@ describe("the manifest", () => {
     has(manifest((m) => (m.audiences = ["Artifacts"])), "capabilities.audiences")
   })
 
-  // `scripts/supported-check.mjs` reads tags released before 2.5.1. It validates with `allowHistoricalTested`, so a
-  // tested list of earlier releases inside the prior or current range passes there, and nowhere else: the default stays
-  // strict, and the opt-in still refuses a release outside the range or a value that is not a release.
-  test("allowHistoricalTested accepts earlier releases inside the range, and only there", () => {
-    const early = manifest((m) => {
-      m.plugin.host.opencode = ">=2.4.1 <2.5.0"
-      m.plugin.host.tested = ["2.4.5"]
-    })
-    has(early, "capabilities.plugin.host.opencode")
-    assert.deepEqual(checkManifest(early, { allowHistoricalTested: true }), { ok: true, value: early })
-    const mixed = manifest((m) => {
-      m.plugin.host.opencode = ">=2.4.1 <2.5.0"
-      m.plugin.host.tested = ["2.4.1", "2.4.5"]
-    })
-    assert.equal(checkManifest(mixed, { allowHistoricalTested: true }).ok, true)
-    const current = manifest((m) => (m.plugin.host.tested = ["2.5.2"]))
-    has(current, "capabilities.plugin.host.tested")
-    assert.equal(checkManifest(current, { allowHistoricalTested: true }).ok, true)
-    for (const tested of [["2.7.0"], ["2.6"], ["2.6.4", "2.6.4"]]) {
-      const bad = manifest((m) => (m.plugin.host.tested = tested))
-      const checked = checkManifest(bad, { allowHistoricalTested: true })
-      assert.equal(checked.ok, false, `${JSON.stringify(tested)} is refused`)
-    }
-    // The relaxation is the tested list alone: every other schema rule still applies.
-    const stray = manifest((m) => {
-      m.plugin.host.tested = ["2.6.4"]
-      m.plugin.host.extra = true
-    })
-    assert.equal(checkManifest(stray, { allowHistoricalTested: true }).ok, false)
-  })
 
   test("names stray top-level keys by path, and allows only x-<app> beyond the manifest's own", () => {
     has(manifest((m) => (m.jelly = {})), "capabilities.jelly")
@@ -161,6 +130,140 @@ describe("the manifest", () => {
     has(manifest((m) => (m.methods.status.agent = true)), "capabilities.methods.status.agent")
     has(manifest((m) => (m.methods.status.agent = false)), "capabilities.methods.status.agent")
     has(manifest((m) => (m.methods.status.pinned = false)), "capabilities.methods.status.pinned")
+  })
+
+  test("requires own declared method references, read-only reads and plans, and non-read action commits", () => {
+    has(manifest((m) => (m.sources[0].method = "constructor")), "capabilities.sources[0].method")
+    has(manifest((m) => (m.sources[0].method = "send_message")), "must be class read")
+    has(manifest((m) => (m.sources[0].scope.suggest.method = "constructor")), "capabilities.sources[0].scope.suggest.method")
+    has(manifest((m) => (m.sources[0].scope.suggest.method = "send_message")), "must be class read")
+    has(manifest((m) => (m.sources[0].details[0].method = "constructor")), "capabilities.sources[0].details[0].method")
+    has(manifest((m) => (m.sources[0].details[0].method = "send_message")), "must be class read")
+    has(manifest((m) => (m.methods.send_message.commits = "constructor")), "is not a declared method")
+    has(manifest((m) => (m.methods.plan_send.class = "write")), "a planning method must be class read")
+    has(manifest((m) => (m.actions[0].preview = "constructor")), "capabilities.actions[0].preview")
+    has(manifest((m) => (m.actions[0].preview = "send_message")), "must name a read method with plans: true")
+    has(manifest((m) => (m.actions[0].commit = "constructor")), "capabilities.actions[0].commit")
+    has(manifest((m) => (m.methods.send_message.class = "read")), "a commit for an action must not be class read")
+    // A metered read pair outside actions stays valid: the plan is a read, and the read-class commit takes a plan.
+    const metered = manifest((m) => {
+      m.methods.plan_query = { class: "read", plans: true }
+      m.methods.run_query = { class: "read", effect: "ask", commits: "plan_query" }
+    })
+    assert.deepEqual(problems(metered), [])
+  })
+
+  test("refuses MCP wildcard and pass-through declarations as action, plan or source gateways", () => {
+    has(manifest((m) => { m.sources[0].method = "mcp:*" }), "MCP wildcard, not a callable method")
+    has(manifest((m) => { m.methods["mcp:list_files"] = { class: "read" }; m.sources[0].method = "mcp:list_files" }), "pass-through MCP declaration, not a callable method")
+    has(manifest((m) => { m.methods["mcp:list_files"] = { class: "read" }; m.sources[0].scope.suggest.method = "mcp:list_files" }), "pass-through MCP declaration")
+    has(manifest((m) => { m.methods["mcp:list_files"] = { class: "read" }; m.sources[0].details[0].method = "mcp:list_files" }), "pass-through MCP declaration")
+    has(manifest((m) => { m.methods["mcp:list_files"] = { class: "read" }; m.actions[0].preview = "mcp:list_files" }), "pass-through MCP declaration, not a callable method")
+    has(manifest((m) => { m.methods["mcp:send"] = { class: "send", commits: "plan_send" }; m.actions[0].commit = "mcp:send" }), "pass-through MCP declaration, not a callable method")
+    has(manifest((m) => { delete m.methods.send_message; m.methods["mcp:*"] = { class: "send", commits: "plan_send" }; m.actions[0].commit = "mcp:*" }), "MCP wildcard, not a callable method")
+    has(manifest((m) => { m.methods["mcp:*"] = { class: "read", plans: true } }), "pass-through MCP declaration cannot be a plugin plan")
+    has(manifest((m) => { m.methods["mcp:list_files"] = { class: "read", plans: true } }), "pass-through MCP declaration cannot be a plugin plan")
+    has(manifest((m) => { m.methods["mcp:*"] = { class: "send", commits: "plan_send" } }), "pass-through MCP declaration cannot commit a plugin plan")
+    has(manifest((m) => { m.methods["mcp:list_files"] = { class: "send", commits: "plan_send" } }), "pass-through MCP declaration cannot commit a plugin plan")
+    const validMcp = manifest((m) => {
+      m.methods["mcp:list_files"] = { class: "read", description: "List files.", input: { type: "object", properties: { path: { type: "string", title: "Path" } } } }
+      m.methods["mcp:delete_file"] = { class: "delete", effect: "ask", operations: ["files.delete"] }
+      m.methods["mcp:*"] = { class: "read", operations: ["files.list"] }
+    })
+    assert.deepEqual(problems(validMcp), [])
+  })
+
+  test("each action preview and commit method has one owner, and its plan has one aligned commit", () => {
+    // Two actions cannot claim the same grant-bearing commit or the same preview plan.
+    const sharedCommit = manifest((m) => {
+      m.actions.push({ ...structuredClone(m.actions[0]), id: "demo.messages.resend" })
+    })
+    has(sharedCommit, "capabilities.actions[1].commit")
+    has(sharedCommit, "each commit belongs to one action")
+
+    const sharedPreview = manifest((m) => {
+      m.methods.send_other = { class: "send", commits: "plan_send", accounts: "none" }
+      m.actions.push({ ...structuredClone(m.actions[0]), id: "demo.messages.resend", commit: "send_other" })
+    })
+    has(sharedPreview, "each preview belongs to one action")
+
+    // A plan method has one commit method, and an action commit must be that method.
+    const twoCommits = manifest((m) => {
+      m.methods.send_other = { class: "send", commits: "plan_send", accounts: "none" }
+    })
+    has(twoCommits, "capabilities.methods.plan_send")
+    has(twoCommits, "a plan has one commit method")
+
+    const extraCommit = manifest((m) => {
+      m.methods.send_other = { class: "send", commits: "plan_send", accounts: "none" }
+    })
+    has(extraCommit, "is committed by more than one method")
+
+    // Distinct actions with their own preview/commit pairs stay valid.
+    const distinct = manifest((m) => {
+      m.methods.plan_send_other = { class: "read", plans: true, accounts: "none" }
+      m.methods.send_other = { class: "send", commits: "plan_send_other", accounts: "none" }
+      m.actions.push({ ...structuredClone(m.actions[0]), id: "demo.messages.resend", preview: "plan_send_other", commit: "send_other" })
+    })
+    assert.deepEqual(problems(distinct), [])
+  })
+
+  test("requires plain own JSON values and rejects inherited, exotic or undefined declarations", () => {
+    has(manifest((m) => { Object.setPrototypeOf(m.methods, { ...m.methods }) }), "capabilities.methods: must be a plain JSON object")
+    has(manifest((m) => {
+      const original = m.methods.list_channels
+      const item = Object.create({ class: original.class })
+      item.accounts = original.accounts
+      item.operations = original.operations
+      m.methods.list_channels = item
+    }), "capabilities.methods.list_channels: must be a plain JSON object")
+    const root = manifest()
+    const inheritedMethods = root.methods
+    delete root.methods
+    Object.setPrototypeOf(root, { methods: inheritedMethods })
+    has(root, "capabilities: must be a plain JSON object")
+    has(manifest((m) => {
+      Object.defineProperty(m.methods.list_channels, "class", { get: () => "read", enumerable: true })
+    }), "capabilities.methods.list_channels.class: must be an own enumerable data member")
+    has(manifest((m) => {
+      Object.defineProperty(m.methods.list_channels, "hidden", { value: "x", enumerable: false })
+    }), "capabilities.methods.list_channels.hidden: must be an own enumerable data member")
+    has(manifest((m) => { m["x-demo"] = new Date(0) }), "capabilities.x-demo: must be a plain JSON object")
+    has(manifest((m) => { m["x-demo"] = new Map() }), "capabilities.x-demo: must be a plain JSON object")
+    has(manifest((m) => { m["x-demo"] = { nested: undefined } }), "capabilities.x-demo.nested: must be a JSON value")
+    has(manifest((m) => {
+      const sparse = new Array(2)
+      sparse[1] = 1
+      m["x-demo"] = sparse
+    }), "capabilities.x-demo[0]: must be an own enumerable data member")
+    has(manifest((m) => {
+      const extra = [1] as unknown as Record<string, unknown>
+      extra["extra"] = 2
+      m["x-demo"] = extra
+    }), "capabilities.x-demo: must be a plain JSON array")
+    has(manifest((m) => { m["x-demo"] = { [Symbol("x")]: 1 } }), "capabilities.x-demo: must not have symbol keys")
+  })
+
+  test("rejects a reserved __proto__ member and non-finite numbers recursively", () => {
+    has(manifest((m) => (m["x-demo"] = { ratio: Number.POSITIVE_INFINITY })), "capabilities.x-demo.ratio: must be a finite number")
+    has(manifest((m) => (m["x-demo"] = { list: [Number.NaN] })), "capabilities.x-demo.list[0]: must be a finite number")
+    has(manifest((m) => (m["x-demo"] = { value: 1n })), "capabilities.x-demo.value: must be a JSON value")
+    has(manifest((m) => (m.sources[0].input = { source: "messages", limit: Number.NEGATIVE_INFINITY })), "capabilities.sources[0].input.limit: must be a finite number")
+    const withProto = manifest((m) => {
+      m["x-demo"] = JSON.parse('{"__proto__":{"polluted":true},"title":"keep"}')
+    })
+    has(withProto, "capabilities.x-demo.__proto__: must not use the reserved key")
+    assert.equal(({} as Record<string, unknown>)["polluted"], undefined)
+    const saved = manifest((m) => {
+      m["x-demo"] = { title: "keep", ratio: 0.5 }
+      m.sources[0].input = { source: "messages", filters: { label: "inbox" } }
+    })
+    const checked = checkManifest(saved)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (checked.ok) {
+      assert.equal(manifestHash(checked.value), manifestHash(saved))
+      assert.equal(canonicalJson(checked.value), canonicalJson(saved))
+    }
   })
 
   test("carries a method's description and live tool input, and refuses a malformed one (#80)", () => {
@@ -355,33 +458,34 @@ describe("the manifest", () => {
     has(manifest((m) => (m.sources[0].signals = ["bus", "bus"])), "capabilities.sources[0].signals")
     has(manifest((m) => (m.sources[0].facts = ["not-a-fact"])), "capabilities.sources[0].facts")
     has(manifest((m) => (m.sources[0].hints = ["../secret.md"])), "capabilities.sources[0].hints")
-    assert.deepEqual(problems(manifest((m) => (m.sources[0].service = undefined))), [])
+    has(manifest((m) => (m.sources[0].service = undefined)), "capabilities.sources[0].service: must be a JSON value")
+    assert.deepEqual(problems(manifest((m) => { delete m.sources[0].service })), [])
   })
 
-  test("service: a bare name is the identity service, and the product form still validates", () => {
-    assert.deepEqual(problems(manifest((m) => (m.sources[0].service = "demo"))), [])
-    assert.deepEqual(problems(manifest((m) => (m.sources[0].service = "x"))), [])
-    assert.deepEqual(problems(manifest((m) => (m.sources[0].service = "google-workspace"))), [])
+  test("service: identityService names a provider, and the product form still validates", () => {
+    assert.deepEqual(problems(manifest((m) => (m.sources[0].identityService = "demo"))), [])
+    assert.deepEqual(problems(manifest((m) => (m.sources[0].identityService = "x"))), [])
+    assert.deepEqual(problems(manifest((m) => (m.sources[0].identityService = "google-workspace"))), [])
     assert.deepEqual(problems(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat" }))), [])
-    has(manifest((m) => (m.sources[0].service = "Demo")), "capabilities.sources[0].service")
-    has(manifest((m) => (m.sources[0].service = "demo.chat")), "capabilities.sources[0].service")
-    has(manifest((m) => (m.sources[0].service = "demo_chat")), "capabilities.sources[0].service")
-    has(manifest((m) => (m.sources[0].service = "slack-")), "capabilities.sources[0].service")
-    has(manifest((m) => (m.sources[0].service = "")), "capabilities.sources[0].service")
-    has(manifest((m) => (m.sources[0].service = "a".repeat(65))), "capabilities.sources[0].service")
+    has(manifest((m) => (m.sources[0].identityService = "Demo")), "capabilities.sources[0].identityService")
+    has(manifest((m) => (m.sources[0].identityService = "demo.chat")), "capabilities.sources[0].identityService")
+    has(manifest((m) => (m.sources[0].identityService = "demo_chat")), "capabilities.sources[0].identityService")
+    has(manifest((m) => (m.sources[0].identityService = "slack-")), "capabilities.sources[0].identityService")
+    has(manifest((m) => (m.sources[0].identityService = "")), "capabilities.sources[0].identityService")
+    has(manifest((m) => (m.sources[0].identityService = "a".repeat(65))), "capabilities.sources[0].identityService")
     // An address scheme would key Identity on an address and turn the observed address into the subject.
     for (const scheme of ["mailto", "tel", "domain", "http", "https", "urn", "email"]) {
-      has(manifest((m) => (m.sources[0].service = scheme)), "never an address scheme")
+      has(manifest((m) => (m.sources[0].identityService = scheme)), "never an address scheme")
     }
     // A snapshot names the service its owner belongs to too, and carries no actors.
-    assert.deepEqual(problems(manifest((m) => (m.sources[1].service = "demo"))), [])
+    assert.deepEqual(problems(manifest((m) => (m.sources[1].identityService = "demo"))), [])
   })
 
-  test("productOf and identityServiceOf read the one form a source declares", () => {
+  test("productOf and identityServiceOf read independent source fields", () => {
     const source = (change: (m: any) => void): any => manifest(change).sources[0]
-    const named = source((m) => (m.sources[0].service = "slack"))
+    const named = source((m) => (m.sources[0].identityService = "slack"))
     assert.equal(identityServiceOf(named), "slack")
-    assert.equal(productOf(named), undefined)
+    assert.deepEqual(productOf(named), { id: "demo.chat", label: "Chat" })
     const product = { id: "demo.chat", label: "Chat" }
     const object = source((m) => (m.sources[0].service = product))
     assert.deepEqual(productOf(object), product)
@@ -395,21 +499,21 @@ describe("the manifest", () => {
     const schema = MANIFEST_SCHEMA.jsonSchema()
     const sources = (schema["properties"] as Record<string, any>)["sources"]["items"]
     for (const shape of sources["oneOf"]) {
-      assert.ok(shape["properties"]["service"]["anyOf"], "service is a string or a { id, label } object")
+      assert.equal(shape["properties"]["service"]["type"], "object")
     }
     const published = z.fromJSONSchema(schema as never)
-    assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "demo"))).success, true)
-    assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "demo.chat"))).success, false)
-    assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "a".repeat(65)))).success, false)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].identityService = "demo"))).success, true)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].identityService = "demo.chat"))).success, false)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].identityService = "a".repeat(65)))).success, false)
     // The reserved address schemes are in the published pattern, not only in `checkManifest`.
-    const pattern: string = sources["oneOf"][0]["properties"]["service"]["anyOf"][0]["pattern"]
+    const pattern: string = sources["oneOf"][0]["properties"]["identityService"]["pattern"]
     assert.match(pattern, /mailto/)
-    assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = "mailto"))).success, false)
+    assert.equal(published.safeParse(manifest((m) => (m.sources[0].identityService = "mailto"))).success, false)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat" }))).success, true)
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat", extra: 1 }))).success, false)
   })
 
-  test("source category: optional closed enum on either source shape, hashed and in published JSON Schema (#197)", () => {
+  test("source category: required closed enum on either source shape, hashed and in published JSON Schema (#197)", () => {
     for (const category of SOURCE_CATEGORIES) {
       assert.deepEqual(problems(manifest((m) => (m.sources[0].category = category))), [])
       assert.deepEqual(problems(manifest((m) => (m.sources[1].category = category))), [])
@@ -417,7 +521,7 @@ describe("the manifest", () => {
     for (const bad of ["gmail", "slack", "custom", "", 42]) {
       has(manifest((m) => (m.sources[0].category = bad)), "capabilities.sources[0].category")
     }
-    const without = manifestHash(manifest())
+    const without = manifestHash(manifest((m) => delete m.sources[0].category))
     const withEmail = manifestHash(manifest((m) => (m.sources[0].category = "email")))
     const withChat = manifestHash(manifest((m) => (m.sources[0].category = "chat")))
     assert.equal(new Set([without, withEmail, withChat]).size, 3)
@@ -432,138 +536,10 @@ describe("the manifest", () => {
     assert.equal(published.safeParse(manifest((m) => (m.sources[0].category = "gmail"))).success, false)
   })
 
-  test("SOURCE_CATEGORY_TOKENS are pairwise disjoint and vendor-neutral (#197)", () => {
-    const seen = new Map<string, string>()
-    for (const category of SOURCE_CATEGORIES) {
-      assert.ok(SOURCE_CATEGORY_TOKENS[category].length > 0, `${category} has tokens`)
-      for (const token of SOURCE_CATEGORY_TOKENS[category]) {
-        assert.match(token, /^[a-z0-9]+$/)
-        assert.equal(seen.has(token), false, `duplicate token ${token} in ${category} and ${seen.get(token)}`)
-        seen.set(token, category)
-      }
-    }
-    for (const vendor of ["gmail", "outlook", "slack", "github", "linear", "jira", "notion", "zoom", "memory2"]) {
-      assert.equal(seen.has(vendor), false, `vendor word ${vendor} must not appear in SOURCE_CATEGORY_TOKENS`)
-    }
-  })
-
-  test("resolveSourceCategory and sourceCategoryOf follow declared -> reads/output -> id -> service and fail closed (#197)", () => {
-    const src = (change: (s: any) => void, index = 0): any => {
-      const m = manifest()
-      const item = m.sources[index]!
-      change(item)
-      return item
-    }
-
-    // 1. Declared category always wins, even over conflicting reads/id/service tokens.
-    const declared = src((s) => {
-      s.id = "acme.calendar"
-      s.reads = "meeting"
-      s.category = "calendar"
-    })
-    assert.deepEqual(resolveSourceCategory(declared), { ok: true, category: "calendar", via: "declared" })
-    assert.equal(sourceCategoryOf(declared), "calendar")
-
-    // 2. Unambiguous core reads resolve directly via "reads" (ignoring broader service tokens such as CRM).
-    for (const [reads, expected] of [
-      ["meeting", "meeting"],
-      ["session", "session"],
-      ["bookmark", "web"],
-      ["issue", "work"],
-      ["task", "work"],
-      ["pr", "code"],
-      ["commit", "code"],
-      ["doc", "document"],
-      ["file", "file"],
-    ] as const) {
-      const s = src((item) => {
-        item.id = "acme.activity"
-        item.reads = reads
-        item.service = { id: "acme.crm", label: "CRM" }
-      })
-      assert.deepEqual(resolveSourceCategory(s), { ok: true, category: expected, via: "reads" })
-    }
-
-    // 3. Unambiguous snapshot registry outputs resolve via "output".
-    for (const [output, expected] of [
-      ["agenda", "calendar"],
-      ["links", "web"],
-      ["note", "document"],
-      ["image", "file"],
-    ] as const) {
-      const s = src((item) => {
-        item.id = "acme.overview"
-        item.output = output
-        delete item.service
-      }, 1)
-      assert.deepEqual(resolveSourceCategory(s), { ok: true, category: expected, via: "output" })
-    }
-
-    // 4. Ambiguous reads ("message", "event", x-*) derive from capability segment of id (omitting plugin name), then service.
-    const byId = src((s) => {
-      s.id = "acme.mailbox"
-      s.reads = "message"
-      s.service = { id: "acme.chat", label: "Chat" }
-    })
-    assert.deepEqual(resolveSourceCategory(byId), { ok: true, category: "email", via: "id" })
-
-    // Plugin prefix before first dot is never read as a capability token.
-    const prefixIgnored = src((s) => {
-      s.id = "mail.mentions"
-      s.reads = "message"
-      delete s.service
-    })
-    assert.deepEqual(resolveSourceCategory(prefixIgnored), { ok: false, reason: "unmatched" })
-    assert.equal(sourceCategoryOf(prefixIgnored), undefined)
-
-    // Falls through to service when capability segment has no token match.
-    const byServiceObj = src((s) => {
-      s.id = "acme.conversations"
-      s.reads = "message"
-      s.service = { id: "messaging", label: "Messaging" }
-    })
-    assert.deepEqual(resolveSourceCategory(byServiceObj), { ok: true, category: "chat", via: "service" })
-
-    const byServiceBare = src((s) => {
-      s.id = "acme.inbox"
-      s.reads = "message"
-      s.service = "imap"
-    })
-    assert.deepEqual(resolveSourceCategory(byServiceBare), { ok: true, category: "email", via: "service" })
-
-    // 5. Ties fail closed as ambiguous rather than guessing or falling through.
-    const ambiguousId = src((s) => {
-      s.id = "acme.mail-chat"
-      s.reads = "message"
-      s.service = { id: "acme.mail", label: "Mail" }
-    })
-    assert.deepEqual(resolveSourceCategory(ambiguousId), {
-      ok: false,
-      reason: "ambiguous",
-      candidates: ["email", "chat"],
-      via: "id",
-    })
-    assert.equal(sourceCategoryOf(ambiguousId), undefined)
-
-    const ambiguousService = src((s) => {
-      s.id = "acme.feed"
-      s.reads = "event"
-      s.service = { id: "acme.suite", label: "Mail and Calendar" }
-    })
-    assert.deepEqual(resolveSourceCategory(ambiguousService), {
-      ok: false,
-      reason: "ambiguous",
-      candidates: ["email", "calendar"],
-      via: "service",
-    })
-
-    // 6. Vendor-only names without category stay unmatched rather than guessing.
-    const vendorOnly = src((s) => {
-      s.id = "acme.mentions"
-      s.reads = "message"
-      s.service = { id: "acme.messages", label: "Acme" }
-    })
-    assert.deepEqual(resolveSourceCategory(vendorOnly), { ok: false, reason: "unmatched" })
+  test("category is never inferred", () => {
+    const source = manifest((m) => delete m.sources[0].category).sources[0]
+    assert.deepEqual(resolveSourceCategory(source), { ok: false, reason: "unmatched" })
+    assert.equal(sourceCategoryOf(source), undefined)
   })
 
   test("thumbnails: declared only with urlHosts, and only on an events source (#42)", () => {
@@ -626,10 +602,10 @@ describe("the manifest", () => {
     has(manifest((m) => (m.actions[0].commit = "no_such_method")), "capabilities.actions[0].commit")
     has(manifest((m) => (m.actions[0].input = "not a schema")), "capabilities.actions[0].input")
     has(manifest((m) => (m.actions[0].output = { type: "nonsense" })), "capabilities.actions[0].output")
-    assert.deepEqual(problems(manifest((m) => (m.actions[0].effect = "local"))), [])
+    assert.deepEqual(problems(manifest((m) => (m.actions[0].effects = ["local"]))), [])
   })
 
-  test("action metadata is optional, and a manifest that omits it stays valid (#159)", () => {
+  test("action targeting is optional (#159)", () => {
     assert.deepEqual(problems(manifest()), [])
     const value = manifest((m) => {
       m.actions[0].title = "Send the message"
@@ -752,7 +728,7 @@ describe("canonical JSON and the manifest hash", () => {
   })
 
   test("a complete manifest's hash is pinned, so a change to the fixture is a change to the test", () => {
-    assert.equal(manifestHash(manifest()), "sha256:3a951de8d6adf91ad94d915e7d7474c3ac22601d7201ef2edbd6ca10a9a454b7")
+    assert.equal(manifestHash(manifest()), "sha256:7682f3f61040205f386eac33f55ebcffc3fa275784d2915d48cd9c36f862212f")
   })
 
   test("hashes a snapshot's params, so a read-time input is part of what the person consents to", () => {
@@ -772,8 +748,8 @@ describe("canonical JSON and the manifest hash", () => {
 
   test("hashes a source's identity service, so claiming another one is a change for consent", () => {
     const bare = manifestHash(manifest((m) => delete m.sources[0].service))
-    const slack = manifestHash(manifest((m) => (m.sources[0].service = "slack")))
-    const other = manifestHash(manifest((m) => (m.sources[0].service = "google")))
+    const slack = manifestHash(manifest((m) => (m.sources[0].identityService = "slack")))
+    const other = manifestHash(manifest((m) => (m.sources[0].identityService = "google")))
     const product = manifestHash(manifest((m) => (m.sources[0].service = { id: "demo.chat", label: "Chat" })))
     assert.equal(new Set([bare, slack, other, product]).size, 4)
   })
@@ -796,7 +772,26 @@ describe("readInstalledManifest", () => {
     assert.equal(read.value.package, "@example/demo")
     assert.equal(read.value.version, "1.0.0")
     assert.equal(read.value.hash, manifestHash(value))
+    assert.equal(read.value.hash, manifestHash(read.value.manifest))
     assert.equal(read.value.manifest.plugin.name, "demo")
+  })
+
+  test("refuses a package with a non-finite extension or a __proto__ member without throwing", () => {
+    const value = manifest((m) => {
+      m["x-demo"] = { ratio: 1 }
+    })
+    const text = JSON.stringify({ name: "@example/demo", version: "1.0.0", capabilities: value })
+    const nonfinite = readInstalledManifest(write("nonfinite", text.replace('"ratio":1', '"ratio":1e999')))
+    assert.equal(nonfinite.ok, false)
+    assert.match(firstProblem(nonfinite), /capabilities\.x-demo\.ratio: must be a finite number/)
+    const plain = manifest((m) => {
+      m["x-demo"] = {}
+    })
+    const protoText = JSON.stringify({ name: "@example/demo", version: "1.0.0", capabilities: plain }).replace('"x-demo":{}', '"x-demo":{"__proto__":{"polluted":true}}')
+    const proto = readInstalledManifest(write("proto", protoText))
+    assert.equal(proto.ok, false)
+    assert.match(firstProblem(proto), /capabilities\.x-demo\.__proto__: must not use the reserved key/)
+    assert.equal(({} as Record<string, unknown>)["polluted"], undefined)
   })
 
   test("refuses another version than the install names, a package with no capabilities, and no package", () => {
@@ -808,7 +803,7 @@ describe("readInstalledManifest", () => {
     assert.match(firstProblem(readInstalledManifest(join(scratch, "missing"))), /there is no package\.json there/)
     const broken = write("broken", "{ not json")
     assert.match(firstProblem(readInstalledManifest(broken)), /is not JSON/)
-    const invalid = write("invalid", { name: "@example/demo", version: "1.0.0", capabilities: manifest((m) => (m.version = 2)) })
+    const invalid = write("invalid", { name: "@example/demo", version: "1.0.0", capabilities: manifest((m) => (m.version = 1)) })
     assert.match(firstProblem(readInstalledManifest(invalid)), /@example\/demo 1\.0\.0: capabilities\.version/)
   })
 
@@ -833,9 +828,10 @@ describe("the helpers the app-facing modules use", () => {
     if (!checked.ok) return
     assert.equal(findSource(checked.value, "demo.messages")?.kind, "events")
     assert.equal(findSource(checked.value, "demo.none"), undefined)
-    assert.equal(findAction(checked.value, "demo.messages.send")?.effect, "notify")
+    assert.equal(findAction(checked.value, "demo.messages.send")?.effects[0], "notify")
     assert.equal(findAction(checked.value, "demo.none"), undefined)
     assert.equal(findMethod(checked.value, "send_message")?.class, "send")
+    assert.equal(findMethod(checked.value, "constructor"), undefined)
     assert.equal(maxBytesOf(findSource(checked.value, "demo.messages")!), 262_144)
     assert.equal(maxBytesOf(findSource(checked.value, "demo.channels")!), 65_536)
   })

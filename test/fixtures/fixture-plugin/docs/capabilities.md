@@ -20,14 +20,14 @@
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
-| `fixture.messages` | events | `message` | `events_list` | free |
-| `fixture.channels` | snapshot | `x-fixture/channels` | `list_channels` | free |
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
+| `fixture.messages` | events | `message` | `events_list` | chat | true | `fixture.messages.list`, `fixture.users.get` | free |
+| `fixture.channels` | snapshot | `x-fixture/channels` | `list_channels` | chat | true | `fixture.channels.list` | free |
 
 ### Actions
 
-| Action | Effect | Preview | Commit |
+| Action | Effects | Preview | Commit |
 |---|---|---|---|
 | `fixture.messages.send` | notify | `plan_send` | `send_message` |
 

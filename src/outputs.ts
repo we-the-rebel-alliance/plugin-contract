@@ -8,7 +8,7 @@
  * Enums are closed (a producer must send a known value). `image` takes an https `url` or a `dataUri`, and its `dataUri`
  * is capped so the whole answer fits in the 1 MB a source's `maxBytes` allows.
  *
- * The registry only grows: within wire version 1, a name is never removed or narrowed, so a source that validates
+ * The registry only grows: within wire version 2, a name is never removed or narrowed, so a source that validates
  * today still validates under a later minor version.
  */
 import * as z from "zod"

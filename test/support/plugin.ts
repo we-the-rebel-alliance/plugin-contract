@@ -15,20 +15,20 @@ import { applies, generatedMarkers } from "../../src/kit/docs.ts"
 /** A complete, valid manifest a case can copy and change. */
 export function manifest(over: Partial<Manifest> = {}): Manifest {
   return {
-    version: 1,
+    version: 2,
     plugin: {
       name: "acme",
       title: "Acme",
       summary: "Acme messages, channels and sends.",
       vendor: { id: "acme", name: "Acme Inc.", domain: "acme.test" },
       icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
-      host: { opencode: ">=2.5.1 <2.7.0", tested: ["2.6.4"] },
+      host: { opencode: "2.6.6", tested: ["2.6.6"] },
     },
     options: {
       type: "object",
       properties: {
         access: { type: "string", enum: ["all", "ask-changes", "read-only"], default: "all", description: "How much the plugin's methods may do." },
-        allowUntestedHost: { type: "boolean", default: false, description: "Start outside the tested OpenCode range." },
+        allowUntestedHost: { type: "boolean", default: false, description: "Reserved. The beta requires OpenCode 2.6.6." },
       },
       required: [],
     },
@@ -41,7 +41,7 @@ export function manifest(over: Partial<Manifest> = {}): Manifest {
     sources: [
       {
         id: "acme.feed",
-        kind: "events",
+        kind: "events", category: "chat", private: true,
         reads: "message",
         method: "events_list",
         operations: ["acme.events.list"],
@@ -52,7 +52,7 @@ export function manifest(over: Partial<Manifest> = {}): Manifest {
         scope: { keys: ["channels"], describe: "Channels to read." },
       },
     ],
-    actions: [{ id: "acme.send", effect: "notify", preview: "plan", commit: "send", input: { type: "object" }, output: { type: "object" } }],
+    actions: [{ id: "acme.send", effects: ["notify"], title: "Save", description: "Save the changes.", reversible: false, preview: "plan", commit: "send", input: { type: "object" }, output: { type: "object" } }],
     events: { changed: {}, status: {} },
     ...over,
   }

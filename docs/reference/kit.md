@@ -25,7 +25,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
-| `hosts` | the OpenCode release matrix: `[2.6.4, 2.5.1]` | `--json` |
+| `hosts` | the OpenCode release matrix: `[2.6.6]` | `--json` |
 | `release <version>` | checks, then a local 0.0.x tag; CI publishes the GitHub release | `--dry-run`, `--json` |
 | `supported` | this plugin's row for `SUPPORTED.md` | `--wave <name>`, `--status <state>`, `--json` |
 | `forbidden` | app identifiers, `main`-branch links, secrets and real emails in verified grant cases | `--json` |
@@ -39,9 +39,9 @@ contains the kit: the kit is a devDependency, never part of a plugin's server bu
 ### `check` and `conformance`
 
 `check` makes one `runConformance(pluginDir, { hosts? })` call. It covers T0, the declaration and options, the recorded
-sources and accounts, the bus and status, actions, grants, the RPC confirmation, T1 on every release in
-`capabilities.plugin.host.tested`, the catalogue test `T1.telemetry`, and the first unsupported host's clean
-`HOST_UNTESTED` refusal. `--host` replaces the tested list. `conformance` prints the same report with `--host` and
+sources and accounts, the bus and status, actions, grants, the RPC confirmation, T1 on the exact beta target,
+the catalogue test `T1.telemetry`, and an unsupported host's clean
+`HOST_UNTESTED` refusal. `--host` replaces the target list. `conformance` prints the same report with `--host` and
 `--record` passed through. The kit adds only the required doc-file set, the contract links in `AGENTS.md`, the forbidden
 scan and `KIT_BUNDLED` around it.
 
@@ -209,7 +209,7 @@ The harness handles the six OpenCode 2.4 behaviours in plugin standard §8. Each
    never loses one.
 
 The harness's types are structural, so a published declaration names no host package (`npm run check:dist`). A type test
-passes the real 2.6.4 `Tool.Context`, `Mcp.ServerConfig`, `experimental.automation.create` and `experimental.automation.run` to the harness and lets
+passes the real 2.6.6 `Tool.Context`, `Mcp.ServerConfig`, `experimental.automation.create` and `experimental.automation.run` to the harness and lets
 TypeScript prove the fit.
 
 `HostRun.assert({ sessionID, action, resources })` runs one action through the real `ctx.permission.assert` and answers
@@ -246,6 +246,6 @@ is how this package's tests run every command without a network or a repository.
 | `defaultPluginDataDir`, `formatFrictionSummary`, `summarizeFriction`, `FrictionCluster`, `FrictionSummary`, `RefusalCluster` | local PII-free spool summary for `plugin.refused@1` and `tool.friction@1` |
 | `redactText`, `redactValue` | the fixture redaction `record` applies |
 | `KIT_BUNDLE_MARKER` | the marker that catches the kit bundled into a plugin |
-| `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.6.4 host harness |
+| `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.6.6 host harness |
 | `ActivationOptions`, `AssertResult`, `AutomationAction`, `AutomationApi`, `AutomationClient`, `AutomationHost`, `AutomationResult`, `AutomationRunResult`, `AutomationSpec`, `AutomationTrigger`, `CodeModeHarness`, `CodeModeSession`, `HostKind`, `HostOptions`, `HostRun`, `McpConnection`, `McpProtocol`, `McpServerConfig`, `McpTransport`, `ToolCall`, `ToolCallInput`, `ToolCallLike`, `TurnEvent` | the harness's structural types |
 | `Git`, `GitResult`, `Io` | the git and output calls `main` takes |

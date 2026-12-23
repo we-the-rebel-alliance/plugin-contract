@@ -153,7 +153,7 @@ describe("T1.principal-claims seeded failures", () => {
   test("a malformed principal scenario fails on the real host", async () => {
     const manifest = manifestOf()
     const broken = { actor: { kind: "person", id: "acc_1" }, onBehalfOf: { kind: "person", id: "acc_2" } } as HostPrincipal
-    const findings = await principalCaseFindings(fixtureDirectory, manifest, "2.6.4", { access: "all", accounts: { work: {}, personal: {} } }, [{ label: "broken", principal: broken }])
+    const findings = await principalCaseFindings(fixtureDirectory, manifest, "2.6.6", { access: "all", accounts: { work: {}, personal: {} } }, [{ label: "broken", principal: broken }])
     assert.ok(findings.some((finding) => finding.id === "T1.principal-claims"))
   })
 })
