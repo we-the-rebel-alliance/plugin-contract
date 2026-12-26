@@ -114,6 +114,21 @@ describe("unproven CLI probes versus hard errors", () => {
     })
     assert.equal(isOk(await rpcFindings(MANIFEST, arbitraryDeniedRun, {}, ["work"], false, [])), false)
 
+    const directRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+    const directCap = structuredClone(directRaw.capabilities) as { methods: Record<string, Record<string, unknown>> }
+    directCap.methods["direct_write"] = { class: "write", effect: "ask", accounts: "optional", description: "Direct write.", input: { type: "object", properties: {} } }
+    const directParsed = checkManifest(directCap)
+    assert.equal(directParsed.ok, true, directParsed.ok ? "" : directParsed.problems.join("\n"))
+    if (directParsed.ok) {
+      const directBadRefusal = stubRun({
+        invokeTool: async (action) => (action === "fixture.direct_write" ? { ok: true, output: { ok: true } } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }),
+        call: async (method) => (method === "direct_write" ? { ok: false, code: "UNAVAILABLE", message: "not permission denied" } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }),
+      })
+      const directErrors = await rpcFindings(directParsed.value, directBadRefusal, {}, ["work"], false, [])
+      assert.equal(isOk(directErrors), false, JSON.stringify(directErrors))
+      assert.ok(directErrors.some((f) => f.id === "T1.rpc-confirmation" && f.level === "error" && /direct_write.*UNAVAILABLE/.test(f.message)))
+    }
+
     const unconfirmedRpcRun = stubRun({
       call: async (method) => {
         if (method === "plan_send") return { ok: true, output: { planId: "plan_2", method: "send_message" } }

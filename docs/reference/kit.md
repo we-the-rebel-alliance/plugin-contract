@@ -47,7 +47,9 @@ scan and `KIT_BUNDLED` around it.
 
 The CLI does not accept a fixture path or import fixture code. When no programmatic `fixture` is supplied, a
 provider-dependent plugin (declaring `egress` hosts or mutating MCP rows) and any probe that cannot run or ends with
-`UNAVAILABLE`, `INPUT_INVALID` or `NEEDS_SIGN_IN` are reported as warnings and listed in `unproven` right next to `ok` in
+`UNAVAILABLE`, `INPUT_INVALID`, `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED`
+refusals matching `has access read` or `no write roots are configured`) are reported as warnings and listed in `unproven`
+right next to `ok` in
 the JSON report, with the unproven count printed in text output; `ok: true` means nothing failed, not that those probes
 were proven. Wrong answers stay hard errors with or without a fixture, and with a `fixture` every unresolved probe stays
 a hard error. Issue `#236` tracks adding fixtures across all 39 plugins so hard errors can be restored. Programmatic
