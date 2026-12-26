@@ -170,7 +170,7 @@ when a finding is an error, and `2` for a usage mistake.
 | `npx plugin-kit record --account work` | the record pass, then redact `fixtures/conformance.json` |
 | `npx plugin-kit conformance --host 2.6.7` | the whole report; `--record` while a fixture is being written |
 | `npx plugin-kit hosts` | the OpenCode release matrix: `[2.6.7]` |
-| `npx plugin-kit release 0.0.0-beta --dry-run` | the release guard and the `beta-v0.0.0` tag plan; the owner pushes the tag |
+| `npx plugin-kit release 0.0.0-beta --dry-run` | in a plugin repo: the release guard and the upcoming `beta-v0.0.0` tag plan (current pre-migration releases use `v<version>`) |
 | `npx plugin-kit supported --wave A --status planned` | this plugin's `SUPPORTED.md` row |
 | `npx plugin-kit forbidden` | app identifiers, `main`-branch links and secrets |
 

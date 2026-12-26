@@ -19,8 +19,15 @@ export interface Finding {
 }
 import type { SyntheticProviderFixture } from "../internal/synthetic.js";
 /** What the conformance module answers: whether the plugin conforms, every finding, and the T1 checks that ran. */
+/** One check that could not be proven because no programmatic synthetic provider fixture was supplied. */
+export interface UnprovenCheck {
+    readonly id: string;
+    readonly reason: string;
+    readonly path?: string;
+}
 export interface ConformanceReport {
     readonly ok: boolean;
+    readonly unproven?: readonly UnprovenCheck[] | undefined;
     readonly findings: Finding[];
     readonly checks?: readonly string[] | undefined;
 }

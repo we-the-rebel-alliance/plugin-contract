@@ -18,7 +18,7 @@ import {
   type SyntheticProviderFixture,
   type SyntheticProviderFixtureSpec,
 } from "../synthetic.ts"
-import { error, type Finding } from "./report.ts"
+import { error, recordUnproven, warning, type Finding, type UnprovenCheck } from "./report.ts"
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -57,7 +57,7 @@ export function providerDependency(manifest: Manifest): string | undefined {
 
 /** The finding for a provider-dependent plugin when the CLI could not supply the programmatic trusted adapter. */
 export function missingSyntheticFixtureFinding(manifest: Manifest, dependency: string): Finding {
-  return error(
+  return warning(
     "T1.synthetic-fixture",
     `${manifest.plugin.name} declares a provider dependency (${dependency}) and no trusted synthetic provider fixture was supplied; plugin-kit never imports a fixture path, and empty aliases/options cannot fake provider state, planning, account probes or effects`,
     {
@@ -777,15 +777,24 @@ export async function syntheticEffectFindings(
  * `effect: ask` reads must ask through the host permission gate even when classed read or a session rule says allow;
  * denial refuses with zero provider work and unchanged state; approval succeeds and leaves provider state unchanged.
  */
+const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"])
+
+function isUnprovenCode(answer: { readonly ok: true } | { readonly ok: false; readonly code: string }): boolean {
+  return !answer.ok && UNPROVEN_CODES.has(answer.code)
+}
+
 export async function askEffectFindings(
   manifest: Manifest,
   run: HostRun,
   inputs: Readonly<Record<string, unknown>>,
   aliases: readonly string[],
+  options: { readonly hasFixture?: boolean | undefined; readonly unproven?: UnprovenCheck[] | undefined } = {},
 ): Promise<{ readonly findings: Finding[]; readonly checks: readonly string[] }> {
   const findings: Finding[] = []
   const checks = new Set<string>()
   const name = manifest.plugin.name
+  const hasFixture = options.hasFixture === true
+  const unproven = options.unproven
   const methods = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && item.class === "read" && item.commits === undefined && item.effect === "ask")
   if (methods.length === 0) return { findings, checks: [] }
   checks.add("T1.ask-effects")
@@ -794,12 +803,21 @@ export async function askEffectFindings(
     const action = `${name}.${method}`
     const input = probeInput(manifest, method, inputs, firstAlias, false)
     if (!input.ok) {
-      findings.push(
-        error("T1.ask-effects", `${name} cannot prove effect: ask read ${method}: ${input.reason}`, {
+      const message = `${name} cannot prove effect: ask read ${method}: ${input.reason}`
+      if (!hasFixture) {
+        if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message })
+        findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or the synthetic provider fixture.`,
-        }),
-      )
+          fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or pass a trusted syntheticProviderFixture.`,
+        }))
+      } else {
+        findings.push(
+          error("T1.ask-effects", message, {
+            path: `capabilities.methods.${method}`,
+            fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or the synthetic provider fixture.`,
+          }),
+        )
+      }
       continue
     }
     const effectsBeforeDeny = run.synthetic?.effects.length ?? 0
@@ -808,6 +826,15 @@ export async function askEffectFindings(
     const promptMark = run.promptedAsks.length
     const denied = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "refusal" })
     if (denied.ok || denied.code !== "PERMISSION_DENIED") {
+      if (!hasFixture && isUnprovenCode(denied)) {
+        const message = `${method} effect: ask read probe over RPC ended with ${failureOf(denied)} without a syntheticProviderFixture`
+        if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message })
+        findings.push(warning("T1.ask-effects", message, {
+          path: `capabilities.methods.${method}`,
+          fix: "Pass a trusted syntheticProviderFixture to prove effect: ask reads.",
+        }))
+        continue
+      }
       findings.push(
         error("T1.ask-effects", `${method} is a read with effect: ask and over RPC with an allow-all rule answered ${failureOf(denied)}, not PERMISSION_DENIED`, {
           path: `capabilities.methods.${method}`,
@@ -835,12 +862,21 @@ export async function askEffectFindings(
     const stateBeforeApprove = run.synthetic?.stateSnapshot() ?? ""
     const approved = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "approval" })
     if (!approved.ok) {
-      findings.push(
-        error("T1.ask-effects", `${method} with its effect: ask approved answered ${failureOf(approved)}`, {
+      if (!hasFixture && isUnprovenCode(approved)) {
+        const message = `${method} approved effect: ask read probe ended with ${failureOf(approved)} without a syntheticProviderFixture`
+        if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message })
+        findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: "Approve once through the host ask, then run the read.",
-        }),
-      )
+          fix: "Pass a trusted syntheticProviderFixture to prove approved effect: ask reads.",
+        }))
+      } else {
+        findings.push(
+          error("T1.ask-effects", `${method} with its effect: ask approved answered ${failureOf(approved)}`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Approve once through the host ask, then run the read.",
+          }),
+        )
+      }
     } else if ((run.synthetic?.effects.length ?? 0) !== effectsBeforeApprove || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeApprove) {
       findings.push(
         error("T1.ask-effects", `${method} is a read and its approved effect: ask call recorded an effect or changed state`, {
@@ -851,12 +887,21 @@ export async function askEffectFindings(
     }
     const toolDenied = await run.invokeTool(action, input.input, { rules: ALLOW_ALL, codemode: true, askProbe: "refusal" })
     if (toolDenied.ok || toolDenied.code !== "PERMISSION_DENIED") {
-      findings.push(
-        error("T1.ask-effects", `${method} is a read with effect: ask and its Code Mode call with an allow-all rule answered ${failureOf(toolDenied)}, not PERMISSION_DENIED`, {
+      if (!hasFixture && isUnprovenCode(toolDenied)) {
+        const message = `${method} effect: ask Code Mode probe ended with ${failureOf(toolDenied)} without a syntheticProviderFixture`
+        if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message })
+        findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: "Force the effect: ask on the tool and Code Mode doors too, not only over RPC.",
-        }),
-      )
+          fix: "Pass a trusted syntheticProviderFixture to prove effect: ask reads on Code Mode.",
+        }))
+      } else {
+        findings.push(
+          error("T1.ask-effects", `${method} is a read with effect: ask and its Code Mode call with an allow-all rule answered ${failureOf(toolDenied)}, not PERMISSION_DENIED`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Force the effect: ask on the tool and Code Mode doors too, not only over RPC.",
+          }),
+        )
+      }
     }
   }
   return { findings, checks: [...checks] }

@@ -1,0 +1,137 @@
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { readFileSync } from "node:fs"
+import { checkManifest } from "../src/manifest.ts"
+import type { HostRun } from "../src/internal/host/index.ts"
+import { accountFindings, replayFindings, rpcFindings } from "../src/internal/conformance/host.ts"
+import { isOk, type UnprovenCheck } from "../src/internal/conformance/report.ts"
+import { askEffectFindings } from "../src/internal/conformance/synthetic-checks.ts"
+
+const MANIFEST = (() => {
+  const pkg = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+  const raw = structuredClone(pkg.capabilities) as { methods: Record<string, Record<string, unknown>> }
+  raw.methods["peek"] = { class: "read", effect: "ask", accounts: "optional", description: "Sensitive read.", input: { type: "object", properties: {} } }
+  const parsed = checkManifest(raw)
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.problems.join("\n"))
+  return parsed.ok ? parsed.value : (() => { throw new Error("unreachable") })()
+})()
+
+function stubRun(handlers: {
+  readonly call?: HostRun["call"]
+  readonly invokeTool?: HostRun["invokeTool"]
+  readonly promptedAsks?: HostRun["promptedAsks"]
+}): HostRun {
+  return {
+    rpc: { id: "fixture", methods: Object.keys(MANIFEST.methods), events: [] },
+    tools: [],
+    calls: [],
+    promptedAsks: handlers.promptedAsks ?? [],
+    providerRefusals: [],
+    async session() {
+      return "ses_stub"
+    },
+    async assert() {
+      return { ok: true }
+    },
+    call: handlers.call ?? (async () => ({ ok: false, code: "PERMISSION_DENIED", message: "denied" })),
+    invokeTool: handlers.invokeTool ?? (async () => ({ ok: false, code: "PERMISSION_DENIED", message: "denied" })),
+    async close() {},
+  } as unknown as HostRun
+}
+
+describe("unproven CLI probes versus hard errors", () => {
+  for (const code of ["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"] as const) {
+    test(`without a fixture, ${code} produces warnings and unproven entries (ok: true); with a fixture, it is an error`, async () => {
+      const run = stubRun({
+        call: async (method, input) => {
+          if (method === "events_list") {
+            const rec = input as { account?: string }
+            if (rec.account === undefined) return { ok: false, code: "ACCOUNT_REQUIRED", message: "account required" }
+            if (rec.account === "nobodyhere") return { ok: false, code: "ACCOUNT_UNKNOWN", message: "unknown" }
+          }
+          return { ok: false, code, message: `simulated ${code}` }
+        },
+        invokeTool: async () => ({ ok: false, code, message: `simulated ${code}` }),
+      })
+
+      const unprovenNoFix: UnprovenCheck[] = []
+      const replayNoFix = await replayFindings(MANIFEST, run, {}, ["work", "personal"], false, unprovenNoFix)
+      const rpcNoFix = await rpcFindings(MANIFEST, run, {}, ["work", "personal"], false, unprovenNoFix)
+      const askNoFix = await askEffectFindings(MANIFEST, run, {}, ["work", "personal"], { hasFixture: false, unproven: unprovenNoFix })
+      const acctNoFix = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", undefined, false, unprovenNoFix)
+      const allNoFix = [...replayNoFix, ...rpcNoFix, ...askNoFix.findings, ...acctNoFix]
+      assert.equal(isOk(allNoFix), true, JSON.stringify(allNoFix))
+      assert.ok(allNoFix.every((f) => f.level === "warning"), JSON.stringify(allNoFix))
+      for (const id of ["T1.replay-safe", "T1.rpc-confirmation", "T1.ask-effects", "T1.accounts"]) {
+        assert.ok(unprovenNoFix.some((u) => u.id === id), `missing unproven ${id}: ${JSON.stringify(unprovenNoFix)}`)
+      }
+
+      const unprovenWithFix: UnprovenCheck[] = []
+      const replayWithFix = await replayFindings(MANIFEST, run, {}, ["work", "personal"], true, unprovenWithFix)
+      const rpcWithFix = await rpcFindings(MANIFEST, run, {}, ["work", "personal"], true, unprovenWithFix)
+      const askWithFix = await askEffectFindings(MANIFEST, run, {}, ["work", "personal"], { hasFixture: true, unproven: unprovenWithFix })
+      const acctWithFix = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", undefined, true, unprovenWithFix)
+      for (const group of [replayWithFix, rpcWithFix, askWithFix.findings, acctWithFix]) {
+        assert.equal(isOk(group), false, `fixture mode must fail on ${code}: ${JSON.stringify(group)}`)
+      }
+      assert.deepEqual(unprovenWithFix, [])
+    })
+  }
+
+  test("without a fixture, wrong answers remain hard errors", async () => {
+    const unproven: UnprovenCheck[] = []
+    let replayCount = 0
+    const badReplayRun = stubRun({
+      invokeTool: async (action) => {
+        if (action === "fixture.plan_send") return { ok: true, output: { planId: "plan_1", method: "send_message" } }
+        replayCount += 1
+        return { ok: true, output: { seq: replayCount } }
+      },
+    })
+    const replayErrors = await replayFindings(MANIFEST, badReplayRun, {}, ["work"], false, unproven)
+    assert.equal(isOk(replayErrors), false, JSON.stringify(replayErrors))
+    assert.ok(replayErrors.some((f) => f.id === "T1.replay-safe" && f.level === "error" && /different answer/.test(f.message)))
+
+    const missingPlanIdRun = stubRun({
+      call: async () => ({ ok: true, output: { method: "send_message" } }),
+    })
+    const planIdErrors = await rpcFindings(MANIFEST, missingPlanIdRun, {}, ["work"], false, unproven)
+    assert.equal(isOk(planIdErrors), false, JSON.stringify(planIdErrors))
+    assert.ok(planIdErrors.some((f) => f.id === "T1.rpc-confirmation" && f.level === "error"))
+
+    const unconfirmedRpcRun = stubRun({
+      call: async (method) => {
+        if (method === "plan_send") return { ok: true, output: { planId: "plan_2", method: "send_message" } }
+        if (method === "plan_write_note") return { ok: true, output: { planId: "plan_3", method: "write_note" } }
+        if (method === "plan_delete_note") return { ok: true, output: { planId: "plan_4", method: "delete_note" } }
+        if (method === "plan_share_note") return { ok: true, output: { planId: "plan_5", method: "share_note" } }
+        return { ok: true, output: { sent: true } }
+      },
+    })
+    const unconfirmedErrors = await rpcFindings(MANIFEST, unconfirmedRpcRun, {}, ["work"], false, unproven)
+    assert.equal(isOk(unconfirmedErrors), false, JSON.stringify(unconfirmedErrors))
+    assert.ok(unconfirmedErrors.some((f) => f.id === "T1.rpc-confirmation" && f.level === "error" && /ran with an allow rule/.test(f.message)))
+
+    const leakedAccountRun = stubRun({
+      call: async (method, input) => {
+        const rec = input as { account?: string; cursor?: string }
+        if (method === "events_list" && rec.account === undefined) return { ok: true, output: { items: [] } }
+        if (method === "events_list" && rec.account === "nobodyhere") return { ok: false, code: "ACCOUNT_UNKNOWN", message: "unknown" }
+        if (method === "events_list" && rec.cursor === "tok_work") return { ok: true, output: { items: ["leaked"] } }
+        return { ok: true, output: { cursor: "tok_work", items: [] } }
+      },
+    })
+    const accountErrors = await accountFindings(MANIFEST, leakedAccountRun, ["work", "personal"], {}, "events_list", { method: "events_list", account: "work", other: "personal" }, false, unproven)
+    assert.equal(isOk(accountErrors), false, JSON.stringify(accountErrors))
+    assert.ok(accountErrors.some((f) => f.id === "T1.accounts" && f.level === "error" && /ACCOUNT_REQUIRED/.test(f.message)))
+    assert.ok(accountErrors.some((f) => f.id === "T1.accounts" && f.level === "error" && /CURSOR_INVALID/.test(f.message)))
+
+    const bypassedAskRun = stubRun({
+      call: async () => ({ ok: true, output: { secret: "read" } }),
+      invokeTool: async () => ({ ok: true, output: { secret: "read" } }),
+    })
+    const askErrors = await askEffectFindings(MANIFEST, bypassedAskRun, {}, ["work"], { hasFixture: false, unproven })
+    assert.equal(isOk(askErrors.findings), false, JSON.stringify(askErrors.findings))
+    assert.ok(askErrors.findings.some((f) => f.id === "T1.ask-effects" && f.level === "error" && /not PERMISSION_DENIED/.test(f.message)))
+  })
+})

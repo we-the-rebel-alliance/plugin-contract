@@ -28,14 +28,14 @@ import { declarationFindings, optionsFindings } from "./internal/conformance/dec
 import { readFixture } from "./internal/conformance/fixture.ts"
 import { grantFindings, rpcConfirmationFindings } from "./internal/conformance/grants.ts"
 import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
-import { error, isOk, warning, type ConformanceReport, type Finding } from "./internal/conformance/report.ts"
+import { error, isOk, recordUnproven, warning, type ConformanceReport, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
 import { refusalFindings } from "./internal/conformance/shortfalls.ts"
 import { resourceTokenFindings, serviceDeclarationFindings } from "./internal/conformance/tokens.ts"
 import { detailFindings, eventsFindings, missingServiceFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
 
-export type { ConformanceReport, Finding } from "./internal/conformance/report.ts"
+export type { ConformanceReport, Finding, UnprovenCheck } from "./internal/conformance/report.ts"
 export { renderGeneratedDocs } from "./internal/conformance/docs.ts"
 export {
   isTrustedSyntheticFixture,
@@ -127,6 +127,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   }
   const { manifest, package: packageName, version } = installed.value
   const findings: Finding[] = []
+  const unproven: UnprovenCheck[] = []
   const checks = new Set<string>()
   const record = options.record === true
 
@@ -230,6 +231,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
         ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
       })
       findings.push(...inspection.findings)
+      for (const entry of inspection.unproven ?? []) recordUnproven(unproven, entry)
       for (const check of inspection.checks ?? []) checks.add(check)
       if (namespace === undefined && inspection.run?.namespace !== undefined) namespace = inspection.run.namespace.description
     }
@@ -245,5 +247,5 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   const recordedNamespace = namespace ?? fixture?.namespace
   findings.unshift(...staticFindings(directory, manifest, { ...(recordedNamespace === undefined ? {} : { namespace: recordedNamespace }), record }))
 
-  return { ok: isOk(findings), findings, ...(checks.size === 0 ? {} : { checks: [...checks] }) }
+  return { ok: isOk(findings), unproven, findings, ...(checks.size === 0 ? {} : { checks: [...checks] }) }
 }

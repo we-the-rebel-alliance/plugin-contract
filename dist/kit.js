@@ -22,7 +22,7 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-H276YH2C.js";
+} from "./chunks/chunk-BY4WQUDZ.js";
 import "./chunks/chunk-7AKYNNAO.js";
 import "./chunks/chunk-DYPB7UFQ.js";
 import "./chunks/chunk-2M55E3LV.js";
@@ -1087,10 +1087,11 @@ function presentationFindings(plugin) {
 }
 
 // src/kit/check.ts
-async function checkPlugin(context, options = {}) {
+async function checkPluginDetailed(context, options = {}) {
   const plugin = readPlugin(context.dir);
   const hosts2 = options.hosts === void 0 || options.hosts.length === 0 ? [] : [...options.hosts];
   const findings = [];
+  const unproven = [];
   try {
     const runner = await context.conformance();
     const report = await runner.runConformance(context.dir, {
@@ -1098,6 +1099,7 @@ async function checkPlugin(context, options = {}) {
       ...options.fixture === void 0 ? {} : { fixture: options.fixture }
     });
     findings.push(...report.findings);
+    unproven.push(...report.unproven ?? []);
   } catch (error) {
     findings.push({
       id: "KIT_CONFORMANCE",
@@ -1113,16 +1115,20 @@ async function checkPlugin(context, options = {}) {
   findings.push(...presentationFindings(plugin));
   findings.push(...sumsFindings(context.dir));
   findings.push(...bundledFindings(context.dir));
-  return sortFindings(findings);
+  return { findings: sortFindings(findings), unproven };
+}
+async function checkPlugin(context, options = {}) {
+  return (await checkPluginDetailed(context, options)).findings;
 }
 async function runCheck(context, options = {}) {
-  const findings = await checkPlugin(context, options);
+  const { findings, unproven } = await checkPluginDetailed(context, options);
   if (context.json) {
-    context.io.stdout(`${JSON.stringify({ command: "check", ok: !hasError(findings), findings }, null, 2)}
+    context.io.stdout(`${JSON.stringify({ command: "check", ok: !hasError(findings), unproven, findings }, null, 2)}
 `);
     return hasError(findings) ? 1 : 0;
   }
-  print(context, findings, hasError(findings) ? "check: failed" : "check: ok");
+  const suffix = unproven.length > 0 ? ` (${unproven.length} unproven without syntheticProviderFixture)` : "";
+  print(context, findings, `${hasError(findings) ? "check: failed" : "check: ok"}${suffix}`);
   return hasError(findings) ? 1 : 0;
 }
 
@@ -1152,7 +1158,9 @@ async function runConformance(context, options = {}) {
 `);
   } else {
     for (const finding of report.findings) printFinding(context, finding);
-    context.io.stdout(`conformance: ${report.ok ? "ok" : "failed"} (${report.findings.length} finding${report.findings.length === 1 ? "" : "s"})
+    const unprovenCount = report.unproven?.length ?? 0;
+    const unprovenSuffix = unprovenCount > 0 ? `, ${unprovenCount} unproven without syntheticProviderFixture` : "";
+    context.io.stdout(`conformance: ${report.ok ? "ok" : "failed"} (${report.findings.length} finding${report.findings.length === 1 ? "" : "s"}${unprovenSuffix})
 `);
   }
   return report.ok ? 0 : 1;

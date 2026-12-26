@@ -30,6 +30,27 @@ describe("plugin-kit's command line", () => {
     assert.match(typo.err, /KIT_USAGE: "chek" is not a command\. Next step: /)
   })
 
+  test("check JSON places unproven next to ok and prints the unproven count in text mode", async () => {
+    const plugin = fullPlugin()
+    const unproven = [{ id: "T1.synthetic-fixture", path: "capabilities", reason: "no syntheticProviderFixture supplied" }]
+    const fake = fakeConformance({
+      report: {
+        ok: true,
+        unproven,
+        findings: [finding({ id: "T1.synthetic-fixture", level: "warning", message: "no syntheticProviderFixture supplied", path: "capabilities" })],
+      },
+    })
+    const conformance = async () => fake
+    const json = await run(["check", "--dir", plugin.dir, "--json"], { conformance })
+    assert.equal(json.code, 0)
+    const parsed = JSON.parse(json.out) as { command: string; ok: boolean; unproven: typeof unproven }
+    assert.equal(parsed.ok, true)
+    assert.deepEqual(parsed.unproven, unproven)
+    const text = await run(["check", "--dir", plugin.dir], { conformance })
+    assert.equal(text.code, 0)
+    assert.match(text.out, /check: ok \(1 unproven without syntheticProviderFixture\)/)
+  })
+
   test("hosts prints [2.6.7], as text and as JSON", async () => {
     assert.deepEqual(await run(["hosts"]), { code: 0, out: "[2.6.7]\n", err: "" })
     const json = await run(["hosts", "--json"])

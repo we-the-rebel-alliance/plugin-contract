@@ -1,6 +1,6 @@
 import type { SyntheticProviderFixture } from "./internal/synthetic.js";
 import { type ConformanceReport, type Finding } from "./internal/conformance/report.js";
-export type { ConformanceReport, Finding } from "./internal/conformance/report.js";
+export type { ConformanceReport, Finding, UnprovenCheck } from "./internal/conformance/report.js";
 export { renderGeneratedDocs } from "./internal/conformance/docs.js";
 export { isTrustedSyntheticFixture, syntheticProviderFixture, type SyntheticAccountSpec, type SyntheticAsk, type SyntheticAskDecision, type SyntheticAskHandler, type SyntheticAskProbe, type SyntheticEffect, type SyntheticEffectInput, type SyntheticExpectedEffect, type SyntheticStateTransition, type SyntheticFetchRequest, type SyntheticFetchResponse, type SyntheticMcpBackend, type SyntheticMcpCall, type SyntheticMcpCallRecord, type SyntheticMcpTool, type SyntheticPromptRecord, type SyntheticProviderContext, type SyntheticProviderFixture, type SyntheticProviderFixtureSpec, type SyntheticRequestRecord, type SyntheticRuntimeView, } from "./internal/synthetic.js";
 /** What `runConformance` checks that the caller chooses. */

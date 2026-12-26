@@ -45,9 +45,13 @@ start-and-report-untested check (a plugin that refuses it is `T1.untested-host`)
 `--record` passed through. The kit adds only the required doc-file set, the contract links in `AGENTS.md`, the forbidden
 scan and `KIT_BUNDLED` around it.
 
-The CLI does not accept a fixture path or import fixture code. A provider-dependent plugin (declaring `egress` hosts or
-mutating MCP rows) fails clearly with `T1.synthetic-fixture` until the plugin's own programmatic test calls
-`runConformance(dir, { fixture: syntheticProviderFixture({ ... }) })` or `t1(dir, "2.6.7", { fixture })`, supplying
+The CLI does not accept a fixture path or import fixture code. When no programmatic `fixture` is supplied, a
+provider-dependent plugin (declaring `egress` hosts or mutating MCP rows) and any probe that cannot run or ends with
+`UNAVAILABLE`, `INPUT_INVALID` or `NEEDS_SIGN_IN` are reported as warnings and listed in `unproven` right next to `ok` in
+the JSON report, with the unproven count printed in text output; `ok: true` means nothing failed, not that those probes
+were proven. Wrong answers stay hard errors with or without a fixture, and with a `fixture` every unresolved probe stays
+a hard error. Issue `#236` tracks adding fixtures across all 39 plugins so hard errors can be restored. Programmatic
+tests call `runConformance(dir, { fixture: syntheticProviderFixture({ ... }) })` or `t1(dir, "2.6.7", { fixture })`, supplying
 simulated provider state, inputs, accounts/profiles, synthetic credentials, fake asks, exact `expectedEffects`
 operation/account/target and independent `state` path/identity before/after transition for every mutation, and measured
 effects. Empty

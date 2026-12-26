@@ -40,7 +40,9 @@ export async function runConformance(
     context.io.stdout(`${JSON.stringify(report, null, 2)}\n`)
   } else {
     for (const finding of report.findings) printFinding(context, finding)
-    context.io.stdout(`conformance: ${report.ok ? "ok" : "failed"} (${report.findings.length} finding${report.findings.length === 1 ? "" : "s"})\n`)
+    const unprovenCount = report.unproven?.length ?? 0
+    const unprovenSuffix = unprovenCount > 0 ? `, ${unprovenCount} unproven without syntheticProviderFixture` : ""
+    context.io.stdout(`conformance: ${report.ok ? "ok" : "failed"} (${report.findings.length} finding${report.findings.length === 1 ? "" : "s"}${unprovenSuffix})\n`)
   }
   return report.ok ? 0 : 1
 }

@@ -22,7 +22,8 @@ runConformance(pluginDir: string, options?: { hosts?: string[]; record?: boolean
 t0(pluginDir: string): Promise<Finding[]>
 t1(pluginDir: string, host: string, options?: { fixture?: SyntheticProviderFixture }): Promise<Finding[]>
 
-interface ConformanceReport { ok: boolean; findings: Finding[]; checks?: string[] }
+interface ConformanceReport { ok: boolean; unproven?: UnprovenCheck[]; findings: Finding[]; checks?: string[] }
+interface UnprovenCheck { id: string; reason: string; path?: string }
 interface Finding { id: string; level: "error" | "warning"; message: string; path?: string; fix?: string }
 ```
 
@@ -32,7 +33,14 @@ never accepts a fixture path or imports fixture code.
 
 `id` is stable (`T0.namespace-length`, `T1.permissions`, `accounts.required`), so CI and a reviewer can tell one finding
 from another across releases. `checks` names the T1 checks the run actually performed, such as `T1.grant-alias`, so a
-report shows what was proven and not only what failed. `ok` is false when any finding is an error. A warning names
+report shows what was proven and not only what failed. `ok: true` means nothing failed (no `error` finding). When no
+programmatic `fixture` is supplied, probes that cannot run without one or end with `UNAVAILABLE`, `INPUT_INVALID` or
+`NEEDS_SIGN_IN` become `warning` findings and are listed in `unproven` right next to `ok`, each with its reason, and text
+output prints how many checks are unproven. Wrong answers (such as a mutation running without confirmation, a plan
+running twice or diverging, one account reaching another, or an undeclared effect) remain hard errors both with and
+without a fixture; with a `fixture`, every unresolved probe remains a hard error too. Issue
+`plugin-contract#236` tracks adding programmatic fixtures across all 39 plugins so missing-fixture and unproven probes
+become hard errors again. A warning names
 something the kit could not prove. `record: true` turns a missing recording into a warning while a fixture is being
 written. `hosts` defaults to the exact supported and recommended beta host (`2.6.7`) even when the binary evidence
 list is empty. `capabilities.plugin.host.tested` lists only independently proven stock binary runs; these embedded SDK
@@ -94,11 +102,11 @@ and non-string fields rather than following them.
 | `T1.codemode` | every tool is exposed to Code Mode, and only a declared pinned method is pinned |
 | `T1.events` | the one RPC registration carries exactly the manifest's bus events |
 | `T1.pinned-budget` | a pinned tool's signature is within about 1,000 tokens |
-| `T1.rpc-confirmation` | a mutating method (any non-`read` class, and a `commits` method even when its class is `read`) over RPC with an allow rule and no grant is refused with `PERMISSION_DENIED` (LD-5); a commit is planned first with a valid synthetic input and must answer a non-empty `planId`, and a direct non-read method must succeed under the tool door with that input; an unplannable preview or unresolved path is a hard error |
+| `T1.rpc-confirmation` | a mutating method (any non-`read` class, and a `commits` method even when its class is `read`) over RPC with an allow rule and no grant is refused with `PERMISSION_DENIED` (LD-5); a commit is planned first with a valid synthetic input and must answer a non-empty `planId`, and a direct non-read method must succeed under the tool door with that input; with a `fixture`, an unplannable preview or unresolved path is a hard error; without a `fixture`, `UNAVAILABLE`, `INPUT_INVALID` and `NEEDS_SIGN_IN` probes become warnings listed in `unproven`, while missing confirmation or a successful plan lacking a `planId` stays a hard error |
 | `T1.ask-effects` | an `effect: ask` read asks through the host gate even when its class is `read` or a session rule says allow; denial refuses with `PERMISSION_DENIED` and zero provider work, approval succeeds, and the tool/Code Mode door asks too |
 | `T1.denied-routes` | a method with `effect: deny` answers `PERMISSION_DENIED` on both RPC and the tool/Code Mode door even with an allow-all session, before any gate, handler or provider work |
-| `T1.replay-safe` | a commit's positive path succeeds from a valid plan (including a read-class commit), and replaying the completed `planId` commit returns the first result idempotently without re-executing; a missing plan id or failed first commit is a hard error |
-| `T1.synthetic-fixture` | a provider-dependent plugin supplies a trusted programmatic `syntheticProviderFixture`; missing adapters fail clearly rather than faking state, and empty aliases/options are refused; plain objects, copied fixtures, path names and plugin mismatches are refused; every mutation needs an exact `expectedEffects` operation/account/target and independently declared state transition `{ path, identity?, before?, after? }` |
+| `T1.replay-safe` | a commit's positive path succeeds from a valid plan (including a read-class commit), and replaying the completed `planId` commit returns the first result idempotently without re-executing; with a `fixture`, a missing plan id or failed first commit is a hard error; without a `fixture`, `UNAVAILABLE`, `INPUT_INVALID` and `NEEDS_SIGN_IN` probes become warnings listed in `unproven`, while divergence or a successful plan lacking a `planId` stays a hard error |
+| `T1.synthetic-fixture` | a provider-dependent plugin supplies a trusted programmatic `syntheticProviderFixture`; plain objects, copied fixtures, path names and plugin mismatches are refused as errors; when no `fixture` is supplied (such as bare CLI runs), the missing adapter is recorded as a warning and listed in `unproven` (issue `#236` tracks restoring hard errors once all 39 plugins supply fixtures), and empty aliases/options remain refused as errors; with a `fixture`, every mutation needs an exact `expectedEffects` operation/account/target and independently declared state transition `{ path, identity?, before?, after? }` |
 | `T1.effect-plan` | with the synthetic provider, every plan invocation (initial, repeats and uncertain-path plans) answers a valid `planId` without changing provider state or recording an effect |
 | `T1.effect-refusal` | an allow rule or a denied synthetic ask refuses a mutation before the provider runs: zero effects, zero provider requests and unchanged state |
 | `T1.effect-approved` | an approved mutation records exactly one effect matching the declared operation/account/target and the independently declared target-bearing path/identity before-to-after state transition exactly; existing-entity updates, inserts, deletions and ordered values pass, while a no-op, property reorder, restored value, unrelated counter/literal, extra entry or metadata-only change fails |
@@ -446,4 +454,4 @@ and fails when a block is missing or differs from the manifest.
 | `renderGeneratedDocs` | the generated sections `plugin-kit docs` writes and T0 compares |
 | `syntheticProviderFixture`, `isTrustedSyntheticFixture` | create and identify the trusted, typed programmatic synthetic provider fixture |
 | `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition` | the synthetic provider fixture's spec and measurement types |
-| `ConformanceOptions`, `ConformanceReport`, `Finding` | the options (including the optional trusted `fixture`), the report and one finding |
+| `ConformanceOptions`, `ConformanceReport`, `Finding`, `UnprovenCheck` | the options (including the optional trusted `fixture`), the report, one finding and one unproven check |

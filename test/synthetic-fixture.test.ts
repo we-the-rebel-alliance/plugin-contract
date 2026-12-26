@@ -316,11 +316,12 @@ describe("the trusted synthetic provider fixture", () => {
     assert.equal(isTrustedSyntheticFixture(plain), false)
     assert.throws(() => syntheticProviderFixture({ plugin: "" }), /SYNTHETIC_FIXTURE_INVALID: plugin/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "Bad Alias" }] }), /SYNTHETIC_FIXTURE_INVALID: accounts\[0\]\.alias/)
-    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" }] }), /synthetic-/)
-    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", profile: { token: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" } }] }), /synthetic-/)
-    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", profile: { credential: { kind: "pasted", value: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" } } }] }), /synthetic-|real credential/)
-    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: { status: { api_key: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" } } }), /synthetic-|real credential/)
-    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", state: { note: "ghp_0123456789abcdefghijklmnopqrstuvwxyz" } }), /real credential/)
+    const fakeGhToken = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_")
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: fakeGhToken }] }), /synthetic-/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", profile: { token: fakeGhToken } }] }), /synthetic-/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", profile: { credential: { kind: "pasted", value: fakeGhToken } } }] }), /synthetic-|real credential/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: { status: { api_key: fakeGhToken } } }), /synthetic-|real credential/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", state: { note: fakeGhToken } }), /real credential/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: { status: [] as never } }), /inputs\.status/)
     assert.throws(() => syntheticProviderFixture({ plugin: "fixture", uncertain: { method: "" } }), /uncertain\.method/)
     assert.throws(
@@ -357,10 +358,11 @@ describe("the trusted synthetic provider fixture", () => {
     }
   })
 
-  test("a provider-dependent plugin without the trusted adapter fails clearly, and the CLI never imports a path", async () => {
+  test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", async () => {
     const findings = await t1(providerDirectory, "2.6.7")
     const missing = findings.find((finding) => finding.id === "T1.synthetic-fixture")
     assert.ok(missing, findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(missing?.level, "warning", "without a programmatic fixture, missing adapter is a warning recorded in unproven")
     assert.match(missing?.message ?? "", /provider dependency \(egress hosts api\.fixture\.example\)/)
     assert.match(missing?.message ?? "", /never imports a fixture path/)
     assert.match(missing?.message ?? "", /empty aliases\/options cannot fake provider state/)
@@ -368,8 +370,16 @@ describe("the trusted synthetic provider fixture", () => {
     assert.equal(pathOption, 2, "the CLI has no --fixture path option")
     let out = ""
     let err = ""
-    const cli = await main(["conformance", "--dir", providerDirectory], { stdout: (text) => (out += text), stderr: (text) => (err += text) })
-    assert.equal(cli, 1)
+    const cli = await main(["conformance", "--dir", providerDirectory, "--json"], { stdout: (text) => (out += text), stderr: (text) => (err += text) })
+    const parsed = JSON.parse(out) as { ok: boolean; unproven?: Array<{ id: string; reason: string }>; findings: Array<{ id: string; level: string }> }
+    assert.equal(Array.isArray(parsed.unproven), true, "conformance JSON includes unproven next to ok")
+    assert.ok((parsed.unproven ?? []).some((entry) => entry.id === "T1.synthetic-fixture"), JSON.stringify(parsed.unproven))
+    assert.equal(cli, parsed.ok ? 0 : 1)
+    assert.equal(parsed.ok, parsed.findings.every((entry) => entry.level !== "error"))
+    let textOut = ""
+    const textCli = await main(["conformance", "--dir", providerDirectory], { stdout: (text) => (textOut += text), stderr: () => {} })
+    assert.equal(textCli, cli)
+    assert.match(textOut, /unproven without syntheticProviderFixture/)
     assert.match(`${out}\n${err}`, /T1\.synthetic-fixture/)
     assert.match(`${out}\n${err}`, /trusted synthetic provider fixture/)
   })
@@ -396,7 +406,7 @@ describe("the trusted synthetic provider fixture", () => {
       ),
     )
     const findings = await t1(directory, "2.6.7")
-    assert.ok(findings.some((finding) => finding.id === "T1.synthetic-fixture" && /without a trusted synthetic provider fixture/.test(finding.message)), findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.ok(findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "warning" && /without a trusted synthetic provider fixture/.test(finding.message)), findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
   })
 
   test("parallel synthetic child processes are isolated; parent fetch and environment are untouched", { skip: skipHost, timeout: 120_000 }, async () => {

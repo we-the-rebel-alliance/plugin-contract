@@ -8,14 +8,24 @@ npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.1
 ```
 
 The current beta prerelease uses the `v<version>` tag `v0.0.0-beta.1` (because `v0.0.0-beta` is already taken and the
-repository's active `.github/workflows/release.yml` handles `v*` tags). For the upcoming staged beta line, the only tag
-and version spellings are `beta-v0.0.N` and `0.0.N-beta`, for ASCII `N` equal to `0` or a non-zero digit
-followed by digits. Leading zeros, legacy `v` tags and aliases are refused. The canonical readers and sidecar shapes are
+repository's active `.github/workflows/release.yml` handles `v*` tags through `scripts/release.mjs`). For the upcoming
+staged beta line, the only tag and version spellings are `beta-v0.0.N` and `0.0.N-beta`, for ASCII `N` equal to `0` or a
+non-zero digit
+followed by digits. Leading zeros, legacy `v` tags and aliases are refused by `scripts/stage-release.mjs`. The canonical
+readers and sidecar shapes are
 in [release](../reference/release.md).
 
 ## Prepare a beta candidate
 
-A beta candidate is prepared in one pull request, `chore(release): prepare 0.0.N-beta`, with:
+For the active pre-migration `v*` workflow (including `0.0.0-beta.1` / `v0.0.0-beta.1`), prepare the candidate in one
+pull request and verify the dry run with:
+
+```sh
+node scripts/release.mjs --dry-run
+```
+
+For the upcoming staged `beta-v0.0.N` line, a beta candidate is prepared in one pull request,
+`chore(release): prepare 0.0.N-beta`, with:
 
 - the beta version in `package.json` and `package-lock.json`;
 - the `CHANGELOG.md` section for the release;
@@ -67,8 +77,9 @@ assumption: the 0700 quarantine directory is inaccessible to other users; a same
 final verify-to-unlink instruction inside quarantine or swap output/quarantine directories between separate pathname
 checks, which is outside this isolation boundary. It does not write `release.json`, `SHA256SUMS`, a signature, a
 staged dependency lock, a publication receipt or a tag. The trusted release gate owns the canonical sidecars
-(`staged-dependency.v1`, `release.v1`, `sealed-bundle.v1` and `publication-receipt.v1`) and the publication path. The
-dry run still stages the raw payloads without requiring an intended tag:
+(`staged-dependency.v1`, `release.v1`, `sealed-bundle.v1` and `publication-receipt.v1`) and the publication path. On a
+`0.0.N-beta` checkout (not the pre-migration `0.0.0-beta.1` version, which uses `node scripts/release.mjs --dry-run`),
+the dry run stages the raw payloads without requiring an intended tag:
 
 ```sh
 node scripts/stage-release.mjs --dry-run

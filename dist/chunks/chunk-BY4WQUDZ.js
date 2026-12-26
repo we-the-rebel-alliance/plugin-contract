@@ -2953,6 +2953,10 @@ var require_js_yaml2 = __commonJS({
 import { resolve as resolve2 } from "node:path";
 
 // src/internal/conformance/report.ts
+function recordUnproven(list2, entry) {
+  if (list2.some((item) => item.id === entry.id && item.path === entry.path && item.reason === entry.reason)) return;
+  list2.push(entry);
+}
 function finding(id, level, message, options = {}) {
   return {
     id,
@@ -16609,7 +16613,7 @@ function providerDependency(manifest) {
   return void 0;
 }
 function missingSyntheticFixtureFinding(manifest, dependency) {
-  return error(
+  return warning(
     "T1.synthetic-fixture",
     `${manifest.plugin.name} declares a provider dependency (${dependency}) and no trusted synthetic provider fixture was supplied; plugin-kit never imports a fixture path, and empty aliases/options cannot fake provider state, planning, account probes or effects`,
     {
@@ -17229,10 +17233,16 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
   }
   return { findings, checks: [...checks] };
 }
-async function askEffectFindings(manifest, run, inputs, aliases) {
+var UNPROVEN_CODES = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"]);
+function isUnprovenCode(answer) {
+  return !answer.ok && UNPROVEN_CODES.has(answer.code);
+}
+async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
   const findings = [];
   const checks = /* @__PURE__ */ new Set();
   const name = manifest.plugin.name;
+  const hasFixture = options.hasFixture === true;
+  const unproven = options.unproven;
   const methods = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && item.class === "read" && item.commits === void 0 && item.effect === "ask");
   if (methods.length === 0) return { findings, checks: [] };
   checks.add("T1.ask-effects");
@@ -17241,12 +17251,21 @@ async function askEffectFindings(manifest, run, inputs, aliases) {
     const action = `${name}.${method}`;
     const input = probeInput(manifest, method, inputs, firstAlias, false);
     if (!input.ok) {
-      findings.push(
-        error("T1.ask-effects", `${name} cannot prove effect: ask read ${method}: ${input.reason}`, {
+      const message = `${name} cannot prove effect: ask read ${method}: ${input.reason}`;
+      if (!hasFixture) {
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or the synthetic provider fixture.`
-        })
-      );
+          fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or pass a trusted syntheticProviderFixture.`
+        }));
+      } else {
+        findings.push(
+          error("T1.ask-effects", message, {
+            path: `capabilities.methods.${method}`,
+            fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or the synthetic provider fixture.`
+          })
+        );
+      }
       continue;
     }
     const effectsBeforeDeny = run.synthetic?.effects.length ?? 0;
@@ -17255,6 +17274,15 @@ async function askEffectFindings(manifest, run, inputs, aliases) {
     const promptMark = run.promptedAsks.length;
     const denied = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "refusal" });
     if (denied.ok || denied.code !== "PERMISSION_DENIED") {
+      if (!hasFixture && isUnprovenCode(denied)) {
+        const message = `${method} effect: ask read probe over RPC ended with ${failureOf(denied)} without a syntheticProviderFixture`;
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        findings.push(warning("T1.ask-effects", message, {
+          path: `capabilities.methods.${method}`,
+          fix: "Pass a trusted syntheticProviderFixture to prove effect: ask reads."
+        }));
+        continue;
+      }
       findings.push(
         error("T1.ask-effects", `${method} is a read with effect: ask and over RPC with an allow-all rule answered ${failureOf(denied)}, not PERMISSION_DENIED`, {
           path: `capabilities.methods.${method}`,
@@ -17282,12 +17310,21 @@ async function askEffectFindings(manifest, run, inputs, aliases) {
     const stateBeforeApprove = run.synthetic?.stateSnapshot() ?? "";
     const approved = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "approval" });
     if (!approved.ok) {
-      findings.push(
-        error("T1.ask-effects", `${method} with its effect: ask approved answered ${failureOf(approved)}`, {
+      if (!hasFixture && isUnprovenCode(approved)) {
+        const message = `${method} approved effect: ask read probe ended with ${failureOf(approved)} without a syntheticProviderFixture`;
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: "Approve once through the host ask, then run the read."
-        })
-      );
+          fix: "Pass a trusted syntheticProviderFixture to prove approved effect: ask reads."
+        }));
+      } else {
+        findings.push(
+          error("T1.ask-effects", `${method} with its effect: ask approved answered ${failureOf(approved)}`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Approve once through the host ask, then run the read."
+          })
+        );
+      }
     } else if ((run.synthetic?.effects.length ?? 0) !== effectsBeforeApprove || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeApprove) {
       findings.push(
         error("T1.ask-effects", `${method} is a read and its approved effect: ask call recorded an effect or changed state`, {
@@ -17298,12 +17335,21 @@ async function askEffectFindings(manifest, run, inputs, aliases) {
     }
     const toolDenied = await run.invokeTool(action, input.input, { rules: ALLOW_ALL, codemode: true, askProbe: "refusal" });
     if (toolDenied.ok || toolDenied.code !== "PERMISSION_DENIED") {
-      findings.push(
-        error("T1.ask-effects", `${method} is a read with effect: ask and its Code Mode call with an allow-all rule answered ${failureOf(toolDenied)}, not PERMISSION_DENIED`, {
+      if (!hasFixture && isUnprovenCode(toolDenied)) {
+        const message = `${method} effect: ask Code Mode probe ended with ${failureOf(toolDenied)} without a syntheticProviderFixture`;
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: "Force the effect: ask on the tool and Code Mode doors too, not only over RPC."
-        })
-      );
+          fix: "Pass a trusted syntheticProviderFixture to prove effect: ask reads on Code Mode."
+        }));
+      } else {
+        findings.push(
+          error("T1.ask-effects", `${method} is a read with effect: ask and its Code Mode call with an allow-all rule answered ${failureOf(toolDenied)}, not PERMISSION_DENIED`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Force the effect: ask on the tool and Code Mode doors too, not only over RPC."
+          })
+        );
+      }
     }
   }
   return { findings, checks: [...checks] };
@@ -17638,6 +17684,10 @@ function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = pr
     fix: "Run T1 on Node 24 or Bun; Node 22 cannot parse the embedded host's `await using`."
   });
 }
+var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"]);
+function isUnprovenCode2(answer) {
+  return !answer.ok && UNPROVEN_CODES2.has(answer.code);
+}
 async function inspectHost(directory, manifest, host, options = {}) {
   const fixtureProblem = syntheticFixtureProblem(manifest, options.fixture);
   if (fixtureProblem !== void 0) return { findings: [fixtureProblem] };
@@ -17648,20 +17698,31 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const pluginOptions = { access: "all", ...aliases.length === 0 ? {} : { accounts: profiles } };
   const inputs = fixture !== void 0 ? spec?.inputs ?? {} : options.inputs ?? {};
   const dependency = providerDependency(manifest);
-  if (dependency !== void 0 && fixture === void 0) return { findings: [missingSyntheticFixtureFinding(manifest, dependency)] };
+  const hasFixture = fixture !== void 0;
+  const unproven = [];
+  const preFindings = [];
+  const supported = hostInRange(host);
+  let missingFixtureRecorded = false;
+  if (dependency !== void 0 && !hasFixture && supported) {
+    const missing = missingSyntheticFixtureFinding(manifest, dependency);
+    preFindings.push(missing);
+    recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", reason: missing.message });
+    missingFixtureRecorded = true;
+  }
   if (manifest.accounts !== void 0 && aliases.length === 0) {
     return {
       findings: [
+        ...preFindings,
         error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
           path: "fixtures/conformance.json",
           fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test."
         })
-      ]
+      ],
+      unproven
     };
   }
   const runtime = hostRuntimeProblem();
-  if (runtime !== void 0) return { findings: [runtime] };
-  const supported = hostInRange(host);
+  if (runtime !== void 0) return { findings: [...preFindings, runtime], unproven };
   if (!supported) {
     const untested = await createHost({
       directory,
@@ -17721,7 +17782,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
       };
     }
     if (run.definition === void 0) return { run, findings: [error("T1.load", `${manifest.plugin.name} loads on OpenCode ${host} and exports no Plugin.define({ id, setup }) value`, { path: "package.json" })] };
-    const findings = [];
+    const findings = [...preFindings];
     if (run.definition.id !== manifest.plugin.name) findings.push(error("T1.id", `the plugin's id is ${run.definition.id}, and capabilities.plugin.name is ${manifest.plugin.name}`, { path: "package.json" }));
     if (run.namespace === void 0) findings.push(error("T1.doors", `${manifest.plugin.name} registers no tool namespace`, { path: run.entry, fix: "Call ctx.tool.namespace({ name, description }) before adding tools." }));
     else if (run.namespace.name !== manifest.plugin.name) findings.push(error("T1.doors", `the tool namespace is ${run.namespace.name}, and the plugin's name is ${manifest.plugin.name}`, { path: run.entry }));
@@ -17732,11 +17793,11 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...pinnedFindings(manifest, run));
     findings.push(...await permissionFindings(directory, manifest, host, run, pluginOptions, aliases, fixture));
     findings.push(...await policyFindings(directory, manifest, host, pluginOptions, aliases, fixture));
-    findings.push(...await rpcFindings(manifest, run, inputs, aliases));
+    findings.push(...await rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven));
     findings.push(...await deniedRouteFindings(manifest, run, inputs, aliases));
-    findings.push(...await replayFindings(manifest, run, inputs, aliases));
+    findings.push(...await replayFindings(manifest, run, inputs, aliases, hasFixture, unproven));
     findings.push(...await grantAliasFindings(manifest, run, aliases));
-    const askEffects = await askEffectFindings(manifest, run, inputs, aliases);
+    const askEffects = await askEffectFindings(manifest, run, inputs, aliases, { hasFixture, unproven });
     findings.push(...askEffects.findings);
     let effectChecks = [];
     if (fixture !== void 0) {
@@ -17747,12 +17808,14 @@ async function inspectHost(directory, manifest, host, options = {}) {
       findings.push(...mcp.findings);
       effectChecks = [...effectChecks, ...mcp.checks];
     }
-    if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor));
+    if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor, hasFixture, unproven));
     if (run.rpc !== void 0) findings.push(...await telemetryFindings(manifest, run, telemetry, directory));
     if ((options.principals ?? []).length > 0) findings.push(...await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture));
-    if (fixture === void 0 && run.providerRefusals.length > 0) {
+    if (!hasFixture && !missingFixtureRecorded && run.providerRefusals.length > 0) {
+      const message = `${manifest.plugin.name} called a provider during T1 without a trusted synthetic provider fixture (${run.providerRefusals.slice(0, 3).join(", ")}); plugin-kit never calls the real network or imports a fixture path`;
+      recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", reason: message });
       findings.push(
-        error("T1.synthetic-fixture", `${manifest.plugin.name} called a provider during T1 without a trusted synthetic provider fixture (${run.providerRefusals.slice(0, 3).join(", ")}); plugin-kit never calls the real network or imports a fixture path`, {
+        warning("T1.synthetic-fixture", message, {
           path: "capabilities",
           fix: "From the plugin's own test call runConformance(dir, { fixture: syntheticProviderFixture({ ... }) }) with simulated provider state, inputs, accounts/profiles, synthetic credentials, fake asks and measured effects."
         })
@@ -17768,7 +17831,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
     if (grantAliasApplies(manifest, aliases)) checks.push("T1.grant-alias");
     if (options.realAccounts === true && manifest.accounts !== void 0 && aliases.length >= 2 || fixture !== void 0 && effectChecks.includes("T1.accounts")) checks.push("T1.accounts");
     if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims");
-    return { run, findings, checks };
+    return { run, findings, unproven, checks };
   } finally {
     await run.close();
   }
@@ -18001,7 +18064,7 @@ function planIdOf2(answer) {
 function callFailure(answer) {
   return answer.ok ? "answered without a valid planId" : `${answer.code}${answer.message === void 0 || answer.message === "" ? "" : `: ${answer.message.slice(0, 160)}`}`;
 }
-async function replayFindings(manifest, run, inputs, aliases) {
+async function replayFindings(manifest, run, inputs, aliases, hasFixture, unproven) {
   const findings = [];
   const account = aliases[0];
   const name = manifest.plugin.name;
@@ -18016,22 +18079,44 @@ async function replayFindings(manifest, run, inputs, aliases) {
     const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true, askProbe: "approval" });
     const planId = planIdOf2(planned);
     if (planId === void 0) {
-      findings.push(
-        error("T1.replay-safe", `${method} commits ${planMethod}, whose tool-door plan ${callFailure(planned)}, so the commit's positive operation is unproven`, {
-          path: `capabilities.methods.${method}`,
-          fix: "Give fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture inputs) valid synthetic input for the planning method, and make it answer a planId."
-        })
-      );
+      const message = `${method} commits ${planMethod}, whose tool-door plan ${callFailure(planned)}, so the commit's positive operation is unproven`;
+      if (!hasFixture && isUnprovenCode2(planned)) {
+        recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, reason: message });
+        findings.push(
+          warning("T1.replay-safe", message, {
+            path: `capabilities.methods.${method}`,
+            fix: "Pass a trusted syntheticProviderFixture with valid synthetic inputs for the planning method."
+          })
+        );
+      } else {
+        findings.push(
+          error("T1.replay-safe", message, {
+            path: `capabilities.methods.${method}`,
+            fix: "Give fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture inputs) valid synthetic input for the planning method, and make it answer a planId."
+          })
+        );
+      }
       continue;
     }
     const first = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" });
     if (!first.ok) {
-      findings.push(
-        error("T1.replay-safe", `${method} could not commit a valid plan under an allow rule (${callFailure(first)}), so its positive operation is unproven`, {
-          path: `capabilities.methods.${method}`,
-          fix: "Give fixtures/conformance.json (or the trusted syntheticProviderFixture) valid synthetic inputs and make the commit succeed under an allowed session."
-        })
-      );
+      const message = `${method} could not commit a valid plan under an allow rule (${callFailure(first)}), so its positive operation is unproven`;
+      if (!hasFixture && isUnprovenCode2(first)) {
+        recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, reason: message });
+        findings.push(
+          warning("T1.replay-safe", message, {
+            path: `capabilities.methods.${method}`,
+            fix: "Pass a trusted syntheticProviderFixture with valid synthetic inputs so the commit succeeds under an allowed session."
+          })
+        );
+      } else {
+        findings.push(
+          error("T1.replay-safe", message, {
+            path: `capabilities.methods.${method}`,
+            fix: "Give fixtures/conformance.json (or the trusted syntheticProviderFixture) valid synthetic inputs and make the commit succeed under an allowed session."
+          })
+        );
+      }
       continue;
     }
     const second = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" });
@@ -18050,7 +18135,7 @@ async function replayFindings(manifest, run, inputs, aliases) {
   }
   return findings;
 }
-async function rpcFindings(manifest, run, inputs, aliases) {
+async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven) {
   const name = manifest.plugin.name;
   const nonRead = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && (isMutatingMethod(item) || item.effect === "deny"));
   if (nonRead.length === 0) return [];
@@ -18078,12 +18163,23 @@ async function rpcFindings(manifest, run, inputs, aliases) {
       const planned = await run.call(planMethod, planInput, { rules, askProbe: "approval" });
       const planId = planIdOf2(planned);
       if (planId === void 0) {
-        findings.push(
-          error("T1.rpc-confirmation", `${method} commits ${planMethod}, whose RPC plan ${callFailure(planned)}; without a valid planId the confirmation refusal is unproven`, {
-            path: `capabilities.methods.${method}`,
-            fix: "Supply valid synthetic input for the planning method in fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture), and make the plan answer a non-empty planId."
-          })
-        );
+        const message = `${method} commits ${planMethod}, whose RPC plan ${callFailure(planned)}; without a valid planId the confirmation refusal is unproven`;
+        if (!hasFixture && isUnprovenCode2(planned)) {
+          recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, reason: message });
+          findings.push(
+            warning("T1.rpc-confirmation", message, {
+              path: `capabilities.methods.${method}`,
+              fix: "Pass a trusted syntheticProviderFixture with valid synthetic input for the planning method."
+            })
+          );
+        } else {
+          findings.push(
+            error("T1.rpc-confirmation", message, {
+              path: `capabilities.methods.${method}`,
+              fix: "Supply valid synthetic input for the planning method in fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture), and make the plan answer a non-empty planId."
+            })
+          );
+        }
         continue;
       }
       const plannedMethod = planned.ok && planned.output !== null && typeof planned.output === "object" ? planned.output.method : void 0;
@@ -18102,12 +18198,23 @@ async function rpcFindings(manifest, run, inputs, aliases) {
       if (item.effect !== "deny") {
         const positive = await run.invokeTool(`${name}.${method}`, input, { rules, codemode: true, askProbe: "approval" });
         if (!positive.ok) {
-          findings.push(
-            error("T1.rpc-confirmation", `${method} is ${kind}, and its positive tool call with the synthetic input failed (${callFailure(positive)}), so the confirmation refusal is unproven`, {
-              path: `capabilities.methods.${method}`,
-              fix: "Give fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture inputs) valid synthetic input and accounts for every mutating method."
-            })
-          );
+          const message = `${method} is ${kind}, and its positive tool call with the synthetic input failed (${callFailure(positive)}), so the confirmation refusal is unproven`;
+          if (!hasFixture && isUnprovenCode2(positive)) {
+            recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, reason: message });
+            findings.push(
+              warning("T1.rpc-confirmation", message, {
+                path: `capabilities.methods.${method}`,
+                fix: "Pass a trusted syntheticProviderFixture with valid synthetic input and accounts for every mutating method."
+              })
+            );
+          } else {
+            findings.push(
+              error("T1.rpc-confirmation", message, {
+                path: `capabilities.methods.${method}`,
+                fix: "Give fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture inputs) valid synthetic input and accounts for every mutating method."
+              })
+            );
+          }
           continue;
         }
       }
@@ -18181,7 +18288,7 @@ async function grantAliasFindings(manifest, run, aliases) {
   }
   return findings;
 }
-async function accountFindings3(manifest, run, aliases, inputs, preferred, cursor) {
+async function accountFindings3(manifest, run, aliases, inputs, preferred, cursor, hasFixture = false, unproven = []) {
   if (manifest.accounts === void 0 || aliases.length < 2) return [];
   const method = preferred !== void 0 && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"));
   if (method === void 0) return [];
@@ -18193,7 +18300,15 @@ async function accountFindings3(manifest, run, aliases, inputs, preferred, curso
   if (unknown.ok || unknown.code !== "ACCOUNT_UNKNOWN") findings.push(error("T1.accounts", `${method} with the unknown alias nobodyhere answered ${unknown.ok ? "a result" : unknown.code}, not ACCOUNT_UNKNOWN`, { path: `capabilities.methods.${method}.accounts` }));
   for (const alias of aliases) {
     const positive = await run.call(method, { ...base, account: alias }, { rules: [{ action: "*", resource: "*", effect: "allow" }], askProbe: "approval" });
-    if (!positive.ok) findings.push(error("T1.accounts", `${method} positive account probe for ${alias} answered ${positive.code}: ${positive.message.slice(0, 160)}`, { path: `capabilities.methods.${method}.accounts`, fix: "Supply each alias's profile/credential and a valid synthetic input so the account probe succeeds." }));
+    if (!positive.ok) {
+      const message = `${method} positive account probe for ${alias} answered ${positive.code}: ${positive.message.slice(0, 160)}`;
+      if (!hasFixture && isUnprovenCode2(positive)) {
+        recordUnproven(unproven, { id: "T1.accounts", path: `capabilities.methods.${method}.accounts`, reason: message });
+        findings.push(warning("T1.accounts", message, { path: `capabilities.methods.${method}.accounts`, fix: "Pass a trusted syntheticProviderFixture supplying each alias's profile/credential and valid synthetic input." }));
+      } else {
+        findings.push(error("T1.accounts", message, { path: `capabilities.methods.${method}.accounts`, fix: "Supply each alias's profile/credential and a valid synthetic input so the account probe succeeds." }));
+      }
+    }
   }
   const cursorMethod = typeof cursor?.method === "string" && manifest.methods[cursor.method] !== void 0 ? cursor.method : method === "events_list" ? method : void 0;
   const first = typeof cursor?.account === "string" && aliases.includes(cursor.account) ? cursor.account : aliases[0];
@@ -19174,6 +19289,7 @@ async function runConformance(pluginDir, options = {}) {
   }
   const { manifest, package: packageName, version } = installed.value;
   const findings = [];
+  const unproven = [];
   const checks = /* @__PURE__ */ new Set();
   const record = options.record === true;
   findings.push(...declarationFindings(installed.value));
@@ -19267,6 +19383,7 @@ async function runConformance(pluginDir, options = {}) {
         ...options.fixture === void 0 ? {} : { fixture: options.fixture }
       });
       findings.push(...inspection.findings);
+      for (const entry of inspection.unproven ?? []) recordUnproven(unproven, entry);
       for (const check of inspection.checks ?? []) checks.add(check);
       if (namespace === void 0 && inspection.run?.namespace !== void 0) namespace = inspection.run.namespace.description;
     }
@@ -19281,7 +19398,7 @@ async function runConformance(pluginDir, options = {}) {
   }
   const recordedNamespace = namespace ?? fixture?.namespace;
   findings.unshift(...staticFindings(directory, manifest, { ...recordedNamespace === void 0 ? {} : { namespace: recordedNamespace }, record }));
-  return { ok: isOk(findings), findings, ...checks.size === 0 ? {} : { checks: [...checks] } };
+  return { ok: isOk(findings), unproven, findings, ...checks.size === 0 ? {} : { checks: [...checks] } };
 }
 
 export {

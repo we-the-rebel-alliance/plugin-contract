@@ -10,8 +10,16 @@
  * every local `SHA256SUMS` names bare files, and the kit is not in a runtime build.
  */
 import type { SyntheticProviderFixture } from "../internal/synthetic.js";
-import type { CommandContext, Finding } from "./types.js";
+import type { CommandContext, Finding, UnprovenCheck } from "./types.js";
 /** Run the conformance gate and the kit's repository checks: docs, contract links, forbidden text, package rules, sums and bundle. */
+export declare function checkPluginDetailed(context: CommandContext, options?: {
+    readonly hosts?: readonly string[] | undefined;
+    readonly fixture?: SyntheticProviderFixture | undefined;
+}): Promise<{
+    readonly findings: Finding[];
+    readonly unproven: readonly UnprovenCheck[];
+}>;
+/** Run the conformance gate and the kit's repository checks, returning findings only. */
 export declare function checkPlugin(context: CommandContext, options?: {
     readonly hosts?: readonly string[] | undefined;
     readonly fixture?: SyntheticProviderFixture | undefined;

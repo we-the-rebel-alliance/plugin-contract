@@ -57,7 +57,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
      refusal; and its events pass the catalogue test (`T1.telemetry`). Confirmation is independent of method class
      (`effect: ask` reads ask, read-class commits are commits, `effect: deny` refuses on every door), and a
      provider-dependent plugin proves measured effects and refusals through the trusted programmatic
-     `syntheticProviderFixture` adapter; the CLI never imports a fixture path, so its absence fails `T1.synthetic-fixture`.
+     `syntheticProviderFixture` adapter; the CLI never imports a fixture path, so its absence records a `T1.synthetic-fixture` warning in `unproven` (issue `#236` tracks restoring hard errors once all 39 plugins supply fixtures).
      The `2.7.0` refusal run by conformance is a simulated `app.version` inside the embedded 2.6.7 SDK, not a real 2.7.0
      host, and embedded checks (including the controlled mock MCP backend) do not replace a cold stock-binary proof.
 

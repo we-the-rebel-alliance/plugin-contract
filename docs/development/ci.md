@@ -26,7 +26,7 @@ The org ruleset requires the check named exactly `ci`. The aggregate reads `need
 Every `boxd-public` runner pre-installs Bun `1.4.5`, and its network intercepts TLS. Node and curl reach GitHub and
 bun.sh only when they trust the system store, so both workflows set `NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt`
 at the top level; the file exists on the Ubuntu runner and nowhere else. `oven-sh/setup-bun` downloads the archive over
-Node's `fetch`, which that interception refuses, so the `check` and `build` jobs use the pre-installed Bun when it is at
+Node's `fetch`, which that interception refuses, so the `check`, `check-bun` and `build` jobs use the pre-installed Bun when it is at
 least `1.4.5`, and otherwise install the pinned `bun-v1.4.5` through the installer at bun.sh over curl.
 
 ## The supported matrix
