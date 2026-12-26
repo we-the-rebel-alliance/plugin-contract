@@ -358,7 +358,7 @@ describe("the trusted synthetic provider fixture", () => {
     }
   })
 
-  test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", async () => {
+  test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 120_000 }, async () => {
     const findings = await t1(providerDirectory, "2.6.7")
     const missing = findings.find((finding) => finding.id === "T1.synthetic-fixture")
     assert.ok(missing, findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))

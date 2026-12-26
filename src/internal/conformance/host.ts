@@ -632,8 +632,10 @@ export async function replayFindings(
  * LD-5: a non-read RPC method is refused with `PERMISSION_DENIED` under an allow rule and no grant. A commit is
  * planned first with a valid synthetic input and a non-empty planId; a preview without one is a hard finding. A direct
  * non-read method must also succeed through the tool door with that same input, so the refusal is proven against a
- * valid operation rather than an invalid input or missing account. Without a fixture, UNAVAILABLE, INPUT_INVALID and
- * NEEDS_SIGN_IN probes are warnings recorded in `unproven`; with a fixture, every unresolved path is a hard error.
+ * valid operation rather than an invalid input or missing account. Without a fixture, UNAVAILABLE, INPUT_INVALID,
+ * rpc.invalid_input and NEEDS_SIGN_IN probes (plus unconfigured-option plan_* PERMISSION_DENIED refusals matching
+ * `has access read` or `no write roots are configured`) are warnings recorded in `unproven`; with a fixture, every
+ * unresolved path is a hard error.
  */
 export async function rpcFindings(
   manifest: Manifest,
