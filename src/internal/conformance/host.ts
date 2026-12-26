@@ -64,7 +64,7 @@ export function hostRuntimeProblem(nodeVersion: string = process.versions.node, 
   })
 }
 
-const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"])
+const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
 
 function isUnprovenCode(answer: { readonly ok: true } | { readonly ok: false; readonly code: string }): boolean {
   return !answer.ok && UNPROVEN_CODES.has(answer.code)
@@ -206,7 +206,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...(await rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven)))
     findings.push(...(await deniedRouteFindings(manifest, run, inputs, aliases)))
     findings.push(...(await replayFindings(manifest, run, inputs, aliases, hasFixture, unproven)))
-    findings.push(...(await grantAliasFindings(manifest, run, aliases)))
+    findings.push(...(await grantAliasFindings(manifest, run, aliases, hasFixture, unproven)))
     const askEffects = await askEffectFindings(manifest, run, inputs, aliases, { hasFixture, unproven })
     findings.push(...askEffects.findings)
     let effectChecks: readonly string[] = []
@@ -762,12 +762,21 @@ export async function deniedFindings(manifest: Manifest, run: HostRun, inputs: R
  * of them says the other alias's tool is fenced off. Each assert is bounded, so a plugin whose compiled rule asks
  * becomes a finding instead of hanging the kit.
  */
+function grantAliasCandidates(manifest: Manifest): Array<{ readonly source: Manifest["sources"][number]; readonly operation: string; readonly asks: boolean }> {
+  const candidates: Array<{ readonly source: Manifest["sources"][number]; readonly operation: string; readonly asks: boolean }> = []
+  for (const source of manifest.sources) {
+    for (const operation of source.operations ?? []) {
+      if (operation.includes(".")) continue
+      const effect = manifest.methods[`mcp:${operation}`]?.effect
+      if (effect === "deny") continue
+      candidates.push({ source, operation, asks: effect === "ask" })
+    }
+  }
+  return candidates.sort((left, right) => Number(left.asks) - Number(right.asks))
+}
+
 function grantAliasApplies(manifest: Manifest, aliases: readonly string[]): boolean {
-  return (
-    aliases.length >= 2 &&
-    Object.keys(manifest.methods).some((method) => method.startsWith("mcp:")) &&
-    manifest.sources.some((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")))
-  )
+  return aliases.length >= 2 && Object.keys(manifest.methods).some((method) => method.startsWith("mcp:")) && grantAliasCandidates(manifest).length > 0
 }
 
 /** The most time one assert may take: a rule the host turns into an ask never answers on its own. Exported so a test can measure the bound. */
@@ -791,14 +800,19 @@ async function assertWithin(run: HostRun, input: { readonly sessionID: string; r
  * The fence, proven on a real run: the granted alias's tool is allowed and every other alias's is `PERMISSION_DENIED`.
  * Exported so the stub-host tests can prove the deny side without a real host.
  */
-export async function grantAliasFindings(manifest: Manifest, run: HostRun, aliases: readonly string[]): Promise<Finding[]> {
+export async function grantAliasFindings(
+  manifest: Manifest,
+  run: HostRun,
+  aliases: readonly string[],
+  hasFixture = false,
+  unproven: UnprovenCheck[] = [],
+): Promise<Finding[]> {
   if (!grantAliasApplies(manifest, aliases)) return []
-  const source = manifest.sources.find((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")))
-  if (source === undefined) return []
-  const operation = (source.operations ?? []).find((entry) => !entry.includes("."))
+  const chosen = grantAliasCandidates(manifest)[0]
   const first = aliases[0]
   const second = aliases[1]
-  if (operation === undefined || first === undefined || second === undefined) return []
+  if (chosen === undefined || first === undefined || second === undefined) return []
+  const { source, operation, asks } = chosen
   const works = serverOf(manifest.plugin.name, first, aliases)
   const other = serverOf(manifest.plugin.name, second, aliases)
   if (!works.ok || !other.ok) return []
@@ -812,12 +826,23 @@ export async function grantAliasFindings(manifest: Manifest, run: HostRun, alias
   const findings: Finding[] = []
   const own = await assertWithin(run, { sessionID, action: allowed, resources: ["*"] })
   if (!own.ok) {
-    findings.push(
-      error("T1.grant-alias", `a grant for ${first} does not allow its own tool ${allowed} (${own.code}: ${own.message})`, {
-        path: `capabilities.sources.${source.id}`,
-        fix: "Derive the fenced rule from operationRule, so the granted alias's MCP tool is allowed.",
-      }),
-    )
+    if (!hasFixture && asks && own.code === "PERMISSION_DENIED" && /denied this ask/i.test(own.message)) {
+      const message = `a grant for ${first} could not prove its own effect: ask tool ${allowed} without an approved syntheticProviderFixture ask`
+      recordUnproven(unproven, { id: "T1.grant-alias", path: `capabilities.sources.${source.id}`, reason: message })
+      findings.push(
+        warning("T1.grant-alias", message, {
+          path: `capabilities.sources.${source.id}`,
+          fix: "Pass a trusted syntheticProviderFixture approving the ask to prove the grant allows its own forced-ask tool.",
+        }),
+      )
+    } else {
+      findings.push(
+        error("T1.grant-alias", `a grant for ${first} does not allow its own tool ${allowed} (${own.code}: ${own.message})`, {
+          path: `capabilities.sources.${source.id}`,
+          fix: "Derive the fenced rule from operationRule, so the granted alias's MCP tool is allowed.",
+        }),
+      )
+    }
   }
   const crossed = await assertWithin(run, { sessionID, action: denied, resources: ["*"] })
   if (crossed.ok) {

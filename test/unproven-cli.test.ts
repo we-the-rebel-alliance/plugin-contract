@@ -3,7 +3,7 @@ import { describe, test } from "node:test"
 import { readFileSync } from "node:fs"
 import { checkManifest } from "../src/manifest.ts"
 import type { HostRun } from "../src/internal/host/index.ts"
-import { accountFindings, replayFindings, rpcFindings } from "../src/internal/conformance/host.ts"
+import { accountFindings, grantAliasFindings, replayFindings, rpcFindings } from "../src/internal/conformance/host.ts"
 import { isOk, type UnprovenCheck } from "../src/internal/conformance/report.ts"
 import { askEffectFindings } from "../src/internal/conformance/synthetic-checks.ts"
 
@@ -40,7 +40,7 @@ function stubRun(handlers: {
 }
 
 describe("unproven CLI probes versus hard errors", () => {
-  for (const code of ["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"] as const) {
+  for (const code of ["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"] as const) {
     test(`without a fixture, ${code} produces warnings and unproven entries (ok: true); with a fixture, it is an error`, async () => {
       const run = stubRun({
         call: async (method, input) => {
@@ -57,7 +57,7 @@ describe("unproven CLI probes versus hard errors", () => {
       const unprovenNoFix: UnprovenCheck[] = []
       const replayNoFix = await replayFindings(MANIFEST, run, {}, ["work", "personal"], false, unprovenNoFix)
       const rpcNoFix = await rpcFindings(MANIFEST, run, {}, ["work", "personal"], false, unprovenNoFix)
-      const askNoFix = await askEffectFindings(MANIFEST, run, {}, ["work", "personal"], { hasFixture: false, unproven: unprovenNoFix })
+      const askNoFix = await askEffectFindings(MANIFEST, run, { peek: {} }, ["work", "personal"], { hasFixture: false, unproven: unprovenNoFix })
       const acctNoFix = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", undefined, false, unprovenNoFix)
       const allNoFix = [...replayNoFix, ...rpcNoFix, ...askNoFix.findings, ...acctNoFix]
       assert.equal(isOk(allNoFix), true, JSON.stringify(allNoFix))
@@ -69,7 +69,7 @@ describe("unproven CLI probes versus hard errors", () => {
       const unprovenWithFix: UnprovenCheck[] = []
       const replayWithFix = await replayFindings(MANIFEST, run, {}, ["work", "personal"], true, unprovenWithFix)
       const rpcWithFix = await rpcFindings(MANIFEST, run, {}, ["work", "personal"], true, unprovenWithFix)
-      const askWithFix = await askEffectFindings(MANIFEST, run, {}, ["work", "personal"], { hasFixture: true, unproven: unprovenWithFix })
+      const askWithFix = await askEffectFindings(MANIFEST, run, { peek: {} }, ["work", "personal"], { hasFixture: true, unproven: unprovenWithFix })
       const acctWithFix = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", undefined, true, unprovenWithFix)
       for (const group of [replayWithFix, rpcWithFix, askWithFix.findings, acctWithFix]) {
         assert.equal(isOk(group), false, `fixture mode must fail on ${code}: ${JSON.stringify(group)}`)
@@ -130,8 +130,64 @@ describe("unproven CLI probes versus hard errors", () => {
       call: async () => ({ ok: true, output: { secret: "read" } }),
       invokeTool: async () => ({ ok: true, output: { secret: "read" } }),
     })
-    const askErrors = await askEffectFindings(MANIFEST, bypassedAskRun, {}, ["work"], { hasFixture: false, unproven })
+    const askErrors = await askEffectFindings(MANIFEST, bypassedAskRun, { peek: {} }, ["work"], { hasFixture: false, unproven })
     assert.equal(isOk(askErrors.findings), false, JSON.stringify(askErrors.findings))
     assert.ok(askErrors.findings.some((f) => f.id === "T1.ask-effects" && f.level === "error" && /not PERMISSION_DENIED/.test(f.message)))
+  })
+
+  test("grantAliasFindings skips deny ops, prefers non-ask ops, warns on unproven own ask, and keeps cross-alias leaks as errors", async () => {
+    const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+    const denyOnlyRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    denyOnlyRaw.sources = [{ ...denyOnlyRaw.sources[0]!, operations: ["blocked_op"] }]
+    denyOnlyRaw.methods["mcp:blocked_op"] = { class: "write", accounts: "optional", operations: ["blocked_op"], effect: "deny" }
+    const denyOnly = checkManifest(denyOnlyRaw)
+    assert.equal(denyOnly.ok, true, denyOnly.ok ? "" : denyOnly.problems.join("\n"))
+    if (!denyOnly.ok) return
+    assert.deepEqual(await grantAliasFindings(denyOnly.value, stubRun({}), ["work", "personal"], false, []), [])
+
+    const askRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    askRaw.sources = [{ ...askRaw.sources[0]!, operations: ["sensitive_read", "plain_read"] }]
+    askRaw.methods["mcp:sensitive_read"] = { class: "read", accounts: "optional", operations: ["sensitive_read"], effect: "ask" }
+    askRaw.methods["mcp:plain_read"] = { class: "read", accounts: "optional", operations: ["plain_read"] }
+    const askPref = checkManifest(askRaw)
+    assert.equal(askPref.ok, true, askPref.ok ? "" : askPref.problems.join("\n"))
+    if (!askPref.ok) return
+    const checkedActions: string[] = []
+    const prefRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        checkedActions.push(input.action)
+        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    assert.deepEqual(await grantAliasFindings(askPref.value, prefRun, ["work", "personal"], false, []), [])
+    assert.equal(checkedActions[0]?.endsWith("_plain_read"), true, `expected plain_read first, got ${checkedActions[0]}`)
+
+    const askOnlyRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    askOnlyRaw.sources = [{ ...askOnlyRaw.sources[0]!, operations: ["sensitive_read"] }]
+    askOnlyRaw.methods["mcp:sensitive_read"] = { class: "read", accounts: "optional", operations: ["sensitive_read"], effect: "ask" }
+    const askOnly = checkManifest(askOnlyRaw)
+    assert.equal(askOnly.ok, true, askOnly.ok ? "" : askOnly.problems.join("\n"))
+    if (!askOnly.ok) return
+    const unproven: UnprovenCheck[] = []
+    const declinedOwnRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        return input.action.includes("-work_")
+          ? { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
+          : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    const warned = await grantAliasFindings(askOnly.value, declinedOwnRun, ["work", "personal"], false, unproven)
+    assert.equal(isOk(warned), true, JSON.stringify(warned))
+    assert.ok(unproven.some((u) => u.id === "T1.grant-alias"))
+    const leakedRun = {
+      ...stubRun({}),
+      async assert() {
+        return { ok: true }
+      },
+    } as unknown as HostRun
+    const leaked = await grantAliasFindings(askOnly.value, leakedRun, ["work", "personal"], false, [])
+    assert.equal(isOk(leaked), false, JSON.stringify(leaked))
   })
 })

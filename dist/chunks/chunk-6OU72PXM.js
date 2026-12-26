@@ -17233,7 +17233,7 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
   }
   return { findings, checks: [...checks] };
 }
-var UNPROVEN_CODES = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"]);
+var UNPROVEN_CODES = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
 function isUnprovenCode(answer) {
   return !answer.ok && UNPROVEN_CODES.has(answer.code);
 }
@@ -17249,7 +17249,7 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
   const firstAlias = aliases[0];
   for (const [method] of methods) {
     const action = `${name}.${method}`;
-    const input = probeInput(manifest, method, inputs, firstAlias, false);
+    const input = probeInput(manifest, method, inputs, firstAlias, true);
     if (!input.ok) {
       const message = `${name} cannot prove effect: ask read ${method}: ${input.reason}`;
       if (!hasFixture) {
@@ -17684,7 +17684,7 @@ function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = pr
     fix: "Run T1 on Node 24 or Bun; Node 22 cannot parse the embedded host's `await using`."
   });
 }
-var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "NEEDS_SIGN_IN"]);
+var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
 function isUnprovenCode2(answer) {
   return !answer.ok && UNPROVEN_CODES2.has(answer.code);
 }
@@ -17796,7 +17796,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...await rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven));
     findings.push(...await deniedRouteFindings(manifest, run, inputs, aliases));
     findings.push(...await replayFindings(manifest, run, inputs, aliases, hasFixture, unproven));
-    findings.push(...await grantAliasFindings(manifest, run, aliases));
+    findings.push(...await grantAliasFindings(manifest, run, aliases, hasFixture, unproven));
     const askEffects = await askEffectFindings(manifest, run, inputs, aliases, { hasFixture, unproven });
     findings.push(...askEffects.findings);
     let effectChecks = [];
@@ -18226,8 +18226,20 @@ async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven)
   }
   return findings;
 }
+function grantAliasCandidates(manifest) {
+  const candidates = [];
+  for (const source of manifest.sources) {
+    for (const operation of source.operations ?? []) {
+      if (operation.includes(".")) continue;
+      const effect = manifest.methods[`mcp:${operation}`]?.effect;
+      if (effect === "deny") continue;
+      candidates.push({ source, operation, asks: effect === "ask" });
+    }
+  }
+  return candidates.sort((left, right) => Number(left.asks) - Number(right.asks));
+}
 function grantAliasApplies(manifest, aliases) {
-  return aliases.length >= 2 && Object.keys(manifest.methods).some((method) => method.startsWith("mcp:")) && manifest.sources.some((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")));
+  return aliases.length >= 2 && Object.keys(manifest.methods).some((method) => method.startsWith("mcp:")) && grantAliasCandidates(manifest).length > 0;
 }
 var GRANT_ASSERT_TIMEOUT_MS = 1500;
 async function assertWithin(run, input) {
@@ -18242,14 +18254,13 @@ async function assertWithin(run, input) {
     if (timer !== void 0) clearTimeout(timer);
   }
 }
-async function grantAliasFindings(manifest, run, aliases) {
+async function grantAliasFindings(manifest, run, aliases, hasFixture = false, unproven = []) {
   if (!grantAliasApplies(manifest, aliases)) return [];
-  const source = manifest.sources.find((entry) => (entry.operations ?? []).some((operation2) => !operation2.includes(".")));
-  if (source === void 0) return [];
-  const operation = (source.operations ?? []).find((entry) => !entry.includes("."));
+  const chosen = grantAliasCandidates(manifest)[0];
   const first = aliases[0];
   const second = aliases[1];
-  if (operation === void 0 || first === void 0 || second === void 0) return [];
+  if (chosen === void 0 || first === void 0 || second === void 0) return [];
+  const { source, operation, asks } = chosen;
   const works = serverOf(manifest.plugin.name, first, aliases);
   const other = serverOf(manifest.plugin.name, second, aliases);
   if (!works.ok || !other.ok) return [];
@@ -18263,12 +18274,23 @@ async function grantAliasFindings(manifest, run, aliases) {
   const findings = [];
   const own = await assertWithin(run, { sessionID, action: allowed, resources: ["*"] });
   if (!own.ok) {
-    findings.push(
-      error("T1.grant-alias", `a grant for ${first} does not allow its own tool ${allowed} (${own.code}: ${own.message})`, {
-        path: `capabilities.sources.${source.id}`,
-        fix: "Derive the fenced rule from operationRule, so the granted alias's MCP tool is allowed."
-      })
-    );
+    if (!hasFixture && asks && own.code === "PERMISSION_DENIED" && /denied this ask/i.test(own.message)) {
+      const message = `a grant for ${first} could not prove its own effect: ask tool ${allowed} without an approved syntheticProviderFixture ask`;
+      recordUnproven(unproven, { id: "T1.grant-alias", path: `capabilities.sources.${source.id}`, reason: message });
+      findings.push(
+        warning("T1.grant-alias", message, {
+          path: `capabilities.sources.${source.id}`,
+          fix: "Pass a trusted syntheticProviderFixture approving the ask to prove the grant allows its own forced-ask tool."
+        })
+      );
+    } else {
+      findings.push(
+        error("T1.grant-alias", `a grant for ${first} does not allow its own tool ${allowed} (${own.code}: ${own.message})`, {
+          path: `capabilities.sources.${source.id}`,
+          fix: "Derive the fenced rule from operationRule, so the granted alias's MCP tool is allowed."
+        })
+      );
+    }
   }
   const crossed = await assertWithin(run, { sessionID, action: denied, resources: ["*"] });
   if (crossed.ok) {
