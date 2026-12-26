@@ -1,10 +1,14 @@
 # Changelog
 
-Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-alliance/plugin-contract#beta-v0.0.N`. The format
+Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-alliance/plugin-contract#v<version>`. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
 ## [Unreleased]
+
+## [0.0.0-beta.1] - 2026-12-26
+
+First Decision 0091 beta prerelease (`v0.0.0-beta.1`, since `v0.0.0-beta` is already taken). Raises `.github/workflows/release.yml` build timeout from 20 to 60 minutes so the full Node and Bun release gate completes cleanly.
 
 - **Shared vendor MCP tool guard (Decision 0091 items 1 and 3):** `register` installs one permission `evaluate` hook and
   one `tool.transform` for every declared `mcp:<tool>` and `mcp:*` row across every configured account alias, without

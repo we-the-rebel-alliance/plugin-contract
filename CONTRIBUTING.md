@@ -23,10 +23,12 @@ npm run check
 | `npm test` | the tests pass on Node (`node --test`) |
 | `npm run conformance:self-test` | the conformance kit accepts every example under `examples/`, from `dist/` as it ships |
 
-CI runs these steps in the `check` job, with actionlint, `npm run test:bun`, `git diff --exit-code -- dist` (the
-committed `dist/` must be what a fresh build makes), `node scripts/release.mjs --dry-run`, and the Node 22 tests. A
-`docs` job runs `mkdocs build --strict`, a `brand` job checks the tree with `scripts/brand-guard.mjs`, and the required
-`ci` check is an aggregate that needs every job.
+CI runs these steps in the `check` job, with actionlint, `git diff --exit-code -- dist` (the committed `dist/` must be
+what a fresh build makes), and `node scripts/release.mjs --dry-run`. Separate parallel jobs `check-bun` and
+`check-node22` run `npm run test:bun` (Bun 1.4.5) and `npm run test:node` (Node 22). A `docs` job runs
+`mkdocs build --strict`, a `brand` job checks the tree with `scripts/brand-guard.mjs`, `repo-check` verifies the
+repository baseline, `tear` runs the Tear model-based gate, and the required `ci` check is an aggregate that needs every
+job.
 
 ## The rules
 

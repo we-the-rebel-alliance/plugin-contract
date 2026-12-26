@@ -1,8 +1,8 @@
 name: CI
 
-# Six jobs before `ci`. `check` runs the whole gate: typecheck, build, the committed dist/, Node 24 and Node 22 tests, Bun loading
-# and tests, the conformance self-test, the kit on every example, the release files and actionlint. `docs` builds the
-# site with mkdocs. `supported` reads every SUPPORTED.md row against the plugin's manifest and Release at its tag, on a
+# Eight jobs before `ci`. `check` runs the Node 24 gate: typecheck, build, the committed dist/, Node 24 tests, the
+# conformance self-test, the kit on every example, the release dry run and actionlint. `check-bun` runs the Bun 1.4.5
+# tests. `check-node22` runs the Node 22 tests. `docs` builds the site with mkdocs. `supported` reads every SUPPORTED.md row against the plugin's manifest and Release at its tag, on a
 # pull request that touches the matrix, its row builder or the check itself, on a master push that does, and every day.
 # `brand` runs the brand guard self-test and scans tracked runtime files against scripts/brand-allowlist.json.
 # `repo-check` verifies the organisation's repository baseline. `tear` runs the pinned Tear model-based test gate and

@@ -7,14 +7,19 @@ Every job runs on the organisation's public runner, `boxd-public`. The workflow 
 
 | Job | What it does |
 |---|---|
-| `check` | installs the tooling, runs actionlint, `npm run check`, the committed `dist/` check, the kit on every example, the Bun tests, the release dry run and the Node 22 tests |
+| `check` | installs the tooling, runs actionlint, `npm run check`, the committed `dist/` check, the kit on every example and the release dry run |
+| `check-bun` | installs or uses Bun 1.4.5 and runs `npm run test:bun` |
+| `check-node22` | installs Node 22 and runs `npm run test:node` |
 | `docs` | installs the pinned requirements and runs `mkdocs build --strict` |
 | `supported` | checks every `SUPPORTED.md` row, currently historical v1 tags through the pinned historical reader, against the plugin's manifest and Release at its tag |
 | `brand` | runs `node scripts/brand-guard.mjs --self-test` and scans tracked runtime files against `scripts/brand-allowlist.json` |
-| `ci` | the required check: it runs even when a job it needs failed and fails unless all four succeeded |
+| `repo-check` | verifies the organisation's repository baseline |
+| `tear` | runs the pinned Tear model-based test gate and planted-mutant proofs |
+| `ci` | the required check: it runs even when a job it needs failed and fails unless all eight succeeded |
 
-The org ruleset requires the check named exactly `ci`. The aggregate reads `needs.check.result`, `needs.docs.result`,
-`needs.supported.result` and `needs.brand.result`, so a failed or skipped job cannot pass it.
+The org ruleset requires the check named exactly `ci`. The aggregate reads `needs.check.result`,
+`needs.check-bun.result`, `needs.check-node22.result`, `needs.docs.result`, `needs.supported.result`,
+`needs.brand.result`, `needs.repo-check.result` and `needs.tear.result`, so a failed or skipped job cannot pass it.
 
 ## The runner and TLS
 
