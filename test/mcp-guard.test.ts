@@ -611,7 +611,7 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     assert.equal(runs.get("update_note"), 2)
   })
 
-  test("wiring localMachine: true opts an accountless plugin into local behavior", async () => {
+  test("wiring localMachine: true opts an accountless plugin into local behaviour", async () => {
     const m = localManifest(false, (v) => {
       v.methods = {
         status: { class: "read", accounts: "none" },

@@ -63,6 +63,7 @@ interface PlanOracle {
   readonly maxExpiresAt: number
   executedCount: number
   completedResult?: unknown
+  failed?: boolean
 }
 
 interface State {
@@ -320,8 +321,13 @@ export default test<Act, State, { store: typeof appHost }>({
         w.state.handles[r.handle] = { planId, replayed: r.replayed === true }
       } else if (!r.ok && oracle !== undefined) {
         if (w.state.nowBeforeStep >= oracle.maxExpiresAt && oracle.completedResult === undefined && oracle.executedCount === 0) {
-          // Source: src/internal/execution/journal.ts:1177-1180,1190-1193 (expired uncompleted plan refuses PLAN_INVALID)
-          assert(r.code === "PLAN_INVALID", "ttl-enforced", `expired plan returned ${r.code}`)
+          // Source: src/internal/execution/journal.ts:1177-1180,1190-1193 (first expired reserve fails the plan PLAN_INVALID; later calls return PLAN_USED)
+          if (oracle.failed) {
+            assert(r.code === "PLAN_USED" || r.code === "PLAN_INVALID", "ttl-enforced", `failed expired plan returned ${r.code}`)
+          } else {
+            assert(r.code === "PLAN_INVALID", "ttl-enforced", `expired plan returned ${r.code}`)
+          }
+          oracle.failed = true
         }
       }
       return
@@ -344,10 +350,15 @@ export default test<Act, State, { store: typeof appHost }>({
       } else if (!r.ok && r.planId !== undefined) {
         const oracle = w.state.plans[r.planId]
         if (oracle !== undefined && w.state.nowBeforeStep >= oracle.maxExpiresAt && oracle.completedResult === undefined && oracle.executedCount === 0) {
-          // Source: src/internal/execution/journal.ts:1275-1278,1334-1337 (expired reservation refuses PLAN_INVALID)
-          assert(r.code === "PLAN_INVALID", "ttl-enforced", `expired consume returned ${r.code}`)
+          // Source: src/internal/execution/journal.ts:1272-1278,1334-1337 (already-failed plan returns PLAN_USED; otherwise expired reservation returns PLAN_INVALID)
+          if (oracle.failed) {
+            assert(r.code === "PLAN_USED" || r.code === "PLAN_INVALID", "ttl-enforced", `expired consume on failed plan returned ${r.code}`)
+          } else {
+            assert(r.code === "PLAN_INVALID", "ttl-enforced", `expired consume returned ${r.code}`)
+          }
+          oracle.failed = true
         }
-        if (r.code === "PLAN_INVALID" && r.handle !== undefined) {
+        if ((r.code === "PLAN_INVALID" || r.code === "PLAN_USED") && r.handle !== undefined) {
           delete w.state.handles[r.handle]
         }
       }
