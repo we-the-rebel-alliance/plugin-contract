@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -18,10 +18,10 @@ import {
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-LYYFGOTV.js";
-import "./chunks/chunk-Y5KBEXVV.js";
-import "./chunks/chunk-VXDF2BSA.js";
-import "./chunks/chunk-K5EDSVHI.js";
+} from "./chunks/chunk-GCLAVPQO.js";
+import "./chunks/chunk-JAR6AZOX.js";
+import "./chunks/chunk-OP7JG7YL.js";
+import "./chunks/chunk-MX5ICS2U.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
@@ -30,18 +30,18 @@ import {
   aliasProblem,
   isAlias,
   resolveCredential
-} from "./chunks/chunk-B5CM6AA4.js";
-import "./chunks/chunk-WQKJFZFP.js";
-import "./chunks/chunk-PYAQTP2I.js";
-import "./chunks/chunk-QIEUU6HA.js";
-import "./chunks/chunk-XWKT4S2B.js";
-import "./chunks/chunk-CSU2OJSU.js";
-import "./chunks/chunk-AIITZB2T.js";
-import "./chunks/chunk-D75JIRKB.js";
-import "./chunks/chunk-N5DE7VTK.js";
-import "./chunks/chunk-LK5ZUGIF.js";
-import "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-7PLP6LTO.js";
+} from "./chunks/chunk-MHTDP4YB.js";
+import "./chunks/chunk-FNQBAVJJ.js";
+import "./chunks/chunk-LZWHDFBY.js";
+import "./chunks/chunk-NHKXIAD3.js";
+import "./chunks/chunk-6JM2FAUP.js";
+import "./chunks/chunk-OM63PN5R.js";
+import "./chunks/chunk-IUTMQEHY.js";
+import "./chunks/chunk-P7A5IKOO.js";
+import "./chunks/chunk-SMQB65C4.js";
+import "./chunks/chunk-DYNIR5DG.js";
+import "./chunks/chunk-FQVOPKL7.js";
+import "./chunks/chunk-TYAMFMND.js";
 export {
   ACCOUNT_STATES,
   ALIAS_PATTERN,

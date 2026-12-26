@@ -4,10 +4,12 @@ Releases are annotated GitHub prereleases on the beta line, not npm releases. A 
 installs with no build:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#beta-v0.0.0
+npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.1
 ```
 
-The only tag and version spellings are `beta-v0.0.N` and `0.0.N-beta`, for ASCII `N` equal to `0` or a non-zero digit
+The current beta prerelease uses the `v<version>` tag `v0.0.0-beta.1` (because `v0.0.0-beta` is already taken and the
+repository's active `.github/workflows/release.yml` handles `v*` tags). For the upcoming staged beta line, the only tag
+and version spellings are `beta-v0.0.N` and `0.0.N-beta`, for ASCII `N` equal to `0` or a non-zero digit
 followed by digits. Leading zeros, legacy `v` tags and aliases are refused. The canonical readers and sidecar shapes are
 in [release](../reference/release.md).
 

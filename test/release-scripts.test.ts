@@ -109,6 +109,15 @@ describe("raw payload staging and canonical cold install", () => {
     for (const entry of ["package.json", "package-lock.json", "dist", "src", "bin", "telemetry", "fixtures", "LICENSE", "NOTICE", "README.md", ".gitignore"]) {
       cpSync(join(root, entry), join(repo, entry), { recursive: true })
     }
+    const repoPkgPath = join(repo, "package.json")
+    const repoPkg = JSON.parse(readFileSync(repoPkgPath, "utf8"))
+    repoPkg.version = VERSION
+    writeFileSync(repoPkgPath, `${JSON.stringify(repoPkg, null, 2)}\n`)
+    const repoLockPath = join(repo, "package-lock.json")
+    const repoLock = JSON.parse(readFileSync(repoLockPath, "utf8"))
+    repoLock.version = VERSION
+    if (repoLock.packages?.[""]) repoLock.packages[""].version = VERSION
+    writeFileSync(repoLockPath, `${JSON.stringify(repoLock, null, 2)}\n`)
     writeFileSync(join(repo, ".gitignore"), `${readFileSync(join(repo, ".gitignore"), "utf8")}dist/ignored-build.js\n`)
     writeFileSync(join(repo, "dist", "\uFEFFbom-filename.txt"), Buffer.from([0xef, 0xbb, 0xbf, 0x62, 0x6f, 0x6d, 0x2d, 0x62, 0x79, 0x74, 0x65, 0x73, 0x0a]))
     execFileSync("git", ["init", "-b", "master"], { cwd: repo, stdio: "pipe" })

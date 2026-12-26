@@ -1,0 +1,2204 @@
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
+import {
+  act,
+  parseHostCostCeiling,
+  parseMeasuredAmountMicros,
+  parseSpendCostBound
+} from "./chunk-3PXETY2T.js";
+import {
+  verifyGrantProof
+} from "./chunk-DYPB7UFQ.js";
+import {
+  digestInput
+} from "./chunk-2M55E3LV.js";
+import {
+  RECONCILIATION_NEXT,
+  failure
+} from "./chunk-2IOQEGOW.js";
+import {
+  canonicalJson,
+  findAction
+} from "./chunk-OP7JG7YL.js";
+import {
+  MAX_BYTES_DEFAULT
+} from "./chunk-SMQB65C4.js";
+
+// src/internal/execution/journal.ts
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+// src/internal/execution/measurement.ts
+var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var MAX_MEASUREMENT_CALLS = 4096;
+var MAX_CALL_ID = 256;
+var MEASUREMENT_KEYS = /* @__PURE__ */ new Set([
+  "phase",
+  "executionId",
+  "planId",
+  "bindingDigest",
+  "planDigest",
+  "previewDigest",
+  "approvedCostMicros",
+  "maxCostUsdMicros",
+  "attempt",
+  "epoch",
+  "package",
+  "manifest",
+  "action",
+  "capability",
+  "consumer",
+  "account",
+  "complete",
+  "calls",
+  "usage"
+]);
+function reject(code, what, next) {
+  return { ok: false, code, what, next };
+}
+function executionFieldMismatch(actual, expected) {
+  const fields = [
+    "executionId",
+    "planId",
+    "bindingDigest",
+    "planDigest",
+    "previewDigest",
+    "approvedCostMicros",
+    "maxCostUsdMicros",
+    "attempt",
+    "epoch",
+    "package",
+    "manifest",
+    "capability",
+    "consumer",
+    "account"
+  ];
+  for (const field of fields) {
+    if (actual[field] !== expected[field]) return field;
+  }
+  if ((actual["action"] ?? void 0) !== (expected.action ?? void 0)) return "action";
+  return void 0;
+}
+function validateHostMeasurement(value, expected) {
+  if (!plain(value)) {
+    return reject("UNAVAILABLE", "authoritative host measurement is unavailable", "Have the trusted host measure every provider call for this exact execution.");
+  }
+  for (const key of Object.keys(value)) {
+    if (!MEASUREMENT_KEYS.has(key)) {
+      return reject("SCHEMA_VIOLATION", `the host measurement carries an ambiguous field ${JSON.stringify(key)}`, "Supply only the exact execution binding fields, complete calls and one exact usage total.");
+    }
+  }
+  if (value["phase"] !== void 0 && value["phase"] !== "result") {
+    return reject("SCHEMA_VIOLATION", "the host measurement phase is not a result measurement", "Respond to a preflight request only with availability; return a result measurement for the final request.");
+  }
+  const mismatch = executionFieldMismatch(value, expected);
+  if (mismatch !== void 0) {
+    return reject("UNAVAILABLE", `the host measurement does not match this exact execution (${mismatch})`, "Measure only this exact authenticated execution, plan, binding and approved bound; discard stale or mismatched measurements.");
+  }
+  if (value["complete"] !== true) {
+    return reject("UNAVAILABLE", "the host measurement is incomplete or ambiguous", "Supply one complete measurement for every provider call before marking the execution successful.");
+  }
+  const rawCalls = value["calls"];
+  if (!Array.isArray(rawCalls) || rawCalls.length === 0 || rawCalls.length > MAX_MEASUREMENT_CALLS) {
+    return reject("UNAVAILABLE", "the host measurement has no complete call list", "Supply the complete list of provider call measurements, including every call in a batch.");
+  }
+  const ids = /* @__PURE__ */ new Set();
+  let total = 0;
+  for (const [index, raw] of rawCalls.entries()) {
+    if (!plain(raw)) return reject("SCHEMA_VIOLATION", `the host measurement call ${index} is not an object`, "Supply each call as { id, complete: true, usage }.");
+    for (const key of Object.keys(raw)) {
+      if (key !== "id" && key !== "complete" && key !== "usage") {
+        return reject("SCHEMA_VIOLATION", `the host measurement call ${index} carries an ambiguous field`, "Supply only id, complete and usage for each call.");
+      }
+    }
+    if (raw["complete"] !== true) {
+      return reject("UNAVAILABLE", `the host measurement call ${index} is incomplete`, "Supply a complete measurement for every provider call, or record the outcome uncertain.");
+    }
+    const id = raw["id"];
+    if (typeof id !== "string" || id.length === 0 || id.length > MAX_CALL_ID || /[\u0000-\u001f\u007f]/.test(id)) {
+      return reject("SCHEMA_VIOLATION", `the host measurement call ${index} has an invalid id`, "Give every measured provider call a unique non-empty id.");
+    }
+    if (ids.has(id)) {
+      return reject("SCHEMA_VIOLATION", `the host measurement repeats call id ${JSON.stringify(id)}`, "Supply each provider call measurement once; do not aggregate ambiguous duplicates.");
+    }
+    ids.add(id);
+    const parsed = parseMeasuredAmountMicros(raw["usage"]);
+    if (!parsed.ok) {
+      return reject(parsed.code, `host measurement call ${index}: ${parsed.what}`, parsed.next);
+    }
+    if (!Number.isSafeInteger(total + parsed.micros)) {
+      return reject("SCHEMA_VIOLATION", "the host measurement call amounts overflow whole USD micros", "Report complete exact call amounts within the safe integer range.");
+    }
+    total += parsed.micros;
+  }
+  const parsedTotal = parseMeasuredAmountMicros(value["usage"]);
+  if (!parsedTotal.ok) {
+    return reject(parsedTotal.code, `host measurement total: ${parsedTotal.what}`, parsedTotal.next);
+  }
+  if (parsedTotal.micros !== total) {
+    return reject("SCHEMA_VIOLATION", "the host measurement total does not equal the exact sum of its calls", "Supply complete call amounts whose USD micros sum exactly to the total.");
+  }
+  return { ok: true, micros: total, calls: rawCalls.length };
+}
+async function checkHostMeasurementAvailable(capability, request) {
+  if (capability === void 0 || typeof capability.measure !== "function") {
+    return { ok: false, what: "the trusted host measurement capability is unavailable for this spending action", next: "Install a host measurement capability that independently measures every provider call for the exact execution before dispatching spending actions." };
+  }
+  if (typeof capability.measurementAvailable === "function") {
+    try {
+      const available = await capability.measurementAvailable({ ...request, phase: "preflight" });
+      if (available !== true) {
+        return { ok: false, what: "the trusted host measurement is unavailable before dispatch", next: "Configure the host measurement capability for this exact execution, then preview again." };
+      }
+    } catch {
+      return { ok: false, what: "the trusted host measurement availability check failed before dispatch", next: "Fix or configure the host measurement capability, then preview again." };
+    }
+  }
+  return { ok: true };
+}
+async function measureHostExecution(capability, request) {
+  if (capability === void 0 || typeof capability.measure !== "function") return { ok: false };
+  try {
+    const measurement = await capability.measure({ ...request, phase: "result" });
+    if (measurement === void 0 || measurement === null) return { ok: false };
+    return { ok: true, measurement };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// src/internal/execution/journal.ts
+var PLAN_TTL_MS = 15 * 6e4;
+var PLAN_ID_BYTES = 16;
+var PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
+var RESULT_MAX_BYTES = MAX_BYTES_DEFAULT;
+function processStartIdentity(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const close = stat.lastIndexOf(")");
+    if (close === -1) return void 0;
+    const fields = stat.slice(close + 1).trim().split(/\s+/);
+    const starttime = fields[19];
+    if (starttime === void 0 || starttime === "") return void 0;
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return `${boot}:${starttime}`;
+  } catch {
+    return void 0;
+  }
+}
+var CURRENT_PROCESS_START = processStartIdentity(process.pid) ?? "";
+function processIsAlive(pid, start) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) {
+    if (start !== null && start !== "" && CURRENT_PROCESS_START !== "" && start !== CURRENT_PROCESS_START) return false;
+    return true;
+  }
+  const actual = processStartIdentity(pid);
+  if (actual !== void 0) {
+    if (start !== null && start !== "" && actual !== start) return false;
+    return true;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return typeof error === "object" && error !== null && error.code === "EPERM";
+  }
+}
+var DEFAULT_TOMBSTONE_MS = 7 * 24 * 60 * 6e4;
+var EXECUTION_STATES = ["planned", "reserved", "executing", "succeeded", "failed", "uncertain"];
+var EXECUTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
+function digestValue(value) {
+  return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
+}
+function refuse(code, what, next) {
+  const built = failure(code, what, next);
+  return { ok: false, code: built.code, what: what.replace(/[.\s]+$/, ""), next: built.next, message: built.message };
+}
+function previewDigestOf(answer) {
+  const publicView = { method: answer["method"] };
+  for (const key of ["output", "reaches", "changes", "cost", "trust"]) if (Object.hasOwn(answer, key)) publicView[key] = answer[key];
+  return digestValue(publicView);
+}
+function mintPlanId() {
+  return randomBytes(PLAN_ID_BYTES).toString("base64url");
+}
+function inputDigestOf(value) {
+  try {
+    const text = canonicalJson(value ?? {});
+    return { ok: true, digest: `sha256:${createHash("sha256").update(text).digest("hex")}`, text };
+  } catch {
+    return refuse("INPUT_INVALID", "the execution input is not JSON", "Pass a JSON input to the plan.");
+  }
+}
+function jsonText(value, what) {
+  try {
+    return { ok: true, text: canonicalJson(value ?? null) };
+  } catch {
+    return refuse("SCHEMA_VIOLATION", `${what} is not JSON`, "Use a plain JSON value for the execution record.");
+  }
+}
+function parseJson(text) {
+  if (text === null) return void 0;
+  return JSON.parse(text);
+}
+function stripTopLevelUsage(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  if (!Object.hasOwn(value, "usage")) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "usage") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function checkEffects(effects) {
+  if (!Array.isArray(effects) || effects.length === 0) return refuse("OPTIONS_INVALID", "an execution needs a non-empty effects list", "Declare effects as local, notify, spend or irreversible.");
+  const seen = /* @__PURE__ */ new Set();
+  for (const effect of effects) {
+    if (typeof effect !== "string" || !EXECUTION_EFFECTS.includes(effect)) {
+      return refuse("OPTIONS_INVALID", `the execution effect ${JSON.stringify(effect)} is not one the contract defines`, "Use local, notify, spend or irreversible.");
+    }
+    if (seen.has(effect)) return refuse("OPTIONS_INVALID", `the execution effect ${effect} is repeated`, "List each effect once.");
+    seen.add(effect);
+  }
+  if (seen.has("local") && seen.size > 1) return refuse("OPTIONS_INVALID", "local is exclusive and cannot accompany another effect", "Use local alone, or list the non-local effects.");
+  return { ok: true, value: effects };
+}
+function isDeniedMethod(manifest, method) {
+  return manifest.methods[method]?.effect === "deny";
+}
+function confirmationRule(manifest, method) {
+  const item = manifest.methods[method];
+  if (item === void 0) return "required";
+  if (item.effect === "ask" || item.effect === "deny") return "required";
+  const source = manifest.sources.find((entry) => entry.method === method);
+  if (source !== void 0 && (source.cost.class === "metered" || source.cost.class === "billed")) return "required";
+  if (item.class !== "read") return "required";
+  if (item.commits !== void 0) return "required";
+  if (manifest.actions.some((entry) => entry.commit === method)) return "required";
+  if (item.plans === true) return "optional";
+  return "optional";
+}
+function effectsForMethod(manifest, method) {
+  const action = manifest.actions.find((entry) => entry.commit === method || entry.preview === method);
+  if (action !== void 0) return [...action.effects];
+  const item = manifest.methods[method];
+  if (item === void 0) return ["irreversible"];
+  if (item.class === "read" && item.commits === void 0) return ["local"];
+  if (item.class === "send") return ["notify"];
+  return ["irreversible"];
+}
+var EXECUTION_AUTHORITY_SOURCES = ["host", "plugin-local"];
+function textOrNull(value) {
+  return typeof value === "string" ? value : null;
+}
+function nonEmpty(value) {
+  return typeof value === "string" && value.length > 0;
+}
+function sameJson(left, right) {
+  try {
+    return canonicalJson(left ?? null) === canonicalJson(right ?? null);
+  } catch {
+    return false;
+  }
+}
+function sameIdentity(row, context) {
+  if (context.package !== row.package) return false;
+  if ((context.plugin ?? void 0) !== (row.plugin ?? void 0)) return false;
+  if (context.manifest !== row.manifest) return false;
+  if ((context.action ?? void 0) !== (row.action ?? void 0)) return false;
+  if ((context.capability ?? void 0) !== (row.capability ?? void 0)) return false;
+  if (context.previewMethod !== row.preview_method) return false;
+  if (context.commitMethod !== row.commit_method) return false;
+  if (context.consumer !== row.consumer) return false;
+  if (context.account !== row.account) return false;
+  if (!sameJson(context.principal, parseJson(row.principal_json))) return false;
+  if ((context.tenant ?? void 0) !== (row.tenant ?? void 0)) return false;
+  if ((context.credential ?? void 0) !== (row.credential ?? void 0)) return false;
+  return true;
+}
+function sameAuthority(row, context) {
+  if (context.revoked === true) return false;
+  if ((context.actorExpiresAt ?? void 0) !== (row.actor_expires_at ?? void 0)) return false;
+  if ((context.credentialExpiresAt ?? void 0) !== (row.credential_expires_at ?? void 0)) return false;
+  if ((context.authorityExpiresAt ?? void 0) !== (row.authority_expires_at ?? void 0)) return false;
+  if ((context.policyVersion ?? void 0) !== (row.policy_version ?? void 0)) return false;
+  if (!sameJson(context.authority ?? {}, parseJson(row.authority_json))) return false;
+  if (!sameJson(context.targets ?? {}, parseJson(row.targets_json))) return false;
+  if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
+  if (context.effects !== void 0 && !sameJson([...context.effects], JSON.parse(row.effects_json))) return false;
+  return true;
+}
+function bindingExpired(row, at) {
+  for (const value of [row.actor_expires_at, row.credential_expires_at, row.authority_expires_at]) {
+    if (value !== null && value <= at) return true;
+  }
+  return false;
+}
+function earliestBindingExpiry(binding) {
+  const values = [binding.actorExpiresAt, binding.credentialExpiresAt, binding.authorityExpiresAt].filter((value) => value !== void 0 && value !== null);
+  return values.length === 0 ? void 0 : Math.min(...values);
+}
+function failureOfRow(row) {
+  const raw = parseJson(row.failure_json);
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const record = raw;
+  const bounded = (value, max) => {
+    if (typeof value !== "string") return void 0;
+    const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+    return clean === "" ? void 0 : clean;
+  };
+  const code = bounded(record["code"], 64);
+  const reason = bounded(record["reason"], 160);
+  const next = bounded(record["next"], 160);
+  return {
+    ...code === void 0 ? {} : { code },
+    reason: reason ?? "the execution did not complete",
+    ...next === void 0 ? {} : { next },
+    at: typeof record["at"] === "number" && Number.isFinite(record["at"]) ? record["at"] : row.updated_at
+  };
+}
+function failureJson(error, at) {
+  const clean = (value, max) => value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+  const reason = clean(error.what ?? "the execution failed", 160) || "the execution failed";
+  const code = typeof error.code === "string" && error.code !== "" ? clean(error.code, 64) : void 0;
+  const next = typeof error.next === "string" && error.next !== "" ? clean(error.next, 160) : void 0;
+  return canonicalJson({
+    ...code === void 0 ? {} : { code },
+    reason,
+    ...next === void 0 ? {} : { next },
+    at
+  });
+}
+function rowToBinding(row, context) {
+  return sameIdentity(row, context) && sameAuthority(row, context);
+}
+var SCHEMA = `
+CREATE TABLE IF NOT EXISTS executions (
+  plan_id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL DEFAULT 'door',
+  owner_pid INTEGER,
+  owner_start TEXT,
+  owner_instance TEXT,
+  authority_source TEXT,
+  operation_id TEXT,
+  package TEXT NOT NULL,
+  plugin TEXT,
+  manifest TEXT NOT NULL,
+  action TEXT,
+  capability TEXT,
+  preview_method TEXT NOT NULL,
+  commit_method TEXT NOT NULL,
+  consumer TEXT NOT NULL,
+  account TEXT NOT NULL,
+  principal_json TEXT NOT NULL,
+  tenant TEXT,
+  credential TEXT,
+  policy_version TEXT,
+  authority_json TEXT NOT NULL,
+  targets_json TEXT NOT NULL,
+  effects_json TEXT NOT NULL,
+  max_cost_usd_micros INTEGER,
+  cost_bound_micros INTEGER,
+  input_digest TEXT NOT NULL,
+  preview_digest TEXT NOT NULL,
+  plan_json TEXT,
+  plan_bytes INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK (state IN ('planned','reserved','executing','succeeded','failed','uncertain')),
+  claimant TEXT,
+  claim_epoch INTEGER NOT NULL DEFAULT 0,
+  dispatched INTEGER NOT NULL DEFAULT 0,
+  intent_json TEXT,
+  result_json TEXT,
+  result_bytes INTEGER,
+  failure_json TEXT,
+  grant_jti TEXT,
+  actor_expires_at INTEGER,
+  credential_expires_at INTEGER,
+  authority_expires_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS executions_state ON executions(state);
+CREATE TABLE IF NOT EXISTS grant_uses (
+  jti TEXT PRIMARY KEY,
+  plan_id TEXT,
+  kind TEXT NOT NULL,
+  claims_json TEXT NOT NULL,
+  first_used_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+`;
+function normalizeBinding(binding) {
+  if (binding.authoritySource !== void 0 && !EXECUTION_AUTHORITY_SOURCES.includes(binding.authoritySource)) {
+    return refuse("OPTIONS_INVALID", "the execution authority source is not host or plugin-local", "Mark a host grant as host and a stock-OpenCode check as plugin-local.");
+  }
+  const authoritySource = binding.authoritySource ?? null;
+  if (binding.operationId !== void 0 && !nonEmptyText(binding.operationId)) {
+    return refuse("OPTIONS_INVALID", "the operation id is not a usable stable identifier", "Use the host-authenticated stable operation id, distinct from the grant and session.");
+  }
+  if (!nonEmpty(binding.package)) return refuse("OPTIONS_INVALID", "an execution needs its package name", "Bind the installed package in the execution record.");
+  if (!nonEmpty(binding.manifest)) return refuse("OPTIONS_INVALID", "an execution needs its manifest hash", "Bind the full manifest hash in the execution record.");
+  if (!nonEmpty(binding.previewMethod) || !nonEmpty(binding.commitMethod)) return refuse("OPTIONS_INVALID", "an execution needs its preview and commit methods", "Bind both methods in the execution record.");
+  if (!nonEmpty(binding.consumer)) return refuse("OPTIONS_INVALID", "an execution needs its consumer", "Bind the authenticated consumer in the execution record.");
+  if (!nonEmpty(binding.account)) return refuse("PERMISSION_DENIED", "an execution needs its account", "Bind the account the person confirmed.");
+  const effects = checkEffects(binding.effects);
+  if (!effects.ok) return effects;
+  const spend = effects.value.includes("spend");
+  let maxCostUsdMicros = null;
+  if (spend || binding.maxCostUsdMicros !== void 0) {
+    if (authoritySource === "plugin-local" && binding.maxCostUsdMicros === void 0) {
+      maxCostUsdMicros = null;
+    } else {
+      const ceiling = parseHostCostCeiling(binding.maxCostUsdMicros);
+      if (!ceiling.ok) return refuse(ceiling.code, ceiling.what, ceiling.next);
+      maxCostUsdMicros = ceiling.micros;
+    }
+  }
+  const principal = jsonText(binding.principal, "the principal binding");
+  if (!principal.ok) return principal;
+  const authority = jsonText(binding.authority ?? {}, "the authority binding");
+  if (!authority.ok) return authority;
+  const targets = jsonText(binding.targets ?? {}, "the target binding");
+  if (!targets.ok) return targets;
+  for (const [field, value] of [
+    ["actor expiry", binding.actorExpiresAt],
+    ["credential expiry", binding.credentialExpiresAt],
+    ["authority expiry", binding.authorityExpiresAt]
+  ]) {
+    if (value !== void 0 && (!Number.isFinite(value) || value < 0)) {
+      return refuse("OPTIONS_INVALID", `the ${field} is not a time in milliseconds`, "Pass each expiry in epoch milliseconds.");
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      authoritySource,
+      operationId: textOrNull(binding.operationId),
+      revoked: binding.revoked === true,
+      package: binding.package,
+      plugin: textOrNull(binding.plugin),
+      manifest: binding.manifest,
+      action: textOrNull(binding.action),
+      capability: textOrNull(binding.capability),
+      previewMethod: binding.previewMethod,
+      commitMethod: binding.commitMethod,
+      consumer: binding.consumer,
+      account: binding.account,
+      principalText: principal.text,
+      tenant: textOrNull(binding.tenant),
+      credential: textOrNull(binding.credential),
+      policyVersion: textOrNull(binding.policyVersion),
+      authorityText: authority.text,
+      targetsText: targets.text,
+      effects: effects.value,
+      maxCostUsdMicros,
+      actorExpiresAt: binding.actorExpiresAt ?? null,
+      credentialExpiresAt: binding.credentialExpiresAt ?? null,
+      authorityExpiresAt: binding.authorityExpiresAt ?? null
+    }
+  };
+}
+function planCostBoundMicros(binding, plan) {
+  if (!binding.effects.includes("spend")) return { ok: true, costBoundMicros: null };
+  const parsed = parseSpendCostBound(plan["cost"], { allowUnknown: binding.authoritySource === "plugin-local" });
+  if (!parsed.ok) return refuse(parsed.code, parsed.what, parsed.next);
+  if (parsed.kind === "unknown") {
+    if (binding.authoritySource !== "plugin-local") {
+      return refuse("UNAVAILABLE", "an unknown-price cost is not accepted with a host execution authority", "Supply an explicit USD micros upper bound before retrying.");
+    }
+    return { ok: true, costBoundMicros: null };
+  }
+  if (binding.maxCostUsdMicros === null) {
+    if (binding.authoritySource === "plugin-local") return { ok: true, costBoundMicros: parsed.micros };
+    return refuse("UNAVAILABLE", "the host cost ceiling is unknown; refusing a spending action", "Authenticate an exact USD micros cost ceiling before previewing this action.");
+  }
+  if (parsed.micros > binding.maxCostUsdMicros) {
+    return refuse("BUDGET_EXCEEDED", "the preview cost bound exceeds the host cost ceiling", "Choose a cheaper action or ask the host for a new ceiling; do not retry the same bound.");
+  }
+  return { ok: true, costBoundMicros: parsed.micros };
+}
+function bindingOfRow(row) {
+  return {
+    ...row.authority_source === null ? {} : { authoritySource: row.authority_source },
+    ...row.operation_id === null ? {} : { operationId: row.operation_id },
+    package: row.package,
+    ...row.plugin === null ? {} : { plugin: row.plugin },
+    manifest: row.manifest,
+    ...row.action === null ? {} : { action: row.action },
+    ...row.capability === null ? {} : { capability: row.capability },
+    previewMethod: row.preview_method,
+    commitMethod: row.commit_method,
+    consumer: row.consumer,
+    account: row.account,
+    principal: parseJson(row.principal_json),
+    ...row.tenant === null ? {} : { tenant: row.tenant },
+    ...row.credential === null ? {} : { credential: row.credential },
+    ...row.policy_version === null ? {} : { policyVersion: row.policy_version },
+    authority: parseJson(row.authority_json),
+    targets: parseJson(row.targets_json),
+    effects: JSON.parse(row.effects_json),
+    ...row.max_cost_usd_micros === null ? {} : { maxCostUsdMicros: row.max_cost_usd_micros },
+    ...row.actor_expires_at === null ? {} : { actorExpiresAt: row.actor_expires_at },
+    ...row.credential_expires_at === null ? {} : { credentialExpiresAt: row.credential_expires_at },
+    ...row.authority_expires_at === null ? {} : { authorityExpiresAt: row.authority_expires_at }
+  };
+}
+function measurementRequestOfRow(row, claim, phase) {
+  if (row.state !== "executing" || row.claimant !== claim.claimant || row.claim_epoch !== claim.epoch) {
+    return refuse("PLAN_USED", `the claim for '${claim.planId}' is stale or fenced`, "Do not measure or dispatch; use an authorised status lookup.");
+  }
+  const bounds = spendBoundsOfRow(row);
+  if (!bounds.ok) return bounds;
+  if (!bounds.spend) return refuse("UNAVAILABLE", "only spending actions have trusted host measurements", "Measure trusted costs only for a spending execution.");
+  if (!bounds.known) {
+    return refuse("UNAVAILABLE", "the plan has no exact USD cost bound for trusted host measurement", "Preview the spending action again with an exact USD micros bound before host measurement.");
+  }
+  if (row.plan_json === null) return refuse("UNAVAILABLE", "the plan is missing for trusted host measurement", "Preview the spending action again and commit its plan.");
+  let plan;
+  try {
+    plan = parseJson(row.plan_json);
+  } catch {
+    return refuse("UNAVAILABLE", "the stored plan is malformed for trusted host measurement", "Reconcile the journal and preview the action again.");
+  }
+  const capability = row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`;
+  return {
+    ok: true,
+    request: {
+      phase,
+      executionId: row.plan_id,
+      planId: row.plan_id,
+      bindingDigest: digestValue(bindingOfRow(row)),
+      planDigest: digestValue(plan),
+      previewDigest: row.preview_digest,
+      approvedCostMicros: bounds.bound,
+      maxCostUsdMicros: bounds.ceiling,
+      attempt: claim.claimant,
+      epoch: claim.epoch,
+      package: row.package,
+      manifest: row.manifest,
+      ...row.action === null ? {} : { action: row.action },
+      capability,
+      consumer: row.consumer,
+      account: row.account
+    }
+  };
+}
+function spendBoundsOfRow(row, options = {}) {
+  let effects;
+  try {
+    effects = JSON.parse(row.effects_json);
+  } catch {
+    return refuse("UNAVAILABLE", "the execution effects are malformed; refusing dispatch", "Reconcile the journal and preview a new plan.");
+  }
+  if (!Array.isArray(effects) || !effects.includes("spend")) {
+    return { ok: true, spend: false };
+  }
+  const unknownAllowed = row.authority_source === "plugin-local" && row.grant_jti === null && options.signedGrant !== true;
+  if (row.cost_bound_micros === null) {
+    if (unknownAllowed) {
+      let plan;
+      try {
+        plan = parseJson(row.plan_json);
+      } catch {
+        return refuse("UNAVAILABLE", "the stored plan is malformed; refusing to continue", "Preview the action again with an exact USD micros bound.");
+      }
+      if (plan !== null && typeof plan === "object" && !Array.isArray(plan)) {
+        const parsed = parseSpendCostBound(plan["cost"], { allowUnknown: true });
+        if (parsed.ok && parsed.kind === "unknown") return { ok: true, spend: true, known: false, cost: parsed.cost };
+        if (!parsed.ok) return refuse(parsed.code, parsed.what, parsed.next);
+      }
+    }
+    return refuse("UNAVAILABLE", "the plan cost bound is unknown; refusing to continue", "Preview the action again with an exact USD micros bound.");
+  }
+  if (row.authority_source === "plugin-local") {
+    return { ok: true, spend: true, known: true, bound: row.cost_bound_micros, ceiling: row.cost_bound_micros };
+  }
+  if (row.max_cost_usd_micros === null) {
+    return refuse("UNAVAILABLE", "the plan cost bound or host ceiling is unknown; refusing to continue", "Preview the action again with an exact USD micros bound and authenticated host ceiling.");
+  }
+  if (row.cost_bound_micros > row.max_cost_usd_micros) {
+    return refuse("BUDGET_EXCEEDED", "the plan cost bound exceeds the host cost ceiling", "Preview the action again with a bound within the current host ceiling.");
+  }
+  return { ok: true, spend: true, known: true, bound: row.cost_bound_micros, ceiling: row.max_cost_usd_micros };
+}
+function contextOfNormalized(binding) {
+  return {
+    ...binding.authoritySource === null ? {} : { authoritySource: binding.authoritySource },
+    ...binding.operationId === null ? {} : { operationId: binding.operationId },
+    ...binding.revoked ? { revoked: true } : {},
+    package: binding.package,
+    ...binding.plugin === null ? {} : { plugin: binding.plugin },
+    manifest: binding.manifest,
+    ...binding.action === null ? {} : { action: binding.action },
+    ...binding.capability === null ? {} : { capability: binding.capability },
+    previewMethod: binding.previewMethod,
+    commitMethod: binding.commitMethod,
+    consumer: binding.consumer,
+    account: binding.account,
+    principal: parseJson(binding.principalText),
+    ...binding.tenant === null ? {} : { tenant: binding.tenant },
+    ...binding.credential === null ? {} : { credential: binding.credential },
+    ...binding.policyVersion === null ? {} : { policyVersion: binding.policyVersion },
+    authority: parseJson(binding.authorityText),
+    targets: parseJson(binding.targetsText),
+    effects: binding.effects,
+    ...binding.maxCostUsdMicros === null ? {} : { maxCostUsdMicros: binding.maxCostUsdMicros },
+    ...binding.actorExpiresAt === null ? {} : { actorExpiresAt: binding.actorExpiresAt },
+    ...binding.credentialExpiresAt === null ? {} : { credentialExpiresAt: binding.credentialExpiresAt },
+    ...binding.authorityExpiresAt === null ? {} : { authorityExpiresAt: binding.authorityExpiresAt }
+  };
+}
+function directPlanIdOf(binding) {
+  const key = canonicalJson({
+    operation_id: binding.operationId,
+    package: binding.package,
+    plugin: binding.plugin,
+    manifest: binding.manifest,
+    action: binding.action,
+    capability: binding.capability,
+    previewMethod: binding.previewMethod,
+    commitMethod: binding.commitMethod,
+    consumer: binding.consumer,
+    account: binding.account,
+    principal: binding.principalText,
+    tenant: binding.tenant
+  });
+  return `direct:${createHash("sha256").update(key).digest("base64url")}`;
+}
+function nonEmptyText(value) {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 320 && ![...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+function renewalCompatible(old, current) {
+  if (old === null) return true;
+  return current !== null && current >= old;
+}
+function revokedRefusal() {
+  return refuse("PERMISSION_DENIED", "the authority for this execution has been revoked", "Ask the host for fresh authority and a new review.");
+}
+function matchesLegacyDirectRequest(row, binding, inputDigest) {
+  if (row.input_digest !== inputDigest) return false;
+  const context = contextOfNormalized(binding);
+  if (!sameIdentity(row, context)) return false;
+  if ((context.policyVersion ?? void 0) !== (row.policy_version ?? void 0)) return false;
+  if (!sameJson(context.authority ?? {}, parseJson(row.authority_json))) return false;
+  if (!sameJson(context.targets ?? {}, parseJson(row.targets_json))) return false;
+  if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
+  return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
+}
+function openExecutionJournal(options) {
+  const path = options.path;
+  if (typeof path !== "string" || path.trim() === "") {
+    throw new Error("OPTIONS_INVALID: the execution journal needs a file path. Next step: pass a durable SQLite path; there is no in-memory fallback.");
+  }
+  if (path === ":memory:" || path.startsWith("file::memory:")) {
+    throw new Error("OPTIONS_INVALID: the execution journal cannot be an in-memory database. Next step: pass a durable file path so grants and plans survive a restart.");
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA synchronous = FULL");
+  db.exec(SCHEMA);
+  const columns = new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
+  for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
+    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`);
+  }
+  if (!columns.has("owner")) db.exec("ALTER TABLE executions ADD COLUMN owner TEXT NOT NULL DEFAULT 'door'");
+  for (const column of ["owner_pid", "owner_start", "owner_instance"]) {
+    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} ${column === "owner_pid" ? "INTEGER" : "TEXT"}`);
+  }
+  if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT");
+  if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
+  const now = options.now ?? Date.now;
+  const workerId = options.workerId ?? randomUUID();
+  const journalInstance = randomUUID();
+  const planTtlMs = Math.min(options.planTtlMs ?? PLAN_TTL_MS, PLAN_TTL_MS);
+  const resultMaxBytes = Math.min(options.resultMaxBytes ?? RESULT_MAX_BYTES, 1048576);
+  const tombstoneMs = Math.max(options.tombstoneMs ?? DEFAULT_TOMBSTONE_MS, 0);
+  const transaction = (action) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = action();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+      }
+      throw error;
+    }
+  };
+  const rowOf = (planId) => db.prepare("SELECT * FROM executions WHERE plan_id = ?").get(planId);
+  const update = (sql, ...params) => Number(db.prepare(sql).run(...params).changes);
+  const insertPlanRow = (planId, owner, binding, costBoundMicros, inputDigest, previewDigest, planText, at, expiresAt) => {
+    db.prepare(
+      `INSERT INTO executions (plan_id, owner, owner_pid, owner_start, owner_instance, authority_source, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claim_epoch, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', 0, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      planId,
+      owner,
+      process.pid,
+      CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+      journalInstance,
+      binding.authoritySource,
+      binding.package,
+      binding.plugin,
+      binding.manifest,
+      binding.action,
+      binding.capability,
+      binding.previewMethod,
+      binding.commitMethod,
+      binding.consumer,
+      binding.account,
+      binding.principalText,
+      binding.tenant,
+      binding.credential,
+      binding.policyVersion,
+      binding.authorityText,
+      binding.targetsText,
+      JSON.stringify(binding.effects),
+      binding.maxCostUsdMicros,
+      costBoundMicros,
+      inputDigest,
+      previewDigest,
+      planText,
+      Buffer.byteLength(planText),
+      at,
+      at,
+      expiresAt,
+      binding.actorExpiresAt,
+      binding.credentialExpiresAt,
+      binding.authorityExpiresAt
+    );
+  };
+  const insertGrant = (claims, planId, kind, at) => {
+    const receipt = {
+      aud: claims.aud,
+      consumer: claims.consumer,
+      capability: claims.capability,
+      account: claims.account,
+      act: claims.act,
+      digest: claims.digest,
+      manifest: claims.manifest,
+      iat: claims.iat,
+      exp: claims.exp,
+      jti: claims.jti,
+      ...claims.cfm === true ? { cfm: true } : {}
+    };
+    const changed = Number(db.prepare("INSERT OR IGNORE INTO grant_uses (jti, plan_id, kind, claims_json, first_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(claims.jti, planId, kind, canonicalJson(receipt), at, claims.exp * 1e3).changes);
+    return changed === 1;
+  };
+  const checkGrantForRow = (row, claims, at) => {
+    if (claims.aud !== row.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
+    if (claims.consumer !== row.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
+    if (claims.account !== row.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account than the plan", "Issue the grant for the account the plan was made for.");
+    if (claims.manifest !== row.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Ask the host to issue a fresh grant for the installed manifest.");
+    const capability = row.capability ?? row.commit_method;
+    if (claims.capability !== capability && claims.capability !== `${row.plugin ?? ""}.${row.commit_method}`) {
+      return refuse("GRANT_INVALID", "the grant is for another capability", "Ask the host to issue a fresh grant for this method.");
+    }
+    const expectedAct = row.action ?? capability;
+    if (claims.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Ask the host to issue a fresh grant for this action.");
+    let expectedDigest;
+    try {
+      expectedDigest = digestInput({ planId: row.plan_id });
+    } catch {
+      return refuse("GRANT_INVALID", "the plan input cannot be canonicalised", "Ask the host to issue a fresh grant for this plan.");
+    }
+    if (claims.digest !== expectedDigest) return refuse("GRANT_INVALID", "the grant is not for this plan", "Ask the host to issue a fresh grant for this plan.");
+    if (claims.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh grant for this action.");
+    const effects = JSON.parse(row.effects_json);
+    if (!(effects.length === 1 && effects[0] === "local") && claims.cfm !== true) {
+      return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+    }
+    return void 0;
+  };
+  const markFailed = (row, at, error) => {
+    db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error, at), at, row.plan_id);
+  };
+  const markUncertain = (row, at, error) => {
+    db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error, at), at, row.plan_id);
+  };
+  const storedResultOf = (row) => stripTopLevelUsage(parseJson(row.result_json));
+  const claimOfRow = (row, consumedGrantJti) => ({
+    planId: row.plan_id,
+    claimant: row.claimant ?? "",
+    epoch: row.claim_epoch,
+    account: row.account,
+    ...row.plan_json === null ? {} : { plan: parseJson(row.plan_json) },
+    effects: JSON.parse(row.effects_json),
+    ...row.action === null ? {} : { action: row.action },
+    ...row.capability === null ? {} : { capability: row.capability },
+    ...consumedGrantJti === void 0 ? {} : { consumedGrantJti }
+  });
+  const journal = {
+    path,
+    workerId,
+    grantStore: {
+      async consume(claims) {
+        return journal.consumeGrant(claims);
+      }
+    },
+    recordPlan(record) {
+      const normalized = normalizeBinding(record);
+      if (!normalized.ok) return normalized;
+      const binding = normalized.value;
+      if (binding.revoked) return revokedRefusal();
+      const planId = record.planId ?? mintPlanId();
+      if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.");
+      const input = inputDigestOf(record.input);
+      if (!input.ok) return input;
+      const planInfo = jsonText(record.plan, "the plan answer");
+      if (!planInfo.ok) return planInfo;
+      if (Buffer.byteLength(planInfo.text) > PLAN_MAX_BYTES) return refuse("PLAN_INVALID", `the stored plan is over the ${PLAN_MAX_BYTES}-byte limit`, "Keep the plan answer at most 64 KB of JSON.");
+      const planObject = JSON.parse(planInfo.text);
+      if (planObject === null || typeof planObject !== "object" || Array.isArray(planObject)) return refuse("PLAN_INVALID", "the plan answer must be a JSON object", "Answer the preview as an object.");
+      const previewDigest = previewDigestOf(planObject);
+      const costBound = planCostBoundMicros(binding, planObject);
+      if (!costBound.ok) return costBound;
+      return transaction(() => {
+        const at = now();
+        const ttl = Math.min(Math.max(record.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS);
+        const requestedExpiry = record.expiresAt ?? at + ttl;
+        if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.");
+        const boundExpiry = earliestBindingExpiry(binding);
+        const expiresAt = boundExpiry === void 0 ? Math.min(requestedExpiry, at + PLAN_TTL_MS) : Math.min(requestedExpiry, boundExpiry, at + PLAN_TTL_MS);
+        if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the plan expires before it can be committed", "Ask the host for fresh authority and preview again.");
+        if (rowOf(planId) !== void 0) return refuse("PLAN_INVALID", `a plan with id '${planId}' already exists`, "Use a fresh planId; never reuse a live or tombstoned id.");
+        insertPlanRow(planId, "door", binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt);
+        return { ok: true, planId, expiresAt };
+      });
+    },
+    joinPlan(record, joinOptions = {}) {
+      const normalized = normalizeBinding(record);
+      if (!normalized.ok) return normalized;
+      const binding = normalized.value;
+      if (binding.revoked) return revokedRefusal();
+      const planId = record.planId ?? mintPlanId();
+      if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.");
+      const input = inputDigestOf(record.input);
+      if (!input.ok) return input;
+      const planInfo = jsonText(record.plan, "the plan answer");
+      if (!planInfo.ok) return planInfo;
+      if (Buffer.byteLength(planInfo.text) > PLAN_MAX_BYTES) return refuse("PLAN_INVALID", `the stored plan is over the ${PLAN_MAX_BYTES}-byte limit`, "Keep the plan answer at most 64 KB of JSON.");
+      const planObject = JSON.parse(planInfo.text);
+      if (planObject === null || typeof planObject !== "object" || Array.isArray(planObject)) return refuse("PLAN_INVALID", "the plan answer must be a JSON object", "Answer the preview as an object.");
+      const previewDigest = previewDigestOf(planObject);
+      const costBound = planCostBoundMicros(binding, planObject);
+      if (!costBound.ok) return costBound;
+      const owner = joinOptions.owner ?? "host";
+      return transaction(() => {
+        const at = now();
+        const ttl = Math.min(Math.max(record.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS);
+        const requestedExpiry = record.expiresAt ?? at + ttl;
+        if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.");
+        const boundExpiry = earliestBindingExpiry(binding);
+        const expiresAt = boundExpiry === void 0 ? Math.min(requestedExpiry, at + PLAN_TTL_MS) : Math.min(requestedExpiry, boundExpiry, at + PLAN_TTL_MS);
+        if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the plan expires before it can be committed", "Ask the host for fresh authority and preview again.");
+        const existing = rowOf(planId);
+        if (existing !== void 0) {
+          const context = contextOfNormalized(binding);
+          if (!rowToBinding(existing, context) || existing.input_digest !== input.digest || existing.preview_digest !== previewDigest || existing.cost_bound_micros !== costBound.costBoundMicros) {
+            return refuse("PLAN_INVALID", `the existing plan '${planId}' does not match this execution binding`, "Use one host execution authority for preview and commit, or preview again.");
+          }
+          return { ok: true, planId, owner: existing.owner, joined: true };
+        }
+        insertPlanRow(planId, owner, binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt);
+        return { ok: true, planId, owner, joined: false };
+      });
+    },
+    planOwner(planId) {
+      const row = rowOf(planId);
+      return row?.owner;
+    },
+    reserve(planId, context) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${planId}'`, "Plan again and commit with the planId it answers.");
+        if (context.commitMethod !== void 0 && context.commitMethod !== row.commit_method) {
+          return refuse("PLAN_INVALID", `the plan '${planId}' commits ${row.commit_method}, not ${context.commitMethod}`, "Commit the plan through the method its preview named.");
+        }
+        if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this caller, consumer or account does not match the plan", "Ask the same person and consumer to continue this plan.");
+        if (context.revoked === true || !sameAuthority(row, context)) return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.");
+        if (bindingExpired(row, at)) {
+          if (row.state === "planned" || row.state === "reserved") markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority" });
+          if (row.state === "planned" || row.state === "reserved" || row.state === "succeeded") {
+            return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
+          }
+        }
+        const storedBounds = spendBoundsOfRow(row);
+        if (!storedBounds.ok) return storedBounds;
+        if (row.state === "planned") {
+          if (row.expires_at <= at) {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+            return refuse("PLAN_INVALID", `the plan '${planId}' expired before it was committed`, "Plan again and commit with the new planId.");
+          }
+          const token = randomUUID();
+          const epoch = row.claim_epoch + 1;
+          update("UPDATE executions SET state = 'reserved', claimant = ?, claim_epoch = ?, updated_at = ? WHERE plan_id = ? AND state = 'planned'", token, epoch, at, planId);
+          return {
+            ok: true,
+            reservation: { planId, claimant: token, epoch, account: row.account, plan: parseJson(row.plan_json), replay: false }
+          };
+        }
+        if (row.state === "reserved") {
+          if (row.expires_at <= at) {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" });
+            return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.");
+          }
+          return refuse("PLAN_USED", `the plan '${planId}' is already reserved by another call`, "Wait for the call, or plan again to make a new one.");
+        }
+        if (row.state === "executing") return refuse("PLAN_USED", `the plan '${planId}' is already executing; do not retry or replace it automatically`, RECONCILIATION_NEXT);
+        if (row.state === "uncertain") return refuse("PLAN_USED", `the plan '${planId}' has an uncertain outcome; do not retry or replace it automatically`, RECONCILIATION_NEXT);
+        if (row.state === "failed") {
+          const failureInfo = failureOfRow(row);
+          if (failureInfo?.code === "PLAN_INVALID" && /expired/i.test(failureInfo.reason)) return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.");
+          return refuse("PLAN_USED", `the plan '${planId}' failed before completion`, "Plan again to make a new one; this plan never executes.");
+        }
+        if (row.state === "succeeded") {
+          if (row.updated_at + tombstoneMs <= at) return refuse("PLAN_INVALID", `the plan '${planId}' is no longer retained`, "Plan again; a tombstone that was evicted is never executable.");
+          const token = randomUUID();
+          return {
+            ok: true,
+            reservation: {
+              planId,
+              claimant: token,
+              epoch: row.claim_epoch,
+              account: row.account,
+              plan: parseJson(row.plan_json),
+              replay: true,
+              replayedResult: storedResultOf(row)
+            }
+          };
+        }
+        return refuse("PLAN_INVALID", `the plan '${planId}' cannot be committed`, "Plan again.");
+      });
+    },
+    accountOf(planId) {
+      return rowOf(planId)?.account;
+    },
+    measurementRequest(claim, phase = "result") {
+      const row = rowOf(claim.planId);
+      if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim.planId}'`, "Use an authorised status lookup.");
+      return measurementRequestOfRow(row, claim, phase);
+    },
+    check(planId, context) {
+      const row = rowOf(planId);
+      if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${planId}'`, "Plan again and commit with the planId it answers.");
+      if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this caller, consumer, account or credential does not match the plan", "Ask the same person, consumer and authority to continue this plan.");
+      if (context.revoked === true || !sameAuthority(row, context)) {
+        return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.");
+      }
+      if (bindingExpired(row, now())) return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
+      const storedBounds = spendBoundsOfRow(row);
+      if (!storedBounds.ok) return storedBounds;
+      return { ok: true };
+    },
+    release(reservation) {
+      if (reservation.replay) return;
+      transaction(() => {
+        const at = now();
+        const row = rowOf(reservation.planId);
+        if (row === void 0) return;
+        if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) return;
+        update("UPDATE executions SET state = 'planned', claimant = NULL, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ? AND state = 'reserved' AND claimant = ? AND claim_epoch = ?", at, reservation.planId, reservation.claimant, reservation.epoch);
+      });
+    },
+    claim(reservation, claimOptions = {}) {
+      const grant = claimOptions.grant;
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(reservation.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${reservation.planId}'`, "Plan again and commit with the planId it answers.");
+        const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== void 0 });
+        if (!storedBounds.ok) return storedBounds;
+        if (reservation.replay) {
+          if (row.state !== "succeeded") return refuse("PLAN_USED", `the plan '${reservation.planId}' is no longer completed`, "Use an authorised status lookup.");
+          if (bindingExpired(row, at)) {
+            return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
+          }
+          if (grant !== void 0) {
+            const problem = checkGrantForRow(row, grant, at);
+            if (problem !== void 0) return problem;
+            if (!insertGrant(grant, row.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+          }
+          return { ok: true, kind: "replayed", planId: row.plan_id, result: storedResultOf(row) };
+        }
+        if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
+          return refuse("PLAN_USED", `the reservation for '${reservation.planId}' is stale or fenced`, "Plan again; an abandoned reservation never dispatches.");
+        }
+        if (bindingExpired(row, at) || row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority before execution intent" });
+          return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired before execution intent`, "Plan again and ask the person to confirm the new plan.");
+        }
+        if (grant !== void 0) {
+          const problem = checkGrantForRow(row, grant, at);
+          if (problem !== void 0) return problem;
+          if (!insertGrant(grant, row.plan_id, "plan", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        }
+        const epoch = row.claim_epoch + 1;
+        const intent = canonicalJson({
+          at,
+          method: row.commit_method,
+          capability: row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`,
+          action: row.action,
+          input_digest: row.input_digest,
+          preview_digest: row.preview_digest,
+          grant_jti: grant?.jti ?? null,
+          effects: JSON.parse(row.effects_json),
+          cost_bound_micros: row.cost_bound_micros,
+          max_cost_usd_micros: row.max_cost_usd_micros
+        });
+        db.prepare("UPDATE executions SET state = 'executing', claim_epoch = ?, dispatched = 0, intent_json = ?, grant_jti = ?, failure_json = NULL, updated_at = ? WHERE plan_id = ?").run(epoch, intent, grant?.jti ?? null, at, row.plan_id);
+        const claimed = rowOf(row.plan_id);
+        return { ok: true, kind: "executing", claim: claimOfRow(claimed, grant?.jti) };
+      });
+    },
+    beginDispatch(claim, options2 = {}) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(claim.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim.planId}'`, "Use an authorised status lookup.");
+        if (row.state !== "executing" || row.claimant !== claim.claimant || row.claim_epoch !== claim.epoch || row.dispatched !== 0) {
+          return refuse("PLAN_USED", `the claim for '${claim.planId}' is stale or already fenced`, "Do not dispatch; use an authorised status lookup.");
+        }
+        if (bindingExpired(row, at)) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the bound actor, credential or authority expired before dispatch" });
+          return refuse("PLAN_INVALID", `the plan '${claim.planId}' expired with its bound actor, credential or authority before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.");
+        }
+        const storedBounds = spendBoundsOfRow(row);
+        if (!storedBounds.ok) {
+          markFailed(row, at, { code: storedBounds.code, what: storedBounds.what });
+          return refuse(storedBounds.code, `${storedBounds.what}; nothing ran`, storedBounds.next);
+        }
+        if (storedBounds.spend && row.authority_source !== "plugin-local" && options2.measurementAvailable !== true) {
+          markFailed(row, at, { code: "UNAVAILABLE", what: "trusted host measurement is unavailable before dispatch" });
+          return refuse("UNAVAILABLE", `the trusted host measurement for '${claim.planId}' is unavailable before dispatch; nothing ran`, "Configure the host measurement capability for this exact execution, then preview again.");
+        }
+        if (row.grant_jti !== null) {
+          const grantUse = db.prepare("SELECT expires_at FROM grant_uses WHERE jti = ?").get(row.grant_jti);
+          if (grantUse === void 0) {
+            markFailed(row, at, { code: "GRANT_INVALID", what: "the required grant receipt is missing before dispatch" });
+            return refuse("GRANT_INVALID", `the required grant receipt for '${claim.planId}' is missing before dispatch; nothing ran`, "Reconcile the journal and ask the host for a fresh grant before a new plan.");
+          }
+          if (row.expires_at <= at || grantUse.expires_at <= at) {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the plan or its grant expired before dispatch" });
+            return refuse("PLAN_INVALID", `the plan '${claim.planId}' or its grant expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan and grant.");
+          }
+        } else if (row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before dispatch" });
+          return refuse("PLAN_INVALID", `the plan '${claim.planId}' expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.");
+        }
+        update("UPDATE executions SET dispatched = 1, updated_at = ? WHERE plan_id = ? AND state = 'executing' AND claimant = ? AND claim_epoch = ?", at, claim.planId, claim.claimant, claim.epoch);
+        return { ok: true };
+      });
+    },
+    complete(claim, result, options2 = {}) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(claim.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim.planId}'`, "Use an authorised status lookup.");
+        if (row.state !== "executing" || row.claimant !== claim.claimant || row.claim_epoch !== claim.epoch || row.dispatched !== 1) {
+          return refuse("PLAN_USED", `the claim for '${claim.planId}' was fenced before completion`, "The stored outcome is authoritative; use an authorised status lookup.");
+        }
+        const storedBounds = spendBoundsOfRow(row);
+        if (!storedBounds.ok) {
+          markUncertain(row, at, { code: storedBounds.code, what: storedBounds.what, next: storedBounds.next });
+          return refuse(storedBounds.code, `${storedBounds.what}; outcome uncertain`, storedBounds.next);
+        }
+        let text = "";
+        let bytes = 0;
+        try {
+          const raw = result === void 0 ? null : result;
+          const serialized = JSON.stringify(raw);
+          if (serialized === void 0) throw new Error("undefined");
+          const normalized = JSON.parse(serialized);
+          const visible = stripTopLevelUsage(normalized);
+          const stored = JSON.stringify(visible);
+          if (stored === void 0) throw new Error("undefined");
+          text = stored;
+          bytes = Buffer.byteLength(text);
+        } catch {
+          markUncertain(row, at, { code: "SCHEMA_VIOLATION", what: "the execution result is not JSON" });
+          return refuse("SCHEMA_VIOLATION", "the execution result is not JSON; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
+        }
+        if (bytes > resultMaxBytes) {
+          markUncertain(row, at, { code: "TOO_LARGE", what: `the result is ${bytes} bytes, over the ${resultMaxBytes}-byte execution bound` });
+          return refuse("TOO_LARGE", `the result is ${bytes} bytes, over the ${resultMaxBytes}-byte execution bound`, "Reconcile the outcome from the provider; do not retry automatically.");
+        }
+        if (storedBounds.spend && storedBounds.known && row.authority_source !== "plugin-local") {
+          let request;
+          try {
+            request = measurementRequestOfRow(row, claim, "result");
+          } catch {
+            markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement request could not be built; outcome uncertain" });
+            return refuse("UNAVAILABLE", "the trusted host measurement request could not be built; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
+          }
+          if (!request.ok) {
+            markUncertain(row, at, { code: request.code, what: request.what, next: request.next });
+            return refuse(request.code, `${request.what}; outcome uncertain`, request.next);
+          }
+          let measured;
+          try {
+            measured = validateHostMeasurement(options2.measurement, request.request);
+          } catch {
+            markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement could not be validated; outcome uncertain" });
+            return refuse("UNAVAILABLE", "the trusted host measurement could not be validated; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
+          }
+          if (!measured.ok) {
+            markUncertain(row, at, { code: measured.code, what: measured.what, next: measured.next });
+            return refuse(measured.code, `${measured.what}; outcome uncertain`, measured.next);
+          }
+          if (measured.micros > storedBounds.bound) {
+            markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the approved cost bound; outcome uncertain" });
+            return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the approved cost bound; outcome uncertain", "Review a new bound before any new attempt; do not retry this plan.");
+          }
+          if (measured.micros > storedBounds.ceiling) {
+            markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain" });
+            return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain", "Review a new ceiling before any new attempt; do not retry this plan.");
+          }
+        }
+        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", text, bytes, at, claim.planId);
+        return { ok: true };
+      });
+    },
+    fail(claim, error, options2) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(claim.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim.planId}'`, "Use an authorised status lookup.");
+        if (row.state !== "executing" || row.claimant !== claim.claimant || row.claim_epoch !== claim.epoch) {
+          return refuse("PLAN_USED", `the claim for '${claim.planId}' was already fenced`, "The stored outcome is authoritative; use an authorised status lookup.");
+        }
+        if (row.dispatched === 1 || options2.dispatched) markUncertain(row, at, error);
+        else markFailed(row, at, error);
+        return { ok: true };
+      });
+    },
+    beginDirect(record) {
+      const normalized = normalizeBinding(record);
+      if (!normalized.ok) return normalized;
+      const binding = normalized.value;
+      if (binding.revoked) return revokedRefusal();
+      if (binding.effects.includes("spend")) {
+        return refuse("PERMISSION_DENIED", "a spending action cannot be dispatched directly; preview and confirm the plan", "Preview the action, show its bounded cost and commit the planId the preview answers.");
+      }
+      const input = inputDigestOf(record.input);
+      if (!input.ok) return input;
+      const grant = record.grant;
+      const grantless = grant === void 0;
+      if (grantless && binding.authoritySource === null) {
+        return refuse("OPTIONS_INVALID", "a direct execution needs a single-use grant", "Use a host-signed action grant or planned commit, or run on stock OpenCode where ctx.permission.assert confirms the change.");
+      }
+      if (!grantless && binding.operationId === null) {
+        return refuse("OPTIONS_INVALID", "a direct execution needs a host-authenticated stable operation id", "Have the trusted host return a stable operation id distinct from the grant and session.");
+      }
+      if (!grantless && binding.operationId === grant.jti) {
+        return refuse("GRANT_INVALID", "the operation id must be distinct from the grant", "Have the host issue a stable operation id that is not the grant jti.");
+      }
+      const operationId = grantless ? null : binding.operationId;
+      const planId = grantless ? `direct:${randomUUID()}` : directPlanIdOf(binding);
+      const existingOfOperation = (operationId2) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(operationId2);
+      return transaction(() => {
+        const at = now();
+        if (grantless) {
+          const boundExpiry2 = earliestBindingExpiry(binding);
+          const expiresAt2 = boundExpiry2 === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry2, at + PLAN_TTL_MS);
+          if (expiresAt2 <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
+          const claimant2 = randomUUID();
+          const intent2 = canonicalJson({
+            at,
+            operation_id: operationId,
+            method: binding.commitMethod,
+            capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
+            action: binding.action ?? null,
+            input_digest: input.digest,
+            grant_jti: null,
+            authority_source: binding.authoritySource,
+            effects: binding.effects
+          });
+          db.prepare(
+            `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, NULL, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            planId,
+            process.pid,
+            CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+            journalInstance,
+            binding.authoritySource,
+            binding.package,
+            binding.plugin,
+            binding.manifest,
+            binding.action,
+            binding.capability,
+            binding.previewMethod,
+            binding.commitMethod,
+            binding.consumer,
+            binding.account,
+            binding.principalText,
+            binding.tenant,
+            binding.credential,
+            binding.policyVersion,
+            binding.authorityText,
+            binding.targetsText,
+            JSON.stringify(binding.effects),
+            binding.maxCostUsdMicros,
+            null,
+            input.digest,
+            input.digest,
+            claimant2,
+            intent2,
+            at,
+            at,
+            expiresAt2,
+            binding.actorExpiresAt,
+            binding.credentialExpiresAt,
+            binding.authorityExpiresAt
+          );
+          return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId)) };
+        }
+        const boundExpiry = earliestBindingExpiry(binding);
+        const expiresAt = boundExpiry === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry, at + PLAN_TTL_MS);
+        if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
+        if (grant.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh single-use grant.");
+        if (grant.aud !== binding.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
+        if (grant.consumer !== binding.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
+        if (grant.account !== binding.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account", "Issue the grant for the confirmed account.");
+        if (grant.manifest !== binding.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Issue a fresh grant for the installed manifest.");
+        const capability = binding.capability ?? binding.commitMethod;
+        if (grant.capability !== capability) return refuse("GRANT_INVALID", "the grant is for another capability", "Issue a fresh grant for this method.");
+        const expectedAct = binding.action ?? capability;
+        if (grant.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Issue a fresh grant for this action.");
+        let digest;
+        try {
+          digest = digestInput(record.input);
+        } catch {
+          return refuse("GRANT_INVALID", "the input cannot be canonicalised", "Use a JSON input this grant can cover.");
+        }
+        if (grant.digest !== digest) return refuse("GRANT_INVALID", "the grant is not for this input", "Issue a fresh grant for the exact input.");
+        if (!(binding.effects.length === 1 && binding.effects[0] === "local") && grant.cfm !== true) {
+          return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+        }
+        const legacyCandidates = db.prepare("SELECT * FROM executions WHERE operation_id IS NULL AND authority_source IS NULL AND plan_id LIKE 'direct:%' AND state IN ('executing','uncertain','succeeded') AND input_digest = ?").all(input.digest);
+        if (legacyCandidates.some((row) => matchesLegacyDirectRequest(row, binding, input.digest))) {
+          return refuse(
+            "PLAN_USED",
+            "an earlier direct execution for this caller and request predates stable operation ids and cannot be matched safely to this operation",
+            "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id."
+          );
+        }
+        const existing = existingOfOperation(operationId);
+        if (existing !== void 0) {
+          const context = contextOfNormalized(binding);
+          if (existing.plan_id !== planId || !sameIdentity(existing, context)) {
+            return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
+          }
+          if ((context.policyVersion ?? void 0) !== (existing.policy_version ?? void 0) || (context.maxCostUsdMicros ?? void 0) !== (existing.max_cost_usd_micros ?? void 0) || !sameJson(context.authority ?? {}, parseJson(existing.authority_json)) || !sameJson(context.targets ?? {}, parseJson(existing.targets_json)) || context.effects !== void 0 && !sameJson([...context.effects], JSON.parse(existing.effects_json)) || existing.input_digest !== input.digest) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to a different input, target, policy or authority", "Use the original approved input and immutable targets, or obtain a distinct operation id for a new operation.");
+          }
+          if (!renewalCompatible(existing.actor_expires_at, binding.actorExpiresAt) || !renewalCompatible(existing.credential_expires_at, binding.credentialExpiresAt) || !renewalCompatible(existing.authority_expires_at, binding.authorityExpiresAt)) {
+            return refuse("PLAN_INVALID", "this operation id's bound expiry was removed or shortened instead of renewed", "Renew each bound expiry or obtain a distinct operation id for a new operation.");
+          }
+          if (existing.state === "succeeded") {
+            if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            if (!insertGrant(grant, existing.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            return { ok: true, kind: "replayed", planId: existing.plan_id, result: storedResultOf(existing) };
+          }
+          if (existing.state === "uncertain") {
+            return refuse("PLAN_USED", `the direct operation '${binding.operationId}' has an uncertain outcome; do not retry or replace it automatically`, RECONCILIATION_NEXT);
+          }
+          if (existing.state === "failed") {
+            return refuse("PLAN_USED", `the direct operation '${binding.operationId}' already failed`, "Use a distinct authenticated operation id for a new approved operation.");
+          }
+          if (existing.state === "executing") {
+            const what = existing.dispatched === 1 ? `the direct operation '${binding.operationId}' was dispatched and its outcome is not yet confirmed; do not retry or replace it automatically` : `the direct operation '${binding.operationId}' is already executing; do not retry or replace it automatically`;
+            return refuse("PLAN_USED", what, RECONCILIATION_NEXT);
+          }
+          return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}; do not retry it automatically`, RECONCILIATION_NEXT);
+        }
+        if (!insertGrant(grant, planId, "direct", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        const claimant = randomUUID();
+        const intent = canonicalJson({
+          at,
+          operation_id: binding.operationId,
+          method: binding.commitMethod,
+          capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
+          action: binding.action ?? null,
+          input_digest: input.digest,
+          grant_jti: grant.jti,
+          effects: binding.effects
+        });
+        db.prepare(
+          `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          planId,
+          process.pid,
+          CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+          journalInstance,
+          binding.authoritySource,
+          binding.operationId,
+          binding.package,
+          binding.plugin,
+          binding.manifest,
+          binding.action,
+          binding.capability,
+          binding.previewMethod,
+          binding.commitMethod,
+          binding.consumer,
+          binding.account,
+          binding.principalText,
+          binding.tenant,
+          binding.credential,
+          binding.policyVersion,
+          binding.authorityText,
+          binding.targetsText,
+          JSON.stringify(binding.effects),
+          binding.maxCostUsdMicros,
+          null,
+          input.digest,
+          input.digest,
+          claimant,
+          intent,
+          grant.jti,
+          at,
+          at,
+          expiresAt,
+          binding.actorExpiresAt,
+          binding.credentialExpiresAt,
+          binding.authorityExpiresAt
+        );
+        return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId), grant.jti) };
+      });
+    },
+    consumeGrant(claims) {
+      return transaction(() => {
+        const at = now();
+        if (!Number.isFinite(claims.exp) || claims.exp * 1e3 <= at) return false;
+        return insertGrant(claims, null, "grant", at);
+      });
+    },
+    recover(recoveryOptions = {}) {
+      const only = recoveryOptions.planId;
+      return transaction(() => {
+        const at = recoveryOptions.now ?? now();
+        const rows = only === void 0 ? db.prepare("SELECT * FROM executions WHERE state IN ('planned','reserved','executing')").all() : db.prepare("SELECT * FROM executions WHERE plan_id = ?").all(only);
+        let expired = 0;
+        let reservationsFenced = 0;
+        let nonDispatchFailed = 0;
+        let uncertain = 0;
+        for (const row of rows) {
+          if (row.owner_pid !== null && processIsAlive(row.owner_pid, row.owner_start)) continue;
+          if (row.state === "planned") {
+            if (row.expires_at <= at) {
+              markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+              expired += 1;
+            }
+          } else if (row.state === "reserved") {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "a stale reservation was fenced before dispatch" });
+            reservationsFenced += 1;
+          } else if (row.state === "executing") {
+            if (row.dispatched === 0) {
+              markFailed(row, at, { code: "PLAN_INVALID", what: "a consumed approval was fenced with proven non-dispatch" });
+              nonDispatchFailed += 1;
+            } else {
+              markUncertain(row, at, { code: "PLAN_INVALID", what: "the dispatch outcome is unknown after restart" });
+              uncertain += 1;
+            }
+          }
+        }
+        return { expired, reservationsFenced, nonDispatchFailed, uncertain };
+      });
+    },
+    status(planId, context) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no execution '${planId}'`, "Check the planId; an unknown or evicted plan is never executable.");
+        if (typeof context.consumer !== "string" || context.consumer !== row.consumer || typeof context.account !== "string" || context.account !== row.account || (context.credential ?? void 0) !== (row.credential ?? void 0)) {
+          return refuse("PERMISSION_DENIED", "this principal, consumer or account may not read this execution", "Use the principal that started the execution.");
+        }
+        if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this principal, consumer or account may not read this execution", "Use the principal that started the execution.");
+        if (row.state === "planned" && row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+        } else if (row.state === "reserved" && row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" });
+        }
+        const current = rowOf(planId);
+        const restricted = context.revoked === true || !sameAuthority(current, context) || bindingExpired(current, at);
+        const failureInfo = failureOfRow(current);
+        return {
+          ok: true,
+          status: {
+            planId: current.plan_id,
+            state: current.state,
+            account: current.account,
+            ...current.action === null ? {} : { action: current.action },
+            ...current.capability === null ? {} : { capability: current.capability },
+            consumer: current.consumer,
+            effects: JSON.parse(current.effects_json),
+            ...current.authority_source === null ? {} : { authoritySource: current.authority_source },
+            ...restricted || current.result_json === null ? {} : { result: storedResultOf(current) },
+            ...failureInfo === void 0 ? {} : { failure: failureInfo },
+            restricted,
+            expiresAt: current.expires_at,
+            ...current.actor_expires_at === null ? {} : { actorExpiresAt: current.actor_expires_at },
+            ...current.credential_expires_at === null ? {} : { credentialExpiresAt: current.credential_expires_at },
+            ...current.authority_expires_at === null ? {} : { authorityExpiresAt: current.authority_expires_at },
+            createdAt: current.created_at,
+            updatedAt: current.updated_at
+          }
+        };
+      });
+    },
+    prune(pruneOptions = {}) {
+      return transaction(() => {
+        const at = pruneOptions.now ?? now();
+        const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at);
+        const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at);
+        return { records, grants };
+      });
+    },
+    close() {
+      try {
+        db.close();
+      } catch {
+      }
+    }
+  };
+  return journal;
+}
+
+// src/internal/execution/host.ts
+var ACTOR_KINDS = /* @__PURE__ */ new Set(["person", "agent", "service", "operator"]);
+var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function nonEmptyText2(value) {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 320 && ![...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+function hostPrincipalBinding(principal) {
+  if (principal === null || principal === void 0) return null;
+  const keep = ["actor", "agent", "onBehalfOf", "owner", "project", "projectRole", "grantId", "grantRev", "grants", "claimsVersion", "org", "plan", "app", "host"];
+  const copy = {};
+  for (const key of keep) {
+    const value = principal[key];
+    if (value === void 0) continue;
+    copy[key] = Array.isArray(value) ? [...value].map((entry) => ({ ...entry })).sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b))) : value;
+  }
+  return copy;
+}
+function immutableJson(value, what) {
+  try {
+    const text = canonicalJson(value);
+    const parsed = JSON.parse(text);
+    const freeze = (item) => {
+      if (Array.isArray(item)) return Object.freeze(item.map(freeze));
+      if (item !== null && typeof item === "object") {
+        for (const [key, held] of Object.entries(item)) item[key] = freeze(held);
+        return Object.freeze(item);
+      }
+      return item;
+    };
+    return { ok: true, value: freeze(parsed) };
+  } catch {
+    return { ok: false, problem: `${what} is not JSON` };
+  }
+}
+function boundedExpiry(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+function validateHostExecutionGrant(input) {
+  if (!plain2(input)) return { ok: false, problem: "the host execution grant is not an object" };
+  if (!nonEmptyText2(input["operationId"])) return { ok: false, problem: "the host execution grant has no authenticated stable operation id" };
+  if (!nonEmptyText2(input["package"])) return { ok: false, problem: "the host execution grant names no package" };
+  const principal = input["principal"];
+  if (!plain2(principal)) return { ok: false, problem: "the host execution grant has no authenticated principal" };
+  const actor = principal["actor"];
+  if (!plain2(actor) || !nonEmptyText2(actor["id"]) || typeof actor["kind"] !== "string" || !ACTOR_KINDS.has(actor["kind"])) {
+    return { ok: false, problem: "the host execution principal has no real actor id and kind" };
+  }
+  if (!nonEmptyText2(input["credential"])) return { ok: false, problem: "the host execution grant has no credential binding" };
+  const policyVersion = input["policyVersion"];
+  if (!nonEmptyText2(policyVersion)) return { ok: false, problem: "the host execution grant has no policy revision" };
+  if (policyVersion === "access" || policyVersion.startsWith("access:")) {
+    return { ok: false, problem: "the host execution policy cannot be the plugin's access level" };
+  }
+  const authority = input["authority"];
+  if (!plain2(authority)) return { ok: false, problem: "the host execution grant has no authority binding" };
+  const authorityKeys = Object.keys(authority);
+  if (authorityKeys.length === 0 || authorityKeys.length === 1 && authorityKeys[0] === "access") {
+    return { ok: false, problem: "the host execution authority cannot be empty or access-only" };
+  }
+  if (!boundedExpiry(input["authorityExpiresAt"])) return { ok: false, problem: "the host execution grant has no authority expiry" };
+  if (input["actorExpiresAt"] !== void 0 && !boundedExpiry(input["actorExpiresAt"])) return { ok: false, problem: "the host execution actor expiry is not a time in milliseconds" };
+  if (input["credentialExpiresAt"] !== void 0 && !boundedExpiry(input["credentialExpiresAt"])) return { ok: false, problem: "the host execution credential expiry is not a time in milliseconds" };
+  const targets = input["targets"];
+  if (!plain2(targets) || Object.keys(targets).length === 0) return { ok: false, problem: "the host execution grant has no immutable targets" };
+  if (input["tenant"] !== void 0 && !nonEmptyText2(input["tenant"])) return { ok: false, problem: "the host execution tenant is not a non-empty binding" };
+  const ceiling = input["maxCostUsdMicros"];
+  if (ceiling !== void 0 && !(typeof ceiling === "number" && Number.isFinite(ceiling) && Number.isSafeInteger(ceiling) && ceiling >= 0)) {
+    return { ok: false, problem: "the host execution cost ceiling must be a non-negative whole number of USD micros" };
+  }
+  if (input["revoked"] !== void 0 && typeof input["revoked"] !== "boolean") return { ok: false, problem: "the host execution revocation flag is not a boolean" };
+  const normalPrincipal = immutableJson(hostPrincipalBinding(principal), "the host execution principal");
+  if (!normalPrincipal.ok) return { ok: false, problem: normalPrincipal.problem };
+  const normalAuthority = immutableJson(authority, "the host execution authority");
+  if (!normalAuthority.ok) return { ok: false, problem: normalAuthority.problem };
+  const normalTargets = immutableJson(targets, "the host execution targets");
+  if (!normalTargets.ok) return { ok: false, problem: normalTargets.problem };
+  const value = {
+    operationId: input["operationId"],
+    package: input["package"],
+    principal: normalPrincipal.value,
+    credential: input["credential"],
+    policyVersion,
+    authority: normalAuthority.value,
+    authorityExpiresAt: input["authorityExpiresAt"],
+    ...input["actorExpiresAt"] === void 0 ? {} : { actorExpiresAt: input["actorExpiresAt"] },
+    ...input["credentialExpiresAt"] === void 0 ? {} : { credentialExpiresAt: input["credentialExpiresAt"] },
+    targets: normalTargets.value,
+    ...input["tenant"] === void 0 ? {} : { tenant: input["tenant"] },
+    ...ceiling === void 0 ? {} : { maxCostUsdMicros: ceiling },
+    ...input["revoked"] === void 0 ? {} : { revoked: input["revoked"] }
+  };
+  return { ok: true, value: Object.freeze(value) };
+}
+function createHostExecution(provider) {
+  if (!plain2(provider) || typeof provider.authorize !== "function" || provider.journal === void 0) {
+    throw new Error("OPTIONS_INVALID: a host execution provider needs a durable journal and an authorize function. Next step: create it with openExecutionJournal and the host authority resolver.");
+  }
+  if (provider.measure !== void 0 && typeof provider.measure !== "function") {
+    throw new Error("OPTIONS_INVALID: the host measurement capability measure must be a function. Next step: supply trusted independent measurement for spending actions.");
+  }
+  if (provider.measurementAvailable !== void 0 && typeof provider.measurementAvailable !== "function") {
+    throw new Error("OPTIONS_INVALID: the host measurement capability measurementAvailable must be a function. Next step: supply a boolean preflight availability check for spending actions.");
+  }
+  const journal = provider.journal;
+  const authorize = provider.authorize.bind(provider);
+  const measure = provider.measure?.bind(provider);
+  const measurementAvailable = provider.measurementAvailable?.bind(provider);
+  return Object.freeze({
+    journal,
+    authorize,
+    ...measure === void 0 ? {} : { measure },
+    ...measurementAvailable === void 0 ? {} : { measurementAvailable }
+  });
+}
+function immutableHostInput(value) {
+  if (!plain2(value)) return Object.freeze({});
+  const parsed = JSON.parse(canonicalJson(value));
+  const freeze = (item) => {
+    if (Array.isArray(item)) return Object.freeze(item.map(freeze));
+    if (item !== null && typeof item === "object") {
+      for (const [key, held] of Object.entries(item)) item[key] = freeze(held);
+      return Object.freeze(item);
+    }
+    return item;
+  };
+  return freeze(parsed);
+}
+async function authorizeHostExecution(provider, request) {
+  let grant;
+  try {
+    grant = await provider.authorize(request);
+  } catch {
+    return { ok: false, problem: "the host execution authority failed to answer" };
+  }
+  if (grant === void 0) return { ok: false, problem: "the host execution authority refused this call" };
+  return validateHostExecutionGrant(grant);
+}
+
+// src/internal/execution/adapter.ts
+function errorWith(failureValue) {
+  return Object.assign(new Error(failureValue.message), { code: failureValue.code, next: failureValue.next });
+}
+function refusalToFailure(refusal) {
+  return { code: refusal.code, message: refusal.message, next: refusal.next, ...refusal.retryAfterSec === void 0 ? {} : { retryAfterSec: refusal.retryAfterSec } };
+}
+function guardedFail(journal, claim, error, dispatched) {
+  try {
+    const outcome = journal.fail(claim, error, { dispatched });
+    if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
+    return failure("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  } catch {
+    return failure("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  }
+}
+function stripStoredUsage(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  if (!Object.hasOwn(value, "usage")) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "usage") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function failureWhat(failureValue) {
+  return failureValue.message.replace(/^[A-Z_]+:\s*/, "").replace(/\.\s*Next step:[\s\S]*$/, "");
+}
+function boundedText(value) {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160);
+}
+function safeRelease(journal, reservation) {
+  try {
+    journal.release(reservation);
+  } catch {
+  }
+}
+function safeMarkUncertain(journal, claim, failureValue) {
+  return guardedFail(journal, claim, { code: failureValue.code, what: failureWhat(failureValue), next: failureValue.next }, true);
+}
+function postDispatchFailure(declared) {
+  return failure("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT);
+}
+function postDispatchCompletedFailure(declared, completed) {
+  if (completed.code === "TOO_LARGE") {
+    const what2 = boundedText(completed.what ?? `${declared.id} answered over the execution result bound`);
+    const safeWhat2 = what2 === "" || /try again|retry/i.test(what2) ? `${declared.id} answered over the execution result bound` : what2;
+    return failure("TOO_LARGE", safeWhat2, RECONCILIATION_NEXT);
+  }
+  if (completed.code === "UNAVAILABLE") return postDispatchFailure(declared);
+  const what = boundedText(completed.what ?? "");
+  const fallback = `${declared.id} was dispatched, but its outcome could not be confirmed`;
+  const safeWhat = what === "" || /try again|retry/i.test(what) ? fallback : what;
+  return failure(completed.code, safeWhat, RECONCILIATION_NEXT);
+}
+function contextOf(binding) {
+  return {
+    package: binding.package,
+    ...binding.plugin === void 0 ? {} : { plugin: binding.plugin },
+    manifest: binding.manifest,
+    ...binding.action === void 0 ? {} : { action: binding.action },
+    ...binding.capability === void 0 ? {} : { capability: binding.capability },
+    previewMethod: binding.previewMethod,
+    commitMethod: binding.commitMethod,
+    consumer: binding.consumer,
+    account: binding.account,
+    principal: binding.principal,
+    ...binding.tenant === void 0 ? {} : { tenant: binding.tenant },
+    ...binding.credential === void 0 ? {} : { credential: binding.credential },
+    ...binding.policyVersion === void 0 ? {} : { policyVersion: binding.policyVersion },
+    authority: binding.authority ?? {},
+    targets: binding.targets ?? {},
+    effects: binding.effects,
+    ...binding.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: binding.maxCostUsdMicros },
+    ...binding.actorExpiresAt === void 0 ? {} : { actorExpiresAt: binding.actorExpiresAt },
+    ...binding.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: binding.credentialExpiresAt },
+    ...binding.authorityExpiresAt === void 0 ? {} : { authorityExpiresAt: binding.authorityExpiresAt },
+    ...binding.revoked === void 0 ? {} : { revoked: binding.revoked }
+  };
+}
+function bindingFromAuth(auth, installed, actionId, phase) {
+  const declared = findAction(installed.manifest, actionId);
+  if (declared === void 0) {
+    return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} ${installed.version} declares no act ${actionId}`, "Check the act id against the installed plugin's manifest.") };
+  }
+  if (typeof auth.consumer !== "string" || auth.consumer === "" || typeof auth.account !== "string" || auth.account === "") {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authenticated context names no consumer or account", "Authenticate the consumer and account before this action.") };
+  }
+  const checkedGrant = validateHostExecutionGrant({
+    operationId: auth.operationId,
+    package: auth.package,
+    principal: auth.principal,
+    credential: auth.credential,
+    policyVersion: auth.policyVersion,
+    authority: auth.authority,
+    authorityExpiresAt: auth.authorityExpiresAt,
+    ...auth.actorExpiresAt === void 0 ? {} : { actorExpiresAt: auth.actorExpiresAt },
+    ...auth.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: auth.credentialExpiresAt },
+    targets: auth.targets,
+    ...auth.tenant === void 0 ? {} : { tenant: auth.tenant },
+    ...auth.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: auth.maxCostUsdMicros },
+    ...auth.revoked === void 0 ? {} : { revoked: auth.revoked }
+  });
+  if (!checkedGrant.ok) {
+    return { ok: false, failure: failure("PERMISSION_DENIED", `the authenticated context is incomplete: ${checkedGrant.problem}`, "Authenticate the principal, credential, policy, authority expiry and immutable targets before this action.") };
+  }
+  const grant = checkedGrant.value;
+  if (declared.effects.includes("spend") && auth.maxCostUsdMicros === void 0) {
+    return { ok: false, failure: failure("UNAVAILABLE", "the host cost ceiling is unknown; refusing this spending action", "Authenticate an exact USD micros cost ceiling in the host execution context before previewing or committing a spending action.") };
+  }
+  if (auth.package !== installed.package) {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authenticated package does not match the installed package", "Authenticate the installed package's own host context.") };
+  }
+  if (auth.manifest !== installed.hash) {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authenticated manifest does not match the installed manifest", "Ask the person to review and consent to the installed manifest.") };
+  }
+  if (auth.action !== declared.id) {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authenticated context is for another action", "Authenticate the action being previewed or committed.") };
+  }
+  if (phase === "preview" && auth.previewMethod !== void 0 && auth.previewMethod !== declared.preview) {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authenticated context is for another preview method", "Authenticate the action's preview method.") };
+  }
+  if ((phase === "commit" || phase === "status") && auth.commitMethod !== void 0 && auth.commitMethod !== declared.commit) {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authenticated context is for another commit method", "Authenticate the action's commit method.") };
+  }
+  if (auth.revoked === true && phase !== "status") {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authority for this action has been revoked", "Ask the person to review and confirm the action again.") };
+  }
+  const effects = auth.effects ?? declared.effects;
+  if (!sameEffects(effects, declared.effects)) {
+    return { ok: false, failure: failure("PERMISSION_DENIED", "the authenticated effects do not match the declared action", "Authenticate the action's declared effects.") };
+  }
+  const plugin = auth.plugin ?? installed.manifest.plugin.name;
+  const binding = {
+    operationId: grant.operationId,
+    package: grant.package,
+    plugin,
+    manifest: auth.manifest,
+    action: declared.id,
+    capability: auth.capability ?? `${installed.manifest.plugin.name}.${declared.commit}`,
+    previewMethod: auth.previewMethod ?? declared.preview,
+    commitMethod: auth.commitMethod ?? declared.commit,
+    consumer: auth.consumer,
+    account: auth.account,
+    principal: hostPrincipalBinding(grant.principal),
+    ...grant.tenant === void 0 ? {} : { tenant: grant.tenant },
+    credential: grant.credential,
+    policyVersion: grant.policyVersion,
+    authority: grant.authority,
+    targets: grant.targets,
+    effects: [...effects],
+    ...grant.actorExpiresAt === void 0 ? {} : { actorExpiresAt: grant.actorExpiresAt },
+    ...grant.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: grant.credentialExpiresAt },
+    authorityExpiresAt: grant.authorityExpiresAt,
+    ...auth.revoked === void 0 ? {} : { revoked: auth.revoked }
+  };
+  return { ok: true, binding: { ...binding, ...grant.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: grant.maxCostUsdMicros } } };
+}
+function sameEffects(left, right) {
+  return left.length === right.length && [...left].sort().join("\0") === [...right].sort().join("\0");
+}
+function authenticatedFromHostExecution(input, request) {
+  const checked = validateHostExecutionGrant(input);
+  if (!checked.ok) return void 0;
+  const grant = checked.value;
+  const declared = findAction(request.installed.manifest, request.action);
+  if (declared === void 0) return void 0;
+  return {
+    operationId: grant.operationId,
+    package: grant.package,
+    plugin: request.installed.manifest.plugin.name,
+    manifest: request.installed.hash,
+    action: declared.id,
+    capability: `${request.installed.manifest.plugin.name}.${declared.commit}`,
+    previewMethod: declared.preview,
+    commitMethod: declared.commit,
+    consumer: request.consumer,
+    account: request.account,
+    principal: hostPrincipalBinding(grant.principal),
+    ...grant.tenant === void 0 ? {} : { tenant: grant.tenant },
+    credential: grant.credential,
+    policyVersion: grant.policyVersion,
+    authority: grant.authority,
+    targets: grant.targets,
+    effects: [...declared.effects],
+    ...grant.actorExpiresAt === void 0 ? {} : { actorExpiresAt: grant.actorExpiresAt },
+    ...grant.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: grant.credentialExpiresAt },
+    authorityExpiresAt: grant.authorityExpiresAt,
+    ...grant.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: grant.maxCostUsdMicros },
+    ...grant.revoked === void 0 ? {} : { revoked: grant.revoked }
+  };
+}
+function authMatchesRequest(auth, request) {
+  if (request.sessionID !== void 0 && auth.operationId === request.sessionID) {
+    return failure("PERMISSION_DENIED", "the authenticated operation id must be distinct from the session id", "Authenticate a stable operation id independent of the transport session.");
+  }
+  if (request.consumer !== void 0 && auth.consumer !== request.consumer) {
+    return failure("PERMISSION_DENIED", "the authenticated consumer does not match this call", "Use the consumer the host authenticated.");
+  }
+  if (request.account !== void 0 && auth.account !== request.account) {
+    return failure("ACCOUNT_MISMATCH", "the authenticated account does not match this call", "Use the account the host authenticated.");
+  }
+  return void 0;
+}
+function publicPreviewOf(preview) {
+  return {
+    method: preview.method,
+    ...preview.output === void 0 ? {} : { output: preview.output },
+    ...preview.reaches === void 0 ? {} : { reaches: preview.reaches },
+    ...preview.changes === void 0 ? {} : { changes: preview.changes },
+    ...preview.cost === void 0 ? {} : { cost: preview.cost },
+    trust: preview.trust
+  };
+}
+function answerFromStored(result) {
+  if (result !== null && typeof result === "object" && !Array.isArray(result)) {
+    const record = result;
+    if (record["trust"] === "untrusted" && Object.hasOwn(record, "output")) return stripStoredUsage(structuredClone(record));
+  }
+  return { trust: "untrusted", output: result };
+}
+async function verifyToken(request, installed, auth, planId) {
+  const declared = findAction(installed.manifest, request.action);
+  if (declared === void 0) return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} declares no act ${request.action}`, "Check the act id against the installed manifest.") };
+  const now = request.grants.now?.() ?? Date.now() / 1e3;
+  const outcome = await verifyGrantProof({
+    grant: request.grantToken ?? "",
+    input: { planId },
+    act: declared.id,
+    actions: { [declared.id]: confirmationRule(installed.manifest, declared.commit) },
+    keys: request.grants.keys,
+    audience: request.grants.audience ?? auth.package,
+    consumer: request.consumer,
+    capability: `${installed.manifest.plugin.name}.${declared.commit}`,
+    account: request.grant.account,
+    manifest: installed.hash,
+    now,
+    ...request.grants.clockSkewSec === void 0 ? {} : { clockSkewSec: request.grants.clockSkewSec },
+    ...request.grants.maxLifetimeSec === void 0 ? {} : { maxLifetimeSec: request.grants.maxLifetimeSec }
+  });
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      failure: failure("GRANT_INVALID", outcome.reason, "Ask the host to issue a fresh single-use action grant for this plan.")
+    };
+  }
+  return { ok: true, claims: outcome.claims };
+}
+async function executeAct(host, request) {
+  if (typeof host.authenticate !== "function") {
+    return {
+      ok: false,
+      failure: failure("PERMISSION_DENIED", "the host has no authenticated context source, so the action route is disabled", "Connect a verified server-side authority before running actions.")
+    };
+  }
+  const { installed, action, grant, consumer, phase, journal } = request;
+  const declared = findAction(installed.manifest, action);
+  if (declared === void 0) {
+    return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} ${installed.version} declares no act ${action}`, "Check the act id against the installed plugin's manifest.") };
+  }
+  if (isDeniedMethod(installed.manifest, declared.preview) || isDeniedMethod(installed.manifest, declared.commit)) {
+    return {
+      ok: false,
+      failure: failure("PERMISSION_DENIED", `${declared.id} is off under the plugin's access setting`, "Enable the action's methods under the plugin's access setting before approving it.")
+    };
+  }
+  if (declared.effects.includes("spend") && typeof host.measure !== "function") {
+    return {
+      ok: false,
+      failure: failure("UNAVAILABLE", "the trusted host measurement capability is unavailable for this spending action", "Install an independent authenticated host measurement capability before previewing or committing spending actions.")
+    };
+  }
+  if (phase === "preview") {
+    let authenticated;
+    let actualInput = immutableHostInput(request.input ?? {});
+    const wrapped2 = {
+      openSession: host.openSession.bind(host),
+      ...host.status === void 0 ? {} : { status: host.status.bind(host) },
+      async call(call) {
+        const callInput = immutableHostInput(call.input);
+        actualInput = callInput;
+        const authRequest = {
+          phase: "preview",
+          package: call.package,
+          action,
+          method: call.method,
+          sessionID: call.sessionID,
+          consumer,
+          account: grant.account,
+          input: callInput
+        };
+        const auth = await host.authenticate(authRequest);
+        if (auth === void 0) {
+          throw errorWith(failure("PERMISSION_DENIED", "the host could not authenticate this preview session", "Sign in with a verified principal before previewing."));
+        }
+        const mismatch = authMatchesRequest(auth, { consumer, account: grant.account, sessionID: call.sessionID });
+        if (mismatch !== void 0) throw errorWith(mismatch);
+        const checked = bindingFromAuth(auth, installed, action, "preview");
+        if (!checked.ok) throw errorWith(checked.failure);
+        const delivered = await host.call(call);
+        const freshAuth = await host.authenticate(authRequest);
+        if (freshAuth === void 0) {
+          throw errorWith(failure("PERMISSION_DENIED", "the host could not reauthenticate this preview after approval", "Sign in with a verified principal before previewing."));
+        }
+        const freshMismatch = authMatchesRequest(freshAuth, { consumer, account: grant.account, sessionID: call.sessionID });
+        if (freshMismatch !== void 0) throw errorWith(freshMismatch);
+        const rechecked = bindingFromAuth(freshAuth, installed, action, "preview");
+        if (!rechecked.ok) throw errorWith(rechecked.failure);
+        if (canonicalJson(rechecked.binding) !== canonicalJson(checked.binding)) {
+          throw errorWith(failure("PLAN_INVALID", "the host execution authority changed after preview approval; a new review is required", "Preview the action again and ask the person to confirm the new authority."));
+        }
+        authenticated = freshAuth;
+        return delivered;
+      }
+    };
+    const outcome2 = await act(wrapped2, request);
+    if (outcome2.ok && outcome2.phase === "preview") {
+      if (authenticated === void 0) {
+        return { ok: false, failure: failure("PERMISSION_DENIED", "the preview did not carry a fresh authenticated context", "Authenticate the preview session.") };
+      }
+      const checked = bindingFromAuth(authenticated, installed, action, "preview");
+      if (!checked.ok) return { ok: false, failure: checked.failure };
+      const plan = publicPreviewOf(outcome2.preview);
+      const recorded = journal.joinPlan({
+        ...checked.binding,
+        planId: outcome2.preview.planId,
+        input: actualInput,
+        plan
+      }, { owner: "host" });
+      if (!recorded.ok) return { ok: false, failure: refusalToFailure(recorded) };
+      return outcome2;
+    }
+    return outcome2;
+  }
+  const requestedPlanId = typeof request.planId === "string" && request.planId !== "" ? request.planId : void 0;
+  const planOwner = requestedPlanId === void 0 ? void 0 : journal.planOwner(requestedPlanId);
+  const delegated = planOwner === "door";
+  let reservation;
+  let claim;
+  let replay = false;
+  let dispatched = false;
+  let storedReplay;
+  const wrapped = {
+    openSession: host.openSession.bind(host),
+    ...host.status === void 0 ? {} : { status: host.status.bind(host) },
+    async call(call) {
+      const callInput = immutableHostInput(call.input);
+      const planId = typeof call.input["planId"] === "string" ? call.input["planId"] : "";
+      const authRequest = {
+        phase: "commit",
+        package: call.package,
+        action,
+        method: call.method,
+        sessionID: call.sessionID,
+        consumer: call.consumer,
+        account: grant.account,
+        input: callInput,
+        ...planId === "" ? {} : { planId }
+      };
+      const auth = await host.authenticate(authRequest);
+      if (auth === void 0) {
+        const denied = failure("PERMISSION_DENIED", "the host could not authenticate this commit session", "Re-authenticate before committing; a preview session cannot authorise a commit.");
+        throw errorWith(denied);
+      }
+      const mismatch = authMatchesRequest(auth, { consumer: call.consumer, account: grant.account, sessionID: call.sessionID });
+      if (mismatch !== void 0) throw errorWith(mismatch);
+      const checked = bindingFromAuth(auth, installed, action, "commit");
+      if (!checked.ok) throw errorWith(checked.failure);
+      if (planId === "") {
+        const invalid = failure("PLAN_INVALID", "the commit carries no planId", "Pass the planId the preview answered.");
+        throw errorWith(invalid);
+      }
+      const reauthenticate = async () => {
+        const freshAuth = await host.authenticate(authRequest);
+        if (freshAuth === void 0) {
+          throw errorWith(failure("PERMISSION_DENIED", "the host could not reauthenticate this commit after approval", "Re-authenticate before committing; a preview session cannot authorise a commit."));
+        }
+        const freshMismatch = authMatchesRequest(freshAuth, { consumer: call.consumer, account: grant.account, sessionID: call.sessionID });
+        if (freshMismatch !== void 0) throw errorWith(freshMismatch);
+        const rechecked = bindingFromAuth(freshAuth, installed, action, "commit");
+        if (!rechecked.ok) throw errorWith(rechecked.failure);
+        if (canonicalJson(rechecked.binding) !== canonicalJson(checked.binding)) {
+          throw errorWith(failure("PLAN_INVALID", "the host execution authority changed after approval; a new review is required", "Preview the action again and ask the person to confirm the new authority."));
+        }
+      };
+      const context = contextOf(checked.binding);
+      if (delegated) {
+        const checkedPlan = journal.check(planId, context);
+        if (!checkedPlan.ok) throw errorWith(refusalToFailure(checkedPlan));
+        const verified2 = await verifyToken(request, installed, auth, planId);
+        if (!verified2.ok) throw errorWith(verified2.failure);
+        await reauthenticate();
+        return host.call(call);
+      }
+      const reserved = journal.reserve(planId, context);
+      if (!reserved.ok) {
+        throw errorWith(refusalToFailure(reserved));
+      }
+      reservation = reserved.reservation;
+      const verified = await verifyToken(request, installed, auth, planId);
+      if (!verified.ok) {
+        safeRelease(journal, reservation);
+        reservation = void 0;
+        throw errorWith(verified.failure);
+      }
+      try {
+        await reauthenticate();
+      } catch (error) {
+        safeRelease(journal, reservation);
+        reservation = void 0;
+        throw error;
+      }
+      const claimed = journal.claim(reservation, { grant: verified.claims });
+      if (!claimed.ok) {
+        safeRelease(journal, reservation);
+        reservation = void 0;
+        throw errorWith(refusalToFailure(claimed));
+      }
+      if (claimed.kind === "replayed") {
+        replay = true;
+        storedReplay = claimed.result;
+        return answerFromStored(claimed.result);
+      }
+      claim = claimed.claim;
+      let began;
+      try {
+        let measurementAvailable;
+        if (checked.binding.effects.includes("spend")) {
+          const request2 = journal.measurementRequest(claim, "preflight");
+          measurementAvailable = request2.ok ? (await checkHostMeasurementAvailable(host, request2.request)).ok : false;
+        }
+        began = journal.beginDispatch(claim, measurementAvailable === void 0 ? {} : { measurementAvailable });
+      } catch {
+        const failedClaim = claim;
+        claim = void 0;
+        const refused = guardedFail(journal, failedClaim, { code: "UNAVAILABLE", what: "the action dispatch could not begin; nothing ran", next: "Preview again and ask the person to confirm the new plan." }, false);
+        throw errorWith(refused ?? failure("UNAVAILABLE", "the action dispatch could not begin; nothing ran", "Preview again and ask the person to confirm the new plan."));
+      }
+      if (!began.ok) {
+        const failedClaim = claim;
+        claim = void 0;
+        const refused = guardedFail(journal, failedClaim, { code: began.code, what: began.what, next: began.next }, false);
+        throw errorWith(refused ?? refusalToFailure(began));
+      }
+      dispatched = true;
+      try {
+        return await host.call(call);
+      } catch (error) {
+        if (claim !== void 0) {
+          const failedClaim = claim;
+          claim = void 0;
+          const uncertain = postDispatchFailure(declared);
+          const persisted = safeMarkUncertain(journal, failedClaim, uncertain);
+          throw errorWith(persisted ?? uncertain);
+        }
+        throw error;
+      }
+    }
+  };
+  const outcome = await act(wrapped, request);
+  if (delegated) return outcome;
+  if (outcome.ok && outcome.phase === "commit") {
+    if (replay) return { ok: true, phase: "commit", result: answerOfActAnswer(answerFromStored(storedReplay)) };
+    if (claim !== void 0) {
+      const completedClaim = claim;
+      let completed;
+      try {
+        let measurement;
+        if (declared.effects.includes("spend")) {
+          const request2 = journal.measurementRequest(completedClaim, "result");
+          if (request2.ok) {
+            const measured = await measureHostExecution(host, request2.request);
+            if (measured.ok) measurement = measured.measurement;
+          }
+        }
+        completed = journal.complete(completedClaim, outcome.result, measurement === void 0 ? {} : { measurement });
+      } catch {
+        claim = void 0;
+        const uncertain = postDispatchFailure(declared);
+        const persisted = safeMarkUncertain(journal, completedClaim, uncertain);
+        return { ok: false, failure: persisted ?? uncertain };
+      }
+      claim = void 0;
+      if (!completed.ok) {
+        const uncertain = postDispatchCompletedFailure(declared, completed);
+        const persisted = safeMarkUncertain(journal, completedClaim, uncertain);
+        return { ok: false, failure: persisted ?? uncertain };
+      }
+    }
+    return outcome;
+  }
+  if (!outcome.ok) {
+    if (claim !== void 0) {
+      const failedClaim = claim;
+      claim = void 0;
+      if (dispatched) {
+        const uncertain = postDispatchCompletedFailure(declared, outcome.failure);
+        const persisted = safeMarkUncertain(journal, failedClaim, uncertain);
+        return { ok: false, failure: persisted ?? uncertain };
+      }
+      const refused = guardedFail(journal, failedClaim, { code: outcome.failure.code, what: failureWhat(outcome.failure), next: outcome.failure.next }, false);
+      if (refused !== void 0) return { ok: false, failure: refused };
+      return outcome;
+    }
+    if (reservation !== void 0 && !replay) {
+      safeRelease(journal, reservation);
+    }
+  }
+  return outcome;
+}
+function answerOfActAnswer(answer) {
+  return {
+    trust: "untrusted",
+    output: answer["output"],
+    ...answer["reaches"] === void 0 ? {} : { reaches: answer["reaches"] },
+    ...answer["changes"] === void 0 ? {} : { changes: answer["changes"] },
+    ...answer["cost"] === void 0 ? {} : { cost: answer["cost"] },
+    ...answer["account"] === void 0 ? {} : { account: answer["account"] }
+  };
+}
+async function executionStatus(host, request) {
+  if (typeof host.authenticate !== "function") {
+    return {
+      ok: false,
+      code: "PERMISSION_DENIED",
+      what: "the host has no authenticated context source, so status lookup is disabled",
+      next: "Connect a verified server-side authority before looking up an execution.",
+      message: "PERMISSION_DENIED: the host has no authenticated context source, so status lookup is disabled. Next step: Connect a verified server-side authority before looking up an execution."
+    };
+  }
+  const declared = findAction(request.installed.manifest, request.action);
+  if (declared === void 0) {
+    return {
+      ok: false,
+      code: "UNAVAILABLE",
+      what: `${request.installed.package} declares no act ${request.action}`,
+      next: "Check the act id against the installed manifest.",
+      message: `UNAVAILABLE: ${request.installed.package} declares no act ${request.action}. Next step: Check the act id against the installed manifest.`
+    };
+  }
+  const auth = await host.authenticate({
+    phase: "status",
+    package: request.installed.package,
+    action: request.action,
+    method: declared.commit,
+    ...request.consumer === void 0 ? {} : { consumer: request.consumer },
+    input: immutableHostInput({ planId: request.planId }),
+    planId: request.planId
+  });
+  const refused = (code, what, next) => {
+    const built = failure(code, what, next);
+    return { ok: false, code: built.code, what, next: built.next, message: built.message };
+  };
+  if (auth === void 0) return refused("PERMISSION_DENIED", "the host could not authenticate this status lookup", "Sign in with the principal that started the execution.");
+  const mismatch = authMatchesRequest(auth, { consumer: request.consumer });
+  if (mismatch !== void 0) return refused("PERMISSION_DENIED", mismatch.message, mismatch.next);
+  const checked = bindingFromAuth(auth, request.installed, request.action, "status");
+  if (!checked.ok) return refused(checked.failure.code === "PERMISSION_DENIED" ? "PERMISSION_DENIED" : "UNAVAILABLE", checked.failure.message, checked.failure.next);
+  return request.journal.status(request.planId, contextOf(checked.binding));
+}
+
+export {
+  checkHostMeasurementAvailable,
+  measureHostExecution,
+  PLAN_TTL_MS,
+  PLAN_ID_BYTES,
+  PLAN_MAX_BYTES,
+  RESULT_MAX_BYTES,
+  DEFAULT_TOMBSTONE_MS,
+  EXECUTION_STATES,
+  EXECUTION_EFFECTS,
+  digestValue,
+  previewDigestOf,
+  mintPlanId,
+  checkEffects,
+  confirmationRule,
+  effectsForMethod,
+  EXECUTION_AUTHORITY_SOURCES,
+  openExecutionJournal,
+  hostPrincipalBinding,
+  createHostExecution,
+  immutableHostInput,
+  authorizeHostExecution,
+  authenticatedFromHostExecution,
+  executeAct,
+  executionStatus
+};
