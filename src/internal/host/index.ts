@@ -411,7 +411,7 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
       ? undefined
       : options.principal ?? {
           actor: { kind: "agent", id: options.agent ?? "build" },
-          onBehalfOf: { kind: "person", id: "acct_conformance_host" },
+          onBehalfOf: { kind: "person", id: "acc_conformance_host" },
         }
 
   // The conformance host is the trusted loader here: it owns the execution journal, authority resolver and invocation

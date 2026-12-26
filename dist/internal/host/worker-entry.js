@@ -22656,7 +22656,7 @@ async function createHostCore(options, synthetic) {
   }
   const hostPrincipal = options.principal === null ? void 0 : options.principal ?? {
     actor: { kind: "agent", id: options.agent ?? "build" },
-    onBehalfOf: { kind: "person", id: "acct_conformance_host" }
+    onBehalfOf: { kind: "person", id: "acc_conformance_host" }
   };
   const [{ createHostExecution: createHostExecution2, openExecutionJournal: openExecutionJournal2 }, { createHostRegistration: createHostRegistration2 }] = await Promise.all([
     Promise.resolve().then(() => (init_execution(), execution_exports)),

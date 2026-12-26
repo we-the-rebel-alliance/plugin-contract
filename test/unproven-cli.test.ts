@@ -99,6 +99,21 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(isOk(planIdErrors), false, JSON.stringify(planIdErrors))
     assert.ok(planIdErrors.some((f) => f.id === "T1.rpc-confirmation" && f.level === "error"))
 
+    const unconfiguredPlanUnproven: UnprovenCheck[] = []
+    const unconfiguredPlanRun = stubRun({
+      call: async () => ({ ok: false, code: "PERMISSION_DENIED", message: 'The account "work" has access read, so the plugin makes no change on it.' }),
+      invokeTool: async () => ({ ok: false, code: "PERMISSION_DENIED", message: "plan_export: no write roots are configured for local downloads." }),
+    })
+    assert.equal(isOk(await replayFindings(MANIFEST, unconfiguredPlanRun, {}, ["work"], false, unconfiguredPlanUnproven)), true)
+    assert.equal(isOk(await rpcFindings(MANIFEST, unconfiguredPlanRun, {}, ["work"], false, unconfiguredPlanUnproven)), true)
+    assert.ok(unconfiguredPlanUnproven.some((u) => u.id === "T1.replay-safe"))
+    assert.ok(unconfiguredPlanUnproven.some((u) => u.id === "T1.rpc-confirmation"))
+    assert.equal(isOk(await rpcFindings(MANIFEST, unconfiguredPlanRun, {}, ["work"], true, [])), false)
+    const arbitraryDeniedRun = stubRun({
+      call: async () => ({ ok: false, code: "PERMISSION_DENIED", message: "unexpected refusal" }),
+    })
+    assert.equal(isOk(await rpcFindings(MANIFEST, arbitraryDeniedRun, {}, ["work"], false, [])), false)
+
     const unconfirmedRpcRun = stubRun({
       call: async (method) => {
         if (method === "plan_send") return { ok: true, output: { planId: "plan_2", method: "send_message" } }

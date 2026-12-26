@@ -17685,8 +17685,14 @@ function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = pr
   });
 }
 var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
+var UNPROVEN_PLAN_OPTIONS_PATTERN = /\bhas access read\b|\bno write roots are configured\b/i;
 function isUnprovenCode2(answer) {
   return !answer.ok && UNPROVEN_CODES2.has(answer.code);
+}
+function isUnprovenPlanFailure(answer) {
+  if (answer.ok) return false;
+  if (UNPROVEN_CODES2.has(answer.code)) return true;
+  return answer.code === "PERMISSION_DENIED" && UNPROVEN_PLAN_OPTIONS_PATTERN.test(answer.message ?? "");
 }
 async function inspectHost(directory, manifest, host, options = {}) {
   const fixtureProblem = syntheticFixtureProblem(manifest, options.fixture);
@@ -18080,7 +18086,7 @@ async function replayFindings(manifest, run, inputs, aliases, hasFixture, unprov
     const planId = planIdOf2(planned);
     if (planId === void 0) {
       const message = `${method} commits ${planMethod}, whose tool-door plan ${callFailure(planned)}, so the commit's positive operation is unproven`;
-      if (!hasFixture && isUnprovenCode2(planned)) {
+      if (!hasFixture && isUnprovenPlanFailure(planned)) {
         recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, reason: message });
         findings.push(
           warning("T1.replay-safe", message, {
@@ -18164,7 +18170,7 @@ async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven)
       const planId = planIdOf2(planned);
       if (planId === void 0) {
         const message = `${method} commits ${planMethod}, whose RPC plan ${callFailure(planned)}; without a valid planId the confirmation refusal is unproven`;
-        if (!hasFixture && isUnprovenCode2(planned)) {
+        if (!hasFixture && isUnprovenPlanFailure(planned)) {
           recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, reason: message });
           findings.push(
             warning("T1.rpc-confirmation", message, {

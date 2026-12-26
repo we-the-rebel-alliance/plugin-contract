@@ -65,9 +65,16 @@ export function hostRuntimeProblem(nodeVersion: string = process.versions.node, 
 }
 
 const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
+const UNPROVEN_PLAN_OPTIONS_PATTERN = /\bhas access read\b|\bno write roots are configured\b/i
 
 function isUnprovenCode(answer: { readonly ok: true } | { readonly ok: false; readonly code: string }): boolean {
   return !answer.ok && UNPROVEN_CODES.has(answer.code)
+}
+
+function isUnprovenPlanFailure(answer: { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message?: string }): boolean {
+  if (answer.ok) return false
+  if (UNPROVEN_CODES.has(answer.code)) return true
+  return answer.code === "PERMISSION_DENIED" && UNPROVEN_PLAN_OPTIONS_PATTERN.test(answer.message ?? "")
 }
 
 /** What a T1 check found, the real run it judged, the check ids that ran, and any unproven checks. */
@@ -565,7 +572,7 @@ export async function replayFindings(
     const planId = planIdOf(planned)
     if (planId === undefined) {
       const message = `${method} commits ${planMethod}, whose tool-door plan ${callFailure(planned)}, so the commit's positive operation is unproven`
-      if (!hasFixture && isUnprovenCode(planned)) {
+      if (!hasFixture && isUnprovenPlanFailure(planned)) {
         recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, reason: message })
         findings.push(
           warning("T1.replay-safe", message, {
@@ -667,7 +674,7 @@ export async function rpcFindings(
       const planId = planIdOf(planned)
       if (planId === undefined) {
         const message = `${method} commits ${planMethod}, whose RPC plan ${callFailure(planned)}; without a valid planId the confirmation refusal is unproven`
-        if (!hasFixture && isUnprovenCode(planned)) {
+        if (!hasFixture && isUnprovenPlanFailure(planned)) {
           recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, reason: message })
           findings.push(
             warning("T1.rpc-confirmation", message, {
