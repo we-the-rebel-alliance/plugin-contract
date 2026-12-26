@@ -501,7 +501,7 @@ with non-retry reconciliation guidance, not fresh-grant advice, after the curren
 credential, expiry and revocation checks; other principals get `PERMISSION_DENIED` without operation evidence.
 Executing or uncertain planned commits give the same reconciliation guidance across tools, RPC and the host adapter. The contract exposes
 the durable journal, logical binding, host registrar boundary, status lookup and authenticated host adapter in
-[execution](execution.md), with synthetic vectors under [`fixtures/v2/execution/`](../../fixtures/v2/execution/README.md).
+[execution](execution.md), with synthetic vectors under [`fixtures/v2/execution/`](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/fixtures/v2/execution/README.md).
 
 A read with `effect: ask` asks through the host gate over every door without being skipped for its class; write and
 export methods may therefore be RPC methods.

@@ -301,7 +301,7 @@ authority or signed grant requires the exact USD shape, while a plugin-local unk
   There is no automatic currency conversion, quota accounting, refund netting or reconciliation of an uncertain spend;
   those remain host or provider responsibilities with explicit evidence.
 
-Declared vectors live in [`fixtures/v2/execution/`](../../fixtures/v2/execution/README.md).
+Declared vectors live in [`fixtures/v2/execution/`](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/fixtures/v2/execution/README.md).
 
 ## Exports
 

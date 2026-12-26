@@ -23,7 +23,7 @@ valid. Uniqueness, self-dependency, receipt matching, dependency-lock bijection 
 all compare these exact canonical names.
 
 Strings use anchored patterns. In JavaScript a non-multiline `$` matches only the end of input, so trailing newlines
-are rejected without Python's extra end-of-input lookahead; tests pin that behavior. Calendar dates and `verified_at`
+are rejected without Python's extra end-of-input lookahead; tests pin that behaviour. Calendar dates and `verified_at`
 timestamps must be real dates and UTC times, not only pattern matches. `version_source.file` is a raw non-empty
 portable relative path, checked lexically as written before any path normalisation, in both the release manifest and
 the authoritative inventory. It has no leading slash, backslash, NUL or other control character and no Windows drive

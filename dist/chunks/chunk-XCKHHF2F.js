@@ -157,7 +157,7 @@ function reportOf(installed, level) {
       preview: action.preview,
       commit: action.commit,
       operations: operationsOf(method(action.preview), method(action.commit)),
-      confirmation: action.effects.includes("local") ? "optional" : "required",
+      confirmation: action.effects.some((e) => e !== "local") ? "required" : "optional",
       grants: []
     })),
     methods: Object.entries(manifest.methods).map(([name, item]) => methodOf(name, item, level))

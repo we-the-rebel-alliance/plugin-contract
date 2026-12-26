@@ -21592,7 +21592,7 @@ function buildModel(manifest, accounts, options) {
       const strict = STRICT_CLASSES.has(cls);
       const explicitAsk = item2.effect === "ask" && !classOverridden && cls !== "write";
       const baseForced = strict || spending || explicitAsk;
-      forced = forcedOverride !== void 0 ? forcedOverride : baseForced;
+      forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
     }
     return { denied: false, forced };
   };

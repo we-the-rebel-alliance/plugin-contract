@@ -74,7 +74,7 @@ bindings through `compileReadPolicySource`; all of those fields are bound to the
 - **Params.** Relative times, windows and `$me` resolve only with trusted host context. A `me: true` param accepts
   `$me` or a literal equal to the trusted signed-in owner, and its default must be `"$me"` rather than an arbitrary
   literal id. A scope-bound param must be supplied or resolved from its published default and must stay within the
-  grant selection: a `set` key expects a normalized list (an independent static subset only where declared), while a
+  grant selection: a `set` key expects a normalised list (an independent static subset only where declared), while a
   `scalar` key requires exact equality with its granted choice. The exact canonical value, including a published
   default and a deduplicated, sorted scope-bound set, is validated again against the param's JSON Schema before the
   host authority lookup, so a set that collapses below the schema's bounds refuses. A supplied or defaulted
@@ -185,14 +185,14 @@ answer). Live authority is therefore required regardless of any cache TTL; a lon
 for the per-hit authority check.
 
 Shared positive and negative vectors live in
-[`fixtures/v2/reads/scope-vectors.json`](../../fixtures/v2/reads/scope-vectors.json),
-[`fixtures/v2/reads/authority-vectors.json`](../../fixtures/v2/reads/authority-vectors.json) and
-[`fixtures/v2/reads/metering-vectors.json`](../../fixtures/v2/reads/metering-vectors.json). They cover canonical
+[`fixtures/v2/reads/scope-vectors.json`](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/fixtures/v2/reads/scope-vectors.json),
+[`fixtures/v2/reads/authority-vectors.json`](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/fixtures/v2/reads/authority-vectors.json) and
+[`fixtures/v2/reads/metering-vectors.json`](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/fixtures/v2/reads/metering-vectors.json). They cover canonical
 selection bytes and digests, pass and fail selection cases, dynamic and opaque filters, params including exact
 `authorisedParams` proofs for supplied and defaulted authority-bound selectors, privacy, authority
 evidence, destinations, expected checkpoint bindings, cursor binding hashes, source cost declarations, host cost
 bounds and ceilings, and measured usage acceptance and refusal. Manifest cost validation cases are also in
-[`fixtures/v2/validation.json`](../../fixtures/v2/validation.json).
+[`fixtures/v2/validation.json`](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/fixtures/v2/validation.json).
 
 ## Limits
 

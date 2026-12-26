@@ -331,7 +331,7 @@ granted restriction constrains the value; `trusted` is allowed only with `relati
 truthful implied binding for those annotations when `binding` is omitted); `authority` requires a host-verified
 capability. A param that is neither bound nor annotated with `relative`/`me`, an unknown binding field, a binding to
 an undeclared scope key, or a binding that conflicts with `relative`/`me` fails validation. A `scope`-bound param
-follows the declared key's kind: a `set` key takes and compares a non-empty list of strings (normalized, and a subset
+follows the declared key's kind: a `set` key takes and compares a non-empty list of strings (normalised, and a subset
 only when the key is an independent static set), while a string selector such as SQL or a project id binds to a
 declared `scalar` key and must equal that key's exact granted choice; scalar binding never infers a subset. For
 `me: true`, `$me` maps to the trusted signed-in account owner from host context, a literal value must equal that

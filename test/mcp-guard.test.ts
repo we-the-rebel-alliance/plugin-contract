@@ -710,6 +710,50 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     }
   })
 
+  test("classifyMcpCall returning forced: false cannot suppress strict or spending forced asks", async () => {
+    const m = value((v) => {
+      v.methods.plan_spend = { class: "read", plans: true, accounts: "none", operations: ["plan_spend"] }
+      v.methods.commit_spend = { class: "write", commits: "plan_spend", accounts: "none", operations: ["pay.charge"] }
+      v.methods["mcp:remove_item"] = { class: "delete", accounts: "none" }
+      v.methods["mcp:charge_card"] = { class: "write", accounts: "none", operations: ["pay.charge"] }
+      v.actions = [{
+        id: "demo.spend",
+        effects: ["spend"],
+        title: "Spend",
+        description: "Spend credits.",
+        reversible: false,
+        preview: "plan_spend",
+        commit: "commit_spend",
+        input: { type: "object", additionalProperties: true },
+        output: { type: "object", additionalProperties: true },
+      }]
+    })
+    const runs = new Map<string, number>()
+    const h = makeHarness({ mcpTools: [mcpTool("remove_item", runs), mcpTool("charge_card", runs)], answerAsks: false })
+    await h.register(
+      m,
+      {
+        ...handlers,
+        plan_spend: handler({
+          description: "Plan spending.",
+          output: { type: "object", properties: { method: { type: "string" } }, required: ["method"], additionalProperties: true },
+          run: async () => ({ method: "commit_spend" }),
+        }),
+        commit_spend: handler({ description: "Commit spending." }),
+      },
+      {
+        classifyMcpCall: () => ({ forced: false }),
+      },
+    )
+    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    await assert.rejects(h.tools.get("demo_remove_item")!.tool.execute({}, context()), /Permission denied/)
+    await assert.rejects(h.tools.get("demo_charge_card")!.tool.execute({ amount: 5 }, context()), /Permission denied/)
+    assert.equal(runs.get("remove_item") ?? 0, 0, "strict delete call stayed blocked")
+    assert.equal(runs.get("charge_card") ?? 0, 0, "spending call stayed blocked")
+    const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
+    assert.equal(forced.length, 2, "both strict and spending calls still forced a fresh ask")
+  })
+
   test("read-only refuses every mutating MCP change even under allow *, while ask-changes forces a fresh question for it", async () => {
     const m = value((v) => {
       v.methods["mcp:update_note"] = { class: "write", accounts: "none" }

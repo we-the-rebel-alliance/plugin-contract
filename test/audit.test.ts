@@ -119,6 +119,21 @@ describe("the audit report", () => {
     assert.deepEqual(action.grants, [])
   })
 
+  test("marks actions with mixed local and non-local effects as confirmation required", () => {
+    const localOnly = plugin((value) => {
+      value.actions[0].effects = ["local"]
+    })
+    const mixed: InstalledManifest = {
+      ...DEMO,
+      manifest: {
+        ...DEMO.manifest,
+        actions: DEMO.manifest.actions.map((action, index) => (index === 0 ? { ...action, effects: ["local", "spend"] as unknown as typeof action.effects } : action)),
+      },
+    }
+    assert.equal(auditReport({ person: ANA, plugins: [mixed] }).plugins[0]!.actions[0]!.confirmation, "required")
+    assert.equal(auditReport({ person: ANA, plugins: [localOnly] }).plugins[0]!.actions[0]!.confirmation, "optional")
+  })
+
   test("puts each grant under its source or action, canonical, with stale and disabled marked", () => {
     const grants: AuditGrantRecord[] = [
       readGrant({ scope: { channels: ["C2", "C1", "C1"] } }),
