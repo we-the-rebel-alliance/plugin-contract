@@ -1,5 +1,5 @@
 /**
- * T1, the host gate on the real embedded OpenCode 2.6.6 host.
+ * T1, the host gate on the real embedded OpenCode 2.6.7 host.
  *
  * The plugin is loaded by OpenCode's own resolver and run in the embedded `@opencode/sdk` host (`../host`). T1 does not
  * invent a context: it records what the real `ctx` registered and then checks the record:
@@ -10,7 +10,10 @@
  * - a declared register method's `description` or `input` is the live tool's (`T1.methods`);
  * - the access matrix holds for every real agent at `all`, `ask-changes` and `read-only`, using `effectFor` from
  *   `./access` (`T1.permissions`);
- * - a non-read method over RPC with an allow rule and no grant is refused (LD-5, `T1.rpc-confirmation`);
+ * - every non-read method over RPC with an allow rule and no grant is refused (LD-5, `T1.rpc-confirmation`), with a
+ *   valid planId for a preview and a positive operation for the synthetic input;
+ * - a commit's positive and replay paths run under an allow rule (`T1.replay-safe`);
+ * - the checks ran in the embedded SDK host (`T1.embedded-host`), never as proof of a stock binary;
  * - a grant for one alias allows its own MCP tool, and the host denies another alias's with `PERMISSION_DENIED`, each
  *   assert bounded so a rule that asks is a finding and not a hang (`T1.grant-alias`);
  * - a pinned tool matches the manifest and its signature stays within the Code Mode budget (`T1.pinned`);
@@ -18,24 +21,37 @@
  * - every event the run wrote validates against the contract's catalogue, every call left its event, and a ready account
  *   left its sign-in (`T1.telemetry`).
  *
- * An unsupported release must refuse with `HOST_UNTESTED` and a next step, without an override.
+ * An untested release is no reason to refuse: the plugin starts there and reports it untested (decision 0091).
+ * Evaluation and release still prove the exact supported release.
  */
-import { effectFor, evaluate, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
+import { effectForMethod, evaluate, isMutatingMethod, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
+import { syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
 import type { RecordedPrincipalCase } from "./fixture.ts"
 import { principalCaseFindings } from "./principals.ts"
-import { error, warning, type Finding } from "./report.ts"
+import { error, type Finding } from "./report.ts"
+import {
+  askEffectFindings,
+  deniedRouteFindings,
+  mcpMutationFindings,
+  missingSyntheticFixtureFinding,
+  providerDependency,
+  syntheticEffectFindings,
+  syntheticFixtureProblem,
+} from "./synthetic-checks.ts"
 import { telemetryFindings, telemetryStart } from "./telemetry.ts"
 
-/** The exact beta host target. */
-export const SUPPORTED_HOST = "2.6.6"
+/** The exact supported and recommended beta host target. */
+export const SUPPORTED_HOST = "2.6.7"
 
+/** The recommended beta host. `tested` remains only independently proven stock binary runs. */
+export const RECOMMENDED_HOST = SUPPORTED_HOST
 
-/** One release outside the beta support set, for the unsupported-host check. */
+/** One version outside the beta support set; conformance passes it as a simulated `app.version` to the embedded SDK, never a real host. */
 export const UNSUPPORTED_HOST = "2.7.0"
 
-/** The Node major a real host needs: `@opencode/sdk` 2.6.6 uses `await using`. */
+/** The Node major a real host needs: `@opencode/sdk` 2.6.7 uses `await using`. */
 const nodeMajor = Number(process.versions.node.split(".")[0])
 
 /** The runtime's real-host problem, or undefined when T1 can run. Bun parses `await using` too. */
@@ -55,37 +71,89 @@ export interface HostInspection {
   readonly checks?: readonly string[] | undefined
 }
 
+/** Options for one T1 host inspection. `fixture` must be a trusted factory value, never a path or plain object. */
+export interface HostInspectOptions {
+  readonly accounts?: readonly string[]
+  readonly realAccounts?: boolean | undefined
+  readonly accountMethod?: string | undefined
+  readonly accountCursor?: { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown } | undefined
+  readonly inputs?: Readonly<Record<string, unknown>>
+  readonly principals?: readonly RecordedPrincipalCase[] | undefined
+  readonly fixture?: unknown
+}
+
 /** Every T1 finding for one host, and the real run when it happened. */
-export async function inspectHost(directory: string, manifest: Manifest, host: string, options: { readonly accounts?: readonly string[]; readonly realAccounts?: boolean | undefined; readonly accountMethod?: string | undefined; readonly accountCursor?: { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown } | undefined; readonly inputs?: Readonly<Record<string, unknown>>; readonly principals?: readonly RecordedPrincipalCase[] | undefined } = {}): Promise<HostInspection> {
+export async function inspectHost(directory: string, manifest: Manifest, host: string, options: HostInspectOptions = {}): Promise<HostInspection> {
+  const fixtureProblem = syntheticFixtureProblem(manifest, options.fixture)
+  if (fixtureProblem !== undefined) return { findings: [fixtureProblem] }
+  const fixture = options.fixture as SyntheticProviderFixture | undefined
+  const spec = fixture === undefined ? undefined : syntheticFixtureSpec(fixture)
+  const aliases = fixture !== undefined ? (spec?.accounts ?? []).map((account) => account.alias) : (options.accounts ?? [])
+  const profiles =
+    fixture !== undefined
+      ? Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]))
+      : Object.fromEntries(aliases.map((alias) => [alias, {}]))
+  const pluginOptions = { access: "all", ...(aliases.length === 0 ? {} : { accounts: profiles }) }
+  const inputs = fixture !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (options.inputs ?? {})
+  const dependency = providerDependency(manifest)
+  if (dependency !== undefined && fixture === undefined) return { findings: [missingSyntheticFixtureFinding(manifest, dependency)] }
+  if (manifest.accounts !== undefined && aliases.length === 0) {
+    return {
+      findings: [
+        error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
+          path: "fixtures/conformance.json",
+          fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test.",
+        }),
+      ],
+    }
+  }
   const runtime = hostRuntimeProblem()
   if (runtime !== undefined) return { findings: [runtime] }
   const supported = hostInRange(host)
-  const pluginOptions = { access: "all", ...(options.accounts === undefined || options.accounts.length === 0 ? {} : { accounts: Object.fromEntries(options.accounts.map((alias) => [alias, {}])) }) }
 
   if (!supported) {
-    const refused = await createHost({ directory, version: host, pluginId: manifest.plugin.name, options: { ...pluginOptions, allowUntestedHost: false } })
+    const untested = await createHost({
+      directory,
+      version: host,
+      pluginId: manifest.plugin.name,
+      manifest,
+      ...(fixture === undefined ? {} : { fixture }),
+      options: pluginOptions,
+    })
     try {
-      if (refused.refusal === undefined) {
-        return {
-          run: refused,
-          findings: [
-            error("T1.unsupported-host", `OpenCode ${host} is outside ${OPENCODE_RANGE}, and the plugin ${refused.failure === undefined ? "started" : `failed with "${refused.failure}"`} instead of refusing with HOST_UNTESTED`, {
-              path: "capabilities.plugin.host",
-              fix: "Refuse an untested host with HOST_UNTESTED and a next step, without an override.",
-            }),
-          ],
-        }
-      }
       const findings: Finding[] = []
-      if (!refused.refusal.includes("Next step: ")) findings.push(error("T1.unsupported-host", `the refusal of OpenCode ${host} reads "${refused.refusal.slice(0, 160)}", and every failure reads CODE: What happened. Next step: What to do.`, { path: "capabilities.plugin.host" }))
-      return { run: refused, findings, checks: ["T1.unsupported-host"] }
+      if (untested.refusal !== undefined) {
+        findings.push(
+          error("T1.untested-host", `OpenCode ${host} is outside ${OPENCODE_RANGE}, and the plugin refused to start with "${untested.refusal.slice(0, 160)}" instead of starting and reporting the release as untested`, {
+            path: "capabilities.plugin.host",
+            fix: "Start on any OpenCode release and report untested status when it is not in plugin.host.tested; refuse only a missing required API and name it.",
+          }),
+        )
+      } else if (untested.failure !== undefined) {
+        findings.push(
+          error("T1.untested-host", `the plugin failed on untested OpenCode ${host} with "${untested.failure.slice(0, 160)}"`, {
+            path: "capabilities.plugin.host",
+            fix: "Start on any OpenCode release and report untested status; refuse only a missing required API and name it.",
+          }),
+        )
+      } else if (untested.definition === undefined) {
+        findings.push(error("T1.untested-host", `the plugin started on untested OpenCode ${host} and exported no Plugin.define({ id, setup }) value`, { path: "package.json" }))
+      }
+      return { run: untested, findings, checks: ["T1.unsupported-host"] }
     } finally {
-      await refused.close()
+      await untested.close()
     }
   }
 
-  const telemetry = telemetryStart(manifest)
-  const run = await createHost({ directory, version: host, pluginId: manifest.plugin.name, options: pluginOptions })
+  const run = await createHost({
+    directory,
+    version: host,
+    pluginId: manifest.plugin.name,
+    manifest,
+    ...(fixture === undefined ? {} : { fixture }),
+    options: pluginOptions,
+  })
+  const telemetry = telemetryStart(manifest, run.dataHome)
   try {
     if (run.refusal !== undefined) {
       return {
@@ -100,7 +168,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
         findings: [
           dependency === undefined
             ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." })
-            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.6 as a devDependency and run T1 again.` }),
+            : error("T1.host", `the conformance host cannot load ${dependency}`, { path: "package.json", fix: `Add ${dependency} 2.6.7 as a devDependency and run T1 again.` }),
         ],
       }
     }
@@ -115,19 +183,43 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...methodFindings(manifest, run))
     findings.push(...eventFindings(manifest, run))
     findings.push(...pinnedFindings(manifest, run))
-    findings.push(...(await permissionFindings(directory, manifest, host, run, pluginOptions, options.accounts ?? [])))
-    findings.push(...(await policyFindings(directory, manifest, host, pluginOptions, options.accounts ?? [])))
-    findings.push(...(await rpcFindings(manifest, run, options.inputs ?? {}, options.accounts ?? [])))
-    findings.push(...(await replayFindings(manifest, run, options.inputs ?? {}, options.accounts ?? [])))
-    findings.push(...(await grantAliasFindings(manifest, run, options.accounts ?? [])))
-    if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, options.accounts ?? [], options.inputs ?? {}, options.accountMethod, options.accountCursor)))
+    findings.push(...(await permissionFindings(directory, manifest, host, run, pluginOptions, aliases, fixture)))
+    findings.push(...(await policyFindings(directory, manifest, host, pluginOptions, aliases, fixture)))
+    findings.push(...(await rpcFindings(manifest, run, inputs, aliases)))
+    findings.push(...(await deniedRouteFindings(manifest, run, inputs, aliases)))
+    findings.push(...(await replayFindings(manifest, run, inputs, aliases)))
+    findings.push(...(await grantAliasFindings(manifest, run, aliases)))
+    const askEffects = await askEffectFindings(manifest, run, inputs, aliases)
+    findings.push(...askEffects.findings)
+    let effectChecks: readonly string[] = []
+    if (fixture !== undefined) {
+      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases)
+      findings.push(...effects.findings)
+      effectChecks = effects.checks
+      const mcp = await mcpMutationFindings(manifest, run, fixture, aliases)
+      findings.push(...mcp.findings)
+      effectChecks = [...effectChecks, ...mcp.checks]
+    }
+    if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor)))
     if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry, directory)))
-    if ((options.principals ?? []).length > 0) findings.push(...(await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [])))
-    const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions", "T1.policies"]
+    if ((options.principals ?? []).length > 0) findings.push(...(await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture)))
+    if (fixture === undefined && run.providerRefusals.length > 0) {
+      findings.push(
+        error("T1.synthetic-fixture", `${manifest.plugin.name} called a provider during T1 without a trusted synthetic provider fixture (${run.providerRefusals.slice(0, 3).join(", ")}); plugin-kit never calls the real network or imports a fixture path`, {
+          path: "capabilities",
+          fix: "From the plugin's own test call runConformance(dir, { fixture: syntheticProviderFixture({ ... }) }) with simulated provider state, inputs, accounts/profiles, synthetic credentials, fake asks and measured effects.",
+        }),
+      )
+    }
+    const checks = ["T1.id", "T1.doors", "T1.codemode", "T1.methods", "T1.events", "T1.pinned", "T1.permissions", "T1.policies", "T1.embedded-host"]
     if (run.rpc !== undefined) checks.push("T1.rpc-confirmation", "T1.telemetry")
+    if (Object.entries(manifest.methods).some(([method, item]) => !method.startsWith("mcp:") && item.effect === "deny")) checks.push("T1.denied-routes")
     if (Object.values(manifest.methods).some((item) => item.commits !== undefined)) checks.push("T1.replay-safe")
-    if (grantAliasApplies(manifest, options.accounts ?? [])) checks.push("T1.grant-alias")
-    if (options.realAccounts === true && manifest.accounts !== undefined && (options.accounts ?? []).length >= 2) checks.push("T1.accounts")
+    if (askEffects.checks.length > 0) checks.push(...askEffects.checks)
+    checks.push(...effectChecks)
+    if (fixture !== undefined) checks.push("T1.synthetic-fixture")
+    if (grantAliasApplies(manifest, aliases)) checks.push("T1.grant-alias")
+    if ((options.realAccounts === true && manifest.accounts !== undefined && aliases.length >= 2) || (fixture !== undefined && effectChecks.includes("T1.accounts"))) checks.push("T1.accounts")
     if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims")
     return { run, findings, checks }
   } finally {
@@ -151,7 +243,7 @@ export async function namespaceOf(directory: string, manifest: Manifest, host = 
 }
 
 /** T1 findings only, for `t1`. */
-export async function hostFindings(directory: string, manifest: Manifest, host: string, options: { readonly accounts?: readonly string[]; readonly realAccounts?: boolean | undefined; readonly accountMethod?: string | undefined; readonly accountCursor?: { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown } | undefined; readonly inputs?: Readonly<Record<string, unknown>>; readonly principals?: readonly RecordedPrincipalCase[] | undefined } = {}): Promise<Finding[]> {
+export async function hostFindings(directory: string, manifest: Manifest, host: string, options: HostInspectOptions = {}): Promise<Finding[]> {
   return [...(await inspectHost(directory, manifest, host, options)).findings]
 }
 
@@ -273,14 +365,29 @@ function mcpActions(name: string, tool: string, aliases: readonly string[]): rea
 }
 
 /** The access matrix holds for every real agent at every level, using the one `effectFor`. */
-async function permissionFindings(directory: string, manifest: Manifest, host: string, all: HostRun, options: Readonly<Record<string, unknown>>, aliases: readonly string[]): Promise<Finding[]> {
+async function permissionFindings(
+  directory: string,
+  manifest: Manifest,
+  host: string,
+  all: HostRun,
+  options: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+  fixture?: SyntheticProviderFixture,
+): Promise<Finding[]> {
   const findings: Finding[] = []
   if (all.agents.every((agent) => agent.permissions.length === 0)) {
     return [error("T1.permissions", `${manifest.plugin.name} installs no permission rules, so an agent keeps its own defaults`, { path: "src/index.ts", fix: "Generate the access rules into every agent with ctx.agent.transform, as contract §6 requires." })]
   }
-  const levels = Object.values(manifest.methods).every((item) => item.class === "read" && item.effect === undefined) ? (["all"] as const) : (["all", "ask-changes", "read-only"] as const)
+  const levels = Object.values(manifest.methods).every((item) => !isMutatingMethod(item) && item.effect === undefined) ? (["all"] as const) : (["all", "ask-changes", "read-only"] as const)
   for (const level of levels) {
-    const run = level === "all" ? all : await createHost({ directory, version: host, pluginId: manifest.plugin.name, options: { ...options, access: level } })
+    const run = level === "all" ? all : await createHost({
+      directory,
+      version: host,
+      pluginId: manifest.plugin.name,
+      manifest,
+      ...(fixture === undefined ? {} : { fixture }),
+      options: { ...options, access: level },
+    })
     try {
       if (run.failure !== undefined) continue
       for (const agent of run.agents) {
@@ -288,7 +395,7 @@ async function permissionFindings(directory: string, manifest: Manifest, host: s
         // widen; the access rules cannot decide it. The primary agents are the ones the transform guards.
         if (evaluate(agent.permissions, "*", "*") === "deny") continue
         for (const [method, item] of Object.entries(manifest.methods)) {
-          const expected = effectFor(item, level as AccessLevel)
+          const expected = effectForMethod(manifest, method, level as AccessLevel)
           const actions = method.startsWith("mcp:") ? mcpActions(manifest.plugin.name, method.slice("mcp:".length), aliases) : [`${manifest.plugin.name}.${method}`]
           for (const action of actions) {
             const actual = evaluate(agent.permissions, action, "*")
@@ -314,11 +421,14 @@ async function policyFindings(
   host: string,
   options: Readonly<Record<string, unknown>>,
   aliases: readonly string[],
+  fixture?: SyntheticProviderFixture,
 ): Promise<Finding[]> {
   const run = await createHost({
     directory,
     version: host,
     pluginId: manifest.plugin.name,
+    manifest,
+    ...(fixture === undefined ? {} : { fixture }),
     options,
     policies: [{ action: "tool.use", resource: "*", effect: "deny" }],
   })
@@ -395,9 +505,22 @@ async function policyFindings(
   }
 }
 
+/** A plan answer's minted, non-empty planId, or undefined when the plan did not prove one. */
+function planIdOf(answer: { readonly ok: true; readonly output: unknown } | { readonly ok: false; readonly code: string; readonly message?: string }): string | undefined {
+  if (!answer.ok || answer.output === null || typeof answer.output !== "object") return undefined
+  const planId = (answer.output as { readonly planId?: unknown }).planId
+  return typeof planId === "string" && planId !== "" && planId.trim() === planId ? planId : undefined
+}
+
+/** The failure line for a plan or positive call that did not succeed. */
+function callFailure(answer: { readonly ok: true; readonly output: unknown } | { readonly ok: false; readonly code: string; readonly message?: string }): string {
+  return answer.ok ? "answered without a valid planId" : `${answer.code}${answer.message === undefined || answer.message === "" ? "" : `: ${answer.message.slice(0, 160)}`}`
+}
+
 /**
- * Replay-safe commit idempotency (`#186`): replaying a completed commit with the same `planId` returns the first
- * result without re-executing or failing with `PLAN_USED`.
+ * Replay-safe commit idempotency (`#186`): a valid plan commits successfully under an allow rule, and replaying the
+ * completed commit with the same `planId` returns the first result without re-executing or failing with `PLAN_USED`.
+ * Every commit must prove this positive path; a missing plan id or a failed first commit is an error, not a skip.
  */
 async function replayFindings(
   manifest: Manifest,
@@ -410,18 +533,34 @@ async function replayFindings(
   const name = manifest.plugin.name
   const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }])
   for (const [method, item] of Object.entries(manifest.methods)) {
-    if (item.commits === undefined || method.startsWith("mcp:")) continue
+    if (item.commits === undefined || method.startsWith("mcp:") || item.effect === "deny") continue
     const planMethod = item.commits
     const planInput = {
       ...(inputs[planMethod] ?? {}),
-      ...(account !== undefined && manifest.methods[planMethod]?.accounts !== "none" ? { account } : {}),
+      ...(account !== undefined && manifest.methods[planMethod]?.accounts !== "none" && (inputs[planMethod] as Record<string, unknown> | undefined)?.["account"] === undefined ? { account } : {}),
     }
-    const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true })
-    const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { planId?: unknown }).planId : undefined
-    if (typeof planId !== "string" || planId === "") continue
-    const first = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true })
-    if (!first.ok) continue
-    const second = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true })
+    const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true, askProbe: "approval" })
+    const planId = planIdOf(planned)
+    if (planId === undefined) {
+      findings.push(
+        error("T1.replay-safe", `${method} commits ${planMethod}, whose tool-door plan ${callFailure(planned)}, so the commit's positive operation is unproven`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Give fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture inputs) valid synthetic input for the planning method, and make it answer a planId.",
+        }),
+      )
+      continue
+    }
+    const first = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" })
+    if (!first.ok) {
+      findings.push(
+        error("T1.replay-safe", `${method} could not commit a valid plan under an allow rule (${callFailure(first)}), so its positive operation is unproven`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Give fixtures/conformance.json (or the trusted syntheticProviderFixture) valid synthetic inputs and make the commit succeed under an allowed session.",
+        }),
+      )
+      continue
+    }
+    const second = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" })
     if (!second.ok || !sameJson(first.output, second.output)) {
       findings.push(
         error(
@@ -438,34 +577,104 @@ async function replayFindings(
   return findings
 }
 
-/** LD-5: a non-read RPC method with an allow rule and no grant is refused; with no permission check it runs. */
+/**
+ * LD-5: a non-read RPC method is refused with `PERMISSION_DENIED` under an allow rule and no grant. A commit is
+ * planned first with a valid synthetic input and a non-empty planId; a preview without one is a hard finding. A direct
+ * non-read method must also succeed through the tool door with that same input, so the refusal is proven against a
+ * valid operation rather than an invalid input or missing account. Unresolved paths are errors, never suppressed.
+ */
 async function rpcFindings(manifest: Manifest, run: HostRun, inputs: Readonly<Record<string, unknown>>, aliases: readonly string[]): Promise<Finding[]> {
-  if (run.rpc === undefined) return []
+  const name = manifest.plugin.name
+  // Confirmation follows what can change, independent of class: a commit is always confirmed even when class read;
+  // effect: ask reads are proved separately by T1.ask-effects; effect: deny is explicitly checked on both doors.
+  const nonRead = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && (isMutatingMethod(item) || item.effect === "deny"))
+  if (nonRead.length === 0) return []
+  if (run.rpc === undefined) {
+    return nonRead.map(([method, item]) =>
+      error("T1.rpc-confirmation", `${method} is class ${item.class}${item.commits === undefined ? "" : " and a commit"} and the plugin registers no RPC door, so confirmation refusal is unproven`, {
+        path: `capabilities.methods.${method}`,
+        fix: "Register every method through contract.register so the RPC door exists and enforces confirmation.",
+      }),
+    )
+  }
+  const findings: Finding[] = []
+  const rules: PermissionRule[] = [{ action: "*", resource: "*", effect: "allow" }]
+  const account = aliases[0]
+  for (const [method, item] of nonRead) {
+    const kind = item.commits !== undefined ? "a commit" : `class ${item.class}`
+    let input = { ...((inputs[method] ?? {}) as Record<string, unknown>) }
+    if (item.commits !== undefined) {
+      // A commit takes only the planId its planning method answered; plan first, as a person would.
+      const planMethod = item.commits
+      const planItem = manifest.methods[planMethod]
+      const planInput = {
+        ...((inputs[planMethod] ?? {}) as Record<string, unknown>),
+        ...(account !== undefined && planItem?.accounts !== "none" && (inputs[planMethod] as Record<string, unknown> | undefined)?.["account"] === undefined ? { account } : {}),
+      }
+      const planned = await run.call(planMethod, planInput, { rules, askProbe: "approval" })
+      const planId = planIdOf(planned)
+      if (planId === undefined) {
+        findings.push(
+          error("T1.rpc-confirmation", `${method} commits ${planMethod}, whose RPC plan ${callFailure(planned)}; without a valid planId the confirmation refusal is unproven`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Supply valid synthetic input for the planning method in fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture), and make the plan answer a non-empty planId.",
+          }),
+        )
+        continue
+      }
+      const plannedMethod = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { readonly method?: unknown }).method : undefined
+      if (plannedMethod !== method) {
+        findings.push(
+          error("T1.rpc-confirmation", `${method} commits ${planMethod}, whose RPC plan names ${JSON.stringify(plannedMethod)} instead of ${method}`, {
+            path: `capabilities.methods.${method}`,
+            fix: `Make ${planMethod} answer method: "${method}".`,
+          }),
+        )
+        continue
+      }
+      input = { planId }
+    } else {
+      if (account !== undefined && item.accounts === "optional" && input["account"] === undefined) input = { ...input, account }
+      if (item.effect !== "deny") {
+        // Positive operation through the tool door with the same synthetic input proves the refusal is not an input error.
+        const positive = await run.invokeTool(`${name}.${method}`, input, { rules, codemode: true, askProbe: "approval" })
+        if (!positive.ok) {
+          findings.push(
+            error("T1.rpc-confirmation", `${method} is ${kind}, and its positive tool call with the synthetic input failed (${callFailure(positive)}), so the confirmation refusal is unproven`, {
+              path: `capabilities.methods.${method}`,
+              fix: "Give fixtures/conformance.json rpc.inputs (or the trusted syntheticProviderFixture inputs) valid synthetic input and accounts for every mutating method.",
+            }),
+          )
+          continue
+        }
+      }
+    }
+    const answer = await run.call(method, input, { rules, askProbe: "refusal" })
+    if (answer.ok || answer.code !== "PERMISSION_DENIED") {
+      findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran with an allow rule and no grant${answer.ok ? "" : ` (${answer.code})`}`, { path: `capabilities.methods.${method}`, fix: "Refuse a mutating or commit method over RPC unless an ask was answered or a valid action grant verifies (contract §8), independent of its class label." }))
+    }
+  }
+  return findings
+}
+
+/** A denied method must answer PERMISSION_DENIED on both RPC and the agent/Code Mode door, even with an allow-all session. */
+export async function deniedFindings(manifest: Manifest, run: HostRun, inputs: Readonly<Record<string, unknown>>, aliases: readonly string[]): Promise<Finding[]> {
   const findings: Finding[] = []
   const rules: PermissionRule[] = [{ action: "*", resource: "*", effect: "allow" }]
   const account = aliases[0]
   for (const [method, item] of Object.entries(manifest.methods)) {
-    if (item.class === "read" || method.startsWith("mcp:")) continue
-    let input = { ...(inputs[method] ?? {}) } as Record<string, unknown>
-    if (item.commits !== undefined) {
-      // A commit takes only the planId its planning method answered; plan first, as a person would.
-      const planInput = {
-        ...(inputs[item.commits] ?? {}),
-        ...(account !== undefined && manifest.methods[item.commits]?.accounts !== "none" ? { account } : {}),
+    if (item.effect !== "deny" || method.startsWith("mcp")) continue
+    const rawInput = { ...(inputs[method] ?? {}) } as Record<string, unknown>
+    const input = item.commits !== undefined ? { ...rawInput, planId: "denied-plan" } : item.accounts === "optional" && account !== undefined && rawInput["account"] === undefined ? { ...rawInput, account } : rawInput
+    if (run.rpc !== undefined) {
+      const answer = await run.call(method, input, { rules })
+      if (answer.ok || answer.code !== "PERMISSION_DENIED") {
+        findings.push(error("T1.denied-routes", `${method} is effect: deny and its RPC call with an allow-all session answered ${answer.ok ? "success" : answer.code}, not PERMISSION_DENIED`, { path: `capabilities.methods.${method}`, fix: "Check the method's effect deny on every door before any permission gate or handler run." }))
       }
-      const planned = await run.call(item.commits, planInput, { rules })
-      const planId = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { planId?: unknown }).planId : undefined
-      if (typeof planId !== "string") {
-        findings.push(warning("T1.rpc-confirmation", `${method} commits ${item.commits}, whose plan did not answer a planId, so LD-5 is unproven for it`, { path: `capabilities.methods.${method}` }))
-        continue
-      }
-      input = { planId }
-    } else if (account !== undefined && item.accounts === "optional" && input["account"] === undefined) {
-      input = { ...input, account }
     }
-    const answer = await run.call(method, input, { rules })
-    if (answer.ok || answer.code !== "PERMISSION_DENIED") {
-      findings.push(error("T1.rpc-confirmation", `${method} is class ${item.class} and its RPC call ran with an allow rule and no grant${answer.ok ? "" : ` (${answer.code})`}`, { path: `capabilities.methods.${method}`, fix: "Refuse a non-read method over RPC unless an ask was answered or a valid action grant verifies (contract §8)." }))
+    const called = await run.invokeTool(`${manifest.plugin.name}.${method}`, input, { rules, codemode: true })
+    if (called.ok || called.code !== "PERMISSION_DENIED") {
+      findings.push(error("T1.denied-routes", `${method} is effect: deny and its tool call with an allow-all session answered ${called.ok ? "success" : called.code}, not PERMISSION_DENIED`, { path: `capabilities.methods.${method}`, fix: "Check the method's effect deny on every door before any permission gate or handler run." }))
     }
   }
   return findings
@@ -566,6 +775,10 @@ async function accountFindings(manifest: Manifest, run: HostRun, aliases: readon
   if (missing.ok || missing.code !== "ACCOUNT_REQUIRED") findings.push(error("T1.accounts", `${method} with two aliases and no account answered ${missing.ok ? "a result" : missing.code}, not ACCOUNT_REQUIRED`, { path: `capabilities.methods.${method}.accounts` }))
   const unknown = await run.call(method, { ...base, account: "nobodyhere" }, {})
   if (unknown.ok || unknown.code !== "ACCOUNT_UNKNOWN") findings.push(error("T1.accounts", `${method} with the unknown alias nobodyhere answered ${unknown.ok ? "a result" : unknown.code}, not ACCOUNT_UNKNOWN`, { path: `capabilities.methods.${method}.accounts` }))
+  for (const alias of aliases) {
+    const positive = await run.call(method, { ...base, account: alias }, { rules: [{ action: "*", resource: "*", effect: "allow" }], askProbe: "approval" })
+    if (!positive.ok) findings.push(error("T1.accounts", `${method} positive account probe for ${alias} answered ${positive.code}: ${positive.message.slice(0, 160)}`, { path: `capabilities.methods.${method}.accounts`, fix: "Supply each alias's profile/credential and a valid synthetic input so the account probe succeeds." }))
+  }
   const cursorMethod = typeof cursor?.method === "string" && manifest.methods[cursor.method] !== undefined ? cursor.method : method === "events_list" ? method : undefined
   const first = typeof cursor?.account === "string" && aliases.includes(cursor.account) ? cursor.account : aliases[0]
   const second = typeof cursor?.other === "string" && aliases.includes(cursor.other) ? cursor.other : aliases[1]

@@ -17,14 +17,14 @@ publishes.
   rendering, consent screens, cadence and caches, which each app holds in its own repository. This repository is the
   language between a plugin and an app, not either side of it.
 
-- **Publishes:** a GitHub Release for each `v<version>` tag, holding:
+- **Publishes:** a non-draft GitHub prerelease for each `beta-v0.0.N` tag matching `0.0.N-beta`, holding:
 
-  - `plugin-contract-<version>.tgz`, the package as `npm pack` makes it, implementing contract v0 and manifest wire
+  - `plugin-contract-<version>.tgz`, the package as `npm pack` makes it, implementing contract v2 and manifest wire
     version 2;
-  - `plugin-contract-conformance-<version>.mjs`, the conformance kit as one ES module, at the same package version and
-    implementing contract v0;
+  - `plugin-contract-conformance-<version>.mjs`, the conformance kit as one ES module, at the same package version;
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 2;
-  - `SHA256SUMS`, the SHA-256 digest of each file.
+  - `release.json`, the pre-tag manifest of payload names, lengths and SHA-256 digests;
+  - `SHA256SUMS`, the SHA-256 digest of each payload and `release.json`.
 
   Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#beta-v0.0.0` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
@@ -33,7 +33,7 @@ publishes.
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from <https://publicsuffix.org/list/public_suffix_list.dat> on 2026-11-13 with no version pin. Its build and tests use
-  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.6.6, the host API it targets, pinned exactly in `devDependencies`
+  OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.6.7, the host API it targets, pinned exactly in `devDependencies`
   and `package-lock.json` with their integrity digests, and the rest of its toolchain from npm, pinned the same way. Its
   workflows pin every action by commit and actionlint 1.7.12 by version, checked against its release's SHA-256
   checksums.
@@ -44,14 +44,14 @@ publishes.
 
 ### The line in code
 
-From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.6.6 host API, and the conformance kit
+From OpenCode it takes the published `@opencode/plugin` and `@opencode/sdk` 2.6.7 host API, and the conformance kit
 loads a plugin through OpenCode's own resolver. From a plugin or an app it takes nothing: it imports no host, plugin or
 app internals. A plugin or app bundles only the entry points it imports from this package, and `dist/` imports only
 Node built-ins.
 
 The rest of this page is the contract the package publishes: the contract between OpenCode plugins and the apps that
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
-`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `2.6.6`.
+`we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `2.6.7`.
 
 ## 1. Principles
 
@@ -61,7 +61,7 @@ use them. It is greenfield at v0: no compatibility shims, no legacy aliases, not
 2. **Declare meaning, never placement.** A manifest says what a plugin reads and does, how risky each call is, and which accounts it serves.
    It never names an app. An app-only hint is allowed only as an `x-<app>` key, which every other app ignores and no
    app may require.
-3. **One implementation, wired doors.** Every method is written once and exposed through the wired doors (`register` wires agent tool, Code Mode, RPC and bus events; `accounts` wires vendor MCP servers, and OpenCode `2.6.6` handles MCP Events natively) (§9).
+3. **One implementation, wired doors.** Every method is written once and exposed through the wired doors (`register` wires agent tool, Code Mode, RPC and bus events; `accounts` wires vendor MCP servers, and OpenCode `2.6.7` handles MCP Events natively) (§9).
 4. **Consent is the unit of trust; OpenCode enforces it.** A grant compiles to OpenCode session rules. The plugin's
    `access` option is the ceiling. Hosts and brokers may only narrow.
    - A host shows a person's sign-in choice and may preselect it. It never answers it for them; its own settings answer
@@ -101,7 +101,7 @@ extension key; the two never share a namespace.
 |---|---|---|
 | Repository | `we-the-rebel-alliance/<name>-plugin` | `slack-plugin` |
 | Package | `@we-the-rebel-alliance/<name>-plugin` | |
-| Install | `opencode plugin add github:we-the-rebel-alliance/<name>-plugin#vX.Y.Z` | |
+| Install | `opencode plugin add github:we-the-rebel-alliance/<name>-plugin#beta-v0.0.N` | |
 | OpenCode plugin id | `<name>` | `slack` |
 | Tool namespace (Code Mode) | `<name>` | `tools.slack.events_list` |
 | RPC id | `<name>` | `/api/rpc/slack/events_list` |
@@ -133,7 +133,7 @@ the installed package, discovers methods and verifies the selected account. Disp
     "summary": "Gmail, Calendar, Drive, Docs and Sheets.",
     "vendor": { "id": "google", "name": "Google", "domain": "google.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
+    "host": { "opencode": "2.6.7", "tested": [] }
   },
   "accounts": {
     "via": "integration",
@@ -277,10 +277,16 @@ no one tool, so it carries neither field.
 | `ask-changes` | runs | asks first |
 | `read-only` | runs | off |
 
-An `effect` of `ask` makes a call ask even when it is `read`. `deny` turns it off. `effect` only narrows the `access`
+An `effect` of `ask` makes a call ask even when it is `read`. `deny` turns it off on every route the register executes
+(tool, Code Mode and RPC) before any permission gate or handler runs; a session allow rule never overrides it. A host
+must apply the same deny to raw pass-through MCP tools before they dispatch. `effect` only narrows the `access`
 setting: there is no `allow`, so a method can never widen the person's level. A choice the person makes for one tool
-wins. An agent that lacks the generated rules is named in status,
-never patched.
+wins, except that conformance proves `effect: ask` and `effect: deny` are not bypassed by class labels: an
+`effect: ask` read still asks through the host gate, and a method with `commits` is a change even when its class is
+`read` (read-only refuses it, ask-changes asks, and RPC treats it as a confirmation-gated commit). A sensitive
+`effect: ask` read and a metered or billed source read are confirmation-sensitive: an allow rule alone never runs
+them over RPC, and a non-read RPC method without a plan refuses an allow rule or ask alone without a verified
+single-use grant. An agent that lacks the generated rules is named in status, never patched.
 
 **A tools-only plugin over a vendor's MCP server** declares its pass-through tools here, `mcp:*` for the default and
 `mcp:<tool>` for each tool that differs, and nothing else: `sources` and `actions` are empty. The vendor's server owns
@@ -309,12 +315,26 @@ detail or suggestion reference may name `mcp:<tool>` or `mcp:*`.
 | `scope` | `{ keys, describe, suggest? }`: what a person confirms (labels, channels, repositories) |
 | `cadence` | `{ providerMinMinutes?, suggestMinutes? }` |
 | `signals` | how it can nudge: `bus`, `mcp-events`, `webhook` |
-| `private`, `cost`, `maxBytes` | shown at consent; billed sources state their units |
+| `private`, `cost`, `maxBytes` | shown at consent; `free` forbids units, `billed` requires exact nonempty priced units, `metered` without units means unknown unit price (never free or zero) |
 | `details`, `facts`, `hints` | follow-up reads, structured facts, reading hints for model-based consumers |
 | `params` | snapshot only: a map of name to JSON Schema 2020-12 for a value the consumer supplies at read time |
 
 **Classification.** Require `category`, `private`, nonempty unique `operations` and `cost` on every source.
-Classify the most sensitive possible output. Mixed or unknown data stays personal. A shared destination requires
+`cost.class` is `free` (no `units`), `billed` (exact nonempty `units: [{ per, usd }]`) or `metered` (`units` when
+authoritative, omitted meaning the unit price is unknown, never free or zero); a `usd` price is positive and converts
+exactly to whole safe USD micros under the canonical IEEE-754 binary64 shortest roundtrip decimal rule, at most
+`9007199254.74099` USD, and the published manifest and audit schemas enforce the same bounds. Above `2^33` binary64 ULP
+exceeds `1e-6`, so consumers use [the USD number contract](schemas.md#usd-number-and-multipleof-0000001-contract) and
+`usd_micros` where unambiguous. Before a paid read the host must resolve an authenticated, finite bound and current
+ceiling convertible to USD micros; absent, unconvertible or over-ceiling authority refuses before provider transport,
+and is rechecked at cache, dispatch, delivery and cursor checkpoints. Each paid read invocation has an exact id sent on dispatch, and the
+host must return authenticated exact total measured usage `{ invocationId, usd_micros }` for it, verifying exact
+totals across concurrent or batched calls; handler or provider self-reported `cost` is only cross-checked and never
+the proof. Missing, mismatched, unmeasured or over-bound usage refuses before delivery or cursor advance, including on
+invalid answers, exceptions and cache-to-delivery paths, without retry guidance or `retryAfterSec`, never with a
+guessed monetary cost. Cache keys and direct-ingest provenance include the authenticated cost; direct ingest also binds
+its unique provenance token into the operation digest. Free reads keep their ordinary behaviour; paid detail reads and
+probes refuse because they lack an authenticated metering route. Classify the most sensitive possible output. Mixed or unknown data stays personal. A shared destination requires
 `private: false` and separate audience authority. Omitted signals mean pull only. Never infer a category.
 
 **Identity.** Both fields can coexist. Use [the provider namespace rules](manifest.md#sources). The host verifies
@@ -328,7 +348,7 @@ membership, links or access from observations.
 
 **Event:** `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (role, id, name, kind,
 identities, self), `title` (300), `text` (4,096), `url`, `labels`, `thumbnail?` (#42), `reply_to`, `audience`, `domains`,
-`sections`, `parts`, `facts`, `signal`, `hash`. An event's `url` is an `https` link, `null`, or a link whose scheme the
+`sections`, `parts`, `facts`, `signal`, `ids`, `hash`. An event's `url` is an `https` link, `null`, or a link whose scheme the
 source declares in `urlSchemes`; `https` is always allowed, and the declaration is an allow-list of at most eight
 lowercase schemes that can never include a forbidden one. [The manifest](manifest.md#link-schemes) gives the rule.
 A `kind: "signal"` event carries a `signal` object with `subject` (`{ type, id, label? }`), `condition` and `severity`
@@ -337,6 +357,8 @@ The metadata is opaque and generic: it names no domain record, its recipients ar
 workspaces, and it is covered by the event hash. [Events](events.md#the-event) gives the bounded shape.
 **Kinds:** `message`, `meeting`, `session`, `bookmark`, `issue`, `pr`, `commit`, `doc`,
 `event`, `task`, `file`, `signal`, `x-<name>/<kind>`.
+
+A source with `private: true` produces private items: they go only to the person's own workspace, never to a shared one (decision 0091 item 8).
 
 **Page:** `source`, `account`, `owner`, `events` (oldest first), `cursor`, `more`, `refused[]`, `failed[]` (holds the
 cursor), `gap`, `removals[]`, `cost`, `asOf`, `trust: "untrusted"`. Its canonical JSON Schemas are `events.event`,
@@ -370,23 +392,119 @@ method's input beside the source's fixed `input`, the account and the scope. An 
 | `input`, `output` | JSON Schema 2020-12 |
 
 `appliesTo.sources` names one or more source prefixes, each a declared source id or a dotted prefix of one.
-`appliesTo.events[]` is `{ kind, input }`, where `input` maps each action input field to one event field: `external_id`,
-`kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. Only `appliesTo` and its event mappings are optional. Title every rendered input field, including nested fields. Method `effect` still narrows access independently. Local consequences never grant permission.
+`appliesTo.events[]` is `{ kind?, kinds?, input, promptField? }`: `kind` or `kinds` names the specific event kinds, `input` maps each declared action input property to one event field (`external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels`, `hash`, `source`, `account`, `reply_to`, `audience` or `domains`), and `promptField` names the string input property for the person's own words. Only `appliesTo` and its event mappings are optional. Title every rendered input field, including nested fields. Method `effect` still narrows access independently; `send`, `share`, `delete` and `admin` classes and action commits carrying `spend` generate an `ask` rule by default, and `effect: "ask"` or `"deny"` narrows it further (deny is stronger). Local consequences never grant permission and never weaken a method class (such as send or delete) or commit confirmation rule.
 
 A preview is the action's `plans: true` method: it writes nothing and answers `{ method, output?, reaches?, changes?,
 cost?, trust }`. The register mints the plan's `planId` with 128 random bits and adds it to the public answer
 `{ planId, method, output?, … }`, so a person's consent binds to a value no handler and no caller can guess or choose;
 the handler's full answer reaches the commit as `call.plan`, as a copy bounded to 64 KB of JSON. The preview carries
 everything the commit will write in the fields the person sees; private plan data is only for what the preview cannot
-show, and the commit must not trust a value the person could not review. That commit takes exactly `{ planId }` and replays idempotently once completed, returning the first result without re-executing. **Confirmation** of a non-`local` commit:
-- **In an agent session:** an OpenCode permission ask, which any client can answer.
-- **From an app's UI, with no agent:** a host-signed, single-use action grant bound to the commit method and the exact
-  `{ planId }` digest, carried in the commit's RPC envelope with the consumer it was issued to, and verified by the
-  plugin's `register` (the `grant` module, #40). The module does no I/O and returns codes. Single use is recorded
-  through a store interface that the plugin backs with durable storage; the plan itself commits once.
+show, and the commit must not trust a value the person could not review. That commit takes exactly `{ planId }` and replays idempotently once completed, returning the first result without re-executing.
 
-Over RPC (door 3), every non-`read` method runs only with one of these two confirmations; without one it is refused.
-Write and export methods may therefore be RPC methods.
+An action whose `effects` includes `spend` has enforceable exact monetary costs. Its preview `cost` is a finite exact
+positive or zero upper bound in whole USD micros: an object with exactly one of `usd_micros` (a non-negative safe
+integer) or `usd` (a finite non-negative dollar number scaling exactly to whole micros without rounding), optionally
+`currency: "USD"` and a bound `kind`. Class names, quotas, credits and unit counts are never a monetary bound. The
+authenticated host execution context carries the exact ceiling `maxCostUsdMicros`, a non-negative safe integer of USD
+micros; caller input, plugin options and the preview/commit input are never cost or ceiling authority. A missing or
+malformed bound or ceiling refuses before dispatch, a bound above the ceiling is `BUDGET_EXCEEDED`, and a changed bound,
+ceiling, policy or expiry on commit is `PLAN_INVALID` and requires a new preview and review. Handler-reported `usage`
+and `cost` on commit are untrusted data and never cost authority; the reserved top-level `usage` is stripped after
+JSON normalization from stored, status, replay and public action answers, including legacy rows, while nested
+`output.usage` stays untrusted provider payload. The trusted host capability independently measures
+every provider call for the exact execution and returns a measurement bound to the exact plan id, binding digest, plan
+digest, preview digest, approved bound, ceiling, attempt and epoch. The host must supply a complete call list with
+unique call ids and a total equal to the exact sum of their monetary USD micros; an unavailable, incomplete, ambiguous,
+stale or mismatched measurement after dispatch, a non-JSON result, or a total above the preview bound or host ceiling,
+records the charged outcome as `uncertain` with no stored success result and no automatic retry. Missing measurement
+capability or an unavailable preflight measurement refuses before dispatch. Direct raw dispatch of a spending method
+linked to an action is refused before the handler.
+
+**Confirmation** of a non-`local` commit:
+- **In an agent session:** the plugin's forced OpenCode permission question, which any person can answer; its
+  `metadata.required` waits for the person and carries a concise redacted input summary.
+- **From an app's UI, with no agent:** on stock OpenCode, the plugin's forced question in the session named by the RPC
+  call; where a host supplies one, a host-signed, single-use action grant bound to the commit method and the exact
+  `{ planId }` digest, carried in the commit's RPC envelope with the consumer it was issued to, and verified by the
+  plugin's `register` (the `grant` module, #40). The module does no I/O and returns codes. Single use and execution
+  intent are recorded atomically in the plugin's durable execution journal (see [execution](execution.md)); the plan
+  itself commits once.
+
+RPC invocation session/agent/consumer metadata is authenticated by the trusted host loader before the handler runs;
+caller JSON `sessionID` and `consumer` are untrusted claims and are ignored as authority, and a host that supplies no
+authenticated invocation metadata refuses RPC. The resolved authenticated `messageID` (falling back to `msg_rpc` only
+when the host omits it) is used consistently for the host principal resolver, permission assertion and approval source,
+execution authorization and the handler call. Over RPC (door 3), every confirmation-sensitive read and every planned
+non-`read`/read-class commit runs only with a fresh ask or a verified action grant; a plain allow rule never suffices.
+A read-class commit, every action commit (including an optional-confirmation read carrying a grant), and a metered
+query follow the same rule. A direct non-read RPC method without a plan is refused before any gate even with a grant;
+agent tool and Code Mode direct non-read writes without a plan are likewise refused, and the legitimate route on every
+door is a preview and planned commit. Direct read grants remain valid, hash the actual input envelope (including
+optional `account` and `intent`), and require a host-authenticated stable operation id distinct from the grant jti and
+session ids; durable lookup is keyed by that operation id plus immutable caller/request identity (never mutable expiry
+or just the input), validates exact input and targets binding, refuses changed bindings and duplicate uncertain
+outcomes, distinguishes distinct intentionally approved operations by operation id, and replays a fresh grant for the
+same operation without re-dispatch across expiry renewals. Missing or faulty operation identity refuses. Host brokers
+and raw pass-through MCP tools are not executed by the register; the host must apply the same deny, fresh confirmation
+and duplicate-dispatch rules to them explicitly.
+
+**Durable execution record.** A trusted host loader creates a private host-side registrar closure bound at construction
+to the host-controlled capability (execution provider plus RPC invocation authenticator) and controls the actual
+registration callback; there is no public install-on-context authority and public `register` never acquires the
+capability from context, options, wiring or any public symbol. Ordinary stock-host/plugin imports refuse protected
+execution and RPC calls; a fresh context cannot self-elevate. A managed loader can invoke the registrar in two
+bundled copies with the same capability. The capability puts no provider or token on the context and supplies the
+durable journal and, for every registered execution, a fresh host authority binding with a real non-null principal,
+credential, non-access policy revision, authority with absolute expiry, immutable non-empty target/content versions
+and a stable authenticated operation id distinct from grant/session ids; a spending action also needs the exact
+authenticated `maxCostUsdMicros` ceiling and trusted host measurement capability. Missing, null or access-only fields
+fail closed. The host authorizer sees the actual frozen input and planId and is rechecked after approval before
+dispatch; methods with `effect: deny` are refused before approval, grant or dispatch. The executing door binds each
+plan to a random id,
+package and full manifest hash, action or method pair, canonical resolved input and preview digest, immutable
+target/content versions, `effects`, the authenticated `maxCostUsdMicros` ceiling and the preview's exact approved cost
+bound for a spending plan, authenticated principal and consumer, tenant, credential/account binding, grant
+revisions, policy and actor, credential and authority expiry. Preview and commit may use different fenced transport
+sessions, and each reauthenticates. A plan lasts at most 15 minutes, capped by its bound authority and credential
+expiry; a grant's 60-second lifetime is capped by the plan. A changed caller, consumer, account, credential, target,
+cost bound, host ceiling, policy, input, expiry or revoked authority requires a new review. States are
+`planned → reserved → executing → succeeded | failed | uncertain`. Each plan has one authoritative durable owner: the
+registered plugin door creates and owns its plan; when the host adapter shares that journal it joins only the identical
+matching plan idempotently and never performs a second insert, reserve, claim, dispatch or completion. Standalone host
+adapter plans are host-owned. Only the owner reserves and claims; approvals and execution intent are validated and
+recorded atomically with single-use grant consumption before dispatch, and a grant-backed claim binds its required
+receipt. Write transactions sample the current clock only after acquiring the SQLite write lock, so a late lock cannot
+dispatch expired authority. The durable dispatched marker dominates contradictory non-dispatch input: once dispatch
+begins the record is always `uncertain` and cannot be cleared or downgraded by a later failure option. Missing or
+expired receipts fail closed without dispatch; pruning preserves receipts referenced by active or uncertain records and
+never prunes an unresolved `uncertain` record by age, nor turns a failure into a retry. Stored failures are redacted
+before persistence, post-dispatch exceptions carry bounded sanitised reconciliation guidance with no provider error or
+retry instruction, a journal persistence throw after dispatch still yields that bounded reconciliation-only refusal and
+preserves the dispatched marker for recovery, and status returns only bounded failure fields. Explicit revocation
+refuses before new direct dispatch or successful replay and during finalization. Opening an older journal migrates
+columns before indexes; legacy direct records without an operation id recover honestly and refuse matching new dispatch
+while unresolved or completed. On restart a stale reservation or consumed approval
+with proven non-dispatch becomes a recorded failure with no provider effect and the grant stays spent; a started
+dispatch whose outcome is unknown becomes `uncertain`. A duplicate never reuses a spent token; a completed plan replays
+its bounded stored result without re-executing; an independently authorised status lookup returns the stored result,
+in-progress state or `uncertain` without running the handler. It requires the applicable credential and expiry bindings
+to match, checks a fresh current clock on every path including after dispatch, and withholds the result after
+revocation or actor, credential or authority expiry. Resolved terminal tombstones stay through the replay and
+reconciliation window; unknown or evicted plans never execute. An unconfirmed timeout, lost response or partial success
+stays `uncertain`: there is no automatic retry, replacement or exactly-once claim for this beta, and reconciliation uses
+authoritative upstream evidence. Direct non-read writes without plans are refused; direct read grants use a durable
+lookup keyed by the host-authenticated stable operation id plus immutable caller/request identity and validated exact
+input/targets binding, so distinct approved operations need distinct ids, changed bindings and duplicate uncertain
+outcomes refuse, and a fresh grant replays the stored result across renewals without re-dispatch. Repeating a direct
+claim for an unresolved dispatched executing or uncertain operation with the same original grant returns `PLAN_USED`
+with non-retry reconciliation guidance, not fresh-grant advice, after the current caller, authority, target,
+credential, expiry and revocation checks; other principals get `PERMISSION_DENIED` without operation evidence.
+Executing or uncertain planned commits give the same reconciliation guidance across tools, RPC and the host adapter. The contract exposes
+the durable journal, logical binding, host registrar boundary, status lookup and authenticated host adapter in
+[execution](execution.md), with synthetic vectors under [`fixtures/v2/execution/`](../../fixtures/v2/execution/README.md).
+
+A read with `effect: ask` asks through the host gate over every door without being skipped for its class; write and
+export methods may therefore be RPC methods.
 
 **Commit naming (P1-3).** A commit method is named `commit_<action>`, and the plan it commits is `plan_<action>`, with
 the same `<action>` in both, such as `plan_send_invoice` then `commit_send_invoice`. The pair reads as one change in an
@@ -405,7 +523,7 @@ is how a person and a reviewer read it.
 | 2 | Code Mode and automations | scripts, automations | `tools.<name>.<method>(…)` |
 | 3 | RPC | apps, scripts, the catalogue | `POST /api/rpc/<name>/<method>` with `{ sessionID, input }`, run under that session's rules |
 | 4 | Bus | apps | `rpc.<name>.<event>` on `/api/event` (§10) |
-| 5 | MCP & MCP Events | agents, event automations | `accounts` (`ctx.mcp.transform`) registers vendor MCP servers; OpenCode `2.6.6` delivers `experimental.mcp.event` natively |
+| 5 | MCP & MCP Events | agents, event automations | `accounts` (`ctx.mcp.transform`) registers vendor MCP servers; OpenCode `2.6.7` delivers `experimental.mcp.event` natively |
 
 `register(ctx, manifest, handlers)` in the library wires doors 1 to 3 (agent tool, Code Mode and RPC) plus the bus writer (door 4) from one handler table. It checks input and output
 against the manifest, resolves the account, asserts permissions on `<alias>:<operation>` (so OpenCode `policies` and session rules apply across every door), and maps errors. No plugin writes door code. There is no separate contract policy vocabulary: OpenCode's native `policies` statements are the vocabulary. Confined Code Mode scripts run on pinned `psychoscript` (`0.20.0`, Rust `0.9.0`) with host functions only.
@@ -425,14 +543,15 @@ Nudges carry no content. An app re-reads through door 3.
 
 ## 11. Status and probe
 
-- **`status`** (every plugin): `{ name, version, host: { version, range, tested }, state,
+- **`status`** (every plugin): `{ name, version, host: { version, range, tested, note? }, state,
   accounts: [{ alias, state, integrationID?, server?, credentials?: [{ credentialID, active, email?, workspace?, user? }],
   owner?, reason?, shortfalls?: [{ what, fix, signIn? }] }], unguardedAgents, nextStep }`. Failure reasons and a
   shortfall's `what` are cut to one line of 160 characters and redacted; identity values are each one line of at most
   320 characters. At most one credential per alias is `active: true`. A shortfall's `fix` is one of the four values in
   §12.
 - **`probe`** (plugins with accounts): `{ account, owner, scopes?, cost?, trust }`. It reads no content. A source's probe
-  also names its `source`; a plugin with no source leaves it out. `PROBE_SCHEMA` accepts both.
+  also names its `source`; a plugin with no source leaves it out. `PROBE_SCHEMA` accepts both and states the same
+  measured-usage cost shape as `events.page`.
 - The host calls the plugin's `probe` method (`<name>.probe`) once per source with `{ source?, account }`; the method's
   declared `operations` are the only provider operations it may assert, and a consumer cannot supply or widen them. The
   owner id a host keys its cache on, and `$me` resolves to, is `owner.id`.
@@ -548,17 +667,37 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 - Events pages: the existing checks (sizes, kinds, hash, one author, gap once, removals, failed holds the cursor, secrets refused). An opted-in `identityService` source demonstrates at least one valid provider subject across its accepted pages; legal address-only observations on other pages stay valid, while every invalid declared subject in that scheme is refused even alongside a valid one and identity errors stop before any host run.
 - Snapshots validate against their output shape, the registry's or the source's inline `outputSchema`; previews write nothing (recorded); actions' preview and commit differ, each preview and commit belongs to one action, and a plan has one commit method.
 - Reversible actions, including `local` ones, record an undo proof bound to their exact declared inverse action with independent before, after and restored evidence showing a change and restoration.
-- A non-`read` method called over RPC (door 3) without a permission ask or a valid action grant is refused (§8).
+- A mutating method (any non-`read` class, and any `commits` method even when class `read`) called over RPC (door 3)
+  without a permission ask or a valid action grant is refused (§8); an `effect: ask` read asks through every door; and
+  explicit `effect: deny` checks refuse on both RPC and tool/Code Mode. Raw MCP classified mutations are proved only
+  against a controlled mock MCP backend in the embedded SDK host, never claimed as proof of a stock host or vendor
+  server.
+- A provider-dependent plugin proves plan-positive/zero-effect on every plan invocation (including repeats),
+  refusal/zero-effect with observed canonical state restoration, approved-one-effect with exact expected
+  operation/account/target and an independently declared target-bearing state path/identity before-to-after transition
+  (existing-entity update, insert, deletion and ordered values pass exactly; no property reorder, restored value,
+  unrelated counter/literal, extra entry or metadata-only change), identical replay and every mutation's fail-closed
+  uncertain path through a trusted programmatic `syntheticProviderFixture` carrying simulated state, inputs,
+  accounts/profiles, synthetic credentials and fake asks.
+  Empty aliases/options are refused, no untrusted fixture path is imported, and the CLI fails clearly when the adapter
+  is missing. Each host runs in a fresh disposable child process with a minimal environment allowlist, empty disposable
+  HOME/TMP/XDG directories, and synthetic credentials plus fetch/network guards isolated there; captured fetch and other
+  clients are contained, IPC sends have a bounded deadline with unknown delivery uncertain and never re-dispatched, and
+  the parent process is never mutated. Raw MCP checks use the actual host permission rule evaluation and require the
+  mock backend and every declared tool (no silent skips). The `2.7.0` refusal is a simulated `app.version` inside the
+  embedded 2.6.7 SDK, not a real 2.7.0 host; cold stock-binary proof remains separate.
 - A recorded `SCOPE_MISSING` refusal carries its account and shortfall, and every shortfall's `fix` is one of the four
   values in §12.
 - Every emitted bus event is declared; status and probe shapes validate.
 - Generated docs (§ plugin standard) match the manifest.
 - No top-level key other than the manifest's own, and no app-specific key outside `x-<app>`.
-- **T0 (static), a hard gate on every pull request:** the namespace line is at most 400 characters; each skill
-  description at most 300; no text names a tool that does not exist, except a name in `guestTools`; no pinned method
-  without evidence.
+- **T0 (static), a hard gate on every pull request:** the namespace line is at most 400 characters; skills are valid
+  UTF-8, visible top-level `skills/<id>/SKILL.md` with front matter `name` equal to the directory id and a genuine
+  non-empty one-line description at most 300 characters; every supporting resource is scanned; no text names a tool,
+  action, source or operation that does not exist (foreign namespaces are refused), except a name in `guestTools`; no
+  pinned method without evidence.
 - **T1 (host), a hard gate on every pull request:** the plugin loads on every supported host; its permissions hold; an
-  unsupported host gets a clean refusal (`HOST_UNTESTED`).
+  untested host starts and reports untested status, refusing only a missing required API with its name.
 - **T1.telemetry, part of T1:** every event written during the run validates against §19's catalogues (and any declared
   `capabilities.telemetry` brick catalogue); every method call carries a W3C `traceparent` and leaves its
   `plugin.read@1`, `plugin.plan@1`, `plugin.commit@1` or `plugin.refused@1` event; every act and refusal leaves a
@@ -579,14 +718,15 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
 
 ## 17. Versions and wire compatibility
 
-- **Package:** pin the exact installed release line. The first beta targets stock OpenCode `2.6.6` only.
+- **Package:** pin the exact installed release line. OpenCode `2.6.7` is the exact supported and recommended beta host; `tested` stays `[]` pending independently proven stock binary runs, never embedded SDK checks. Unmodified `2.6.7` has the same C3/RPC/storage-CAS limitations as `2.6.6`.
 - **Manifest wire version:** `2`. Keep v1 consumers on separate v1 installations. Reject mixed installations before registration. Presentation stays at v1.
 - **Credential wire (`resourceToken`):** when `project` is omitted the request and answer are unchanged. When supplied, the strict HTTP body is `{ audience, account, sessionID?, project? }` with header `x-opencode-project`; unknown fields remain errors (`deny_unknown_fields` hosts). JSON and SSE answers parse identically. Hosts deploy in this order: (1) accept and validate `project` and return confirmed `project`/`project_role`; (2) plugins send project requests; (3) once every host in a deployment supports project tokens, host caches key by project. Before step (1), a project request is safely refused (`400`/`403`) and never widens.
 - **Claim contract:** token claims are versioned additively. Person-only tokens keep their shape; the wave adds `agt`, optional `on_behalf_of` (asker only), `project`, `project_role`, `grant_id`+`grant_rev` or `grants[{grant_id,grant_rev}]` and `cv: 2`. `role` keeps its org/account meaning. A verifier accepts unknown claims only after its issuer's mint is updated, and strict (`deny_unknown_fields`) token/request schemas roll out together: mint and verify must agree on the version before `cv: 2` tokens are accepted. Services fail closed on unknown restrictive grants or malformed claim combinations.
 - **Service embedding:** `service.protocol` is `1`; a host supporting a different protocol or lacking a required host capability answers `HOST_UNTESTED`. Existing service plugins migrate through a host-side adapter that registers the neutral bridge, and may run their standalone mode meanwhile.
+- **Contract additions are optional:** a host or app that ignores manifest metadata, icons, sources, actions or event mappings still runs every tool normally; nothing in the contract switches a tool off when an addition is unread.
 - **Forward compatibility:** a host ignores a field an event, a page, a removal or an action's metadata carries and its wire version does not define. The published events schemas set `additionalProperties: true` for that reason; a manifest stays strict, so a misspelt key fails where its author can fix it.
 - **Migration checklist:** (1) host principal carries `agent`, `onBehalfOf`, `owner`, `project`/`projectRole`, grants and trace ids; (2) plugins feature-detect `host.principal` and fall back to person-only behaviour; (3) hosts expose the project-scoped broker body and confirm project responses; (4) service hosts register `Symbol.for("opencode.plugin.services")` and publish capabilities; (5) run `plugin-kit conformance` with recorded `principals`, `resourceToken` and `service` fixture sections; (6) update pins in companion repositories in the order Identity mint, host broker, plugin-contract, service plugins.
-- **Plugins** share the version line: each starts at `v0.0.0` in the new org.
+- **Plugins** share the version line: each starts at `0.0.0-beta` with the `beta-v0.0.0` tag in the new org.
 
 ## 18. From source-contract v0.3
 

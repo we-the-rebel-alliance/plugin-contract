@@ -40,6 +40,7 @@ import { ownerProblems } from "../manifest/owner.ts"
 import { OWNER_ORGS_LIMIT, THUMBNAIL_URL_MAX, type JsonSchema, type Owner } from "../manifest/types.ts"
 import { thumbnailUrlProblems } from "../manifest/thumbnail.ts"
 import { eventUrlAllowed, FORBIDDEN_URL_SCHEMES } from "../manifest/url-schemes.ts"
+import { MAX_USD, MAX_USD_MICROS, USD_MICRO_USD, USD_NUMBER_CONTRACT, usdMicrosOf } from "./cost.ts"
 import { secretKinds } from "./secrets.ts"
 
 export type { Scope } from "../cursor.ts"
@@ -123,6 +124,10 @@ export const EVENT_LIMITS = {
   /** The identities one actor may carry, and the lengths of each part of one. */
   identities: 10,
   identityBasis: 64,
+  /** The identifier map one event may carry: at most 16 identifiers, keys up to 64 characters, string values up to 256. */
+  idKeys: 16,
+  idKey: 64,
+  idValue: 256,
   /** The metadata one event may carry. */
   replyTo: 512,
   domains: 20,
@@ -405,6 +410,8 @@ export interface SourceEvent {
   readonly signal?: EventSignal
   /** #42: the item's https thumbnail, present only when the read asked and the item has one. Outside `eventHash`. */
   readonly thumbnail?: string
+  /** Identifiers its actions need, such as `owner`, `repo` and `number`, or `channel_id` and `ts`; bounded and hashed when present. */
+  readonly ids?: Readonly<Record<string, string | number>>
 }
 
 /** The signed-in source account, with the organizations its provider reports (#44 item 2). */
@@ -413,6 +420,16 @@ export type EventsOwner = Owner
 /** An owner's problems as `what` describes it: `{ id, label, verified?, orgs? }`, checked in the manifest module. */
 function ownerShapeProblems(owner: unknown, what: string): string[] {
   return ownerProblems(owner, what)
+}
+
+/** Without a host, an owner carries no verified issuer or person, project or grant claim; only its observed fields. */
+function ownerOf(owner: EventsOwner): EventsOwner {
+  return {
+    id: owner.id,
+    label: owner.label,
+    ...(owner.verified === false ? { verified: false as const } : {}),
+    ...(owner.orgs === undefined ? {} : { orgs: owner.orgs.map((org) => ({ id: org.id, label: org.label })) }),
+  }
 }
 
 // ── The page result's optional parts ──────────────────────────────────────
@@ -468,10 +485,14 @@ export interface EventsGap {
   readonly since: string
 }
 
-/** What the provider reported this call cost, for billed sources: counts per declared price unit, and US dollars. */
+/**
+ * Provider-reported measured usage for a completed read: counts per declared price unit, an authoritative USD amount,
+ * or both. A paid read policy converts it to exact USD micros against the source's declared price units and bound.
+ */
 export interface EventsCost {
-  readonly units: readonly { readonly per: string; readonly count: number }[]
+  readonly units?: readonly { readonly per: string; readonly count: number }[]
   readonly usd?: number
+  readonly usd_micros?: number
 }
 
 export interface EventsListInput {
@@ -684,6 +705,17 @@ export const EVENT_SCHEMA: JsonSchema = {
       required: ["subject", "condition", "severity"],
       additionalProperties: true,
     },
+    ids: {
+      type: "object",
+      maxProperties: EVENT_LIMITS.idKeys,
+      propertyNames: { pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,63}$" },
+      additionalProperties: {
+        anyOf: [
+          { type: "string", minLength: 1, maxLength: EVENT_LIMITS.idValue },
+          { type: "integer", minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER },
+        ],
+      },
+    },
     thumbnail: { type: "string", minLength: 1, maxLength: THUMBNAIL_URL_MAX, pattern: "^https:\\/\\/\\S+$" },
   },
   required: ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"],
@@ -730,6 +762,70 @@ const pageOwnerSchema: JsonSchema = {
 }
 
 const scopeValueSchema = { type: "string", minLength: 1, maxLength: EVENT_LIMITS.scopeValue }
+
+const eventCostUnitsSchema: JsonSchema = {
+  type: "array",
+  minItems: 1,
+  maxItems: EVENT_LIMITS.costUnits,
+  items: {
+    type: "object",
+    properties: {
+      per: { type: "string", minLength: 1, pattern: "^[a-z][a-z0-9_-]*$" },
+      count: { type: "integer", minimum: 0, maximum: MAX_USD_MICROS },
+    },
+    required: ["per", "count"],
+    additionalProperties: false,
+  },
+}
+const eventCostUsdSchema: JsonSchema = {
+  type: "number",
+  minimum: 0,
+  maximum: MAX_USD,
+  multipleOf: USD_MICRO_USD,
+  description: `Non-negative USD measured usage. ${USD_NUMBER_CONTRACT}`,
+}
+const eventCostUsdMicrosSchema: JsonSchema = {
+  type: "integer",
+  minimum: 0,
+  maximum: MAX_USD_MICROS,
+  description: "Exact non-negative safe integer USD micros (at most 9007199254740991), the unambiguous integer alternative to usd for measured usage.",
+}
+
+/**
+ * One measured-usage shape: non-empty units, exact non-negative USD under the canonical IEEE-754 binary64 roundtrip
+ * decimal rule, or safe non-negative USD micros; never both USD forms.
+ */
+const eventCostSchema: JsonSchema = {
+  type: "object",
+  properties: {
+    units: eventCostUnitsSchema,
+    usd: eventCostUsdSchema,
+    usd_micros: eventCostUsdMicrosSchema,
+  },
+  additionalProperties: false,
+  description:
+    "Measured usage: non-empty units, canonical IEEE-754 binary64 exact non-negative USD (use usd_micros for unambiguous integer micros), or safe non-negative usd_micros; never both usd and usd_micros.",
+  oneOf: [
+    {
+      type: "object",
+      properties: { units: eventCostUnitsSchema, usd: eventCostUsdSchema },
+      required: ["usd"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: { units: eventCostUnitsSchema, usd_micros: eventCostUsdMicrosSchema },
+      required: ["usd_micros"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: { units: eventCostUnitsSchema },
+      required: ["units"],
+      additionalProperties: false,
+    },
+  ],
+}
 
 /**
  * The canonical JSON Schema of an events page (contract §7 and §11), published as `events.page`: whose page it is, its
@@ -793,27 +889,7 @@ export const PAGE_SCHEMA: JsonSchema = {
       required: ["reason", "since"],
       additionalProperties: true,
     },
-    cost: {
-      type: "object",
-      properties: {
-        units: {
-          type: "array",
-          maxItems: EVENT_LIMITS.costUnits,
-          items: {
-            type: "object",
-            properties: {
-              per: { type: "string", minLength: 1, pattern: "^[a-z][a-z0-9_-]*$" },
-              count: { type: "integer", minimum: 0 },
-            },
-            required: ["per", "count"],
-            additionalProperties: true,
-          },
-        },
-        usd: { type: "number", minimum: 0 },
-      },
-      required: ["units"],
-      additionalProperties: true,
-    },
+    cost: eventCostSchema,
     plugin: { type: "string", minLength: 1, maxLength: 214 },
     asOf: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
   },
@@ -1075,7 +1151,7 @@ function stable(value: unknown): unknown {
 }
 
 /** The optional event fields a hash covers, in the one order they are hashed in. */
-const HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal"] as const
+const HASHED_EVENT_FIELDS = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal", "ids"] as const
 
 /**
  * One actor as the hash sees it: its role, id and name, and, only when the actor carries it, its metadata in a sorted
@@ -1136,6 +1212,8 @@ export interface EventDraft {
   readonly signal?: EventSignal | null
   /** #42: present only when the read asked for thumbnails. The field is outside `eventHash`. */
   readonly thumbnail?: string | null
+  /** Identifiers its actions need; omitted from the event and its hash when absent. */
+  readonly ids?: Readonly<Record<string, string | number>> | null
 }
 
 const clean = (text: string) => text.replaceAll("\u0000", "")
@@ -1195,6 +1273,7 @@ export function makeEvent(draft: EventDraft, options: MakeEventOptions = {}): So
   // checked against the source's urlHosts by `eventProblems`, which knows the source.
   const thumbnail =
     typeof draft.thumbnail === "string" && draft.thumbnail.length <= THUMBNAIL_URL_MAX && /^https:\/\/\S+$/.test(draft.thumbnail) ? draft.thumbnail : undefined
+  const ids = draft.ids === undefined || draft.ids === null ? undefined : Object.fromEntries(Object.entries(draft.ids))
   const event = {
     source: draft.source,
     account: draft.account,
@@ -1215,6 +1294,7 @@ export function makeEvent(draft: EventDraft, options: MakeEventOptions = {}): So
     ...(draft.facts === undefined || draft.facts.length === 0 ? {} : { facts: [...draft.facts] }),
     ...(draft.signal === undefined || draft.signal === null ? {} : { signal: structuredClone(draft.signal) }),
     ...(thumbnail === undefined ? {} : { thumbnail }),
+    ...(ids === undefined ? {} : { ids }),
   }
   return { ...event, hash: eventHash(event) }
 }
@@ -1268,7 +1348,8 @@ export function screenEvents(events: readonly SourceEvent[], options: ScreenOpti
       refused.push({ external_id: event.external_id, reason: "owner" })
       continue
     }
-    const kinds = detect([event.title, event.text].filter(Boolean).join("\n"))
+    const idText = event.ids === undefined ? "" : Object.entries(event.ids).map(([key, value]) => `${key}:${String(value)}`).join("\n")
+    const kinds = detect([event.title, event.text, idText].filter(Boolean).join("\n"))
     if (kinds.length > 0) {
       refused.push({ external_id: event.external_id, reason: "secret", detail: cut(`holds a secret (${kinds.join(", ")})`, EVENT_LIMITS.detail) })
       continue
@@ -1324,7 +1405,7 @@ export const PROBE_SCHEMA: JsonSchema = {
     account: { type: "string", minLength: 1 },
     owner: { type: "object", additionalProperties: true },
     scopes: { type: "array", items: { type: "string" } },
-    cost: { type: "object", additionalProperties: true },
+    cost: eventCostSchema,
     trust: { type: "string", enum: [TRUST] },
   },
   required: ["account", "owner", "trust"],
@@ -1374,12 +1455,7 @@ export function probeResult(identity: EventsListIdentity, extras: { readonly sco
   return {
     source: identity.source,
     account: identity.account,
-    owner: {
-      id: identity.owner.id,
-      label: identity.owner.label,
-      ...(identity.owner.verified === undefined ? {} : { verified: identity.owner.verified }),
-      ...(identity.owner.orgs === undefined ? {} : { orgs: identity.owner.orgs }),
-    },
+    owner: ownerOf(identity.owner),
     ...(extras.scopes === undefined ? {} : { scopes: [...new Set(extras.scopes)] }),
     ...(extras.cost === undefined ? {} : { cost: extras.cost }),
     trust: TRUST,
@@ -1446,7 +1522,7 @@ export function eventsListResult(identity: EventsListIdentity, events: readonly 
   return {
     source: identity.source,
     account: identity.account,
-    owner: identity.owner,
+    owner: ownerOf(identity.owner),
     events: [...events],
     cursor,
     more,
@@ -1813,7 +1889,8 @@ export function signalProblems(signal: unknown, where = "signal"): string[] {
 
 /** The event fields the contract defines, its optional metadata, and optionally a thumbnail (#42). */
 const EVENT_KEYS: readonly string[] = ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"]
-const EVENT_METADATA_KEYS: readonly string[] = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal"]
+const EVENT_METADATA_KEYS: readonly string[] = ["reply_to", "audience", "domains", "sections", "parts", "facts", "signal", "ids"]
+const EVENT_ID_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/
 /** The event fields a read may allow beyond the contract's own. */
 export interface EventProblemOptions {
   /** #42: the read asked for thumbnails, so `thumbnail` is allowed when the item has one. */
@@ -1851,6 +1928,26 @@ export function eventProblems(event: unknown, where = "event", options: EventPro
         ? `${where}.url must be null or an https URL`
         : `${where}.url must be null, an https URL, or a link with a scheme the source declares in urlSchemes (${declared.join(", ")})`,
     )
+  }
+  if (e.ids !== undefined) {
+    if (!plainObject(e.ids)) problems.push(`${where}.ids must be an object of identifiers`)
+    else {
+      const entries = Object.entries(e.ids)
+      if (entries.length > EVENT_LIMITS.idKeys) problems.push(`${where}.ids must have at most ${EVENT_LIMITS.idKeys} keys`)
+      for (const [key, value] of entries) {
+        if (!EVENT_ID_KEY.test(key)) {
+          problems.push(`${where}.ids has the key ${JSON.stringify(key)}, which must match /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/`)
+          continue
+        }
+        if (typeof value === "string") {
+          if (!line(value, EVENT_LIMITS.idValue)) problems.push(`${where}.ids.${key} must be a non-empty string of at most ${EVENT_LIMITS.idValue} characters without control characters`)
+        } else if (typeof value === "number") {
+          if (!Number.isFinite(value) || !Number.isSafeInteger(value)) problems.push(`${where}.ids.${key} must be a finite safe integer`)
+        } else {
+          problems.push(`${where}.ids.${key} must be a string or a finite safe integer`)
+        }
+      }
+    }
   }
   if (!Array.isArray(e.labels) || e.labels.length > EVENT_LIMITS.labels || e.labels.some((label) => !line(label, EVENT_LIMITS.label) || /\s/.test(label))) {
     problems.push(`${where}.labels must be at most ${EVENT_LIMITS.labels} labels of at most ${EVENT_LIMITS.label} characters without spaces`)
@@ -1988,15 +2085,42 @@ function extraProblems(result: Record<string, unknown>, ids: ReadonlySet<string>
   }
   if (result["cost"] !== undefined) {
     const cost = result["cost"]
-    const units = plainObject(cost) ? cost["units"] : undefined
+    const record = plainObject(cost) ? cost : undefined
+    const keys = record === undefined ? [] : Object.keys(record)
+    const has = (key: string): boolean => record !== undefined && Object.hasOwn(record, key)
+    const units = record?.["units"]
     const unitsOk =
-      Array.isArray(units) &&
-      units.length <= EVENT_LIMITS.costUnits &&
-      units.every((unit) => plainObject(unit) && Object.keys(unit).every((key) => key === "per" || key === "count") && typeof unit["per"] === "string" && UNIT.test(unit["per"]) && typeof unit["count"] === "number" && Number.isInteger(unit["count"]) && unit["count"] >= 0)
-    const usd = plainObject(cost) ? cost["usd"] : undefined
-    const usdOk = usd === undefined || (typeof usd === "number" && Number.isFinite(usd) && usd >= 0)
-    if (!plainObject(cost) || Object.keys(cost).some((key) => key !== "units" && key !== "usd") || !unitsOk || !usdOk) {
-      problems.push("the result's cost must be { units: [{ per, count }], usd? }, with whole counts and a non-negative usd")
+      !has("units") ||
+      (Array.isArray(units) &&
+        units.length >= 1 &&
+        units.length <= EVENT_LIMITS.costUnits &&
+        units.every(
+          (unit) =>
+            plainObject(unit) &&
+            Object.keys(unit).length === 2 &&
+            Object.keys(unit).every((key) => key === "per" || key === "count") &&
+            typeof unit["per"] === "string" &&
+            UNIT.test(unit["per"]) &&
+            typeof unit["count"] === "number" &&
+            Number.isSafeInteger(unit["count"]) &&
+            unit["count"] >= 0,
+        ))
+    const usd = record?.["usd"]
+    const usdOk = !has("usd") || (typeof usd === "number" && Number.isFinite(usd) && usd >= 0 && usdMicrosOf(usd) !== undefined)
+    const usdMicros = record?.["usd_micros"]
+    const usdMicrosOk = !has("usd_micros") || (typeof usdMicros === "number" && Number.isSafeInteger(usdMicros) && usdMicros >= 0 && usdMicros <= MAX_USD_MICROS)
+    if (
+      record === undefined ||
+      (!has("units") && !has("usd") && !has("usd_micros")) ||
+      keys.some((key) => key !== "units" && key !== "usd" && key !== "usd_micros") ||
+      !unitsOk ||
+      !usdOk ||
+      !usdMicrosOk ||
+      (has("usd") && has("usd_micros"))
+    ) {
+      problems.push(
+        "the result's cost must be { units?: [{ per, count }], usd?, usd_micros? } with at least one non-empty measure, whole non-negative safe counts, a non-negative exact-micro usd or safe non-negative usd_micros, and not both usd and usd_micros",
+      )
     }
   }
   if (result["plugin"] !== undefined && !line(result["plugin"], 214)) problems.push("the result's plugin must be the plugin's package name or id")

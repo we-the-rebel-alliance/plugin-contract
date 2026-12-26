@@ -63,6 +63,8 @@ export interface AccessRegistration {
 export interface AccessRequest {
   readonly manifest: Manifest
   readonly options?: Readonly<Record<string, unknown>> | undefined
+  /** Local-machine MCP opt-out override; defaults to whether the manifest declares accounts. */
+  readonly localMachineMcp?: boolean | undefined
 }
 
 function sameRule(held: PermissionRule, rule: PermissionRule): boolean {
@@ -152,7 +154,7 @@ export async function applyAccess(context: AccessContext, request: AccessRequest
   if (!level.ok || !aliases.ok) {
     return { level: "all", aliases: ["default"], rules: [], problems, dispose: async () => {} }
   }
-  const rules = rulesFor(request.manifest, level.value, aliases.value)
+  const rules = rulesFor(request.manifest, level.value, aliases.value, request.localMachineMcp)
   let registration: { dispose(): Promise<void> } | undefined
   try {
     registration = (await context.agent.transform((editor) => {

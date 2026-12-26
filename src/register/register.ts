@@ -24,11 +24,74 @@ import { applyAccess, type AccessContext, type AgentLike } from "../access/agent
 import type { ResourceTokenIntegrationContext } from "../credentials.ts"
 import { installRpc, type GrantWiring, type RpcContext } from "./rpc.ts"
 import { installTools, type ToolContext } from "./tools.ts"
+import { classifyMcpCallOf, installMcpGuard, localMachineOf, type McpActionAllowance, type McpCallClassifier, type McpGuardWiring } from "./mcp-guard.ts"
 import { prepare, type BusReader, type CallEnvironment, type HostPrincipalSource } from "./invoke.ts"
 import type { HandlerTable } from "./handlers.ts"
 import { createRegisterTelemetry, type TelemetryWiring } from "./telemetry.ts"
+import { defaultExecutionPath, openExecutionJournal, type ExecutionJournal } from "../execution.ts"
+import type { HostCapability, HostExecutionProvider, HostInvocationMetadata, HostInvocationRequest } from "../internal/execution/host.ts"
 import { assertPluginName, type Bus } from "../bus.ts"
 import { createBus } from "../bus/writer.ts"
+
+export type { HostCapability, HostInvocationMetadata, HostInvocationRequest } from "../internal/execution/host.ts"
+
+/**
+ * A private host-side registrar closure created at construction. It carries the host-controlled capability in its
+ * closure and performs the actual registration callback itself; there is no public install-on-context step and public
+ * `register` never consults a context, symbol, option or wiring key for authority.
+ */
+export interface HostRegistration {
+  /** The trusted loader invokes this actual registration callback with the plugin's context, manifest and handlers. */
+  register(context: RegisterContext, manifest: Manifest, handlers: HandlerTable, wiring?: RegisterWiring): Promise<Registration>
+}
+
+/**
+ * Bundle-specific registrar factory for a trusted loader. The capability is captured privately in the returned
+ * closure; it is never installed on a context or exposed through plugin user configuration. Existing plugin imports of
+ * public `register` remain unprivileged and refuse protected calls unless the loader controls this callback explicitly.
+ */
+export function createHostRegistration(capability: HostCapability): HostRegistration {
+  if (typeof capability !== "object" || capability === null || Array.isArray(capability)) {
+    throw new Error("OPTIONS_INVALID: createHostRegistration needs a host-controlled capability object. Next step: pass { execution, authenticateInvocation } from the trusted loader.")
+  }
+  const execution = capability.execution
+  if (execution !== undefined) {
+    if (typeof execution !== "object" || execution === null || typeof (execution as HostExecutionProvider).authorize !== "function" || (execution as HostExecutionProvider).journal === undefined) {
+      throw new Error("OPTIONS_INVALID: the host registration execution capability needs a provider with a durable journal and authorize function. Next step: create it with createHostExecution in the host.")
+    }
+    if (execution.measure !== undefined && typeof execution.measure !== "function") {
+      throw new Error("OPTIONS_INVALID: the host execution measurement capability measure must be a function. Next step: supply trusted independent host measurement for spending actions.")
+    }
+    if (execution.measurementAvailable !== undefined && typeof execution.measurementAvailable !== "function") {
+      throw new Error("OPTIONS_INVALID: the host execution measurementAvailable capability must be a function. Next step: supply a boolean preflight availability check for spending actions.")
+    }
+  }
+  const authenticateInvocation = capability.authenticateInvocation
+  if (authenticateInvocation !== undefined && typeof authenticateInvocation !== "function") {
+    throw new Error("OPTIONS_INVALID: the host registration authenticateInvocation capability must be a function. Next step: authenticate each RPC invocation from host-controlled metadata.")
+  }
+  if (execution === undefined && authenticateInvocation === undefined) {
+    throw new Error("OPTIONS_INVALID: the host registration capability names no execution provider or invocation authenticator. Next step: pass the host-controlled capability from the trusted loader.")
+  }
+  const checked: HostCapability = Object.freeze({
+    ...(execution === undefined
+      ? {}
+      : {
+          execution: Object.freeze({
+            journal: execution.journal,
+            authorize: execution.authorize.bind(execution),
+            ...(execution.measure === undefined ? {} : { measure: execution.measure.bind(execution) }),
+            ...(execution.measurementAvailable === undefined ? {} : { measurementAvailable: execution.measurementAvailable.bind(execution) }),
+          }),
+        }),
+    ...(authenticateInvocation === undefined ? {} : { authenticateInvocation: authenticateInvocation.bind(capability) }),
+  })
+  return Object.freeze({
+    register(context: RegisterContext, manifest: Manifest, handlers: HandlerTable, wiring: RegisterWiring = {}): Promise<Registration> {
+      return registerWithCapability(context, manifest, handlers, wiring, checked)
+    },
+  })
+}
 
 /** The plugin context the register needs: `ctx`, as OpenCode passes it to `setup`, narrowed structurally. */
 export interface RegisterContext {
@@ -44,11 +107,38 @@ export interface RegisterContext {
   readonly principal?: HostPrincipalSource | undefined
 }
 
+/** The durable execution journal wiring: explicit path or shared journal, package name, clock and recovery. */
+export interface ExecutionWiring {
+  /** A journal opened by the caller (shared with the host adapter or tests); the register does not close it. */
+  readonly journal?: ExecutionJournal | undefined
+  /** SQLite file path. Default `<data root>/opencode/plugin-data/<name>/execution.sqlite`; never in memory. */
+  readonly path?: string | undefined
+  /** The package name recorded in each execution binding. Default the grant audience, else the plugin name. */
+  readonly package?: string | undefined
+  readonly now?: (() => number) | undefined
+  readonly planTtlMs?: number | undefined
+  readonly resultMaxBytes?: number | undefined
+  readonly tombstoneMs?: number | undefined
+  readonly workerId?: string | undefined
+  /** Fence prior claimants at setup. Default true for a journal the register opens itself. */
+  readonly recover?: boolean | undefined
+}
+
 /** What a plugin may wire into the register beyond the host context: the action-grant verifier and the event log. */
 export interface RegisterWiring {
   readonly grant?: GrantWiring | undefined
   /** The local event log and its source; the host's path when it gives one. */
   readonly telemetry?: TelemetryWiring | undefined
+  /** The durable execution journal for plans and actions; default opens the plugin's durable SQLite file. */
+  readonly execution?: ExecutionWiring | undefined
+  /** Vendor MCP tool guard wiring: action-backed route allowance, local-machine opt-in and per-call classifier. */
+  readonly mcpGuard?: McpGuardWiring | McpActionAllowance | undefined
+  /** Alias of `mcpGuard`. */
+  readonly mcpAllowance?: McpGuardWiring | McpActionAllowance | undefined
+  /** Explicit local-machine opt-in; overrides `manifest.plugin.localMachine`. Never inferred from missing accounts. */
+  readonly localMachine?: boolean | undefined
+  /** Per-call vendor MCP tool classifier, also accepted inside `mcpGuard`. */
+  readonly classifyMcpCall?: McpCallClassifier | undefined
 }
 
 /** The live registration: the bus over it, and disposing it removes the tools, the RPC id and the rules. */
@@ -110,8 +200,17 @@ const SPOOFED_PRINCIPAL_KEYS = [
   "ask",
 ] as const
 
+const HOST_CAPABILITY_KEYS = ["hostCapability", "hostRegistration", "hostExecution", "authenticateInvocation"] as const
+
 function assertNoSpoofedPrincipal(name: string, wiring: RegisterWiring): void {
   const rawWiring = wiring as unknown as Record<string, unknown>
+  for (const key of HOST_CAPABILITY_KEYS) {
+    if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== undefined) {
+      throw new Error(
+        `OPTIONS_INVALID: ${name} cannot pass ${key} in register wiring; only a trusted host loader controls the registrar callback. Next step: remove ${key} and have the loader call createHostRegistration({ execution, authenticateInvocation }).register(ctx, manifest, handlers, wiring).`,
+      )
+    }
+  }
   for (const key of SPOOFED_PRINCIPAL_KEYS) {
     if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== undefined) {
       throw new Error(
@@ -139,22 +238,87 @@ function assertNoSpoofedPrincipal(name: string, wiring: RegisterWiring): void {
  * one RPC registration, and every handler call carries it as `call.bus`.
  */
 export async function register(context: RegisterContext, manifest: Manifest, handlers: HandlerTable, wiring: RegisterWiring = {}): Promise<Registration> {
+  return registerWithCapability(context, manifest, handlers, wiring, undefined)
+}
+
+async function registerWithCapability(
+  context: RegisterContext,
+  manifest: Manifest,
+  handlers: HandlerTable,
+  wiring: RegisterWiring,
+  hostCapability: HostCapability | undefined,
+): Promise<Registration> {
   manifest = MANIFEST_SCHEMA.parse(manifest)
   const name = manifest.plugin.name
   assertPluginName(name)
   assertNoSpoofedPrincipal(name, wiring)
   const options = context.options ?? {}
   const accounts = accountsFor(manifest, options)
-  const access = await applyAccess(context, { manifest, options })
+  const localMachine = localMachineOf(manifest, wiring)
+  const access = await applyAccess(context, { manifest, options, localMachineMcp: localMachine })
   if (access.problems.length > 0) {
     await access.dispose()
     throw new Error(access.problems.join("\n"))
   }
-  return withCleanup([() => access.dispose()], async () => {
+  let journal: ExecutionJournal | undefined
+  let ownsJournal = false
+  const hostExecution: HostExecutionProvider | undefined = hostCapability?.execution
+  const closeJournal = () => {
+    if (ownsJournal) journal?.close()
+  }
+  try {
+    if (hostExecution !== undefined) {
+      if (wiring.execution?.journal !== undefined && wiring.execution.journal !== hostExecution.journal) {
+        throw new Error(`OPTIONS_INVALID: ${name} cannot use another execution journal than the host-installed one. Next step: remove execution.journal and let the host provider own the shared journal.`)
+      }
+      if (wiring.execution?.path !== undefined && wiring.execution.path !== hostExecution.journal.path) {
+        throw new Error(`OPTIONS_INVALID: ${name} cannot use another execution path than the host-installed one. Next step: remove execution.path and let the host provider own the shared journal.`)
+      }
+      journal = hostExecution.journal
+    } else if (wiring.execution?.journal !== undefined) {
+      journal = wiring.execution.journal
+    } else {
+      journal = openExecutionJournal({
+        path: wiring.execution?.path ?? defaultExecutionPath(name),
+        ...(wiring.execution?.now === undefined ? {} : { now: wiring.execution.now }),
+        ...(wiring.execution?.planTtlMs === undefined ? {} : { planTtlMs: wiring.execution.planTtlMs }),
+        ...(wiring.execution?.resultMaxBytes === undefined ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes }),
+        ...(wiring.execution?.tombstoneMs === undefined ? {} : { tombstoneMs: wiring.execution.tombstoneMs }),
+        ...(wiring.execution?.workerId === undefined ? {} : { workerId: wiring.execution.workerId }),
+      })
+      ownsJournal = true
+    }
+    if (wiring.execution?.recover === true || (ownsJournal && wiring.execution?.recover !== false)) journal.recover()
+  } catch (error) {
+    closeJournal()
+    await access.dispose().catch(() => undefined)
+    throw error
+  }
+  if (journal === undefined) throw new Error(`OPTIONS_INVALID: ${name} could not open its execution journal. Next step: pass a durable execution path.`)
+  const executionJournal = journal
+  const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name
+  return withCleanup([() => { closeJournal(); return Promise.resolve() }, () => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry)
     const toolList = context.tool.list
     const hostTools = toolList === undefined ? undefined : () => toolList.call(context.tool)
-    const environment: CallEnvironment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal, hostTools)
+    const environment: CallEnvironment = prepare(
+      manifest,
+      handlers,
+      accounts,
+      access,
+      async () => (await context.agent.list()).data,
+      telemetry,
+      wiring.telemetry,
+      options,
+      context.integration,
+      context.principal,
+      hostTools,
+      executionJournal,
+      executionPackage,
+      hostExecution,
+      hostCapability?.authenticateInvocation,
+      localMachine,
+    )
     // The RPC registration comes first: the bus wraps its events emitter, and every door reads the one writer. The
     // reader is filled before `register` returns, and no door can run before `setup` returns.
     let bus!: Bus
@@ -163,15 +327,26 @@ export async function register(context: RegisterContext, manifest: Manifest, han
     bus = createBus(name, rpc)
     return withCleanup([() => rpc.dispose()], async () => {
       const tools = await installTools(context, environment, writer)
-      return {
-        name,
-        bus,
-        async dispose() {
-          await rpc.dispose().catch(() => undefined)
-          await tools.dispose().catch(() => undefined)
-          await access.dispose().catch(() => undefined)
-        },
-      }
+      return withCleanup([() => tools.dispose()], async () => {
+        const classifyMcpCall = classifyMcpCallOf(wiring)
+        const mcpGuard = await installMcpGuard(context, manifest, accounts, {
+          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+          accessLevel: access.level,
+          localMachine,
+          ...(classifyMcpCall === undefined ? {} : { classifyMcpCall }),
+        })
+        return {
+          name,
+          bus,
+          async dispose() {
+            await mcpGuard.dispose().catch(() => undefined)
+            await rpc.dispose().catch(() => undefined)
+            await tools.dispose().catch(() => undefined)
+            await access.dispose().catch(() => undefined)
+            closeJournal()
+          },
+        }
+      })
     })
   })
 }

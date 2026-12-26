@@ -36,6 +36,8 @@ export interface AccessRegistration {
 export interface AccessRequest {
     readonly manifest: Manifest;
     readonly options?: Readonly<Record<string, unknown>> | undefined;
+    /** Local-machine MCP opt-out override; defaults to whether the manifest declares accounts. */
+    readonly localMachineMcp?: boolean | undefined;
 }
 /**
  * The rules with `additions` inserted after the base allow and before the agent's own rules. An addition the agent

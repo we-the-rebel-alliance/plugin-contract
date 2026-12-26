@@ -22,13 +22,13 @@ export function manifest(over: Partial<Manifest> = {}): Manifest {
       summary: "Acme messages, channels and sends.",
       vendor: { id: "acme", name: "Acme Inc.", domain: "acme.test" },
       icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
-      host: { opencode: "2.6.6", tested: ["2.6.6"] },
+      host: { opencode: "2.6.7", tested: [] },
     },
     options: {
       type: "object",
       properties: {
         access: { type: "string", enum: ["all", "ask-changes", "read-only"], default: "all", description: "How much the plugin's methods may do." },
-        allowUntestedHost: { type: "boolean", default: false, description: "Reserved. The beta requires OpenCode 2.6.6." },
+        allowUntestedHost: { type: "boolean", default: false, description: "Reserved. The beta requires OpenCode 2.6.7." },
       },
       required: [],
     },
@@ -68,7 +68,7 @@ export interface PluginDir {
 export function pluginDir(name = "acme", over: Partial<Manifest> = {}): PluginDir {
   const dir = mkdtempSync(join(tmpdir(), `plugin-kit-${name}-`))
   const value = manifest({ ...over, plugin: { ...manifest().plugin, name, ...(over.plugin ?? {}) } })
-  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: `@we-the-rebel-alliance/${name}-plugin`, version: "0.0.0", private: true, type: "module", repository: { url: `git+https://github.com/we-the-rebel-alliance/${name}-plugin.git` }, capabilities: value }, null, 2)}\n`)
+  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: `@we-the-rebel-alliance/${name}-plugin`, version: "0.0.0-beta", private: true, type: "module", repository: { url: `git+https://github.com/we-the-rebel-alliance/${name}-plugin.git` }, capabilities: value }, null, 2)}\n`)
   mkdirSync(join(dir, "assets"), { recursive: true })
   writeFileSync(join(dir, "assets", "icon.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n")
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }

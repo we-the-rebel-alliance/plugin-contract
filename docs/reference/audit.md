@@ -40,7 +40,11 @@ const markdown = renderAuditReport(report) // the report as Markdown for an audi
 
 - **Per plugin:** its package, version and manifest hash, and the access level the person has for it.
 - **Every source:** its id, reading method, declared operations, whether that method takes an account, whether it reads
-  personal content, and its cost.
+  personal content, and its cost. A `metered` source without units renders as `metered: unit price unknown`, never as
+  free or zero; the audit schema enforces the same `free`, `billed` and `metered` units rules and the same positive,
+  safe and exact USD micro price bounds as the manifest schema and published `capabilities.json`.
+  Paid detail and probe routes are refused for a paid source; the audit cost is the manifest declaration, not a usage
+  proof.
 - **Every action:** its id, preview and commit methods, the operations those methods declare, and its confirmation rule.
   A non-`local` action always needs the person's confirmation; a `local` one may carry it.
 - **Every method:** its class, its own declared `effect` when it has one, and what the access level gives it: `runs`,

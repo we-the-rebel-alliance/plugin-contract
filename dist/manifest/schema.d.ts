@@ -37,6 +37,7 @@ export declare function consentProjection(capabilities: unknown): {
         name: string;
         vendor: import("./types.js").Vendor;
         host: import("./types.js").HostRange;
+        localMachine?: true | undefined;
     };
     sources: ({
         kind: "events";

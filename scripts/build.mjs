@@ -34,10 +34,25 @@ const result = await build({
   logLevel: "warning",
   banner: { js: `// ${pkg.name} ${pkg.version}. Built by scripts/build.mjs; do not edit.` },
 })
+// The disposable conformance host worker is not a package export, but ships beside dist/ so the packaged host can
+// spawn it from a bare install. It is one self-contained ESM file importing only node: built-ins.
+const workerResult = await build({
+  entryPoints: [join(root, "src", "internal", "host", "worker-entry.ts")],
+  outfile: join(dist, "internal", "host", "worker-entry.js"),
+  bundle: true,
+  splitting: false,
+  format: "esm",
+  platform: "node",
+  target: "node22",
+  legalComments: "none",
+  metafile: true,
+  logLevel: "warning",
+  banner: { js: `// ${pkg.name} ${pkg.version}. Built by scripts/build.mjs; do not edit.` },
+})
 
 // The notices of every bundled package, from the files esbuild read.
 const bundled = new Set()
-for (const input of Object.keys(result.metafile.inputs)) {
+for (const input of [...Object.keys(result.metafile.inputs), ...Object.keys(workerResult.metafile.inputs)]) {
   const match = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input)
   if (match) bundled.add(match[1])
 }

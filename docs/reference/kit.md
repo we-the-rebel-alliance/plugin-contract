@@ -25,8 +25,8 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
-| `hosts` | the OpenCode release matrix: `[2.6.6]` | `--json` |
-| `release <version>` | checks, then a local 0.0.x tag; CI publishes the GitHub release | `--dry-run`, `--json` |
+| `hosts` | the OpenCode release matrix: `[2.6.7]` | `--json` |
+| `release <version>` | checks, then a local `beta-v0.0.N` tag for `0.0.N-beta`; CI publishes the prerelease | `--dry-run`, `--json` |
 | `supported` | this plugin's row for `SUPPORTED.md` | `--wave <name>`, `--status <state>`, `--json` |
 | `forbidden` | app identifiers, `main`-branch links, secrets and real emails in verified grant cases | `--json` |
 | `friction` | summarise local `$XDG_DATA_HOME/opencode/plugin-data/<plugin>/events.jsonl` spools without PII | `--json` |
@@ -40,10 +40,23 @@ contains the kit: the kit is a devDependency, never part of a plugin's server bu
 
 `check` makes one `runConformance(pluginDir, { hosts? })` call. It covers T0, the declaration and options, the recorded
 sources and accounts, the bus and status, actions, grants, the RPC confirmation, T1 on the exact beta target,
-the catalogue test `T1.telemetry`, and an unsupported host's clean
-`HOST_UNTESTED` refusal. `--host` replaces the target list. `conformance` prints the same report with `--host` and
+the catalogue test `T1.telemetry`, `effect: ask`/`deny`, read-class commits, and an untested host's
+start-and-report-untested check (a plugin that refuses it is `T1.untested-host`). `--host` replaces the target list. `conformance` prints the same report with `--host` and
 `--record` passed through. The kit adds only the required doc-file set, the contract links in `AGENTS.md`, the forbidden
 scan and `KIT_BUNDLED` around it.
+
+The CLI does not accept a fixture path or import fixture code. A provider-dependent plugin (declaring `egress` hosts or
+mutating MCP rows) fails clearly with `T1.synthetic-fixture` until the plugin's own programmatic test calls
+`runConformance(dir, { fixture: syntheticProviderFixture({ ... }) })` or `t1(dir, "2.6.7", { fixture })`, supplying
+simulated provider state, inputs, accounts/profiles, synthetic credentials, fake asks, exact `expectedEffects`
+operation/account/target and independent `state` path/identity before/after transition for every mutation, and measured
+effects. Empty
+`accounts.aliases` or empty options never silently fake planning or account probes. Each host run executes in a fresh
+disposable child process: synthetic environment credentials and fetch/network guards live only there, the plugin is
+imported after the guards are installed (so captured fetch and other clients are contained), parent process state is
+never mutated, and early failures kill the child. The unsupported `2.7.0` run is a simulated `app.version` inside the
+embedded 2.6.7 SDK host, not a real release; embedded SDK proofs (including the mock MCP backend) are not a stock-binary
+or cold installed-package proof.
 
 A link in `AGENTS.md` to `https://github.com/we-the-rebel-alliance/plugin-contract/blob/<branch>/<path>` must name a file
 the contract ships under `docs/`. The kit compares it with the list `scripts/build.mjs` writes into
@@ -157,26 +170,30 @@ pull request; a local one is checked when it exists.
 
 ### `release`
 
-`release <version>` releases only the `0.0.x` line (contract §17). It:
+`release <version>` releases only the exact beta line `0.0.N-beta` (contract §17). It:
 
 1. reads `package.json` first: a package with no `capabilities` is not a plugin, so it refuses with `KIT_NOT_A_PLUGIN` and
-   names `scripts/release.mjs`, the script this contract itself releases through; otherwise it runs `check`, and writes
-   nothing when an error is found;
-2. requires the release to be prepared, not prepares it: `package.json` must already say the version, and `CHANGELOG.md`
-   must already carry its `## [<version>]` section;
+   names `scripts/stage-release.mjs`, the separate script this contract itself stages beta candidates through;
+   otherwise it runs `check`, and writes nothing when an error is found;
+2. requires the release to be prepared, not prepares it: `package.json` must already say the beta version, the root
+   version in `package-lock.json` when present must agree, and `CHANGELOG.md` must already carry its `## [<version>]`
+   section;
 3. refuses unless the branch is `master`, `git status --porcelain` is empty, and `HEAD` equals `origin/master` after a
    fetch;
-4. creates the annotated tag `v<version>` locally.
+4. creates the annotated tag `beta-v0.0.N` locally.
 
-It never edits a release file, pushes or publishes. Pushing the tag is the owner's step; CI publishes the GitHub release
-on that tag (plugin standard §9). `--dry-run` runs the checks and guards and prints the plan without writing a tag. The
-command refuses a tag that already exists instead of moving it.
+It never edits a release file, pushes or publishes. The trusted release gate controls publication; no beta
+tag-triggered workflow builds or publishes from this repository. `--dry-run` runs the checks and guards and prints the
+plan without writing a tag. The command refuses a tag that already exists instead of moving it. Legacy `v` tags and
+aliases are refused.
 
 `supported` prints one row for the data-source table in `SUPPORTED.md`, with the repository, tag, account mechanism,
-sources, write classes, signals, suggested cadence, wave and status. The tag is `v<version>` from the plugin's
-`package.json`, and `none` when it has no version. `Wave` and `Status` are decisions rather than manifest data, so they are
-flags; the defaults are `none` and `supported`. `supportedCells` and `supportedRow` build the same row for a program, such
-as the check that compares every matrix row with its plugin's manifest.
+sources, write classes, signals, suggested cadence, wave and status. The tag is `beta-v0.0.N` for the plugin's exact beta
+`package.json` version, and `none` when it has no version. Historical v1 row rendering keeps `v<version>` for the frozen
+legacy matrix. A malformed version is refused with `KIT_VERSION`. `Wave` and `Status` are decisions rather than manifest
+data, so they are flags; the defaults are `none` and `supported`. `supportedCells` and `supportedRow` build the same row
+for a program, such as the check that compares every matrix row with its plugin's manifest. The canonical release reader,
+staged pins, bundles and receipts are in [release](release.md).
 
 ## The host harness
 
@@ -191,7 +208,20 @@ The harness handles the six OpenCode 2.4 behaviours in plugin standard §8. Each
 
 1. **Background activation.** `createHost({ directory, version, pluginId })` loads the plugin into the real embedded
    `@opencode/sdk` host, prompts a session so the plugin activates, and waits with a bound before the first RPC. A
-   timeout is `HOST_TIMEOUT`, with the bound and a next step, instead of a hang.
+   timeout is `HOST_TIMEOUT`, with the bound and a next step, instead of a hang. Passing `fixture` (a trusted
+   `syntheticProviderFixture(...)` value) plus `manifest` adds simulated provider state, a fake OpenCode integration
+   connection and credential, a fake permission-ask responder, measured effects and a controlled mock MCP backend;
+   `HostRun.synthetic`, `HostRun.promptedAsks` and `HostRun.providerRefusals` expose what happened. Every host runs in a
+   fresh disposable child process over explicit IPC controls; the parent never mutates its own environment or `fetch`.
+   The child gets a minimal allowlist environment (no `NODE_OPTIONS`, proxy variables, credentials or parent `HOME`/`TMP`)
+   and fresh empty disposable `HOME`, temp and XDG directories removed after exit. It installs the fetch guard before
+   importing the plugin and blocks `node:net`, `http`, `https`, `http2`, `tls`, `dgram`, `dns`, `WebSocket` and
+   `child_process` with `NETWORK_DISABLED`, so a captured `fetch` reference sees the guard and other network clients
+   cannot escape. IPC command sends treat a `false` send result as backpressure, enforce a bounded response deadline,
+   and leave failed or unknown delivery uncertain without re-dispatch. Without a trusted fixture, plugin provider `fetch`
+   calls are refused locally and never reach the network; the embedded SDK's own model-catalogue and local-model probes
+   receive an immediate local 404. The child is killed on startup timeout or early failure, and closes over IPC before
+   exiting.
 2. **The embedded `@opencode/sdk` host never runs automations.** `createAutomation({ kind: "sdk" }, api, spec)` answers
    `{ status: "skipped" }` and does not call the API; `{ kind: "server" }` creates one, and a test on the embedded host
    that supplies its own scheduler passes `{ allowScheduler: true }`.
@@ -209,7 +239,7 @@ The harness handles the six OpenCode 2.4 behaviours in plugin standard §8. Each
    never loses one.
 
 The harness's types are structural, so a published declaration names no host package (`npm run check:dist`). A type test
-passes the real 2.6.6 `Tool.Context`, `Mcp.ServerConfig`, `experimental.automation.create` and `experimental.automation.run` to the harness and lets
+passes the real 2.6.7 `Tool.Context`, `Mcp.ServerConfig`, `experimental.automation.create` and `experimental.automation.run` to the harness and lets
 TypeScript prove the fit.
 
 `HostRun.assert({ sessionID, action, resources })` runs one action through the real `ctx.permission.assert` and answers
@@ -246,6 +276,7 @@ is how this package's tests run every command without a network or a repository.
 | `defaultPluginDataDir`, `formatFrictionSummary`, `summarizeFriction`, `FrictionCluster`, `FrictionSummary`, `RefusalCluster` | local PII-free spool summary for `plugin.refused@1` and `tool.friction@1` |
 | `redactText`, `redactValue` | the fixture redaction `record` applies |
 | `KIT_BUNDLE_MARKER` | the marker that catches the kit bundled into a plugin |
-| `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.6.6 host harness |
-| `ActivationOptions`, `AssertResult`, `AutomationAction`, `AutomationApi`, `AutomationClient`, `AutomationHost`, `AutomationResult`, `AutomationRunResult`, `AutomationSpec`, `AutomationTrigger`, `CodeModeHarness`, `CodeModeSession`, `HostKind`, `HostOptions`, `HostRun`, `McpConnection`, `McpProtocol`, `McpServerConfig`, `McpTransport`, `ToolCall`, `ToolCallInput`, `ToolCallLike`, `TurnEvent` | the harness's structural types |
+| `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.6.7 host harness |
+| `syntheticProviderFixture`, `isTrustedSyntheticFixture` | the trusted programmatic synthetic provider fixture, also exported from `./conformance` |
+| `ActivationOptions`, `AssertResult`, `AutomationAction`, `AutomationApi`, `AutomationClient`, `AutomationHost`, `AutomationResult`, `AutomationRunResult`, `AutomationSpec`, `AutomationTrigger`, `CodeModeHarness`, `CodeModeSession`, `HostKind`, `HostOptions`, `HostRun`, `InvokeMcpInput`, `McpConnection`, `McpProtocol`, `McpServerConfig`, `McpTransport`, `PromptedAsk`, `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition`, `ToolCall`, `ToolCallInput`, `ToolCallLike`, `TurnEvent` | the harness's structural types |
 | `Git`, `GitResult`, `Io` | the git and output calls `main` takes |

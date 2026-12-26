@@ -12,6 +12,9 @@ import { shortfallOf } from "./shortfall.ts"
 export const FAILURE_CODES = ERROR_CODES
 export type FailureCode = ErrorCode
 
+/** Bounded reconciliation-only guidance after a dispatch whose persisted outcome is unconfirmed. */
+export const RECONCILIATION_NEXT = "Do not retry automatically. Reconcile the outcome from the provider, then use an authorised status lookup before deciding."
+
 /** A read that did not happen, or whose answer was refused. */
 export interface ReadFailure {
   readonly code: FailureCode

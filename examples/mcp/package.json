@@ -15,7 +15,7 @@
       "summary": "Channels, threads and direct messages from Trellis, with the vendor's MCP tools passed through.",
       "vendor": { "id": "trellis", "name": "Trellis", "domain": "trellis.example.com" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": "2.6.6", "tested": [] }
+      "host": { "opencode": "2.6.7", "tested": [] }
     },
     "accounts": {
       "via": "mcp",
@@ -35,7 +35,7 @@
             "additionalProperties": false
           }
         },
-        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.6." }
+        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.7." }
       },
       "additionalProperties": false
     },

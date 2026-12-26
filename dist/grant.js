@@ -2,8 +2,9 @@
 import {
   GRANT_CODES,
   signGrant,
-  verifyGrant
-} from "./chunks/chunk-5CW3WLJK.js";
+  verifyGrant,
+  verifyGrantProof
+} from "./chunks/chunk-XXV77R3A.js";
 import {
   DEFAULT_CLOCK_SKEW_SEC,
   DEFAULT_MAX_LIFETIME_SEC,
@@ -19,8 +20,9 @@ import {
   canonicalJson,
   canonicalScope,
   digestInput
-} from "./chunks/chunk-ESRZ32FY.js";
-import "./chunks/chunk-LM4KVT5S.js";
+} from "./chunks/chunk-KM62YD5A.js";
+import "./chunks/chunk-PYAQTP2I.js";
+import "./chunks/chunk-7PLP6LTO.js";
 export {
   DEFAULT_CLOCK_SKEW_SEC,
   DEFAULT_MAX_LIFETIME_SEC,
@@ -38,5 +40,6 @@ export {
   canonicalScope,
   digestInput,
   signGrant,
-  verifyGrant
+  verifyGrant,
+  verifyGrantProof
 };

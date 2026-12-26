@@ -1,7 +1,7 @@
 # Installation
 
 `plugin-contract` is a TypeScript package with no runtime dependencies. Node 22 or later runs it. The conformance host
-needs Node 24 or Bun, and OpenCode 2.6.6 is its target host.
+needs Node 24 or Bun, and OpenCode 2.6.7 is its target host.
 
 The package is published as GitHub release tags, not to npm. Pin the exact tag you test. The beta commands below apply after publication. Keep v1 consumers on their separate installed release line.
 

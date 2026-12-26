@@ -56,6 +56,8 @@ export interface GrantRequest {
     /** The longest lifetime a grant may claim, in seconds. Default 60, at most 300. */
     readonly maxLifetimeSec?: number;
 }
+/** Everything the plugin needs to verify a grant except the store that spends it. */
+export type GrantProofRequest = Omit<GrantRequest, "store">;
 /** Every way a grant can be refused. Each one is a test in `test/grant.test.ts`, and each maps to `GRANT_INVALID`. */
 export type GrantCode = "GRANT_REQUEST_INVALID" | "GRANT_MALFORMED" | "GRANT_UNSUPPORTED_ALGORITHM" | "GRANT_KEY_UNKNOWN" | "GRANT_SIGNATURE_INVALID" | "GRANT_CLAIMS_INVALID" | "GRANT_ACTION_DISALLOWED" | "GRANT_ACTION_MISMATCH" | "GRANT_AUDIENCE_MISMATCH" | "GRANT_CONSUMER_MISMATCH" | "GRANT_CAPABILITY_MISMATCH" | "GRANT_ACCOUNT_MISMATCH" | "GRANT_SCOPE_MISMATCH" | "GRANT_MANIFEST_MISMATCH" | "GRANT_DIGEST_MISMATCH" | "GRANT_INPUT_INVALID" | "GRANT_NOT_YET_VALID" | "GRANT_LIFETIME_INVALID" | "GRANT_EXPIRED" | "GRANT_CONFIRMATION_REQUIRED" | "GRANT_CONFIRMATION_INVALID" | "GRANT_REPLAYED" | "GRANT_STORE_UNAVAILABLE";
 /** Every refusal code, in alphabetical order. */
@@ -96,3 +98,9 @@ export type GrantOutcome = GrantSuccess | GrantFailure;
  * first time.
  */
 export declare function verifyGrant(request: GrantRequest): Promise<GrantOutcome>;
+/**
+ * Verifies every grant binding, the time window, the input digest and the confirmation rule without spending the
+ * grant. A door that records its own execution intent atomically with single use calls this, then claims the verified
+ * claims' `jti` in the same durable transaction as its execution record. A refusal writes nothing anywhere.
+ */
+export declare function verifyGrantProof(request: GrantProofRequest): Promise<GrantOutcome>;

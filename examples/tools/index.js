@@ -9,11 +9,15 @@ const manifest = pkg.capabilities
 
 export default {
   id: manifest.plugin.name,
-  async setup(context) {
+  async setup(context, hostRegister) {
     assertHost(context, manifest)
 
     const handlers = createHandlers({ manifest, version: pkg.version, hostVersion: context.app.version })
-    const registration = await register(context, manifest, handlers)
+    // A trusted managed loader may pass its registration callback; a stock host passes none, so the plugin uses
+    // public `register`, which never installs host authority itself.
+    const registration = hostRegister === undefined
+      ? await register(context, manifest, handlers)
+      : await hostRegister(context, manifest, handlers)
     return () => registration.dispose()
   },
 }

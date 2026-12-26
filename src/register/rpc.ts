@@ -3,17 +3,21 @@
  */
 import { randomUUID } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
-import { methodAction, type AccessLevel } from "../access.ts"
+import { isMutatingMethod, methodAction, type AccessLevel } from "../access.ts"
 import { SHORTFALL_FIXES } from "../accounts.ts"
 import { busEvents } from "../bus.ts"
-import { verifyGrant, type GrantKeys, type GrantScope, type GrantStore } from "../grant.ts"
+import { verifyGrantProof, type GrantClaims, type GrantKeys, type GrantScope } from "../grant.ts"
+import { confirmationRule } from "../execution.ts"
 import type { JsonSchema } from "../manifest.ts"
-import { callEffect, gate } from "./assertions.ts"
+import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
 import { attachInputProblem, declined, inputProblemOf, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
+import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, prepareCall, recordCallOutcome, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, releaseFreshAskScope, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
 import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 import { validate } from "./validate.ts"
+import type { HostInvocationMetadata } from "../internal/execution/host.ts"
+import type { McpPermissionEvaluation } from "./mcp-guard.ts"
 
 const FAILED = {
   type: "object",
@@ -39,7 +43,8 @@ const FAILED = {
 export interface GrantWiring {
   readonly keys: GrantKeys
   readonly audience: string
-  readonly store: GrantStore
+  /** Unused when the execution journal records single use atomically; kept only for callers that still pass it. */
+  readonly store?: import("../grant.ts").GrantStore | undefined
   readonly scope?: GrantScope
   readonly now?: () => number
 }
@@ -67,11 +72,12 @@ export interface RpcContext {
       readonly action: string
       readonly resources: readonly string[]
       readonly save?: readonly string[]
+      readonly metadata?: Readonly<Record<string, unknown>>
       readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
     }): Promise<void>
     hook(
       name: "evaluate",
-      callback: (event: { effect: "allow" | "deny" | "ask"; source?: { readonly id: string } }) => void | Promise<void>,
+      callback: (event: McpPermissionEvaluation) => void | Promise<void>,
     ): Promise<{ dispose(): Promise<void> }>
     list?(input: { readonly sessionID: string }): Promise<readonly { readonly id: string; readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string } | undefined }[]>
     reply?(input: { readonly sessionID: string; readonly requestID: string; readonly decision: "reject"; readonly message?: string | undefined }): Promise<void>
@@ -133,9 +139,20 @@ function grantAct(environment: CallEnvironment, entry: MethodEntry): string {
   return owners[0]?.id ?? methodAction(environment.name, entry.name)
 }
 
-function grantActions(environment: CallEnvironment): Readonly<Record<string, "required">> {
-  const actions: Record<string, "required"> = {}
-  for (const entry of environment.entries) if (entry.item.class !== "read") actions[grantAct(environment, entry)] = "required"
+function requiresExplicitConfirmation(environment: CallEnvironment, entry: MethodEntry): boolean {
+  if (entry.item.effect === "ask" || entry.item.effect === "deny") return true
+  const source = environment.manifest.sources.find((candidate) => candidate.method === entry.name)
+  return source !== undefined && (source.cost.class === "metered" || source.cost.class === "billed")
+}
+
+function grantActions(environment: CallEnvironment): Readonly<Record<string, "required" | "optional">> {
+  const actions: Record<string, "required" | "optional"> = {}
+  for (const entry of environment.entries) {
+    // Every declared method, including optional-confirmation reads and action commits, is named here so a supplied
+    // grant always enters the verifier under its own rule; it is never silently ignored on the read path.
+    const rule = requiresExplicitConfirmation(environment, entry) ? "required" : confirmationRule(environment.manifest, entry.name)
+    actions[grantAct(environment, entry)] = rule
+  }
   return actions
 }
 
@@ -166,6 +183,7 @@ export async function rulesOf(context: RulesContext, sessionID: string): Promise
 interface Verified {
   readonly ok: true
   readonly account: string
+  readonly claims: GrantClaims
 }
 interface Unverified {
   readonly ok: false
@@ -174,12 +192,11 @@ interface Unverified {
 }
 type Verdict = Verified | Unverified
 
-async function verify(environment: CallEnvironment, wiring: GrantWiring, request: Record<string, unknown>, entry: MethodEntry, account: string): Promise<Verdict> {
+async function verify(environment: CallEnvironment, wiring: GrantWiring, request: Record<string, unknown>, entry: MethodEntry, account: string, consumer: string): Promise<Verdict> {
   const token = request["grant"]
   if (typeof token !== "string" || token === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant is not a token", "Pass the grant the host signed, or use a permission ask."), code: "GRANT_MALFORMED" }
-  const consumer = request["consumer"]
-  if (typeof consumer !== "string" || consumer === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant names no consumer", "Pass the consumer the grant was issued to."), code: "GRANT_CLAIMS_INVALID" }
-  const checked = await verifyGrant({
+  if (consumer.trim() === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant names no consumer", "Pass the consumer the grant was issued to."), code: "GRANT_CLAIMS_INVALID" }
+  const checked = await verifyGrantProof({
     grant: token,
     input: request["input"],
     act: grantAct(environment, entry),
@@ -192,10 +209,9 @@ async function verify(environment: CallEnvironment, wiring: GrantWiring, request
     ...(wiring.scope === undefined ? {} : { scope: wiring.scope }),
     manifest: environment.hash,
     now: wiring.now?.() ?? Math.floor(Date.now() / 1000),
-    store: wiring.store,
   })
   return checked.ok
-    ? { ok: true, account: checked.claims.account }
+    ? { ok: true, account: checked.claims.account, claims: checked.claims }
     : { ok: false, refusal: refusal("GRANT_INVALID", checked.reason, "Ask the host to issue a fresh grant for this action and input."), code: checked.code }
 }
 
@@ -235,17 +251,16 @@ async function invoke(
         }),
       )
     }
-    const sessionID = raw["sessionID"]
-    if (typeof sessionID !== "string" || sessionID === "") {
+    const claimedSessionID = raw["sessionID"]
+    if (typeof claimedSessionID !== "string" || claimedSessionID === "") {
       throw new RegisterError(
         attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."), {
-          code: typeof sessionID !== "string" ? "invalid_type" : "too_small",
+          code: typeof claimedSessionID !== "string" ? "invalid_type" : "too_small",
           path: "/sessionID",
           count: 1,
         }),
       )
     }
-    trace.sessionID = sessionID
     const input = raw["input"]
     if (!plain(input)) {
       throw new RegisterError(
@@ -256,30 +271,104 @@ async function invoke(
         }),
       )
     }
-    const resolved = await rulesOf(context, sessionID)
+    const authenticateInvocation = environment.authenticateInvocation
+    const claimedConsumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : undefined
+    let sessionID: string
+    let resolved: Awaited<ReturnType<typeof rulesOf>>
+    let consumer: string
+    let messageID: string
+    if (authenticateInvocation !== undefined) {
+      let authenticated: HostInvocationMetadata | undefined
+      try {
+        authenticated = await authenticateInvocation({
+          package: environment.executionPackage,
+          plugin: environment.name,
+          manifest: environment.hash,
+          method: entry.name,
+          door: "rpc",
+          claimedSessionID,
+          ...(claimedConsumer === undefined ? {} : { claimedConsumer }),
+        })
+      } catch {
+        authenticated = undefined
+      }
+      if (
+        authenticated === undefined ||
+        typeof authenticated !== "object" ||
+        authenticated === null ||
+        typeof authenticated.sessionID !== "string" ||
+        authenticated.sessionID.trim() === "" ||
+        typeof authenticated.agent !== "string" ||
+        authenticated.agent.trim() === "" ||
+        typeof authenticated.consumer !== "string" ||
+        authenticated.consumer.trim() === ""
+      ) {
+        throw new RegisterError(
+          refusal(
+            "PERMISSION_DENIED",
+            `${environment.name}.${entry.name} has no authenticated RPC invocation`,
+            "Authenticate the session, agent and consumer in the trusted host loader before the call.",
+          ),
+        )
+      }
+      if (claimedConsumer !== undefined && claimedConsumer !== authenticated.consumer) {
+        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} RPC consumer does not match the authenticated invocation`, "Use the consumer the host authenticated."))
+      }
+      sessionID = authenticated.sessionID
+      resolved = await rulesOf(context, sessionID)
+      if (resolved.agent !== authenticated.agent) {
+        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} authenticated agent does not match the session agent`, "Authenticate the session and agent together in the host loader."))
+      }
+      consumer = authenticated.consumer
+      messageID = typeof authenticated.messageID === "string" && authenticated.messageID.trim() !== "" ? authenticated.messageID : "msg_rpc"
+    } else {
+      // Stock OpenCode: the call names its session directly, and a fresh permission ask in that session is the confirmation.
+      sessionID = claimedSessionID
+      resolved = await rulesOf(context, sessionID)
+      consumer = claimedConsumer ?? resolved.agent
+      messageID = "msg_rpc"
+    }
+    trace.sessionID = sessionID
     trace.agent = resolved.agent
-    trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent
-    const messageID = "msg_rpc"
+    trace.consumer = consumer
     const hostPrincipal = await resolveHostPrincipal(environment, { sessionID, agent: resolved.agent, messageID })
     applyHostPrincipal(trace, hostPrincipal)
-    const nonRead = entry.item.class !== "read"
     if (entry.item.effect === "deny") {
       throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`))
     }
+    const authorization = {
+      consumer,
+      ...(hostPrincipal === undefined ? {} : { principal: hostPrincipal }),
+      sessionID,
+      agent: resolved.agent,
+      messageID,
+      door: "rpc" as const,
+    }
+    // Confirmation follows what a call can change, independent of its class label: any non-read class, a `commits`
+    // method (even a read-class commit), and a method whose policy effect is `ask` must not slip through on class
+    // checks alone.
+    const mutating = isMutatingMethod(entry.item)
+    const effectAsk = entry.item.effect === "ask"
+    const kind = entry.item.commits !== undefined ? "a commit" : `a ${entry.item.class}`
+    const actionCommit = environment.manifest.actions.some((action) => action.commit === entry.name)
+    const rule = confirmationRule(environment.manifest, entry.name)
+    const sensitiveRead = !mutating && (actionCommit || rule === "required" || requiresExplicitConfirmation(environment, entry))
+    const needsConfirmation = mutating || sensitiveRead || raw["grant"] !== undefined || actionCommit
     let gated = false
     let fresh = false
     let granted = false
+    let grantClaims: GrantClaims | undefined
     let readAllowedBy: "ask" | "rule" = "rule"
-    if (nonRead) {
-      if (level === "read-only") {
-        throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and the plugin's access is read-only`))
+    if (needsConfirmation) {
+      if (mutating && level === "read-only") {
+        throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`))
       }
       if (raw["grant"] !== undefined) {
         if (wiring === undefined) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."))
-        prepared = prepareCall(entry, input, environment.accounts, environment.plans)
+        prepared = await prepareCall(environment, entry, input, authorization, true)
         trace.account = prepared.account
         if (prepared.intent !== undefined) trace.intent = prepared.intent
-        const checked = await verify(environment, wiring, raw, entry, prepared.account)
+        const checked = await verify(environment, wiring, raw, entry, prepared.account, authorization.consumer)
         if (!checked.ok) {
           const failure =
             entry.item.commits !== undefined && checked.code === "GRANT_ACCOUNT_MISMATCH"
@@ -287,6 +376,7 @@ async function invoke(
               : checked.refusal
           throw new RegisterError(failure)
         }
+        grantClaims = checked.claims
         if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
           throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
         }
@@ -295,35 +385,51 @@ async function invoke(
         // non-denied session asks into allow for this verified grant callID.
         granted = true
       } else {
-        prepared = prepareCall(entry, input, environment.accounts, environment.plans)
+        prepared = await prepareCall(environment, entry, input, authorization)
         trace.account = prepared.account
         if (prepared.intent !== undefined) trace.intent = prepared.intent
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
-        if (effect === "allow") {
-          await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false })
-          gated = true
-          throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and an allow rule is not a confirmation for RPC`))
-        }
-        fresh = effect === "ask"
+        if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
+        // Every change over RPC asks afresh in the session named by the call; an allow rule never confirms it.
+        fresh = mutating || sensitiveRead || effect === "ask" || effectAsk
       }
     } else {
-      prepared = prepareCall(entry, input, environment.accounts, environment.plans)
+      prepared = await prepareCall(environment, entry, input, authorization)
       trace.account = prepared.account
       if (prepared.intent !== undefined) trace.intent = prepared.intent
-      readAllowedBy = callEffect(environment.name, entry, prepared.account, resolved.rules) === "ask" ? "ask" : "rule"
+      const effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
+      readAllowedBy = effect === "ask" || effectAsk ? "ask" : "rule"
+      // An effect: ask read asks even when the session's last matching rule says allow: a fresh one-call ask is forced
+      // through the evaluate hook instead of letting class alone decide.
+      fresh = effectAsk
     }
     if (prepared === undefined) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."))
     if (!gated) {
-      const source = { type: "tool" as const, messageID: "msg_rpc", id: callID }
-      if (fresh) freshAsks.add(callID)
+      const source = { type: "tool" as const, messageID, id: callID }
+      const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account))
+      if (fresh) {
+        freshAsks.add(callID)
+        holdFreshAskScope(environment, freshKey)
+      }
       if (granted) grantedCalls.add(callID)
       try {
-        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false, source })
-        if (!granted) trace.allowedBy = nonRead ? "ask" : readAllowedBy
+        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID, id: callID, signal: rpc.signal }, prepared.account, {
+          save: false,
+          forced: fresh,
+          input: permissionInputSummary(prepared.input, {
+            ...(prepared.account === "" ? {} : { account: prepared.account }),
+            ...(prepared.plan === undefined ? {} : { plan: prepared.plan }),
+          }),
+          source,
+        })
+        if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? (fresh ? "ask" : readAllowedBy) : readAllowedBy
       } catch (error) {
         throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`))
       } finally {
-        if (fresh) freshAsks.delete(callID)
+        if (fresh) {
+          freshAsks.delete(callID)
+          releaseFreshAskScope(environment, freshKey)
+        }
         if (granted) grantedCalls.delete(callID)
       }
     }
@@ -346,6 +452,8 @@ async function invoke(
       },
       bus,
       hostPrincipal,
+      authorization,
+      grantClaims,
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true
@@ -353,9 +461,15 @@ async function invoke(
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed })
     return answer
   } catch (error) {
-    if (prepared?.reservation !== undefined) environment.plans.release(prepared.reservation)
+    if (prepared?.reservation !== undefined) {
+      try {
+        environment.execution.release(prepared.reservation)
+      } catch {
+        // A release failure must not hide the bounded refusal from the call.
+      }
+    }
     const own = refusalOf(error)
-    const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.")
+    const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", RECONCILIATION_NEXT)
     const problem = inputProblemOf(rawFailure)
     const failure = await recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure)
     if (!recorded) {
@@ -384,8 +498,9 @@ async function invoke(
 export async function installRpc(context: RpcContext, environment: CallEnvironment, level: AccessLevel, wiring: GrantWiring | undefined, bus: BusReader): Promise<RpcRegistration> {
   const methods: Record<string, unknown> = {}
   const handlers: Record<string, (input: unknown, call: RpcCallContext) => Promise<unknown>> = {}
-  const freshAsks = new Set<string>()
-  const grantedCalls = new Set<string>()
+  const freshAsks = environment.freshAsks
+  const freshAskScopes = environment.freshAskScopes
+  const grantedCalls = environment.grantedCalls
   for (const entry of environment.entries) {
     methods[entry.name] = { input: strictEnvelope(entry.input), output: trustedSchema(entry.output), errors: { failed: FAILED } }
     handlers[entry.name] = (raw: unknown, call: RpcCallContext) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, grantedCalls, bus)
@@ -393,9 +508,19 @@ export async function installRpc(context: RpcContext, environment: CallEnvironme
   const events = Object.fromEntries(Object.entries(busEvents(environment.name)).filter(([event]) => Object.hasOwn(environment.manifest.events, event)))
   const definition = { id: environment.name, methods, events }
   const hook = await context.permission.hook("evaluate", (event) => {
-    if (event.source === undefined) return
-    if (freshAsks.has(event.source.id) && event.effect !== "deny") event.effect = "ask"
-    else if (grantedCalls.has(event.source.id) && event.effect !== "deny") event.effect = "allow"
+    if (event.effect === "deny") return
+    const scopeKey =
+      typeof event.sessionID === "string" && typeof event.action === "string" && event.resources !== undefined
+        ? freshAskScopeKey(event.sessionID, event.action, event.resources)
+        : undefined
+    const fresh =
+      (event.source !== undefined && freshAsks.has(event.source.id)) ||
+      (scopeKey !== undefined ? freshAskScopes.has(scopeKey) : freshAskScopes.size > 0)
+    if (fresh) {
+      event.effect = "ask"
+    } else if (event.source !== undefined && grantedCalls.has(event.source.id)) {
+      event.effect = "allow"
+    }
   })
   let registration: RpcRegistration
   try {

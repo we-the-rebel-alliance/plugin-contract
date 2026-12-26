@@ -1,11 +1,30 @@
 # Changelog
 
-Releases are tagged GitHub releases, not npm: pin `github:we-the-rebel-alliance/plugin-contract#v<version>`. The format
+Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-alliance/plugin-contract#beta-v0.0.N`. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
 ## [Unreleased]
 
+- **Shared vendor MCP tool guard (Decision 0091 items 1 and 3):** `register` installs one permission `evaluate` hook and
+  one `tool.transform` for every declared `mcp:<tool>` and `mcp:*` row across every configured account alias, without
+  replacing or patching `ctx.permission.hook`. It enforces `read-only` (refuse every mutating change) and `ask-changes`
+  (force a fresh question for every mutating change) even against `allow *` in both `tools.ts` and the MCP guard. Under
+  `all`, `send`, `share`, `delete`, `admin`, `export` and spending tools force `metadata: { required: true, input }` with
+  no `save`, as do declared plugin methods with `effect: ask` or a non-`local` action commit effect, while a free
+  `plans: true` preview stays free unless it declares `effect: ask`. Raw vendor `mcp:` `class: write` rows with
+  `effect: ask` follow the person's rules and keep OpenCode's normal question with `always`. Every concurrent call asks
+  its own question with its own input and fresh approved call id.
+  Explicit `plugin.localMachine: true` or wiring `localMachine` limits forced questions to `send`, `share` and spending
+  and is never inferred from missing accounts. A tool on a plugin's own MCP server that no manifest `mcp:` row declares is
+  refused under `read-only` and forces a fresh question per call under `all` or `ask-changes`; a declared `mcp:*` row
+  with `effect: "deny"` refuses it unconditionally. Adds `createMcpActionAllowance()` for fail-closed action-backed raw
+  tools, `classifyMcpCall` for per-call classification, and method-scope inner allowance so an approved read or commit's
+  own vendor calls add no extra questions.
+- **OpenCode 2.6.7 beta host baseline:** move the exact host baseline and dev pins from stock OpenCode `2.6.6` to
+  `2.6.7` (published 2026-12-22): `@opencode/plugin` dist is byte-identical, all `@opencode/*` packages are `2.6.7`,
+  and `@opencode/pty` stays `0.6.1`. `tested` remains `[]`, and unmodified `2.6.7` has the same C3/RPC/storage-CAS
+  limitations as `2.6.6`.
 - **Manifest v2 (#228):** require source classification and action forms, separate product and identity,
   support combined effects and publish full and consent hash vectors. Target exactly OpenCode 2.6.6.
   Install v1 consumers on a separate release line. Presentation remains at v1. Refuse reserved `__proto__`
@@ -19,6 +38,22 @@ as it applies before 1.0: while `0.x`, a minor release may break, so plugins and
   and requires at least one genuine provider subject for an identity-service source while refusing every invalid
   declared provider subject even beside a valid one; legal address-only observations on other pages stay valid and
   identity errors stop before running the host.
+- **Beta release readers and staged pins (#232):** `./release` checks `beta-v0.0.N` tags, `0.0.N-beta`
+  versions, staged dependencies, release manifests, sealed bundles and publication receipts. It checks paths
+  before normalisation, matches dependencies to receipts and verifies targets, canonical bytes and digests.
+  The shared vectors cover the same rules in both readers.
+  `scripts/stage-release.mjs` stages raw payloads from the exact Git tree and assembles the standalone conformance
+  module deterministically from the commit's committed `dist` modules with no offline builder or dependency install.
+  It rejects invalid UTF-8, preserves byte order marks and verifies ownership and content in quarantine before
+  removing any staged file on rollback. `scripts/cold-install.mjs` binds a clean offline installation to the exact
+  reviewed commit, checks canonical sidecars and exact gzip, tar, packed, schema and standalone bytes, and
+  restricts standalone imports to builtins and the module itself, including through URL aliases.
+  `scripts/supported-v2-check.mjs` parses exact ten-cell matrix rows before network access, enforces canonical tags,
+  release bytes, sums, asset URLs, unique ids, a finite 64 MiB streamed cap, redirect and timeout limits, numeric-only
+  errors, and requires a presented receipt plus a current receipt from the caller-controlled
+  `--receipt-authority` and `--receipt-authority-id` authority, failing closed on stale, withdrawn, extra or malformed
+  evidence; candidate mode checks staged pins and payloads offline. The separate v1 matrix and release workflow retain
+  their historical checks. Beta publication remains disabled.
 
 - **Extended host-asserted principal (`#215`, ADR 0004/0007):** `HostPrincipal` gains explicit agent principal (`agent`/`agt`), asker `onBehalfOf` semantics (present for person-initiated agent calls, absent for agent-initiated/unattended), `owner` account/org context, paired `project`/`projectRole`, grant bindings (`grantId`/`grantRev` or `grants`), `claimsVersion` and optional `session`/`turn`/`ask` trace ids. Audit rows gain `agent_id`, `project_id`, `project_role`, `session_id`, `turn_id`, `ask_id`, `grants` and `claims_version`; `cost.line@2` payer/agent/session/org and `plugin.*@1` metadata derive strictly from the principal; all plugin-settable payer/principal/claim/grant fields in wiring and telemetry are refused with `OPTIONS_INVALID`; malformed principals are refused; `accounts.attribution.kind: "on_behalf_of"` accepts person-initiated agent and direct person calls and fails closed for agent-initiated calls.
 - **Project-scoped `resourceToken(audience, { project })` (`#216`):** adds structured project requests across `resourceToken`, `createResourceTokenAccessor`, `call.resourceToken`, the sealed `opencode.plugin.resourceToken` bridge options and the HTTP broker strict body (`project` plus `x-opencode-project`) with JSON/SSE response parity. A bound project must be confirmed by the host (`project`/`projectRole`), missing or mismatched confirmation and unbound/unknown/unauthorised projects refuse with coded outcomes and never fall back to a wider or standalone token; audience allowlist stays first; invalid project ids are `INPUT_INVALID`; no client-side cache exists, and host caches must key by project/audience/session/account.

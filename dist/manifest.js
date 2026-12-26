@@ -18,11 +18,12 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-UPT5QXMC.js";
-import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-LJTGBZTO.js";
-import "./chunks/chunk-DCENCSYP.js";
-import "./chunks/chunk-S5NTRWWY.js";
+} from "./chunks/chunk-VXDF2BSA.js";
+import "./chunks/chunk-K5EDSVHI.js";
+import "./chunks/chunk-PYAQTP2I.js";
+import "./chunks/chunk-QIEUU6HA.js";
+import "./chunks/chunk-XWKT4S2B.js";
+import "./chunks/chunk-CSU2OJSU.js";
 import {
   FORBIDDEN_URL_SCHEMES,
   SCHEME_QUALIFIED,
@@ -35,11 +36,12 @@ import {
   thumbnailUrlProblems,
   urlSchemeOf,
   urlSchemeProblem
-} from "./chunks/chunk-57TLBAIE.js";
-import "./chunks/chunk-LK5ZUGIF.js";
+} from "./chunks/chunk-AIITZB2T.js";
+import "./chunks/chunk-D75JIRKB.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
+  ACTION_EVENT_FIELDS,
   AUDIENCES_LIMIT,
   AUDIENCE_NAME,
   BUS_EVENTS,
@@ -56,6 +58,7 @@ import {
   OPENCODE_RANGE,
   OWNER_ORGS_LIMIT,
   PLUGIN_NAME,
+  SCOPE_KEY_KINDS,
   SERVICE_CAPABILITIES,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,
@@ -70,12 +73,14 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunks/chunk-3J5WAT7A.js";
+} from "./chunks/chunk-N5DE7VTK.js";
+import "./chunks/chunk-LK5ZUGIF.js";
 import "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-LM4KVT5S.js";
+import "./chunks/chunk-7PLP6LTO.js";
 export {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
+  ACTION_EVENT_FIELDS,
   AUDIENCES_LIMIT,
   AUDIENCE_NAME,
   BUS_EVENTS,
@@ -95,6 +100,7 @@ export {
   OWNER_ORGS_LIMIT,
   PLUGIN_NAME,
   SCHEME_QUALIFIED,
+  SCOPE_KEY_KINDS,
   SERVICE_CAPABILITIES,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,

@@ -9,6 +9,7 @@ import { acceptAnswer, detailFields, probe, read, readDetail, type ProbeAnswer, 
 import { register, type HandlerTable } from "../src/register.ts"
 import { installed, manifest, withChannels } from "./support/manifest.ts"
 import { makeHarness } from "./support/register-context.ts"
+import { policyAttachment, testPolicyHost, type TestPolicyOptions } from "./support/read-policy.ts"
 
 const checked = checkManifest(manifest())
 assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
@@ -22,11 +23,14 @@ function fakeHost(
   answer: (method: string, input: Readonly<Record<string, unknown>>) => unknown,
   asserts: (input: Readonly<Record<string, unknown>>) => [string, string][] = () => [],
   status: () => unknown = () => ({ name: "demo", accounts: [{ alias: ana }] }),
+  policyOptions: TestPolicyOptions = {},
 ) {
   const sessions = new Map<string, readonly PermissionRule[]>()
   const calls: { method: string; input: Readonly<Record<string, unknown>>; rules: readonly PermissionRule[] }[] = []
   let closed = 0
+  const policy = testPolicyHost(policyOptions)
   const host: ReadHost = {
+    policy: policy.hostPolicy,
     async openSession({ rules }) {
       const sessionID = `ses_${sessions.size + 1}`
       sessions.set(sessionID, rules)
@@ -45,7 +49,7 @@ function fakeHost(
       return answer(method, input)
     },
   }
-  return { host, calls, closed: () => closed }
+  return { host, calls, closed: () => closed, policy }
 }
 
 const grantFor = (source: string, extra: Partial<Grant> = {}, of = demo): Grant => ({
@@ -63,6 +67,7 @@ const todayRequest = (extra: Partial<ReadRequest> = {}): ReadRequest => ({
   source: "demo.channels",
   consumer: "notes.home",
   grant: grantFor("demo.channels"),
+  policy: policyAttachment({ destinationId: "personal-test" }),
   context,
   ...extra,
 })
@@ -89,6 +94,7 @@ const plainRequest = (extra: Partial<ReadRequest> = {}): ReadRequest => ({
   source: "demo.channels",
   consumer: "notes.home",
   grant: { consumer: "notes.home", source: "demo.channels", account: "default", manifestHash: plain.hash },
+  policy: policyAttachment({ destinationId: "personal-test" }),
   context,
   ...extra,
 })
@@ -128,17 +134,27 @@ describe("read a snapshot", () => {
     const checked = checkManifest(manifest((m) => {
       m.sources[1].input = { source: "channels" }
       m.sources[1].params = {
-        sql: { type: "string", maxLength: 20, required: true },
-        project: { type: "string" },
-        query: { type: "object", properties: { q: { type: "string" } }, required: ["q"], additionalProperties: false },
+        sql: { type: "string", maxLength: 20, required: true, binding: { kind: "authority", capability: "test:params" } },
+        project: { type: "string", binding: { kind: "authority", capability: "test:params" } },
+        query: { type: "object", properties: { q: { type: "string" } }, required: ["q"], additionalProperties: false, binding: { kind: "authority", capability: "test:params" } },
       }
     }))
     assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
     if (!checked.ok) return
     const plugin = installed(checked.value)
     const grant = { consumer: "notes.home", source: "demo.channels", account: ana, manifestHash: plugin.hash }
-    const request = (params: Readonly<Record<string, unknown>>): ReadRequest => ({ installed: plugin, source: "demo.channels", consumer: "notes.home", grant, params, context })
-    const fake = fakeHost(() => snapshot)
+    const request = (params: Readonly<Record<string, unknown>>): ReadRequest => ({
+      installed: plugin,
+      source: "demo.channels",
+      consumer: "notes.home",
+      grant,
+      policy: policyAttachment({ destinationId: "personal-test" }),
+      params,
+      context,
+    })
+    const fake = fakeHost(() => snapshot, () => [], undefined, {
+      authorities: ["test:params"],
+    })
     const valid = await read(fake.host, request({ sql: "select 1", project: "p", query: { q: "x" } }))
     assert.equal(valid.ok, true, valid.ok ? "" : valid.failure.message)
     assert.deepEqual(fake.calls[0]!.input, { source: "channels", sql: "select 1", project: "p", query: { q: "x" }, account: ana })
@@ -227,7 +243,15 @@ describe("read an x- source's inline outputSchema (#153)", () => {
   if (!checked.ok) throw new Error("fixture")
   const plugin = installed(checked.value)
   const grant = { consumer: "notes.home", source: "demo.channels", account: ana, manifestHash: plugin.hash }
-  const request = (extra: Partial<ReadRequest> = {}): ReadRequest => ({ installed: plugin, source: "demo.channels", consumer: "notes.home", grant, context, ...extra })
+  const request = (extra: Partial<ReadRequest> = {}): ReadRequest => ({
+    installed: plugin,
+    source: "demo.channels",
+    consumer: "notes.home",
+    grant,
+    policy: policyAttachment({ destinationId: "personal-test" }),
+    context,
+    ...extra,
+  })
   const data = { channels: [{ id: "C1", label: "general", members: ["ana"] }], kept: true }
   const answer = { source: "channels", account: ana, data, asOf: "2026-11-13T09:41:00Z", trust: "untrusted" }
 
@@ -328,10 +352,12 @@ describe("read an x- source's inline outputSchema (#153)", () => {
         .filter((method) => !method.startsWith("mcp:"))
         .map((method) => [method, { ...generic(method), ...(method === "status" ? { run: async () => ({ name: "demo", accounts: [] }) } : {}) }]),
     )
-    await register(harness.ctx, plain.manifest, handlers)
+    await harness.register( plain.manifest, handlers)
     // The session is fenced with exactly the rules `read` compiles, so the register's gate evaluates the real fence.
     let fenced = 0
+    const plainPolicy = testPolicyHost({ now: context.now })
     const host: ReadHost = {
+      policy: plainPolicy.hostPolicy,
       async openSession({ rules }) {
         const sessionID = `ses_fenced_${++fenced}`
         harness.sessions.set(sessionID, { agent: "build", permissions: [...rules] })
@@ -357,36 +383,81 @@ describe("read an x- source's inline outputSchema (#153)", () => {
 describe("read events", () => {
   const page = { source: "messages", account: ana, owner: { id: `mailto:${ana}`, label: ana }, events: [], cursor: "c1", more: false, trust: "untrusted" }
 
-  test("passes a resolved since, the cursor and the granted scope, and returns the page for the consumer to keep", async () => {
-    const fake = fakeHost(() => page)
-    const outcome = await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant: { ...grantFor("demo.messages"), consumer: "notes", scope: { channels: ["C01"] } }, since: "-1d", limit: 50, context })
-    assert.equal(outcome.ok, true)
+  test("passes a resolved since, the granted scope and returns the page for the consumer to keep", async () => {
+    const granted = { kind: "restricted" as const, values: { channels: ["C01"] } }
+    const fake = fakeHost(() => page, () => [], undefined, { selection: granted })
+    const outcome = await read(fake.host, {
+      installed: demo,
+      source: "demo.messages",
+      consumer: "notes",
+      grant: { ...grantFor("demo.messages"), consumer: "notes" },
+      policy: policyAttachment({ destinationId: "personal-test" }),
+      since: "-1d",
+      limit: 50,
+      context,
+    })
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
     assert.deepEqual(fake.calls[0]!.input, { source: "messages", account: ana, scope: { channels: ["C01"] }, since: "2026-11-12T09:41:00.000Z", limit: 50 })
     assert.equal(fake.calls[0]!.method, "events_list")
   })
 
   test("sends the scope in one canonical form, so a cursor's binding and a cache key agree", async () => {
-    const fake = fakeHost(() => page)
-    const grant = { ...grantFor("demo.messages"), consumer: "notes", scope: { channels: ["C02", "C01", "C01"], labels: ["b", "a"] } }
-    await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant, context })
+    const scoped = checkManifest(manifest((m) => {
+      m.sources[0].scope.keys.push("labels")
+      m.sources[0].scope.describe = "Which channels and labels."
+    }))
+    assert.equal(scoped.ok, true, scoped.ok ? "" : scoped.problems.join("\n"))
+    if (!scoped.ok) return
+    const plugin = installed(scoped.value)
+    const selection = { kind: "restricted" as const, values: { channels: ["C01", "C02"], labels: ["a", "b"] } }
+    const fake = fakeHost(() => page, () => [], undefined, { selection })
+    const grant = { ...grantFor("demo.messages", {}, plugin), consumer: "notes" }
+    const outcome = await read(fake.host, {
+      installed: plugin,
+      source: "demo.messages",
+      consumer: "notes",
+      grant,
+      policy: policyAttachment({
+        destinationId: "personal-test",
+        selection: { kind: "restricted", values: { channels: ["C02", "C01", "C01"], labels: ["b", "a"] } },
+      }),
+      context,
+    })
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
     assert.equal(JSON.stringify(fake.calls[0]!.input["scope"]), JSON.stringify({ channels: ["C01", "C02"], labels: ["a", "b"] }))
   })
 
   test("refuses a scope wider than the grant, and params or pick on an events source", async () => {
-    const fake = fakeHost(() => page)
-    const grant = { ...grantFor("demo.messages"), consumer: "notes", scope: { channels: ["C01"] } }
-    const wider = await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant, scope: { channels: ["C01", "C02"] }, context })
+    const granted = { kind: "restricted" as const, values: { channels: ["C01"] } }
+    const fake = fakeHost(() => page, () => [], undefined, { selection: granted })
+    const grant = { ...grantFor("demo.messages"), consumer: "notes" }
+    const base = {
+      installed: demo,
+      source: "demo.messages",
+      consumer: "notes",
+      grant,
+      policy: policyAttachment({ destinationId: "personal-test" }),
+      context,
+    }
+    const wider = await read(fake.host, { ...base, policy: policyAttachment({ destinationId: "personal-test", selection: { kind: "restricted", values: { channels: ["C01", "C02"] } } }) })
     assert.equal(wider.ok ? "ok" : wider.failure.code, "PERMISSION_DENIED")
-    const pick = await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant, pick: ["x"], context })
+    const pick = await read(fake.host, { ...base, pick: ["x"] })
     assert.equal(pick.ok ? "ok" : pick.failure.code, "SCHEMA_VIOLATION")
-    const params = await read(fake.host, { installed: demo, source: "demo.messages", consumer: "notes", grant, params: {}, context })
+    const params = await read(fake.host, { ...base, params: {} })
     assert.equal(params.ok ? "ok" : params.failure.code, "SCHEMA_VIOLATION")
     assert.equal(fake.calls.length, 0)
   })
 
   test("checks the page against the events contract: refinements pass, a broken one is SCHEMA_VIOLATION", async () => {
     const grant = { ...grantFor("demo.messages"), consumer: "notes" }
-    const request = { installed: demo, source: "demo.messages", consumer: "notes", grant, context }
+    const request = {
+      installed: demo,
+      source: "demo.messages",
+      consumer: "notes",
+      grant,
+      policy: policyAttachment({ destinationId: "personal-test" }),
+      context,
+    }
     const extended = { ...page, refused: [{ external_id: "m-9", reason: "secret" }], gap: { reason: "expired", since: "2026-11-01T00:00:00.000Z" } }
     assert.equal((await read(fakeHost(() => extended).host, request)).ok, true)
     for (const broken of [
@@ -448,7 +519,14 @@ describe("read events", () => {
       return { ...page, events: [{ ...value, hash: eventHash(value as never) }] }
     }
     const grant = { ...grantFor("demo.messages"), consumer: "notes" }
-    const request = { installed: demo, source: "demo.messages", consumer: "notes", grant, context }
+    const request = {
+      installed: demo,
+      source: "demo.messages",
+      consumer: "notes",
+      grant,
+      policy: policyAttachment({ destinationId: "personal-test" }),
+      context,
+    }
     const asked = await read(fakeHost(() => pageWith("https://files.example/a.png")).host, { ...request, thumbnails: true })
     assert.equal(asked.ok, true, asked.ok ? "" : asked.failure.message)
     const notAsked = await read(fakeHost(() => pageWith("https://files.example/a.png")).host, request)

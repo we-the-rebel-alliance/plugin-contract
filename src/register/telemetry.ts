@@ -10,6 +10,7 @@
  * - Provider-reported monetary charges emit 18-field `cost.line@2` records in the same spool.
  */
 import { randomUUID } from "node:crypto"
+import { isMutatingMethod } from "../access.ts"
 import { PROJECT_ROLES, type HostPrincipal, type PrincipalGrant, type PrincipalOwner, type ProjectRole } from "../credentials.ts"
 import { defaultEventLogPath } from "../internal/data-path.ts"
 import { secretKinds } from "../internal/secrets.ts"
@@ -343,7 +344,7 @@ function countOf(value: unknown): number {
 
 function successType(entry: MethodEntry): "plugin.read" | "plugin.plan" | "plugin.commit" {
   if (entry.item.plans === true) return "plugin.plan"
-  return entry.item.class === "read" ? "plugin.read" : "plugin.commit"
+  return isMutatingMethod(entry.item) ? "plugin.commit" : "plugin.read"
 }
 
 function extractCostLines(
@@ -489,7 +490,7 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
 
   return {
     requireWritable(entry) {
-      const mustWrite = entry.item.class !== "read" || failClosed === "all"
+      const mustWrite = isMutatingMethod(entry.item) || failClosed === "all"
       if (!mustWrite) return
       if (log === undefined || !log.checkWritable()) {
         throw new RegisterError(
@@ -498,7 +499,7 @@ export function createRegisterTelemetry(manifest: Manifest, wiring: TelemetryWir
       }
     },
     record(call) {
-      const isAct = call.entry.item.class !== "read"
+      const isAct = isMutatingMethod(call.entry.item)
       const isRefusal = call.outcome !== "ok"
       const mustPersist = (isAct && !isRefusal) || failClosed === "all"
 

@@ -66,7 +66,7 @@ app ignores and no app may require.
   "summary": "Messages, channels and files.",
   "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
   "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-  "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
+  "host": { "opencode": "2.6.7", "tested": [] }
 }
 ```
 
@@ -74,9 +74,10 @@ app ignores and no app may require.
   from the name: repository, package, tool namespace, RPC id, permission actions, capability ids, integrations, MCP
   servers and bus events (contract §3).
 - `title`, `summary`: what a person reads.
+- `localMachine`: optional `true` only for a plugin whose work runs on the person's own machine. It is never inferred from a missing `accounts` block. Ordinary local tools then follow the person's own OpenCode rules; only `send`, `share` and spending tools force a fresh question. `register` wiring may also set `localMachine`.
 - `vendor`: the provider's stable id, name and main domain. No scheme or path in `domain`.
 - `icons`: at least one; `src` is a path inside the installed package.
-- `host.opencode`: exactly `2.6.6`. `tested` is empty pending stock binary evidence. A release must have evidence for `2.6.6`. `assertHost` rejects any other version with `HOST_UNTESTED`.
+- `host.opencode`: exactly `2.6.7`, the supported and recommended beta host. `tested` lists only independently proven stock binary runs and is empty pending verification; a release requires that evidence and `tested: ["2.6.7"]`. Embedded SDK checks never fill `tested`. `assertHost` starts on any other version and exposes `hostTestStatus`, whose `tested: false` note says the release is untested; it refuses only a missing required host API and names it.
 
 ### `accounts`
 
@@ -282,11 +283,11 @@ A source is an events feed with a cursor, or a snapshot of the latest state.
 | `service` | both | Optional product `{ id, label }`. A repeated id has one reviewed label. Omission groups with the plugin. |
 | `identityService` | both | Optional registered provider namespace. May coexist with the product. |
 | `operations` | both | The provider operations its reads assert. |
-| `scope` | both | `{ keys, describe, suggest? }`: what a person confirms. `suggest.method` is a declared read that lists values. |
+| `scope` | both | `{ keys, describe, suggest? }`: what a person confirms. A key is a bare name (exact non-independent set shorthand) or a strict descriptor `{ key, kind, independent?, dynamic?, cardinality?, default?, describe }`. `suggest.method` is a declared read that lists values. |
 | `cadence` | both | `{ providerMinMinutes?, suggestMinutes? }`. |
 | `signals` | both | How it can nudge: `bus`, `mcp-events`, `webhook`. |
 | `private` | both | Everything it reads is personal. Shown at consent. |
-| `cost` | both | `{ class: free \| metered \| billed, units? }`. A metered or billed source states its price units. |
+| `cost` | both | `{ class: free \| metered \| billed, units? }`. `free` states no `units`; `billed` requires exact nonempty priced `units: [{ per, usd }]`; `metered` accepts priced units or omits `units`, which means the unit price is unknown, never free or zero. Each `usd` price is positive and converts exactly to whole safe USD micros under the canonical IEEE-754 binary64 shortest roundtrip decimal rule, at most `9007199254.74099` USD; see [schemas](schemas.md#usd-number-and-multipleof-0000001-contract). |
 | `maxBytes` | both | The most bytes one answer may take: default 64 KB, at most 1 MB. |
 | `details` | events | Follow-up reads of one event: `{ id, method, from }`, where `from` names only identifying event fields. |
 | `facts` | events | The fact types its events carry. |
@@ -297,7 +298,7 @@ A source is an events feed with a cursor, or a snapshot of the latest state.
 | `thumbnails` | events | `true` when the source can answer `thumbnail` (#42). Requires `urlHosts`. |
 | `output` | snapshot | A registry output name (`agenda`, `inbox`, `metric`, `list`, `progress`, `note`, `links`, `countdown`, `image`, `thread`, `table`, `record`) or `x-<plugin>/<name>`. |
 | `outputSchema` | snapshot | The JSON Schema 2020-12 of an `x-` output, stated inline: `read` checks `data` against it. A registry output keeps the registry's schema and refuses the key. |
-| `params` | snapshot | The params a consumer supplies at read time: a map of name to JSON Schema 2020-12. Absent: the source takes none. |
+| `params` | snapshot | The params a consumer supplies at read time: a map of name to JSON Schema 2020-12 with annotations and a strict `binding`. Absent: the source takes none. |
 
 `details[].from` may name `external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`. It never
 names `title` or `text`, so item text cannot choose what is read next.
@@ -306,18 +307,76 @@ A snapshot's `params` is how a store query, a spreadsheet range or any other rea
 
 ```json
 "params": {
-  "sql": { "type": "string", "maxLength": 10000, "required": true, "describe": "The SELECT to run." },
-  "project": { "type": "string", "required": true },
-  "location": { "type": "string" }
+  "sql": {
+    "type": "string", "maxLength": 10000, "required": true, "describe": "The SELECT to run.",
+    "binding": { "kind": "scope", "key": "query" }
+  },
+  "project": {
+    "type": "string", "required": true,
+    "binding": { "kind": "scope", "key": "project" }
+  },
+  "location": {
+    "type": "string",
+    "binding": { "kind": "authority", "capability": "location.read" }
+  },
+  "since": { "type": "string", "relative": true },
+  "owner": { "type": "string", "me": true }
 }
 ```
 
 Each value is a JSON Schema 2020-12 for the value the method receives. Beside it, `relative: true` resolves a relative
 time or window, `me: true` allows `$me`, `required: true` makes the param one every read must supply, and `describe` is
-the sentence a person reads. `read` refuses a param the source does not declare, a param that fails its schema, and a
-read that misses a required one. It then merges the resolved params into the method's input, where the source's fixed
-`input`, the account and the scope still win. An events source declares no `params`: its `since`, `cursor`, `limit` and
-`thumbnails` are the contract's. See [params](params.md).
+the sentence a person reads. Every param publishes a strict `binding`: `scope` names a declared scope key whose
+granted restriction constrains the value; `trusted` is allowed only with `relative: true` or `me: true` (and is the
+truthful implied binding for those annotations when `binding` is omitted); `authority` requires a host-verified
+capability. A param that is neither bound nor annotated with `relative`/`me`, an unknown binding field, a binding to
+an undeclared scope key, or a binding that conflicts with `relative`/`me` fails validation. A `scope`-bound param
+follows the declared key's kind: a `set` key takes and compares a non-empty list of strings (normalized, and a subset
+only when the key is an independent static set), while a string selector such as SQL or a project id binds to a
+declared `scalar` key and must equal that key's exact granted choice; scalar binding never infers a subset. For
+`me: true`, `$me` maps to the trusted signed-in account owner from host context, a literal value must equal that
+owner, and a default must be `"$me"` rather than an arbitrary literal id. `read` refuses a param the source does not
+declare, a param that fails its schema, and a read that misses a required one. It then merges the resolved params into
+the method's input, where the source's fixed `input`, the account and the scope still win. An events source declares
+no `params`: its `since`, `cursor`, `limit` and `thumbnails` are the contract's. See [params](params.md).
+
+A source `scope` key may be a bare name or a strict descriptor object:
+
+```json
+"scope": {
+  "describe": "Projects, exact query/project selectors and labels to read.",
+  "keys": [
+    {
+      "key": "projects",
+      "kind": "set",
+      "independent": true,
+      "dynamic": false,
+      "cardinality": { "min": 1, "max": 4 },
+      "default": ["P1"],
+      "describe": "Project ids to read."
+    },
+    { "key": "query", "kind": "scalar", "describe": "The exact SELECT query to run." },
+    { "key": "project", "kind": "scalar", "describe": "The exact project id to read." },
+    "labels"
+  ],
+  "suggest": { "method": "list_projects" }
+}
+```
+
+Descriptors are closed objects: unknown fields are refused. `kind` is `set` (a non-empty list of exact strings),
+`scalar` (one JSON scalar) or `opaque` (an order-sensitive exact JSON value). Exact equality is the default for every
+dimension; `independent: true` is allowed only on a `set` and explicitly permits a request subset within the grant.
+`dynamic: true` means set membership can change over time and still requires exact equality. `cardinality` bounds the
+size of a `set` or array restriction; it is unsupported on a `scalar` key (one scalar value), and when declared on an
+`opaque` key both the restriction and any published default must be arrays. `default` must match the key kind and
+satisfy the same non-empty, cardinality and scalar/opaque rules as a runtime restriction. Scalar strings are at most
+200 characters with no control characters, and empty strings, lists, objects and nested empties are refused for opaque
+restrictions; explicit `null` and other non-empty scalar values remain valid. `describe` is the key's meaning at
+consent. The bare-name shorthand
+`"labels"` is precisely the truthful default: `kind: "set"`, `independent: false`, `dynamic: false`, `describe` equal
+to the scope sentence, with no invented cardinality or default. An absent `scope` allows whole-source consent only.
+Scope descriptors and param bindings are in both `manifestHash` and `consentHash`, so changing exactness, cardinality,
+default, meaning, binding kind/capability or key requires fresh consent.
 
 `identityService` uses 1 to 64 lowercase letters, digits or hyphens, with alphanumeric ends. Exclude address
 schemes. The host checks the registered mapping, refuses conflicts and verifies the exact configured issuer from
@@ -333,7 +392,12 @@ address mislabelled as provider, or an email-basis identity fails even alongside
 preserve every byte after the first colon, such as `provider:urn:example:123`. A snapshot can identify only a verified
 account owner. These fields confer no authority.
 
-Require explicit `category`, boolean `private`, unique nonempty `operations` and `cost`. Mixed data stays personal.
+Require explicit `category`, boolean `private`, unique nonempty `operations` and `cost`. A `free` cost forbids units,
+a `billed` cost requires exact nonempty priced units, and a `metered` cost without units means the unit price is
+unknown, never free or zero. Every `usd` price is positive and converts exactly to whole safe USD micros under the
+canonical IEEE-754 binary64 shortest roundtrip decimal rule, at most `9007199254.74099` USD; the manifest schema and
+published `capabilities.json` enforce the same conditional and exact price bounds. Paid reads also need an enforceable
+host bound, current ceiling and measured usage, as [read-policy](read-policy.md) describes. Mixed data stays personal.
 `resolveSourceCategory` returns `unmatched` for a missing declaration. `sourceCategoryOf` then returns `undefined`.
 Neither helper infers a category. With no `signals` the source is pull only.
 
@@ -392,7 +456,7 @@ schema is what makes `read` check the data (D301).
 - `id`: `<plugin>.<action>`.
 - `title`, `description` and `reversible` are required. Title every rendered property, including nested form fields.
 - `effects` is a nonempty unique list. Use `local` alone or combine `notify`, `spend` and `irreversible`.
-  Method `effect: ask|deny` is independent. A local action still needs permission.
+  Method `effect: ask|deny` is independent; the kit warns when a `send`, `share`, `delete`, `admin` or `export` method or a non-local action commit lacks `effect: "ask"` (or the stronger `"deny"`). A local action still needs permission.
 - A reversible action requires `undo`, another declared action id, and conformance requires a recorded undo proof bound
   to that exact action with independent before, after and restored observations (including for `local` actions). Test
   the inverse action separately. Exclude `irreversible`. Omit `undo` for other actions. `appliesTo` is optional.
@@ -418,8 +482,7 @@ schema is what makes `read` check the data (D301).
 ```
 
 `appliesTo.sources` holds one or more source prefixes, each a declared source id or a dotted prefix of one, such as
-`example` for `example.messages`. `appliesTo.events[].input` maps each action input field to an event field the contract
-defines: `external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels` or `hash`.
+`example` for `example.messages`. `appliesTo.events[]` is `{ kind?, kinds?, input, promptField? }`. `kind` names one event kind or a list of kinds, and `kinds` names one or more specific kinds (at least one is required); `input` maps each declared action input property to an event field: `external_id`, `kind`, `occurred_at`, `url`, `thread`, `actors`, `labels`, `hash`, `source`, `account`, `reply_to`, `audience`, `domains`, or `ids.<key>` for one key of the event's bounded `ids` identifier map; `promptField` names the string input property that carries the person's own words and cannot also be filled from the event. A mapping to a field the action input schema does not declare, or an `ids.<key>` value that does not match the identifier key rule, fails `checkManifest`.
 
 ### `events`
 
@@ -610,7 +673,7 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
     "summary": "Messages, channels and files.",
     "vendor": { "id": "example", "name": "Example Inc.", "domain": "example.com" },
     "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-    "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
+    "host": { "opencode": "2.6.7", "tested": [] }
   },
   "accounts": {
     "via": "integration",
@@ -697,6 +760,6 @@ A consumer decides whether to keep or open such a link; see [the consumer guide]
 | Export | Does |
 |---|---|
 | `MANIFEST_SCHEMA`, `MANIFEST_VERSION`, `OPENCODE_RANGE`, `TESTED_OPENCODE`, `checkManifest`, `manifestProblems`, `readInstalledManifest`, `findInstalledPackage`, `canonicalJson`, `manifestHash`, `consentProjection`, `consentHash` | the schema, the validator, the installed read and the canonical hash |
-| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `resolveSourceCategory`, `sourceCategoryOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `SERVICE_PROTOCOL`, `SERVICE_CAPABILITIES`, `SERVICE_HOST_CAPABILITIES`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, product and identity, deterministic source category resolution, the host-range predicate, the share-preview class predicate, the service-embedding declaration constants and the published limits |
-| `ACTION_EFFECTS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_CATEGORIES`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `URL_SCHEME_PATTERN`, `URL_SCHEMES_MAX`, `FORBIDDEN_URL_SCHEMES`, `hostMatches`, `thumbnailUrlProblems`, `urlSchemeProblem`, `urlSchemeOf`, `eventUrlAllowed`, `ownerProblems`, `ownerOrgProblems` | the closed sets, the vendor-neutral source category vocabulary, the link scheme rule and the checks built on them |
-| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionItem`, `AccountAttribution`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `HostServiceCapability`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `PluginInfo`, `Price`, `Scope`, `Service`, `ServiceCapability`, `ServiceInfo`, `SourceCategory`, `SourceCategoryResolution`, `SourceCategoryVia`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |
+| `findAction`, `findMethod`, `findSource`, `productOf`, `identityServiceOf`, `resolveSourceCategory`, `sourceCategoryOf`, `maxBytesOf`, `methodAccounts`, `hostInRange`, `isSharePreview`, `MAX_BYTES_DEFAULT`, `MAX_BYTES_LIMIT`, `AUDIENCE_NAME`, `AUDIENCES_LIMIT`, `PLUGIN_NAME`, `SERVICE_ID_MAX`, `SERVICE_LABEL_MAX`, `SERVICE_NAME_MAX`, `SERVICE_PROTOCOL`, `SCOPE_KEY_KINDS`, `SERVICE_CAPABILITIES`, `SERVICE_HOST_CAPABILITIES`, `OWNER_ORGS_LIMIT`, `THUMBNAIL_URL_MAX`, `EXTENSION_KEY` | the lookups, product and identity, deterministic source category resolution, the host-range predicate, the share-preview class predicate, the service-embedding declaration constants and the published limits |
+| `ACTION_EFFECTS`, `ACTION_EVENT_FIELDS`, `ACCOUNT_MECHANISMS`, `BUS_EVENTS`, `COST_CLASSES`, `DETAIL_FIELDS`, `METHOD_ACCOUNTS`, `METHOD_CLASSES`, `METHOD_EFFECTS`, `SOURCE_CATEGORIES`, `SOURCE_KINDS`, `SOURCE_SIGNALS`, `TOOL_LIST_EVENTS`, `ERROR_SURFACES`, `SCHEME_QUALIFIED`, `URL_SCHEME_PATTERN`, `URL_SCHEMES_MAX`, `FORBIDDEN_URL_SCHEMES`, `hostMatches`, `thumbnailUrlProblems`, `urlSchemeProblem`, `urlSchemeOf`, `eventUrlAllowed`, `ownerProblems`, `ownerOrgProblems` | the closed sets, the vendor-neutral source category vocabulary, the link scheme rule and the checks built on them |
+| `ActionAppliesTo`, `ActionEffect`, `ActionEventBinding`, `ActionEventField`, `ActionItem`, `AccountAttribution`, `AccountMechanism`, `AccountsInfo`, `BusEvent`, `Cadence`, `Cost`, `CostClass`, `Detail`, `DetailField`, `Egress`, `ErrorItem`, `ErrorSurface`, `HostRange`, `HostServiceCapability`, `Icon`, `InstalledManifest`, `JsonSchema`, `Manifest`, `ManifestEvents`, `MethodAccounts`, `MethodClass`, `MethodEffect`, `MethodItem`, `Owner`, `OwnerOrg`, `ParamBinding`, `ParamSpec`, `PluginInfo`, `Price`, `Scope`, `ScopeCardinality`, `ScopeKey`, `ScopeKeyDescriptor`, `ScopeKeyKind`, `Service`, `ServiceCapability`, `ServiceInfo`, `SourceCategory`, `SourceCategoryResolution`, `SourceCategoryVia`, `SourceEvents`, `SourceItem`, `SourceKind`, `SourceSignal`, `SourceSnapshot`, `Suggest`, `TelemetryInfo`, `ToolList`, `ToolListEvent`, `Vendor` | the manifest's types |

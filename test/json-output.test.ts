@@ -85,7 +85,7 @@ describe("register: JSON-safe outputs", () => {
       optional: undefined,
     })
     const expected = JSON.parse(JSON.stringify(raw()))
-    await register(h.ctx, demo, handlers({ probe: handler({ output: OBJECT, run: async () => raw() }) }))
+    await h.register( demo, handlers({ probe: handler({ output: OBJECT, run: async () => raw() }) }))
     const tool = await h.tools.get("demo_probe")!.tool.execute({}, context())
     assert.deepEqual(tool.output, expected)
     assertJsonClean(tool.output)
@@ -98,7 +98,7 @@ describe("register: JSON-safe outputs", () => {
 
   test("a top-level undefined handler answer becomes null on the tool and RPC doors", async () => {
     const h = makeHarness()
-    await register(h.ctx, demo, handlers({ probe: handler({ output: {}, run: async () => undefined }) }))
+    await h.register( demo, handlers({ probe: handler({ output: {}, run: async () => undefined }) }))
     const result = await h.tools.get("demo_probe")!.tool.execute({}, context())
     assert.equal(result.output, null)
     assert.equal(result.content, "null")
@@ -119,8 +119,7 @@ describe("register: JSON-safe outputs", () => {
       private: { handle: "abc", optional: undefined },
     })
     const expectedPlan = JSON.parse(JSON.stringify(planRaw()))
-    await register(
-      h.ctx,
+    await h.register(
       demo,
       handlers({
         plan_send: handler({ run: async () => planRaw() }),
@@ -167,7 +166,7 @@ describe("register: JSON-safe outputs", () => {
 
   test("a required output property explicitly undefined is a deterministic SCHEMA_VIOLATION", async () => {
     const h = makeHarness()
-    await register(h.ctx, demo, handlers({ status: handler({ output: OK, run: async () => ({ ok: undefined }) }) }))
+    await h.register( demo, handlers({ status: handler({ output: OK, run: async () => ({ ok: undefined }) }) }))
     const refusal = async (): Promise<string> => {
       try {
         await h.tools.get("demo_status")!.tool.execute({}, context())
@@ -201,7 +200,7 @@ describe("register: JSON-safe outputs", () => {
     ]
     for (const [name, answer] of cases) {
       const h = makeHarness()
-      await register(h.ctx, demo, handlers({ probe: handler({ output: OBJECT, run: async () => answer() }) }))
+      await h.register( demo, handlers({ probe: handler({ output: OBJECT, run: async () => answer() }) }))
       await assert.rejects(
         h.tools.get("demo_probe")!.tool.execute({}, context()),
         /SCHEMA_VIOLATION: probe answered a value JSON cannot carry\./,
@@ -223,7 +222,7 @@ describe("register: JSON-safe outputs", () => {
   test("an RPC answer with nested undefined stays JSON-clean", async () => {
     const h = makeHarness()
     const raw = { keep: null, nested: { value: 1, optional: undefined }, list: [undefined, false, 0, ""], optional: undefined }
-    await register(h.ctx, demo, handlers({ probe: handler({ output: OBJECT, run: async () => raw }) }))
+    await h.register( demo, handlers({ probe: handler({ output: OBJECT, run: async () => raw }) }))
     const answer = await h.rpc.call("demo", "probe", { sessionID: "s1", input: {} })
     assert.deepEqual(answer, JSON.parse(JSON.stringify(raw)))
     assertJsonClean(answer)

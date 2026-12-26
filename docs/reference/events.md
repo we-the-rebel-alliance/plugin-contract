@@ -37,7 +37,7 @@ declare.
 | `failed[]` | events the source could not read this time. Any entry holds the app's cursor back. |
 | `removals[]` | things the source listed before and no longer stands behind: `{ external_id, at, reason }`, with `reason` `deleted`, `withheld` or `expired` |
 | `gap` | `{ reason: "expired" \| "window-truncated", since }` when history is lost |
-| `cost` | what the provider reported this call cost: `{ units: [{ per, count }], usd? }` |
+| `cost` | what the provider reported this call cost, as self-reported measured usage: at least one non-empty measure of `units: [{ per, count }]` (at most 8, with safe non-negative counts), `usd` (non-negative, exact safe whole USD micros under the canonical IEEE-754 binary64 shortest roundtrip decimal rule, at most `9007199254.74099`) or `usd_micros` (safe non-negative integer, the unambiguous integer alternative), never both `usd` and `usd_micros` and no other fields. The published `events.page` schema and the runtime result check enforce the same restrictions; see [schemas](schemas.md#usd-number-and-multipleof-0000001-contract). For a paid source, `read` does not trust this as proof: it cross-checks any present value against host-authenticated exact `{ invocationId, usd_micros }` usage within the bound and current ceiling; count units must map through the manifest's declared price units unless an authoritative USD amount is given. Missing, mismatched, unconvertible or over-bound proof fails closed before delivery or cursor advance and does not invite a retry. |
 | `asOf` | when the source read the page, UTC |
 | `plugin` | the plugin's package name or id, when it states one |
 
@@ -66,6 +66,7 @@ confirmation a scope needs.
 | `labels` | at most 20 tags, without spaces |
 | `hash` | `sha256:` of every other field |
 | `reply_to`, `audience`, `domains` | the parent, who the item was for, and the recipient domains |
+| `ids` | optional action identifiers its actions need, such as `owner`, `repo` and `number` or `channel_id` and `ts`: at most 16 keys matching `/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/`, each value a non-empty string of at most 256 characters or a finite safe integer; hashed when present and screened for secrets |
 | `sections`, `parts` | a long item by heading, and a growing item's parts |
 | `facts` | typed facts the source already holds in code: `commitment`, `person.attribute`, `meeting.attended` |
 | `signal` | structured metadata for a `kind: "signal"` event: `schema?`, `subject` (`{ type, id, label? }`), `condition`, `severity` (`info`, `watch` or `act`), `metrics?`, `confidence?`, `provenance?`, `artifactRef?` and `recipients?` |
@@ -92,8 +93,11 @@ covered by the event hash.
 Extensions use one rule: `x-<name>/<kind>`, both segments lowercase, at most 32 characters. A source's kind must be in
 its own namespace (the first segment of its source id), so one plugin cannot speak in another's vocabulary.
 
-The hash covers the base fields and each optional field only when it is present, with object keys sorted. A source
-re-lists an item, with the same `external_id`, when it changes; the new `hash` marks the edit.
+A source with `private: true` produces private items: they go only to the person's own workspace, never to a shared one (decision 0091 item 8). Without a host, a page owner stays unverified and events carry no verified issuer, person, project or grant.
+
+The hash covers the base fields and each optional field only when it is present, with object keys sorted. `ids` is
+included only when present, so an event without it keeps the earlier hash. A source re-lists an item, with the same
+`external_id`, when it changes; the new `hash` marks the edit.
 
 `makeEvent(draft, { urlSchemes })` keeps an event's `url` when `eventUrlAllowed(url, urlSchemes)` accepts it. Without
 `urlSchemes` it keeps only `https` links, as before. The source's manifest declares `urlSchemes` beside `urlHosts`;
@@ -107,7 +111,7 @@ own copy:
 
 | Id | Document |
 |---|---|
-| `events.event` | one event: `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (with `role`, `id`, `name`, `kind`, `identities` and `self`), `title`, `text`, `url`, `labels`, `hash`, the optional `reply_to`, `audience`, `domains`, `sections`, `parts`, `facts`, `signal` and `thumbnail` |
+| `events.event` | one event: `source`, `account`, `external_id`, `kind`, `occurred_at`, `thread`, `actors` (with `role`, `id`, `name`, `kind`, `identities` and `self`), `title`, `text`, `url`, `labels`, `hash`, the optional `reply_to`, `audience`, `domains`, `sections`, `parts`, `facts`, `signal`, `ids` and `thumbnail` |
 | `events.page` | one page: the required `source`, `account`, `owner`, `events`, `cursor`, `more` and `trust`, and the optional `scope`, `refused`, `failed`, `removals`, `gap`, `cost`, `plugin` and `asOf` |
 | `events.removal` | one removal: `external_id`, `at` and `reason` |
 
@@ -156,7 +160,7 @@ codes. `npm run conformance:self-test` runs the kit over the examples in `exampl
 | `makeEvent`, `eventHash`, `screenEvents`, `secretKinds`, `oldestFirst` | normalise an event, hash it, and refuse a secret or instruction-shaped text |
 | `resultProblems`, `eventProblems`, `factProblems`, `signalProblems`, `removalProblems`, `scopeProblems`, `fitPage` | the checks and the page-size fit |
 | `eventsListResult`, `parseEventsListInput`, `parseProbeInput`, `probeResult`, `probeResultProblems`, `sinceTime`, `startTime` | the events call: its input, its default window and its answer; `probeResultProblems` checks a source's probe and requires `source`, so a plugin with no source checks its probe with `PROBE_SCHEMA` |
-| `PAGE_SCHEMA`, `EVENT_SCHEMA`, `REMOVAL_SCHEMA`, `PROBE_SCHEMA`, `LIST_OPTIONS_SCHEMA`, `EVENTS_LIST_INPUT_SCHEMA` | the canonical JSON Schema of an events page, of one event, of one removal, of a probe answer (`source` is optional, as a source-less plugin has none), of a `list_*` method's `{ options }` answer, and of `events_list`'s input, for a handler's `output` and `input` |
+| `PAGE_SCHEMA`, `EVENT_SCHEMA`, `REMOVAL_SCHEMA`, `PROBE_SCHEMA`, `LIST_OPTIONS_SCHEMA`, `EVENTS_LIST_INPUT_SCHEMA` | the canonical JSON Schema of an events page, of one event, of one removal, of a probe answer (`source` is optional, as a source-less plugin has none, and `cost` uses the page's exact measured-usage shape), of a `list_*` method's `{ options }` answer, and of `events_list`'s input, for a handler's `output` and `input` |
 | `extensionNamespace`, `isEventKind`, `isEventKindIn`, `isExtensionName`, `sourceNamespace` | the `x-<name>/<kind>` namespace rules |
 | `ERROR_CODES`, `ErrorCode`, `errorCodeOf`, `SourceError`, `parseSourceError` | the one error table (contract §12) |
 | `EventProblemOptions`, `ScreenOptions`, `ParseOptions` | the options of the checks |

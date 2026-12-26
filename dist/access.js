@@ -11,10 +11,13 @@ import {
   applyAccess,
   detailRules,
   effectFor,
+  effectForMethod,
   evaluate,
   grantCovers,
   isMcpMethod,
+  isMutatingMethod,
   methodAction,
+  methodRequiresAsk,
   namespaceOf,
   normalizeToolName,
   operationRule,
@@ -25,21 +28,23 @@ import {
   toolAction,
   unguardedAgents,
   withRules
-} from "./chunks/chunk-D4RGZJJ7.js";
-import "./chunks/chunk-VV6RAEBH.js";
-import "./chunks/chunk-TW3OPT3Q.js";
-import "./chunks/chunk-7LRTS24T.js";
+} from "./chunks/chunk-3XKLUWNB.js";
+import "./chunks/chunk-LYYFGOTV.js";
+import "./chunks/chunk-Y5KBEXVV.js";
+import "./chunks/chunk-VXDF2BSA.js";
+import "./chunks/chunk-K5EDSVHI.js";
+import "./chunks/chunk-B5CM6AA4.js";
 import "./chunks/chunk-WQKJFZFP.js";
-import "./chunks/chunk-UPT5QXMC.js";
-import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-LJTGBZTO.js";
-import "./chunks/chunk-DCENCSYP.js";
-import "./chunks/chunk-S5NTRWWY.js";
-import "./chunks/chunk-57TLBAIE.js";
+import "./chunks/chunk-PYAQTP2I.js";
+import "./chunks/chunk-QIEUU6HA.js";
+import "./chunks/chunk-XWKT4S2B.js";
+import "./chunks/chunk-CSU2OJSU.js";
+import "./chunks/chunk-AIITZB2T.js";
+import "./chunks/chunk-D75JIRKB.js";
+import "./chunks/chunk-N5DE7VTK.js";
 import "./chunks/chunk-LK5ZUGIF.js";
-import "./chunks/chunk-3J5WAT7A.js";
 import "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-LM4KVT5S.js";
+import "./chunks/chunk-7PLP6LTO.js";
 export {
   ACCESS_LEVELS,
   ACCOUNT_PATTERN,
@@ -52,10 +57,13 @@ export {
   applyAccess,
   detailRules,
   effectFor,
+  effectForMethod,
   evaluate,
   grantCovers,
   isMcpMethod,
+  isMutatingMethod,
   methodAction,
+  methodRequiresAsk,
   namespaceOf,
   normalizeToolName,
   operationRule,

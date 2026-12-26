@@ -30,11 +30,11 @@ describe("plugin-kit's command line", () => {
     assert.match(typo.err, /KIT_USAGE: "chek" is not a command\. Next step: /)
   })
 
-  test("hosts prints [2.6.6], as text and as JSON", async () => {
-    assert.deepEqual(await run(["hosts"]), { code: 0, out: "[2.6.6]\n", err: "" })
+  test("hosts prints [2.6.7], as text and as JSON", async () => {
+    assert.deepEqual(await run(["hosts"]), { code: 0, out: "[2.6.7]\n", err: "" })
     const json = await run(["hosts", "--json"])
     assert.equal(json.code, 0)
-    assert.deepEqual(JSON.parse(json.out), ["2.6.6"])
+    assert.deepEqual(JSON.parse(json.out), ["2.6.7"])
   })
 
   test("supported prints the SUPPORTED.md row for the manifest", async () => {
@@ -42,7 +42,7 @@ describe("plugin-kit's command line", () => {
     try {
       const answer = await run(["supported", "--dir", plugin.dir])
       assert.equal(answer.code, 0)
-      assert.equal(answer.out, "| acme | `acme-plugin` | v0.0.0 | none | acme.feed (events: message) | send | bus | 5 min | none | supported |\n")
+      assert.equal(answer.out, "| acme | `acme-plugin` | beta-v0.0.0 | none | acme.feed (events: message) | send | bus | 5 min | none | supported |\n")
       const json = await run(["supported", "--dir", plugin.dir, "--wave", "pilot", "--status", "planned", "--json"])
       assert.equal(json.code, 0)
       const parsed = JSON.parse(json.out) as { headers: string[]; cells: string[]; row: string }
@@ -55,15 +55,24 @@ describe("plugin-kit's command line", () => {
     }
   })
 
-  test("supported names the tag from package.json, and none when it has no version", async () => {
+  test("supported names the beta tag from package.json, keeps the historical v1 row spelling, and refuses malformed versions", async () => {
     const plugin = fullPlugin()
     try {
       const file = join(plugin.dir, "package.json")
       const pkg = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>
-      write(file, `${JSON.stringify({ ...pkg, version: "1.2.3" }, null, 2)}\n`)
+      write(file, `${JSON.stringify({ ...pkg, version: "0.0.42-beta" }, null, 2)}\n`)
       const tagged = await run(["supported", "--dir", plugin.dir, "--json"])
       assert.equal(tagged.code, 0)
-      assert.equal((JSON.parse(tagged.out) as { cells: string[] }).cells[2], "v1.2.3")
+      assert.equal((JSON.parse(tagged.out) as { cells: string[] }).cells[2], "beta-v0.0.42")
+      write(file, `${JSON.stringify({ ...pkg, version: "1.2.3" }, null, 2)}\n`)
+      const historical = await run(["supported", "--dir", plugin.dir, "--json"])
+      assert.equal(historical.code, 0)
+      assert.equal((JSON.parse(historical.out) as { cells: string[] }).cells[2], "v1.2.3")
+      write(file, `${JSON.stringify({ ...pkg, version: "0.0.01-beta" }, null, 2)}\n`)
+      const malformed = await run(["supported", "--dir", plugin.dir, "--json"])
+      assert.equal(malformed.code, 1)
+      assert.match(malformed.out, /"code": "KIT_VERSION"/)
+      assert.match(malformed.out, /not a beta release version/)
       const { version: _version, ...untagged } = pkg
       write(file, `${JSON.stringify(untagged, null, 2)}\n`)
       const missing = await run(["supported", "--dir", plugin.dir, "--json"])
@@ -103,7 +112,7 @@ describe("plugin-kit's command line", () => {
       const answer = await run(["supported", "--dir", plugin.dir, "--json"])
       assert.equal(answer.code, 0)
       const parsed = JSON.parse(answer.out) as { cells: string[] }
-      assert.equal(parsed.cells[2], "v0.0.0")
+      assert.equal(parsed.cells[2], "beta-v0.0.0")
       assert.equal(parsed.cells[3], "mcp")
       assert.equal(parsed.cells[4], "acme.feed (events: message), acme.inbox (snapshot: x-acme/inbox)")
       assert.equal(parsed.cells[5], "send, share, delete")
@@ -211,9 +220,9 @@ describe("plugin-kit's command line", () => {
     const plugin = fullPlugin()
     try {
       const runner = fakeConformance({ report: { ok: false, findings: [finding({ id: "T1.host", message: "the plugin refused" })] } })
-      const answer = await run(["conformance", "--dir", plugin.dir, "--host", "2.6.6", "--record", "--json"], { conformance: async () => runner })
+      const answer = await run(["conformance", "--dir", plugin.dir, "--host", "2.6.7", "--record", "--json"], { conformance: async () => runner })
       assert.equal(answer.code, 1)
-      assert.deepEqual(runner.calls.run, [{ dir: plugin.dir, options: { hosts: ["2.6.6"], record: true } }])
+      assert.deepEqual(runner.calls.run, [{ dir: plugin.dir, options: { hosts: ["2.6.7"], record: true } }])
       assert.equal((JSON.parse(answer.out) as { ok: boolean }).ok, false)
     } finally {
       plugin.cleanup()
@@ -305,7 +314,7 @@ describe("the plugin-kit package entry", () => {
     const bin = new URL("../bin/plugin-kit.js", import.meta.url).pathname
     assert.match(readFileSync(bin, "utf8"), /from "\.\.\/dist\/kit\.js"/)
     assert.notEqual(statSync(bin).mode & 0o111, 0, "bin/plugin-kit.js is executable")
-    assert.equal(execFileSync(process.execPath, [bin, "hosts"], { encoding: "utf8" }), "[2.6.6]\n")
+    assert.equal(execFileSync(process.execPath, [bin, "hosts"], { encoding: "utf8" }), "[2.6.7]\n")
   })
 
   test("friction summarises local plugin.refused@1 and tool.friction@1 spools without PII", async () => {

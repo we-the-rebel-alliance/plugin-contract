@@ -1,13 +1,14 @@
 /**
- * `plugin-kit release <version>`: the guards and the local tag; CI publishes the GitHub release on the tag.
+ * `plugin-kit release <version>`: the guards and the local beta tag; the trusted release gate owns publication.
  *
  * A release is prepared in its pull request: the version in `package.json`, the lockfile and the changelog section.
- * This command checks that preparation, refuses anything but the 0.0.x line, refuses a tree that is not `master`, not
- * clean and not level with `origin/master`, and then creates the annotated tag locally. It never writes a release file,
- * never pushes and never publishes: the tag is the owner's to push, and CI cuts the GitHub release on it (plugin
- * standard §9).
+ * This command checks that preparation, refuses anything but the exact beta line `0.0.N-beta`, refuses a tree that is
+ * not `master`, not clean and not level with `origin/master`, and then creates the annotated tag `beta-v0.0.N`
+ * locally. It never writes a release file, never pushes and never publishes: the tag is the owner's to push, and no
+ * beta tag-triggered workflow builds or publishes from this repository (plugin standard §9).
  */
 import { join } from "node:path"
+import { betaTagOf, isBetaVersion } from "../release.ts"
 import { checkPlugin } from "./check.ts"
 import { readText } from "./files.ts"
 import { readPlugin } from "./plugin.ts"
@@ -15,15 +16,17 @@ import { printFinding } from "./output.ts"
 import type { CommandContext, Finding } from "./types.ts"
 import { hasError, KitError, sortFindings } from "./types.ts"
 
-/** The only version line this contract releases: v0.0.x, while the package is 0.x (contract §17). */
-const VERSION = /^0\.0\.\d+$/
+/** A beta version as its exact tag: `0.0.0-beta` becomes `beta-v0.0.0`. */
+export function tagOf(version: string): string {
+  if (!isBetaVersion(version)) {
+    throw new KitError("KIT_VERSION", `"${version}" is not a beta release version`, "pass 0.0.N-beta, such as 0.0.0-beta or 0.0.1-beta; its tag is beta-v0.0.N")
+  }
+  return betaTagOf(version)
+}
 
-/** A version as a tag: `v0.0.0`. */
-export const tagOf = (version: string): string => `v${version}`
-
-/** Whether a version is one this contract releases: 0.0.x. */
+/** Whether a version is one this contract releases: the exact beta line `0.0.N-beta`. */
 export function isReleaseVersion(version: string): boolean {
-  return VERSION.test(version)
+  return isBetaVersion(version)
 }
 
 /** The changelog section a release needs, with or without the link brackets. */
@@ -48,6 +51,31 @@ function prepared(plugin: ReturnType<typeof readPlugin>, version: string): Findi
     findings.push({ id: "KIT_RELEASE.changelog", level: "error", path: "CHANGELOG.md", message: "CHANGELOG.md is missing", fix: `Add a "## [${version}]" section in the release pull request.` })
   } else if (!hasChangelogSection(changelog, version)) {
     findings.push({ id: "KIT_RELEASE.changelog", level: "error", path: "CHANGELOG.md", message: `CHANGELOG.md has no "## [${version}]" section`, fix: `Add the section in the release pull request; release never invents one.` })
+  }
+  const lockText = readText(join(plugin.dir, "package-lock.json"))
+  if (lockText !== undefined) {
+    let lock: unknown
+    try {
+      lock = JSON.parse(lockText)
+    } catch (error) {
+      findings.push({ id: "KIT_RELEASE.lockfile", level: "error", path: "package-lock.json", message: `package-lock.json is not readable JSON: ${error instanceof Error ? error.message : String(error)}`, fix: `Set the root version in package-lock.json to ${version}.` })
+      lock = undefined
+    }
+    if (lock !== undefined) {
+      const record = typeof lock === "object" && lock !== null && !Array.isArray(lock) ? (lock as Record<string, unknown>) : undefined
+      if (record === undefined) {
+        findings.push({ id: "KIT_RELEASE.lockfile", level: "error", path: "package-lock.json", message: "package-lock.json is not a JSON object", fix: `Set the root version in package-lock.json to ${version}.` })
+      } else {
+        if (record["version"] !== version) {
+          findings.push({ id: "KIT_RELEASE.lockfile", level: "error", path: "package-lock.json", message: `package-lock.json is version ${JSON.stringify(record["version"])}, not the release version ${version}`, fix: `Set package-lock.json and its root package entry to ${version}, then run release again.` })
+        }
+        const packages = record["packages"]
+        const root = typeof packages === "object" && packages !== null && !Array.isArray(packages) ? (packages as Record<string, unknown>)[""] : undefined
+        if (typeof root === "object" && root !== null && !Array.isArray(root) && (root as Record<string, unknown>)["version"] !== undefined && (root as Record<string, unknown>)["version"] !== version) {
+          findings.push({ id: "KIT_RELEASE.lockfile", level: "error", path: "package-lock.json", message: `package-lock.json packages[""].version is ${JSON.stringify((root as Record<string, unknown>)["version"])}, not ${version}`, fix: `Set the lockfile root package version to ${version}, then run release again.` })
+        }
+      }
+    }
   }
   return findings
 }
@@ -75,7 +103,7 @@ async function guard(context: CommandContext): Promise<void> {
 /** `plugin-kit release <version>`: checks, guards, then one annotated local tag. */
 export async function runRelease(context: CommandContext, version: string, options: { readonly dryRun: boolean }): Promise<number> {
   if (!isReleaseVersion(version)) {
-    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass 0.0.x, such as 0.0.0 or 0.0.1; the contract releases only the 0.0 line")
+    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass 0.0.N-beta, such as 0.0.0-beta or 0.0.1-beta; the contract releases only beta-v0.0.N")
   }
   // Read the package before the check: a package with no capabilities is not a plugin, so no gate applies to it.
   const plugin = readPlugin(context.dir)
@@ -83,7 +111,7 @@ export async function runRelease(context: CommandContext, version: string, optio
     throw new KitError(
       "KIT_NOT_A_PLUGIN",
       `${plugin.name} has no capabilities, so it is not a plugin`,
-      "run release from a plugin's root; this contract itself releases through scripts/release.mjs",
+      "run release from a plugin's root; this contract itself stages candidates through scripts/stage-release.mjs",
     )
   }
   const findings: Finding[] = [...(await checkPlugin(context))]
@@ -98,6 +126,10 @@ export async function runRelease(context: CommandContext, version: string, optio
   }
   await guard(context)
   const tag = tagOf(version)
+  const existing = await context.git(["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`], context.dir)
+  if (existing.code === 0) {
+    throw new KitError("KIT_RELEASE.tag", `tag ${tag} already exists`, "Choose the next beta patch; a beta tag is never moved or reused.")
+  }
   if (options.dryRun) {
     const answer = { command: "release", ok: true, version, tag, dryRun: true, findings }
     if (context.json) context.io.stdout(`${JSON.stringify(answer, null, 2)}\n`)
@@ -105,12 +137,12 @@ export async function runRelease(context: CommandContext, version: string, optio
     return 0
   }
   const tagged = await context.git(["tag", "-a", tag, "-m", tag], context.dir)
-  if (tagged.code !== 0) throw new KitError("KIT_GIT", `git tag ${tag} failed: ${tagged.stderr.trim() || tagged.stdout.trim()}`, "Delete an existing local tag only if it is yours, then run release again.")
+  if (tagged.code !== 0) throw new KitError("KIT_GIT", `git tag ${tag} failed: ${tagged.stderr.trim() || tagged.stdout.trim()}`, "Resolve the repository state, then run release again.")
   const answer = { command: "release", ok: true, version, tag, dryRun: false, findings }
   if (context.json) context.io.stdout(`${JSON.stringify(answer, null, 2)}\n`)
   else {
     for (const finding of sortFindings(findings)) printFinding(context, finding)
-    context.io.stdout(`release: ${tag} cut locally; push the tag yourself to let CI publish the GitHub release\n`)
+    context.io.stdout(`release: ${tag} cut locally; push the tag yourself, while publication stays with the trusted release gate\n`)
   }
   return 0
 }

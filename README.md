@@ -61,15 +61,17 @@ on it under a person's grant.
   a new plugin starting from [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template); the OpenCode
   host, whose own repository holds sign-in, permissions, sessions, scheduling and transport; or an app's placement,
   rendering, consent screens, cadence and caches, which each app holds in its own repository.
-- **Publishes:** a GitHub Release for each `v<version>` tag, holding `plugin-contract-<version>.tgz` (the package at that
-  version, implementing contract v0 and manifest wire version 2), `plugin-contract-conformance-<version>.mjs` (the
-  conformance kit at the same package version, implementing contract v0), `plugin-contract-schemas-<version>.json`
-  (every JSON Schema, with `manifestVersion` 2) and `SHA256SUMS` (the SHA-256 of each file). Nothing is published to
-  npm; a consumer pins the tag, and the committed `dist/` means that install runs no build.
+- **Publishes:** only through the trusted release gate; no beta tag-triggered workflow builds or publishes from this
+  repository. The release profile holds `plugin-contract-<version>.tgz` (the package at that beta version, implementing
+  contract v2 and manifest wire version 2), `plugin-contract-conformance-<version>.mjs` (the conformance kit at the same
+  package version), `plugin-contract-schemas-<version>.json` (every JSON Schema, with `manifestVersion` 2),
+  canonical `release.json` and `SHA256SUMS`, with the sealed bundle and publication receipt verified by the gate. Nothing
+  is published to npm; a consumer pins the tag, and the committed `dist/` means that install runs no build. Staged
+  candidates are installed by full commit and staged asset digests without waiting for a tag.
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
   (MIT), pinned in `package-lock.json` by version and integrity digest, and the Public Suffix List (MPL-2.0), vendored
   from publicsuffix.org with no version pin. Its build and tests use OpenCode's `@opencode/plugin` and `@opencode/sdk`
-  2.6.6, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
+  2.6.7, the host API it targets, pinned exactly with their integrity digests, and the rest of its toolchain from npm,
   pinned the same way. Its workflows pin every action by commit and actionlint 1.7.12 by version, checked against its
   release's SHA-256 checksums.
 - **Run by:** the plugins that consume it, each pinning an exact release tag and bundling the runtime modules it
@@ -78,7 +80,7 @@ on it under a person's grant.
 
 ## Highlights
 
-- **Wired doors from one handler table.** `register` wires the agent tool, Code Mode and RPC doors plus the typed bus writer (`rpc.<name>.<event>`); `accounts` wires vendor MCP servers, and OpenCode `2.6.6` handles MCP Events natively. A plugin writes no door code.
+- **Wired doors from one handler table.** `register` wires the agent tool, Code Mode and RPC doors plus the typed bus writer (`rpc.<name>.<event>`); `accounts` wires vendor MCP servers, and OpenCode `2.6.7` handles MCP Events natively. A plugin writes no door code.
 - **No runtime dependencies.** `dist/` imports only Node built-ins, and a published declaration names nothing outside the
   package. A plugin bundles what it imports.
 - **Host-neutral.** No module, page or test names an app. An app-only hint is an `x-<app>` key that every other app
@@ -99,7 +101,7 @@ npm install github:we-the-rebel-alliance/plugin-contract#beta-v0.0.0
 npx plugin-kit hosts
 ```
 
-It prints `[2.6.6]`. A plugin adds the package as a `devDependency`, starts from
+It prints `[2.6.7]`. A plugin adds the package as a `devDependency`, starts from
 [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template) and runs `npx plugin-kit check`. Keep v1 consumers on a separate installation. The v2 reader rejects v1 before registration.
 See [manifest v2](docs/reference/manifest.md#canonical-hashing) for consent rules and [shared vectors](fixtures/v2/).
 
@@ -133,10 +135,12 @@ bundles only what it imports.
 | `credentials` | plugin | host-neutral `resourceToken(audience, { project? })`, `connectorToken(kind)`, host-asserted principal types and hosted workspace credentials | [credentials](docs/reference/credentials.md) |
 | `service` | plugin | host-neutral service-embedding declarations and stable-identity service tickets | [service](docs/reference/service.md) |
 | `grant` | plugin | the host-signed, single-use action grant: signer, verifier and codes | [grant](docs/reference/grant.md) |
+| `execution` | both | durable execution record, single-use grant ledger, status lookup and the authenticated host adapter | [execution](docs/reference/execution.md) |
 | `presentation` | both | provider metadata, icon references, verified connection state and a neutral browser renderer | [presentation](docs/reference/presentation.md) |
 | `sign-in` | app | the five-call client over OpenCode's sign-in routes, its device code and its fake OpenCode | [sign-in](docs/reference/sign-in.md) |
 | `outputs` | both | the snapshot shape registry and its JSON Schemas | [outputs](docs/reference/outputs.md) |
 | `read` | app | fenced reads, detail reads and `probe`, through the catalogue or embedded | [read](docs/reference/read.md) |
+| `read-policy` | both | frozen v2 read authority, selection, param, cache, cursor and direct-ingest policy | [read-policy](docs/reference/read-policy.md) |
 | `act` | app | preview then commit of a register-minted plan under a host-signed action grant | [act](docs/reference/act.md) |
 | `audit` | app | what each installed plugin may read and do for a person, with the grant behind it, and its Markdown report | [audit](docs/reference/audit.md) |
 | `params` | app | a snapshot's param schemas, relative times, windows and `$me`, resolved at read time | [params](docs/reference/params.md) |
@@ -144,8 +148,9 @@ bundles only what it imports.
 | `catalog` | app, catalogue | installed manifests, the broker request and the consumer's reader | [catalog](docs/reference/catalog.md) |
 | `hints` | plugin | the generic hint file: frontmatter, limits and checks | [hints](docs/reference/hints.md) |
 | `schemas` | both | every published JSON Schema, by name | [schemas](docs/reference/schemas.md) |
+| `release` | dev, CI | beta tag grammar, canonical staged pins, `release.v1` manifests, `sealed-bundle.v1`, sums and `publication-receipt.v1` | [release](docs/reference/release.md) |
 | `conformance` | CI | T0, T1 and every recorded check, as one report | [conformance](docs/reference/conformance.md) |
-| `kit` | dev | the `plugin-kit` binary and the shared OpenCode 2.5 host harness | [kit](docs/reference/kit.md) |
+| `kit` | dev | the `plugin-kit` binary, the release guards and the shared host harness | [kit](docs/reference/kit.md) |
 
 The [contract](docs/reference/contract.md) is the authority; [how an app uses the contract](docs/guides/consumers.md) is
 the app's end-to-end guide; the event and cursor model is in [events](docs/reference/events.md) and
@@ -163,9 +168,9 @@ when a finding is an error, and `2` for a usage mistake.
 | `npx plugin-kit check` | everything a pull request needs: the conformance report, the doc file set, forbidden patterns, no bundled kit |
 | `npx plugin-kit docs --check` | every generated doc section matches the manifest |
 | `npx plugin-kit record --account work` | the record pass, then redact `fixtures/conformance.json` |
-| `npx plugin-kit conformance --host 2.6.6` | the whole report; `--record` while a fixture is being written |
-| `npx plugin-kit hosts` | the OpenCode release matrix: `[2.6.6]` |
-| `npx plugin-kit release 0.0.0 --dry-run` | the release guard and the tag plan; the owner pushes the tag |
+| `npx plugin-kit conformance --host 2.6.7` | the whole report; `--record` while a fixture is being written |
+| `npx plugin-kit hosts` | the OpenCode release matrix: `[2.6.7]` |
+| `npx plugin-kit release 0.0.0-beta --dry-run` | the release guard and the `beta-v0.0.0` tag plan; the owner pushes the tag |
 | `npx plugin-kit supported --wave A --status planned` | this plugin's `SUPPORTED.md` row |
 | `npx plugin-kit forbidden` | app identifiers, `main`-branch links and secrets |
 
@@ -191,11 +196,11 @@ CI also runs the Bun tests, the kit on every example, the release dry run and ac
 
 ## Release
 
-A release is prepared in one pull request, `chore(release): prepare vX.Y.Z`: the version in `package.json` and
-`package-lock.json`, the `CHANGELOG.md` section, and `dist/` rebuilt. Once it is merged and `master`'s `ci` has passed,
-the owner pushes the tag. The Release workflow checks the tag, runs the gate and creates a GitHub Release with the packed
-package, the conformance kit as one file, the JSON Schema bundle and `SHA256SUMS`. Nothing is published to npm. The steps
-are in [Release](docs/development/release.md).
+A beta candidate is prepared in one pull request, `chore(release): prepare 0.0.N-beta`: the version in `package.json` and
+`package-lock.json`, the `CHANGELOG.md` section, and `dist/` rebuilt. The helper stages only raw payloads from a clean
+full commit; canonical sidecars and publication belong to the trusted release gate. No beta tag-triggered workflow builds
+or publishes from this repository, and nothing is published to npm. The staged sidecar and cold-install steps are in
+[Release](docs/development/release.md) and [release](docs/reference/release.md).
 
 ## Licence
 

@@ -46,13 +46,18 @@ and `service`, failing closed on unknown or ambiguous sources.
 ## 2. Read a source
 
 A read runs under a grant: one consumer, one source, one account, one scope and one manifest hash. The app supplies a
-`ReadHost`: three calls over its own OpenCode server. The first opens a session whose rules are exactly the grant's; the
-second reads the plugin's `status`; the third calls the plugin's RPC method in that session.
+`ReadHost`: the trusted server-side `policy` attachment plus three calls over its own OpenCode server. The first opens a
+session whose rules are exactly the grant's; the second reads the plugin's `status`; the third calls the plugin's RPC
+method in that session. `host.policy.authority` resolves current verified authority evidence for every checkpoint, and
+The installed v2 manifest declares scope descriptors and param bindings, which are included in the manifest and
+consent hash. `host.policy.metadata` is only a compatibility slot that may exactly restate those declarations; it
+cannot add or widen semantics. The authority resolver and metadata are server-side, never taken from request JSON.
 
 ```ts
 import type { ReadHost } from "@we-the-rebel-alliance/plugin-contract/read"
 
 const host: ReadHost = {
+  policy: app.readPolicyHost, // trusted server-side authority resolver (source semantics come from the manifest)
   async openSession({ rules, title }) {
     // This app's own OpenCode call: a session with exactly these permission rules.
     const session = await app.openFencedSession({ rules, title })
@@ -83,8 +88,9 @@ import { read } from "@we-the-rebel-alliance/plugin-contract/read"
 const outcome = await read(host, {
   installed,                              // the CatalogPlugin from step 1
   source: "acme.messages",
-  grant,                                  // { consumer, source, account, scope?, manifestHash }
+  grant,                                  // { consumer, source, account, manifestHash }
   consumer: "notes",                      // the grant key: this app, or this app and its viewer
+  policy: { grantId, destinationId, selection: { kind: "whole" } },
   since: "-1d",                           // an events read; resolved in the person's time zone
   limit: 100,
   context: { now: Date.now(), timeZone: "Europe/Amsterdam" },
@@ -100,10 +106,17 @@ if (!outcome.ok) {
 }
 ```
 
+The request `policy` attachment is required and carries only request choices. A missing or forged policy attachment,
+or a host without its trusted `policy`, is refused before status, session or provider transport; there is no unguarded
+legacy path. `read` snapshots the request at entry, resolves the installed source through the host authority, and
+checks authority at preflight and before account or session setup. After account and session setup it rechecks current
+authority immediately before the call, then checks it again from fresh time before delivery.
+
 What `read` checks before it calls anything: the source is declared, the grant is this consumer's for the installed
-manifest hash, the person has not turned the source off, the requested scope is inside the grant, and the inputs suit
-the source: an events read may carry `cursor`, `since`, `limit` and `thumbnails`; a snapshot read may carry `params`,
-each checked against the source's declaration and JSON Schema, and `pick`, whose paths must be in its output schema.
+manifest hash, the person has not turned the source off, the requested selection is inside the grant, and the inputs
+suit the source: an events read may carry `cursor`, `since`, `limit` and `thumbnails`; a snapshot read may carry
+`params`, each checked against the source's declaration and JSON Schema, and `pick`, whose paths must be in its output
+schema. Empty restrictions, lost keys, unknown keys, changed opaque filters, and missing required params are refused.
 The answer is checked for its account, `trust: "untrusted"`, its size against the source's `maxBytes`, and its page or
 output shape. A refused or failed read is a value, never a throw. An event's `url` is an `https` link, `null`, or a
 link whose scheme the source declares in `urlSchemes`; before keeping or opening a link that is not `https`, see
@@ -167,6 +180,12 @@ if (!page.failed?.length) await saveCursor(page.cursor)
   `gap` on the page; render the gap, do not invent the missing events.
 
 The cursor is opaque. An app stores the string; it never decodes or edits it. The `cursor` module is the plugin's codec.
+For a v2 read, store the cursor record with its binding hash and check it with `read-policy` helper functions. A cursor
+commit requires explicit compare-and-swap: pass the expected prior cursor matching the cursor the read actually used
+(`null` for a first read), the matching stored prior record (or `null` for a first read) and the next record. Omitted
+or unexpected prior state, a mismatched read cursor, a changed cursor, a foreign binding or an expired cursor refuses
+with no next record accepted. Both prior and next cursor expiry are rechecked after the final async authority lookup
+with fresh host time.
 
 ### Detail reads and probe
 
@@ -216,11 +235,14 @@ outcome.via // "broker" or "embedded"; outcome.cached is true when the broker se
 if (!outcome.ok) show(outcome.failure) // a broker refusal is final: no embedded read behind it
 ```
 
-`brokerRequest(read)` is the wire shape, if the app sends it itself. It carries `consumer`, the source's `package`,
-`version` and `manifestHash`, the `source`, `account`, `scope`, and the events fields or a snapshot's `params` and
-`pick`. It never carries the manifest or the grant. The consumer is the grant key and the broker's audit line. A broker that says
-`{ offered: false }`, throws or answers something that is not a broker answer makes the client read embedded; a refusal
-from a broker is passed through the error table and is not retried elsewhere.
+`brokerRequest(read, { plan })` is the wire shape, if the app sends it itself. It carries `consumer`, the source's
+`package`, `version` and `manifestHash`, the `source`, `account`, fixed `sourceInput`, resolved `grantId`, canonical
+`selection`, resolved `params`, resolved `since`, `limit`, `thumbnails`, `pick` and the cache partition `cacheKey`.
+It never carries the
+manifest, the grant or raw client values. The consumer is the grant key and the broker's audit line. Only an explicit
+`{ offered: false }` answer from the broker makes the client read embedded, with fresh preflight, dispatch and delivery
+checks. A broker exception, malformed answer or refusal is final and is not retried elsewhere. A cached answer must
+carry the matching `cacheKey`; authority is rechecked on the cache hit and again before delivery.
 
 ## 3. Subscribe to nudges
 
@@ -482,7 +504,7 @@ Every failure reads `CODE: What happened. Next step: What to do.` The one table 
 | `PLAN_INVALID` | the plan expired, is unknown, or does not belong to the commit method; preview again |
 | `PLAN_USED` | the plan is already in flight or failed after starting; preview again |
 | `GRANT_INVALID` | the action grant did not verify; confirm again. The precise `GRANT_CODES` value is for logs |
-| `HOST_UNTESTED` | the plugin refused an OpenCode release outside its range; update or pin |
+| `HOST_UNTESTED` | the service host lacks a required capability or protocol; use a capable host |
 | `OPTIONS_INVALID` | the plugin's options cannot be read; fix the configuration |
 | `UNAVAILABLE` | the installed manifest declares no such source, act or method, the host cannot read the plugin's status, or the table does not hold the plugin's own code; read the message and next step |
 

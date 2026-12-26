@@ -1,77 +1,129 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
 import {
   acceptAnswer,
-  checkReadRequest,
+  preparePolicyRead,
+  read,
+  settleReadAtDelivery,
+  snapshotPolicyReadCall,
+  snapshotTransportAnswer,
+  verifyPolicyCache,
+  verifyPolicyCheckpoint
+} from "./chunks/chunk-Y57VCT4Z.js";
+import "./chunks/chunk-PORX3S5V.js";
+import {
+  failure,
   failureFromError,
-  read
-} from "./chunks/chunk-YF5HWUZW.js";
-import "./chunks/chunk-7YXI4WMP.js";
-import "./chunks/chunk-SPIPGXQA.js";
-import "./chunks/chunk-KPKDVC2T.js";
-import "./chunks/chunk-D4RGZJJ7.js";
-import "./chunks/chunk-VV6RAEBH.js";
-import "./chunks/chunk-TW3OPT3Q.js";
-import "./chunks/chunk-7LRTS24T.js";
-import "./chunks/chunk-WQKJFZFP.js";
+  noRetryPaidFailure
+} from "./chunks/chunk-UIP7IGY4.js";
+import "./chunks/chunk-U7IFDEJA.js";
+import "./chunks/chunk-3XKLUWNB.js";
+import "./chunks/chunk-LYYFGOTV.js";
+import "./chunks/chunk-Y5KBEXVV.js";
 import {
   readInstalledManifest
-} from "./chunks/chunk-UPT5QXMC.js";
-import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-LJTGBZTO.js";
-import "./chunks/chunk-DCENCSYP.js";
-import "./chunks/chunk-S5NTRWWY.js";
-import "./chunks/chunk-57TLBAIE.js";
+} from "./chunks/chunk-VXDF2BSA.js";
+import "./chunks/chunk-K5EDSVHI.js";
+import "./chunks/chunk-B5CM6AA4.js";
+import "./chunks/chunk-WQKJFZFP.js";
+import "./chunks/chunk-PYAQTP2I.js";
+import "./chunks/chunk-QIEUU6HA.js";
+import "./chunks/chunk-XWKT4S2B.js";
+import "./chunks/chunk-CSU2OJSU.js";
+import "./chunks/chunk-AIITZB2T.js";
+import "./chunks/chunk-D75JIRKB.js";
+import "./chunks/chunk-N5DE7VTK.js";
 import "./chunks/chunk-LK5ZUGIF.js";
-import "./chunks/chunk-3J5WAT7A.js";
-import {
-  canonicalScope
-} from "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-LM4KVT5S.js";
+import "./chunks/chunk-RCSIRPO7.js";
+import "./chunks/chunk-7PLP6LTO.js";
 
 // src/catalog/broker.ts
-function brokerRequest(request) {
-  const asked = request.scope ?? request.grant.scope;
-  const scope = asked === void 0 ? void 0 : canonicalScope(asked);
+function brokerRequest(request, context) {
+  const plan = context.plan;
+  const feed = plain(plan.feed) ? plan.feed : {};
   return {
-    package: request.installed.package,
-    version: request.installed.version,
-    manifestHash: request.installed.hash,
-    consumer: request.consumer,
-    source: request.source,
-    account: request.grant.account,
-    ...scope === void 0 ? {} : { scope },
-    ...request.cursor === void 0 ? {} : { cursor: request.cursor },
-    ...request.since === void 0 ? {} : { since: request.since },
-    ...request.limit === void 0 ? {} : { limit: request.limit },
-    ...request.params === void 0 ? {} : { params: request.params },
-    ...request.pick === void 0 ? {} : { pick: request.pick }
+    package: plan.package,
+    version: plan.version,
+    manifestHash: plan.manifestHash,
+    consumer: plan.consumer,
+    source: plan.sourceId,
+    account: plan.account,
+    sourceInput: plan.sourceInput,
+    grantId: plan.grantId,
+    selection: plan.selection,
+    cacheKey: plan.cacheKey,
+    ...plan.cost === void 0 ? {} : { invocationId: plan.invocationId },
+    ...Object.keys(plan.params).length === 0 ? {} : { params: plan.params },
+    ...typeof feed["since"] === "string" ? { since: feed["since"] } : {},
+    ...typeof feed["limit"] === "number" ? { limit: feed["limit"] } : {},
+    ...feed["thumbnails"] === true ? { thumbnails: true } : {},
+    ...typeof feed["cursor"] === "string" ? { cursor: feed["cursor"] } : {},
+    ...Array.isArray(feed["pick"]) ? { pick: feed["pick"] } : {}
   };
 }
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var REQUEST_KEYS = /* @__PURE__ */ new Set(["package", "version", "manifestHash", "consumer", "source", "account", "scope", "cursor", "since", "limit", "params", "pick"]);
+var REQUEST_KEYS = /* @__PURE__ */ new Set([
+  "package",
+  "version",
+  "manifestHash",
+  "consumer",
+  "source",
+  "account",
+  "sourceInput",
+  "grantId",
+  "selection",
+  "cacheKey",
+  "invocationId",
+  "cursor",
+  "since",
+  "limit",
+  "thumbnails",
+  "params",
+  "pick"
+]);
+function isSelectionShape(value) {
+  if (!plain(value)) return false;
+  if (value["kind"] === "whole") return Object.keys(value).every((key) => key === "kind");
+  if (value["kind"] === "restricted") {
+    return Object.keys(value).every((key) => key === "kind" || key === "values") && plain(value["values"]) && Object.keys(value["values"]).length > 0;
+  }
+  return false;
+}
 function isBrokerAnswer(answer) {
   if (!plain(answer)) return false;
-  if (answer["offered"] === false) return true;
+  if (answer["offered"] === false) return Object.keys(answer).length === 1;
   if (answer["offered"] !== true) return false;
-  if (answer["ok"] === true) return "value" in answer;
+  if (answer["ok"] === true) {
+    if (!("value" in answer)) return false;
+    const allowed2 = /* @__PURE__ */ new Set(["offered", "ok", "value", "asOf", "cached", "cacheKey"]);
+    if (Object.keys(answer).some((key) => !allowed2.has(key))) return false;
+    if (answer["cached"] !== void 0 && typeof answer["cached"] !== "boolean") return false;
+    return answer["cacheKey"] === void 0 || typeof answer["cacheKey"] === "string";
+  }
+  const allowed = /* @__PURE__ */ new Set(["offered", "ok", "code", "message", "next", "retryAfterSec"]);
+  if (Object.keys(answer).some((key) => !allowed.has(key))) return false;
+  if (answer["next"] !== void 0 && typeof answer["next"] !== "string") return false;
+  if (answer["retryAfterSec"] !== void 0 && typeof answer["retryAfterSec"] !== "number") return false;
   return answer["ok"] === false && typeof answer["code"] === "string" && typeof answer["message"] === "string";
 }
 function isBrokerRequest(request) {
   if (!plain(request)) return false;
   for (const key of Object.keys(request)) if (!REQUEST_KEYS.has(key)) return false;
-  for (const key of ["package", "version", "consumer", "source"]) {
+  for (const key of ["package", "version", "consumer", "source", "account", "grantId"]) {
     const value = request[key];
     if (typeof value !== "string" || value.length === 0) return false;
   }
   const manifestHash = request["manifestHash"];
   if (typeof manifestHash !== "string" || !/^sha256:[0-9a-f]{64}$/.test(manifestHash)) return false;
-  if (request["account"] !== void 0 && typeof request["account"] !== "string") return false;
-  if (request["cursor"] !== void 0 && typeof request["cursor"] !== "string") return false;
-  if (request["since"] !== void 0 && typeof request["since"] !== "string") return false;
+  if (!isSelectionShape(request["selection"])) return false;
+  const cacheKey2 = request["cacheKey"];
+  if (typeof cacheKey2 !== "string" || !/^sha256:[0-9a-f]{64}$/.test(cacheKey2)) return false;
+  if (request["invocationId"] !== void 0 && (typeof request["invocationId"] !== "string" || request["invocationId"].length === 0 || request["invocationId"].length > 320)) return false;
+  if (request["cursor"] !== void 0 && (typeof request["cursor"] !== "string" || request["cursor"].length === 0)) return false;
+  if (request["since"] !== void 0 && (typeof request["since"] !== "string" || request["since"].length === 0)) return false;
   if (request["limit"] !== void 0 && !(typeof request["limit"] === "number" && Number.isInteger(request["limit"]) && request["limit"] > 0)) return false;
-  const scope = request["scope"];
-  if (scope !== void 0 && !(plain(scope) && Object.values(scope).every((values) => Array.isArray(values) && values.every((value) => typeof value === "string")))) return false;
+  if (request["thumbnails"] !== void 0 && request["thumbnails"] !== true) return false;
   if (request["params"] !== void 0 && !plain(request["params"])) return false;
+  if (request["sourceInput"] !== void 0 && !plain(request["sourceInput"])) return false;
   const pick = request["pick"];
   if (pick !== void 0 && !(Array.isArray(pick) && pick.every((value) => typeof value === "string"))) return false;
   return true;
@@ -79,31 +131,86 @@ function isBrokerRequest(request) {
 function sourceReader(options) {
   const { host, broker } = options;
   const embedded = async (request) => ({ ...await read(host, request), via: "embedded" });
-  if (!broker) return { read: embedded };
-  return {
-    async read(request) {
-      const checked = checkReadRequest(request);
-      if ("ok" in checked) return { ...checked, via: "embedded" };
-      let answer;
-      try {
-        answer = await broker(brokerRequest(request), request.signal);
-      } catch {
-        return embedded(request);
+  const policyFailure = (error, via = "broker") => ({ ok: false, failure: error, via });
+  const readThroughPolicy = async (request, transport) => {
+    const authority = request.hostPolicy.authority;
+    const prepared = await preparePolicyRead({
+      installed: request.installed,
+      source: request.source,
+      grant: request.grant,
+      consumer: request.consumer,
+      policy: request.policy,
+      hostPolicy: request.hostPolicy,
+      ...request.scope === void 0 ? {} : { scope: request.scope },
+      ...request.cursor === void 0 ? {} : { cursor: request.cursor },
+      ...request.since === void 0 ? {} : { since: request.since },
+      ...request.limit === void 0 ? {} : { limit: request.limit },
+      ...request.thumbnails === void 0 ? {} : { thumbnails: request.thumbnails },
+      ...request.params === void 0 ? {} : { params: request.params },
+      ...request.pick === void 0 ? {} : { pick: request.pick },
+      context: request.context
+    });
+    if (!prepared.ok) return { ok: false, failure: prepared.failure, via: "embedded" };
+    const { plan, source, options: acceptedOptions } = prepared.value;
+    const dispatch = await verifyPolicyCheckpoint(authority, plan, "dispatch");
+    if (!dispatch.ok) return { ok: false, failure: dispatch.failure, via: "embedded" };
+    const settleFailure = async (value, answerValue, cachedValue) => {
+      if (source.cost.class === "free") {
+        return { ...policyFailure(value), ...cachedValue === void 0 ? {} : { cached: cachedValue } };
       }
-      if (!isBrokerAnswer(answer) || !answer.offered) return embedded(request);
-      if (!answer.ok) {
-        const failure = failureFromError({
-          code: answer.code,
-          message: answer.message,
-          data: { ...answer.next === void 0 ? {} : { next: answer.next }, ...answer.retryAfterSec === void 0 ? {} : { retryAfterSec: answer.retryAfterSec } }
-        });
-        return { ok: false, failure, via: "broker" };
-      }
-      const accepted = acceptAnswer(checked.source, request.grant.account, answer.value, {
-        ...request.limit === void 0 ? {} : { limit: request.limit },
-        ...request.pick === void 0 ? {} : { pick: request.pick }
+      const settled2 = await settleReadAtDelivery(authority, plan, source.cost, answerValue);
+      if (!settled2.ok) return { ...policyFailure(settled2.failure), ...cachedValue === void 0 ? {} : { cached: cachedValue } };
+      return { ...policyFailure(noRetryPaidFailure(value)), ...cachedValue === void 0 ? {} : { cached: cachedValue } };
+    };
+    let rawAnswer;
+    try {
+      rawAnswer = await transport(brokerRequest(request, { plan }), request.signal);
+    } catch (error) {
+      return settleFailure(failureFromError(error), void 0);
+    }
+    const captured = snapshotTransportAnswer(rawAnswer, "the broker answer");
+    if (!captured.ok) {
+      return settleFailure(failure("UNAVAILABLE", "the broker answered a value that could not be isolated", "Do not start another paid read automatically; inspect the broker response and status before a new read."), void 0);
+    }
+    const answer = captured.value;
+    if (!isBrokerAnswer(answer)) {
+      return settleFailure(failure("UNAVAILABLE", "the broker answered something that is not a broker answer", "Do not start another paid read automatically; inspect the broker response and status before a new read."), void 0);
+    }
+    if (answer.offered === false) {
+      return embedded(request);
+    }
+    if (!answer.ok) {
+      const refusal = failureFromError({
+        code: answer.code,
+        message: answer.message,
+        data: { ...answer.next === void 0 ? {} : { next: answer.next }, ...answer.retryAfterSec === void 0 ? {} : { retryAfterSec: answer.retryAfterSec } }
       });
-      return { ...accepted, via: "broker", ...answer.cached === void 0 ? {} : { cached: answer.cached } };
+      return settleFailure(refusal, void 0);
+    }
+    const cached = answer.cached === true ? true : answer.cached === false ? false : void 0;
+    if (answer.cached === true) {
+      if (answer.cacheKey !== plan.cacheKey) {
+        return settleFailure(failure("PERMISSION_DENIED", "the cached result belongs to another binding, request or viewer", "Read again within the current binding and request."), answer.value, cached);
+      }
+      const hit = await verifyPolicyCache(authority, plan, answer.cacheKey);
+      if (!hit.ok) return settleFailure(hit.failure, answer.value, cached);
+    }
+    const accepted = acceptAnswer(source, plan.account, answer.value, acceptedOptions);
+    if (!accepted.ok && source.cost.class === "free") {
+      return { ...accepted, via: "broker", ...cached === void 0 ? {} : { cached } };
+    }
+    const settled = await settleReadAtDelivery(authority, plan, source.cost, answer.value);
+    if (!settled.ok) return { ...policyFailure(settled.failure), ...cached === void 0 ? {} : { cached } };
+    if (!accepted.ok) return { ...policyFailure(noRetryPaidFailure(accepted.failure)), ...cached === void 0 ? {} : { cached } };
+    return { ...accepted, via: "broker", ...cached === void 0 ? {} : { cached } };
+  };
+  return {
+    async read(requestInput) {
+      const hostPolicy = host?.policy;
+      const snapshot = snapshotPolicyReadCall({ ...requestInput, hostPolicy });
+      if (!snapshot.ok) return { ok: false, failure: snapshot.failure, via: "embedded" };
+      if (broker === void 0) return embedded(snapshot.value);
+      return readThroughPolicy(snapshot.value, broker);
     }
   };
 }

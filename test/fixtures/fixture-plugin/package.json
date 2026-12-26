@@ -15,7 +15,7 @@
       "summary": "A fixture plugin for the conformance kit, with reads, writes and an action.",
       "vendor": { "id": "fixture", "name": "Fixture", "domain": "fixture.example" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": "2.6.6", "tested": ["2.6.6"] }
+      "host": { "opencode": "2.6.7", "tested": [] }
     },
     "accounts": {
       "via": "integration",
@@ -41,7 +41,7 @@
             "additionalProperties": false
           }
         },
-        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.6." }
+        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.7." }
       },
       "additionalProperties": false
     },
@@ -75,6 +75,7 @@
       "plan_send": { "class": "read", "plans": true, "accounts": "optional", "operations": ["fixture.messages.create"] },
       "send_message": {
         "class": "send",
+        "effect": "ask",
         "commits": "plan_send",
         "description": "Send a planned message.",
         "input": {
@@ -86,9 +87,12 @@
         "accounts": "optional",
         "operations": ["fixture.messages.create"]
       },
-      "write_note": { "class": "write", "accounts": "optional", "operations": ["fixture.notes.create"] },
-      "delete_note": { "class": "delete", "accounts": "optional", "operations": ["fixture.notes.delete"] },
-      "share_note": { "class": "share", "accounts": "optional", "operations": ["fixture.notes.share"] },
+      "plan_write_note": { "class": "read", "plans": true, "accounts": "optional", "operations": ["fixture.notes.create"] },
+      "write_note": { "class": "write", "commits": "plan_write_note", "accounts": "optional", "operations": ["fixture.notes.create"] },
+      "plan_delete_note": { "class": "read", "plans": true, "accounts": "optional", "operations": ["fixture.notes.delete"] },
+      "delete_note": { "class": "delete", "effect": "ask", "commits": "plan_delete_note", "accounts": "optional", "operations": ["fixture.notes.delete"] },
+      "plan_share_note": { "class": "read", "plans": true, "accounts": "optional", "operations": ["fixture.notes.share"] },
+      "share_note": { "class": "share", "effect": "ask", "commits": "plan_share_note", "accounts": "optional", "operations": ["fixture.notes.share"] },
       "pinned_status": { "class": "read", "accounts": "none", "pinned": true },
       "mcp:list_files": { "class": "read" }
     },

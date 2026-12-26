@@ -1,7 +1,7 @@
 /**
  * The declaration checks: what a v0 manifest must say about itself, beyond the schema.
  *
- * `readInstalledManifest` already refuses names that break §3, a host other than `2.6.6`, a stray
+ * `readInstalledManifest` already refuses names that break §3, a host other than `2.6.7`, a stray
  * top-level key, a `delete_*`/`send_*`/`share_*` method whose class disagrees, a commit that does not plan, and a
  * source or action outside the plugin's namespace. This module carries the rules the schema cannot state alone:
  *
@@ -26,6 +26,7 @@ import { paramSchemaProblems } from "../param-schema.ts"
 import { URL_SCHEMES_MAX, urlSchemeProblem } from "../../manifest/url-schemes.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { urlHostProblem } from "./url-hosts.ts"
+import { methodRequiresAsk } from "../../access/rules.ts"
 
 /**
  * The prefixes that settle a method's class. The schema enforces the first three; this table is the whole set, and it
@@ -89,6 +90,14 @@ export function declarationFindings(installed: { readonly package: string; reado
     }
     if (METHOD_CLASSES.includes(item.class) === false) {
       findings.push(error("methods.class", `${method} names no class the contract defines`, { path: `capabilities.methods.${method}.class` }))
+    }
+    if (methodRequiresAsk(manifest, method, item) && item.effect !== "ask") {
+      findings.push(
+        warning("methods.effect-ask", `${method} is class ${item.class}${item.effect === "deny" ? "" : " and does not declare effect: ask"}: the generated access rule asks by default, and effect: ask keeps an allow rule from skipping the confirmation`, {
+          path: `capabilities.methods.${method}.effect`,
+          fix: `Declare effect: "ask" (or "deny") on ${method} so Decision 0088 item 6 confirmation asks on every route.`,
+        }),
+      )
     }
     if (item.plans === true && item.class !== "read") {
       findings.push(

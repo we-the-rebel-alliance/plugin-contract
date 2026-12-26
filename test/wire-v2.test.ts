@@ -162,6 +162,13 @@ test("full and consent golden bytes, UTF-16 ordering and exact projection exclus
     (m: any) => m.sources[0].private = false,
     (m: any) => m.actions[0].title = "Different",
     (m: any) => m.methods.send.effect = "deny",
+    (m: any) => m.sources[0].scope.keys[0].independent = false,
+    (m: any) => m.sources[0].scope.keys[0].dynamic = false,
+    (m: any) => m.sources[0].scope.keys[0].cardinality.max = 5,
+    (m: any) => m.sources[0].scope.keys[0].describe = "Changed folder meaning.",
+    (m: any) => m.sources[0].scope.keys[1] = { key: "labels", kind: "set", independent: true, describe: "Labels." },
+    (m: any) => m.sources[0].params.folder.binding.capability = "notes.other",
+    (m: any) => m.sources[0].params.query.binding.capability = "notes.other",
   ]) {
     const candidate = fixture("capabilities")
     change(candidate)
@@ -180,6 +187,9 @@ test("the installed capabilities fixture validates and keeps one full and consen
     assert.equal(read.value.hash, manifestHash(raw))
     assert.equal(read.value.hash, manifestHash(read.value.manifest))
     assert.equal(consentHash(read.value.manifest), consentHash(raw))
+    const source = read.value.manifest.sources[0] as { readonly scope?: { readonly keys: readonly unknown[] }; readonly params?: Record<string, { readonly binding?: { readonly kind: string } }> }
+    assert.equal((source.scope?.keys[0] as { readonly independent?: boolean }).independent, true)
+    assert.equal(source.params?.["folder"]?.binding?.kind, "authority")
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

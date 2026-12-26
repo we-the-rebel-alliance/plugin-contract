@@ -9,6 +9,7 @@
  * committed file carries an app name, a `main` link or a secret, the package is private and publishes to no registry,
  * every local `SHA256SUMS` names bare files, and the kit is not in a runtime build.
  */
+import type { SyntheticProviderFixture } from "../internal/synthetic.ts"
 import { bundledFindings } from "./bundled.ts"
 import { contractLinkFindings } from "./contract-links.ts"
 import { missingDocFiles } from "./docs.ts"
@@ -21,13 +22,16 @@ import type { CommandContext, Finding } from "./types.ts"
 import { hasError, sortFindings } from "./types.ts"
 
 /** Run the conformance gate and the kit's repository checks: docs, contract links, forbidden text, package rules, sums and bundle. */
-export async function checkPlugin(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined } = {}): Promise<Finding[]> {
+export async function checkPlugin(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly fixture?: SyntheticProviderFixture | undefined } = {}): Promise<Finding[]> {
   const plugin = readPlugin(context.dir)
   const hosts = options.hosts === undefined || options.hosts.length === 0 ? [] : [...options.hosts]
   const findings: Finding[] = []
   try {
     const runner = await context.conformance()
-    const report = await runner.runConformance(context.dir, hosts.length === 0 ? {} : { hosts })
+    const report = await runner.runConformance(context.dir, {
+      ...(hosts.length === 0 ? {} : { hosts }),
+      ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+    })
     findings.push(...report.findings)
   } catch (error) {
     findings.push({
@@ -48,7 +52,7 @@ export async function checkPlugin(context: CommandContext, options: { readonly h
 }
 
 /** `plugin-kit check`: run the gates and print one report. */
-export async function runCheck(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined } = {}): Promise<number> {
+export async function runCheck(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly fixture?: SyntheticProviderFixture | undefined } = {}): Promise<number> {
   const findings = await checkPlugin(context, options)
   if (context.json) {
     context.io.stdout(`${JSON.stringify({ command: "check", ok: !hasError(findings), findings }, null, 2)}\n`)

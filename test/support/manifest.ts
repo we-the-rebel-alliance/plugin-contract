@@ -10,7 +10,7 @@ export function manifest(change: (value: any) => void = () => {}): any {
       summary: "A demo connector, for tests.",
       vendor: { id: "demo", name: "Demo", domain: "demo.example" },
       icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
-      host: { opencode: "2.6.6", tested: ["2.6.6"] },
+      host: { opencode: "2.6.7", tested: [] },
     },
     accounts: {
       via: "integration",

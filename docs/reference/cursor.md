@@ -20,6 +20,14 @@ A binding's `scope` in canonical form has its keys sorted, each list sorted and 
 kept as a list. That is the form the cursor's binding and a cache key agree on; the `read` module uses the same
 `canonicalScope` for the scope it sends.
 
+For a v2 policy read, [`read-policy`](read-policy.md) adds a stored cursor record beside the opaque plugin cursor. The
+record binds the plugin-specific binding id and grant revision, consent hash, manifest and package hashes, canonical
+selection, tenant, destination, verified account and identity context, viewer and feed parameters. A foreign, stale or
+expired record refuses with `CURSOR_INVALID` or `CURSOR_EXPIRED` and a restart next step. A cursor commit requires the
+prior cursor and stored record to match the exact cursor the read used, including null for a first read; it rechecks
+authority and then rechecks both prior and next cursor expiry with fresh host time after that async lookup, recording
+no next cursor on refusal.
+
 ## Exports
 
 | Export | Does |

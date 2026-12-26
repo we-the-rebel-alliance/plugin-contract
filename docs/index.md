@@ -45,12 +45,15 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 - [credentials](reference/credentials.md): host-neutral `resourceToken(audience, { project? })` and `connectorToken(kind)` credential access, host-asserted principal, across managed hosts and standalone OpenCode.
 - [service](reference/service.md): host-neutral service-embedding declarations and stable-identity service tickets for embedded service plugins.
 - [grant](reference/grant.md): the host-signed, single-use action grant, its signer, verifier and codes.
+- [execution](reference/execution.md): the durable execution record, single-use grant ledger, status lookup and authenticated host adapter.
 - [hints](reference/hints.md): the generic hint file a source may ship for a model-based consumer.
 - [schemas](reference/schemas.md): every JSON Schema the package publishes, by name.
+- [release](reference/release.md): the beta tag grammar, staged dependency pins, release manifests, sums and publication receipts.
 
 ### App modules
 
 - [read](reference/read.md): fenced reads, detail reads and `probe`, through the catalogue or embedded.
+- [read-policy](reference/read-policy.md): frozen v2 read authority, selection, param, cache, cursor and direct-ingest policy.
 - [act](reference/act.md): preview then commit of a register-minted plan under a host-signed action grant.
 - [presentation](reference/presentation.md) for portable connection screens and package artwork.
 - [sign-in](reference/sign-in.md): the five-call client over OpenCode's own sign-in routes, with its device code and fake OpenCode.

@@ -1,0 +1,4199 @@
+{
+  "version": 2,
+  "kind": "execution-journal",
+  "vectors": [
+    {
+      "name": "effect-free-preview-and-successful-replay",
+      "planId": "plan-approval-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true,
+            "state": "planned",
+            "restricted": false
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000002,
+          "expect": {
+            "ok": true,
+            "replay": false
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000003,
+          "grant": {
+            "jti": "g-approval-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000004,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000005,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted"
+          },
+          "expect": {
+            "ok": true
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": true,
+            "replay": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000007,
+          "grant": {
+            "jti": "g-approval-replay",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "replayed",
+            "result": {
+              "output": {
+                "saved": true
+              },
+              "trust": "untrusted"
+            }
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000008,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": false,
+            "result": {
+              "output": {
+                "saved": true
+              },
+              "trust": "untrusted"
+            }
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000009,
+          "context": {
+            "principal": {
+              "actor": {
+                "kind": "person",
+                "id": "person:mallory"
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "PERMISSION_DENIED"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000010,
+          "context": {
+            "revoked": true
+          },
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": true
+          }
+        },
+        {
+          "op": "consume",
+          "now": 1800000000011,
+          "grant": {
+            "jti": "g-approval-replay",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "changed-caller-consumer-account-target-policy",
+      "planId": "plan-changed-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "context": {
+            "principal": {
+              "actor": {
+                "kind": "person",
+                "id": "person:mallory"
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "PERMISSION_DENIED"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000002,
+          "context": {
+            "consumer": "consumer:other"
+          },
+          "expect": {
+            "ok": false,
+            "code": "PERMISSION_DENIED"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000003,
+          "context": {
+            "account": "personal"
+          },
+          "expect": {
+            "ok": false,
+            "code": "PERMISSION_DENIED"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000004,
+          "context": {
+            "targets": {
+              "note": "note-2",
+              "revision": "rev-2"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000005,
+          "context": {
+            "policyVersion": "policy:2"
+          },
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000005,
+          "context": {
+            "maxCostUsdMicros": 2000
+          },
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "context": {
+            "revoked": true
+          },
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000007,
+          "expect": {
+            "ok": true,
+            "replay": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "expiry-before-claim",
+      "planId": "plan-expiry-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "expiresAt": 1800000001000,
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000999,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000001001,
+          "grant": {
+            "jti": "g-expiry-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000001002,
+          "expect": {
+            "ok": true,
+            "state": "failed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "competing-claimants-and-stale-reservation",
+      "planId": "plan-compete-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000002,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        },
+        {
+          "op": "restart",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "recover",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true,
+            "reservationsFenced": 1
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000004,
+          "expect": {
+            "ok": true,
+            "state": "failed"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000005,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "one-grant-token-cannot-be-reused",
+      "planId": "plan-grant-replay-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-once-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "saved": true
+          },
+          "expect": {
+            "ok": true
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          }
+        },
+        {
+          "op": "record",
+          "now": 1800000000005,
+          "planId": "plan-grant-replay-2",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "planId": "plan-grant-replay-2",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000007,
+          "planId": "plan-grant-replay-2",
+          "grant": {
+            "jti": "g-once-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false,
+            "code": "GRANT_INVALID"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000008,
+          "planId": "plan-grant-replay-2",
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "non-dispatch-failure-keeps-grant-spent",
+      "planId": "plan-nondispatch-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-nondispatch-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "fail",
+          "now": 1800000000003,
+          "dispatched": false,
+          "error": {
+            "code": "PLAN_INVALID",
+            "what": "the handler was refused before dispatch"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000004,
+          "expect": {
+            "ok": true,
+            "state": "failed"
+          }
+        },
+        {
+          "op": "consume",
+          "now": 1800000000005,
+          "grant": {
+            "jti": "g-nondispatch-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "crash-after-consumed-approval-before-dispatch",
+      "planId": "plan-crash-nondispatch-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-crash-nondispatch-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "restart",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "recover",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true,
+            "nonDispatchFailed": 1
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000004,
+          "expect": {
+            "ok": true,
+            "state": "failed"
+          }
+        },
+        {
+          "op": "consume",
+          "now": 1800000000005,
+          "grant": {
+            "jti": "g-crash-nondispatch-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "crash-after-dispatch-is-uncertain-and-fences-old-worker",
+      "planId": "plan-uncertain-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-uncertain-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "restart",
+          "now": 1800000000004,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "recover",
+          "now": 1800000000004,
+          "expect": {
+            "ok": true,
+            "ambiguous": 1
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        },
+        {
+          "op": "completeOldWorker",
+          "now": 1800000000007,
+          "result": {
+            "saved": true,
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        },
+        {
+          "op": "recover",
+          "now": 1800000000008,
+          "expect": {
+            "ok": true,
+            "ambiguous": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "result-over-bound-is-uncertain",
+      "planId": "plan-overbound-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "journal": {
+        "resultMaxBytes": 32
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-overbound-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "TOO_LARGE"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        }
+      ]
+    },
+    {
+      "name": "restart-after-completion-replays-stored-result",
+      "planId": "plan-restart-complete-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-restart-complete-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "saved": true
+          },
+          "expect": {
+            "ok": true
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          }
+        },
+        {
+          "op": "restart",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000006,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "result": {
+              "saved": true
+            }
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000007,
+          "expect": {
+            "ok": true,
+            "replay": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000008,
+          "grant": {
+            "jti": "g-restart-complete-replay",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "replayed",
+            "result": {
+              "saved": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown-and-pruned-plans-are-never-executable",
+      "planId": "plan-prune-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "journal": {
+        "tombstoneMs": 1000
+      },
+      "steps": [
+        {
+          "op": "reserve",
+          "now": 1800000000000,
+          "planId": "plan-unknown-1",
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000000,
+          "planId": "plan-unknown-1",
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-prune-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "saved": true
+          },
+          "expect": {
+            "ok": true
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          }
+        },
+        {
+          "op": "prune",
+          "now": 1800000002000,
+          "expect": {
+            "ok": true,
+            "records": 1
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000002001,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000002002,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        }
+      ]
+    },
+    {
+      "name": "wrong-grant-bindings-refuse-before-spending",
+      "planId": "plan-bad-grant-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-bad-1",
+            "exp": 1800000060,
+            "account": "personal"
+          },
+          "expect": {
+            "ok": false,
+            "code": "ACCOUNT_MISMATCH"
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000003,
+          "grant": {
+            "jti": "g-bad-2",
+            "exp": 1800000060,
+            "consumer": "consumer:other"
+          },
+          "expect": {
+            "ok": false,
+            "code": "PERMISSION_DENIED"
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000004,
+          "grant": {
+            "jti": "g-bad-3",
+            "exp": 1800000060,
+            "manifest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+          },
+          "expect": {
+            "ok": false,
+            "code": "GRANT_INVALID"
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000005,
+          "grant": {
+            "jti": "g-bad-4",
+            "exp": 1800000060,
+            "capability": "execution.other"
+          },
+          "expect": {
+            "ok": false,
+            "code": "GRANT_INVALID"
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000006,
+          "grant": {
+            "jti": "g-bad-5",
+            "exp": 1800000060,
+            "act": "execution.other"
+          },
+          "expect": {
+            "ok": false,
+            "code": "GRANT_INVALID"
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000007,
+          "grant": {
+            "jti": "g-bad-6",
+            "exp": 1800000000
+          },
+          "expect": {
+            "ok": false,
+            "code": "GRANT_INVALID"
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000008,
+          "grant": {
+            "jti": "g-good-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "consume",
+          "now": 1800000000009,
+          "grant": {
+            "jti": "g-bad-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "direct-grant-single-use-and-status",
+      "planId": "plan-direct-1",
+      "binding": {
+        "operationId": "operation:direct-1",
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify"
+        ]
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 0
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "beginDirect",
+          "now": 1800000000000,
+          "grant": {
+            "jti": "g-direct-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000002,
+          "result": {
+            "ok": true
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000003,
+          "planId": "current",
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "result": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "op": "beginDirect",
+          "now": 1800000000004,
+          "grant": {
+            "jti": "g-direct-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false,
+            "code": "GRANT_INVALID"
+          }
+        },
+        {
+          "op": "consume",
+          "now": 1800000000005,
+          "grant": {
+            "jti": "g-direct-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant-expiry-before-dispatch-is-failed-and-spent",
+      "planId": "plan-grant-expiry-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-short-expiry-1",
+            "exp": 1800000010
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000011000,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "status",
+          "now": 1800000011001,
+          "expect": {
+            "ok": true,
+            "state": "failed"
+          }
+        },
+        {
+          "op": "consume",
+          "now": 1800000011002,
+          "grant": {
+            "jti": "g-short-expiry-1",
+            "exp": 1800000010
+          },
+          "expect": {
+            "ok": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "status-withholds-result-after-bound-expiry",
+      "planId": "plan-expiry-status-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "credential:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "actorExpiresAt": 1800000050000,
+        "credentialExpiresAt": 1800000060000,
+        "authorityExpiresAt": 1800000070000,
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-expiry-status-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "saved": true
+          },
+          "expect": {
+            "ok": true
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": false,
+            "result": {
+              "saved": true
+            }
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000050001,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000050002,
+          "context": {
+            "actorExpiresAt": null
+          },
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000070001,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_INVALID"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-plan-missing-bound-refused",
+      "planId": "plan-spend-missing-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": false,
+            "code": "UNAVAILABLE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-plan-bound-over-ceiling-refused",
+      "planId": "plan-spend-over-ceiling-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 100
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 101
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": false,
+            "code": "BUDGET_EXCEEDED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-plan-missing-ceiling-refused",
+      "planId": "plan-spend-missing-ceiling-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ]
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": false,
+            "code": "UNAVAILABLE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-zero-bound-and-usage-succeeds",
+      "planId": "plan-spend-zero-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 0
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 0
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true,
+            "replay": false
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-zero-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "saved": true
+          },
+          "expect": {
+            "ok": true
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 0
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 0
+            }
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": false,
+            "result": {
+              "saved": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-measured-usage-missing-is-uncertain",
+      "planId": "plan-spend-missing-usage-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-missing-usage-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted",
+            "usage": {
+              "usd_micros": 0
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "UNAVAILABLE"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-measured-usage-over-bound-is-uncertain",
+      "planId": "plan-spend-over-bound-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-over-bound-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "expect": {
+            "ok": true
+          },
+          "measurementAvailable": true
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted",
+            "usage": {
+              "usd_micros": 0
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "BUDGET_EXCEEDED"
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 101
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 101
+            }
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-direct-execution-refused",
+      "planId": "plan-spend-direct-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "beginDirect",
+          "now": 1800000000000,
+          "grant": {
+            "jti": "g-spend-direct-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": false,
+            "code": "PERMISSION_DENIED"
+          }
+        },
+        {
+          "op": "consume",
+          "now": 1800000000001,
+          "grant": {
+            "jti": "g-spend-direct-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-batch-measurement-exact-sum-succeeds",
+      "planId": "plan-spend-batch-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-batch-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted"
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 40
+                }
+              },
+              {
+                "id": "call-2",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 60
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": false,
+            "result": {
+              "output": {
+                "saved": true
+              },
+              "trust": "untrusted"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-begin-dispatch-measurement-unavailable-refused",
+      "planId": "plan-spend-no-measure-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-no-measure-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": false,
+          "expect": {
+            "ok": false,
+            "code": "UNAVAILABLE"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000004,
+          "expect": {
+            "ok": true,
+            "state": "failed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-trusted-measurement-incomplete-calls-is-uncertain",
+      "planId": "plan-spend-incomplete-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-incomplete-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted",
+            "usage": {
+              "usd_micros": 0
+            }
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": false,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "UNAVAILABLE"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-trusted-measurement-ambiguous-sum-is-uncertain",
+      "planId": "plan-spend-bad-sum-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-bad-sum-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted",
+            "usage": {
+              "usd_micros": 0
+            }
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 40
+                }
+              },
+              {
+                "id": "call-2",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 60
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 101
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "SCHEMA_VIOLATION"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-trusted-measurement-stale-plan-is-uncertain",
+      "planId": "plan-spend-stale-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-stale-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted",
+            "usage": {
+              "usd_micros": 0
+            }
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            },
+            "planDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+          },
+          "expect": {
+            "ok": false,
+            "code": "UNAVAILABLE"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-trusted-measurement-ambiguous-duplicate-calls-is-uncertain",
+      "planId": "plan-spend-duplicate-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-duplicate-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted",
+            "usage": {
+              "usd_micros": 0
+            }
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 50
+                }
+              },
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 50
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "SCHEMA_VIOLATION"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-non-json-result-is-uncertain",
+      "planId": "plan-spend-non-json-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-non-json-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "nonJsonResult": true,
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": false,
+            "code": "SCHEMA_VIOLATION"
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "uncertain"
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": false,
+            "code": "PLAN_USED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-to-json-usage-is-stripped",
+      "planId": "plan-spend-tojson-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-tojson-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "toJsonUsage": true,
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": false,
+            "result": {
+              "output": {
+                "saved": true
+              },
+              "trust": "untrusted"
+            }
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": true,
+            "replay": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000007,
+          "expect": {
+            "ok": true,
+            "kind": "replayed",
+            "result": {
+              "output": {
+                "saved": true
+              },
+              "trust": "untrusted"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-own-proto-usage-is-stripped",
+      "planId": "plan-spend-proto-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-proto-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "ownProtoUsage": true,
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000005,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": false
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000006,
+          "expect": {
+            "ok": true,
+            "replay": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "spend-legacy-usage-is-stripped-on-read",
+      "planId": "plan-spend-legacy-1",
+      "binding": {
+        "package": "@example/execution-plugin",
+        "plugin": "execution",
+        "manifest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "action": "execution.send",
+        "capability": "execution.send_note",
+        "previewMethod": "plan_note",
+        "commitMethod": "send_note",
+        "consumer": "consumer:notes",
+        "account": "work",
+        "principal": {
+          "actor": {
+            "kind": "person",
+            "id": "person:ana"
+          },
+          "onBehalfOf": null
+        },
+        "tenant": "tenant:one",
+        "credential": "integration:work",
+        "policyVersion": "policy:1",
+        "authority": {
+          "access": "all",
+          "grantRev": 3
+        },
+        "targets": {
+          "note": "note-1",
+          "revision": "rev-1"
+        },
+        "effects": [
+          "notify",
+          "spend"
+        ],
+        "maxCostUsdMicros": 1000
+      },
+      "input": {
+        "text": "hello",
+        "note": "note-1"
+      },
+      "plan": {
+        "method": "send_note",
+        "output": {
+          "saved": true,
+          "id": "note-1"
+        },
+        "changes": [
+          "Sends one note"
+        ],
+        "cost": {
+          "usd_micros": 100
+        },
+        "trust": "untrusted",
+        "providerHandle": "opaque-private"
+      },
+      "steps": [
+        {
+          "op": "record",
+          "now": 1800000000000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000001,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000002,
+          "grant": {
+            "jti": "g-spend-legacy-1",
+            "exp": 1800000060
+          },
+          "expect": {
+            "ok": true,
+            "kind": "executing"
+          }
+        },
+        {
+          "op": "beginDispatch",
+          "now": 1800000000003,
+          "measurementAvailable": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "complete",
+          "now": 1800000000004,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted"
+          },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "setLegacyResult",
+          "now": 1800000000005,
+          "result": {
+            "output": {
+              "saved": true
+            },
+            "trust": "untrusted",
+            "usage": {
+              "usd_micros": 0
+            }
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "op": "status",
+          "now": 1800000000006,
+          "expect": {
+            "ok": true,
+            "state": "succeeded",
+            "restricted": false,
+            "result": {
+              "output": {
+                "saved": true
+              },
+              "trust": "untrusted"
+            }
+          }
+        },
+        {
+          "op": "reserve",
+          "now": 1800000000007,
+          "expect": {
+            "ok": true,
+            "replay": true
+          }
+        },
+        {
+          "op": "claim",
+          "now": 1800000000008,
+          "expect": {
+            "ok": true,
+            "kind": "replayed",
+            "result": {
+              "output": {
+                "saved": true
+              },
+              "trust": "untrusted"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

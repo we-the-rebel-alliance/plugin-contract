@@ -22,7 +22,7 @@ import {
   type ResourceTokenIntegrationContext,
 } from "../src/credentials.ts"
 import { checkManifest, type Manifest } from "../src/manifest.ts"
-import { register, type HandlerTable } from "../src/register.ts"
+import { createHostRegistration, register, type HandlerTable } from "../src/register.ts"
 import { manifest } from "./support/manifest.ts"
 import { makeHarness } from "./support/register-context.ts"
 
@@ -686,7 +686,8 @@ describe("resourceToken(audience)", () => {
       plan_send: { description: "Plan.", input: EMPTY, output: { type: "object", additionalProperties: true }, run: async () => ({ method: "send_message" }) },
       send_message: { description: "Send.", input: EMPTY, output: EMPTY, run: async () => ({}) },
     }
-    const registration = await register(richContext, declared, handlers, {
+    assert.ok(harness.capability)
+    const registration = await createHostRegistration(harness.capability).register(richContext, declared, handlers, {
       telemetry: { path: join(scratch, "reg-cred.jsonl"), version: "0.6.0" },
     })
     try {
@@ -742,7 +743,7 @@ describe("resourceToken(audience)", () => {
       plan_send: { description: "Plan.", input: EMPTY, output: { type: "object", additionalProperties: true }, run: async () => ({ method: "send_message" }) },
       send_message: { description: "Send.", input: EMPTY, output: EMPTY, run: async () => ({}) },
     }
-    const registration = await register(harness.ctx, declared, handlers, { telemetry: { path: join(scratch, "reg-project.jsonl"), version: "0.6.0" } })
+    const registration = await harness.register( declared, handlers, { telemetry: { path: join(scratch, "reg-project.jsonl"), version: "0.6.0" } })
     try {
       const answer = await harness.tools.get("demo_probe")!.tool.execute(
         { account: "work" },
@@ -811,7 +812,7 @@ describe("resourceToken(audience)", () => {
         run: async (_input, call) => ({ ok: true, leaked: call.credential?.secret ?? "none" }),
       },
     }
-    const regNoPrincipal = await register(noPrincipalHarness.ctx, attributed.value, handlers, {
+    const regNoPrincipal = await noPrincipalHarness.register( attributed.value, handlers, {
       telemetry: { path: join(scratch, "attr-no-principal.jsonl"), version: "0.6.0" },
     })
     try {
@@ -838,8 +839,7 @@ describe("resourceToken(audience)", () => {
       principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "ashby:user_7" } },
     })
     let throwSecret = false
-    const regWithPrincipal = await register(
-      withPrincipalHarness.ctx,
+    const regWithPrincipal = await withPrincipalHarness.register(
       attributed.value,
       {
         ...handlers,
@@ -907,7 +907,7 @@ describe("resourceToken(audience)", () => {
       options: { access: "all", accounts: { work: { credential: { kind: "pasted", value: "secret_work_key_42" } } } },
       principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "   " } },
     })
-    const regBlank = await register(blankPrincipalHarness.ctx, attributed.value, handlers, {
+    const regBlank = await blankPrincipalHarness.register( attributed.value, handlers, {
       telemetry: { path: join(scratch, "attr-blank-principal.jsonl"), version: "0.6.0" },
     })
     try {
@@ -1189,7 +1189,7 @@ describe("connectorToken(kind)", () => {
       plan_send: { description: "Plan.", input: EMPTY, output: { type: "object", additionalProperties: true }, run: async () => ({ method: "send_message" }) },
       send_message: { description: "Send.", input: EMPTY, output: EMPTY, run: async () => ({}) },
     }
-    const reg = await register(harness.ctx, declared, handlers, {
+    const reg = await harness.register( declared, handlers, {
       telemetry: { path: join(scratch, "reg-conn.jsonl"), version: "0.7.0" },
     })
     try {

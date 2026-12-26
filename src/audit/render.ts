@@ -41,7 +41,7 @@ function grantText(grant: AuditGrantBinding): string {
 /** One read's cost, in the manifest's own words. */
 function costText(cost: AuditSource["cost"]): string {
   const units = cost.units ?? []
-  if (units.length === 0) return cost.class
+  if (units.length === 0) return cost.class === "metered" ? "metered: unit price unknown" : cost.class
   return `${cost.class}: ${units.map((unit) => `${unit.usd} USD per ${unit.per}`).join("; ")}`
 }
 

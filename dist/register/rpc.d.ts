@@ -1,10 +1,12 @@
 import { type AccessLevel } from "../access.js";
-import { type GrantKeys, type GrantScope, type GrantStore } from "../grant.js";
+import { type GrantKeys, type GrantScope } from "../grant.js";
 import { type BusReader, type CallEnvironment } from "./invoke.js";
+import type { McpPermissionEvaluation } from "./mcp-guard.js";
 export interface GrantWiring {
     readonly keys: GrantKeys;
     readonly audience: string;
-    readonly store: GrantStore;
+    /** Unused when the execution journal records single use atomically; kept only for callers that still pass it. */
+    readonly store?: import("../grant.js").GrantStore | undefined;
     readonly scope?: GrantScope;
     readonly now?: () => number;
 }
@@ -52,18 +54,14 @@ export interface RpcContext {
             readonly action: string;
             readonly resources: readonly string[];
             readonly save?: readonly string[];
+            readonly metadata?: Readonly<Record<string, unknown>>;
             readonly source?: {
                 readonly type: "tool";
                 readonly messageID: string;
                 readonly id: string;
             };
         }): Promise<void>;
-        hook(name: "evaluate", callback: (event: {
-            effect: "allow" | "deny" | "ask";
-            source?: {
-                readonly id: string;
-            };
-        }) => void | Promise<void>): Promise<{
+        hook(name: "evaluate", callback: (event: McpPermissionEvaluation) => void | Promise<void>): Promise<{
             dispose(): Promise<void>;
         }>;
         list?(input: {

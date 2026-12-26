@@ -162,7 +162,9 @@ export function eventsFindings(options: {
       }
     }
     findings.push(...removalProblems(page).map((problem) => error("pages.removals", `${where}: ${problem}`, { path: "fixtures/conformance.json" })))
-    if (source.cost.class === "billed" && page.cost === undefined) findings.push(error("pages.cost", `${where} carries no cost, and ${source.id} is a billed source`, { path: "fixtures/conformance.json" }))
+    if (source.cost.class !== "free" && page.cost === undefined) {
+      findings.push(error("pages.cost", `${where} carries no cost, and ${source.id} is a paid (${source.cost.class}) source`, { path: "fixtures/conformance.json" }))
+    }
     for (const [at, event] of page.events.entries()) {
       if (typeof event.kind === "string" && !isEventKindIn(event.kind, sourceNamespace(source.id))) {
         findings.push(error("pages.kinds", `${where} events[${at}] is a ${event.kind}, outside the namespace ${sourceNamespace(source.id)}`, { path: `capabilities.sources.${source.id}.reads` }))

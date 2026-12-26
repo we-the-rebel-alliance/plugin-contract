@@ -87,11 +87,11 @@ describe("the manifest", () => {
 
   test("enforces the v0 host range and the tested release (D7)", () => {
     has(manifest((m) => (m.plugin.host.opencode = ">=2.4.1 <2.5.0")), "capabilities.plugin.host.opencode")
-    has(manifest((m) => (m.plugin.host.opencode = "^2.6.6")), "capabilities.plugin.host.opencode")
+    has(manifest((m) => (m.plugin.host.opencode = "^2.6.7")), "capabilities.plugin.host.opencode")
     has(manifest((m) => (m.plugin.host.tested = ["2.5.0"])), "capabilities.plugin.host.tested")
-    has(manifest((m) => (m.plugin.host.tested = ["2.6.6", "2.6.6"])), "capabilities.plugin.host.tested")
-    has(manifest((m) => (m.plugin.host.tested = ["2.6.6", "2.5.1"])), "capabilities.plugin.host.tested")
-    has(manifest((m) => (m.plugin.host.tested = ["2.6.6", "2.6.5"])), "capabilities.plugin.host.tested")
+    has(manifest((m) => (m.plugin.host.tested = ["2.6.7", "2.6.7"])), "capabilities.plugin.host.tested")
+    has(manifest((m) => (m.plugin.host.tested = ["2.6.7", "2.5.1"])), "capabilities.plugin.host.tested")
+    has(manifest((m) => (m.plugin.host.tested = ["2.6.7", "2.6.5"])), "capabilities.plugin.host.tested")
   })
 
   test("validates accounts.attribution (#172, #186)", () => {
@@ -387,12 +387,14 @@ describe("the manifest", () => {
     assert.deepEqual(problems(manifest((m) => (m.sources[0].maxBytes = 1_048_576))), [])
   })
 
-  test("sources: a snapshot declares params as JSON Schemas, and an events source declares none", () => {
+  test("sources: a snapshot declares params as JSON Schemas with bindings, and an events source declares none", () => {
     const value = manifest((m) => {
       m.sources[1].params = {
-        sql: { type: "string", maxLength: 10_000, required: true, describe: "The SELECT to run." },
-        project: { type: "string" },
-        location: { type: "string", required: false },
+        sql: { type: "string", maxLength: 10_000, required: true, describe: "The SELECT to run.", binding: { kind: "authority", capability: "demo.query" } },
+        project: { type: "string", binding: { kind: "authority", capability: "demo.project" } },
+        location: { type: "string", required: false, binding: { kind: "authority", capability: "demo.location" } },
+        since: { type: "string", relative: true },
+        owner: { type: "string", me: true },
       }
     })
     assert.deepEqual(problems(value), [])
@@ -402,13 +404,83 @@ describe("the manifest", () => {
       const source = findSource(checked.value, "demo.channels")
       assert.deepEqual(source?.kind === "snapshot" ? source.params : undefined, value.sources[1].params)
     }
-    has(manifest((m) => (m.sources[0].params = { sql: { type: "string" } })), "capabilities.sources[0].params")
+    has(manifest((m) => (m.sources[0].params = { sql: { type: "string", binding: { kind: "authority", capability: "demo.query" } } })), "capabilities.sources[0].params")
     has(manifest((m) => (m.sources[1].params = { sql: "not a schema" })), "capabilities.sources[1].params.sql")
-    has(manifest((m) => (m.sources[1].params = { sql: { type: "nonsense" } })), "capabilities.sources[1].params.sql")
-    has(manifest((m) => (m.sources[1].params = { sql: { relative: "yes" } })), "capabilities.sources[1].params.sql.relative")
+    has(manifest((m) => (m.sources[1].params = { sql: { type: "nonsense", binding: { kind: "authority", capability: "demo.query" } } })), "capabilities.sources[1].params.sql")
+    has(manifest((m) => (m.sources[1].params = { sql: { relative: "yes", binding: { kind: "trusted" } } })), "capabilities.sources[1].params.sql.relative")
     has(manifest((m) => (m.sources[1].params = { sql: [] })), "capabilities.sources[1].params.sql")
-    assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: ["q"], additionalProperties: false } }))), [])
-    assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: true } }))), [])
+    assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: ["q"], additionalProperties: false, binding: { kind: "authority", capability: "demo.query" } } }))), [])
+    assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { query: { type: "object", properties: { q: { type: "string" } }, required: true, binding: { kind: "authority", capability: "demo.query" } } }))), [])
+    has(manifest((m) => (m.sources[1].params = { sql: { type: "string" } })), "needs a binding")
+    has(manifest((m) => (m.sources[1].params = { sql: { type: "string", binding: { kind: "trusted" } } })), "trusted binding requires")
+    has(manifest((m) => (m.sources[1].params = { sql: { type: "string", relative: true, binding: { kind: "authority", capability: "demo.query" } } })), "conflicts with relative/me")
+    has(manifest((m) => (m.sources[1].params = { sql: { type: "string", binding: { kind: "scope", key: "channels" } } })), "scope key")
+    has(manifest((m) => (m.sources[1].params = { sql: { type: "string", binding: { kind: "authority", capability: "demo.query", extra: true } } })), "binding")
+    has(manifest((m) => (m.sources[1].params = { owner: { type: "string", me: true, default: "person-a" } })), 'must be "$me"')
+    assert.deepEqual(problems(manifest((m) => (m.sources[1].params = { owner: { type: "string", me: true, default: "$me" } }))), [])
+  })
+
+  test("sources: scope descriptors are strict and publish exactness, cardinality, defaults and meaning", () => {
+    const scopeValue = {
+      keys: [
+        {
+          key: "channels",
+          kind: "set",
+          independent: true,
+          dynamic: false,
+          cardinality: { min: 1, max: 4 },
+          default: ["C1"],
+          describe: "Channels to read.",
+        },
+        { key: "labels", kind: "set", describe: "Labels to read." },
+        "folders",
+      ],
+      describe: "Channels, labels or folders.",
+      suggest: { method: "list_channels", operations: ["demo.channels.list"] },
+    }
+    const withScope = (change: (scope: any) => void = () => {}): any => manifest((m) => {
+      m.sources[0].scope = structuredClone(scopeValue)
+      change(m.sources[0].scope)
+    })
+    const value = withScope()
+    assert.deepEqual(problems(value), [])
+    const checked = checkManifest(value)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (checked.ok) {
+      const source = findSource(checked.value, "demo.messages")
+      assert.deepEqual(source?.scope, scopeValue)
+    }
+    const bad = (change: (scope: any) => void, text: string): void => has(withScope(change), text)
+    bad((scope) => (scope.keys[0].extra = true), "scope.keys[0]")
+    bad((scope) => delete scope.keys[0].kind, "scope.keys[0].kind")
+    bad((scope) => delete scope.keys[0].describe, "scope.keys[0].describe")
+    bad((scope) => { scope.keys[1].kind = "scalar"; scope.keys[1].independent = true }, "only declared on a set key")
+    bad((scope) => (scope.keys[0].cardinality = { min: 3, max: 1 }), "min is greater than max")
+    bad((scope) => (scope.keys[0].cardinality = { min: Number.MAX_SAFE_INTEGER + 1 }), "scope.keys[0]")
+    bad((scope) => {
+      scope.keys[1] = { key: "labels", kind: "opaque", cardinality: { max: Number.MAX_SAFE_INTEGER + 1 }, describe: "Labels." }
+    }, "scope.keys[1]")
+    assert.deepEqual(problems(withScope((scope) => (scope.keys[0].cardinality = { max: Number.MAX_SAFE_INTEGER }))), [])
+    bad((scope) => (scope.keys[0].default = []), "non-empty list of strings for a set key")
+    bad((scope) => (scope.keys[1].default = "not-a-list"), "non-empty list of strings for a set key")
+    bad((scope) => { scope.keys[0].cardinality = { min: 2, max: 4 }; scope.keys[0].default = ["C1"] }, "under the declared minimum")
+    bad((scope) => { scope.keys[0].cardinality = { min: 1, max: 1 }; scope.keys[0].default = ["C1", "C2"] }, "over the declared maximum")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "scalar", default: "", describe: "Labels." } }, "must not be empty")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", default: [], describe: "Labels." } }, "must not be empty")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", default: { q: [] }, describe: "Labels." } }, "must not be empty")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", cardinality: { min: 2 }, default: ["A"], describe: "Labels." } }, "under the declared minimum")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", cardinality: { min: 1 }, default: "not-an-array", describe: "Labels." } }, "must be an array")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", cardinality: { min: 1 }, default: null, describe: "Labels." } }, "must be an array")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "scalar", cardinality: { min: 2 }, default: "ok", describe: "Labels." } }, "not supported on a scalar key")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "scalar", default: "a".repeat(201), describe: "Labels." } }, "at most 200")
+    bad((scope) => { scope.keys[1] = { key: "labels", kind: "scalar", default: "a\u0001b", describe: "Labels." } }, "well-formed")
+    bad((scope) => (scope.keys[0].key = "bad-key"), "lowercase scope key")
+    bad((scope) => scope.keys.push("channels"), "declared twice")
+    assert.deepEqual(problems(withScope((scope) => { scope.keys[1] = { key: "labels", kind: "scalar", default: "ok", describe: "Labels." } })), [])
+    assert.deepEqual(problems(withScope((scope) => { scope.keys[1] = { key: "labels", kind: "scalar", default: null, describe: "Labels." } })), [])
+    assert.deepEqual(problems(withScope((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", default: null, describe: "Labels." } })), [])
+    assert.deepEqual(problems(withScope((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", default: { q: null }, describe: "Labels." } })), [])
+    assert.deepEqual(problems(withScope((scope) => { scope.keys[1] = { key: "labels", kind: "opaque", cardinality: { min: 1, max: 2 }, default: ["A"], describe: "Labels." } })), [])
   })
 
   test("outputSchema: an x- output carries its schema inline, and a registry output refuses one (#153)", () => {
@@ -605,15 +677,25 @@ describe("the manifest", () => {
     assert.deepEqual(problems(manifest((m) => (m.actions[0].effects = ["local"]))), [])
   })
 
-  test("action targeting is optional (#159)", () => {
+  test("action targeting is optional (#159) and event mappings are additive (decision 0091)", () => {
     assert.deepEqual(problems(manifest()), [])
     const value = manifest((m) => {
       m.actions[0].title = "Send the message"
       m.actions[0].description = "Send a message to the channel the person chooses."
       m.actions[0].reversible = false
+      m.actions[0].input = {
+        type: "object",
+        properties: {
+          messageId: { type: "string", title: "Message" },
+          channel: { type: "string", title: "Channel" },
+          replyTo: { type: "string", title: "Reply to" },
+          text: { type: "string", title: "Words" },
+        },
+        additionalProperties: false,
+      }
       m.actions[0].appliesTo = {
         sources: ["demo.messages"],
-        events: [{ kind: "message", input: { messageId: "external_id", channel: "labels" } }],
+        events: [{ kind: "message", input: { messageId: "external_id", channel: "labels", replyTo: "reply_to" }, promptField: "text" }],
       }
     })
     assert.deepEqual(problems(value), [])
@@ -623,7 +705,40 @@ describe("the manifest", () => {
     assert.equal(checked.value.actions[0]?.title, "Send the message")
     assert.equal(checked.value.actions[0]?.reversible, false)
     assert.deepEqual(checked.value.actions[0]?.appliesTo?.sources, ["demo.messages"])
-    assert.deepEqual(checked.value.actions[0]?.appliesTo?.events?.[0]?.input, { messageId: "external_id", channel: "labels" })
+    assert.deepEqual(checked.value.actions[0]?.appliesTo?.events?.[0]?.input, { messageId: "external_id", channel: "labels", replyTo: "reply_to" })
+    assert.equal(checked.value.actions[0]?.appliesTo?.events?.[0]?.promptField, "text")
+    const kinds = manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { messageId: { type: "string", title: "Message" }, text: { type: "string", title: "Words" } }, additionalProperties: false }
+      m.actions[0].appliesTo = {
+        sources: ["demo.messages"],
+        events: [{ kinds: ["message", "issue", "pr"], input: { messageId: "external_id" }, promptField: "text" }],
+      }
+    })
+    assert.deepEqual(problems(kinds), [])
+    const generic = manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { messageId: { type: "string", title: "Message" }, replyTo: { type: "string", title: "Reply to" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo.messages"], events: [{ kind: "event", kinds: ["message"], input: { messageId: "external_id", replyTo: "reply_to" } }] }
+    })
+    assert.deepEqual(problems(generic), [])
+    const kindList = manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { messageId: { type: "string", title: "Message" }, text: { type: "string", title: "Words" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo.messages"], events: [{ kind: ["message", "issue"], input: { messageId: "external_id" }, promptField: "text" }] }
+    })
+    assert.deepEqual(problems(kindList), [])
+    const legacyShape = manifest((m) => {
+      m.actions[0].appliesTo = { sources: ["demo.messages"], events: [{ kind: "message", input: { messageId: "external_id" } }] }
+    })
+    assert.deepEqual(problems(legacyShape), [], "an older generic object input schema stays valid")
+    const sourceFields = manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { messageId: { type: "string", title: "Message" }, source: { type: "string", title: "Source" }, account: { type: "string", title: "Account" }, audience: { type: "string", title: "Audience" }, domains: { type: "string", title: "Domains" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo.messages"], events: [{ kind: "message", input: { messageId: "external_id", source: "source", account: "account", audience: "audience", domains: "domains" } }] }
+    })
+    assert.deepEqual(problems(sourceFields), [])
+    const idsFields = manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { owner: { type: "string", title: "Owner" }, repo: { type: "string", title: "Repository" }, number: { type: "number", title: "Number" }, text: { type: "string", title: "Words" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo.messages"], events: [{ kinds: ["issue", "pr"], input: { owner: "ids.owner", repo: "ids.repo", number: "ids.number" }, promptField: "text" }] }
+    })
+    assert.deepEqual(problems(idsFields), [])
   })
 
   test("action metadata refuses a malformed title, description, reversible or appliesTo (#159)", () => {
@@ -637,9 +752,39 @@ describe("the manifest", () => {
     has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "nonsense", input: { messageId: "external_id" } }] })), "capabilities.actions[0].appliesTo.events[0].kind")
     has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: {} }] })), "capabilities.actions[0].appliesTo.events[0].input")
     has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { messageId: "title" } }] })), "capabilities.actions[0].appliesTo.events[0].input.messageId")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ input: { messageId: "external_id" } }] })), "capabilities.actions[0].appliesTo.events[0].kind")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kinds: [], input: { messageId: "external_id" } }] })), "capabilities.actions[0].appliesTo.events[0].kinds")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kinds: ["message", "message"], input: { messageId: "external_id" } }] })), "capabilities.actions[0].appliesTo.events[0].kinds")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: ["message", "message"], input: { messageId: "external_id" } }] })), "capabilities.actions[0].appliesTo.events[0].kind")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { messageId: "unknown_field" } }] })), "capabilities.actions[0].appliesTo.events[0].input.messageId")
+    has(manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { text: { type: "string", title: "Words" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { unknown: "external_id" } }] }
+    }), "capabilities.actions[0].appliesTo.events[0].input.unknown")
+    has(manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { messageId: { type: "string", title: "Message" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { messageId: "ids.Bad-Key" } }] }
+    }), "capabilities.actions[0].appliesTo.events[0].input.messageId")
+    has(manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { messageId: { type: "string", title: "Message" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { messageId: "ids." } }] }
+    }), "capabilities.actions[0].appliesTo.events[0].input.messageId")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { messageId: "external_id" }, promptField: "missing" }] })), "capabilities.actions[0].appliesTo.events[0].promptField")
+    has(manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { text: { type: "number", title: "Words" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { messageId: "external_id" }, promptField: "text" }] }
+    }), "capabilities.actions[0].appliesTo.events[0].promptField")
+    has(manifest((m) => {
+      m.actions[0].input = { type: "object", properties: { text: { type: "string", title: "Words" } }, additionalProperties: false }
+      m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "message", input: { text: "external_id" }, promptField: "text" }] }
+    }), "capabilities.actions[0].appliesTo.events[0].promptField")
+    has(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "x-other/reminder", input: { messageId: "external_id" } }] })), "capabilities.actions[0].appliesTo.events[0].kind")
     assert.deepEqual(problems(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"] }))), [])
     assert.deepEqual(
-      problems(manifest((m) => (m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "x-demo/reminder", input: { messageId: "external_id" } }] }))),
+      problems(manifest((m) => {
+        m.actions[0].input = { type: "object", properties: { messageId: { type: "string", title: "Message" } }, additionalProperties: false }
+        m.actions[0].appliesTo = { sources: ["demo"], events: [{ kind: "x-demo/reminder", input: { messageId: "external_id" } }] }
+      })),
       [],
     )
   })
@@ -728,14 +873,42 @@ describe("canonical JSON and the manifest hash", () => {
   })
 
   test("a complete manifest's hash is pinned, so a change to the fixture is a change to the test", () => {
-    assert.equal(manifestHash(manifest()), "sha256:7682f3f61040205f386eac33f55ebcffc3fa275784d2915d48cd9c36f862212f")
+    assert.equal(manifestHash(manifest()), "sha256:c55b1e320a567108a73ba8f2fb73b96e3d911be5015fed6ccfe2c381ce828444")
   })
 
-  test("hashes a snapshot's params, so a read-time input is part of what the person consents to", () => {
+  test("hashes a snapshot's params and bindings, so read-time semantics are part of what the person consents to", () => {
     const plain = manifestHash(manifest())
-    const withParams = manifestHash(manifest((m) => (m.sources[1].params = { sql: { type: "string" } })))
-    const changed = manifestHash(manifest((m) => (m.sources[1].params = { sql: { type: "string", maxLength: 20 } })))
+    const withParams = manifestHash(manifest((m) => (m.sources[1].params = { sql: { type: "string", binding: { kind: "authority", capability: "demo.query" } } })))
+    const changed = manifestHash(manifest((m) => (m.sources[1].params = { sql: { type: "string", maxLength: 20, binding: { kind: "authority", capability: "demo.query" } } })))
     assert.equal(new Set([plain, withParams, changed]).size, 3)
+    const bindingChanged = manifestHash(manifest((m) => (m.sources[1].params = { sql: { type: "string", binding: { kind: "authority", capability: "demo.other" } } })))
+    assert.notEqual(bindingChanged, withParams)
+  })
+
+  test("hashes scope descriptors, so changing exactness, cardinality or meaning requires consent", () => {
+    const base = manifestHash(manifest())
+    const descriptor = (change: (scope: any) => void = () => {}) => {
+      const value = manifest((m) => {
+        m.sources[0].scope = {
+          keys: [{ key: "channels", kind: "set", independent: false, dynamic: false, cardinality: { min: 1, max: 4 }, describe: "Channels." }],
+          describe: "Which channels.",
+        }
+        change(m.sources[0].scope)
+      })
+      assert.deepEqual(problems(value), [])
+      return manifestHash(value)
+    }
+    const exact = descriptor()
+    const values = [
+      base,
+      exact,
+      descriptor((scope) => (scope.keys[0].independent = true)),
+      descriptor((scope) => (scope.keys[0].dynamic = true)),
+      descriptor((scope) => (scope.keys[0].cardinality.max = 5)),
+      descriptor((scope) => (scope.keys[0].describe = "Channels to confirm.")),
+      descriptor((scope) => (scope.keys[0].default = ["C1"])),
+    ]
+    assert.equal(new Set(values).size, values.length)
   })
 
   test("hashes a source's service, so moving one is a change for consent (D11)", () => {

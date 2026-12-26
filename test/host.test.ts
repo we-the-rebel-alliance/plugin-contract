@@ -23,6 +23,7 @@ import { signGrant } from "../src/grant.ts"
 import { checkManifest, manifestHash, type Manifest } from "../src/manifest.ts"
 import { register, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { manifest } from "./support/manifest.ts"
+import { createTestHostRegistrar } from "./support/host-capability.ts"
 
 const EMPTY = { type: "object", properties: {}, additionalProperties: false } as const
 const OK = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false } as const
@@ -77,7 +78,7 @@ async function waitFor<T>(read: () => Promise<T | undefined>, label: string, tim
 const nodeMajor = Number(process.versions.node.split(".")[0])
 const skipHost = nodeMajor < 24 ? "the embedded host needs Node 24's explicit resource management (`await using`)" : false
 
-describe("the gate on the embedded OpenCode 2.6.6 host", () => {
+describe("the gate on the embedded OpenCode 2.6.7 host", () => {
   test("a tool/Code Mode invocation and an RPC call each ask through ctx.permission.assert", { timeout: 60000, skip: skipHost }, async () => {
     const { OpenCode } = await import("@opencode/sdk")
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-host-"))
@@ -86,8 +87,12 @@ describe("the gate on the embedded OpenCode 2.6.6 host", () => {
       id: "demo",
       async setup(ctx) {
         captured = ctx
-        const registration = await register(ctx, demo, handlers)
-        return () => registration.dispose()
+        const hostRegistrar = createTestHostRegistrar()
+        const registration = await hostRegistrar.register(ctx, demo, handlers)
+        return async () => {
+          await registration.dispose()
+          hostRegistrar.cleanup()
+        }
       },
     })
     const opencode = await OpenCode.create({ plugins: [plugin], log: { level: "error", emit: () => {} } })
@@ -145,7 +150,11 @@ describe("the gate on the embedded OpenCode 2.6.6 host", () => {
 const writeManifest = (name: string): Manifest =>
   value((m) => {
     m.plugin.name = name
-    m.methods = { status: { class: "read", accounts: "none" }, write: { class: "write", accounts: "none" } }
+    m.methods = {
+      status: { class: "read", accounts: "none" },
+      plan_write: { class: "read", plans: true, accounts: "none" },
+      write: { class: "write", accounts: "none", commits: "plan_write" },
+    }
     m.sources = []
     m.actions = []
     m.events = { changed: {} }
@@ -165,9 +174,10 @@ const orderManifest = (name: string, wildcardFirst: boolean): Manifest =>
     delete m.accounts
   })
 
-const writeHandler = handler({ description: "Write a note.", input: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false }, output: OK, run: async () => ({ ok: true }) })
+const writeHandler = handler({ description: "Write a note.", output: OK, run: async () => ({ ok: true }) })
+const planWriteHandler = handler({ description: "Plan a note write.", output: { type: "object", properties: { method: { type: "string" }, output: { type: "object" }, trust: { type: "string", enum: ["untrusted"] } }, required: ["method"], additionalProperties: true }, run: async () => ({ method: "write", output: { ok: true }, trust: "untrusted" }) })
 const statusHandler = handler({ description: "Status.", output: OK, run: async () => ({ ok: true }) })
-const writeHandlers: HandlerTable = { status: statusHandler, write: writeHandler }
+const writeHandlers: HandlerTable = { status: statusHandler, plan_write: planWriteHandler, write: writeHandler }
 
 interface HostCase {
   readonly manifest: Manifest
@@ -185,8 +195,12 @@ function hostPlugin(testCase: HostCase, capture?: (ctx: HostContext) => void): R
     async setup(ctx) {
       capture?.(ctx)
       const wrapped = Object.assign(Object.create(ctx), { options: { access: testCase.access ?? "all" } }) as HostContext
-      const registration = await register(wrapped, testCase.manifest, testCase.handlers ?? writeHandlers, testCase.wiring)
-      return () => registration.dispose()
+      const hostRegistrar = createTestHostRegistrar()
+      const registration = await hostRegistrar.register(wrapped, testCase.manifest, testCase.handlers ?? writeHandlers, testCase.wiring)
+      return async () => {
+        await registration.dispose()
+        hostRegistrar.cleanup()
+      }
     },
   })
 }
@@ -212,18 +226,34 @@ const ask = async (opencode: Host, sessionID: string, action: string, reply: "on
   return pending
 }
 
+const savedSave = (request: unknown): readonly string[] | undefined =>
+  (request as { save?: readonly string[] | undefined } | undefined)?.save
+
 const writeRpc = (opencode: Host, id: string, directory: string) =>
   opencode.rpc({
     id,
     methods: {
+      plan_write: {
+        input: { type: "object", properties: { sessionID: { type: "string" }, input: EMPTY }, required: ["sessionID", "input"], additionalProperties: false },
+        output: { type: "object", properties: { planId: { type: "string" }, method: { type: "string" } }, required: ["planId", "method"], additionalProperties: true },
+        errors: { failed: { type: "object", properties: { code: { type: "string" }, next: { type: "string" } }, required: ["code", "next"], additionalProperties: false } },
+      },
       write: {
-        input: { type: "object", properties: { sessionID: { type: "string" }, input: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false } }, required: ["sessionID", "input"], additionalProperties: false },
+        input: { type: "object", properties: { sessionID: { type: "string" }, input: { type: "object", properties: { planId: { type: "string" } }, required: ["planId"], additionalProperties: false }, grant: { type: "string" }, consumer: { type: "string" } }, required: ["sessionID", "input"], additionalProperties: false },
         output: OK,
         errors: { failed: { type: "object", properties: { code: { type: "string" }, next: { type: "string" } }, required: ["code", "next"], additionalProperties: false } },
       },
     },
     events: {},
-  })
+  } as never) as unknown as {
+    plan_write(input: Record<string, unknown>, options?: Record<string, unknown>): Promise<{ planId: string; method: string }>
+    write(input: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>
+  }
+
+const planOf = async (rpc: ReturnType<typeof writeRpc>, sessionID: string, directory: string, consumer?: string): Promise<string> => {
+  const planned = await rpc.plan_write({ sessionID, input: {}, ...(consumer === undefined ? {} : { consumer }) }, { location: { directory } })
+  return planned.planId
+}
 
 const failureOf = async (promise: Promise<unknown>): Promise<{ code: string }> => {
   try {
@@ -243,7 +273,7 @@ describe("the review's real-host cases", () => {
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-host-"))
     const askManifest = writeManifest("askdemo")
     const readManifest = writeManifest("readonly")
-    const grant = (name: string) =>
+    const grant = (name: string, planId: string) =>
       signGrant({
         key: privateKey,
         kid: "host_test",
@@ -253,10 +283,10 @@ describe("the review's real-host cases", () => {
         account: "default",
         act: `${name}.write`,
         manifest: manifestHash(name === "askdemo" ? askManifest : readManifest),
-        jti: `grant_${name}_1`,
+        jti: `grant_${name}_${planId}`,
         iat: now,
         exp: now + 60,
-        input: { text: "hello" },
+        input: { planId },
         cfm: true,
       })
     const wiring = {
@@ -271,18 +301,22 @@ describe("the review's real-host cases", () => {
     try {
       const asked = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "askdemo.write", resource: "*", effect: "ask" }] })
       const rpc = writeRpc(opencode, "askdemo", directory)
-      const asking = rpc.write({ sessionID: asked.id, input: { text: "hello" } }, { location: { directory } })
+      const askPlan = await planOf(rpc, asked.id, directory)
+      const asking = rpc.write({ sessionID: asked.id, input: { planId: askPlan } }, { location: { directory } })
       await ask(opencode, asked.id, "askdemo.write")
       assert.deepEqual(await asking, { ok: true })
 
       const granted = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "askdemo.write", resource: "*", effect: "ask" }] })
-      const grantedCall = writeRpc(opencode, "askdemo", directory).write({ sessionID: granted.id, input: { text: "hello" }, grant: grant("askdemo"), consumer: "consumer:demo" } as never, { location: { directory } })
+      const grantPlan = await planOf(rpc, granted.id, directory, "consumer:demo")
+      const grantedCall = rpc.write({ sessionID: granted.id, input: { planId: grantPlan }, grant: grant("askdemo", grantPlan), consumer: "consumer:demo" }, { location: { directory } })
       assert.deepEqual(await grantedCall, { ok: true })
       assert.deepEqual(await opencode.permission.list({ sessionID: granted.id }), [], "a valid grant does not prompt")
 
       const readGranted = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] })
-      assert.equal((await failureOf(writeRpc(opencode, "readonly", directory).write({ sessionID: readGranted.id, input: { text: "hello" }, grant: grant("readonly"), consumer: "consumer:demo" } as never, { location: { directory } }))).code, "PERMISSION_DENIED")
-      assert.equal((await failureOf(writeRpc(opencode, "readonly", directory).write({ sessionID: readGranted.id, input: { text: "hello" } }, { location: { directory } }))).code, "PERMISSION_DENIED")
+      const readonlyRpc = writeRpc(opencode, "readonly", directory)
+      const readPlan = await planOf(readonlyRpc, readGranted.id, directory, "consumer:demo")
+      assert.equal((await failureOf(readonlyRpc.write({ sessionID: readGranted.id, input: { planId: readPlan }, grant: grant("readonly", readPlan), consumer: "consumer:demo" }, { location: { directory } }))).code, "PERMISSION_DENIED")
+      assert.equal((await failureOf(readonlyRpc.write({ sessionID: readGranted.id, input: { planId: readPlan } }, { location: { directory } }))).code, "PERMISSION_DENIED")
       assert.deepEqual(await opencode.permission.list({ sessionID: readGranted.id }), [], "read-only refuses without asking")
     } finally {
       await opencode.close().catch(() => undefined)
@@ -290,7 +324,7 @@ describe("the review's real-host cases", () => {
     }
   })
 
-  test("a tool-door Always does not let RPC rely on a saved allow; a fresh ask or a grant does", { timeout: 30000, skip: skipHost }, async () => {
+  test("ask-changes asks every mutating tool call afresh without saving, while RPC still needs a fresh ask or a grant", { timeout: 30000, skip: skipHost }, async () => {
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-host-"))
     let captured: HostContext | undefined
     const askManifest = writeManifest("askdemo")
@@ -298,8 +332,17 @@ describe("the review's real-host cases", () => {
     try {
       const session = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "askdemo.write", resource: "*", effect: "ask" }] })
       const tool = (await captured!.tool.list()).find((entry) => entry.id === "askdemo_write")
-      assert.ok(tool)
-      const called = tool!.execute({ text: "hello" }, {
+      const planTool = (await captured!.tool.list()).find((entry) => entry.id === "askdemo_plan_write")
+      assert.ok(tool && planTool)
+      const firstPlan = await planTool!.execute({}, {
+        sessionID: session.id,
+        agent: "build",
+        messageID: "msg_plan_1",
+        id: "call_plan_1",
+        signal: new AbortController().signal,
+        progress: () => Effect.void,
+      } as never) as { output: { planId: string } }
+      const called = tool!.execute({ planId: firstPlan.output.planId }, {
         sessionID: session.id,
         agent: "build",
         messageID: "msg_saved",
@@ -307,12 +350,20 @@ describe("the review's real-host cases", () => {
         signal: new AbortController().signal,
         progress: () => Effect.void,
       } as never)
-      const saved = await ask(opencode, session.id, "askdemo.write", "always")
-      assert.deepEqual(saved.save, ["default:*"], "a tool-door Always saves only the account pattern")
+      const firstAsk = await ask(opencode, session.id, "askdemo.write", "once")
+      assert.equal((firstAsk as { metadata?: { required?: unknown } }).metadata?.required, true, "ask-changes forces required metadata")
+      assert.deepEqual(savedSave(firstAsk), undefined, "ask-changes offers no saved answer")
       assert.deepEqual(await called, { output: { ok: true }, content: '{"ok":true}' })
 
-      // A no-operation method asks the same account pattern it saved, so "Always" sticks.
-      const second = tool!.execute({ text: "again" }, {
+      const secondPlan = await planTool!.execute({}, {
+        sessionID: session.id,
+        agent: "build",
+        messageID: "msg_plan_2",
+        id: "call_plan_2",
+        signal: new AbortController().signal,
+        progress: () => Effect.void,
+      } as never) as { output: { planId: string } }
+      const second = tool!.execute({ planId: secondPlan.output.planId }, {
         sessionID: session.id,
         agent: "build",
         messageID: "msg_saved_2",
@@ -320,15 +371,19 @@ describe("the review's real-host cases", () => {
         signal: new AbortController().signal,
         progress: () => Effect.void,
       } as never)
-      const raced = await Promise.race([second, new Promise((resolve) => setTimeout(() => resolve("asked again"), 1000))])
-      assert.notEqual(raced, "asked again", "a second no-operation tool call must not ask")
-      assert.deepEqual(raced, { output: { ok: true }, content: '{"ok":true}' })
+      const secondAsk = await ask(opencode, session.id, "askdemo.write", "once")
+      assert.equal((secondAsk as { metadata?: { required?: unknown } }).metadata?.required, true)
+      assert.deepEqual(savedSave(secondAsk), undefined, "a second mutating call asks afresh with no save")
+      assert.deepEqual(await second, { output: { ok: true }, content: '{"ok":true}' })
 
-      const refused = writeRpc(opencode, "askdemo", directory).write({ sessionID: session.id, input: { text: "hello" } }, { location: { directory } })
+      const rpc = writeRpc(opencode, "askdemo", directory)
+      const refusedPlan = await planOf(rpc, session.id, directory)
+      const refused = rpc.write({ sessionID: session.id, input: { planId: refusedPlan } }, { location: { directory } })
       await ask(opencode, session.id, "askdemo.write", "reject")
       assert.equal((await failureOf(refused)).code, "PERMISSION_DENIED", "a saved allow does not confirm an RPC write")
 
-      const fresh = writeRpc(opencode, "askdemo", directory).write({ sessionID: session.id, input: { text: "hello" } }, { location: { directory } })
+      const freshPlan = await planOf(rpc, session.id, directory)
+      const fresh = rpc.write({ sessionID: session.id, input: { planId: freshPlan } }, { location: { directory } })
       await ask(opencode, session.id, "askdemo.write", "once")
       assert.deepEqual(await fresh, { ok: true })
     } finally {
@@ -343,14 +398,22 @@ describe("the review's real-host cases", () => {
     const opencode = await startHost([hostPlugin({ manifest: askManifest, access: "ask-changes" })], directory, ["askdemo"])
     try {
       const generated = await opencode.sessions.create({ location: { directory }, agent: "build" })
-      const call = writeRpc(opencode, "askdemo", directory).write({ sessionID: generated.id, input: { text: "hello" } }, { location: { directory } })
+      const rpc = writeRpc(opencode, "askdemo", directory)
+      const generatedPlan = await planOf(rpc, generated.id, directory)
+      const call = rpc.write({ sessionID: generated.id, input: { planId: generatedPlan } }, { location: { directory } })
       await ask(opencode, generated.id, "askdemo.write", "once")
       assert.deepEqual(await call, { ok: true })
 
       const allowed = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] })
-      const refused = await failureOf(writeRpc(opencode, "askdemo", directory).write({ sessionID: allowed.id, input: { text: "hello" } }, { location: { directory } }))
-      assert.equal(refused.code, "PERMISSION_DENIED", "an allow-only session is not a confirmation")
-      assert.deepEqual(await opencode.permission.list({ sessionID: allowed.id }), [], "the allow-only refusal does not ask")
+      const allowedPlan = await planOf(rpc, allowed.id, directory)
+      const allowedCall = rpc.write({ sessionID: allowed.id, input: { planId: allowedPlan } }, { location: { directory } })
+      await ask(opencode, allowed.id, "askdemo.write", "once")
+      assert.deepEqual(await allowedCall, { ok: true }, "an allow rule still asks afresh over RPC")
+      const rejected = await opencode.sessions.create({ location: { directory }, agent: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] })
+      const rejectedPlan = await planOf(rpc, rejected.id, directory)
+      const refusedCall = rpc.write({ sessionID: rejected.id, input: { planId: rejectedPlan } }, { location: { directory } })
+      await ask(opencode, rejected.id, "askdemo.write", "reject")
+      assert.equal((await failureOf(refusedCall)).code, "PERMISSION_DENIED", "a rejected fresh ask refuses the change")
     } finally {
       await opencode.close().catch(() => undefined)
       await rm(directory, { recursive: true, force: true })
@@ -365,9 +428,18 @@ describe("the review's real-host cases", () => {
     try {
       const session = await opencode.sessions.create({ location: { directory }, agent: "build" })
       const tool = (await captured!.tool.list()).find((entry) => entry.id === "askdemo_write")
-      assert.ok(tool)
+      const planTool = (await captured!.tool.list()).find((entry) => entry.id === "askdemo_plan_write")
+      assert.ok(tool && planTool)
+      const plan = await planTool!.execute({}, {
+        sessionID: session.id,
+        agent: "build",
+        messageID: "msg_cancel_plan",
+        id: "call_cancel_plan",
+        signal: new AbortController().signal,
+        progress: () => Effect.void,
+      } as never) as { output: { planId: string } }
       const controller = new AbortController()
-      const called = tool!.execute({ text: "hello" }, {
+      const called = tool!.execute({ planId: plan.output.planId }, {
         sessionID: session.id,
         agent: "build",
         messageID: "msg_cancel",

@@ -9,6 +9,7 @@ import type { HostPrincipal } from "../../credentials.ts"
 import type { Manifest } from "../../manifest.ts"
 import { CONTRACT_CATALOGUES, type BrickCatalogue, type TelemetryEvent } from "../../telemetry.ts"
 import { createHost } from "../host/index.ts"
+import type { SyntheticProviderFixture } from "../synthetic.ts"
 import type { RecordedPrincipalCase } from "./fixture.ts"
 import { error, type Finding } from "./report.ts"
 import { loadPluginTelemetryCatalogue } from "./static.ts"
@@ -23,12 +24,13 @@ export async function principalCaseFindings(
   host: string,
   pluginOptions: Readonly<Record<string, unknown>>,
   cases: readonly RecordedPrincipalCase[],
+  fixture?: SyntheticProviderFixture,
 ): Promise<Finding[]> {
   const findings: Finding[] = []
   const catalogues: BrickCatalogue[] = [...CONTRACT_CATALOGUES]
   const pluginCatalogue = loadPluginTelemetryCatalogue(directory, manifest)
   if (pluginCatalogue.catalogue !== undefined) catalogues.push(pluginCatalogue.catalogue)
-  const nonRead = Object.entries(manifest.methods).find(([method, item]) => item.class !== "read" && !method.startsWith("mcp:"))
+  const nonRead = Object.entries(manifest.methods).find(([method, item]) => (item.class !== "read" || item.commits !== undefined || item.effect === "ask") && !method.startsWith("mcp:"))
   for (const [index, entry] of cases.entries()) {
     const label = entry.label ?? `principal case ${index + 1}`
     if (!plain(entry.principal) || !plain(entry.principal.actor) || typeof entry.principal.actor.kind !== "string" || typeof entry.principal.actor.id !== "string") {
@@ -36,9 +38,17 @@ export async function principalCaseFindings(
       continue
     }
     const principal = entry.principal as HostPrincipal
-    const start = telemetryStart(manifest)
-    const run = await createHost({ directory, version: host, pluginId: manifest.plugin.name, options: pluginOptions, principal })
+    const run = await createHost({
+      directory,
+      version: host,
+      pluginId: manifest.plugin.name,
+      manifest,
+      ...(fixture === undefined ? {} : { fixture }),
+      options: pluginOptions,
+      principal,
+    })
     try {
+      const start = telemetryStart(manifest, run.dataHome)
       if (run.refusal !== undefined || run.failure !== undefined) {
         findings.push(
           error("T1.principal-claims", `${label} could not load the plugin under that host principal: ${(run.refusal ?? run.failure ?? "").slice(0, 160)}`, {
@@ -49,7 +59,7 @@ export async function principalCaseFindings(
       }
       await run.call("status", {})
       if (nonRead !== undefined) {
-        await run.call(nonRead[0], nonRead[1].commits === undefined ? {} : { planId: "missing" }, { rules: [{ action: "*", resource: "*", effect: "allow" }] })
+        await run.call(nonRead[0], nonRead[1].commits === undefined ? {} : { planId: "missing" }, { rules: [{ action: "*", resource: "*", effect: "allow" }], askProbe: "refusal" })
       }
       const read = readSpoolEvents(start, catalogues)
       findings.push(...read.findings.map((finding) => ({ ...finding, id: finding.id === "T1.telemetry" ? "T1.principal-claims" : finding.id })))

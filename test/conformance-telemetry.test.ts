@@ -37,10 +37,12 @@ function stubRun(status: unknown): HostRun {
   const calls: { method: string; ok: boolean }[] = [{ method: "status", ok: true }]
   return {
     host: "embedded-sdk",
-    version: "2.6.6",
+    version: "2.6.7",
     tools: [],
     agents: [],
     asks: [],
+    promptedAsks: [],
+    providerRefusals: [],
     calls,
     async call(method: string): Promise<RpcAnswer> {
       calls.push({ method, ok: true })

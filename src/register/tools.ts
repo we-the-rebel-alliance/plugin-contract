@@ -2,11 +2,13 @@
  * Door 1 and door 2: the agent tool and Code Mode, from the same handler table (contract §9; decision 0053 §16).
  */
 import type { Plugin } from "@opencode/plugin"
-import { callEffect, gate } from "./assertions.ts"
-import { inputProblemOf, permissionRefusal, RegisterError } from "./errors.ts"
+import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
+import { declined, inputProblemOf, permissionRefusal, RegisterError } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, prepareCall, recordCallOutcome, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
+import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, releaseFreshAskScope, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
+import { isMutatingMethod, methodAction, methodRequiresAsk } from "../access.ts"
+import { methodSpends } from "../access/rules.ts"
 import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 
 /** The tool context an executor receives, as much of OpenCode's `ToolContext` as this module uses. */
@@ -49,6 +51,7 @@ export interface ToolContext {
       readonly action: string
       readonly resources: readonly string[]
       readonly save?: readonly string[]
+      readonly metadata?: Readonly<Record<string, unknown>>
       readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
     }): Promise<void>
   }
@@ -56,7 +59,7 @@ export interface ToolContext {
   readonly agent: RpcContext["agent"]
   readonly tool: {
     readonly transform: (callback: (editor: unknown) => void) => Promise<{ dispose(): Promise<void> }>
-    /** OpenCode 2.6.6 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
+    /** OpenCode 2.6.7 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
     readonly list?: () => Promise<readonly HostToolEntry[]>
   }
 }
@@ -105,8 +108,8 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
     output: entry.output,
     options: { namespace: environment.name, permission: `${environment.name}.${entry.name}`, codemode: codemodeFor(entry) },
     async execute(raw, callContext) {
-      let prepared: ReturnType<typeof prepareCall> | undefined
-      const door = callContext.codemode === true ? "codemode" : "tool"
+      let prepared: Awaited<ReturnType<typeof prepareCall>> | undefined
+      const door: "tool" | "codemode" = callContext.codemode === true ? "codemode" : "tool"
       const trace = resolveCallTrace(
         {
           sessionID: callContext.sessionID,
@@ -127,7 +130,23 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
           messageID: callContext.messageID,
         })
         applyHostPrincipal(trace, hostPrincipal)
-        prepared = prepareCall(entry, raw, environment.accounts, environment.plans)
+        if (entry.item.effect === "deny") {
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`))
+        }
+        const mutatingEntry = isMutatingMethod(entry.item)
+        if (environment.access.level === "read-only" && mutatingEntry) {
+          const kind = entry.item.commits !== undefined ? "a commit" : `a ${entry.item.class}`
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`))
+        }
+        const authorization = {
+          consumer: trace.consumer,
+          ...(hostPrincipal === undefined ? {} : { principal: hostPrincipal }),
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          messageID: callContext.messageID,
+          door,
+        }
+        prepared = await prepareCall(environment, entry, raw, authorization)
         trace.account = prepared.account
         if (prepared.intent !== undefined) trace.intent = prepared.intent
         try {
@@ -136,14 +155,41 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         } catch {
           // The gate remains the authority; the event names the rule path only when it can be read.
         }
-        await gate(context, environment.name, entry, callContext, prepared.account, {
-          save: true,
-          source: { type: "tool", messageID: callContext.messageID, id: callContext.id },
-        })
-        trace.allowedBy = effect === "ask" ? "ask" : "rule"
+        const sourceIsMetered = environment.manifest.sources.some((source) => source.method === entry.name && (source.cost.class === "metered" || source.cost.class === "billed"))
+        const spending = methodSpends(environment.manifest, entry.name, entry.item) || (entry.item.class === "read" && entry.item.commits === undefined && sourceIsMetered)
+        const isMcp = entry.name.startsWith("mcp:")
+        const strictForced = environment.localMachine
+          ? entry.item.class === "send" || entry.item.class === "share"
+          : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export"
+        const explicitAskForced = !environment.localMachine && entry.item.effect === "ask" && (entry.item.class !== "write" || !isMcp)
+        const declaredAskForced = !environment.localMachine && !isMcp && methodRequiresAsk(environment.manifest, entry.name, entry.item)
+        const accessForced = environment.access.level === "ask-changes" && mutatingEntry
+        const forceFreshAsk = accessForced || strictForced || spending || explicitAskForced || declaredAskForced
+        const freshKey = freshAskScopeKey(callContext.sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account))
+        if (forceFreshAsk) {
+          environment.freshAsks.add(callContext.id)
+          holdFreshAskScope(environment, freshKey)
+        }
+        try {
+          await gate(context, environment.name, entry, callContext, prepared.account, {
+            save: !forceFreshAsk,
+            forced: forceFreshAsk,
+            input: permissionInputSummary(prepared.input, {
+              ...(prepared.account === "" ? {} : { account: prepared.account }),
+              ...(prepared.plan === undefined ? {} : { plan: prepared.plan }),
+            }),
+            source: { type: "tool", messageID: callContext.messageID, id: callContext.id },
+          })
+        } finally {
+          if (forceFreshAsk) {
+            environment.freshAsks.delete(callContext.id)
+            releaseFreshAskScope(environment, freshKey)
+          }
+        }
+        trace.allowedBy = effect === "ask" || forceFreshAsk ? "ask" : "rule"
         // Check spool writability before executing a mutating act (or any call when failClosed === "all").
         environment.telemetry.requireWritable(entry)
-        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal)
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization)
         recorded = true
         await recordCallOutcome(environment, callContext.sessionID, entry.name, undefined)
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed })
@@ -152,7 +198,13 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
           ? { output: value, content: textOf(value) }
           : { output: value, content: text.content, ...(text.metadata === undefined ? {} : { metadata: text.metadata }) }
       } catch (error) {
-        if (prepared?.reservation !== undefined) environment.plans.release(prepared.reservation)
+        if (prepared?.reservation !== undefined) {
+          try {
+            environment.execution.release(prepared.reservation)
+          } catch {
+            // A release failure must not hide the bounded refusal from the call.
+          }
+        }
         const rawFailure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`)
         const problem = inputProblemOf(rawFailure)
         const failure = await recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure)

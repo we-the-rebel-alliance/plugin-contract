@@ -8,7 +8,7 @@ import {
   decodeBoundCursor,
   encodeBoundCursor
 } from "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-LM4KVT5S.js";
+import "./chunks/chunk-7PLP6LTO.js";
 export {
   CURSOR_VERSION,
   MAX_CURSOR_LENGTH,

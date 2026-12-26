@@ -12,7 +12,7 @@
 import * as z from "zod"
 import type { Checked } from "../internal/checked.ts"
 import type { JsonSchema } from "../manifest.ts"
-import { problemsOf } from "../internal/validator.ts"
+import { exactSchemaEvaluatorSupported, jsonSchemaNumberEvaluation, jsonSchemaSupportProblems, problemsOf, type JsonSchemaNumberIssue } from "../internal/validator.ts"
 import type { InputProblem } from "./errors.ts"
 
 /**
@@ -84,6 +84,8 @@ function codecOf(schema: JsonSchema): { ok: true; codec: z.ZodType } | { ok: fal
 export function inputSchemaProblems(schema: unknown): string[] {
   if (!plain(schema)) return ["the input schema must be an object"]
   if (schema["type"] !== "object") return ['the input schema must have type: "object"']
+  const support = jsonSchemaSupportProblems(schema)
+  if (support.length > 0) return support.map((problem) => `the input schema is not a JSON Schema this package can check: ${problem}`)
   const codec = codecOf(schema as JsonSchema)
   return codec.ok ? [] : [`the input schema is not a JSON Schema this package can check: ${codec.problem}`]
 }
@@ -91,16 +93,53 @@ export function inputSchemaProblems(schema: unknown): string[] {
 /** The problems with a handler's declared answer schema. */
 export function outputSchemaProblems(schema: unknown): string[] {
   if (!plain(schema)) return ["the output schema must be an object"]
+  const support = jsonSchemaSupportProblems(schema)
+  if (support.length > 0) return support.map((problem) => `the output schema is not a JSON Schema this package can check: ${problem}`)
   const codec = codecOf(schema as JsonSchema)
   return codec.ok ? [] : [`the output schema is not a JSON Schema this package can check: ${codec.problem}`]
 }
 
+const INVALID_VALUE_ISSUE: JsonSchemaNumberIssue = {
+  code: "invalid_value",
+  path: [],
+  message: "does not satisfy the schema",
+  problem: "the value: does not satisfy the schema",
+}
+
+function exactIssueList(issues: readonly JsonSchemaNumberIssue[]): readonly JsonSchemaNumberIssue[] {
+  return issues.length > 0 ? issues : [INVALID_VALUE_ISSUE]
+}
+
+/** A JSON Schema validation failure from the exact evaluator with its redacted JSON pointer path and error code. */
+function exactProblem(issues: readonly JsonSchemaNumberIssue[]): { readonly ok: false; readonly problems: string[]; readonly problem: InputProblem } {
+  const list = exactIssueList(issues)
+  const first = list[0]!
+  const pointer = first.path.length === 0 ? "/" : `/${first.path.map((segment) => escapePathSegment(String(segment))).join("/")}`
+  const redacted = Math.max(...list.map((issue) => issue.redactedKeys ?? 0))
+  return {
+    ok: false,
+    problems: list.map((issue) => issue.problem),
+    problem: {
+      code: first.code,
+      path: pointer,
+      count: list.length,
+      ...(redacted > 0 ? { unknownKeyCount: Math.min(UNKNOWN_KEYS_LIMIT, redacted) } : {}),
+    },
+  }
+}
+
 /** The value checked against one JSON Schema, or every problem named by its path. */
 export function validate(schema: JsonSchema, value: unknown): Checked<unknown> {
+  const exact = jsonSchemaNumberEvaluation(schema, value)
+  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) {
+    return { ok: false, problems: exactIssueList(exact.issues).map((issue) => issue.problem) }
+  }
+  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value }
   const codec = codecOf(schema)
   if (!codec.ok) return { ok: false, problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`] }
   const result = codec.codec.safeParse(value)
-  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) }
+  if (result.success) return { ok: true, value: result.data }
+  return { ok: false, problems: problemsOf(result.error) }
 }
 
 const KNOWN_PROBLEM_CODES = new Set([
@@ -269,12 +308,15 @@ export function validateWithDetails(
   schema: JsonSchema,
   value: unknown,
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly problems: string[]; readonly problem: InputProblem } {
+  const exact = jsonSchemaNumberEvaluation(schema, value)
+  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) return exactProblem(exact.issues)
+  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value }
   const codec = codecOf(schema)
   if (!codec.ok) {
     return {
       ok: false,
       problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`],
-      problem: { code: "custom", path: "/", count: 1 },
+      problem: { code: "invalid_value", path: "/", count: 1 },
     }
   }
   const result = codec.codec.safeParse(value)

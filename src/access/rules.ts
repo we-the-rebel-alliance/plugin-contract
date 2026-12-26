@@ -63,11 +63,87 @@ export function toolAction(server: string, tool: string): string {
   return tool === "*" ? `${namespace}_*` : `${namespace}_${normalizeToolName(tool)}`
 }
 
-/** The effect a method's class and `effect` give under `level`. `effect` only narrows: ask or deny. */
-export function effectFor(method: Pick<MethodItem, "class" | "effect">, level: AccessLevel): PermissionRule["effect"] {
+/**
+ * True for a callable that can change something: any non-`read` class, and a `commits` method even when its class is
+ * `read`. Confirmation, read-only refusal, action telemetry and read-only access rules key off this, never class alone.
+ */
+export function isMutatingMethod(method: Pick<MethodItem, "class" | "commits">): boolean {
+  return method.class !== "read" || method.commits !== undefined
+}
+
+/** Classes whose operations Decision 0088 item 6 puts in the confirmed set by class alone. */
+const ASK_CLASSES = new Set<MethodItem["class"]>(["send", "share", "delete", "admin", "export"])
+
+/**
+ * True when Decision 0088 item 6 requires explicit confirmation for one method: a `send`, `share`, `delete`, `admin`
+ * or `export` class, or the commit of an action with any effect that is not `local` (`notify`, `spend` or
+ * `irreversible`). `effect: deny` is strictly stronger and returns false here (the access rule stays deny); read
+ * methods and `plans: true` previews keep their own rules unless they declare `effect: "ask"`.
+ */
+export function methodRequiresAsk(manifest: Manifest, method: string, item: MethodItem): boolean {
+  if (item.effect === "deny") return false
+  if (ASK_CLASSES.has(item.class)) return true
+  return manifest.actions.some((action) => action.commit === method && action.effects.some((effect) => effect !== "local"))
+}
+
+function effectForItem(method: Pick<MethodItem, "class" | "effect" | "commits">, level: AccessLevel, requireAsk: boolean): PermissionRule["effect"] {
   if (method.effect === "deny") return "deny"
-  const base: PermissionRule["effect"] = method.class === "read" ? "allow" : level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny"
-  return method.effect === "ask" && base === "allow" ? "ask" : base
+  const base: PermissionRule["effect"] = isMutatingMethod(method) ? (level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny") : "allow"
+  return (method.effect === "ask" || requireAsk) && base === "allow" ? "ask" : base
+}
+
+/**
+ * The effect a method's class, `commits` and `effect` give under `level`, using the class-only part of Decision 0088
+ * item 6 (`send`, `share`, `delete`, `admin`, `export` ask under `all` and `ask-changes`, and `deny` under
+ * `read-only`). `effectForMethod` adds every non-local action effect. `effect: deny` is strictly stronger than any ask.
+ */
+export function effectFor(method: Pick<MethodItem, "class" | "effect" | "commits">, level: AccessLevel): PermissionRule["effect"] {
+  return effectForItem(method, level, ASK_CLASSES.has(method.class))
+}
+
+/** The operations of spending action commits and metered or billed sources, by bare tool name. */
+function spendingOperations(manifest: Manifest): ReadonlySet<string> {
+  const operations = new Set<string>()
+  const add = (operation: string) => operations.add(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation)
+  for (const action of manifest.actions) {
+    if (!action.effects.includes("spend")) continue
+    for (const operation of manifest.methods[action.commit]?.operations ?? []) add(operation)
+  }
+  for (const source of manifest.sources) {
+    if (source.cost.class !== "metered" && source.cost.class !== "billed") continue
+    for (const operation of source.operations ?? []) add(String(operation))
+  }
+  return operations
+}
+
+/** True when a pass-through MCP row names a spending tool: its own name or one of its operations spends money. */
+export function isMcpSpending(manifest: Manifest, method: string, item: MethodItem, operations: ReadonlySet<string> = spendingOperations(manifest)): boolean {
+  if (!isMcpMethod(method)) return false
+  const tool = method.slice("mcp:".length)
+  if (tool !== "*" && operations.has(tool)) return true
+  return (item.operations ?? []).some((operation) => operations.has(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation))
+}
+
+/** True when a method spends money through a spending commit or a metered or billed source; a preview is free. */
+export function methodSpends(manifest: Manifest, method: string, item: MethodItem, operations: ReadonlySet<string> = spendingOperations(manifest)): boolean {
+  if (manifest.actions.some((action) => action.commit === method && action.effects.includes("spend"))) return true
+  if (manifest.sources.some((source) => source.method === method && (source.cost.class === "metered" || source.cost.class === "billed"))) return true
+  return isMcpMethod(method) && isMcpSpending(manifest, method, item, operations)
+}
+
+/** The effect one declared method gives under `level`, including any non-local action effect. */
+export function effectForMethod(manifest: Manifest, method: string, level: AccessLevel, localMachineMcp: boolean = manifest.plugin.localMachine === true): PermissionRule["effect"] {
+  const item = manifest.methods[method]
+  if (item === undefined) return "deny"
+  if (item.effect === "deny") return "deny"
+  if (localMachineMcp) {
+    // Explicit local-machine opt-in: ordinary local work follows the person's rules; only send, share and spending
+    // tools narrow the generated rule (and the forced-question guard applies the same set).
+    const forced = item.class === "send" || item.class === "share" || methodSpends(manifest, method, item)
+    const base: PermissionRule["effect"] = isMutatingMethod(item) ? (level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny") : "allow"
+    return forced && base === "allow" ? "ask" : base
+  }
+  return effectForItem(item, level, methodRequiresAsk(manifest, method, item))
 }
 
 /**
@@ -97,7 +173,7 @@ export function aliasesFrom(options: Readonly<Record<string, unknown>> = {}): re
  * never override a `mcp:send_message`. Two declarations of the same action and resource keep the last manifest entry,
  * as the manifest's own order says.
  */
-export function rulesFor(manifest: Manifest, level: AccessLevel, aliases: readonly string[] = [DEFAULT_ALIAS]): readonly PermissionRule[] {
+export function rulesFor(manifest: Manifest, level: AccessLevel, aliases: readonly string[] = [DEFAULT_ALIAS], localMachineMcp: boolean = manifest.plugin.localMachine === true): readonly PermissionRule[] {
   const name = manifest.plugin.name
   const declared = aliases.length === 0 ? [DEFAULT_ALIAS] : aliases
   const methods = Object.entries(manifest.methods)
@@ -109,8 +185,8 @@ export function rulesFor(manifest: Manifest, level: AccessLevel, aliases: readon
     if (existing !== -1) rules.splice(existing, 1)
     rules.push(rule)
   }
-  for (const [method, item] of ordered) {
-    const effect = effectFor(item, level)
+  for (const [method] of ordered) {
+    const effect = effectForMethod(manifest, method, level, localMachineMcp)
     if (isMcpMethod(method)) {
       const tool = method.slice("mcp:".length)
       for (const alias of declared) {

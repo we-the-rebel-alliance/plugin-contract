@@ -23,9 +23,10 @@ import { act, type ActHost } from "../src/act.ts"
 import type { PermissionRule } from "../src/access.ts"
 import { signGrant, type SignGrantRequest } from "../src/grant.ts"
 import { checkManifest, manifestHash, type Manifest } from "../src/manifest.ts"
-import { PLAN_ID_BYTES } from "../src/register/plans.ts"
+import { PLAN_ID_BYTES } from "../src/execution.ts"
 import { register, type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { installed, manifest } from "./support/manifest.ts"
+import { createTestHostRegistrar } from "./support/host-capability.ts"
 
 const EMPTY = { type: "object", properties: {}, additionalProperties: false } as const
 const TEXT = { type: "object", properties: { text: { type: "string", title: "Text" } }, required: ["text"], additionalProperties: false } as const
@@ -186,6 +187,7 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519")
     const directory = await mkdtemp(join(tmpdir(), "plugin-contract-act-"))
     const ran: { input: Readonly<Record<string, unknown>>; account: string; plan: unknown }[] = []
+    let ranBeforePolicy = 0
     const spent = new Set<string>()
     let hostContext: HostContext | undefined
     let grantNumber = 0
@@ -243,7 +245,8 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
         async setup(ctx) {
           hostContext = ctx
           const wrapped = Object.assign(Object.create(ctx), { options: { access: "all" } }) as HostContext
-          const registration = await register(wrapped, demo, handlers, {
+          const hostRegistrar = createTestHostRegistrar({ directory })
+          const registration = await hostRegistrar.register(wrapped, demo, handlers, {
             grant: {
               keys: { keys: { host_test: publicKey } },
               audience: AUDIENCE,
@@ -257,7 +260,10 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
               now: () => NOW,
             },
           })
-          return () => registration.dispose()
+          return async () => {
+            await registration.dispose()
+            hostRegistrar.cleanup()
+          }
         },
       })
     let opencode = await startHost(makePlugin(), directory)
@@ -280,15 +286,27 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
       assert.ok(Buffer.from(planId, "base64url").length >= PLAN_ID_BYTES)
       assert.equal(ran.length, 0, "a preview runs no commit")
 
-      // 2. A commit with no grant is refused by the register, and the plan stays committable.
-      const allowed = await host.openSession({ rules: [{ action: "*", resource: "*", effect: "allow" }], title: "no grant" })
-      try {
-        const refused = await refusalOf(host.call({ package: target.package, method: "save_note", sessionID: allowed.sessionID, input: { planId } }))
-        assert.equal(refused.code, "PERMISSION_DENIED")
-      } finally {
-        await allowed.close()
-      }
-      assert.equal(ran.length, 0)
+      // 2. On stock OpenCode a commit with no signed grant carries a descriptive session title and waits for the
+      // plugin's forced question in that session; once answered, it commits cleanly.
+      const grantlessPlan = await plan()
+      const grantless = act(host, { installed: target, action: "actdemo.save", grant, consumer: CONSUMER, phase: "commit", planId: grantlessPlan })
+      await waitFor(async () => {
+        const sessions = (await opencode.sessions.list({ location: { directory } })).data
+        for (const listed of sessions) {
+          const requests = await opencode.permission.list({ sessionID: listed.id }).catch(() => [])
+          const ask = requests.find((request: { action: string }) => request.action === "actdemo.save_note")
+          if (ask !== undefined) {
+            await opencode.permission.reply({ sessionID: listed.id, requestID: ask.id, decision: "once" })
+            assert.match(String((listed as { title?: unknown }).title ?? ""), /Save the changes/)
+            return true
+          }
+        }
+        return undefined
+      }, "the forced commit question")
+      const grantlessOutcome = await grantless
+      assert.equal(grantlessOutcome.ok, true, grantlessOutcome.ok ? "" : grantlessOutcome.failure.message)
+      assert.equal(ran.length, 1, "the stock commit ran after the question was answered")
+      ran.length = 0
 
       // 3. Every wrong binding is refused before the handler runs, and leaves the plan committable.
       const wrong = [
@@ -334,16 +352,25 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
       assert.equal(fresh.ok, true, fresh.ok ? "" : fresh.failure.message)
       assert.equal(ran.length, 2, "a refusal before the handler leaves the plan committable")
 
-      // 7. A planId from before a reload is unknown to the new plugin instance, and is PLAN_INVALID.
+      // 7. A durable plan survives a reload: a planned plan commits once, a completed plan replays its stored result,
+      // and an unknown planId is still PLAN_INVALID.
       const stale = await plan()
       await opencode.close()
       opencode = await startHost(makePlugin(), directory)
       host = actHost(opencode, directory)
       const reloaded = await commit(stale, token(stale))
-      assert.equal(reloaded.ok, false)
-      if (reloaded.ok) return
-      assert.equal(reloaded.failure.code, "PLAN_INVALID")
-      assert.match(reloaded.failure.message, /no plan/)
+      assert.equal(reloaded.ok, true, reloaded.ok ? "" : reloaded.failure.message)
+      assert.equal(ran.length, 3, "the durable planned commit ran once after reload")
+      const replayedAfterReload = await commit(planId, token(planId))
+      assert.equal(replayedAfterReload.ok, true, replayedAfterReload.ok ? "" : replayedAfterReload.failure.message)
+      assert.equal(ran.length, 3, "a completed plan replays its durable result without running the handler")
+      const unknown = await commit("unknown-plan-id", token("unknown-plan-id"))
+      assert.equal(unknown.ok, false)
+      if (unknown.ok) return
+      assert.equal(unknown.failure.code, "PLAN_INVALID")
+      assert.match(unknown.failure.message, /no plan/)
+      // The old plugin's later test uses a plan from this new instance; update ran expectations for policy denial.
+      ranBeforePolicy = ran.length
 
       // 8. A valid grant over RPC cannot bypass an operator OpenCode policies deny (#186).
       await opencode.close()
@@ -355,7 +382,7 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
       if (!policyDenied.ok) {
         assert.equal(policyDenied.failure.code, "PERMISSION_DENIED")
       }
-      assert.equal(ran.length, 2, "policies deny blocked handler execution")
+      assert.equal(ran.length, ranBeforePolicy, "policies deny blocked handler execution")
     } finally {
       await opencode.close().catch(() => undefined)
       await rm(directory, { recursive: true, force: true })

@@ -97,7 +97,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
       },
     })
     const path = logPath()
-    await register(h.ctx, demo(), handlers(), {
+    await h.register( demo(), handlers(), {
       telemetry: { path, version: "1.2.3", deployment: "test" },
     })
 
@@ -229,7 +229,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     for (const entry of cases) {
       const h = makeHarness({ principal: entry.principal })
       const path = logPath()
-      await register(h.ctx, demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
+      await h.register( demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
       await h.tools.get("demo_events_list")!.tool.execute({}, context({ sessionID: "s1" }))
       const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context({ sessionID: "s1" }))
       const planId = (plan.output as { planId: string }).planId
@@ -291,7 +291,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     for (const principal of malformed) {
       const h = makeHarness({ principal: principal as HostPrincipal })
       const path = logPath()
-      await register(h.ctx, demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
+      await h.register( demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
       await assert.rejects(
         h.tools.get("demo_events_list")!.tool.execute({}, context({ sessionID: "s1" })),
         (error: unknown) => {
@@ -329,11 +329,11 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     ]
     for (const [key, value] of spoofKeys) {
       await assert.rejects(
-        register(h.ctx, demo(), handlers(), { [key]: value, telemetry: { path } } as never),
+        h.register( demo(), handlers(), { [key]: value, telemetry: { path } } as never),
         /OPTIONS_INVALID: .*cannot assert /,
       )
       await assert.rejects(
-        register(h.ctx, demo(), handlers(), { telemetry: { path, [key]: value } } as never),
+        h.register( demo(), handlers(), { telemetry: { path, [key]: value } } as never),
         /OPTIONS_INVALID: .*cannot assert telemetry\./,
       )
     }
@@ -354,7 +354,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     })
     const send = async (principal: HostPrincipal | undefined) => {
       const h = makeHarness({ ...(principal === undefined ? {} : { principal }), options: { access: "all" } })
-      await register(h.ctx, attributed, handlersFor(), { telemetry: { path: logPath(), version: "1.2.3" } })
+      await h.register( attributed, handlersFor(), { telemetry: { path: logPath(), version: "1.2.3" } })
       const plan = await h.tools.get("demo_plan_send")!.tool.execute({}, context({ sessionID: "s1" }))
       const planId = (plan.output as { planId: string }).planId
       return h.tools.get("demo_send_message")!.tool.execute({ planId }, context({ sessionID: "s1" }))
@@ -374,8 +374,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     let seenTraceparent = ""
     let seenTracestate: string | undefined
 
-    await register(
-      h.ctx,
+    await h.register(
       demo(),
       handlers({
         status: handler({
@@ -411,7 +410,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
   test("refusals write plugin.refused@1 and chained audit.record@1 across tool and RPC doors", async () => {
     const h = makeHarness()
     const path = logPath()
-    await register(h.ctx, demo(), handlers(), { telemetry: { path } })
+    await h.register( demo(), handlers(), { telemetry: { path } })
 
     await assert.rejects(h.tools.get("demo_events_list")!.tool.execute({ account: "missing" }, context()), /ACCOUNT_UNKNOWN/)
     await assert.rejects(h.tools.get("demo_fail")!.tool.execute({}, context()), /INPUT_INVALID: .*Next step: Sign in again\./)
@@ -441,8 +440,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     writeFileSync(blocked, "a file, not a directory")
     const path = join(blocked, "events.jsonl")
     let actCalled = false
-    await register(
-      h.ctx,
+    await h.register(
       demo(),
       handlers({
         send_message: handler({
@@ -468,7 +466,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
 
     // With failClosed: "all", reads are refused too
     const hStrict = makeHarness()
-    await register(hStrict.ctx, demo(), handlers(), { telemetry: { path, failClosed: "all" } })
+    await hStrict.register( demo(), handlers(), { telemetry: { path, failClosed: "all" } })
     await assert.rejects(hStrict.tools.get("demo_status")!.tool.execute({}, context()), /UNAVAILABLE: .*telemetry spool cannot be written/)
 
     // Read-only spool file made unwritable mid-run refuses acts cleanly too
@@ -476,8 +474,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     const roPath = join(roDir, "events.jsonl")
     const hMid = makeHarness()
     let roCalled = false
-    await register(
-      hMid.ctx,
+    await hMid.register(
       demo(),
       handlers({
         send_message: handler({
@@ -506,7 +503,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     const own = demo()
     const granted = makeHarness({ options: { access: "ask-changes" } })
     const grantedPath = logPath()
-    await register(granted.ctx, own, handlers(), {
+    await granted.register( own, handlers(), {
       telemetry: { path: grantedPath },
       grant: {
         keys: { keys: { host_test: publicKey } },
@@ -515,7 +512,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
         now: () => now,
       },
     })
-    const plan = (await granted.rpc.call("demo", "plan_send", { sessionID: "s1", input: {} })) as { planId: string }
+    const plan = (await granted.rpc.call("demo", "plan_send", { sessionID: "s1", input: {}, consumer: "consumer:demo" })) as { planId: string }
     const input = { planId: plan.planId }
     const token = signGrant({
       key: privateKey,
@@ -547,7 +544,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     try {
       assert.equal(defaultEventLogPath("demo"), join(temp, "opencode", "plugin-data", "demo", "events.jsonl"))
       const h = makeHarness()
-      await register(h.ctx, demo(), handlers())
+      await h.register( demo(), handlers())
       await h.tools.get("demo_status")!.tool.execute({}, context())
     const events = eventsOf(defaultEventLogPath("demo"))
       assert.equal(events.length, 1)
@@ -563,8 +560,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
       principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "acct_1" } },
     })
     const path = logPath()
-    await register(
-      h.ctx,
+    await h.register(
       demo(),
       handlers({
         plan_send: handler({
@@ -613,15 +609,14 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     })
     const path = logPath()
     await assert.rejects(
-      register(h.ctx, demo(), handlers(), { telemetry: { path, payer: "acct_spoofed" } } as never),
+      h.register( demo(), handlers(), { telemetry: { path, payer: "acct_spoofed" } } as never),
       /OPTIONS_INVALID: .*cannot assert telemetry\.payer/,
     )
     await assert.rejects(
-      register(h.ctx, demo(), handlers(), { principal: { actor: { kind: "person", id: "spoof" } } } as never),
+      h.register( demo(), handlers(), { principal: { actor: { kind: "person", id: "spoof" } } } as never),
       /OPTIONS_INVALID: .*cannot assert principal/,
     )
-    await register(
-      h.ctx,
+    await h.register(
       demo(),
       handlers({
         events_list: handler({
@@ -648,8 +643,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
       principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "acct_real_host" } },
     })
     const path = logPath()
-    await register(
-      h.ctx,
+    await h.register(
       demo(),
       handlers({
         send_message: handler({
@@ -675,8 +669,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     const path = logPath()
     const own = demo()
     own.methods["query"] = { class: "read", accounts: "none" }
-    await register(
-      h.ctx,
+    await h.register(
       own,
       handlers({
         query: handler({
@@ -726,8 +719,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     const path = logPath()
     const own = demo()
     own.methods["send_direct"] = { class: "send", accounts: "none", effect: "deny" }
-    await register(
-      h.ctx,
+    await h.register(
       own,
       handlers({
         send_direct: handler({ run: async () => ({ sent: true }) }),
@@ -774,7 +766,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     for (const hostTools of [undefined, ["demo_status"]] as const) {
       const h = makeHarness(hostTools === undefined ? {} : { hostTools })
       const path = logPath()
-      await register(h.ctx, demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
+      await h.register( demo(), handlers(), { telemetry: { path, version: "1.2.3" } })
       await assert.rejects(
         h.tools.get("demo_events_list")!.tool.execute({ cursor: 1 }, context({ sessionID: "s1" })),
         (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && !err.message.includes("report_friction"),
@@ -796,8 +788,7 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
     const own = demo()
     own.methods["raw_query"] = { class: "read", accounts: "none", intent: true }
     let seenInput: Record<string, unknown> | undefined
-    await register(
-      h.ctx,
+    await h.register(
       own,
       handlers({
         raw_query: handler({
@@ -818,5 +809,39 @@ describe("register: decision 0053 spool events, trace propagation, audit chains,
 
     const readEvent = eventsOf(path).find((e) => e.type === "plugin.read@1")!
     assert.equal(readEvent.data["intent"], "Verify row count")
+  })
+})
+
+describe("unhosted audit records stay unverified (decision 0091)", () => {
+  test("without a host or host-asserted principal, audit records and call events claim no verified issuer, person, project or grant", async () => {
+    const h = makeHarness({ hostExecution: null, authenticateInvocation: null })
+    const path = logPath()
+    await h.register(demo(), handlers(), {
+      telemetry: { path, version: "1.0.0" },
+      execution: { journal: h.journal },
+    })
+    const planned = await h.tools.get("demo_plan_send")!.tool.execute({}, context())
+    const planId = (planned.output as { planId: string }).planId
+    await h.tools.get("demo_send_message")!.tool.execute({ planId }, context())
+    const events = eventsOf(path)
+    const audit = events.find((event) => event.type === "audit.record@1")!.data as unknown as AuditRecord
+    assert.equal(audit.actor.kind, "agent", "the fallback actor is the runtime agent, never a verified person")
+    assert.notEqual(audit.actor.kind, "person")
+    assert.equal(audit.on_behalf_of, null)
+    assert.equal(audit.agent_id, null)
+    assert.equal(audit.project_id, null)
+    assert.equal(audit.project_role, null)
+    assert.equal(audit.grants, null)
+    assert.equal(audit.claims_version, null)
+    assert.equal(Object.hasOwn(audit as object, "issuer"), false)
+    for (const event of events) {
+      assert.equal(Object.hasOwn(event.data as object, "issuer"), false)
+      if (event.type === "audit.record@1") continue
+      const fields = event.data as Record<string, unknown>
+      for (const key of ["issuer", "issuer_verified", "principal", "person", "project_id", "project_role", "grants"]) {
+        assert.equal(Object.hasOwn(fields, key), false, `${event.type} must not claim ${key} without a host`)
+      }
+    }
+    assert.equal(JSON.stringify(events).includes('"verified":true'), false)
   })
 })

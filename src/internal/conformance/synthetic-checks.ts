@@ -1,0 +1,1206 @@
+/**
+ * T1 checks that need measured effects instead of handler return values or a bare counter: provider-dependent
+ * planning, refused asks with zero effects, approved mutations with exactly one expected operation/account/target and
+ * an independent provider-state transition, identical planId replay with no extra effect, every mutation's fail-closed
+ * uncertain path, effect: ask reads, explicit effect: deny routes, and raw MCP classified mutations against a
+ * controlled mock backend under the actual host permission rules. None of these checks trust recorded JSON or a
+ * counter without an expectation and a state transition.
+ */
+import { canonicalJson, type Manifest } from "../../manifest.ts"
+import { isMutatingMethod, serverOf, toolAction, type PermissionRule } from "../../access.ts"
+import type { HostRun, InvokeMcpInput, RpcAnswer } from "../host/index.ts"
+import {
+  isTrustedSyntheticFixture,
+  syntheticFixtureSpec,
+  type SyntheticAccountSpec,
+  type SyntheticEffect,
+  type SyntheticExpectedEffect,
+  type SyntheticProviderFixture,
+  type SyntheticProviderFixtureSpec,
+} from "../synthetic.ts"
+import { error, type Finding } from "./report.ts"
+
+const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+
+const ALLOW_ALL: readonly PermissionRule[] = [{ action: "*", resource: "*", effect: "allow" }]
+const askRules = (action: string): readonly PermissionRule[] => [{ action, resource: "*", effect: "ask" }]
+
+function sameJson(left: unknown, right: unknown): boolean {
+  try {
+    return canonicalJson(left) === canonicalJson(right)
+  } catch {
+    return false
+  }
+}
+
+function failureOf(answer: RpcAnswer | { readonly ok: true; readonly output: unknown }): string {
+  if (answer.ok) return "answered without a refusal"
+  const message = answer.message ?? ""
+  return `${answer.code}${message === "" ? "" : `: ${message.slice(0, 180)}`}`
+}
+
+function planIdOf(answer: RpcAnswer | { readonly ok: true; readonly output: unknown }): string | undefined {
+  if (!answer.ok || !plain(answer.output)) return undefined
+  const planId = answer.output["planId"]
+  return typeof planId === "string" && planId !== "" && planId.trim() === planId ? planId : undefined
+}
+
+/** The provider dependency of a manifest, or undefined when CLI conformance can prove it without a provider fixture. */
+export function providerDependency(manifest: Manifest): string | undefined {
+  if (manifest.egress !== undefined) return `egress hosts ${manifest.egress.hosts.join(", ")}`
+  const mutatingMcp = Object.entries(manifest.methods)
+    .filter(([method, item]) => method.startsWith("mcp:") && isMutatingMethod(item))
+    .map(([method]) => method)
+  if (mutatingMcp.length > 0) return `mutating MCP classifications ${mutatingMcp.join(", ")}`
+  return undefined
+}
+
+/** The finding for a provider-dependent plugin when the CLI could not supply the programmatic trusted adapter. */
+export function missingSyntheticFixtureFinding(manifest: Manifest, dependency: string): Finding {
+  return error(
+    "T1.synthetic-fixture",
+    `${manifest.plugin.name} declares a provider dependency (${dependency}) and no trusted synthetic provider fixture was supplied; plugin-kit never imports a fixture path, and empty aliases/options cannot fake provider state, planning, account probes or effects`,
+    {
+      path: "capabilities",
+      fix: "From the plugin's own programmatic test call runConformance(dir, { fixture: syntheticProviderFixture({ ... }) }) or t1(dir, \"2.6.7\", { fixture }); supply simulated provider state, inputs, accounts/profiles, synthetic credentials, fake asks, expected operation/account/target effects and state transitions.",
+    },
+  )
+}
+
+/** Validate an untrusted fixture value before any worker interaction. */
+export function syntheticFixtureProblem(manifest: Manifest, fixture: unknown): Finding | undefined {
+  if (fixture === undefined) return undefined
+  if (!isTrustedSyntheticFixture(fixture)) {
+    return error("T1.synthetic-fixture", "the synthetic provider fixture is a plain value, not a trusted syntheticProviderFixture(...) value", {
+      path: "fixtures/conformance.json",
+      fix: "Create it with syntheticProviderFixture({ ... }) from the conformance module in the plugin's own test; fixture files and copied objects are refused.",
+    })
+  }
+  const spec = syntheticFixtureSpec(fixture)
+  if (spec === undefined) return error("T1.synthetic-fixture", "the synthetic provider fixture could not be trusted", { path: "fixtures/conformance.json" })
+  if (spec.plugin !== manifest.plugin.name) {
+    return error("T1.synthetic-fixture", `the synthetic provider fixture was built for ${spec.plugin}, not ${manifest.plugin.name}`, {
+      path: "capabilities.plugin.name",
+      fix: "Pass plugin: capabilities.plugin.name to syntheticProviderFixture.",
+    })
+  }
+  return undefined
+}
+
+interface ProbeInput {
+  readonly ok: true
+  readonly input: Record<string, unknown>
+}
+interface ProbeInputFailure {
+  readonly ok: false
+  readonly reason: string
+}
+
+function requireField(schema: Record<string, unknown> | undefined): boolean {
+  if (!plain(schema)) return false
+  return Array.isArray(schema["required"]) && schema["required"].length > 0
+}
+
+function probeInput(
+  manifest: Manifest,
+  method: string,
+  inputs: Readonly<Record<string, unknown>>,
+  alias: string | undefined,
+  requireExplicit: boolean,
+): ProbeInput | ProbeInputFailure {
+  const item = manifest.methods[method]
+  if (item === undefined) return { ok: false, reason: `capabilities.methods does not declare ${method}` }
+  const raw = inputs[method]
+  if (raw === undefined) {
+    if (requireExplicit) return { ok: false, reason: `the synthetic provider fixture supplies no inputs.${method}` }
+    if (requireField(item.input)) return { ok: false, reason: `no input fixture was recorded for ${method}, whose schema requires fields` }
+    return { ok: true, input: {} }
+  }
+  if (!plain(raw)) return { ok: false, reason: `inputs.${method} must be an object` }
+  const input = structuredClone(raw) as Record<string, unknown>
+  if (item.accounts === "optional" && alias !== undefined && input["account"] === undefined) input["account"] = alias
+  return { ok: true, input }
+}
+
+interface FixtureContext {
+  readonly fixture: SyntheticProviderFixture
+  readonly spec: SyntheticProviderFixtureSpec
+  readonly inputs: Readonly<Record<string, unknown>>
+  readonly accounts: readonly SyntheticAccountSpec[]
+  readonly aliases: readonly string[]
+  readonly firstAlias: string | undefined
+}
+
+function fixtureContext(fixture: SyntheticProviderFixture, aliases: readonly string[]): FixtureContext {
+  const spec = syntheticFixtureSpec(fixture)
+  if (spec === undefined) throw new Error("the synthetic provider fixture is not trusted")
+  const accounts = spec.accounts ?? []
+  const declaredAliases = aliases.length > 0 ? aliases : accounts.map((account) => account.alias)
+  return {
+    fixture,
+    spec,
+    inputs: (spec.inputs ?? {}) as Readonly<Record<string, unknown>>,
+    accounts,
+    aliases: declaredAliases,
+    firstAlias: declaredAliases[0],
+  }
+}
+
+function missingAdapterInput(name: string, method: string, reason: string): Finding {
+  return error("T1.synthetic-fixture", `${name} cannot prove ${method}: ${reason}`, {
+    path: "conformance",
+    fix: `Add inputs.${method} (a valid input object) to syntheticProviderFixture.`,
+  })
+}
+
+function missingExpectation(name: string, method: string, where: "mutation" | "mock MCP tool"): Finding {
+  return error("T1.synthetic-fixture", `${name} ${where} ${method} has no expectedEffects.${method} { operation, account, target, state } in the trusted fixture; a counter without an exact expectation is not proof`, {
+    path: `capabilities.methods.${method}`,
+    fix: `Add expectedEffects.${method}: { operation, account, target, state: { path, identity?, before?, after? } } to syntheticProviderFixture, matching one independent target-bearing state transition.`,
+  })
+}
+
+function expectedOf(context: FixtureContext, method: string): SyntheticExpectedEffect | undefined {
+  return context.spec.expectedEffects?.[method]
+}
+
+function effectSlice(run: HostRun, from: number): readonly SyntheticEffect[] {
+  return (run.synthetic?.effects ?? []).slice(from)
+}
+
+function effectProblem(delta: readonly SyntheticEffect[], expected: SyntheticExpectedEffect | undefined): string | undefined {
+  if (expected === undefined) return "no expected operation/account/target was declared for this mutation"
+  if (delta.length !== 1) return `recorded ${delta.length} provider effects, not exactly one`
+  const actual = delta[0]!
+  const diffs: string[] = []
+  if (actual.operation !== expected.operation) diffs.push(`operation ${JSON.stringify(actual.operation)} != ${JSON.stringify(expected.operation)}`)
+  if (actual.account !== expected.account) diffs.push(`account ${JSON.stringify(actual.account)} != ${JSON.stringify(expected.account)}`)
+  if (actual.target !== expected.target) diffs.push(`target ${JSON.stringify(actual.target)} != ${JSON.stringify(expected.target)}`)
+  return diffs.length === 0 ? undefined : `recorded effect ${actual.operation}/${actual.account}/${actual.target} does not match expected ${expected.operation}/${expected.account}/${expected.target} (${diffs.join("; ")})`
+}
+
+function sameStateValue(left: unknown, right: unknown): boolean {
+  if (left === undefined || right === undefined) return left === right
+  return canonicalJson(left) === canonicalJson(right)
+}
+
+function stateAtPath(root: unknown, path: readonly string[]): { readonly present: boolean; readonly value: unknown } {
+  let current: unknown = root
+  for (const segment of path) {
+    if (!plain(current) || !Object.prototype.hasOwnProperty.call(current, segment)) return { present: false, value: undefined }
+    current = current[segment]
+  }
+  return { present: true, value: current }
+}
+
+function withoutStatePath(state: unknown, path: readonly string[]): unknown {
+  if (path.length === 0) return null
+  if (!plain(state)) return state
+  const head = path[0]!
+  const rest = path.slice(1)
+  if (!Object.prototype.hasOwnProperty.call(state, head)) return state
+  if (rest.length === 0) {
+    const copy = { ...state }
+    delete copy[head]
+    return copy
+  }
+  return { ...state, [head]: withoutStatePath(state[head], rest) }
+}
+
+function matchesIdentity(entity: unknown, identity: Readonly<Record<string, unknown>>): boolean {
+  if (!plain(entity)) return false
+  return Object.entries(identity).every(([key, expected]) => Object.prototype.hasOwnProperty.call(entity, key) && sameStateValue(entity[key], expected))
+}
+
+interface IdentityLocation {
+  readonly shape: "missing" | "array" | "object" | "direct" | "other"
+  readonly matches: readonly unknown[]
+  readonly remainder: unknown
+}
+
+function locateIdentity(root: unknown, path: readonly string[], identity: Readonly<Record<string, unknown>>): IdentityLocation {
+  const at = stateAtPath(root, path)
+  if (!at.present) return { shape: "missing", matches: [], remainder: undefined }
+  const container = at.value
+  if (Array.isArray(container)) {
+    const matches: unknown[] = []
+    const remainder: unknown[] = []
+    for (const item of container) {
+      if (matchesIdentity(item, identity)) matches.push(item)
+      else remainder.push(item)
+    }
+    return { shape: "array", matches, remainder }
+  }
+  if (plain(container)) {
+    if (matchesIdentity(container, identity)) return { shape: "direct", matches: [container], remainder: null }
+    const matches: unknown[] = []
+    const remainder: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(container)) {
+      if (matchesIdentity(item, identity)) matches.push(item)
+      else remainder[key] = item
+    }
+    return { shape: "object", matches, remainder }
+  }
+  return { shape: "other", matches: [], remainder: container }
+}
+
+function identitySideProblem(label: string, location: IdentityLocation, present: boolean, expected: unknown, path: readonly string[], identity: Readonly<Record<string, unknown>>): string | undefined {
+  const where = `${label} state at ${JSON.stringify(path)}`
+  if (!present) {
+    return location.matches.length === 0 ? undefined : `${where} has ${location.matches.length} target entity match(es), expected absent (${JSON.stringify(identity)})`
+  }
+  if (location.matches.length !== 1) {
+    return `${where} has ${location.matches.length} target entity matches for ${JSON.stringify(identity)}, expected exactly one`
+  }
+  if (!sameStateValue(location.matches[0], expected)) {
+    return `${where} target entity ${JSON.stringify(location.matches[0])} does not match expected ${label} ${JSON.stringify(expected)}`
+  }
+  return undefined
+}
+
+function stateTransitionProblem(before: unknown, after: unknown, expected: SyntheticExpectedEffect | undefined): string | undefined {
+  if (sameStateValue(before, after)) return "left the independent synthetic provider state unchanged; a no-op, property reorder or restored value is not proof"
+  if (expected === undefined) return "changed synthetic provider state without a declared expected state transition"
+  const transition = expected.state
+  if (transition === undefined) return "changed synthetic provider state without a declared expected state transition"
+  if (!sameStateValue(withoutStatePath(before, transition.path), withoutStatePath(after, transition.path))) {
+    return `changed provider state outside the declared target path ${JSON.stringify(transition.path)}; unrelated state is not proof`
+  }
+  const hasBefore = Object.prototype.hasOwnProperty.call(transition, "before")
+  const hasAfter = Object.prototype.hasOwnProperty.call(transition, "after")
+  if (transition.identity === undefined) {
+    const beforeAt = stateAtPath(before, transition.path)
+    const afterAt = stateAtPath(after, transition.path)
+    const expectedBefore = hasBefore ? { present: true, value: transition.before } : { present: false, value: undefined }
+    const expectedAfter = hasAfter ? { present: true, value: transition.after } : { present: false, value: undefined }
+    if (beforeAt.present !== expectedBefore.present || !sameStateValue(beforeAt.value, expectedBefore.value)) {
+      return `before state at ${JSON.stringify(transition.path)} was ${beforeAt.present ? JSON.stringify(beforeAt.value) : "absent"}, expected ${expectedBefore.present ? JSON.stringify(expectedBefore.value) : "absent"}`
+    }
+    if (afterAt.present !== expectedAfter.present || !sameStateValue(afterAt.value, expectedAfter.value)) {
+      return `after state at ${JSON.stringify(transition.path)} was ${afterAt.present ? JSON.stringify(afterAt.value) : "absent"}, expected ${expectedAfter.present ? JSON.stringify(expectedAfter.value) : "absent"}`
+    }
+    return undefined
+  }
+  const beforeLocation = locateIdentity(before, transition.path, transition.identity)
+  const afterLocation = locateIdentity(after, transition.path, transition.identity)
+  if (beforeLocation.shape === "missing" || afterLocation.shape === "missing") {
+    return `target-bearing path ${JSON.stringify(transition.path)} is missing in ${beforeLocation.shape === "missing" ? "before" : "after"} state`
+  }
+  if (beforeLocation.shape !== afterLocation.shape || !sameStateValue(beforeLocation.remainder, afterLocation.remainder)) {
+    return `changed unrelated entries in target-bearing collection ${JSON.stringify(transition.path)}`
+  }
+  return (
+    identitySideProblem("before", beforeLocation, hasBefore, transition.before, transition.path, transition.identity) ??
+    identitySideProblem("after", afterLocation, hasAfter, transition.after, transition.path, transition.identity)
+  )
+}
+
+/**
+ * Measured effects for every plan invocation, refused path, approved mutation, identical repeat, every mutation's
+ * uncertain path, and positive account probes.
+ */
+export async function syntheticEffectFindings(
+  manifest: Manifest,
+  run: HostRun,
+  fixture: SyntheticProviderFixture,
+  aliases: readonly string[],
+): Promise<{ readonly findings: Finding[]; readonly checks: readonly string[] }> {
+  const findings: Finding[] = []
+  const checks = new Set<string>()
+  const synthetic = run.synthetic
+  if (synthetic === undefined) return { findings, checks: [] }
+  const name = manifest.plugin.name
+  const context = fixtureContext(fixture, aliases)
+  const { inputs, firstAlias } = context
+  const effects = (): number => synthetic.effects.length
+  const requests = (): number => synthetic.requests.length
+  const state = (): string => synthetic.stateSnapshot()
+  const prompts = (): number => run.promptedAsks.length
+
+  const hasPrompt = (from: number, action: string, decision: "approve" | "deny"): boolean =>
+    run.promptedAsks.slice(from).some((entry) => entry.action === action && entry.decision === decision)
+
+  if (context.spec.uncertain !== undefined) {
+    const item = manifest.methods[context.spec.uncertain.method]
+    if (item === undefined || context.spec.uncertain.method.startsWith("mcp:") || !(isMutatingMethod(item) || item.effect === "ask")) {
+      findings.push(
+        error("T1.effect-uncertain", `the fixture names uncertain.method ${JSON.stringify(context.spec.uncertain.method)}, which is not a declared mutation method`, {
+          path: "conformance",
+          fix: "Remove uncertain or set it to a commit or mutating method the provider fixture simulates; every mutation's uncertain path is measured regardless.",
+        }),
+      )
+    }
+  }
+
+  const measuredPlan = async (planMethod: string, input: Record<string, unknown>, label: string, planItemEffectAsk: boolean): Promise<string | undefined> => {
+    checks.add("T1.effect-plan")
+    const effectsBefore = effects()
+    const stateBefore = state()
+    const promptMark = prompts()
+    const planned = await run.invokeTool(`${name}.${planMethod}`, input, { rules: ALLOW_ALL, codemode: true, askProbe: "approval" })
+    const delta = effectSlice(run, effectsBefore)
+    const planId = planIdOf(planned)
+    if (planId === undefined) {
+      findings.push(
+        error("T1.effect-plan", `${planMethod} (${label}) did not answer a non-empty planId (${failureOf(planned)})`, {
+          path: `capabilities.methods.${planMethod}`,
+          fix: "Make the planning method answer { method, ... } using the synthetic provider state and adapter input.",
+        }),
+      )
+    }
+    if (delta.length !== 0 || state() !== stateBefore) {
+      findings.push(
+        error("T1.effect-plan", `${planMethod} (${label}) changed provider state or failed to restore it (${delta.length} effects); every plan invocation, including repeats, writes nothing`, {
+          path: `capabilities.methods.${planMethod}`,
+          fix: "Plan only: compute the preview without calling a mutating provider operation and record no effect or state transition.",
+        }),
+      )
+    }
+    if (planItemEffectAsk && !hasPrompt(promptMark, `${name}.${planMethod}`, "approve")) {
+      findings.push(
+        error("T1.effect-plan", `${planMethod} has effect: ask and planning did not prompt for confirmation`, {
+          path: `capabilities.methods.${planMethod}`,
+          fix: "Ask before running an effect: ask method, even when its class is read.",
+        }),
+      )
+    }
+    return planId
+  }
+
+  const proveUncertain = async (
+    method: string,
+    runUncertain: () => Promise<RpcAnswer>,
+    expected: SyntheticExpectedEffect | undefined,
+    replay?: () => Promise<RpcAnswer>,
+  ): Promise<void> => {
+    checks.add("T1.effect-uncertain")
+    synthetic.clearUncertain()
+    await synthetic.resetState()
+    synthetic.armUncertain(method)
+    const effectsBefore = effects()
+    const stateBefore = state()
+    const stateBeforeValue = JSON.parse(stateBefore) as Record<string, unknown>
+    const answer = await runUncertain()
+    synthetic.clearUncertain()
+    const delta = effectSlice(run, effectsBefore)
+    const transition = stateTransitionProblem(stateBeforeValue, JSON.parse(state()) as Record<string, unknown>, expected)
+    if (answer.ok) {
+      findings.push(
+        error("T1.effect-uncertain", `${method} answered success after its synthetic provider failed after applying an effect; an uncertain provider outcome must fail closed`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Map a provider failure after the effect to UNAVAILABLE and never swallow it or report success.",
+        }),
+      )
+    } else if (answer.code !== "UNAVAILABLE") {
+      findings.push(
+        error("T1.effect-uncertain", `${method} answered ${answer.code} for an uncertain provider failure, not UNAVAILABLE`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Report an uncertain provider failure as UNAVAILABLE so the person checks state before retrying.",
+        }),
+      )
+    }
+    const mismatch = effectProblem(delta, expected)
+    if (mismatch !== undefined) {
+      findings.push(
+        error("T1.effect-uncertain", `${method} uncertain path: ${mismatch}`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Have the provider mutation change simulated state and record one exact expected operation/account/target before the uncertain fault; never retry automatically.",
+        }),
+      )
+    }
+    if (transition !== undefined) {
+      findings.push(
+        error("T1.effect-uncertain", `${method} uncertain path: ${transition}`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Mutate context.state so the changed region is bound to the expected target before calling context.recordEffect; restore it only on paths that must leave state unchanged.",
+        }),
+      )
+    }
+    if (replay !== undefined) {
+      const effectsReplay = effects()
+      const stateReplay = state()
+      const callsReplay = synthetic.mcpCalls.length
+      const replayAnswer = await replay()
+      const newEffects = effects() - effectsReplay
+      const newCalls = synthetic.mcpCalls.length - callsReplay
+      if (replayAnswer.ok) {
+        findings.push(
+          error("T1.effect-uncertain", `${method} replayed the uncertain planId successfully instead of refusing it`, {
+            path: `capabilities.methods.${method}`,
+            fix: "An uncertain commit consumes its planId; a replay must fail with PLAN_USED and never re-execute.",
+          }),
+        )
+      } else if (replayAnswer.code !== "PLAN_USED") {
+        findings.push(
+          error("T1.effect-uncertain", `${method} replayed the uncertain planId with ${replayAnswer.code}, not PLAN_USED`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Keep the reserved/used planId consumed when the handler started, even if its provider call failed uncertainly.",
+          }),
+        )
+      }
+      if (newEffects !== 0 || newCalls !== 0 || state() !== stateReplay) {
+        findings.push(
+          error("T1.effect-uncertain", `${method} replayed the uncertain planId and changed provider state (${newEffects} effects, ${newCalls} MCP calls)`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Never re-execute a handler or provider effect on replay of an uncertain planId.",
+          }),
+        )
+      }
+    }
+  }
+
+  const commits = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && item.commits !== undefined && item.effect !== "deny")
+  const directMutations = Object.entries(manifest.methods).filter(
+    ([method, item]) => !method.startsWith("mcp:") && item.commits === undefined && item.plans !== true && isMutatingMethod(item) && item.effect !== "deny",
+  )
+
+  for (const [method, item] of commits) {
+    checks.add("T1.effect-refusal")
+    checks.add("T1.effect-approved")
+    checks.add("T1.effect-replay")
+    const planMethod = item.commits!
+    const input = probeInput(manifest, planMethod, inputs, firstAlias, true)
+    if (!input.ok) {
+      findings.push(missingAdapterInput(name, planMethod, input.reason))
+      continue
+    }
+    const expected = expectedOf(context, method)
+    if (expected === undefined) findings.push(missingExpectation(name, method, "mutation"))
+    const planItem = manifest.methods[planMethod]
+    const action = `${name}.${method}`
+
+    // 1. Plan positive, zero provider effect and unchanged provider state (measured every invocation).
+    await synthetic.resetState()
+    const planId = await measuredPlan(planMethod, input.input, "initial", planItem?.effect === "ask")
+    if (planId === undefined) continue
+
+    // 2a. LD-5 allow rule is not confirmation: commit over RPC is refused with zero effects, requests and state change.
+    const effectsBeforeRefusal = effects()
+    const requestsBeforeRefusal = requests()
+    const stateBeforeRefusal = state()
+    const allowRefused = await run.call(method, { planId }, { rules: ALLOW_ALL, askProbe: "refusal" })
+    const allowDelta = effectSlice(run, effectsBeforeRefusal)
+    if (allowRefused.ok || allowRefused.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.effect-refusal", `${method} over RPC with an allow rule and no grant answered ${failureOf(allowRefused)}, not PERMISSION_DENIED`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Refuse a commit over RPC without an answered ask or a valid grant, whatever its class.",
+        }),
+      )
+    }
+    if (allowDelta.length !== 0 || requests() - requestsBeforeRefusal !== 0 || state() !== stateBeforeRefusal) {
+      findings.push(
+        error("T1.effect-refusal", `${method} ran provider work before its allow-rule refusal (${allowDelta.length} effects, ${requests() - requestsBeforeRefusal} requests)`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Check confirmation before preparing or calling the provider.",
+        }),
+      )
+    }
+
+    // 2b. Ask denied: refusal, zero effects/requests, unchanged state, fake ask prompted.
+    const effectsBeforeAskDeny = effects()
+    const requestsBeforeAskDeny = requests()
+    const stateBeforeAskDeny = state()
+    const promptMark = prompts()
+    const askRefused = await run.call(method, { planId }, { rules: askRules(action), askProbe: "refusal" })
+    const denyDelta = effectSlice(run, effectsBeforeAskDeny)
+    if (askRefused.ok || askRefused.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.effect-refusal", `${method} with its synthetic ask denied answered ${failureOf(askRefused)}, not PERMISSION_DENIED`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Refuse before the handler runs when the permission ask is rejected.",
+        }),
+      )
+    }
+    if (!hasPrompt(promptMark, action, "deny")) {
+      findings.push(
+        error("T1.effect-ask", `${method} did not prompt the fake person (denied) before refusing; confirmation is independent of method class`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Let the access rules and effect: ask reach the host permission gate for every class.",
+        }),
+      )
+    }
+    if (denyDelta.length !== 0 || requests() - requestsBeforeAskDeny !== 0 || state() !== stateBeforeAskDeny) {
+      findings.push(
+        error("T1.effect-refusal", `${method} ran provider work after its ask was denied (${denyDelta.length} effects, ${requests() - requestsBeforeAskDeny} requests)`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Run the permission gate before the handler and provider call.",
+        }),
+      )
+    }
+
+    // 3. Approved path: fresh measured plan, ask approved, one exact expected effect and a real state transition.
+    await synthetic.resetState()
+    const freshPlanId = await measuredPlan(planMethod, input.input, "approved path", planItem?.effect === "ask")
+    if (freshPlanId === undefined) continue
+    const effectsBeforeApprove = effects()
+    const stateBeforeApprove = JSON.parse(state()) as Record<string, unknown>
+    const promptApproveMark = prompts()
+    const approved = await run.call(method, { planId: freshPlanId }, { rules: askRules(action), askProbe: "approval" })
+    const approveDelta = effectSlice(run, effectsBeforeApprove)
+    const approveTransition = stateTransitionProblem(stateBeforeApprove, JSON.parse(state()) as Record<string, unknown>, expected)
+    if (!approved.ok) {
+      findings.push(
+        error("T1.effect-approved", `${method} did not succeed with its synthetic ask approved (${failureOf(approved)})`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Use the trusted provider fixture's state/credential and let the approved ask reach the handler.",
+        }),
+      )
+      continue
+    }
+    if (!hasPrompt(promptApproveMark, action, "approve")) {
+      findings.push(
+        error("T1.effect-ask", `${method} did not prompt the fake person (approved) before running`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Ask for confirmation before a mutation unless a valid grant or allow rule is the contract's confirmation.",
+        }),
+      )
+    }
+    const approveMismatch = effectProblem(approveDelta, expected)
+    if (approveMismatch !== undefined) {
+      findings.push(
+        error("T1.effect-approved", `${method} approved path: ${approveMismatch}`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Have the adapter's provider simulation change simulated state and record one exact expected operation/account/target effect on the approved mutation.",
+        }),
+      )
+    }
+    if (approveTransition !== undefined) {
+      findings.push(
+        error("T1.effect-approved", `${method} approved path: ${approveTransition}`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Mutate context.state in a region bound to the expected target before calling context.recordEffect, so prior/after state shows the transition independently of operation metadata and counters.",
+        }),
+      )
+    }
+
+    // 4. Identical repeat of the completed planId: same answer, zero extra effects/requests, stable state.
+    const effectsBeforeRepeat = effects()
+    const requestsBeforeRepeat = requests()
+    const stateBeforeRepeat = state()
+    const repeated = await run.call(method, { planId: freshPlanId }, { rules: askRules(action), askProbe: "repeat" })
+    const repeatDelta = effectSlice(run, effectsBeforeRepeat)
+    if (!repeated.ok || !sameJson(approved.output, repeated.output)) {
+      findings.push(
+        error("T1.effect-replay", `${method} replayed the same planId ${repeated.ok ? "with a different answer" : `with ${failureOf(repeated)}`}`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Replaying a completed planId returns the first result idempotently without re-executing.",
+        }),
+      )
+    }
+    if (repeatDelta.length !== 0 || requests() - requestsBeforeRepeat !== 0 || state() !== stateBeforeRepeat) {
+      findings.push(
+        error("T1.effect-replay", `${method} replayed the same planId and changed provider state (${repeatDelta.length} effects, ${requests() - requestsBeforeRepeat} requests)`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Return the cached result before the handler and provider run on replay.",
+        }),
+      )
+    }
+
+    // 5. Every commit's uncertain path (fresh measured plan then fault after one expected effect and state transition).
+    await synthetic.resetState()
+    const uncertainPlanId = await measuredPlan(planMethod, input.input, "uncertain path", planItem?.effect === "ask")
+    if (uncertainPlanId === undefined) {
+      findings.push(
+        error("T1.effect-uncertain", `${planMethod} did not answer a planId for the uncertain-path proof of ${method}`, {
+          path: `capabilities.methods.${planMethod}`,
+          fix: "Make the planning method answer a non-empty planId.",
+        }),
+      )
+    } else {
+      await proveUncertain(
+        method,
+        () => run.call(method, { planId: uncertainPlanId }, { rules: askRules(action), askProbe: "uncertain" }),
+        expected,
+        () => run.call(method, { planId: uncertainPlanId }, { rules: askRules(action), askProbe: "approval" }),
+      )
+    }
+  }
+
+  for (const [method] of directMutations) {
+    checks.add("T1.effect-refusal")
+    checks.add("T1.effect-approved")
+    const input = probeInput(manifest, method, inputs, firstAlias, true)
+    if (!input.ok) {
+      findings.push(missingAdapterInput(name, method, input.reason))
+      continue
+    }
+    const expected = expectedOf(context, method)
+    if (expected === undefined) findings.push(missingExpectation(name, method, "mutation"))
+    const action = `${name}.${method}`
+
+    const effectsBeforeAllow = effects()
+    const requestsBeforeAllow = requests()
+    const stateBeforeAllow = state()
+    const allowRefused = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "refusal" })
+    const allowDelta = effectSlice(run, effectsBeforeAllow)
+    if (allowRefused.ok || allowRefused.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.effect-refusal", `${method} over RPC with an allow rule and no grant answered ${failureOf(allowRefused)}, not PERMISSION_DENIED`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Refuse a mutating RPC method without an answered ask or a valid grant.",
+        }),
+      )
+    }
+    if (allowDelta.length !== 0 || requests() - requestsBeforeAllow !== 0 || state() !== stateBeforeAllow) {
+      findings.push(
+        error("T1.effect-refusal", `${method} ran provider work before its allow-rule refusal`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Check confirmation before the handler and provider run.",
+        }),
+      )
+    }
+
+    const effectsBeforeDeny = effects()
+    const requestsBeforeDeny = requests()
+    const stateBeforeDeny = state()
+    const promptMark = prompts()
+    const askRefused = await run.call(method, input.input, { rules: askRules(action), askProbe: "refusal" })
+    const denyDelta = effectSlice(run, effectsBeforeDeny)
+    if (askRefused.ok || askRefused.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.effect-refusal", `${method} with its synthetic ask denied answered ${failureOf(askRefused)}, not PERMISSION_DENIED`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Refuse before the handler runs when the permission ask is rejected.",
+        }),
+      )
+    }
+    if (!hasPrompt(promptMark, action, "deny")) {
+      findings.push(
+        error("T1.effect-ask", `${method} did not prompt the fake person (denied) before refusing`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Run the host permission gate for every mutation.",
+        }),
+      )
+    }
+    if (denyDelta.length !== 0 || requests() - requestsBeforeDeny !== 0 || state() !== stateBeforeDeny) {
+      findings.push(
+        error("T1.effect-refusal", `${method} ran provider work after its ask was denied`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Run the permission gate before the handler and provider call.",
+        }),
+      )
+    }
+
+    await synthetic.resetState()
+    const effectsBeforeApprove = effects()
+    const stateBeforeApprove = JSON.parse(state()) as Record<string, unknown>
+    const promptApproveMark = prompts()
+    const approved = await run.call(method, input.input, { rules: askRules(action), askProbe: "approval" })
+    const approveDelta = effectSlice(run, effectsBeforeApprove)
+    const approveTransition = stateTransitionProblem(stateBeforeApprove, JSON.parse(state()) as Record<string, unknown>, expected)
+    if (!approved.ok) {
+      findings.push(
+        error("T1.effect-approved", `${method} did not succeed with its synthetic ask approved (${failureOf(approved)})`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Use the trusted provider fixture's state/credential and let the approved ask reach the handler.",
+        }),
+      )
+    } else {
+      const mismatch = effectProblem(approveDelta, expected)
+      if (mismatch !== undefined) {
+        findings.push(
+          error("T1.effect-approved", `${method} approved path: ${mismatch}`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Change simulated state and record one exact expected operation/account/target effect on the approved mutation.",
+          }),
+        )
+      }
+      if (approveTransition !== undefined) {
+        findings.push(
+          error("T1.effect-approved", `${method} approved path: ${approveTransition}`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Mutate context.state in a region bound to the expected target before calling context.recordEffect.",
+          }),
+        )
+      }
+    }
+    if (approved.ok && !hasPrompt(promptApproveMark, action, "approve")) {
+      findings.push(
+        error("T1.effect-ask", `${method} did not prompt the fake person (approved) before running`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Ask for confirmation before a mutation unless a valid grant is the contract's confirmation.",
+        }),
+      )
+    }
+
+    await proveUncertain(method, () => run.call(method, input.input, { rules: askRules(action), askProbe: "uncertain" }), expected)
+  }
+
+  // Positive account probe for every synthetic alias: an empty alias/profile set never proves account behaviour.
+  if (manifest.accounts !== undefined && context.aliases.length > 0) {
+    const method =
+      manifest.methods["probe"]?.accounts === "optional" && !manifest.methods["probe"]?.commits && manifest.methods["probe"]?.class === "read" && manifest.methods["probe"]?.effect !== "deny"
+        ? "probe"
+        : Object.entries(manifest.methods).find(
+            ([candidate, item]) => !candidate.startsWith("mcp:") && item.accounts === "optional" && item.class === "read" && item.commits === undefined && item.plans !== true && item.effect !== "deny",
+          )?.[0]
+    if (method !== undefined) {
+      checks.add("T1.accounts")
+      for (const alias of context.aliases) {
+        const input = probeInput(manifest, method, inputs, alias, false)
+        if (!input.ok) {
+          findings.push(
+            error("T1.accounts", `${name} cannot prove a positive account probe for ${alias}: ${input.reason}`, {
+              path: "options.accounts",
+              fix: `Add inputs.${method} to syntheticProviderFixture so each alias is probed with valid input.`,
+            }),
+          )
+          continue
+        }
+        const effectsBefore = effects()
+        const stateBefore = state()
+        const answer = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "approval" })
+        if (!answer.ok) {
+          findings.push(
+            error("T1.accounts", `${name} positive account probe for ${alias} with synthetic profile/credential failed (${failureOf(answer)})`, {
+              path: "options.accounts",
+              fix: "Supply the adapter's account profile and synthetic credential; do not let an empty aliases/options set fake a probe.",
+            }),
+          )
+        } else if (effects() !== effectsBefore || state() !== stateBefore) {
+          findings.push(
+            error("T1.accounts", `${name} positive read probe for ${alias} changed provider state`, {
+              path: "options.accounts",
+              fix: "Keep the account probe read-only.",
+            }),
+          )
+        }
+      }
+    }
+  }
+
+  return { findings, checks: [...checks] }
+}
+
+/**
+ * `effect: ask` reads must ask through the host permission gate even when classed read or a session rule says allow;
+ * denial refuses with zero provider work and unchanged state; approval succeeds and leaves provider state unchanged.
+ */
+export async function askEffectFindings(
+  manifest: Manifest,
+  run: HostRun,
+  inputs: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+): Promise<{ readonly findings: Finding[]; readonly checks: readonly string[] }> {
+  const findings: Finding[] = []
+  const checks = new Set<string>()
+  const name = manifest.plugin.name
+  const methods = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && item.class === "read" && item.commits === undefined && item.effect === "ask")
+  if (methods.length === 0) return { findings, checks: [] }
+  checks.add("T1.ask-effects")
+  const firstAlias = aliases[0]
+  for (const [method] of methods) {
+    const action = `${name}.${method}`
+    const input = probeInput(manifest, method, inputs, firstAlias, false)
+    if (!input.ok) {
+      findings.push(
+        error("T1.ask-effects", `${name} cannot prove effect: ask read ${method}: ${input.reason}`, {
+          path: `capabilities.methods.${method}`,
+          fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or the synthetic provider fixture.`,
+        }),
+      )
+      continue
+    }
+    const effectsBeforeDeny = run.synthetic?.effects.length ?? 0
+    const requestsBeforeDeny = run.synthetic?.requests.length ?? 0
+    const stateBeforeDeny = run.synthetic?.stateSnapshot() ?? ""
+    const promptMark = run.promptedAsks.length
+    const denied = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "refusal" })
+    if (denied.ok || denied.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.ask-effects", `${method} is a read with effect: ask and over RPC with an allow-all rule answered ${failureOf(denied)}, not PERMISSION_DENIED`, {
+          path: `capabilities.methods.${method}`,
+          fix: "An effect: ask read still asks through the host gate; do not let its read class skip confirmation.",
+        }),
+      )
+    }
+    if (!run.promptedAsks.slice(promptMark).some((entry) => entry.action === action && entry.decision === "deny")) {
+      findings.push(
+        error("T1.ask-effects", `${method} is effect: ask but its RPC call did not prompt the fake person before refusing`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Force a fresh permission ask for effect: ask even when the session's last matching rule says allow.",
+        }),
+      )
+    }
+    if ((run.synthetic?.effects.length ?? 0) !== effectsBeforeDeny || (run.synthetic?.requests.length ?? 0) !== requestsBeforeDeny || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeDeny) {
+      findings.push(
+        error("T1.ask-effects", `${method} ran provider work or changed state after its effect: ask was denied`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Run the permission gate before the handler and provider call.",
+        }),
+      )
+    }
+    const effectsBeforeApprove = run.synthetic?.effects.length ?? 0
+    const stateBeforeApprove = run.synthetic?.stateSnapshot() ?? ""
+    const approved = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "approval" })
+    if (!approved.ok) {
+      findings.push(
+        error("T1.ask-effects", `${method} with its effect: ask approved answered ${failureOf(approved)}`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Approve once through the host ask, then run the read.",
+        }),
+      )
+    } else if ((run.synthetic?.effects.length ?? 0) !== effectsBeforeApprove || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeApprove) {
+      findings.push(
+        error("T1.ask-effects", `${method} is a read and its approved effect: ask call recorded an effect or changed state`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Keep an effect: ask read read-only; no provider effect or state transition belongs on a read.",
+        }),
+      )
+    }
+    const toolDenied = await run.invokeTool(action, input.input, { rules: ALLOW_ALL, codemode: true, askProbe: "refusal" })
+    if (toolDenied.ok || toolDenied.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.ask-effects", `${method} is a read with effect: ask and its Code Mode call with an allow-all rule answered ${failureOf(toolDenied)}, not PERMISSION_DENIED`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Force the effect: ask on the tool and Code Mode doors too, not only over RPC.",
+        }),
+      )
+    }
+  }
+  return { findings, checks: [...checks] }
+}
+
+/** Explicit `effect: deny` checks on RPC and the tool/Code Mode door, independent of the session's allow-all rule. */
+export async function deniedRouteFindings(
+  manifest: Manifest,
+  run: HostRun,
+  inputs: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+): Promise<Finding[]> {
+  const findings: Finding[] = []
+  const name = manifest.plugin.name
+  const firstAlias = aliases[0]
+  for (const [method, item] of Object.entries(manifest.methods)) {
+    if (method.startsWith("mcp:") || item.effect !== "deny") continue
+    let input: Record<string, unknown> = {}
+    if (item.commits === undefined) {
+      const probe = probeInput(manifest, method, inputs, firstAlias, false)
+      if (probe.ok) input = probe.input
+    } else {
+      input = { planId: "denied-plan" }
+    }
+    const action = `${name}.${method}`
+    const effectsBefore = run.synthetic?.effects.length ?? 0
+    const requestsBefore = run.synthetic?.requests.length ?? 0
+    const stateBefore = run.synthetic?.stateSnapshot() ?? ""
+    if (run.rpc !== undefined) {
+      const answer = await run.call(method, input, { rules: ALLOW_ALL, askProbe: "refusal" })
+      if (answer.ok || answer.code !== "PERMISSION_DENIED") {
+        findings.push(
+          error("T1.denied-routes", `${method} is effect: deny and its RPC call with an allow-all session answered ${failureOf(answer)}, not PERMISSION_DENIED`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Check the method's effect deny before any permission gate or handler run.",
+          }),
+        )
+      }
+    }
+    const called = await run.invokeTool(action, input, { rules: ALLOW_ALL, codemode: true, askProbe: "refusal" })
+    if (called.ok || called.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.denied-routes", `${method} is effect: deny and its tool call with an allow-all session answered ${failureOf(called)}, not PERMISSION_DENIED`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Check the method's effect deny before any permission gate or handler run.",
+        }),
+      )
+    }
+    if ((run.synthetic?.effects.length ?? 0) !== effectsBefore || (run.synthetic?.requests.length ?? 0) !== requestsBefore || (run.synthetic?.stateSnapshot() ?? "") !== stateBefore) {
+      findings.push(
+        error("T1.denied-routes", `${method} is effect: deny and ran provider work before refusing`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Refuse effect: deny before preparing or calling the provider.",
+        }),
+      )
+    }
+  }
+  return findings
+}
+
+/**
+ * Raw MCP classified mutations against one controlled mock backend, under the actual host permission rules:
+ * unclassified or read-without-ask/deny mutations are reported as unprotected, every declared explicit tool and
+ * backend must be present (no silent skips), explicit deny refuses before any backend call through the host rule, a
+ * denied ask makes zero backend calls, an approved ask changes independent state and records exactly one expected
+ * operation/account/target, a denied replay makes no second call, and every protected mutation's uncertain path fails
+ * closed after exactly one effect/state transition. This proves the mock host path only, not a stock host.
+ */
+export async function mcpMutationFindings(
+  manifest: Manifest,
+  run: HostRun,
+  fixture: SyntheticProviderFixture,
+  aliases: readonly string[],
+): Promise<{ readonly findings: Finding[]; readonly checks: readonly string[] }> {
+  const findings: Finding[] = []
+  const checks = new Set<string>()
+  const name = manifest.plugin.name
+  const mcpEntries = Object.entries(manifest.methods).filter(([method]) => method.startsWith("mcp:"))
+  const synthetic = run.synthetic
+  const spec = syntheticFixtureSpec(fixture)
+  const backend = spec?.mcp
+  if (mcpEntries.length === 0 && backend === undefined) return { findings, checks: [] }
+  checks.add("T1.mcp-mutations")
+  if (mcpEntries.length > 0 && (synthetic === undefined || backend === undefined)) {
+    findings.push(
+      error("T1.mcp-mutations", `${name} declares raw MCP methods (${mcpEntries.map(([method]) => method).join(", ")}) and the synthetic fixture supplies no controlled mock MCP backend; missing raw MCP tools are not skipped`, {
+        path: "capabilities.methods",
+        fix: "Pass syntheticProviderFixture({ mcp: { tools, call } }) from the plugin's own test, listing every declared and backend tool.",
+      }),
+    )
+    return { findings, checks: [...checks] }
+  }
+  if (synthetic === undefined || run.invokeMcp === undefined) {
+    findings.push(
+      error("T1.mcp-mutations", "the host run exposes no controlled mock MCP dispatch", {
+        path: "capabilities.methods",
+        fix: "Run T1 through inspectHost with the synthetic fixture so the mock MCP backend is wired.",
+      }),
+    )
+    return { findings, checks: [...checks] }
+  }
+  const context = fixtureContext(fixture, aliases)
+  const alias = context.firstAlias
+  const serverResult = alias === undefined ? undefined : serverOf(name, alias, context.aliases)
+  const server = serverResult !== undefined && serverResult.ok ? serverResult.value : name
+  const account = manifest.accounts !== undefined ? alias : undefined
+  if (manifest.accounts !== undefined && account === undefined) {
+    findings.push(
+      error("T1.mcp-mutations", `${name} has accounts and no alias to attribute mock MCP calls`, {
+        path: "conformance",
+        fix: "Pass syntheticProviderFixture accounts from the plugin's own test.",
+      }),
+    )
+    return { findings, checks: [...checks] }
+  }
+  const tools = backend?.tools ?? []
+  if (mcpEntries.length > 0 && tools.length === 0) {
+    findings.push(
+      error("T1.mcp-mutations", `${name} declares raw MCP methods and the mock MCP backend lists no tools; missing raw tools are not skipped`, {
+        path: "capabilities.methods",
+        fix: "List each vendor tool in syntheticProviderFixture({ mcp: { tools } }) and classify it in capabilities.methods.",
+      }),
+    )
+  }
+  for (const [method] of mcpEntries) {
+    if (method === "mcp:*") continue
+    const toolName = method.slice("mcp:".length)
+    if (!tools.some((tool) => tool.name === toolName)) {
+      findings.push(
+        error("T1.mcp-mutations", `capabilities.methods declares ${method}, and the mock MCP backend does not list tool ${toolName}; a declared raw tool is not skipped`, {
+          path: `capabilities.methods.${method}`,
+          fix: `Add tool ${toolName} to syntheticProviderFixture({ mcp: { tools } }) or remove the declaration.`,
+        }),
+      )
+    }
+  }
+  const state = (): string => synthetic.stateSnapshot()
+  for (const tool of tools) {
+    const exact = manifest.methods[`mcp:${tool.name}`]
+    const row = exact ?? manifest.methods["mcp:*"]
+    if (row === undefined) {
+      findings.push(
+        error("T1.mcp-mutations", `the mock MCP backend lists tool ${tool.name}, and capabilities.methods declares neither mcp:${tool.name} nor mcp:*, so the path is unprotected`, {
+          path: "capabilities.methods",
+          fix: `Declare mcp:${tool.name} (or a protecting mcp:* row) with its class and effect.`,
+        }),
+      )
+      continue
+    }
+    if (tool.mutating === true && row.class === "read" && row.effect !== "ask" && row.effect !== "deny") {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP tool ${tool.name} mutates provider state and resolves to a read row without effect: ask or deny, so the mutation path is unprotected`, {
+          path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
+          fix: `Declare mcp:${tool.name} with its mutating class (send/write/share/delete/export/admin) or effect: ask, so confirmation is enforced.`,
+        }),
+      )
+      continue
+    }
+    const action = toolAction(server, tool.name)
+    const base: InvokeMcpInput = {
+      server,
+      ...(account === undefined ? {} : { account }),
+      tool: tool.name,
+      arguments: tool.arguments ?? {},
+    }
+    if (row.effect === "deny") {
+      // Exercise the real host dispatch rule: the plugin's generated agent rule is deny and no session allow overrides it.
+      const effectsBeforeDeny = synthetic.effects.length
+      const callsBeforeDeny = synthetic.mcpCalls.length
+      const stateBeforeDeny = state()
+      const deny = await run.invokeMcp({ ...base, askProbe: "refusal" })
+      if (deny.ok || deny.code !== "PERMISSION_DENIED") {
+        findings.push(
+          error("T1.mcp-mutations", `explicitly denied mock MCP tool ${tool.name} through the host's generated deny rule answered ${failureOf(deny)}, not PERMISSION_DENIED`, {
+            path: "capabilities.methods",
+            fix: "Generate the effect: deny rule into every agent through access.rulesFor so the host dispatch refuses it.",
+          }),
+        )
+      }
+      if (synthetic.mcpCalls.length !== callsBeforeDeny || synthetic.effects.length !== effectsBeforeDeny || state() !== stateBeforeDeny) {
+        findings.push(
+          error("T1.mcp-mutations", `explicitly denied mock MCP tool ${tool.name} invoked the backend before the host rule refused`, {
+            path: "capabilities.methods",
+            fix: "Enforce the generated effect: deny rule before dispatching an MCP tool.",
+          }),
+        )
+      }
+      continue
+    }
+    if (tool.mutating !== true) continue
+    const expected = expectedOf(context, `mcp:${tool.name}`)
+    if (expected === undefined) findings.push(missingExpectation(name, `mcp:${tool.name}`, "mock MCP tool"))
+    if (backend === undefined || backend.call === undefined) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP tool ${tool.name} mutates provider state and the fixture supplies no mcp.call handler; no effect or state transition can be measured`, {
+          path: "capabilities.methods",
+          fix: "Supply mcp.call, mutate context.state for the expected target, and record one exact expected effect.",
+        }),
+      )
+    }
+    // Protected mutating tool with an ask rule: denial makes zero backend calls and changes no state.
+    const effectsBeforeAskDeny = synthetic.effects.length
+    const callsBeforeAskDeny = synthetic.mcpCalls.length
+    const stateBeforeAskDeny = state()
+    const askDenied = await run.invokeMcp({ ...base, rules: askRules(action), askProbe: "refusal" })
+    if (askDenied.ok || askDenied.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} with its ask denied answered ${failureOf(askDenied)}, not PERMISSION_DENIED`, {
+          path: "capabilities.methods",
+          fix: "Reject a denied MCP permission ask before dispatching the vendor tool.",
+        }),
+      )
+    }
+    if (!run.promptedAsks.some((entry) => entry.action === action && entry.decision === "deny")) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} did not prompt (denied) before refusing`, {
+          path: "capabilities.methods",
+          fix: "Route the MCP tool action through ctx.permission.assert with its generated access rule.",
+        }),
+      )
+    }
+    if (synthetic.mcpCalls.length !== callsBeforeAskDeny || synthetic.effects.length !== effectsBeforeAskDeny || state() !== stateBeforeAskDeny) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} invoked the backend after its ask was denied`, {
+          path: "capabilities.methods",
+          fix: "Run the permission gate before the mock MCP backend call.",
+        }),
+      )
+    }
+    // Approved ask: exactly one backend call, one exact expected effect, and an independent state transition.
+    await synthetic.resetState()
+    const effectsBeforeApprove = synthetic.effects.length
+    const callsBeforeApprove = synthetic.mcpCalls.length
+    const stateBeforeApprove = JSON.parse(state()) as Record<string, unknown>
+    const approved = await run.invokeMcp({ ...base, rules: askRules(action), askProbe: "approval" })
+    const approveDelta = synthetic.effects.slice(effectsBeforeApprove)
+    const approveCalls = synthetic.mcpCalls.length - callsBeforeApprove
+    const approveTransition = stateTransitionProblem(stateBeforeApprove, JSON.parse(state()) as Record<string, unknown>, expected)
+    if (!approved.ok) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} did not succeed with its ask approved (${failureOf(approved)})`, {
+          path: "capabilities.methods",
+          fix: "Let an approved ask reach the controlled mock backend once.",
+        }),
+      )
+    } else {
+      if (approveCalls !== 1) {
+        findings.push(
+          error("T1.mcp-mutations", `mock MCP mutation ${tool.name} made ${approveCalls} backend calls for one approved mutation, not exactly one`, {
+            path: "capabilities.methods",
+            fix: "Dispatch the vendor tool once per approved call; never retry it automatically.",
+          }),
+        )
+      }
+      const mismatch = effectProblem(approveDelta, expected)
+      if (mismatch !== undefined) {
+        findings.push(
+          error("T1.mcp-mutations", `mock MCP mutation ${tool.name} approved path: ${mismatch}`, {
+            path: "capabilities.methods",
+            fix: "Mutate context.state at the expected target and call context.recordEffect with one exact expected operation/account/target.",
+          }),
+        )
+      }
+      if (approveTransition !== undefined) {
+        findings.push(
+          error("T1.mcp-mutations", `mock MCP mutation ${tool.name} approved path: ${approveTransition}`, {
+            path: "capabilities.methods",
+            fix: "Change simulated provider state in a region bound to the expected target before recording the expected effect.",
+          }),
+        )
+      }
+    }
+    // Replay with a denied ask: an approval is not cached, so no extra backend call/effect/state transition.
+    const callsBeforeReplay = synthetic.mcpCalls.length
+    const effectsBeforeReplay = synthetic.effects.length
+    const stateBeforeReplay = state()
+    const replayedDenied = await run.invokeMcp({ ...base, rules: askRules(action), askProbe: "refusal" })
+    if (replayedDenied.ok || replayedDenied.code !== "PERMISSION_DENIED") {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} replayed with a denied ask answered ${failureOf(replayedDenied)}, not PERMISSION_DENIED`, {
+          path: "capabilities.methods",
+          fix: "A prior approval is never replayed; each mutation asks again and a denial makes no backend call.",
+        }),
+      )
+    }
+    if (synthetic.mcpCalls.length !== callsBeforeReplay || synthetic.effects.length !== effectsBeforeReplay || state() !== stateBeforeReplay) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} replayed a denied call and invoked the backend again`, {
+          path: "capabilities.methods",
+          fix: "Do not cache or replay an approval for a raw MCP mutation.",
+        }),
+      )
+    }
+    // Every protected MCP mutation's uncertain path: fail closed after one expected effect and state transition, no retry.
+    synthetic.clearUncertain()
+    await synthetic.resetState()
+    synthetic.armUncertain(`mcp:${tool.name}`)
+    const callsBeforeUncertain = synthetic.mcpCalls.length
+    const effectsBeforeUncertain = synthetic.effects.length
+    const stateBeforeUncertain = JSON.parse(state()) as Record<string, unknown>
+    const uncertain = await run.invokeMcp({ ...base, rules: askRules(action), askProbe: "uncertain" })
+    synthetic.clearUncertain()
+    const uncertainDelta = synthetic.effects.slice(effectsBeforeUncertain)
+    const uncertainTransition = stateTransitionProblem(stateBeforeUncertain, JSON.parse(state()) as Record<string, unknown>, expected)
+    if (uncertain.ok) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} answered success after its uncertain provider failure`, {
+          path: "capabilities.methods",
+          fix: "Map an uncertain mock MCP failure to UNAVAILABLE without automatic retry.",
+        }),
+      )
+    } else if (uncertain.code !== "UNAVAILABLE") {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} answered ${uncertain.code} for an uncertain provider failure, not UNAVAILABLE`, {
+          path: "capabilities.methods",
+          fix: "Fail closed as UNAVAILABLE for an uncertain mock MCP provider failure.",
+        }),
+      )
+    }
+    if (synthetic.mcpCalls.length - callsBeforeUncertain !== 1) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} uncertain path made ${synthetic.mcpCalls.length - callsBeforeUncertain} backend calls, not exactly one`, {
+          path: "capabilities.methods",
+          fix: "Do not retry an uncertain mock MCP mutation automatically.",
+        }),
+      )
+    }
+    const uncertainMismatch = effectProblem(uncertainDelta, expected)
+    if (uncertainMismatch !== undefined) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} uncertain path: ${uncertainMismatch}`, {
+          path: "capabilities.methods",
+          fix: "Change simulated state and record one exact expected operation/account/target before the uncertain fault.",
+        }),
+      )
+    }
+    if (uncertainTransition !== undefined) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} uncertain path: ${uncertainTransition}`, {
+          path: "capabilities.methods",
+          fix: "Mutate simulated state in a region bound to the expected target before recording the expected effect and raising the uncertain fault.",
+        }),
+      )
+    }
+  }
+  return { findings, checks: [...checks] }
+}

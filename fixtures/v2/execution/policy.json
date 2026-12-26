@@ -1,0 +1,233 @@
+{
+  "version": 2,
+  "kind": "confirmation-policy",
+  "base": "../capabilities.json",
+  "cases": [
+    {
+      "name": "free source read is optional",
+      "method": "list",
+      "rule": "optional"
+    },
+    {
+      "name": "preview plan is optional",
+      "method": "plan",
+      "rule": "optional"
+    },
+    {
+      "name": "action commit with notify and spend is required",
+      "method": "send",
+      "rule": "required"
+    },
+    {
+      "name": "delete commit is required",
+      "method": "remove",
+      "rule": "required"
+    },
+    {
+      "name": "status read is optional",
+      "method": "status",
+      "rule": "optional"
+    },
+    {
+      "name": "undeclared method is required",
+      "method": "missing",
+      "rule": "required"
+    },
+    {
+      "name": "local action commit with method effect ask stays required",
+      "method": "send",
+      "rule": "required",
+      "patch": {
+        "actions.0.effects": [
+          "local"
+        ]
+      }
+    },
+    {
+      "name": "local action commit on a delete method stays required",
+      "method": "remove",
+      "rule": "required",
+      "patch": {
+        "actions.0.id": "glyph.remove",
+        "actions.0.preview": "plan_remove",
+        "actions.0.commit": "remove",
+        "actions.0.effects": [
+          "local"
+        ]
+      }
+    },
+    {
+      "name": "read-class commit is required",
+      "method": "read_commit",
+      "rule": "required",
+      "patch": {
+        "methods.read_plan": {
+          "class": "read",
+          "plans": true,
+          "accounts": "none"
+        },
+        "methods.read_commit": {
+          "class": "read",
+          "commits": "read_plan",
+          "accounts": "none"
+        }
+      }
+    },
+    {
+      "name": "metered source read is required",
+      "method": "metered_query",
+      "rule": "required",
+      "patch": {
+        "methods.metered_query": {
+          "class": "read",
+          "accounts": "none",
+          "operations": [
+            "notes.metered"
+          ]
+        },
+        "sources.0.cost": {
+          "class": "metered",
+          "units": [
+            {
+              "per": "query",
+              "usd": 0.01
+            }
+          ]
+        },
+        "sources.0.method": "metered_query",
+        "sources.0.operations": [
+          "notes.metered"
+        ]
+      }
+    },
+    {
+      "name": "billed source read is required",
+      "method": "metered_query",
+      "rule": "required",
+      "patch": {
+        "methods.metered_query": {
+          "class": "read",
+          "accounts": "none",
+          "operations": [
+            "notes.metered"
+          ]
+        },
+        "sources.0.cost": {
+          "class": "billed",
+          "units": [
+            {
+              "per": "call",
+              "usd": 0.05
+            }
+          ]
+        },
+        "sources.0.method": "metered_query",
+        "sources.0.operations": [
+          "notes.metered"
+        ]
+      }
+    },
+    {
+      "name": "sensitive ask read is required",
+      "method": "ask_read",
+      "rule": "required",
+      "patch": {
+        "methods.ask_read": {
+          "class": "read",
+          "accounts": "none",
+          "effect": "ask"
+        }
+      }
+    },
+    {
+      "name": "deny method is required for confirmation purposes",
+      "method": "deny_write",
+      "rule": "required",
+      "patch": {
+        "methods.deny_write": {
+          "class": "write",
+          "accounts": "none",
+          "effect": "deny"
+        }
+      }
+    },
+    {
+      "name": "raw MCP non-read is required",
+      "method": "mcp:raw_send",
+      "rule": "required",
+      "patch": {
+        "methods.mcp:raw_send": {
+          "class": "send"
+        }
+      }
+    },
+    {
+      "name": "effect ask preview is required before the plans shortcut",
+      "method": "plan",
+      "rule": "required",
+      "patch": {
+        "methods.plan.effect": "ask"
+      }
+    },
+    {
+      "name": "local action commit cannot bypass method effect ask",
+      "method": "send",
+      "rule": "required",
+      "patch": {
+        "actions.0.effects": [
+          "local"
+        ],
+        "methods.send.effect": "ask"
+      }
+    },
+    {
+      "name": "local action preview cannot bypass a metered source",
+      "method": "plan",
+      "rule": "required",
+      "patch": {
+        "methods.plan.operations": [
+          "notes.list"
+        ],
+        "actions.0.effects": [
+          "local"
+        ],
+        "sources.0.method": "plan",
+        "sources.0.operations": [
+          "notes.list"
+        ],
+        "sources.0.cost": {
+          "class": "metered",
+          "units": [
+            {
+              "per": "query",
+              "usd": 0.01
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "metered source preview is required before the plans shortcut",
+      "method": "plan",
+      "rule": "required",
+      "patch": {
+        "methods.plan.operations": [
+          "notes.list"
+        ],
+        "sources.0.method": "plan",
+        "sources.0.operations": [
+          "notes.list"
+        ],
+        "sources.0.cost": {
+          "class": "metered",
+          "units": [
+            {
+              "per": "query",
+              "usd": 0.01
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

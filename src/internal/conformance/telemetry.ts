@@ -10,6 +10,7 @@
  * - every ready or `needs_sign_in` account left its `account.signed_in@1` / `account.signed_out@1` / `account.needs_sign_in@1` event.
  */
 import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { isAlias } from "../../accounts/alias.ts"
 import type { Manifest } from "../../manifest.ts"
 import {
@@ -37,7 +38,11 @@ function completeBytes(text: string): number {
   return last + 1
 }
 
-export function telemetryStart(manifest: Manifest): TelemetryStart {
+export function telemetryStart(manifest: Manifest, dataHome?: string): TelemetryStart {
+  if (dataHome !== undefined) {
+    // The isolated worker gets a fresh empty disposable data home, so the run's spool starts at byte zero.
+    return { path: join(dataHome, "opencode", "plugin-data", manifest.plugin.name, "events.jsonl"), from: 0 }
+  }
   const path = defaultEventLogPath(manifest.plugin.name)
   try {
     return { path, from: completeBytes(readFileSync(path, "utf8")) }
@@ -64,7 +69,7 @@ function expectedType(manifest: Manifest, method: string, ok: boolean): string |
   if (item === undefined) return undefined
   if (!ok) return "plugin.refused@1"
   if (item.plans === true) return "plugin.plan@1"
-  return item.class === "read" ? "plugin.read@1" : "plugin.commit@1"
+  return item.class === "read" && item.commits === undefined ? "plugin.read@1" : "plugin.commit@1"
 }
 
 function methodOf(event: TelemetryEvent): string | undefined {

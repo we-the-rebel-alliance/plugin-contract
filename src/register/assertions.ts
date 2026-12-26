@@ -17,6 +17,8 @@
 import { evaluate, methodAction, type PermissionRule } from "../access.ts"
 import type { MethodEntry } from "./handlers.ts"
 import { refusal, RegisterError } from "./errors.ts"
+import { secretKinds } from "../internal/secrets.ts"
+import { spendCostSummary } from "../internal/execution/cost.ts"
 
 /** The part of the plugin context the gate asserts through, and the pending asks it can reject on cancellation. */
 export interface GateContext {
@@ -27,6 +29,7 @@ export interface GateContext {
       readonly action: string
       readonly resources: readonly string[]
       readonly save?: readonly string[]
+      readonly metadata?: Readonly<Record<string, unknown>>
       readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
     }): Promise<void>
     /** The pending asks of a session; OpenCode 2.5.1's `PermissionDomain.list`. */
@@ -76,6 +79,97 @@ export function callEffect(name: string, entry: MethodEntry, account: string, ru
   return effect
 }
 
+const SUMMARY_KEYS = 8
+const SUMMARY_TEXT = 160
+
+function summaryText(value: string): string {
+  const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
+  if (secretKinds(clean).length > 0) return "[redacted]"
+  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}…`
+}
+
+const SENSITIVE_KEY = /secret|token|password|credential/i
+
+function safeKey(key: string): string {
+  return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64)
+}
+
+function sanitizeNested(value: unknown, depth: number): unknown {
+  if (typeof value === "string") return summaryText(value)
+  if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]"
+  if (typeof value === "boolean" || value === null) return value
+  if (depth >= 3) return "[bounded]"
+  if (Array.isArray(value)) return value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1))
+  if (typeof value === "object" && value !== null) {
+    const out: Record<string, unknown> = {}
+    let count = 0
+    for (const [key, held] of Object.entries(value as Record<string, unknown>)) {
+      if (count >= 6) break
+      if (key === "__proto__" || key === "constructor" || key === "prototype" || held === undefined) continue
+      const clean = safeKey(key)
+      if (clean === "") continue
+      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1)
+      count += 1
+    }
+    return out
+  }
+  return "[unbounded]"
+}
+
+function summaryValue(value: unknown): unknown {
+  const safe = sanitizeNested(value, 0)
+  if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe
+  try {
+    const text = JSON.stringify(safe)
+    if (text === undefined) return "[unbounded]"
+    if (secretKinds(text).length > 0) return "[redacted]"
+    return text.length <= SUMMARY_TEXT ? text : `${text.slice(0, SUMMARY_TEXT - 1)}…`
+  } catch {
+    return "[unbounded]"
+  }
+}
+
+/** A concise, redacted and bounded summary of the fields that say what will change in a forced question. */
+export function permissionInputSummary(
+  input: Readonly<Record<string, unknown>>,
+  options: { readonly account?: string | undefined; readonly plan?: unknown } = {},
+): Readonly<Record<string, unknown>> {
+  const summary: Record<string, unknown> = {}
+  const add = (key: string, value: unknown) => {
+    if (Object.keys(summary).length >= SUMMARY_KEYS) return
+    if (key === "__proto__" || key === "constructor" || key === "prototype") return
+    const cleanKey = safeKey(key)
+    if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
+      summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]"
+      return
+    }
+    summary[cleanKey] = summaryValue(value)
+  }
+  if (options.account !== undefined) add("account", options.account)
+  for (const [key, value] of Object.entries(input)) {
+    if (key === "account" || key === "intent" || value === undefined) continue
+    add(key, value)
+  }
+  if (options.plan !== undefined && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
+    const plan = options.plan as Record<string, unknown>
+    const cost = plan["cost"]
+    if (cost !== undefined) add("cost", spendCostSummary(cost) ?? cost)
+    const changes = plan["changes"]
+    if (Array.isArray(changes) && changes.length > 0) add("changes", changes.slice(0, 3))
+  }
+  return summary
+}
+
+function safeMetadata(metadata: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> {
+  if (metadata === undefined) return {}
+  const copy: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(metadata)) {
+    if (value === undefined || key === "required" || key === "input" || key === "__proto__" || key === "constructor" || key === "prototype") continue
+    copy[key] = value
+  }
+  return copy
+}
+
 /**
  * The one gate. It never reimplements the rules: it asks OpenCode's permission API, which evaluates the agent's and the
  * session's rules with last-match-wins, prompts when the answer is `ask`, and rejects on a deny or a rejection.
@@ -86,18 +180,31 @@ export async function gate(
   entry: MethodEntry,
   call: { readonly sessionID: string; readonly agent?: string; readonly messageID: string; readonly id: string; readonly signal?: AbortSignal },
   account: string,
-  options: { readonly save: boolean; readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string } },
+  options: {
+    readonly save: boolean
+    readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
+    readonly forced?: boolean | undefined
+    readonly metadata?: Readonly<Record<string, unknown>>
+    readonly input?: Readonly<Record<string, unknown>> | undefined
+  },
 ): Promise<void> {
   const cancelled = () => new RegisterError(refusal("UNAVAILABLE", "the call was cancelled while its permission ask was pending", "Retry the call."))
   const signal = call.signal
   if (signal?.aborted) throw cancelled()
+  const forced = options.forced === true
+  const metadata = forced
+    ? { ...safeMetadata(options.metadata), required: true, input: options.input ?? {} }
+    : options.metadata === undefined
+      ? undefined
+      : safeMetadata(options.metadata)
   const pending = context.permission.assert({
     sessionID: call.sessionID,
     ...(call.agent === undefined ? {} : { agent: call.agent }),
     action: methodAction(name, entry.name),
     resources: resourcesFor(entry, account),
-    // Save only this method's own action for this account. Never `*`, which would be a project-wide allow.
-    ...(options.save ? { save: [`${account}:*`] } : {}),
+    // A forced question never offers a saved answer; a normal tool-door ask saves only this method's account pattern.
+    ...(options.save && !forced ? { save: [`${account}:*`] } : {}),
+    ...(metadata === undefined ? {} : { metadata }),
     ...(options.source === undefined ? {} : { source: options.source }),
   })
   // A late rejection after an abort is not the caller's answer: the abandoned call already lost its race.

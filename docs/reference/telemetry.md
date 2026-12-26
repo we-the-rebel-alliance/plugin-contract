@@ -100,7 +100,9 @@ fields (enforced by `validateEvent`).
   `at`, opaque `actor` and `on_behalf_of`, optional `agent_id`, `project_id`, `project_role`, `session_id`, `turn_id`,
   `ask_id`, `grants` (`[{ grant_id, grant_rev }]`) and `claims_version`, `action`, `resource`, `outcome`, `reason`,
   `request_id`, `prev_hash` and `hash = sha256(canonicalJson(row without hash))`). `on_behalf_of` is `null` for
-  agent-initiated calls; all attribution fields derive strictly from the host-asserted principal. `appendAudit`
+  agent-initiated calls; all attribution fields derive strictly from the host-asserted principal. Without a host-asserted
+  principal, `on_behalf_of`, `agent_id`, `project_id`, `project_role`, `grants` and `claims_version` stay null and no
+  verified issuer, person, project or grant is claimed. `appendAudit`
   maintains chains across process restarts, and acts fail closed when the spool cannot be written.
 - **Cost (`cost.line@2`):** Provider-reported monetary charges on completed reads and commits (`plans !== true`, excluding idempotent replays) emit
   18-field `cost.line@2` records (`COST_LINE_FIELDS`), validated by `validateCostLine` and carrying plain `payer` and

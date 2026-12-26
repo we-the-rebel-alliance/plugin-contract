@@ -71,6 +71,10 @@
       "types": "./dist/events.d.ts",
       "default": "./dist/events.js"
     },
+    "./execution": {
+      "types": "./dist/execution.d.ts",
+      "default": "./dist/execution.js"
+    },
     "./grant": {
       "types": "./dist/grant.d.ts",
       "default": "./dist/grant.js"
@@ -103,9 +107,17 @@
       "types": "./dist/read.d.ts",
       "default": "./dist/read.js"
     },
+    "./read-policy": {
+      "types": "./dist/read-policy.d.ts",
+      "default": "./dist/read-policy.js"
+    },
     "./register": {
       "types": "./dist/register.d.ts",
       "default": "./dist/register.js"
+    },
+    "./release": {
+      "types": "./dist/release.d.ts",
+      "default": "./dist/release.js"
     },
     "./schemas": {
       "types": "./dist/schemas.d.ts",
@@ -129,6 +141,8 @@
     },
     "./package.json": "./package.json",
     "./fixtures/v2/*.json": "./fixtures/v2/*.json",
+    "./fixtures/v2/reads/*.json": "./fixtures/v2/reads/*.json",
+    "./fixtures/v2/execution/*.json": "./fixtures/v2/execution/*.json",
     "./schemas/*.json": "./dist/schemas/*.json"
   },
   "scripts": {
@@ -145,12 +159,13 @@
   },
   "devDependencies": {
     "@anomaly/tear": "0.3.1",
-    "@opencode/plugin": "2.6.6",
-    "@opencode/sdk": "2.6.6",
-    "@opencode/server": "2.6.6",
+    "@opencode/plugin": "2.6.7",
+    "@opencode/sdk": "2.6.7",
+    "@opencode/server": "2.6.7",
     "@types/node": "24.19.2",
     "effect": "4.1.0",
     "esbuild": "0.28.2",
+    "js-yaml": "3.15.3",
     "psychoscript": "^0.20.0",
     "typescript": "5.9.3",
     "zod": "4.6.7"

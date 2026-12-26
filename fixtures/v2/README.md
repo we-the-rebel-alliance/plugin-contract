@@ -2,8 +2,10 @@
 
 These are synthetic JSON inputs. Use the same files in TypeScript and Rust.
 
-- `capabilities.json` is a complete valid declaration. `legacy.json` is a v1 declaration for the separate
-  installation test. Each reader accepts only its own declaration.
+- `capabilities.json` is a complete valid declaration, including a strict scope descriptor, a bare exact-set scope
+  key and param bindings. `legacy.json` is a v1 declaration for the separate installation test. Each reader accepts
+  only its own declaration. Scope descriptors and param bindings have strict closed fields and are part of both
+  `manifestHash` and `consentHash`; a bare scope key is the exact non-independent set shorthand.
 - For each row in `validation.json`, start with a fresh copy of `capabilities.json`. Walk `path` from the root.
   Interpret a component as a decimal index only when its parent is an array. Replace or add the last member with
   `value` if the row has that key, including literal null. A path component named `__proto__` adds an own JSON
