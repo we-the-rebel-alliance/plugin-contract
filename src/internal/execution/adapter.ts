@@ -709,4 +709,3 @@ export async function executionStatus(host: AuthenticatedActHost, request: Execu
   if (!checked.ok) return refused(checked.failure.code === "PERMISSION_DENIED" ? "PERMISSION_DENIED" : "UNAVAILABLE", checked.failure.message, checked.failure.next)
   return request.journal.status(request.planId, contextOf(checked.binding))
 }
-
