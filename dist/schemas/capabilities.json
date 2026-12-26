@@ -82,14 +82,14 @@
           "properties": {
             "opencode": {
               "type": "string",
-              "const": "2.6.6"
+              "const": "2.6.7"
             },
             "tested": {
               "maxItems": 1,
               "type": "array",
               "items": {
                 "type": "string",
-                "const": "2.6.6"
+                "const": "2.6.7"
               },
               "description": "Verified stock releases only. Empty pending verification."
             }
@@ -99,6 +99,11 @@
             "tested"
           ],
           "additionalProperties": false
+        },
+        "localMachine": {
+          "description": "Explicit local-machine opt-in: ordinary local tools follow the person's rules, and only send, share and spending tools force a fresh question.",
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -472,10 +477,75 @@
                     "minItems": 1,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "set",
+                                "scalar",
+                                "opaque"
+                              ],
+                              "description": "set: a list of exact strings; scalar: one JSON scalar; opaque: an exact JSON value."
+                            },
+                            "independent": {
+                              "description": "Only on a set: true allows a request subset within the granted set. Default false.",
+                              "type": "boolean"
+                            },
+                            "dynamic": {
+                              "description": "True when membership can change over time; dynamic dimensions require exact equality. Default false.",
+                              "type": "boolean"
+                            },
+                            "cardinality": {
+                              "type": "object",
+                              "properties": {
+                                "min": {
+                                  "description": "The fewest values a restriction may hold.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                },
+                                "max": {
+                                  "description": "The most values a restriction may hold.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false,
+                              "description": "Published cardinality bounds for a set or array restriction."
+                            },
+                            "default": {
+                              "description": "Published default value. Omission still inherits the grant."
+                            },
+                            "describe": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "kind",
+                            "describe"
+                          ],
+                          "additionalProperties": false,
+                          "description": "One declared scope key: its normalisation, cardinality, default and meaning."
+                        }
+                      ],
+                      "description": "A bare scope key name (exact non-independent set) or a strict descriptor."
                     },
-                    "description": "The keys a person confirms: labels, channels, repositories."
+                    "description": "The keys a person confirms: labels, channels, repositories. A bare name is an exact non-independent set."
                   },
                   "describe": {
                     "type": "string",
@@ -544,44 +614,104 @@
                 "type": "boolean"
               },
               "cost": {
-                "type": "object",
-                "properties": {
-                  "class": {
-                    "type": "string",
-                    "enum": [
-                      "free",
-                      "metered",
-                      "billed"
-                    ]
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "const": "free"
+                      }
+                    },
+                    "required": [
+                      "class"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A source with no provider charge. It states no price units."
                   },
-                  "units": {
-                    "minItems": 1,
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "per": {
-                          "type": "string",
-                          "pattern": "^[a-z][a-z0-9-]{0,31}$"
-                        },
-                        "usd": {
-                          "type": "number",
-                          "minimum": 0
-                        }
+                  {
+                    "type": "object",
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "const": "billed"
                       },
-                      "required": [
-                        "per",
-                        "usd"
-                      ],
-                      "additionalProperties": false
-                    }
+                      "units": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "per": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                            },
+                            "usd": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254.74099,
+                              "multipleOf": 0.000001,
+                              "description": "Positive USD price per unit. JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values."
+                            }
+                          },
+                          "required": [
+                            "per",
+                            "usd"
+                          ],
+                          "additionalProperties": false,
+                          "description": "One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule."
+                        }
+                      }
+                    },
+                    "required": [
+                      "class",
+                      "units"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A source with a known provider charge. It states exact nonempty price units."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "const": "metered"
+                      },
+                      "units": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "per": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                            },
+                            "usd": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254.74099,
+                              "multipleOf": 0.000001,
+                              "description": "Positive USD price per unit. JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values."
+                            }
+                          },
+                          "required": [
+                            "per",
+                            "usd"
+                          ],
+                          "additionalProperties": false,
+                          "description": "One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule."
+                        }
+                      }
+                    },
+                    "required": [
+                      "class"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A metered source. Priced units are authoritative when present; omitted units mean the unit price is unknown, never free or zero."
                   }
-                },
-                "required": [
-                  "class"
                 ],
-                "additionalProperties": false,
-                "description": "What one read costs. A billed or metered source states its price units."
+                "description": "What one read costs. free states no units; billed states exact nonempty price units; metered without units means the unit price is unknown, never free."
               },
               "maxBytes": {
                 "type": "integer",
@@ -777,10 +907,75 @@
                     "minItems": 1,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "set",
+                                "scalar",
+                                "opaque"
+                              ],
+                              "description": "set: a list of exact strings; scalar: one JSON scalar; opaque: an exact JSON value."
+                            },
+                            "independent": {
+                              "description": "Only on a set: true allows a request subset within the granted set. Default false.",
+                              "type": "boolean"
+                            },
+                            "dynamic": {
+                              "description": "True when membership can change over time; dynamic dimensions require exact equality. Default false.",
+                              "type": "boolean"
+                            },
+                            "cardinality": {
+                              "type": "object",
+                              "properties": {
+                                "min": {
+                                  "description": "The fewest values a restriction may hold.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                },
+                                "max": {
+                                  "description": "The most values a restriction may hold.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false,
+                              "description": "Published cardinality bounds for a set or array restriction."
+                            },
+                            "default": {
+                              "description": "Published default value. Omission still inherits the grant."
+                            },
+                            "describe": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "kind",
+                            "describe"
+                          ],
+                          "additionalProperties": false,
+                          "description": "One declared scope key: its normalisation, cardinality, default and meaning."
+                        }
+                      ],
+                      "description": "A bare scope key name (exact non-independent set) or a strict descriptor."
                     },
-                    "description": "The keys a person confirms: labels, channels, repositories."
+                    "description": "The keys a person confirms: labels, channels, repositories. A bare name is an exact non-independent set."
                   },
                   "describe": {
                     "type": "string",
@@ -849,44 +1044,104 @@
                 "type": "boolean"
               },
               "cost": {
-                "type": "object",
-                "properties": {
-                  "class": {
-                    "type": "string",
-                    "enum": [
-                      "free",
-                      "metered",
-                      "billed"
-                    ]
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "const": "free"
+                      }
+                    },
+                    "required": [
+                      "class"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A source with no provider charge. It states no price units."
                   },
-                  "units": {
-                    "minItems": 1,
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "per": {
-                          "type": "string",
-                          "pattern": "^[a-z][a-z0-9-]{0,31}$"
-                        },
-                        "usd": {
-                          "type": "number",
-                          "minimum": 0
-                        }
+                  {
+                    "type": "object",
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "const": "billed"
                       },
-                      "required": [
-                        "per",
-                        "usd"
-                      ],
-                      "additionalProperties": false
-                    }
+                      "units": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "per": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                            },
+                            "usd": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254.74099,
+                              "multipleOf": 0.000001,
+                              "description": "Positive USD price per unit. JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values."
+                            }
+                          },
+                          "required": [
+                            "per",
+                            "usd"
+                          ],
+                          "additionalProperties": false,
+                          "description": "One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule."
+                        }
+                      }
+                    },
+                    "required": [
+                      "class",
+                      "units"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A source with a known provider charge. It states exact nonempty price units."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "const": "metered"
+                      },
+                      "units": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "per": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                            },
+                            "usd": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254.74099,
+                              "multipleOf": 0.000001,
+                              "description": "Positive USD price per unit. JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values."
+                            }
+                          },
+                          "required": [
+                            "per",
+                            "usd"
+                          ],
+                          "additionalProperties": false,
+                          "description": "One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule."
+                        }
+                      }
+                    },
+                    "required": [
+                      "class"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A metered source. Priced units are authoritative when present; omitted units mean the unit price is unknown, never free or zero."
                   }
-                },
-                "required": [
-                  "class"
                 ],
-                "additionalProperties": false,
-                "description": "What one read costs. A billed or metered source states its price units."
+                "description": "What one read costs. free states no units; billed states exact nonempty price units; metered without units means the unit price is unknown, never free."
               },
               "maxBytes": {
                 "type": "integer",
@@ -990,6 +1245,63 @@
                 "additionalProperties": {
                   "type": "object",
                   "properties": {
+                    "binding": {
+                      "description": "Published binding for this param. Absent only when relative: true or me: true implies trusted.",
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "scope"
+                            },
+                            "key": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                              "description": "A scope key the source declares."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "key"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "trusted"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "authority"
+                            },
+                            "capability": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100,
+                              "description": "The host-verified capability this param requires."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "capability"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
                     "relative": {
                       "description": "The param resolves a relative time or a window at read time.",
                       "type": "boolean"
@@ -1020,7 +1332,7 @@
                     }
                   },
                   "additionalProperties": {},
-                  "description": "One param: a JSON Schema 2020-12 with optional annotations beside it."
+                  "description": "One param: a JSON Schema 2020-12 with optional annotations and a binding beside it."
                 }
               }
             },
@@ -1093,8 +1405,29 @@
                   "type": "object",
                   "properties": {
                     "kind": {
-                      "type": "string",
-                      "description": "The event kind that fills the action's input."
+                      "description": "The event kind, or a list of specific event kinds, that fills the action's input.",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "minItems": 1,
+                          "maxItems": 32,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "kinds": {
+                      "description": "One or more specific event kinds that fill the action's input.",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "input": {
                       "type": "object",
@@ -1104,27 +1437,45 @@
                         "maxLength": 128
                       },
                       "additionalProperties": {
-                        "type": "string",
-                        "enum": [
-                          "external_id",
-                          "kind",
-                          "occurred_at",
-                          "url",
-                          "thread",
-                          "actors",
-                          "labels",
-                          "hash"
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "external_id",
+                              "kind",
+                              "occurred_at",
+                              "url",
+                              "thread",
+                              "actors",
+                              "labels",
+                              "hash",
+                              "source",
+                              "account",
+                              "reply_to",
+                              "audience",
+                              "domains"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^ids\\.[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+                          }
                         ]
                       },
                       "description": "The action input's fields, each mapped to the event field it comes from."
+                    },
+                    "promptField": {
+                      "description": "The action input property for the person's own words; it is not filled from the event.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
                     }
                   },
                   "required": [
-                    "kind",
                     "input"
                   ],
                   "additionalProperties": false,
-                  "description": "An event kind and the action input fields it fills."
+                  "description": "An event kind or kinds and the action input fields they fill."
                 }
               }
             },

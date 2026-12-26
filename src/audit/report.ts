@@ -12,9 +12,9 @@ import { ACCESS_LEVELS, accessLevel, effectFor, type AccessLevel, type ActGrant,
 import type { CatalogPlugin } from "../catalog.ts"
 import { canonicalScope } from "../grant/input.ts"
 import type { Validator } from "../internal/checked.ts"
+import { costSchema } from "../internal/cost.ts"
 import { validator } from "../internal/validator.ts"
 import {
-  COST_CLASSES,
   METHOD_ACCOUNTS,
   METHOD_CLASSES,
   METHOD_EFFECTS,
@@ -143,8 +143,7 @@ export interface AuditInput {
 
 const auditAccess = z.enum(["runs", "asks first", "off"])
 const auditScope = z.record(z.string(), z.union([z.string(), z.array(z.string())]))
-const price = z.strictObject({ per: z.string().min(1), usd: z.number().finite().nonnegative() })
-const cost = z.strictObject({ class: z.enum(COST_CLASSES), units: z.array(price).min(1).optional() })
+const cost = costSchema
 const grantBinding = z
   .strictObject({
     consumer: z.string().min(1),
@@ -267,6 +266,13 @@ type MutableAction = Omit<AuditAction, "grants"> & { grants: AuditGrantBinding[]
 /** A plugin while its grants are being placed. */
 type MutablePlugin = Omit<AuditPlugin, "sources" | "actions"> & { sources: MutableSource[]; actions: MutableAction[] }
 
+/** Copy one declared cost without dropping its class-specific shape. */
+function costOf(cost: Cost): Cost {
+  if (cost.class === "free") return { class: "free" }
+  if (cost.class === "billed") return { class: "billed", units: cost.units.map((unit) => ({ per: unit.per, usd: unit.usd })) }
+  return { class: "metered", ...(cost.units === undefined ? {} : { units: cost.units.map((unit) => ({ per: unit.per, usd: unit.usd })) }) }
+}
+
 /** One installed plugin's declarations, with empty grant lists for the grants to fill. */
 function reportOf(installed: InstalledManifest, level: AccessLevel): MutablePlugin {
   const manifest = installed.manifest
@@ -282,10 +288,7 @@ function reportOf(installed: InstalledManifest, level: AccessLevel): MutablePlug
       operations: [...(source.operations ?? [])],
       accounts: method(source.method)?.accounts ?? "none",
       private: source.private !== false,
-      cost: {
-        class: source.cost.class,
-        ...(source.cost.units === undefined ? {} : { units: source.cost.units.map((unit) => ({ per: unit.per, usd: unit.usd })) }),
-      },
+      cost: costOf(source.cost),
       grants: [],
     })),
     actions: manifest.actions.map((action) => ({
@@ -293,7 +296,7 @@ function reportOf(installed: InstalledManifest, level: AccessLevel): MutablePlug
       preview: action.preview,
       commit: action.commit,
       operations: operationsOf(method(action.preview), method(action.commit)),
-      confirmation: action.effects.includes("local") ? "optional" : "required",
+      confirmation: action.effects.some((e) => e !== "local") ? "required" : "optional",
       grants: [],
     })),
     methods: Object.entries(manifest.methods).map(([name, item]) => methodOf(name, item, level)),

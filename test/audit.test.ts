@@ -54,13 +54,25 @@ const actGrant = (change: Partial<ActGrantRecord> = {}): ActGrantRecord => ({
 const methodOf = (report: AuditReport, name: string) => report.plugins[0]!.methods.find((entry) => entry.method === name)!
 
 describe("the audit report", () => {
+  test("an unhosted audit report claims no verified issuer, person, project or grant", () => {
+    const report = auditReport({ person: "ana@example.com", plugins: [DEMO], access: { demo: "all" } })
+    assert.equal(JSON.stringify(report).includes('"verified"'), false)
+    assert.equal(JSON.stringify(report).includes('"issuer"'), false)
+    assert.equal(JSON.stringify(report).includes('"project"'), false)
+    assert.deepEqual(report.problems, [])
+    for (const plugin of report.plugins) {
+      for (const source of plugin.sources) assert.deepEqual(source.grants, [])
+      for (const action of plugin.actions) assert.deepEqual(action.grants, [])
+    }
+  })
+
   test("lists every method with the effect each access level gives it", () => {
     const all = auditReport({ person: ANA, plugins: [DEMO], access: { demo: "all" } })
     assert.equal(all.plugins[0]!.access, "all")
     assert.equal(methodOf(all, "status").class, "read")
     assert.equal(methodOf(all, "status").access, "runs")
     assert.equal(methodOf(all, "send_message").class, "send")
-    assert.equal(methodOf(all, "send_message").access, "runs")
+    assert.equal(methodOf(all, "send_message").access, "asks first")
     assert.equal(methodOf(all, "send_message").effect, undefined)
     assert.ok(methodOf(all, "mcp:*"), "a pass-through MCP method is a method too")
 
@@ -105,6 +117,21 @@ describe("the audit report", () => {
     assert.deepEqual(action.operations, ["demo.messages.create"])
     assert.equal(action.confirmation, "required")
     assert.deepEqual(action.grants, [])
+  })
+
+  test("marks actions with mixed local and non-local effects as confirmation required", () => {
+    const localOnly = plugin((value) => {
+      value.actions[0].effects = ["local"]
+    })
+    const mixed: InstalledManifest = {
+      ...DEMO,
+      manifest: {
+        ...DEMO.manifest,
+        actions: DEMO.manifest.actions.map((action, index) => (index === 0 ? { ...action, effects: ["local", "spend"] as unknown as typeof action.effects } : action)),
+      },
+    }
+    assert.equal(auditReport({ person: ANA, plugins: [mixed] }).plugins[0]!.actions[0]!.confirmation, "required")
+    assert.equal(auditReport({ person: ANA, plugins: [localOnly] }).plugins[0]!.actions[0]!.confirmation, "optional")
   })
 
   test("puts each grant under its source or action, canonical, with stale and disabled marked", () => {

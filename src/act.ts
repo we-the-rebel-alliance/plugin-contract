@@ -20,14 +20,15 @@ import type { Checked } from "./internal/checked.ts"
 import { failure, failureFromError, type ReadFailure } from "./internal/failure.ts"
 import { problemsOf } from "./internal/validator.ts"
 import { accountInput } from "./internal/account-input.ts"
+import { parseSpendCostBound } from "./internal/execution/cost.ts"
 import { actSessionRules, type ActGrant, type ActPhase, type PermissionRule } from "./access.ts"
 import { statusAliases, type ReadHost } from "./read.ts"
 
 export type { ReadFailure } from "./internal/failure.ts"
 export type { ActGrant, ActPhase } from "./access.ts"
 
-/** What a project's host does for `act`: the same host as `read`, whose call may carry a commit's grant. */
-export type ActHost = ReadHost
+/** What a project's host does for `act`: the session, status and RPC call parts of a read host. */
+export type ActHost = Pick<ReadHost, "openSession" | "status" | "call">
 
 /** One preview or commit of an act. */
 export interface ActRequest {
@@ -40,8 +41,10 @@ export interface ActRequest {
   readonly input?: Readonly<Record<string, unknown>>
   /** Commit only: the `planId` the preview answered. */
   readonly planId?: string
-  /** Commit only: the host-signed action grant `register` verifies. */
+  /** Commit only: an optional host-signed action grant `register` verifies; absent on stock OpenCode. */
   readonly grantToken?: string
+  /** Optional summary of the previewed changes, used in the descriptive commit session title. */
+  readonly changes?: readonly string[]
   /** Optional W3C traceparent propagated onto the host call. */
   readonly traceparent?: string
   /** Optional W3C tracestate carried alongside `traceparent`. */
@@ -125,7 +128,7 @@ function confirmProblems(answer: Record<string, unknown>): string[] {
 }
 
 /** The answer's problems against the act, as a failure; undefined when it keeps the contract. */
-function checkAnswer(act: ActionItem, account: string, answer: unknown): ReadFailure | undefined {
+function checkAnswer(act: ActionItem, account: string, answer: unknown, phase: "preview" | "commit", allowUnknownCost: boolean): ReadFailure | undefined {
   let size: number
   try {
     size = bytes(answer)
@@ -144,6 +147,10 @@ function checkAnswer(act: ActionItem, account: string, answer: unknown): ReadFai
   if (output.length > 0) return failure("SCHEMA_VIOLATION", `${act.id}'s output breaks its schema: ${output.join("; ")}`, "Report it to the plugin's maintainers.")
   const confirm = confirmProblems(answer)
   if (confirm.length > 0) return failure("SCHEMA_VIOLATION", `${act.id}'s answer cannot be shown: ${confirm.join("; ")}`, "Report it to the plugin's maintainers.")
+  if (act.effects.includes("spend") && (phase === "preview" || answer["cost"] !== undefined)) {
+    const bound = parseSpendCostBound(answer["cost"], { allowUnknown: allowUnknownCost })
+    if (!bound.ok) return failure(bound.code, bound.what, bound.next)
+  }
   return undefined
 }
 
@@ -190,22 +197,38 @@ async function fencedCall(host: ActHost, rules: Checked<readonly PermissionRule[
   }
 }
 
-/** The commit's plan id and grant, or the refusal that comes before any call. */
-function commitValues(act: ActionItem, request: ActRequest): { readonly planId: string; readonly grantToken: string } | { readonly failure: ReadFailure } {
+/** The commit's plan id and optional grant, or the refusal that comes before any call. */
+function commitValues(act: ActionItem, request: ActRequest): { readonly planId: string; readonly grantToken?: string } | { readonly failure: ReadFailure } {
   if (request.input !== undefined) {
-    return { failure: failure("SCHEMA_VIOLATION", `a commit of ${act.id} takes only { planId }, and this request carries input`, "Pass the planId the preview answered; the grant names the input.") }
+    return { failure: failure("SCHEMA_VIOLATION", `a commit of ${act.id} takes only { planId }, and this request carries input`, "Pass the planId the preview answered; the grant names the input when one is supplied.") }
   }
   const { planId, grantToken } = request
-  if (typeof planId !== "string" || planId.length === 0 || typeof grantToken !== "string" || grantToken.length === 0) {
+  if (typeof planId !== "string" || planId.length === 0) {
     return {
       failure: failure(
         "PERMISSION_DENIED",
-        `committing ${act.id} needs the planId its preview answered and a host-signed action grant`,
-        "Preview the act, ask the person, then commit with the planId the preview answered and the host-signed action grant for this act.",
+        `committing ${act.id} needs the planId its preview answered`,
+        "Preview the act, ask the person, then commit with the planId the preview answered.",
       ),
     }
   }
-  return { planId, grantToken }
+  if (grantToken !== undefined && (typeof grantToken !== "string" || grantToken.length === 0)) {
+    return {
+      failure: failure(
+        "GRANT_INVALID",
+        `a supplied grant for ${act.id} must be a non-empty host-signed action grant`,
+        "Pass the grant the host signed, or omit grantToken so the plugin's own permission question asks the person.",
+      ),
+    }
+  }
+  return { planId, ...(grantToken === undefined ? {} : { grantToken }) }
+}
+
+/** A descriptive session title that says what the act will change, bounded to one line. */
+function actSessionTitle(act: ActionItem, verb: string, changes?: readonly string[]): string {
+  const summary = changes !== undefined && changes.length > 0 ? changes.join("; ") : act.description
+  const text = `${verb} ${act.id}: ${act.title}. ${summary}`.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()
+  return text.length <= 240 ? text : `${text.slice(0, 239)}…`
 }
 
 /** Previews or commits an act under a grant. Never throws for a refusal. */
@@ -244,16 +267,16 @@ export async function act(host: ActHost, request: ActRequest): Promise<ActOutcom
         package: installed.package,
         method: declared.commit,
         input: { planId: values.planId },
-        grant: values.grantToken,
+        ...(values.grantToken === undefined ? {} : { grant: values.grantToken }),
         consumer: request.consumer,
         ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
         ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
         ...(request.signal ? { signal: request.signal } : {}),
       },
-      `${request.consumer} commits ${declared.id}`,
+      actSessionTitle(declared, "Commits", request.changes),
     )
     if (!called.ok) return { ok: false, failure: called.failure }
-    const problem = checkAnswer(declared, grant.account, called.answer)
+    const problem = checkAnswer(declared, grant.account, called.answer, "commit", request.grantToken === undefined)
     if (problem) return { ok: false, failure: problem }
     return { ok: true, phase: "commit", result: answerOf(called.answer as Record<string, unknown>) }
   }
@@ -270,16 +293,18 @@ export async function act(host: ActHost, request: ActRequest): Promise<ActOutcom
     {
       package: installed.package,
       method: declared.preview,
+      // The logical consumer is bound across the preview and commit sessions; the door binds it to the plan.
+      consumer: request.consumer,
       // A plugin that declares no accounts is sent no `account` (#154); one that takes an account gets the granted one.
       input: { ...(request.input ?? {}), ...(preview.accounts === "optional" ? accountInput(installed, grant.account) : {}) },
       ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
       ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
       ...(request.signal ? { signal: request.signal } : {}),
     },
-    `${request.consumer} previews ${declared.id}`,
+    actSessionTitle(declared, "Previews"),
   )
   if (!called.ok) return { ok: false, failure: called.failure }
-  const problem = checkAnswer(declared, grant.account, called.answer)
+  const problem = checkAnswer(declared, grant.account, called.answer, "preview", request.grantToken === undefined)
   if (problem) return { ok: false, failure: problem }
   const answer = called.answer as Record<string, unknown>
   const plan = planProblems(declared, answer)

@@ -1,24 +1,8 @@
-/**
- * The real OpenCode 2.5.1 host, owned by conformance and used by `plugin-kit`.
- *
- * T1 never invents a host context. It loads the plugin with the real `@opencode/plugin` resolver, puts it in the
- * embedded `@opencode/sdk` host, creates a session, prompts once so the SDK acquires the location's plugin instance,
- * waits for activation, and records what the plugin did through the real `ctx`: tools, the namespace, the RPC
- * registration, agent rules and permission asks. The six behaviours standard §8 lists are handled here:
- *
- * 1. activation is awaited before the first RPC (`activation.ts`);
- * 2. the embedded host never runs automations, and with `allowScheduler` a test can override that (`automation.ts`);
- * 3. `experimental.schedule` is gone; automations go through `ctx.experimental.automation.create` (`automation.ts`);
- * 4. MCP discovery sends `server/discover` first, and a 401 or 403 ends the attempt (`mcp.ts`);
- * 5. a nested Code Mode call has its own id and `codemode: true` (`codemode.ts`);
- * 6. a turn's first tool step can arrive before the turn start (`turn.ts`).
- *
- * `@opencode/sdk` and `@opencode/plugin` are devDependencies of a plugin repository (standard §3). They are imported
- * with a computed specifier at T1 time, not bundled into `dist/`: a plugin's own bundle and this package's `dist/` stay
- * free of runtime dependencies.
- */
-import type { PermissionRule } from "../../access.js";
+import { type PermissionRule } from "../../access.js";
 import type { HostPrincipal } from "../../credentials.js";
+import { type Manifest } from "../../manifest.js";
+import type { HostRegistration } from "../../register.js";
+import { SyntheticRuntime, type SyntheticAccountSpec, type SyntheticAskProbe, type SyntheticEffect, type SyntheticExpectedEffect, type SyntheticMcpCallRecord, type SyntheticMcpTool, type SyntheticPromptRecord, type SyntheticProviderFixture, type SyntheticRequestRecord, type SyntheticRuntimeView, type SyntheticSerializedFixture } from "../synthetic.js";
 export { waitForActivation, type ActivationOptions } from "./activation.js";
 export { createCodeMode, type CodeModeHarness, type CodeModeSession, type ToolCall, type ToolCallInput, type ToolCallLike } from "./codemode.js";
 export { connectMcpServer, mcpAddress, type McpConnection, type McpProtocol, type McpServerConfig, type McpTransport } from "./mcp.js";
@@ -28,7 +12,8 @@ export { HostError } from "./errors.js";
 /** The plugin definition OpenCode loads: `Plugin.define({ id, setup })`. */
 export interface PluginDefinition {
     readonly id: string;
-    setup(context: unknown): unknown;
+    /** The conformance host may pass its trusted loader callback as a second argument; a stock host passes none. */
+    setup(context: unknown, hostRegister?: HostRegistration["register"]): unknown;
 }
 /** One tool the real context registered, as the proxy saw it. */
 export interface RecordedTool {
@@ -62,6 +47,23 @@ export interface HostCall {
     readonly method: string;
     readonly ok: boolean;
 }
+/** One permission ask the embedded host actually prompted, and the fake answer used. */
+export interface PromptedAsk {
+    readonly action: string;
+    readonly resources: readonly string[];
+    readonly decision: "approve" | "deny";
+    readonly probe: SyntheticAskProbe;
+}
+/** One raw MCP tool dispatch to the controlled mock backend. */
+export interface InvokeMcpInput {
+    readonly server: string;
+    readonly account?: string | undefined;
+    readonly tool: string;
+    readonly arguments?: Readonly<Record<string, unknown>> | undefined;
+    readonly sessionID?: string | undefined;
+    readonly rules?: readonly PermissionRule[] | undefined;
+    readonly askProbe?: SyntheticAskProbe | undefined;
+}
 /** What one real-host run recorded. */
 export interface HostRun {
     readonly host: "embedded-sdk";
@@ -89,17 +91,29 @@ export interface HostRun {
     readonly failure?: string | undefined;
     /** The session the host created for activation. */
     readonly sessionID?: string | undefined;
+    /** Synthetic provider state and measurements, when a trusted fixture was supplied. */
+    readonly synthetic?: SyntheticRuntimeView | undefined;
+    /** The disposable data directory of an isolated worker run, when one was created. */
+    readonly dataHome?: string | undefined;
+    /** Permission asks the embedded host actually prompted during this run. */
+    readonly promptedAsks: readonly PromptedAsk[];
+    /** Provider fetches refused because no trusted synthetic fixture was supplied. */
+    readonly providerRefusals: readonly string[];
     /** Call one RPC method under a session; a refusal is returned, not thrown. */
     call(method: string, input: unknown, options?: {
         readonly sessionID?: string | undefined;
         readonly rules?: readonly PermissionRule[] | undefined;
+        readonly askProbe?: SyntheticAskProbe | undefined;
     }): Promise<RpcAnswer>;
     /** Invoke a registered tool directly through Door 1 (`codemode: false`) or Door 2 (`codemode: true`). */
     invokeTool(permission: string, input: unknown, options?: {
         readonly sessionID?: string | undefined;
         readonly rules?: readonly PermissionRule[] | undefined;
         readonly codemode?: boolean | undefined;
+        readonly askProbe?: SyntheticAskProbe | undefined;
     }): Promise<RpcAnswer>;
+    /** Invoke one raw MCP tool against the controlled mock backend under the session's permissions. */
+    invokeMcp?(input: InvokeMcpInput): Promise<RpcAnswer>;
     /** A session whose rules are exactly `rules`; the plugin's own rules still apply through its agents. */
     session(rules: readonly PermissionRule[]): Promise<string>;
     /**
@@ -111,6 +125,7 @@ export interface HostRun {
         readonly sessionID: string;
         readonly action: string;
         readonly resources?: readonly string[] | undefined;
+        readonly askProbe?: SyntheticAskProbe | undefined;
     }): Promise<AssertResult>;
     close(): Promise<void>;
 }
@@ -152,6 +167,10 @@ export interface HostOptions {
     }[] | undefined;
     /** Host-asserted principal attached to `ctx.principal`. Default: conformance agent + person principal. */
     readonly principal?: HostPrincipal | null | undefined;
+    /** The installed manifest, used to classify raw MCP mock tools; never executed. */
+    readonly manifest?: Manifest | undefined;
+    /** A trusted synthetic provider fixture created by `syntheticProviderFixture`; plain objects are refused. */
+    readonly fixture?: SyntheticProviderFixture | undefined;
     readonly timeoutMs?: number | undefined;
 }
 /** The entry the real OpenCode resolver names, or a refusal: `./server` then `.`, never `main` or `dist/index.js`. */
@@ -161,5 +180,59 @@ export declare function pluginEntry(directory: string): Promise<{
 }>;
 /** The plugin definition a loaded module exports. */
 export declare function definitionOf(module: unknown): PluginDefinition | undefined;
-/** Run the plugin in the real host and record what it registered. */
+/**
+ * Run the plugin in the real host inside the disposable worker and record what it registered. The worker entry owns
+ * all process-wide state (environment credentials and the fetch/network guards), installs them before importing the
+ * plugin, and restores them on every exit path; the parent process never mutates its own globals.
+ */
+export declare function createHostCore(options: HostOptions, synthetic?: SyntheticRuntime): Promise<HostRun>;
+/** Serializable synthetic state and measurements updated after every isolated worker command. */
+export interface SyntheticWorkerSnapshot {
+    readonly plugin: string;
+    readonly accounts: readonly SyntheticAccountSpec[];
+    readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+    readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>;
+    readonly state: Record<string, unknown>;
+    readonly effects: readonly SyntheticEffect[];
+    readonly requests: readonly SyntheticRequestRecord[];
+    readonly prompts: readonly SyntheticPromptRecord[];
+    readonly mcpCalls: readonly SyntheticMcpCallRecord[];
+    readonly providerErrors: readonly string[];
+    readonly mcpTools: readonly SyntheticMcpTool[];
+    readonly hasMcpBackend: boolean;
+}
+/** The parent-side snapshot of one isolated host worker. */
+export interface HostWorkerSnapshot {
+    readonly host: "embedded-sdk";
+    readonly version: string;
+    readonly entry?: string | undefined;
+    readonly definitionId?: string | undefined;
+    readonly namespace?: {
+        readonly name: string;
+        readonly description: string;
+    } | undefined;
+    readonly tools: readonly RecordedTool[];
+    readonly rpc?: RecordedRpc | undefined;
+    readonly agents: readonly RecordedAgent[];
+    readonly asks: readonly {
+        readonly action: string;
+        readonly resources: readonly string[];
+    }[];
+    readonly calls: readonly HostCall[];
+    readonly principal?: HostPrincipal | undefined;
+    readonly refusal?: string | undefined;
+    readonly failure?: string | undefined;
+    readonly sessionID?: string | undefined;
+    readonly promptedAsks: readonly PromptedAsk[];
+    readonly providerRefusals: readonly string[];
+    readonly synthetic?: SyntheticWorkerSnapshot | undefined;
+}
+export interface HostWorkerInit {
+    readonly options: Omit<HostOptions, "fixture">;
+    readonly synthetic?: SyntheticSerializedFixture | undefined;
+}
+/**
+ * Run one host in a fresh disposable worker. The worker owns all environment/fetch/network state; parent-side adapter
+ * functions are explicit control messages, and terminating the worker guarantees cleanup on every early failure.
+ */
 export declare function createHost(options: HostOptions): Promise<HostRun>;

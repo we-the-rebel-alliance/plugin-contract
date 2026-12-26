@@ -1,0 +1,3351 @@
+{
+  "fixture": "plugin-contract/read-policy-scope",
+  "version": 2,
+  "note": "Synthetic read-policy selection, param and source-classification vectors. Sources use the frozen v2 read-policy interface; the installed v2 manifest declares matching scope descriptors and param bindings, with bare scope keys as exact non-independent sets. Authority-bound params require both a capability name and an exact authorisedParams proof by param name and value.",
+  "sources": {
+    "whole": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list"
+    },
+    "channels": {
+      "id": "acme.messages",
+      "kind": "events",
+      "method": "events_list",
+      "input": {
+        "source": "messages"
+      },
+      "private": true,
+      "category": "chat",
+      "operations": [
+        "messages.list",
+        "messages.get"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "scope": {
+        "describe": "Channels and labels.",
+        "keys": [
+          {
+            "key": "channels",
+            "kind": "set",
+            "independent": true,
+            "dynamic": false,
+            "cardinality": {
+              "min": 1,
+              "max": 4
+            },
+            "describe": "Channels."
+          },
+          {
+            "key": "labels",
+            "kind": "set",
+            "independent": false,
+            "dynamic": false,
+            "describe": "Labels exact."
+          }
+        ]
+      }
+    },
+    "files": {
+      "id": "acme.files",
+      "kind": "snapshot",
+      "method": "list_files",
+      "private": true,
+      "category": "file",
+      "operations": [
+        "files.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "scope": {
+        "describe": "Folders, file, query and order.",
+        "keys": [
+          {
+            "key": "folders",
+            "kind": "set",
+            "independent": true,
+            "dynamic": true,
+            "describe": "Dynamic folders."
+          },
+          {
+            "key": "file",
+            "kind": "scalar",
+            "describe": "Exact file id."
+          },
+          {
+            "key": "query",
+            "kind": "opaque",
+            "describe": "Exact query."
+          },
+          {
+            "key": "order",
+            "kind": "opaque",
+            "describe": "Order-sensitive opaque list."
+          }
+        ]
+      },
+      "params": {
+        "folder": {
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "binding": {
+            "kind": "scope",
+            "key": "folders"
+          }
+        },
+        "fileId": {
+          "schema": {
+            "type": "string"
+          },
+          "binding": {
+            "kind": "scope",
+            "key": "file"
+          }
+        },
+        "sql": {
+          "schema": {
+            "type": "string"
+          },
+          "binding": {
+            "kind": "scope",
+            "key": "query"
+          }
+        },
+        "search": {
+          "schema": {
+            "type": "string"
+          },
+          "binding": {
+            "kind": "authority",
+            "capability": "query:read"
+          }
+        },
+        "since": {
+          "schema": {
+            "type": "string"
+          },
+          "relative": true,
+          "binding": {
+            "kind": "trusted"
+          }
+        },
+        "me": {
+          "schema": {
+            "type": "string"
+          },
+          "me": true,
+          "binding": {
+            "kind": "trusted"
+          }
+        }
+      }
+    },
+    "projects": {
+      "id": "acme.projects",
+      "kind": "snapshot",
+      "method": "list_projects",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "projects.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "scope": {
+        "describe": "Project.",
+        "keys": [
+          {
+            "key": "project",
+            "kind": "scalar",
+            "describe": "Project id."
+          }
+        ]
+      },
+      "params": {
+        "project": {
+          "schema": {
+            "type": "string"
+          },
+          "default": "p1",
+          "binding": {
+            "kind": "scope",
+            "key": "project"
+          }
+        }
+      }
+    },
+    "projectsWrong": {
+      "id": "acme.projects",
+      "kind": "snapshot",
+      "method": "list_projects",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "projects.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "scope": {
+        "describe": "Project.",
+        "keys": [
+          {
+            "key": "project",
+            "kind": "scalar",
+            "describe": "Project id."
+          }
+        ]
+      },
+      "params": {
+        "project": {
+          "schema": {
+            "type": "string"
+          },
+          "default": "p2",
+          "binding": {
+            "kind": "scope",
+            "key": "project"
+          }
+        }
+      }
+    },
+    "orderedFiles": {
+      "id": "acme.ordered-files",
+      "kind": "snapshot",
+      "method": "list_files",
+      "private": true,
+      "category": "file",
+      "operations": [
+        "files.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "scope": {
+        "describe": "Folders, file, query and order.",
+        "keys": [
+          {
+            "key": "folders",
+            "kind": "set",
+            "independent": true,
+            "dynamic": true,
+            "describe": "Dynamic folders."
+          },
+          {
+            "key": "file",
+            "kind": "scalar",
+            "describe": "Exact file id."
+          },
+          {
+            "key": "query",
+            "kind": "opaque",
+            "describe": "Exact query."
+          },
+          {
+            "key": "order",
+            "kind": "opaque",
+            "describe": "Order-sensitive opaque list.",
+            "cardinality": {
+              "min": 2,
+              "max": 3
+            }
+          }
+        ]
+      },
+      "params": {
+        "folder": {
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "binding": {
+            "kind": "scope",
+            "key": "folders"
+          }
+        },
+        "fileId": {
+          "schema": {
+            "type": "string"
+          },
+          "binding": {
+            "kind": "scope",
+            "key": "file"
+          }
+        },
+        "sql": {
+          "schema": {
+            "type": "string"
+          },
+          "binding": {
+            "kind": "scope",
+            "key": "query"
+          }
+        },
+        "search": {
+          "schema": {
+            "type": "string"
+          },
+          "binding": {
+            "kind": "authority",
+            "capability": "query:read"
+          }
+        },
+        "since": {
+          "schema": {
+            "type": "string"
+          },
+          "relative": true,
+          "binding": {
+            "kind": "trusted"
+          }
+        },
+        "me": {
+          "schema": {
+            "type": "string"
+          },
+          "me": true,
+          "binding": {
+            "kind": "trusted"
+          }
+        }
+      }
+    },
+    "authorityDefault": {
+      "id": "acme.authority",
+      "kind": "snapshot",
+      "method": "list_authority",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "authority.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "params": {
+        "search": {
+          "schema": {
+            "type": "string"
+          },
+          "default": "acme",
+          "binding": {
+            "kind": "authority",
+            "capability": "query:read"
+          }
+        }
+      }
+    },
+    "setSchema": {
+      "id": "acme.set-schema",
+      "kind": "snapshot",
+      "method": "list_set",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "set.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "scope": {
+        "describe": "Channels.",
+        "keys": [
+          {
+            "key": "channels",
+            "kind": "set",
+            "independent": true,
+            "dynamic": false,
+            "describe": "Channels."
+          }
+        ]
+      },
+      "params": {
+        "channels": {
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2
+          },
+          "default": [
+            "b",
+            "a"
+          ],
+          "binding": {
+            "kind": "scope",
+            "key": "channels"
+          }
+        }
+      }
+    },
+    "setSchemaBadDefault": {
+      "id": "acme.set-schema-bad",
+      "kind": "snapshot",
+      "method": "list_set",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "set.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list",
+      "scope": {
+        "describe": "Channels.",
+        "keys": [
+          {
+            "key": "channels",
+            "kind": "set",
+            "independent": true,
+            "dynamic": false,
+            "describe": "Channels."
+          }
+        ]
+      },
+      "params": {
+        "channels": {
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2
+          },
+          "default": [
+            "a",
+            "a"
+          ],
+          "binding": {
+            "kind": "scope",
+            "key": "channels"
+          }
+        }
+      }
+    }
+  },
+  "selectionCases": [
+    {
+      "name": "whole omitted inherits",
+      "source": "whole",
+      "grant": {
+        "kind": "whole"
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "whole"
+        },
+        "canonicalJson": "{\"kind\":\"whole\"}",
+        "digest": "sha256:1e6f0adae858d8e72b1bf2d96aaeef9f3e9f316404fcc600ab7ad1a289718d83"
+      }
+    },
+    {
+      "name": "whole explicit whole",
+      "source": "whole",
+      "grant": {
+        "kind": "whole"
+      },
+      "request": {
+        "kind": "whole"
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "whole"
+        },
+        "canonicalJson": "{\"kind\":\"whole\"}",
+        "digest": "sha256:1e6f0adae858d8e72b1bf2d96aaeef9f3e9f316404fcc600ab7ad1a289718d83"
+      }
+    },
+    {
+      "name": "whole explicit empty object rejected",
+      "source": "whole",
+      "grant": {
+        "kind": "whole"
+      },
+      "request": {},
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "whole explicit restricted rejected",
+      "source": "whole",
+      "grant": {
+        "kind": "whole"
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "x": [
+            "1"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "whole restricted grant rejected",
+      "source": "whole",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "x": [
+            "1"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "channels omitted inherits all restrictions",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "restricted",
+          "values": {
+            "channels": [
+              "C01",
+              "C02"
+            ],
+            "labels": [
+              "A",
+              "B"
+            ]
+          }
+        },
+        "canonicalJson": "{\"kind\":\"restricted\",\"values\":{\"channels\":[\"C01\",\"C02\"],\"labels\":[\"A\",\"B\"]}}",
+        "digest": "sha256:4c0abe0780f73e9551391ffd46ebd10d15809678d2a26ac21cdbc35a4946a0a9"
+      }
+    },
+    {
+      "name": "channels same selection reordered deduped",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "restricted",
+          "values": {
+            "channels": [
+              "C01",
+              "C02"
+            ],
+            "labels": [
+              "A",
+              "B"
+            ]
+          }
+        },
+        "canonicalJson": "{\"kind\":\"restricted\",\"values\":{\"channels\":[\"C01\",\"C02\"],\"labels\":[\"A\",\"B\"]}}",
+        "digest": "sha256:4c0abe0780f73e9551391ffd46ebd10d15809678d2a26ac21cdbc35a4946a0a9"
+      }
+    },
+    {
+      "name": "channels independent subset allowed",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02"
+          ],
+          "labels": [
+            "A",
+            "B"
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "restricted",
+          "values": {
+            "channels": [
+              "C02"
+            ],
+            "labels": [
+              "A",
+              "B"
+            ]
+          }
+        },
+        "canonicalJson": "{\"kind\":\"restricted\",\"values\":{\"channels\":[\"C02\"],\"labels\":[\"A\",\"B\"]}}",
+        "digest": "sha256:26d582ae32dbde5c60b0ed511584f1c8899e156163b6105762aa35055cb9e3d8"
+      }
+    },
+    {
+      "name": "channels wider set rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C03"
+          ],
+          "labels": [
+            "A",
+            "B"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "channels non-independent subset rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C01",
+            "C02"
+          ],
+          "labels": [
+            "B"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "channels lost key rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "channels unknown key rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C01",
+            "C02"
+          ],
+          "labels": [
+            "A",
+            "B"
+          ],
+          "extra": [
+            "x"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "channels empty values object rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {}
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "channels empty list rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": [],
+          "labels": [
+            "A",
+            "B"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "channels scalar for set rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "channels": "C01",
+          "labels": [
+            "A",
+            "B"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "channels explicit whole rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C02",
+            "C01",
+            "C01"
+          ],
+          "labels": [
+            "B",
+            "A"
+          ]
+        }
+      },
+      "request": {
+        "kind": "whole"
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "channels cardinality over grant rejected",
+      "source": "channels",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "C1",
+            "C2",
+            "C3",
+            "C4",
+            "C5"
+          ],
+          "labels": [
+            "A"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files omitted inherits exact values",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "restricted",
+          "values": {
+            "file": "f-001",
+            "folders": [
+              "F1",
+              "F2"
+            ],
+            "order": [
+              "b",
+              "a"
+            ],
+            "query": "SELECT 1"
+          }
+        },
+        "canonicalJson": "{\"kind\":\"restricted\",\"values\":{\"file\":\"f-001\",\"folders\":[\"F1\",\"F2\"],\"order\":[\"b\",\"a\"],\"query\":\"SELECT 1\"}}",
+        "digest": "sha256:2b256617c1cb3c238f92e3199097a2e9c834b02aa853e4e2ab6c43ba40475c56"
+      }
+    },
+    {
+      "name": "files dynamic subset rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files dynamic exact reordered allowed",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F2",
+            "F1"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "restricted",
+          "values": {
+            "file": "f-001",
+            "folders": [
+              "F1",
+              "F2"
+            ],
+            "order": [
+              "b",
+              "a"
+            ],
+            "query": "SELECT 1"
+          }
+        },
+        "canonicalJson": "{\"kind\":\"restricted\",\"values\":{\"file\":\"f-001\",\"folders\":[\"F1\",\"F2\"],\"order\":[\"b\",\"a\"],\"query\":\"SELECT 1\"}}",
+        "digest": "sha256:2b256617c1cb3c238f92e3199097a2e9c834b02aa853e4e2ab6c43ba40475c56"
+      }
+    },
+    {
+      "name": "files scalar type changed rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": 7,
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files opaque query changed rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 2",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files opaque order changed rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files missing order rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files unknown filter rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ],
+          "sql": "SELECT 1"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files scalar empty string rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files opaque empty list rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": [],
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files opaque empty object rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": {},
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files inherited scalar empty grant rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files inherited opaque empty grant rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": [],
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files scalar long string rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files scalar control character rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "a\u0001b",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files opaque nested empty rejected",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "",
+          "query": {
+            "q": []
+          },
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files scalar null accepted",
+      "source": "files",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": null,
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "restricted",
+          "values": {
+            "file": null,
+            "folders": [
+              "F1",
+              "F2"
+            ],
+            "order": [
+              "b",
+              "a"
+            ],
+            "query": "SELECT 1"
+          }
+        },
+        "canonicalJson": "{\"kind\":\"restricted\",\"values\":{\"file\":null,\"folders\":[\"F1\",\"F2\"],\"order\":[\"b\",\"a\"],\"query\":\"SELECT 1\"}}",
+        "digest": "sha256:bd6f88f023aac8edfdbeea1e05e2767980faca4a167389af0349877258d31c6a"
+      }
+    },
+    {
+      "name": "ordered opaque array cardinality accepted",
+      "source": "orderedFiles",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "selection": {
+          "kind": "restricted",
+          "values": {
+            "file": "f-001",
+            "folders": [
+              "F1",
+              "F2"
+            ],
+            "order": [
+              "b",
+              "a"
+            ],
+            "query": "SELECT 1"
+          }
+        },
+        "canonicalJson": "{\"kind\":\"restricted\",\"values\":{\"file\":\"f-001\",\"folders\":[\"F1\",\"F2\"],\"order\":[\"b\",\"a\"],\"query\":\"SELECT 1\"}}",
+        "digest": "sha256:2b256617c1cb3c238f92e3199097a2e9c834b02aa853e4e2ab6c43ba40475c56"
+      }
+    },
+    {
+      "name": "ordered opaque non-array cardinality rejected",
+      "source": "orderedFiles",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": "b"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "ordered opaque null cardinality rejected",
+      "source": "orderedFiles",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": null
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "ordered opaque below minimum rejected",
+      "source": "orderedFiles",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "ordered opaque over maximum rejected",
+      "source": "orderedFiles",
+      "grant": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "request": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ]
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    }
+  ],
+  "paramCases": [
+    {
+      "name": "files valid trusted and constrained params",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F2",
+          "F1"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "since": "-1d",
+        "me": "$me"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": true,
+        "params": {
+          "fileId": "f-001",
+          "folder": [
+            "F1",
+            "F2"
+          ],
+          "me": "mailto:ana@example.org",
+          "since": "2026-12-21T10:00:00.000Z",
+          "sql": "SELECT 1"
+        }
+      }
+    },
+    {
+      "name": "files dynamic folder param subset rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files changed file param rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-002",
+        "sql": "SELECT 1"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files changed query param rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 2"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files missing restricted param rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files undeclared param rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "unknown": "x"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files scalar wrong type rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": 7,
+        "sql": "SELECT 1"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files authority param without capability rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "search": "acme"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files authority param with capability and exact proof allowed",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "search": "acme"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "expect": {
+        "ok": true,
+        "params": {
+          "folder": [
+            "F1",
+            "F2"
+          ],
+          "fileId": "f-001",
+          "sql": "SELECT 1",
+          "search": "acme"
+        }
+      },
+      "authorisedParams": {
+        "search": "acme"
+      }
+    },
+    {
+      "name": "files $me needs host context",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "me": "$me"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files scope param with whole grant rejected",
+      "source": "files",
+      "selection": {
+        "kind": "whole"
+      },
+      "params": {
+        "fileId": "f-001"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "projects default applied and authorised",
+      "source": "projects",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "project": "p1"
+        }
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": true,
+        "params": {
+          "project": "p1"
+        }
+      }
+    },
+    {
+      "name": "projects wrong default rejected",
+      "source": "projectsWrong",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "project": "p1"
+        }
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files authority param empty value rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "search": ""
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files me literal owner equality allowed",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F2",
+          "F1"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "since": "-1d",
+        "me": "mailto:ana@example.org"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": true,
+        "params": {
+          "fileId": "f-001",
+          "folder": [
+            "F1",
+            "F2"
+          ],
+          "me": "mailto:ana@example.org",
+          "since": "2026-12-21T10:00:00.000Z",
+          "sql": "SELECT 1"
+        }
+      }
+    },
+    {
+      "name": "files me arbitrary literal rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F2",
+          "F1"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "since": "-1d",
+        "me": "mailto:ben@example.org"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files me literal owner without host context rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F2",
+          "F1"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "since": "-1d",
+        "me": "mailto:ana@example.org"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "files authority param stale capability list rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "search": "acme"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files authority param wrong value proof rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "search": "acme"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "authorisedParams": {
+        "search": "acme-other"
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "files authority param proof under wrong name rejected",
+      "source": "files",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "folders": [
+            "F1",
+            "F2"
+          ],
+          "file": "f-001",
+          "query": "SELECT 1",
+          "order": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "params": {
+        "folder": [
+          "F1",
+          "F2"
+        ],
+        "fileId": "f-001",
+        "sql": "SELECT 1",
+        "search": "acme"
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "authorisedParams": {
+        "query": "acme"
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "authority default exact proof allowed",
+      "source": "authorityDefault",
+      "selection": {
+        "kind": "whole"
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "authorisedParams": {
+        "search": "acme"
+      },
+      "expect": {
+        "ok": true,
+        "params": {
+          "search": "acme"
+        }
+      }
+    },
+    {
+      "name": "authority default without proof rejected",
+      "source": "authorityDefault",
+      "selection": {
+        "kind": "whole"
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "authority default proof without capability rejected",
+      "source": "authorityDefault",
+      "selection": {
+        "kind": "whole"
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "authorisedParams": {
+        "search": "acme"
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "authority default wrong proof rejected",
+      "source": "authorityDefault",
+      "selection": {
+        "kind": "whole"
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [
+        "query:read"
+      ],
+      "authorisedParams": {
+        "search": "other"
+      },
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "name": "supplied duplicate set fails canonical schema",
+      "source": "setSchema",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "params": {
+        "channels": [
+          "a",
+          "a"
+        ]
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "supplied canonical set succeeds",
+      "source": "setSchema",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "params": {
+        "channels": [
+          "b",
+          "a"
+        ]
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": true,
+        "params": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    },
+    {
+      "name": "default canonical set succeeds",
+      "source": "setSchema",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": true,
+        "params": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    },
+    {
+      "name": "default duplicate set fails canonical schema",
+      "source": "setSchemaBadDefault",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "params": {},
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "supplied set overrides bad default and succeeds",
+      "source": "setSchemaBadDefault",
+      "selection": {
+        "kind": "restricted",
+        "values": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "params": {
+        "channels": [
+          "b",
+          "a"
+        ]
+      },
+      "context": {
+        "now": "2026-12-22T10:00:00Z",
+        "timeZone": "UTC",
+        "me": "mailto:ana@example.org"
+      },
+      "authorities": [],
+      "expect": {
+        "ok": true,
+        "params": {
+          "channels": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    }
+  ],
+  "sourceValidationCases": [
+    {
+      "name": "missing private",
+      "source": "whole",
+      "mutations": [
+        {
+          "path": [
+            "private"
+          ],
+          "delete": true
+        }
+      ],
+      "valid": false,
+      "problem": "private"
+    },
+    {
+      "name": "missing category",
+      "source": "whole",
+      "mutations": [
+        {
+          "path": [
+            "category"
+          ],
+          "delete": true
+        }
+      ],
+      "valid": false,
+      "problem": "category"
+    },
+    {
+      "name": "missing operations",
+      "source": "whole",
+      "mutations": [
+        {
+          "path": [
+            "operations"
+          ],
+          "delete": true
+        }
+      ],
+      "valid": false,
+      "problem": "operations"
+    },
+    {
+      "name": "missing cost",
+      "source": "whole",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "delete": true
+        }
+      ],
+      "valid": false,
+      "problem": "cost"
+    },
+    {
+      "name": "bare scope key is not a descriptor",
+      "source": "channels",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            0
+          ],
+          "value": "channels"
+        }
+      ],
+      "valid": false,
+      "problem": "key descriptor"
+    },
+    {
+      "name": "param binding names unknown scope key",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "params",
+            "sql",
+            "binding",
+            "key"
+          ],
+          "value": "missing"
+        }
+      ],
+      "valid": false,
+      "problem": "binding.key"
+    },
+    {
+      "name": "trusted param needs relative or me",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "params",
+            "sql",
+            "binding"
+          ],
+          "value": {
+            "kind": "trusted"
+          }
+        }
+      ],
+      "valid": false,
+      "problem": "trusted"
+    },
+    {
+      "name": "events source declares no params",
+      "source": "channels",
+      "mutations": [
+        {
+          "path": [
+            "params"
+          ],
+          "value": {
+            "sql": {
+              "schema": {
+                "type": "string"
+              },
+              "binding": {
+                "kind": "authority",
+                "capability": "q"
+              }
+            }
+          }
+        }
+      ],
+      "valid": false,
+      "problem": "params"
+    },
+    {
+      "name": "valid whole source",
+      "source": "whole",
+      "mutations": [],
+      "valid": true
+    },
+    {
+      "name": "valid files source",
+      "source": "files",
+      "mutations": [],
+      "valid": true
+    },
+    {
+      "name": "scope descriptor unknown field",
+      "source": "channels",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "extra"
+          ],
+          "value": true
+        }
+      ],
+      "valid": false,
+      "problem": "not a scope key field"
+    },
+    {
+      "name": "scope descriptor missing kind",
+      "source": "channels",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "kind"
+          ],
+          "delete": true
+        }
+      ],
+      "valid": false,
+      "problem": "kind must be set, scalar or opaque"
+    },
+    {
+      "name": "independent on scalar scope key",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            1,
+            "independent"
+          ],
+          "value": true
+        }
+      ],
+      "valid": false,
+      "problem": "only declared on a set key"
+    },
+    {
+      "name": "invalid set default",
+      "source": "channels",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "default"
+          ],
+          "value": "not-a-list"
+        }
+      ],
+      "valid": false,
+      "problem": "non-empty list"
+    },
+    {
+      "name": "param binding unknown field",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "params",
+            "sql",
+            "binding",
+            "extra"
+          ],
+          "value": true
+        }
+      ],
+      "valid": false,
+      "problem": "binding field"
+    },
+    {
+      "name": "descriptor set default below cardinality",
+      "source": "channels",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "cardinality"
+          ],
+          "value": {
+            "min": 2,
+            "max": 4
+          }
+        },
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "default"
+          ],
+          "value": [
+            "C1"
+          ]
+        }
+      ],
+      "valid": false,
+      "problem": "under the declared minimum"
+    },
+    {
+      "name": "descriptor set default over cardinality",
+      "source": "channels",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "cardinality"
+          ],
+          "value": {
+            "min": 1,
+            "max": 1
+          }
+        },
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "default"
+          ],
+          "value": [
+            "C1",
+            "C2"
+          ]
+        }
+      ],
+      "valid": false,
+      "problem": "over the declared maximum"
+    },
+    {
+      "name": "descriptor scalar default empty",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            1,
+            "default"
+          ],
+          "value": ""
+        }
+      ],
+      "valid": false,
+      "problem": "empty"
+    },
+    {
+      "name": "descriptor opaque default empty list",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "default"
+          ],
+          "value": []
+        }
+      ],
+      "valid": false,
+      "problem": "must not be empty"
+    },
+    {
+      "name": "descriptor opaque default below cardinality",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "cardinality"
+          ],
+          "value": {
+            "min": 2
+          }
+        },
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "default"
+          ],
+          "value": [
+            "x"
+          ]
+        }
+      ],
+      "valid": false,
+      "problem": "under the declared minimum"
+    },
+    {
+      "name": "me param literal default rejected",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "params",
+            "me",
+            "default"
+          ],
+          "value": "someone"
+        }
+      ],
+      "valid": false,
+      "problem": "$me"
+    },
+    {
+      "name": "scope binding conflicts with relative",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "params",
+            "since",
+            "binding"
+          ],
+          "value": {
+            "kind": "authority",
+            "capability": "q"
+          }
+        }
+      ],
+      "valid": false,
+      "problem": "conflicts with relative/me"
+    },
+    {
+      "name": "unsafe minimum cardinality on a set",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            0,
+            "cardinality"
+          ],
+          "value": {
+            "min": 9007199254740992
+          }
+        }
+      ],
+      "valid": false,
+      "problem": "must be a positive"
+    },
+    {
+      "name": "unsafe maximum cardinality on an opaque key",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "cardinality"
+          ],
+          "value": {
+            "max": 9007199254740992
+          }
+        }
+      ],
+      "valid": false,
+      "problem": "must be a positive"
+    },
+    {
+      "name": "scalar cardinality rejected",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            1,
+            "cardinality"
+          ],
+          "value": {
+            "min": 2
+          }
+        }
+      ],
+      "valid": false,
+      "problem": "not supported on a scalar key"
+    },
+    {
+      "name": "opaque cardinality non-array default",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "cardinality"
+          ],
+          "value": {
+            "min": 1
+          }
+        },
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "default"
+          ],
+          "value": "not-an-array"
+        }
+      ],
+      "valid": false,
+      "problem": "must be an array"
+    },
+    {
+      "name": "opaque null default valid",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "default"
+          ],
+          "value": null
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "scalar null default valid",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            1,
+            "default"
+          ],
+          "value": null
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "opaque nested empty default rejected",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            2,
+            "default"
+          ],
+          "value": {
+            "q": []
+          }
+        }
+      ],
+      "valid": false,
+      "problem": "must not be empty"
+    },
+    {
+      "name": "scalar default over limit rejected",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            1,
+            "default"
+          ],
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "valid": false,
+      "problem": "over 200"
+    },
+    {
+      "name": "scalar default control rejected",
+      "source": "files",
+      "mutations": [
+        {
+          "path": [
+            "scope",
+            "keys",
+            1,
+            "default"
+          ],
+          "value": "a\u0001b"
+        }
+      ],
+      "valid": false,
+      "problem": "control"
+    }
+  ],
+  "privacyCases": [
+    {
+      "name": "explicit personal",
+      "source": "files",
+      "personal": true
+    },
+    {
+      "name": "explicit non-personal",
+      "source": "whole",
+      "personal": false
+    },
+    {
+      "name": "missing classification treated personal",
+      "source": "whole",
+      "mutations": [
+        {
+          "path": [
+            "private"
+          ],
+          "delete": true
+        }
+      ],
+      "personal": true
+    },
+    {
+      "name": "invalid classification treated personal",
+      "source": "whole",
+      "mutations": [
+        {
+          "path": [
+            "private"
+          ],
+          "value": "no"
+        }
+      ],
+      "personal": true
+    }
+  ]
+}

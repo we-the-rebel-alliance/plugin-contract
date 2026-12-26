@@ -19,12 +19,30 @@ export interface Finding {
   readonly fix?: string
 }
 
+/** One check that could not be proven because no programmatic synthetic provider fixture was supplied. */
+export interface UnprovenCheck {
+  /** The check id, such as `T1.synthetic-fixture` or `T1.replay-safe`. */
+  readonly id: string
+  /** One sentence explaining why the check was not proven. */
+  readonly reason: string
+  /** The file or manifest path the unproven check is about. */
+  readonly path?: string
+}
+
 /** The result of `runConformance`. */
 export interface ConformanceReport {
   readonly ok: boolean
+  /** Checks that could not be proven without a programmatic `syntheticProviderFixture`; `ok: true` means nothing failed. */
+  readonly unproven?: readonly UnprovenCheck[] | undefined
   readonly findings: Finding[]
   /** The T1 check ids the run actually performed, such as `T1.grant-alias`. */
   readonly checks?: readonly string[] | undefined
+}
+
+/** Record one unproven check when the same id, path and reason have not been recorded yet. */
+export function recordUnproven(list: UnprovenCheck[], entry: UnprovenCheck): void {
+  if (list.some((item) => item.id === entry.id && item.path === entry.path && item.reason === entry.reason)) return
+  list.push(entry)
 }
 
 /** One finding, with the optional fields left out when they are not given. */

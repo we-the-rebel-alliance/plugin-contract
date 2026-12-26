@@ -31,20 +31,20 @@ listing.problems            // packages that could not be read, one entry each
 | `source.type` | What the catalogue does |
 |---|---|
 | `local` | reads the manifest at `source.path`; a single-file local plugin has no manifest and is reported |
-| `package` | resolves `source.target` through the OpenCode 2.6.6 cache, then reads the manifest |
+| `package` | resolves `source.target` through the OpenCode 2.6.7 cache, then reads the manifest |
 | `builtin`, `sdk` | skipped: there is no package on disk to read |
 
 A plugin whose host state is `failed` is reported with the host's error and reference, never listed as healthy.
 
-### The 2.6.6 cache
+### The 2.6.7 cache
 
-OpenCode 2.6.6 installs package plugins here:
+OpenCode 2.6.7 installs package plugins here:
 
 ```
 <XDG_CACHE_HOME or ~/.cache>/opencode/npm/<key>/<generation>/node_modules/<name>
 ```
 
-The catalogue mirrors `@opencode/util@2.6.6` (`dist/npm.js`: `cacheKey`/`key`, `gitSlug`, `directory`, `generations`,
+The catalogue mirrors `@opencode/util@2.6.7` (`dist/npm.js`: `cacheKey`/`key`, `gitSlug`, `directory`, `generations`,
 `current`, `installedName`; `dist/global-roots.js`: `cache`):
 
 - **`<key>`** is `name@latest` for a bare registry target, `name@<spec>` for a version, range or tag, and
@@ -65,7 +65,7 @@ not the target is reported, never listed: a cache entry must not be bound to ano
 
 ### What npm reads as a Git target
 
-OpenCode's `parse` calls `npm-package-arg@13.0.2` (`@opencode/util@2.6.6` `dist/npm.js`, `parse` at :44). The catalogue
+OpenCode's `parse` calls `npm-package-arg@13.0.2` (`@opencode/util@2.6.7` `dist/npm.js`, `parse` at :44). The catalogue
 follows it:
 
 - a plain `https://github.com/owner/repo` (or GitLab, Bitbucket, a gist, or `git.sr.ht`) is `type: "git"`, so its cache
@@ -112,9 +112,9 @@ published declarations. It needs `plugin.list()` and nothing else.
 ## The broker
 
 A broker is a thin layer a host builds over the same library. It adds a persistent cache keyed by the provider identity
-from `probe` plus `(source, account, scope, params, window)`, per-person budgets and cadence, and an audit line per read
-with no content. The host holds the grants it drew consent for and may only narrow them. It never advances a consumer's
-cursor and never transforms an answer.
+from `probe` plus the policy plan's binding, canonical selection, resolved request and pick, per-person budgets and
+cadence, and an audit line per read with no content. The host holds the grants it drew consent for and may only narrow
+them. It never advances a consumer's cursor and never transforms an answer.
 
 The consumer passes the transport, from a channel it already trusts. It is one function:
 
@@ -127,8 +127,8 @@ broker's name.
 
 ### The request
 
-`brokerRequest(readRequest)` builds it from a read. Every field is a reference or the read itself; the manifest and the
-grant never cross the wire.
+`brokerRequest(readRequest, { plan })` builds it from the resolved read policy plan. Every value is resolved and
+canonical; the manifest, the grant and raw client values never cross the wire.
 
 | Field | Meaning |
 |---|---|
@@ -138,10 +138,13 @@ grant never cross the wire.
 | `manifestHash` | the `sha256:…` hash the consumer consented under |
 | `source` | the source id, such as `slack.mentions` |
 | `account` | the account alias, or the default account |
-| `scope` | the confirmed scope, in canonical form |
-| `cursor`, `since`, `limit` | an events read; `since` may be relative |
-| `params` | a snapshot read's declared params, resolved and checked by the read that serves it |
-| `pick` | a snapshot's selected paths; a broker may apply it to send less, and the client applies it again |
+| `sourceInput` | the fixed source input that selects the source, from the resolved plan |
+| `grantId` | the active grant id; the broker resolves authority on its own side |
+| `selection` | the canonical resolved whole or restricted selection |
+| `cacheKey` | the cache partition key, including pick; the broker must echo it on a cache hit |
+| `cursor`, `since`, `limit`, `thumbnails` | an events read; `since` is the resolved ISO time, never a raw relative input |
+| `params` | a snapshot read's resolved canonical params |
+| `pick` | a snapshot's selected paths; included in the cache partition and applied again by the client |
 
 `package`, `version` and `manifestHash` describe the **source**. They are not the consumer's: a broker looks up the
 grant by `consumer`, compares the version and hash with its own installed copy, and refuses a read made under another
@@ -155,16 +158,17 @@ import { isBrokerRequest } from "@we-the-rebel-alliance/plugin-contract/catalog"
 if (!isBrokerRequest(body)) return { offered: true, ok: false, code: "INPUT_INVALID", message: "…" }
 ```
 
-`isBrokerRequest` refuses unknown keys and requires a non-empty `consumer`: a request without one cannot be served,
-because the consumer is the grant key. It requires `manifestHash` to be `sha256:` followed by 64 hex characters, and
-checks the optional fields' types.
+`isBrokerRequest` refuses unknown keys and requires a non-empty `consumer`, `account`, `grantId`, `selection`,
+`cacheKey`, `manifestHash`, `package`, `version` and `source`: a request without one cannot be served. It requires
+`manifestHash` and `cacheKey` to be `sha256:` followed by 64 hex characters, and checks the optional fields' types,
+including `thumbnails: true`, resolved `params` and fixed `sourceInput`.
 
 ### The answer
 
 | Answer | Meaning |
 |---|---|
-| `{ offered: false }` | no broker now; the client reads embedded for this request |
-| `{ offered: true, ok: true, value, asOf?, cached? }` | `value` is the plugin's answer, untransformed |
+| `{ offered: false }` | explicit broker unavailability before dispatch; the client reads embedded with fresh checks |
+| `{ offered: true, ok: true, value, asOf?, cached?, cacheKey? }` | `value` is the plugin's answer, untransformed; a cached answer must echo the matching `cacheKey` |
 | `{ offered: true, ok: false, code, message, next?, retryAfterSec? }` | a refusal, read through the error table |
 
 ### The client
@@ -177,20 +181,21 @@ const outcome = await reader.read(request)
 outcome.via // "broker" or "embedded"
 ```
 
-`sourceReader` makes the pre-call checks an embedded read makes before it asks anything: the source is declared, the
-person has not turned it off, the grant is this consumer's for the installed manifest hash, the scope is within the
-grant and the inputs suit the source's kind. It leaves a relative `since` to the broker, which resolves it in the
-person's time zone. It then:
+`sourceReader` snapshots the request at entry and requires the trusted host and request policy attachments before
+asking anything. It resolves the installed source through the host authority, checks preflight and dispatch, and sends
+the resolved canonical plan values to the broker, including resolved `since`, `params`, `selection`, `thumbnails`,
+`pick` and the cache partition key. It then:
 
-1. reads embedded when no broker is passed, the broker says `{ offered: false }`, the transport throws, or the answer is
-   not a broker answer;
+1. reads embedded only when no broker is passed or the broker explicitly answers `{ offered: false }`; an exception,
+   malformed answer or refusal from the broker is final and never falls back;
 2. passes a refusal through the error table, with no embedded read behind the broker's back;
 3. checks an `ok: true` value as an embedded read does: the account, `trust: "untrusted"`, the size against `maxBytes`,
-   the events page or the output schema, then `pick`. A snapshot's `params` are resolved and checked by the serving
-   read, as they are embedded.
+   the events page or the output schema, then `pick`;
+4. rechecks authority on a cache hit with the matching `cacheKey`, and again before delivery. The contract requires
+   live authority on every cache hit; it does not prescribe a universal cache TTL, and result freshness remains host
+   or broker policy. A policy refusal never falls back to an embedded read.
 
-A brokered read does not ask for thumbnails (#42): the #8 request shape predates them. A broker therefore never needs to
-be trusted for shape, and a refused read is never retried elsewhere.
+A broker therefore never needs to be trusted for shape, and a refused read is never retried elsewhere.
 
 ## Negative cases
 
@@ -207,16 +212,17 @@ be trusted for shape, and a refused read is never retried elsewhere.
 | A grant for another manifest hash | `PERMISSION_DENIED` before the broker is asked |
 | Another consumer's read | `PERMISSION_DENIED` before the broker is asked |
 | The broker is off | the read runs embedded over the consumer's own host |
-| A broker refusal | passed through the error table; no embedded read follows |
+| A broker refusal, exception or malformed answer | final refusal; no embedded read follows |
+| A broker explicit `{ offered: false }` | embedded read with fresh preflight, dispatch and delivery checks |
 
 ## Exports
 
 | Export | Does |
 |---|---|
 | `listInstalledPlugins`, `CatalogHost`, `CatalogOptions`, `CatalogListing`, `CatalogPlugin`, `CatalogProblem`, `HostPlugin`, `HostPluginState` | `listInstalledPlugins(host, options?)`: installed manifests, validated and hashed, and the packages that could not be read |
-| `brokerRequest`, `isBrokerRequest`, `BrokerRequest` | `brokerRequest(read)` builds the one request, keyed on `consumer`; `isBrokerRequest(value)` checks a request from an untrusted channel |
+| `brokerRequest`, `isBrokerRequest`, `BrokerRequest` | `brokerRequest(read, { plan })` builds the resolved request, keyed on `consumer`; `isBrokerRequest(value)` checks a request from an untrusted channel |
 | `isBrokerAnswer`, `BrokerAnswer`, `BrokerTransport` | a broker's answer and the one transport function a consumer passes |
-| `sourceReader`, `SourceReader`, `ReaderOutcome` | `sourceReader({ host, broker? })`: broker first when offered, embedded otherwise, with `via` on the outcome |
+| `sourceReader`, `SourceReader`, `ReaderOutcome` | `sourceReader({ host, broker? })`: broker first when offered; only explicit `{ offered: false }` reads embedded, with fresh checks |
 
 The listing's `hash` is the same hash `readInstalledManifest` gives and a grant stores. A changed manifest changes the
 hash. Retire the session and check the [consent projection](manifest.md#canonical-hashing) before issuing another grant.

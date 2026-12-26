@@ -1,0 +1,1872 @@
+{
+  "fixture": "plugin-contract/read-policy-metering",
+  "version": 2,
+  "note": "Synthetic source metering vectors. Patches mutate a fresh copy of the named base object; delete removes the last path member and value replaces it, including literal null. Cost declarations follow free (no units), billed (exact nonempty priced units) and metered (optional units; omitted means unknown unit price, never free or zero). A paid host authority must supply bound and ceiling; measured usage is host-authenticated exact { invocationId, usd_micros } evidence for the exact invocation, never merely self-reported handler or provider JSON, and the host must verify exact totals across concurrent or batched calls. schemaCases carries the positive, negative and boundary values shared by the manifest, audit, events page and published JSON Schema validators. These vectors claim no live host or provider test.",
+  "now": "2026-12-22T10:00:00Z",
+  "sources": {
+    "free": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list"
+    },
+    "billed": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "billed",
+        "units": [
+          {
+            "per": "call",
+            "usd": 0.01
+          }
+        ]
+      },
+      "output": "list"
+    },
+    "meteredUnknown": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "metered"
+      },
+      "output": "list"
+    },
+    "meteredPriced": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "metered",
+        "units": [
+          {
+            "per": "company",
+            "usd": 0.02
+          }
+        ]
+      },
+      "output": "list"
+    }
+  },
+  "query": {
+    "check": "preflight",
+    "plugin": "acme",
+    "package": "@example/acme",
+    "version": "1.0.0",
+    "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "consumer": "reader.one",
+    "source": "acme.audit",
+    "account": "work",
+    "grantId": "grn_1",
+    "destinationId": "personal-1"
+  },
+  "evidence": {
+    "principal": "prn_1",
+    "consumer": "reader.one",
+    "tenant": "tenant-a",
+    "destination": {
+      "id": "personal-1",
+      "kind": "personal",
+      "authorized": true
+    },
+    "bindingId": "bnd_1",
+    "plugin": "acme",
+    "package": "@example/acme",
+    "version": "1.0.0",
+    "source": "acme.audit",
+    "account": "work",
+    "credentialId": "cred_1",
+    "identity": {
+      "issuer": "https://id.example/tenant-a",
+      "subject": "quill:Ab:C"
+    },
+    "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "grantId": "grn_1",
+    "grantRevision": 3,
+    "selection": {
+      "kind": "whole"
+    },
+    "expiresAt": "2026-12-22T11:00:00Z",
+    "feedParameters": {
+      "feed": "jobs"
+    },
+    "authorities": [
+      "query:read"
+    ]
+  },
+  "sourceCases": [
+    {
+      "name": "free source with no units is valid",
+      "source": "free",
+      "expectValid": true
+    },
+    {
+      "name": "free source with units is refused",
+      "source": "free",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "free",
+            "units": [
+              {
+                "per": "call",
+                "usd": 0.01
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "units"
+    },
+    {
+      "name": "billed source without units is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed"
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "units"
+    },
+    {
+      "name": "billed source with empty units is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": []
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "units"
+    },
+    {
+      "name": "billed source with exact priced units is valid",
+      "source": "billed",
+      "expectValid": true
+    },
+    {
+      "name": "metered source without units means unknown price",
+      "source": "meteredUnknown",
+      "expectValid": true
+    },
+    {
+      "name": "metered source with empty units is refused",
+      "source": "meteredUnknown",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "metered",
+            "units": []
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "units"
+    },
+    {
+      "name": "metered source with priced units is valid",
+      "source": "meteredPriced",
+      "expectValid": true
+    },
+    {
+      "name": "unit price zero is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 0
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price with fractional micros is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 1e-7
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price rejects an unknown currency field",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 0.01,
+                "currency": "EUR"
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "currency"
+    },
+    {
+      "name": "unknown cost class is refused",
+      "source": "free",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "paid"
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "class"
+    },
+    {
+      "name": "unknown cost field is refused",
+      "source": "free",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "free",
+            "currency": "USD"
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "currency"
+    },
+    {
+      "name": "unit price at one micro is accepted",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 0.000001
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": true
+    },
+    {
+      "name": "unit price at the exact safe maximum is accepted",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 9007199254.74099
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": true
+    },
+    {
+      "name": "unit price negative is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": -0.01
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price near one with extra precision is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 1.0000000000000002
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price with a fractional micro is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 1.2345678
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price over the safe micro range is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 9007199254.740992
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price at binary64 rounding to exact safe maximum is accepted",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 9007199254.7409904
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": true
+    },
+    {
+      "name": "unit price at binary64 rounding to overflow is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 9007199254.7409907
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price negative zero is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": -0
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    },
+    {
+      "name": "unit price one micro exponent form is accepted",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 1e-6
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": true
+    },
+    {
+      "name": "unit price one billion dollars is accepted",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 1e9
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": true
+    },
+    {
+      "name": "unit price high-magnitude non-exact is refused",
+      "source": "billed",
+      "mutations": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "class": "billed",
+            "units": [
+              {
+                "per": "call",
+                "usd": 1000000000.0000001
+              }
+            ]
+          }
+        }
+      ],
+      "expectValid": false,
+      "problem": "usd"
+    }
+  ],
+  "authorityCases": [
+    {
+      "name": "free read needs no cost authority",
+      "source": "free",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "billed read with exact micro bound and ceiling accepted",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 10000
+            },
+            "ceiling": {
+              "usd_micros": 50000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": true,
+        "cost": {
+          "bound": {
+            "usd_micros": 10000
+          },
+          "ceiling": {
+            "usd_micros": 50000
+          }
+        }
+      }
+    },
+    {
+      "name": "billed read with exact decimal USD accepted",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd": 0.01
+            },
+            "ceiling": {
+              "usd": 0.05
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": true,
+        "cost": {
+          "bound": {
+            "usd_micros": 10000
+          },
+          "ceiling": {
+            "usd_micros": 50000
+          }
+        }
+      }
+    },
+    {
+      "name": "billed read with declared unit bound accepted",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "units": [
+                {
+                  "per": "call",
+                  "count": 1
+                }
+              ]
+            },
+            "ceiling": {
+              "units": [
+                {
+                  "per": "call",
+                  "count": 5
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": true,
+        "cost": {
+          "bound": {
+            "usd_micros": 10000
+          },
+          "ceiling": {
+            "usd_micros": 50000
+          }
+        }
+      }
+    },
+    {
+      "name": "paid read without host cost authority refused",
+      "source": "billed",
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "paid read without current ceiling refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 10000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "paid read bound above current ceiling refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 20000
+            },
+            "ceiling": {
+              "usd_micros": 10000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "paid read zero bound refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 0
+            },
+            "ceiling": {
+              "usd_micros": 10000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "paid read sub-micro bound refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd": 1e-7
+            },
+            "ceiling": {
+              "usd_micros": 10000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "paid read unit bound unknown to the manifest price table refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "units": [
+                {
+                  "per": "credit",
+                  "count": 1
+                }
+              ]
+            },
+            "ceiling": {
+              "usd_micros": 50000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "paid read non-USD or unknown amount field refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 10000,
+              "currency": "EUR"
+            },
+            "ceiling": {
+              "usd_micros": 50000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "metered unknown price with declared-unit bound refused",
+      "source": "meteredUnknown",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "units": [
+                {
+                  "per": "company",
+                  "count": 1
+                }
+              ]
+            },
+            "ceiling": {
+              "usd_micros": 50000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "metered unknown price with explicit host USD bound accepted",
+      "source": "meteredUnknown",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 10000
+            },
+            "ceiling": {
+              "usd_micros": 20000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": true,
+        "cost": {
+          "bound": {
+            "usd_micros": 10000
+          },
+          "ceiling": {
+            "usd_micros": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "metered priced source with declared unit bound accepted",
+      "source": "meteredPriced",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "units": [
+                {
+                  "per": "company",
+                  "count": 1
+                }
+              ]
+            },
+            "ceiling": {
+              "units": [
+                {
+                  "per": "company",
+                  "count": 2
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": true,
+        "cost": {
+          "bound": {
+            "usd_micros": 20000
+          },
+          "ceiling": {
+            "usd_micros": 40000
+          }
+        }
+      }
+    },
+    {
+      "name": "paid read with extra host cost authority field refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 10000
+            },
+            "ceiling": {
+              "usd_micros": 50000
+            },
+            "approved": true
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "billed read with the exact safe maximum decimal USD accepted",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd": 9007199254.74099
+            },
+            "ceiling": {
+              "usd": 9007199254.74099
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": true,
+        "cost": {
+          "bound": {
+            "usd_micros": 9007199254740990
+          },
+          "ceiling": {
+            "usd_micros": 9007199254740990
+          }
+        }
+      }
+    },
+    {
+      "name": "billed read with the maximum safe usd_micros accepted",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 9007199254740991
+            },
+            "ceiling": {
+              "usd_micros": 9007199254740991
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": true,
+        "cost": {
+          "bound": {
+            "usd_micros": 9007199254740991
+          },
+          "ceiling": {
+            "usd_micros": 9007199254740991
+          }
+        }
+      }
+    },
+    {
+      "name": "billed read with near-one non-exact USD refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd": 1.0000000000000002
+            },
+            "ceiling": {
+              "usd_micros": 50000
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "billed read with overflowing decimal USD refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd": 9007199254.740992
+            },
+            "ceiling": {
+              "usd": 9007199254.74099
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "billed read with unsafe usd_micros ceiling refused",
+      "source": "billed",
+      "evidencePatch": [
+        {
+          "path": [
+            "cost"
+          ],
+          "value": {
+            "bound": {
+              "usd_micros": 10000
+            },
+            "ceiling": {
+              "usd_micros": 9007199254740992
+            }
+          }
+        }
+      ],
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    }
+  ],
+  "usageCases": [
+    {
+      "name": "free read needs no measured usage",
+      "source": "free",
+      "expect": {
+        "ok": true,
+        "usd_micros": 0
+      }
+    },
+    {
+      "name": "host-authenticated exact usage within bound accepted",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 20000
+      },
+      "expect": {
+        "ok": true,
+        "usd_micros": 20000
+      }
+    },
+    {
+      "name": "host-authenticated usage below bound accepted",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 10000
+      },
+      "expect": {
+        "ok": true,
+        "usd_micros": 10000
+      }
+    },
+    {
+      "name": "host usage for another invocation refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_other",
+        "usd_micros": 10000
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "self-reported usd_micros without host invocation refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "usd_micros": 10000
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "self-reported declared unit counts refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "units": [
+          {
+            "per": "call",
+            "count": 2
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "self-reported usd refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "usd": 0.01
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "host usage over bound refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 20001
+      },
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "host usage absent refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "host usage empty object refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {},
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "host usage negative refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": -1
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "host usage fractional micros refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 10000.5
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "host usage extra field refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 10000,
+        "units": []
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "plan bound over ceiling refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 50000,
+        "ceilingMicros": 40000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 10000
+      },
+      "expect": {
+        "ok": false,
+        "code": "BUDGET_EXCEEDED"
+      }
+    },
+    {
+      "name": "metered unknown price host exact usage accepted",
+      "source": "meteredUnknown",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 10000
+      },
+      "expect": {
+        "ok": true,
+        "usd_micros": 10000
+      }
+    },
+    {
+      "name": "metered priced host exact usage accepted",
+      "source": "meteredPriced",
+      "cost": {
+        "boundMicros": 40000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 40000
+      },
+      "expect": {
+        "ok": true,
+        "usd_micros": 40000
+      }
+    },
+    {
+      "name": "host usage at the maximum safe usd_micros accepted",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 9007199254740991,
+        "ceilingMicros": 9007199254740991
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 9007199254740991
+      },
+      "expect": {
+        "ok": true,
+        "usd_micros": 9007199254740991
+      }
+    },
+    {
+      "name": "host usage zero usd_micros accepted",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 0
+      },
+      "expect": {
+        "ok": true,
+        "usd_micros": 0
+      }
+    },
+    {
+      "name": "host usage unsafe usd_micros refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 9007199254740991,
+        "ceilingMicros": 9007199254740991
+      },
+      "usage": {
+        "invocationId": "inv_test",
+        "usd_micros": 9007199254740992
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "self-reported maximum safe decimal usd refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 9007199254740991,
+        "ceilingMicros": 9007199254740991
+      },
+      "usage": {
+        "usd": 9007199254.74099
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    },
+    {
+      "name": "billed usage empty units with usd refused",
+      "source": "billed",
+      "cost": {
+        "boundMicros": 20000,
+        "ceilingMicros": 50000
+      },
+      "usage": {
+        "units": [],
+        "usd": 0.01
+      },
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      }
+    }
+  ],
+  "schemaCases": {
+    "note": "Each price applies to a billed unit in the manifest and audit schemas. Each usageCost applies to the events page cost field in the published schema and the runtime result check. Valid is the single expected answer of every actual schema and runtime validator.",
+    "prices": [
+      {
+        "name": "one micro",
+        "usd": 0.000001,
+        "valid": true
+      },
+      {
+        "name": "one dollar",
+        "usd": 1,
+        "valid": true
+      },
+      {
+        "name": "six exact decimals",
+        "usd": 1.234567,
+        "valid": true
+      },
+      {
+        "name": "exact safe maximum",
+        "usd": 9007199254.74099,
+        "valid": true
+      },
+      {
+        "name": "zero price",
+        "usd": 0,
+        "valid": false
+      },
+      {
+        "name": "negative price",
+        "usd": -0.01,
+        "valid": false
+      },
+      {
+        "name": "sub-micro price",
+        "usd": 1e-7,
+        "valid": false
+      },
+      {
+        "name": "fractional micro price",
+        "usd": 1.2345678,
+        "valid": false
+      },
+      {
+        "name": "near-one non-exact price",
+        "usd": 1.0000000000000002,
+        "valid": false
+      },
+      {
+        "name": "overflow price",
+        "usd": 9007199254.740992,
+        "valid": false
+      },
+      {
+        "name": "binary64 rounding to exact safe maximum",
+        "usd": 9007199254.7409904,
+        "valid": true
+      },
+      {
+        "name": "binary64 rounding to overflow",
+        "usd": 9007199254.7409907,
+        "valid": false
+      },
+      {
+        "name": "negative zero price",
+        "usd": -0,
+        "valid": false
+      },
+      {
+        "name": "one micro exponent form",
+        "usd": 1e-6,
+        "valid": true
+      },
+      {
+        "name": "one billion dollars",
+        "usd": 1e9,
+        "valid": true
+      },
+      {
+        "name": "high-magnitude non-exact price",
+        "usd": 1000000000.0000001,
+        "valid": false
+      }
+    ],
+    "usageCosts": [
+      {
+        "name": "declared units",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 1
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "name": "zero usd",
+        "cost": {
+          "usd": 0
+        },
+        "valid": true
+      },
+      {
+        "name": "exact usd",
+        "cost": {
+          "usd": 0.01
+        },
+        "valid": true
+      },
+      {
+        "name": "units and exact usd",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 1
+            }
+          ],
+          "usd": 0.01
+        },
+        "valid": true
+      },
+      {
+        "name": "exact safe maximum usd",
+        "cost": {
+          "usd": 9007199254.74099
+        },
+        "valid": true
+      },
+      {
+        "name": "zero usd_micros",
+        "cost": {
+          "usd_micros": 0
+        },
+        "valid": true
+      },
+      {
+        "name": "maximum safe usd_micros",
+        "cost": {
+          "usd_micros": 9007199254740991
+        },
+        "valid": true
+      },
+      {
+        "name": "units and usd_micros",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 1
+            }
+          ],
+          "usd_micros": 10000
+        },
+        "valid": true
+      },
+      {
+        "name": "eight units",
+        "cost": {
+          "units": [
+            {
+              "per": "unit0",
+              "count": 0
+            },
+            {
+              "per": "unit1",
+              "count": 1
+            },
+            {
+              "per": "unit2",
+              "count": 2
+            },
+            {
+              "per": "unit3",
+              "count": 3
+            },
+            {
+              "per": "unit4",
+              "count": 4
+            },
+            {
+              "per": "unit5",
+              "count": 5
+            },
+            {
+              "per": "unit6",
+              "count": 6
+            },
+            {
+              "per": "unit7",
+              "count": 7
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "name": "empty cost",
+        "cost": {},
+        "valid": false
+      },
+      {
+        "name": "empty units",
+        "cost": {
+          "units": []
+        },
+        "valid": false
+      },
+      {
+        "name": "nine units",
+        "cost": {
+          "units": [
+            {
+              "per": "unit0",
+              "count": 0
+            },
+            {
+              "per": "unit1",
+              "count": 1
+            },
+            {
+              "per": "unit2",
+              "count": 2
+            },
+            {
+              "per": "unit3",
+              "count": 3
+            },
+            {
+              "per": "unit4",
+              "count": 4
+            },
+            {
+              "per": "unit5",
+              "count": 5
+            },
+            {
+              "per": "unit6",
+              "count": 6
+            },
+            {
+              "per": "unit7",
+              "count": 7
+            },
+            {
+              "per": "unit8",
+              "count": 8
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "negative unit count",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": -1
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "unsafe unit count",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 9007199254740992
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "unit extra field",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 1,
+              "currency": "USD"
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "invalid unit name",
+        "cost": {
+          "units": [
+            {
+              "per": "Call",
+              "count": 1
+            }
+          ]
+        },
+        "valid": false
+      },
+      {
+        "name": "negative usd",
+        "cost": {
+          "usd": -0.01
+        },
+        "valid": false
+      },
+      {
+        "name": "sub-micro usd",
+        "cost": {
+          "usd": 1e-7
+        },
+        "valid": false
+      },
+      {
+        "name": "fractional micro usd",
+        "cost": {
+          "usd": 1.2345678
+        },
+        "valid": false
+      },
+      {
+        "name": "near-one non-exact usd",
+        "cost": {
+          "usd": 1.0000000000000002
+        },
+        "valid": false
+      },
+      {
+        "name": "overflow usd",
+        "cost": {
+          "usd": 9007199254.740992
+        },
+        "valid": false
+      },
+      {
+        "name": "both monetary forms",
+        "cost": {
+          "usd": 0.01,
+          "usd_micros": 10000
+        },
+        "valid": false
+      },
+      {
+        "name": "units with both monetary forms",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 1
+            }
+          ],
+          "usd": 0.01,
+          "usd_micros": 10000
+        },
+        "valid": false
+      },
+      {
+        "name": "negative usd_micros",
+        "cost": {
+          "usd_micros": -1
+        },
+        "valid": false
+      },
+      {
+        "name": "fractional usd_micros",
+        "cost": {
+          "usd_micros": 1.5
+        },
+        "valid": false
+      },
+      {
+        "name": "unsafe usd_micros",
+        "cost": {
+          "usd_micros": 9007199254740992
+        },
+        "valid": false
+      },
+      {
+        "name": "extra cost field",
+        "cost": {
+          "usd": 0.01,
+          "currency": "USD"
+        },
+        "valid": false
+      },
+      {
+        "name": "units and extra cost field",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 1
+            }
+          ],
+          "currency": "USD"
+        },
+        "valid": false
+      },
+      {
+        "name": "negative units",
+        "cost": {
+          "units": [
+            {
+              "per": "call",
+              "count": 1
+            }
+          ],
+          "usd": -0.01
+        },
+        "valid": false
+      },
+      {
+        "name": "binary64 rounding to exact safe maximum usd",
+        "cost": {
+          "usd": 9007199254.7409904
+        },
+        "valid": true
+      },
+      {
+        "name": "binary64 rounding to overflow usd",
+        "cost": {
+          "usd": 9007199254.7409907
+        },
+        "valid": false
+      },
+      {
+        "name": "negative zero usd is zero",
+        "cost": {
+          "usd": -0
+        },
+        "valid": true
+      },
+      {
+        "name": "one micro exponent form usd",
+        "cost": {
+          "usd": 1e-6
+        },
+        "valid": true
+      },
+      {
+        "name": "one billion dollars usd",
+        "cost": {
+          "usd": 1e9
+        },
+        "valid": true
+      },
+      {
+        "name": "high-magnitude non-exact usd",
+        "cost": {
+          "usd": 1000000000.0000001
+        },
+        "valid": false
+      }
+    ]
+  },
+  "invocationId": "inv_test"
+}

@@ -23,7 +23,7 @@ export { canonicalJson, canonicalScope, digestInput, GrantInputError } from "./g
 export type { GrantScope } from "./grant/input.ts"
 export { signGrant } from "./grant/token.ts"
 export type { GrantClaims, GrantHeader, GrantKeyMaterial, SignGrantRequest } from "./grant/token.ts"
-export { GRANT_CODES, verifyGrant } from "./grant/verify.ts"
+export { GRANT_CODES, verifyGrant, verifyGrantProof } from "./grant/verify.ts"
 export type {
   ConfirmationRule,
   GrantActions,
@@ -31,6 +31,7 @@ export type {
   GrantFailure,
   GrantKeys,
   GrantOutcome,
+  GrantProofRequest,
   GrantRequest,
   GrantStore,
   GrantSuccess,

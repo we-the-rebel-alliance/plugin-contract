@@ -15,13 +15,13 @@
       "summary": "Short text tools: count words, keep a note, and plan the write before committing it.",
       "vendor": { "id": "glyph", "name": "Glyph", "domain": "glyph.example" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": "2.6.6", "tested": [] }
+      "host": { "opencode": "2.6.7", "tested": [] }
     },
     "options": {
       "type": "object",
       "properties": {
         "access": { "type": "string", "enum": ["all", "ask-changes", "read-only"], "default": "all", "description": "How much the plugin's methods may do." },
-        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.6." }
+        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.7." }
       },
       "additionalProperties": false
     },

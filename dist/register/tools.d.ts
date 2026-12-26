@@ -49,6 +49,7 @@ export interface ToolContext {
             readonly action: string;
             readonly resources: readonly string[];
             readonly save?: readonly string[];
+            readonly metadata?: Readonly<Record<string, unknown>>;
             readonly source?: {
                 readonly type: "tool";
                 readonly messageID: string;
@@ -62,7 +63,7 @@ export interface ToolContext {
         readonly transform: (callback: (editor: unknown) => void) => Promise<{
             dispose(): Promise<void>;
         }>;
-        /** OpenCode 2.6.6 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
+        /** OpenCode 2.6.7 `ToolDomain.list`: currently registered tools, used to gate the friction nudge (#207). */
         readonly list?: () => Promise<readonly HostToolEntry[]>;
     };
 }

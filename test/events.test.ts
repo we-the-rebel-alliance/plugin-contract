@@ -1,5 +1,6 @@
 // The events contract: kinds, scope, the page's optional parts, the error table, the secret-pattern refusal, and the
 // conformance's opt-in checks.
+import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { describe, test } from "node:test"
 import { expect } from "./support/expect.ts"
@@ -19,6 +20,7 @@ import {
   IDENTITY_STRENGTHS,
   errorCodeOf,
   EVENT_KINDS,
+  EVENT_SCHEMA,
   eventHash,
   eventProblems,
   eventsListResult,
@@ -744,5 +746,88 @@ describe("the event hash covers a new field only when it is present (#45 §6)", 
     expect(known.hash).toBe(withActor({ kind: "bot", id: "slack:U01", role: "from" }).hash)
     expect(eventProblems(known)).toEqual([])
     expect(eventProblems(identity)).toEqual([])
+  })
+})
+
+describe("event ids map (decision 0091 item 7)", () => {
+  test("makeEvent keeps bounded ids and hashes them only when present", () => {
+    const plain = event(1)
+    const withIds = event(1, { ids: { owner: "octo-org", repo: "example", number: 42 } })
+    expect(withIds.ids).toEqual({ owner: "octo-org", repo: "example", number: 42 })
+    expect(eventProblems(withIds)).toEqual([])
+    expect(withIds.hash).not.toBe(plain.hash)
+    expect(Object.hasOwn(plain, "ids")).toBe(false)
+    expect(plain.hash).toBe(baseHash(plain))
+    const reordered = event(1, { ids: { number: 42, repo: "example", owner: "octo-org" } })
+    expect(reordered.hash).toBe(withIds.hash)
+    for (const ids of [{ channel_id: "C1", ts: "1700000000.0001" }, { threadId: "t", messageId: "m", fileId: "f" }, { issueKey: "ABC-1" }]) {
+      expect(eventProblems({ ...withIds, ids, hash: eventHash({ ...withIds, ids } as never) })).toEqual([])
+    }
+  })
+
+  test("eventProblems refuses malformed, unbounded or non-finite ids", () => {
+    const at = (ids: unknown) => eventProblems({ ...event(1), ids })
+    expect(at(null)).toEqual(["event.ids must be an object of identifiers"])
+    expect(at([])).toEqual(["event.ids must be an object of identifiers"])
+    expect(at(Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`id${index}`, "x"])))).toEqual(["event.ids must have at most 16 keys"])
+    expect(at({ "bad-key": "x" })).toEqual(['event.ids has the key "bad-key", which must match /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/'])
+    expect(at({ _bad: "x" })).toEqual(['event.ids has the key "_bad", which must match /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/'])
+    expect(at({ good: "" })).toEqual(["event.ids.good must be a non-empty string of at most 256 characters without control characters"])
+    expect(at({ good: "x".repeat(257) })).toEqual(["event.ids.good must be a non-empty string of at most 256 characters without control characters"])
+    expect(at({ good: "a\nb" })).toHaveLength(1)
+    expect(at({ good: Number.NaN })).toEqual(["event.ids.good must be a finite safe integer"])
+    expect(at({ good: Number.POSITIVE_INFINITY })).toEqual(["event.ids.good must be a finite safe integer"])
+    expect(at({ good: 1.5 })).toEqual(["event.ids.good must be a finite safe integer"])
+    expect(at({ good: Number.MAX_SAFE_INTEGER + 1 })).toEqual(["event.ids.good must be a finite safe integer"])
+    expect(at({ good: true })).toEqual(["event.ids.good must be a string or a finite safe integer"])
+    expect(at({ good: null })).toEqual(["event.ids.good must be a string or a finite safe integer"])
+    expect(at({ good: { nested: "x" } })).toEqual(["event.ids.good must be a string or a finite safe integer"])
+  })
+
+  test("screenEvents refuses a secret in an id, and never echoes it", () => {
+    const secret = "ghp_abcdefghijklmnop1234"
+    const screened = screenEvents([event(1, { ids: { token: secret } }), event(2, { ids: { owner: "safe", number: 7 } })])
+    expect(screened.events.map((item) => item.external_id)).toEqual(["item-2"])
+    expect(screened.refused).toEqual([{ external_id: "item-1", reason: "secret", detail: "holds a secret (token)" }])
+    expect(JSON.stringify(screened.refused)).not.toContain(secret)
+  })
+
+  test("the published event schema bounds ids and accepts strings and safe integers", () => {
+    const good = event(1, { ids: { owner: "octo-org", number: 42 } })
+    expect(validate(EVENT_SCHEMA, { ...good, hash: good.hash }).ok).toBe(true)
+    expect(validate(EVENT_SCHEMA, { ...good, hash: good.hash, ids: { "bad-key": "x" } }).ok).toBe(false)
+    expect(validate(EVENT_SCHEMA, { ...good, hash: good.hash, ids: { good: "" } }).ok).toBe(false)
+    expect(validate(EVENT_SCHEMA, { ...good, hash: good.hash, ids: { good: 1.5 } }).ok).toBe(false)
+    expect(validate(EVENT_SCHEMA, { ...good, hash: good.hash, ids: Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`id${index}`, "x"])) }).ok).toBe(false)
+  })
+})
+
+describe("unhosted events stay unverified (decision 0091)", () => {
+  test("events_list pages, probes and events claim no verified issuer, person, project or grant", () => {
+    const owner = { id: "mailto:ana@example.example", label: "Ana", verified: true, issuer: "https://issuer.example", project: "prj_1", grant: "grant_1" } as never
+    const made = event(1)
+    const page = eventsListResult({ source: "demo", account: "work", owner }, [made], "cursor-1", false)
+    const probe = probeResult({ source: "demo", account: "work", owner })
+    const forbidden = new Set(["issuer", "issuer_verified", "principal", "person", "project", "project_id", "grant", "grants", "verified"])
+    for (const [name, value] of [["page", page], ["probe", probe], ["event", made]] as const) {
+      const walk = (held: unknown, path: string): void => {
+        if (Array.isArray(held)) {
+          held.forEach((item, index) => walk(item, `${path}[${index}]`))
+          return
+        }
+        if (typeof held !== "object" || held === null) return
+        for (const [key, child] of Object.entries(held as Record<string, unknown>)) {
+          assert.equal(forbidden.has(key), false, `${name}${path}.${key} must stay absent/unverified`)
+          walk(child, `${path}.${key}`)
+        }
+      }
+      walk(value, "")
+    }
+    assert.equal(page.trust, "untrusted")
+    assert.equal(probe.trust, "untrusted")
+    assert.deepEqual(page.owner, { id: "mailto:ana@example.example", label: "Ana" })
+    assert.deepEqual(probe.owner, { id: "mailto:ana@example.example", label: "Ana" })
+    expect(resultProblems(page, 100)).toEqual([])
+    expect(probeResultProblems(probe)).toEqual([])
   })
 })

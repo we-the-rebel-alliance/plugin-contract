@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   MANIFEST_SCHEMA,
   canonicalJson,
@@ -18,11 +18,12 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-UPT5QXMC.js";
-import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-LJTGBZTO.js";
-import "./chunks/chunk-DCENCSYP.js";
-import "./chunks/chunk-S5NTRWWY.js";
+} from "./chunks/chunk-OP7JG7YL.js";
+import "./chunks/chunk-MX5ICS2U.js";
+import "./chunks/chunk-LZWHDFBY.js";
+import "./chunks/chunk-NHKXIAD3.js";
+import "./chunks/chunk-6JM2FAUP.js";
+import "./chunks/chunk-OM63PN5R.js";
 import {
   FORBIDDEN_URL_SCHEMES,
   SCHEME_QUALIFIED,
@@ -35,11 +36,12 @@ import {
   thumbnailUrlProblems,
   urlSchemeOf,
   urlSchemeProblem
-} from "./chunks/chunk-57TLBAIE.js";
-import "./chunks/chunk-LK5ZUGIF.js";
+} from "./chunks/chunk-IUTMQEHY.js";
+import "./chunks/chunk-P7A5IKOO.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
+  ACTION_EVENT_FIELDS,
   AUDIENCES_LIMIT,
   AUDIENCE_NAME,
   BUS_EVENTS,
@@ -56,6 +58,7 @@ import {
   OPENCODE_RANGE,
   OWNER_ORGS_LIMIT,
   PLUGIN_NAME,
+  SCOPE_KEY_KINDS,
   SERVICE_CAPABILITIES,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,
@@ -70,12 +73,14 @@ import {
   TOOL_LIST_EVENTS,
   hostInRange,
   isSharePreview
-} from "./chunks/chunk-3J5WAT7A.js";
-import "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-LM4KVT5S.js";
+} from "./chunks/chunk-SMQB65C4.js";
+import "./chunks/chunk-DYNIR5DG.js";
+import "./chunks/chunk-FQVOPKL7.js";
+import "./chunks/chunk-TYAMFMND.js";
 export {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
+  ACTION_EVENT_FIELDS,
   AUDIENCES_LIMIT,
   AUDIENCE_NAME,
   BUS_EVENTS,
@@ -95,6 +100,7 @@ export {
   OWNER_ORGS_LIMIT,
   PLUGIN_NAME,
   SCHEME_QUALIFIED,
+  SCOPE_KEY_KINDS,
   SERVICE_CAPABILITIES,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,

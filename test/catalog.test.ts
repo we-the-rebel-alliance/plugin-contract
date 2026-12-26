@@ -19,7 +19,9 @@ import {
   type CatalogHost,
   type HostPlugin,
 } from "../src/catalog.ts"
+import { preparePolicyRead } from "../src/internal/read-policy-request.ts"
 import { installed, manifest } from "./support/manifest.ts"
+import { policyAttachment, testPolicyHost, type TestPolicyOptions } from "./support/read-policy.ts"
 
 const scratch = mkdtempSync(join(tmpdir(), "catalog-"))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -350,11 +352,17 @@ const ana = "ana@example.com"
 const context = { now: new Date("2026-11-13T09:41:27Z"), timeZone: "Europe/Amsterdam", me: "mailto:ana@example.com" }
 
 /** A host that records each session's rules and answers each call from `answer`, checking the call against the rules. */
-function fakeHost(answer: (method: string, input: Readonly<Record<string, unknown>>) => unknown, asserts: (input: Readonly<Record<string, unknown>>) => [string, string][] = () => []) {
+function fakeHost(
+  answer: (method: string, input: Readonly<Record<string, unknown>>) => unknown,
+  asserts: (input: Readonly<Record<string, unknown>>) => [string, string][] = () => [],
+  policyOptions: TestPolicyOptions = {},
+) {
   const sessions = new Map<string, readonly PermissionRule[]>()
   const calls: { method: string; input: Readonly<Record<string, unknown>>; rules: readonly PermissionRule[] }[] = []
   let closed = 0
+  const policy = testPolicyHost(policyOptions)
   const host: ReadHost = {
+    policy: policy.hostPolicy,
     async openSession({ rules }) {
       const sessionID = `ses_${sessions.size + 1}`
       sessions.set(sessionID, rules)
@@ -372,7 +380,7 @@ function fakeHost(answer: (method: string, input: Readonly<Record<string, unknow
       return answer(method, input)
     },
   }
-  return { host, calls, closed: () => closed }
+  return { host, calls, closed: () => closed, policy }
 }
 
 const grantFor = (source: string, extra: Partial<Grant> = {}, of = demo): Grant => ({
@@ -389,6 +397,7 @@ const todayRequest = (extra: Partial<ReadRequest> = {}): ReadRequest => ({
   source: "demo.channels",
   consumer: "notes.home",
   grant: grantFor("demo.channels"),
+  policy: policyAttachment({ destinationId: "personal-test" }),
   context,
   ...extra,
 })
@@ -399,33 +408,80 @@ describe("the broker request", () => {
     const transport: BrokerTransport = async (request) => {
       seen.push(request)
       if (answer instanceof Error) throw answer
+      if (typeof answer === "object" && answer !== null && (answer as { offered?: unknown }).offered === true && (answer as { ok?: unknown }).ok === true && (answer as { cached?: unknown }).cached === true && !("cacheKey" in answer)) {
+        return { ...(answer as Record<string, unknown>), cacheKey: request.cacheKey } as BrokerAnswer
+      }
       return answer as BrokerAnswer
     }
     return { transport, seen }
   }
 
-  test("is keyed on the consumer, and describes the source's manifest, never the grant", () => {
-    const request = brokerRequest(todayRequest({ params: { sql: "select 1" }, pick: ["items[].text"] }))
+  test("is keyed on the consumer, sends resolved params and pick, never the grant or manifest", async () => {
+    const withParams = checkManifest(manifest((value) => {
+      value.sources[1].params = {
+        sql: { type: "string", binding: { kind: "authority", capability: "test:params" } },
+        owner: { type: "string", me: true },
+      }
+    }))
+    assert.equal(withParams.ok, true, withParams.ok ? "" : withParams.problems.join("\n"))
+    if (!withParams.ok) return
+    const plugin = installed(withParams.value)
+    const grant = grantFor("demo.channels", {}, plugin)
+    const policy = policyAttachment({ destinationId: "personal-test" })
+    const hostPolicy = testPolicyHost({
+      now: context.now,
+      authorities: ["test:params"],
+    }).hostPolicy
+    const prepared = await preparePolicyRead({
+      installed: plugin,
+      source: "demo.channels",
+      grant,
+      consumer: "notes.home",
+      policy,
+      hostPolicy,
+      params: { sql: "select 1", owner: "$me" },
+      pick: ["items[].text"],
+      context,
+    })
+    assert.equal(prepared.ok, true, prepared.ok ? "" : prepared.failure.message)
+    if (!prepared.ok) return
+    const request = brokerRequest(todayRequest({ installed: plugin, grant, policy }), { plan: prepared.value.plan })
     assert.equal(request.consumer, "notes.home")
     assert.equal(request.package, "@example/demo")
     assert.equal(request.version, "1.0.0")
-    assert.equal(request.manifestHash, demo.hash)
+    assert.equal(request.manifestHash, plugin.hash)
     assert.match(request.manifestHash, /^sha256:/)
     assert.equal(request.source, "demo.channels")
     assert.equal(request.account, ana)
-    assert.deepEqual(request.params, { sql: "select 1" })
+    assert.equal(request.grantId, "grn_test")
+    assert.deepEqual(request.selection, { kind: "whole" })
+    assert.deepEqual(request.params, { owner: "mailto:ana@example.com", sql: "select 1" })
     assert.deepEqual(request.pick, ["items[].text"])
+    assert.match(request.cacheKey, /^sha256:/)
     assert.equal("grant" in request, false)
     assert.equal("manifest" in request, false)
+    assert.equal("scope" in request, false)
   })
 
-  test("is recognised only with a consumer, the source, the manifest hash and no unknown key", () => {
-    const request = brokerRequest(todayRequest())
+  test("is recognised only with a consumer, source, resolved policy fields and no unknown key", () => {
+    const request: BrokerRequest = {
+      package: "@example/demo",
+      version: "1.0.0",
+      manifestHash: demo.hash,
+      consumer: "notes.home",
+      source: "demo.channels",
+      account: ana,
+      grantId: "grn_test",
+      selection: { kind: "whole" },
+      cacheKey: `sha256:${"a".repeat(64)}`,
+    }
     assert.equal(isBrokerRequest(request), true)
     assert.equal(isBrokerRequest({ ...request, consumer: "" }), false)
     const { consumer: _consumer, ...withoutConsumer } = request
     assert.equal(isBrokerRequest(withoutConsumer), false)
     assert.equal(isBrokerRequest({ ...request, package: "" }), false)
+    assert.equal(isBrokerRequest({ ...request, account: "" }), false)
+    assert.equal(isBrokerRequest({ ...request, grantId: "" }), false)
     assert.equal(isBrokerRequest({ ...request, manifestHash: undefined }), false)
     assert.equal(isBrokerRequest({ ...request, manifestHash: "sha256:abc" }), false)
     assert.equal(isBrokerRequest({ ...request, manifestHash: `sha256:${"a".repeat(63)}` }), false)
@@ -434,9 +490,15 @@ describe("the broker request", () => {
     assert.equal(isBrokerRequest({ ...request, limit: 0 }), false)
     assert.equal(isBrokerRequest({ ...request, params: { sql: "select 1" } }), true)
     assert.equal(isBrokerRequest({ ...request, params: [] }), false)
+    assert.equal(isBrokerRequest({ ...request, sourceInput: { source: "notes" } }), true)
+    assert.equal(isBrokerRequest({ ...request, sourceInput: [] }), false)
     assert.equal(isBrokerRequest({ ...request, pick: ["ok", 2] }), false)
-    assert.equal(isBrokerRequest({ ...request, scope: { channels: ["C1"] } }), true)
-    assert.equal(isBrokerRequest({ ...request, scope: { channels: "C1" } }), false)
+    assert.equal(isBrokerRequest({ ...request, scope: { channels: ["C1"] } }), false)
+    assert.equal(isBrokerRequest({ ...request, selection: { kind: "restricted", values: {} } }), false)
+    assert.equal(isBrokerRequest({ ...request, selection: { kind: "restricted", values: { channels: ["C1"] } } }), true)
+    assert.equal(isBrokerRequest({ ...request, cacheKey: undefined }), false)
+    assert.equal(isBrokerRequest({ ...request, thumbnails: false }), false)
+    assert.equal(isBrokerRequest({ ...request, thumbnails: true }), true)
     assert.equal(isBrokerRequest(null), false)
   })
 
@@ -448,19 +510,25 @@ describe("the broker request", () => {
     assert.equal(fake.calls.length, 1)
   })
 
-  test("sends the broker references and the read, never the manifest or the grant", async () => {
+  test("sends the resolved broker request, never the manifest or the grant", async () => {
     const { transport, seen } = brokerAnswer({ offered: true, ok: true, value: snapshot, asOf: "2026-11-13T09:41:00Z", cached: true })
     const fake = fakeHost(() => snapshot)
     const outcome = await sourceReader({ host: fake.host, broker: transport }).read(todayRequest({ pick: ["items[].text"] }))
-    assert.deepEqual(seen[0], {
-      package: "@example/demo",
-      version: "1.0.0",
-      manifestHash: demo.hash,
-      consumer: "notes.home",
-      source: "demo.channels",
-      account: ana,
-      pick: ["items[].text"],
-    })
+    const sent = seen[0]!
+    assert.equal(sent.package, "@example/demo")
+    assert.equal(sent.version, "1.0.0")
+    assert.equal(sent.manifestHash, demo.hash)
+    assert.equal(sent.consumer, "notes.home")
+    assert.equal(sent.source, "demo.channels")
+    assert.equal(sent.account, ana)
+    assert.equal(sent.grantId, "grn_test")
+    assert.deepEqual(sent.selection, { kind: "whole" })
+    assert.deepEqual(sent.pick, ["items[].text"])
+    assert.match(sent.cacheKey, /^sha256:/)
+    assert.equal("grant" in sent, false)
+    assert.equal("manifest" in sent, false)
+    assert.equal("scope" in sent, false)
+    assert.equal(isBrokerRequest(sent), true)
     assert.equal(outcome.via, "broker")
     assert.equal(outcome.cached, true)
     assert.ok(outcome.ok && outcome.kind === "snapshot")
@@ -475,13 +543,18 @@ describe("the broker request", () => {
     assert.equal(outcome.via, "broker")
   })
 
-  test("reads embedded when the broker is off, the transport fails or the answer is not a broker's", async () => {
-    for (const answer of [{ offered: false }, new Error("no host"), { offered: "yes" }, null]) {
+  test("reads embedded only for explicit broker unavailability; exceptions and malformed answers are final", async () => {
+    const off = fakeHost(() => snapshot)
+    const unavailable = await sourceReader({ host: off.host, broker: brokerAnswer({ offered: false }).transport }).read(todayRequest())
+    assert.equal(unavailable.via, "embedded")
+    assert.equal(unavailable.ok, true)
+    assert.equal(off.calls.length, 1)
+    for (const answer of [new Error("no host"), { offered: "yes" }, null, { offered: false, reason: "extra" }]) {
       const fake = fakeHost(() => snapshot)
       const outcome = await sourceReader({ host: fake.host, broker: brokerAnswer(answer).transport }).read(todayRequest())
-      assert.equal(outcome.via, "embedded")
-      assert.equal(outcome.ok, true)
-      assert.equal(fake.calls.length, 1)
+      assert.equal(outcome.ok, false, JSON.stringify(answer))
+      assert.equal(outcome.via, "broker")
+      assert.equal(fake.calls.length, 0, "no embedded fallback after a broker exception or malformed answer")
     }
   })
 
@@ -503,11 +576,13 @@ describe("the broker request", () => {
     }
   })
 
-  test("refuses before asking the broker: another consumer, a changed manifest, a turned-off source", async () => {
+  test("refuses before asking the broker: another consumer, a changed manifest, a turned-off source, missing policy", async () => {
     const cases: [ReadRequest, string][] = [
       [todayRequest({ consumer: "notes" }), "PERMISSION_DENIED"],
       [todayRequest({ grant: grantFor("demo.channels", { manifestHash: "sha256:old" }) }), "PERMISSION_DENIED"],
       [todayRequest({ grant: grantFor("demo.channels", { disabled: true }) }), "SOURCE_DISABLED"],
+      [{ ...todayRequest(), policy: undefined } as never, "PERMISSION_DENIED"],
+      [{ ...todayRequest(), policy: { grantId: "grn_test", authority: {} } } as never, "PERMISSION_DENIED"],
     ]
     for (const [request, expected] of cases) {
       const { transport, seen } = brokerAnswer({ offered: true, ok: true, value: snapshot })
@@ -519,7 +594,10 @@ describe("the broker request", () => {
 
   test("knows a broker answer's shape", () => {
     assert.equal(isBrokerAnswer({ offered: false }), true)
+    assert.equal(isBrokerAnswer({ offered: false, reason: "extra" }), false)
     assert.equal(isBrokerAnswer({ offered: true, ok: true, value: null }), true)
+    assert.equal(isBrokerAnswer({ offered: true, ok: true, value: null, cached: true, cacheKey: `sha256:${"a".repeat(64)}` }), true)
+    assert.equal(isBrokerAnswer({ offered: true, ok: true, value: null, extra: true }), false)
     assert.equal(isBrokerAnswer({ offered: true, ok: false, code: "X", message: "y" }), true)
     assert.equal(isBrokerAnswer({ offered: true, ok: true }), false)
     assert.equal(isBrokerAnswer({ offered: true, ok: false, code: 1 }), false)

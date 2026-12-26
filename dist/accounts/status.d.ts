@@ -114,6 +114,7 @@ export interface StatusAnswer {
         readonly version: string;
         readonly range: string;
         readonly tested: readonly string[];
+        readonly note?: string | undefined;
     };
     readonly state: AccountState;
     readonly accounts: readonly AccountStatus[];

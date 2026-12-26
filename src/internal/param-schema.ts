@@ -1,10 +1,10 @@
 /**
  * A param's JSON Schema, read the one way the manifest check and a read both read it.
  *
- * A param declaration is a JSON Schema 2020-12 with annotations beside it. `required` may be the boolean annotation
- * (`true` when every read must supply the param), and that is the one annotation a schema reader would misread as a
- * JSON Schema keyword: an object schema's `required` is a list. The boolean is taken out before zod reads the schema;
- * a list is left where it is.
+ * A param declaration is a JSON Schema 2020-12 with annotations beside it. `binding`, `relative`, `me` and `describe`
+ * are contract annotations; `required` may be the boolean annotation (`true` when every read must supply the param),
+ * where an object schema's `required` is a list. The contract annotations are taken out before zod reads the schema;
+ * a required list is left where it is.
  */
 import * as z from "zod"
 
@@ -13,9 +13,10 @@ const plain = (value: unknown): value is Record<string, unknown> => typeof value
 /** A param's JSON Schema, or undefined when the declaration is not a JSON Schema object. */
 export function paramSchemaOf(spec: unknown): Record<string, unknown> | undefined {
   if (!plain(spec)) return undefined
-  if (typeof spec["required"] !== "boolean") return spec
-  const { required: _required, ...schema } = spec
-  return schema
+  const { binding: _binding, relative: _relative, me: _me, describe: _describe, ...schema } = spec
+  if (typeof schema["required"] !== "boolean") return schema
+  const { required: _required, ...rest } = schema
+  return rest
 }
 
 /** A param's JSON Schema compiled, or undefined when this package cannot read it. */

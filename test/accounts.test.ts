@@ -385,14 +385,14 @@ describe("status per alias", () => {
 
 describe("statusAnswer", () => {
   const value = checkedManifest()
-  const base = { manifest: value, version: "1.2.3", hostVersion: "2.6.6" }
+  const base = { manifest: value, version: "1.2.3", hostVersion: "2.6.7" }
 
   test("assembles the identity, the host block and every alias, and the answer is what STATUS_SCHEMA describes", () => {
     const answer = statusAnswer({ ...base, accounts: accountStatuses([{ alias: "work" }], { work: { state: "ready", owner: { id: "mailto:ana@example.com", label: "Ana" } } }), unguardedAgents: { ok: true, agents: [] } })
     assert.deepEqual(answer, {
       name: "demo",
       version: "1.2.3",
-      host: { version: "2.6.6", range: "2.6.6", tested: ["2.6.6"] },
+      host: { version: "2.6.7", range: "2.6.7", tested: [], note: "OpenCode 2.6.7 is the supported target for demo, and has not been recorded as tested yet." },
       state: "ready",
       accounts: [{ alias: "work", state: "ready", owner: { id: "mailto:ana@example.com", label: "Ana" } }],
       unguardedAgents: [],
@@ -400,6 +400,25 @@ describe("statusAnswer", () => {
     })
     const checked = validate(STATUS_SCHEMA, answer)
     assert.deepEqual(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  })
+
+  test("without a host, status carries no verified issuer, person, project or grant", () => {
+    const owner = { id: "mailto:ana@example.com", label: "Ana", verified: true, issuer: "https://issuer.example", project: "prj_1", grant: "grant_1" } as never
+    const answer = statusAnswer({ ...base, accounts: accountStatuses([{ alias: "work" }], { work: { state: "ready", owner } }), unguardedAgents: { ok: true, agents: [] } })
+    const forbidden = new Set(["issuer", "principal", "person", "project", "projects", "project_id", "grant", "grants", "verified"])
+    const walk = (value: unknown, path: string): void => {
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => walk(item, `${path}[${index}]`))
+        return
+      }
+      if (typeof value !== "object" || value === null) return
+      for (const [key, held] of Object.entries(value as Record<string, unknown>)) {
+        assert.equal(forbidden.has(key), false, `${path}.${key} must stay absent/unverified`)
+        walk(held, `${path}.${key}`)
+      }
+    }
+    walk(answer, "status")
+    assert.deepEqual(answer.accounts[0]?.owner, { id: "mailto:ana@example.com", label: "Ana" })
   })
 
   test("the schema accepts every credential field and refuses a malformed one", () => {

@@ -26,9 +26,13 @@ A plugin never calls `ctx.rpc.register` itself, never adds a tool itself, and ne
 
 ## The host gate
 
-`assertHost(ctx, manifest)` reads `ctx.app.version` and the manifest's `plugin.host.opencode` range and refuses an
-untested release with `HOST_UNTESTED` and a next step (`hostInRange` is the one predicate). Only a supported host returns. Call it first in `setup`, before registering anything, so an untested host
-leaves no half-wired plugin behind.
+The plugin journal tracks its owning process identity, so opening another folder or window in the same process leaves a live
+plan or dispatch alone; `recover` fences only a record whose owning process is gone. `assertHost(ctx, manifest)` checks that the required registration APIs exist on `ctx` and returns the truthful
+`HostTestStatus` (`{ version, range, testedOn, tested, note? }`). A release outside `manifest.plugin.host.tested` is
+not refused: the plugin starts and `hostTestStatus` gives `tested: false` with a plain warning note, which `statusAnswer`
+includes as `host.note`. Only a missing required API refuses, with `UNAVAILABLE` naming every missing API; there is no
+override option. Call it first in `setup`, before registering anything. `hostInRange` remains the exact supported-release
+predicate (`2.6.7` stays the beta evaluation and release target, and `tested` stays empty until binary proof).
 
 ## The handler table
 
@@ -109,18 +113,28 @@ POST /api/rpc/<name>/<method>
 The call runs as the session and agent it names, under the agent's rules followed by the session's (the order OpenCode
 uses). The envelope is strict: an unknown key is `rpc.invalid_input`, not silently dropped.
 
-Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.6.6 `PermissionDomain.assert`,
+Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.6.7 `PermissionDomain.assert`,
 `@opencode/plugin/dist/promise/permission.d.ts`). A tool's `permission` option only hides a fully denied tool and
 `tool.add` adds no ask, so the register calls the gate itself for every door. A **read** runs when the rules
 allow it, or asks when they say `ask`; a `deny` refuses it. The plugin's own `access` level is final: a method
-whose `effect` is `deny` is refused with `PERMISSION_DENIED` over RPC, a read too, even in a fenced session that
-allows it; under `read-only` a non-read RPC call is refused even with a grant; under `ask-changes` or `all` it
-needs an ask or a valid grant. An `allow` rule is not a confirmation. RPC asks never save: an answer applies to
-that one call. A call's `signal` cancels a pending ask: the gate rejects the request it opened (found by the
-call's source id, which every RPC ask carries) so nothing stays on the person's screen, refuses at once, and a
-commit releases its plan instead of holding it until expiry.
+whose `effect` is `deny` is refused with `PERMISSION_DENIED` before the gate on every door, a read too, even in a
+session that allows it; under `read-only` a mutating RPC call (including a `commits` method whose class is `read`) is
+refused even with a grant; under `ask-changes` or `all` it needs an ask or a valid grant. An `effect: ask` read forces
+a fresh host ask through the evaluate hook even when a session's last rule says allow and even on the tool door, so
+confirmation is independent of the `read` class label. An `allow` rule is not a confirmation for a mutation. RPC asks
+never save: an answer applies to that one call. A call's `signal` cancels a pending ask: the gate rejects the request it
+opened (found by the call's source id, which every RPC ask carries) so nothing stays on the person's screen, refuses at
+once, and a commit releases its plan instead of holding it until expiry.
 
-A **non-read** method over RPC needs one of contract §8's two confirmations (LD-5):
+When the host supplies `authenticateInvocation(request)` through the capability factory below, the register uses only
+the returned session, agent and consumer; caller JSON `sessionID` and `consumer` are untrusted claims and are checked
+against the authenticated values, and bad or mismatched metadata refuses with `PERMISSION_DENIED`. On stock OpenCode,
+where no authenticator exists, RPC runs in the session named by the call and forces a fresh `ctx.permission.assert`
+ask on every change in that session; an allow rule cannot satisfy or skip it. The same fresh ask applies with an
+authenticator present for every change, sensitive ask read and metered read.
+
+A mutating method over RPC (any non-`read` class and any `commits` method, even one classed `read`) needs one of
+contract §8's two confirmations (LD-5):
 
 - a permission ask: a rule resolves to `ask`, the gate prompts; a client answers and the call proceeds or is refused;
   or
@@ -130,30 +144,105 @@ A **non-read** method over RPC needs one of contract §8's two confirmations (LD
   { "sessionID": "<session>", "input": { "planId": "<id>" }, "grant": "<compact token>", "consumer": "<consumer>" }
   ```
 
-  The register verifies it with `verifyGrant` (`./grant`): audience, consumer, capability `<name>.<method>`, the
-  action the method commits (or the method itself when it commits no action), account, manifest hash, exact input
-  digest, time window, `cfm`, and single use through the plugin's durable store.
+  The register verifies it with `verifyGrantProof` (`./grant`): audience, authenticated consumer, capability
+  `<name>.<method>`, the action the method commits, account, manifest hash, exact input digest, time window and `cfm`.
+  Single use and execution intent are then recorded atomically in the durable execution journal (see
+  [execution](execution.md)); a verified token cannot dispatch twice, and a consumed token stays spent. A direct
+  non-read RPC method without a plan is refused with `PERMISSION_DENIED` in every case, including with a grant: it
+  needs a preview and planned commit so there is one durable owner, replay record and status handle. A direct read grant
+  (optional or confirmation-sensitive read) hashes the actual input envelope, including optional `account` and
+  `intent`, while the handler still receives its schema input without those selectors. Its durable key uses the
+  host-authenticated stable operation id plus immutable caller/request identity, never mutable expiry or just the
+  input; exact input/targets binding is checked, changed bindings or duplicate uncertain outcomes refuse, distinct
+  operations need distinct ids, and a fresh grant for the same operation replays the stored result across expiry
+  renewals without re-dispatch.
 
-A non-read over RPC with only an allow rule is `PERMISSION_DENIED`, and its next step is final (see below). A
-saved "Always allow" from a tool door never confirms an RPC write: the register forces a fresh one-call ask (the
-`evaluate` hook turns a saved allow back into `ask`), or a valid grant is the confirmation. A tool door saves only
-`<account>:*` for its own method action, never a project-wide `*`.
+Every forced question (an `effect: "ask"` read, a `send`, `share`, `delete`, `admin` or `export` method, a spending
+method, a mutating method under `access: ask-changes`, and every RPC change) carries
+`metadata: { required: true, input: <concise bounded redacted summary> }` so OpenCode's auto-accept waits for the person,
+and passes no `save` so it never offers a saved answer. A change over RPC asks fresh in the session named by the call even when the session has an allow rule; a saved
+"Always allow" from a tool door never confirms an RPC write. The register forces a fresh one-call ask through the
+`evaluate` hook, matching both the call id and the session/action/resource scope so Code Mode's rewritten outer source
+id cannot skip it; a valid grant is the other confirmation. A tool door saves only `<account>:*` for its own method
+action, never a project-wide `*`.
 
-The plugin passes the verifier's wiring to `register` as its fourth argument:
+Every action commit carrying a grant, including an optional-confirmation read, enters the grant verifier under its
+method's rule; the grant is never ignored on the read path. A method with `effect: deny` is refused before any
+approval, grant or dispatch on every route. The plugin passes the verifier's grant wiring to `register` as its fourth
+argument, while the trusted host loader controls the actual registration callback through a private registrar closure
+created in the plugin bundle's own copy (see [execution](execution.md#host-owned-installation-across-many-plugins)):
 
 ```ts
-register(ctx, manifest, handlers, {
+// Host coordinator / trusted loader, in each loaded copy of the plugin's contract module, controls the registration callback:
+import { createHostExecution, openExecutionJournal } from "@we-the-rebel-alliance/plugin-contract/execution"
+import { createHostRegistration } from "@we-the-rebel-alliance/plugin-contract/register"
+
+const journal = openExecutionJournal({ path: "/var/lib/plugin-contract/execution.sqlite" })
+const hostExecution = createHostExecution({
+  journal,
+  async authorize(request) {
+    // Fresh server-side authority for request.sessionID / request.consumer / request.account and
+    // request.input (frozen actual input) / request.planId (when present):
+    // real principal, credential, non-access policyVersion, authority, authorityExpiresAt (epoch ms),
+    // non-empty immutable targets, stable authenticated operationId distinct from grant/session and, for a spending
+    // action, exact maxCostUsdMicros (whole USD micros).
+    // Return undefined to refuse. Do not read these from plugin options or caller input.
+    return grantFor(request)
+  },
+  // Spending actions also need the trusted independent host measurement capability here:
+  // measurementAvailable(request) for exact preflight availability and measure(request) for one complete
+  // measurement bound to the exact execution, plan, binding, approved bound and ceiling.
+})
+// The trusted loader controls the actual registration callback: it resolves the same module copy the plugin bundle
+// imports and calls that copy's registrar with the plugin's context, manifest and handlers. There is no install(ctx).
+// For a two-copy bundle, call the plugin copy's factory with the host's capability (a plain provider/callback object
+// crosses copies); do not put a token or provider on ctx or globalThis:
+const registrar = createHostRegistration({
+  execution: hostExecution,
+  authenticateInvocation(request) {
+    // Resolve from authenticated transport/session state, not from request.claimedSessionID/claimedConsumer.
+    return authenticatedInvocationFor(request)
+  },
+})
+const registration = await registrar.register(ctx, manifest, handlers, {
   grant: {
     keys: { keys: { host_2026_11: publicKeyPem } },
     audience: "@we-the-rebel-alliance/slack-plugin",
-    store: { consume: (claims) => storage.claim(claims.jti) },
   },
 })
 ```
 
-An app's commit carries that grant: `act` previews with the action's `plans: true` method and commits with exactly
-`{ planId }` plus the host-signed token for the commit method and that input. A plugin never calls `verifyGrant` itself;
-`register` verifies the envelope's grant whenever the fourth argument wires the keys, the audience and the store.
+RPC invocation metadata is host-authenticated before any permission check: the resolved `messageID` from
+`authenticateInvocation` (falling back to `msg_rpc` only when the host omits it) is used consistently for the host
+principal resolver, permission assertions and their approval source, execution authorization and the handler's call
+context. A host execution grant carrying explicit `revoked: true` is refused before preview, commit or direct dispatch
+and on the post-approval finalization recheck; a journal persistence throw while recording a dispatched outcome still
+returns the bounded reconciliation-only refusal with no retry instruction and preserves the durable dispatched marker.
+
+The capability is never placed in `options`, register wiring, an environment variable, a public symbol or a context
+property. `createHostRegistration` is bundle-specific: it closes over the capability privately and performs the actual
+registration callback itself. There is no public first-installer method on a context; public `register` never consults
+the context for authority, so a fresh context cannot self-elevate and ordinary plugin imports of public `register`
+refuse protected execution/RPC calls. A stock OpenCode loader does not provide a trusted capability callback (and has no
+authenticated RPC invocation metadata), so stock-host action/RPC routes fail closed; a managed host loader that controls
+plugin registration can call the registrar in each loaded copy (including two bundled copies of this library) with the
+same host-controlled capability object, whose journal/authorizer methods work across copies. One provider and one
+journal are shared by every registered plugin and the host action adapter. When the execution capability is present,
+`register` uses its journal and refuses a plugin-supplied `execution.journal` or `execution.path` that differs with
+`OPTIONS_INVALID`; without an execution capability every preview, commit and grant-bearing read fails closed with
+`PERMISSION_DENIED` before the handler runs (plain reads that create no execution still work). The provider must return
+a real principal, credential, policy revision, authority with absolute expiry, immutable non-empty targets and a
+host-authenticated stable operation id distinct from the grant/session for direct executions; any weaker or null field
+is refused, and authorization is rechecked after approval before dispatch. `executeAct` also passes frozen actual input
+and planId to its authenticator and rechecks after approval.
+
+An app's commit may carry that grant: `act` previews with the action's `plans: true` method and commits with exactly
+`{ planId }` plus the optional host-signed token for the commit method and that input; without a token on stock
+OpenCode the plugin's forced question in the commit session is the confirmation. A plugin never calls `verifyGrant` itself;
+`register` verifies the envelope's grant whenever the fourth argument wires the keys and audience; single use is recorded in the durable execution journal. When the host adapter shares the journal, the registered plugin's preview
+creates the plan as its durable owner (`"door"`), the adapter joins that exact plan without a duplicate insert, and the
+adapter's commit delegates to the plugin door rather than reserving or claiming twice. A plan owned by another
+execution route is refused by the plugin commit.
 
 ## Input, account and output
 
@@ -193,6 +282,19 @@ mints the `planId` itself with 128 random bits as base64url, copies the handler'
 (so neither the handler nor the public answer can change the stored plan), and publishes only
 `{ planId, method, output?, reaches?, changes?, cost?, trust? }`. It never reuses a live id. A stored plan is at most
 `PLAN_MAX_BYTES` (64 KB of JSON); an answer a copy cannot carry, or one over the cap, is `PLAN_INVALID` with a next step.
+For a spending action, the preview must answer a finite exact positive or zero monetary upper bound in `cost` in whole
+USD micros (`{ usd_micros: <non-negative integer> }` or exact `usd` that scales to whole micros); a missing, malformed
+or over-ceiling bound is refused before a plan is recorded. The trusted host execution provider must also supply
+independent measurement via `measure` and may supply `measurementAvailable`; missing capability or unavailable preflight
+measurement refuses before dispatch. The measurement must bind to the exact execution, plan, binding, approved preview
+bound, ceiling, attempt and epoch, be complete and exactly total its unique call measurements, and stay within both
+bounds. Handler-reported `usage` or `cost` is untrusted data and never authority; top-level `usage` is stripped after
+JSON normalization from stored, status, replay and public action output, including legacy rows and `toJSON` or own
+`__proto__` payloads, while nested `output.usage` remains provider payload. Missing, incomplete, ambiguous, stale or
+mismatched measurement, a non-JSON result, or over-bound measurement records `uncertain`, never `succeeded`, and no
+automatic retry runs. Pre-dispatch errors after claim use the fenced non-dispatch failure path; completion and fail
+errors are guarded and surfaced deterministically. A direct grant-bearing call to a method linked to a spending action
+is refused before the handler.
 
 **Put everything the commit will write into the preview fields the person sees.** `output`, `reaches`, `changes`,
 `cost` and `trust` are the confirmation; private plan data is only for what the preview cannot show, such as an opaque
@@ -202,15 +304,61 @@ review must not change what the commit writes.
 A `commits: "<plan>"` method accepts exactly `{ planId }` from that plan, with no `account`, and receives the plan
 handler's full answer as `call.plan`; its answer is checked against the handler's own output schema, and an app's `act`
 expects `{ output, trust }` and checks `output` against the action's `output`. The register stores each
-plan's account (and expiry, 15 minutes) in the plugin instance: a commit runs as that account, and its permission gate
-names that account. A `planId` commits through the method its plan named, and a repeated commit of a completed `planId`
-returns the first result idempotently without re-executing (`PLAN_USED` applies only while a commit is in flight or
-failed after starting); another method is `PLAN_INVALID`. A commit reserves the plan before its permission ask or
-grant check; a refusal releases it, and the handler's start consumes it, so a failed handler still uses the plan. A
-handler starts only when its reservation still holds a live plan; an expired plan refuses the call (`PLAN_INVALID`) and
-the handler does not run. An unknown or expired `planId` is `PLAN_INVALID`, and a `planId` from before a reload is
-unknown to the new plugin instance. A grant for a commit must name the plan's account; another account is
-`ACCOUNT_MISMATCH`. The handler's own input schema is not used for a commit.
+plan's account, logical binding, preview digest and expiry (15 minutes, capped by the bound authority) in the durable
+execution journal: a commit runs as that account under a fresh authenticated session and principal, and its permission
+gate names that account. A changed principal, consumer, account, target, policy or revoked authority requires a new
+preview. A `planId` commits through the method its plan named; a repeated commit of a completed `planId` returns the
+first stored result idempotently without re-executing, and after a reload the tombstone or stored result stays durable
+through the retention window. An in-flight or failed plan is `PLAN_USED`; an uncertain outcome is never retried or
+replaced automatically and stays `PLAN_USED` for further commits. A commit reserves the plan before its permission ask
+or grant check; a refusal before dispatch releases the reservation, and the handler's start consumes it. A stale
+reservation after restart fails without an effect; a started dispatch with no recorded completion becomes `uncertain`.
+Once dispatch started, a definitive failure option can never clear or downgrade the durable dispatched marker; the
+record is always `uncertain`. A post-dispatch exception returns bounded sanitised reconciliation guidance (no provider
+error text and no retry instruction), and the persisted failure is redacted and bounded. If journal persistence itself
+throws while recording the result or failure, every door still returns that bounded reconciliation-only refusal without
+retry and leaves the durable dispatched marker for recovery; explicit revocation during the post-approval finalization
+recheck refuses before dispatch and releases the reservation. A grant for a commit must
+name the plan's account; another account is `ACCOUNT_MISMATCH`. The handler's own input schema is not used for a
+commit.
+
+For a direct read execution approved by a grant, the durable lookup uses the host-authenticated stable operation id
+plus immutable caller/request identity, not mutable expiry or just the input. Exact input, targets, policy, authority,
+credential and caller identity bind the record: reusing the operation id with changed bindings or input/targets is
+refused, a revoked binding refuses before new dispatch or successful replay without spending a grant, an uncertain
+outcome is never retried or replaced, and a fresh grant for the same operation replays its stored result across
+authority/credential expiry renewals. Repeating a direct claim for an executing dispatched or uncertain operation,
+even with its original grant, returns `PLAN_USED` with non-retry reconciliation guidance and no fresh-grant advice;
+current caller, authority, target, credential, expiry and revocation checks still apply, and another principal sees
+only `PERMISSION_DENIED` without operation state or evidence. Planned executing or uncertain commits return the same
+reconciliation guidance through tools, RPC and the host adapter. Distinct intentionally approved identical operations need distinct authenticated
+operation ids; a missing operation id or one equal to the grant jti/session is refused. On upgrade, legacy direct
+records without an operation id are never matched to a new operation; unresolved or completed legacy attempts refuse a
+matching new direct dispatch, and existing rows recover honestly from their durable dispatched marker.
+
+The journal defaults to the host provider's shared journal when one is installed; in standalone mode it defaults to
+`<data root>/opencode/plugin-data/<name>/execution.sqlite`. There is no in-memory fallback. Pass `execution.journal` or
+`execution.path` only for standalone/durable storage without an installed provider (a mismatch with the provider journal
+is `OPTIONS_INVALID`), and set `execution.recover` to control startup fencing; it defaults true for a journal the
+register opens itself and false for a shared provider journal. A grant-backed claim binds its required receipt; dispatch
+fails closed if the receipt is missing or expired, and pruning keeps a receipt still referenced by an active record
+while never pruning an unresolved `uncertain` record by age. Status requires the bound credential and actor,
+credential and authority expiries to match and checks a fresh current clock on every path, including after dispatch; an
+expired binding withholds the result. A handler failure is redacted before it is persisted to the journal, and status
+returns only bounded failure fields (code at most 64 bytes, reason and next step at most 160 characters).
+
+A method with `effect: deny` is refused before any approval, grant or dispatch on every door, including tool, Code
+Mode and the host adapter. A non-read RPC method without a plan (`commits`) is refused with `PERMISSION_DENIED` before
+any gate, ask or grant verifier: it needs a preview and planned commit. Agent tool and Code Mode direct non-read
+writes without a plan are refused before any gate; the legitimate path through those doors is a preview and planned
+commit. Direct read grants remain valid and use the actual input envelope (including optional `account` and `intent`)
+for the grant digest and durable caller/request key. A read-class commit, every action commit (even when carried on an optional-confirmation read) and a metered or
+billed source read are confirmation-sensitive independently of any local action or preview shortcut: an allow rule
+never suffices, an `effect: ask` method asks freshly even on a preview, local effects never weaken a send/delete/write
+class or commit rule, and a local action grant still requires confirmation according to its method class and effect
+rules. Every action commit carrying a grant is verified under its action rule on RPC. A refused direct mutation runs no
+handler and spends no token. Host brokers and raw pass-through MCP tools are not run by this register; their host route
+must enforce the same deny, confirmation and duplicate-dispatch rules explicitly.
 
 ## Permissions on operations
 
@@ -218,6 +366,89 @@ The one gate asks the method's action `<name>.<method>` on `<alias>:<operation>`
 `<alias>:*` when the method declares none. Pass-through MCP tools keep their own `<server>_<tool>` access rules, one
 per alias, so a rule for `work` never reaches another alias's tools. A denied or rejected gate is
 `PERMISSION_DENIED`.
+
+## Vendor MCP tool guard
+
+`register` installs one shared guard for every declared `mcp:<tool>` and `mcp:*` row, and every undeclared tool on the
+plugin's own MCP servers, across every configured account alias (`serverOf`). It adds one
+`ctx.permission.hook("evaluate", ...)` and one `ctx.tool.transform`, and never replaces `ctx.permission.hook` or patches
+the host context.
+
+- The plugin's `access` level is enforced on the vendor tools even against a user `allow *` rule. Under `read-only`
+  every mutating MCP call is refused before it can run or ask. Under `ask-changes` every mutating MCP call asks afresh
+  with `metadata: { required: true, input: <bounded redacted summary> }` and no `save`.
+- A tool on the plugin's own MCP server that no declared `mcp:<tool>` or `mcp:*` row names follows the default rule:
+  under `read-only` it is refused before it can run or ask; under `all` or `ask-changes` it forces a fresh question per
+  call with `metadata: { required: true, input: <bounded redacted summary> }` and no `save`.
+- A declared `effect: deny` row is enforced inside `evaluate` as `event.effect = "deny"` unconditionally, including a
+  declared `mcp:*` row with `effect: "deny"`. A specific `mcp:<tool>` row overrides `mcp:*` for that tool.
+- Under `access: all`, a non-action MCP tool whose class is `send`, `share`, `delete`, `admin` or `export`, or whose
+  operation spends money through a spending action or a metered or billed source, forces one fresh question per call
+  through the tool transform: `metadata: { required: true, input: <bounded redacted summary> }` and no `save`. An
+  ordinary `class: write` tool without a spending operation follows the person's rules; its manifest `effect: ask`
+  keeps OpenCode's normal question with its `always` offer, and a user `allow *` lets it run. An explicit
+  `effect: ask` on a read row still forces a fresh question.
+- Every concurrent call receives its own forced question, including calls inside one Code Mode script. The guard
+  reference-counts forced scopes per session, action and resources, and each call runs with its own fresh approved
+  `call_<uuid>` id so the vendor tool's own internal assertion resolves without a second question. A declined question
+  runs nothing for that call and does not block another call's question.
+- An explicit local-machine plugin (`plugin.localMachine: true` in the manifest, or `localMachine: true` in register
+  wiring) follows the person's rules for ordinary local work: `export`, `delete`, `admin`, `write` and read rows do not
+  force. Only `send`, `share` and spending tools force a fresh question. The opt-in is never inferred from a missing
+  `accounts` block, so accountless plugins such as memory and browse still force their destructive tools. A wiring
+  `localMachine: false` turns the opt-in off.
+- An action-backed raw write tool is refused by default with a message naming the matching `action.preview` and
+  `action.commit` methods from `manifest.actions`. Only a commit's fresh inner `call_<uuid>` registered with
+  `createMcpActionAllowance` passes. Pass the allowance through `register` wiring as `mcpGuard` or `mcpAllowance`:
+
+```ts
+import { createMcpActionAllowance, register } from "@we-the-rebel-alliance/plugin-contract/register"
+
+const allowance = createMcpActionAllowance({
+  plugin: manifest.plugin.name,
+  aliases: ["default", "work"],
+  manifest,
+  routes: {
+    PostComment: "linear.comment",
+  },
+})
+const registration = await register(ctx, manifest, handlers, { mcpGuard: allowance })
+// Inside the commit, before calling the vendor tool through its executor:
+const innerId = `call_${randomUUID()}`
+const release = allowance.dispatch(innerId, "linear-work_PostComment")
+try {
+  await tool.execute(input, { ...call, id: innerId })
+} finally {
+  release()
+}
+```
+
+A route value can be a guidance sentence or `{ plan, commit }`, as well as a manifest action id string when `manifest`
+is supplied. `createMcpActionAllowance` records the allowance in a process-wide shared registry, so inner calls pass
+across bundle copies; `register` wiring also accepts `mcpAllowance: allowance`, and `mcpGuard.actions` accepts the
+allowance options directly.
+- A plugin may pass `classifyMcpCall` on `register` wiring or inside `mcpGuard`:
+  `(toolName: string, input: unknown) => MethodClass | { class?: MethodClass; forced?: boolean } | undefined`. The guard
+  calls it per call in both the evaluate hook and the tool transform. A `read` classification runs without a forced
+  question (normal OpenCode rules still apply); a forced classification asks once and then runs the original tool with a
+  fresh approved call id. Browse uses this to make `tabs` list/new, `screenshot`, and `recording` status/stop reads,
+  while `tabs` close, uploads, exports, deletions and `eval` ask once.
+- Once a plugin's own method has been approved (a read or a commit), the handler runs inside a method allowance scope.
+  A non-action vendor MCP call the handler makes through its executor runs under that scope without a second or third
+  question. Action-backed raw writes still require the commit's explicit `createMcpActionAllowance` token.
+- The same forced non-action tool also becomes `ask` inside `evaluate` when a raw `ctx.permission.assert` reaches it
+  without the tool transform. On OpenCode 2.6.7 `PermissionEvaluation` has `sessionID`, optional `agent`, `action`,
+  `resources`, optional `metadata`, optional `source`, `effect` and optional `message`. The guard can change `effect`
+  and `message`, and can mutate an existing `metadata` object in place; it has no `save` field. The transform is
+  therefore the path that supplies required metadata and suppresses `save` for every direct and Code Mode tool call.
+  A raw assertion that passes no metadata requests no metadata, and a raw assertion that passes `save` keeps it.
+
+The register's own method doors (`tools.ts`) apply the same access levels: `read-only` refuses every mutating method
+before the gate; `ask-changes` forces a fresh question for every mutating method; under `all`, `send`, `share`,
+`delete`, `admin`, `export` and spending methods force, as do declared plugin methods with `effect: ask` or a
+non-`local` action commit effect. A free `plans: true` preview stays free unless it declares `effect: ask`. A raw
+vendor `mcp:` `class: write` row with `effect: ask` follows the person's rules and keeps OpenCode's normal question with
+`always`.
 
 ## Errors
 
@@ -279,7 +510,7 @@ answers:
 |---|---|
 | `plugin.read@1` | a read returned |
 | `plugin.plan@1` | a planning call returned a plan |
-| `plugin.commit@1` | a commit, or another non-read method, ran |
+| `plugin.commit@1` | a commit (including a read-class `commits` method) or another mutating method ran; it also writes `audit.record@1` and enforces spool writability |
 | `plugin.refused@1` | the call did not return, with the contract code that refused it |
 
 The event carries the method, its class and effect, the resolved account alias (`unknown` when the call was refused
@@ -312,9 +543,9 @@ const registration = await register(ctx, manifest, handlers, {
 })
 ```
 
-## OpenCode 2.6.6 types
+## OpenCode 2.6.7 types
 
-The register uses only the public plugin context (`@opencode/plugin` 2.6.6): `Plugin.Context.agent`, `.tool`, `.rpc`,
+The register uses only the public plugin context (`@opencode/plugin` 2.6.7): `Plugin.Context.agent`, `.tool`, `.rpc`,
 `.session`, `.permission` and `.options` (`dist/promise/plugin.d.ts`); `setup` returns a cleanup function or nothing. The structural declarations in
 `src/register/*.ts` keep those types out of the published `.d.ts`; the compile-time checks name the host types. The tool
 registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise/tool.d.ts`,
@@ -327,8 +558,11 @@ registration follows `ToolEditor.add` and `Tool.Options.codemode` (`dist/promise
 | Export | Does |
 |---|---|
 | `register` | doors 1 to 3 from one handler table, a manifest and the optional grant wiring; the registration carries the bus writer |
-| `assertHost`, `HostContext` | the host gate: `ctx.app.version` against the manifest's range, refusing `HOST_UNTESTED` |
-| `RegisterContext`, `RegisterWiring`, `Registration`, `GrantWiring`, `HostPrincipalSource`, `TelemetryWiring`, `TelemetryFailClosed`, `AllowedBy`, `CallTrace` | the context it takes, host-asserted principal source, grant and telemetry wiring, call trace state and registration result |
+| `createMcpActionAllowance`, `McpActionAllowance`, `McpActionAllowanceOptions`, `McpActionRoute`, `McpActionRouteInput`, `McpCallClassification`, `McpCallClassifier`, `McpGuardWiring` | the shared vendor MCP guard action-backed allowance helper, per-call classifier, its route types and its register wiring; `register` installs the guard for declared `mcp:` rows and undeclared tools on the plugin's own MCP servers |
+| `createHostRegistration`, `HostRegistration` | bundle-specific factory for a trusted host loader: returns a private registrar closure bound to the host-controlled capability; the loader controls the actual registration callback, with no public context install/plugin option/public symbol/provider access |
+| `HostCapability`, `HostInvocationRequest`, `HostInvocationMetadata` | the host-controlled execution provider plus RPC invocation authenticator, its claimed-input request, and the authenticated session/agent/consumer metadata used instead of caller JSON |
+| `assertHost`, `hostTestStatus`, `hostInRange`, `missingHostApis`, `HostContext`, `HostTestStatus` | the host gate: required API check, truthful tested/untested status, and the exact supported-release predicate |
+| `RegisterContext`, `RegisterWiring`, `Registration`, `GrantWiring`, `ExecutionWiring`, `HostPrincipalSource`, `TelemetryWiring`, `TelemetryFailClosed`, `AllowedBy`, `CallTrace` | the context it takes, host-asserted principal source, grant, execution, telemetry, `mcpGuard` and `mcpAllowance` wiring, call trace state and registration result |
 | `methodEntries`, `Door`, `HandlerTable`, `MethodCall`, `MethodEntry`, `MethodHandler` | the handler table and one call's context: `account`, `traceparent`, `tracestate`, `bus` and `unguardedAgents()` |
 | `COMMIT_INPUT`, `PLAN_OUTPUT`, `PLAN_MAX_BYTES` | the shapes a planning method answers and a commit takes, and the most bytes of JSON a stored plan may take |
 | `refusal`, `refusalOf`, `RegisterError`, `Refusal` | a handler's own refusal, in the contract's form |

@@ -4,8 +4,8 @@ import { type ActGrant, type ActPhase } from "./access.js";
 import { type ReadHost } from "./read.js";
 export type { ReadFailure } from "./internal/failure.js";
 export type { ActGrant, ActPhase } from "./access.js";
-/** What a project's host does for `act`: the same host as `read`, whose call may carry a commit's grant. */
-export type ActHost = ReadHost;
+/** What a project's host does for `act`: the session, status and RPC call parts of a read host. */
+export type ActHost = Pick<ReadHost, "openSession" | "status" | "call">;
 /** One preview or commit of an act. */
 export interface ActRequest {
     readonly installed: InstalledManifest;
@@ -17,8 +17,10 @@ export interface ActRequest {
     readonly input?: Readonly<Record<string, unknown>>;
     /** Commit only: the `planId` the preview answered. */
     readonly planId?: string;
-    /** Commit only: the host-signed action grant `register` verifies. */
+    /** Commit only: an optional host-signed action grant `register` verifies; absent on stock OpenCode. */
     readonly grantToken?: string;
+    /** Optional summary of the previewed changes, used in the descriptive commit session title. */
+    readonly changes?: readonly string[];
     /** Optional W3C traceparent propagated onto the host call. */
     readonly traceparent?: string;
     /** Optional W3C tracestate carried alongside `traceparent`. */

@@ -80,6 +80,9 @@ export interface GrantRequest {
   readonly maxLifetimeSec?: number
 }
 
+/** Everything the plugin needs to verify a grant except the store that spends it. */
+export type GrantProofRequest = Omit<GrantRequest, "store">
+
 /** Every way a grant can be refused. Each one is a test in `test/grant.test.ts`, and each maps to `GRANT_INVALID`. */
 export type GrantCode =
   | "GRANT_REQUEST_INVALID"
@@ -166,7 +169,7 @@ interface NormalizedRequest {
   readonly scope: GrantScope
   readonly manifest: string
   readonly now: number
-  readonly store: GrantStore
+  readonly store: GrantStore | undefined
   readonly clockSkewSec: number
   readonly maxLifetimeSec: number
 }
@@ -191,7 +194,7 @@ function requestInvalid(reason: string): CheckedRequest {
  * and it is refused with `GRANT_REQUEST_INVALID`. The requested action's policy is checked here too, so a disallowed
  * action costs no cryptography and no store write.
  */
-function normalizeRequest(request: GrantRequest): CheckedRequest {
+function normalizeRequest(request: GrantProofRequest & { readonly store?: GrantStore | undefined }, requireStore: boolean): CheckedRequest {
   if (!isPlainObject(request)) return requestInvalid("the request is not an object")
   const record = request as unknown as Record<string, unknown>
 
@@ -235,7 +238,8 @@ function normalizeRequest(request: GrantRequest): CheckedRequest {
   if (typeof now !== "number" || !Number.isFinite(now) || now < 0) return requestInvalid("the current time is not a number of seconds")
 
   const store = record["store"]
-  if (typeof store !== "object" || store === null || typeof (store as GrantStore).consume !== "function") return requestInvalid("the request has no store")
+  if (requireStore && (typeof store !== "object" || store === null || typeof (store as GrantStore).consume !== "function")) return requestInvalid("the request has no store")
+  if (!requireStore && store !== undefined && (typeof store !== "object" || store === null || typeof (store as GrantStore).consume !== "function")) return requestInvalid("the request has no store")
 
   const skew = record["clockSkewSec"]
   const clockSkewSec = skew === undefined ? DEFAULT_CLOCK_SKEW_SEC : skew
@@ -264,7 +268,7 @@ function normalizeRequest(request: GrantRequest): CheckedRequest {
       scope,
       manifest: record["manifest"] as string,
       now,
-      store: store as GrantStore,
+      store: store as GrantStore | undefined,
       clockSkewSec,
       maxLifetimeSec,
     },
@@ -290,7 +294,20 @@ function normalizeRequest(request: GrantRequest): CheckedRequest {
  * first time.
  */
 export async function verifyGrant(request: GrantRequest): Promise<GrantOutcome> {
-  const checked = normalizeRequest(request)
+  return verify(request, true)
+}
+
+/**
+ * Verifies every grant binding, the time window, the input digest and the confirmation rule without spending the
+ * grant. A door that records its own execution intent atomically with single use calls this, then claims the verified
+ * claims' `jti` in the same durable transaction as its execution record. A refusal writes nothing anywhere.
+ */
+export async function verifyGrantProof(request: GrantProofRequest): Promise<GrantOutcome> {
+  return verify(request, false)
+}
+
+async function verify(request: GrantProofRequest & { readonly store?: GrantStore | undefined }, requireStore: boolean): Promise<GrantOutcome> {
+  const checked = normalizeRequest(request, requireStore)
   if (!checked.ok) return failure(checked.code, checked.reason)
   const value = checked.value
 
@@ -345,14 +362,18 @@ export async function verifyGrant(request: GrantRequest): Promise<GrantOutcome> 
   }
 
   const verified: GrantClaims = { ...claims, ...(read.confirmation === "confirmed" ? { cfm: true } : {}) }
-  let firstUse: unknown
-  try {
-    firstUse = await value.store.consume(verified)
-  } catch {
-    return failure("GRANT_STORE_UNAVAILABLE", "the grant store could not record the grant")
+  if (requireStore) {
+    const store = value.store
+    if (store === undefined) return failure("GRANT_REQUEST_INVALID", "the request has no store")
+    let firstUse: unknown
+    try {
+      firstUse = await store.consume(verified)
+    } catch {
+      return failure("GRANT_STORE_UNAVAILABLE", "the grant store could not record the grant")
+    }
+    if (firstUse === false) return failure("GRANT_REPLAYED", "the grant has already been used")
+    if (firstUse !== true) return failure("GRANT_STORE_UNAVAILABLE", "the grant store answered something other than true or false")
   }
-  if (firstUse === false) return failure("GRANT_REPLAYED", "the grant has already been used")
-  if (firstUse !== true) return failure("GRANT_STORE_UNAVAILABLE", "the grant store answered something other than true or false")
 
   return { ok: true, kid, claims: verified }
 }

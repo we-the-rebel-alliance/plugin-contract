@@ -13,15 +13,17 @@ import { dirname, join } from "node:path"
 import { ERROR_CODES, EVENT_KINDS, FACT_TYPES, isEventKindIn } from "../internal/events.ts"
 import { inlineOutputSchema, isExtensionOutput, isOutputName } from "../outputs.ts"
 import type { Checked, Validator } from "../internal/checked.ts"
+import { costSchema } from "../internal/cost.ts"
 import { paramSchemaProblems } from "../internal/param-schema.ts"
+import { surrogateProblem } from "../grant/text.ts"
 import { canonicalJson, manifestHash } from "./canonical.ts"
 import { URL_SCHEMES_MAX, urlSchemeProblem } from "./url-schemes.ts"
 import {
   ACTION_EFFECTS,
+  ACTION_EVENT_FIELDS,
   ACCOUNT_MECHANISMS,
   AUDIENCE_NAME,
   AUDIENCES_LIMIT,
-  COST_CLASSES,
   DETAIL_FIELDS,
   ERROR_SURFACES,
   EXTENSION_KEY,
@@ -33,6 +35,7 @@ import {
   METHOD_EFFECTS,
   OPENCODE_RANGE,
   PLUGIN_NAME,
+  SCOPE_KEY_KINDS,
   SERVICE_CAPABILITIES,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_ID_MAX,
@@ -61,6 +64,34 @@ const SOURCE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/
 const SOURCE_PREFIX = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/
 const SCOPE_KEY = /^[a-z][a-z0-9_]{0,31}$/
 const OPERATION = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/
+const CONTROL_TEXT = /[\u0000-\u001f\u007f-\u009f]/
+/** A short contract sentence or label: non-empty, bounded, no control character and well-formed Unicode. */
+const contractText = (max: number, what: string) =>
+  z.string().min(1).max(max).refine((value) => !CONTROL_TEXT.test(value) && surrogateProblem(value) === undefined, {
+    error: `${what} must be well-formed text without control characters`,
+  })
+const jsonScalar = (value: unknown): boolean => value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number"
+/** Why a JSON value is an empty restriction, or nothing. Mirrors the read policy's runtime rule for defaults. */
+function emptyJsonValueProblem(value: unknown, where: string): string | undefined {
+  if (typeof value === "string") return value.length === 0 ? `${where} must not be empty` : undefined
+  if (Array.isArray(value)) {
+    if (value.length === 0) return `${where} must not be empty`
+    for (let index = 0; index < value.length; index++) {
+      const problem = emptyJsonValueProblem(value[index], `${where}[${index}]`)
+      if (problem !== undefined) return problem
+    }
+    return undefined
+  }
+  if (plain(value)) {
+    const keys = Object.keys(value)
+    if (keys.length === 0) return `${where} must not be empty`
+    for (const key of keys) {
+      const problem = emptyJsonValueProblem(value[key], `${where}.${key}`)
+      if (problem !== undefined) return problem
+    }
+  }
+  return undefined
+}
 const HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 const SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/
 /**
@@ -77,7 +108,6 @@ const ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/
 const FILE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.md$/
 const CATALOGUE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.json$/
 const SHA256_HEX = /^[0-9a-f]{64}$/
-const PRICE_PER = /^[a-z][a-z0-9-]{0,31}$/
 const ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/
 const PROFILE_REF = "#/options/properties/accounts/additionalProperties"
 
@@ -111,6 +141,7 @@ const plugin = z
     vendor,
     icons: z.array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
     host,
+    localMachine: z.literal(true).optional().describe("Explicit local-machine opt-in: ordinary local tools follow the person's rules, and only send, share and spending tools force a fresh question."),
   })
   .describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.")
 
@@ -221,36 +252,103 @@ const serviceName = z
   .regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" })
   .describe("An identity service a source's actor ids belong to, such as slack or google.")
 
-const price = z.strictObject({
-  per: z.string().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
-  usd: z.number().finite().nonnegative(),
-})
+const cost = costSchema
 
-const cost = z
+const scopeKeyName = z.string().regex(SCOPE_KEY, { error: "must be a lowercase scope key such as channels" })
+const scopeCardinality = z
   .strictObject({
-    class: z.enum(COST_CLASSES),
-    units: z.array(price).min(1).optional(),
+    min: z.number().int().min(1).optional().describe("The fewest values a restriction may hold."),
+    max: z.number().int().min(1).optional().describe("The most values a restriction may hold."),
   })
   .superRefine((value, context) => {
-    if (value.class === "free" && value.units !== undefined) context.addIssue({ code: "custom", path: ["units"], message: "a free source states no price units" })
-    if (value.class !== "free" && value.units === undefined) context.addIssue({ code: "custom", path: ["units"], message: `a ${value.class} source must state its price units` })
+    if (value.min !== undefined && value.max !== undefined && value.min > value.max) {
+      context.addIssue({ code: "custom", path: ["min"], message: "min is greater than max" })
+    }
   })
-  .describe("What one read costs. A billed or metered source states its price units.")
-
+  .describe("Published cardinality bounds for a set or array restriction.")
+const scopeKeyDescriptor = z
+  .strictObject({
+    key: scopeKeyName,
+    kind: z.enum(SCOPE_KEY_KINDS).describe("set: a list of exact strings; scalar: one JSON scalar; opaque: an exact JSON value."),
+    independent: z.boolean().optional().describe("Only on a set: true allows a request subset within the granted set. Default false."),
+    dynamic: z.boolean().optional().describe("True when membership can change over time; dynamic dimensions require exact equality. Default false."),
+    cardinality: scopeCardinality.optional(),
+    default: z.unknown().optional().describe("Published default value. Omission still inherits the grant."),
+    describe: contractText(200, "describe"),
+  })
+  .superRefine((value, context) => {
+    if (value.kind !== "set" && value.independent === true) {
+      context.addIssue({ code: "custom", path: ["independent"], message: "independent is only declared on a set key" })
+    }
+    if (value.cardinality !== undefined && value.kind === "scalar") {
+      context.addIssue({ code: "custom", path: ["cardinality"], message: "cardinality is not supported on a scalar key" })
+    }
+    if (value.default !== undefined) {
+      const fallback = value.default
+      const min = value.cardinality?.min
+      const max = value.cardinality?.max
+      if (value.kind === "set") {
+        if (!Array.isArray(fallback) || fallback.length === 0) {
+          context.addIssue({ code: "custom", path: ["default"], message: "default must be a non-empty list of strings for a set key" })
+        } else {
+          const items: string[] = []
+          let valid = true
+          for (const [index, item] of fallback.entries()) {
+            if (typeof item !== "string" || item.length === 0 || item.length > 200 || CONTROL_TEXT.test(item) || surrogateProblem(item) !== undefined) {
+              context.addIssue({ code: "custom", path: ["default", index], message: "default items must be non-empty well-formed strings of at most 200 characters" })
+              valid = false
+            } else {
+              items.push(item)
+            }
+          }
+          if (valid) {
+            const count = new Set(items).size
+            if (min !== undefined && count < min) context.addIssue({ code: "custom", path: ["default"], message: `default has ${count} values, under the declared minimum ${min}` })
+            if (max !== undefined && count > max) context.addIssue({ code: "custom", path: ["default"], message: `default has ${count} values, over the declared maximum ${max}` })
+          }
+        }
+      } else if (value.kind === "scalar") {
+        if (!jsonScalar(fallback)) context.addIssue({ code: "custom", path: ["default"], message: "default must be a JSON scalar for a scalar key" })
+        else if (typeof fallback === "string") {
+          if (fallback.length === 0) context.addIssue({ code: "custom", path: ["default"], message: "default must not be empty for a scalar key" })
+          else if (fallback.length > 200 || CONTROL_TEXT.test(fallback) || surrogateProblem(fallback) !== undefined) {
+            context.addIssue({ code: "custom", path: ["default"], message: "default must be well-formed text of at most 200 characters for a scalar key" })
+          }
+        }
+      } else if (value.kind === "opaque") {
+        const empty = emptyJsonValueProblem(fallback, "default")
+        if (empty !== undefined) context.addIssue({ code: "custom", path: ["default"], message: empty })
+        if (value.cardinality !== undefined && !Array.isArray(fallback)) {
+          context.addIssue({ code: "custom", path: ["default"], message: "default must be an array when an opaque key declares cardinality" })
+        }
+        if (Array.isArray(fallback)) {
+          if (min !== undefined && fallback.length < min) context.addIssue({ code: "custom", path: ["default"], message: `default has ${fallback.length} values, under the declared minimum ${min}` })
+          if (max !== undefined && fallback.length > max) context.addIssue({ code: "custom", path: ["default"], message: `default has ${fallback.length} values, over the declared maximum ${max}` })
+        }
+      }
+    }
+  })
+  .describe("One declared scope key: its normalisation, cardinality, default and meaning.")
+const scopeKey = z.union([scopeKeyName, scopeKeyDescriptor]).describe("A bare scope key name (exact non-independent set) or a strict descriptor.")
 const scope = z
   .strictObject({
     keys: z
-      .array(z.string().regex(SCOPE_KEY, { error: "must be a lowercase scope key such as channels" }))
+      .array(scopeKey)
       .min(1)
-      .describe("The keys a person confirms: labels, channels, repositories."),
-    describe: z.string().min(1).max(200),
+      .describe("The keys a person confirms: labels, channels, repositories. A bare name is an exact non-independent set."),
+    describe: contractText(200, "scope describe"),
     suggest: z
       .strictObject({ method: methodName, operations: z.array(z.string().regex(OPERATION)).min(1).optional() })
       .describe("The read-only method that lists the values a person may pick.")
       .optional(),
   })
   .superRefine((value, context) => {
-    if (new Set(value.keys).size !== value.keys.length) context.addIssue({ code: "custom", path: ["keys"], message: "must not repeat a key" })
+    const seen = new Set<string>()
+    for (const [index, entry] of value.keys.entries()) {
+      const key = typeof entry === "string" ? entry : entry.key
+      if (seen.has(key)) context.addIssue({ code: "custom", path: ["keys", index], message: `"${key}" is declared twice` })
+      seen.add(key)
+    }
   })
   .describe("What a person confirms at consent.")
 
@@ -322,14 +420,25 @@ const eventsSource = z
   })
   .describe("An events source: append-only items read with a cursor.")
 
+const paramBinding = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("scope"), key: scopeKeyName.describe("A scope key the source declares.") }),
+    z.strictObject({ kind: z.literal("trusted") }),
+    z.strictObject({
+      kind: z.literal("authority"),
+      capability: contractText(100, "capability").describe("The host-verified capability this param requires."),
+    }),
+  ])
+  .describe("How a read-time param is authorised: a granted scope key, trusted host resolution, or a host-verified capability.")
 const paramSpec = z
   .looseObject({
+    binding: paramBinding.optional().describe("Published binding for this param. Absent only when relative: true or me: true implies trusted."),
     relative: z.boolean().optional().describe("The param resolves a relative time or a window at read time."),
     me: z.boolean().optional().describe("The param may be $me, the signed-in account."),
     required: z.union([z.boolean(), z.array(z.string())]).optional().describe("True when every read must supply it; a JSON Schema required list is part of the schema."),
-    describe: z.string().min(1).max(200).optional().describe("The sentence a person reads for this param."),
+    describe: contractText(200, "param describe").optional().describe("The sentence a person reads for this param."),
   })
-  .describe("One param: a JSON Schema 2020-12 with optional annotations beside it.")
+  .describe("One param: a JSON Schema 2020-12 with optional annotations and a binding beside it.")
 
 const snapshotSource = z
   .strictObject({
@@ -356,25 +465,84 @@ const snapshotSource = z
     }
     if (value.signals !== undefined && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" })
     if (value.details !== undefined) context.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" })
+    const scopeKeys = new Set((value.scope?.keys ?? []).map((entry) => (typeof entry === "string" ? entry : entry.key)))
+    for (const [name, spec] of Object.entries(value.params ?? {})) {
+      const relative = spec.relative === true
+      const me = spec.me === true
+      const binding = spec.binding
+      const rawDefault = (spec as Record<string, unknown>)["default"]
+      if (me && Object.hasOwn(spec, "default") && rawDefault !== "$me") {
+        context.addIssue({ code: "custom", path: ["params", name, "default"], message: 'a me: true param default must be "$me" so it maps to the trusted signed-in owner' })
+      }
+      if (binding === undefined) {
+        if (!relative && !me) {
+          context.addIssue({ code: "custom", path: ["params", name, "binding"], message: "a param needs a binding; only relative: true or me: true implies trusted" })
+        }
+        continue
+      }
+      if (binding.kind === "scope") {
+        if (!scopeKeys.has(binding.key)) {
+          context.addIssue({ code: "custom", path: ["params", name, "binding", "key"], message: "must name a scope key this source declares" })
+        }
+      } else if (binding.kind === "trusted") {
+        if (!relative && !me) {
+          context.addIssue({ code: "custom", path: ["params", name, "binding"], message: "a trusted binding requires relative: true or me: true" })
+        }
+      }
+      if ((relative || me) && binding.kind !== "trusted") {
+        context.addIssue({ code: "custom", path: ["params", name, "binding"], message: "conflicts with relative/me; a relative or $me param uses the trusted binding" })
+      }
+    }
   })
   .describe("A snapshot source: the latest state, read on demand.")
 
 const source = z.discriminatedUnion("kind", [eventsSource, snapshotSource]).describe("A source: an events feed or a snapshot.")
 
+const eventKind = z
+  .string()
+  .refine((value) => (EVENT_KINDS as readonly string[]).includes(value) || /^x-[a-z][a-z0-9-]{0,31}\/[a-z][a-z0-9-]{0,31}$/.test(value), {
+    error: `must be one of ${EVENT_KINDS.join(", ")}, or x-<plugin>/<kind>`,
+  })
+const actionEventField = z.union([
+  z.enum(ACTION_EVENT_FIELDS),
+  z.string().regex(/^ids\.[a-zA-Z][a-zA-Z0-9_]{0,63}$/, { error: "must be one of the event fields, or ids.<key> with a lowercase or camelCase key of at most 64 characters" }),
+])
+
 const actionEventBinding = z
   .strictObject({
     kind: z
-      .string()
-      .refine((value) => (EVENT_KINDS as readonly string[]).includes(value) || /^x-[a-z][a-z0-9-]{0,31}\/[a-z][a-z0-9-]{0,31}$/.test(value), {
-        error: `must be one of ${EVENT_KINDS.join(", ")}, or x-<plugin>/<kind>`,
-      })
-      .describe("The event kind that fills the action's input."),
+      .union([eventKind, z.array(eventKind).min(1).max(32)])
+      .optional()
+      .describe("The event kind, or a list of specific event kinds, that fills the action's input."),
+    kinds: z
+      .array(eventKind)
+      .min(1)
+      .max(32)
+      .optional()
+      .describe("One or more specific event kinds that fill the action's input."),
     input: z
-      .record(z.string().min(1).max(128), z.enum(DETAIL_FIELDS))
+      .record(z.string().min(1).max(128), actionEventField)
       .refine((value) => Object.keys(value).length > 0, { error: "must name at least one input field" })
       .describe("The action input's fields, each mapped to the event field it comes from."),
+    promptField: z
+      .string()
+      .min(1)
+      .max(128)
+      .optional()
+      .describe("The action input property for the person's own words; it is not filled from the event."),
   })
-  .describe("An event kind and the action input fields it fills.")
+  .superRefine((value, context) => {
+    if (value.kind === undefined && value.kinds === undefined) {
+      context.addIssue({ code: "custom", path: ["kind"], message: "must declare kind or kinds" })
+    }
+    if (Array.isArray(value.kind) && new Set(value.kind).size !== value.kind.length) {
+      context.addIssue({ code: "custom", path: ["kind"], message: "must not repeat an event kind" })
+    }
+    if (value.kinds !== undefined && new Set(value.kinds).size !== value.kinds.length) {
+      context.addIssue({ code: "custom", path: ["kinds"], message: "must not repeat an event kind" })
+    }
+  })
+  .describe("An event kind or kinds and the action input fields they fill.")
 
 const actionAppliesTo = z
   .strictObject({
@@ -535,7 +703,7 @@ const serviceInfoField = z
   .describe("Host-neutral service-embedding declaration. Absent: the plugin is not a host-embedded service plugin.")
 
 /**
- * OpenCode 2.6.6's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
+ * OpenCode 2.6.7's tool-name normalisation (`core/src/tool/runtime.ts:300`): every character outside letters, digits,
  * `_` and `-` becomes `_`. Two MCP tool names that normalise to the same effective action would collide on the host, so
  * a manifest refuses both, at both declared names. The comparison folds case because OpenCode's permission matcher is
  * case-insensitive on Windows (`core/src/util/wildcard.ts`; the installed `chunks/model-resolver-rv14dqc6.js:17` adds
@@ -891,6 +1059,41 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
           }
         }
       }
+      const actionInput = asObject(item["input"])
+      const inputProperties = actionInput === undefined ? undefined : asObject(actionInput["properties"])
+      for (const [eventIndex, binding] of objectList(appliesTo["events"]).entries()) {
+        const kinds: string[] = []
+        const kind = binding["kind"]
+        if (typeof kind === "string") kinds.push(kind)
+        else if (Array.isArray(kind)) for (const value of kind) if (typeof value === "string") kinds.push(value)
+        if (Array.isArray(binding["kinds"])) for (const value of binding["kinds"]) if (typeof value === "string") kinds.push(value)
+        for (const kindValue of kinds) {
+          if (kindValue.startsWith("x-") && name !== undefined && !kindValue.startsWith(`x-${name}/`)) {
+            issue(["actions", index, "appliesTo", "events", eventIndex, "kind"], `an extension kind must begin with x-${name}/`)
+          }
+        }
+        const mapped = asObject(binding["input"]) ?? {}
+        const genericInput = inputProperties === undefined && actionInput?.["additionalProperties"] !== false
+        for (const field of Object.keys(mapped)) {
+          if (inputProperties !== undefined ? !Object.hasOwn(inputProperties, field) : !genericInput) {
+            issue(["actions", index, "appliesTo", "events", eventIndex, "input", field], `"${field}" is not a declared property of the action's input schema`)
+          }
+        }
+        const promptField = binding["promptField"]
+        if (typeof promptField === "string") {
+          const property = inputProperties === undefined ? undefined : asObject(inputProperties[promptField])
+          if (property === undefined) {
+            issue(["actions", index, "appliesTo", "events", eventIndex, "promptField"], `"${promptField}" is not a property of the action's input schema`)
+          } else {
+            const type = property["type"]
+            const isString = type === "string" || (Array.isArray(type) && type.includes("string"))
+            if (!isString) issue(["actions", index, "appliesTo", "events", eventIndex, "promptField"], `"${promptField}" must be a string input field for the person's own words`)
+          }
+          if (Object.hasOwn(mapped, promptField)) {
+            issue(["actions", index, "appliesTo", "events", eventIndex, "promptField"], `"${promptField}" cannot also be filled from the event`)
+          }
+        }
+      }
     }
   }
   return problems
@@ -976,13 +1179,29 @@ function rawValueProblems(value: unknown, path: (string | number)[] = [], active
 /** The manifest's problems from a zod error, paths rooted at `capabilities`. */
 function problemsOf(error: z.ZodError): string[] {
   const problems: string[] = []
-  for (const issue of error.issues) {
-    if (issue.code === "unrecognized_keys") {
-      for (const key of issue.keys) problems.push(`capabilities${pathText([...issue.path, key])}: is not a key the manifest defines; app-only hints use x-<app>`)
-      continue
+  const collect = (issues: readonly z.core.$ZodIssue[], base: readonly PropertyKey[]): void => {
+    for (const issue of issues) {
+      if (issue.code === "unrecognized_keys") {
+        for (const key of issue.keys) problems.push(`capabilities${pathText([...base, ...issue.path, key])}: is not a key the manifest defines; app-only hints use x-<app>`)
+        continue
+      }
+      if (issue.code === "invalid_union" && Array.isArray(issue.errors)) {
+        const branches = issue.errors.map((branch) => {
+          const list = branch as readonly z.core.$ZodIssue[]
+          const deepest = list.reduce((max, nested) => Math.max(max, nested.path.length + (nested.code === "unrecognized_keys" ? 1 : 0)), 0)
+          const specific = list.some((nested) => nested.code !== "invalid_type" && nested.code !== "invalid_union")
+          return { list, score: deepest * 2 + (specific ? 1 : 0) }
+        })
+        const best = branches.reduce((found, branch) => (branch.score > found.score ? branch : found), { list: [] as readonly z.core.$ZodIssue[], score: -1 })
+        if (best.list.length > 0 && best.score > 0) {
+          collect(best.list, [...base, ...issue.path])
+          continue
+        }
+      }
+      problems.push(`capabilities${pathText([...base, ...issue.path])}: ${issue.message}`)
     }
-    problems.push(`capabilities${pathText(issue.path)}: ${issue.message}`)
   }
+  collect(error.issues, [])
   return problems
 }
 

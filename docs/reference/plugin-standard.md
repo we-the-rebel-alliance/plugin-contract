@@ -35,7 +35,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
    use Y"), and only where agents could mix them up.
 4. **A fixed-context budget:**
    - the namespace line is at most 400 characters;
-   - each skill description is at most 300 characters;
+   - each skill description is a non-empty one line of at most 300 characters;
    - no pinned tools by default: at most one per plugin (contract §6), and only when session data shows most of that
      plugin's sessions call it;
    - no files in config `instructions`, and no doc that asks for one;
@@ -49,10 +49,17 @@ One owner per job. A neighbour points to the owner and never claims the job.
 7. **Supported OpenCode versions are tested.** T1 passes on every supported host, including the one in use, before a
    release, and an unsupported host gets a clean refusal.
 8. **Gates.** These are hard gates in `plugin-kit conformance`, on every pull request:
-   - **T0 (static):** namespace line ≤400 characters; each skill description ≤300; no text names a tool that does not
-     exist; no pinned tool without evidence.
+   - **T0 (static):** namespace line ≤400 characters; each skill is valid UTF-8 at top-level
+     `skills/<id>/SKILL.md`, with front matter `name` equal to the directory id and a non-empty one-line description
+     ≤300 characters, and every supporting resource is scanned; no text names a tool, action, source or operation that
+     does not exist, except a name in `guestTools`; no pinned tool without evidence.
    - **T1 (host):** the plugin loads on every supported host; its permissions hold; an unsupported host gets a clean
-     refusal; and its events pass the catalogue test (`T1.telemetry`).
+     refusal; and its events pass the catalogue test (`T1.telemetry`). Confirmation is independent of method class
+     (`effect: ask` reads ask, read-class commits are commits, `effect: deny` refuses on every door), and a
+     provider-dependent plugin proves measured effects and refusals through the trusted programmatic
+     `syntheticProviderFixture` adapter; the CLI never imports a fixture path, so its absence records a `T1.synthetic-fixture` warning in `unproven` (issue `#236` tracks restoring hard errors once all 39 plugins supply fixtures).
+     The `2.7.0` refusal run by conformance is a simulated `app.version` inside the embedded 2.6.7 SDK, not a real 2.7.0
+     host, and embedded checks (including the controlled mock MCP backend) do not replace a cold stock-binary proof.
 
    The live cross-plugin routing pack is **not a gate yet**. `opencode-evals` is out of scope for this programme, and
    its preventive HALT of 21 November (a live eval made a real paid call without asking) stays until its containment
@@ -66,7 +73,7 @@ One owner per job. A neighbour points to the owner and never claims the job.
 | Default branch | `master`, protected by an org ruleset: PRs only, required check `ci`, linear history |
 | Owners | `CODEOWNERS`: the plugin's maintainer plus the contract maintainers for `package.json`, `AGENTS.md` and `docs/` |
 | Topics | `opencode-plugin`, `plugin-contract`, `<vendor>` |
-| Releases | tags `vX.Y.Z` from `v0.0.0`, built in CI by `plugin-kit release` |
+| Releases | annotated `beta-v0.0.N` tags from `0.0.0-beta`, built in CI by `plugin-kit release` |
 | Issues | labels from the org's label set; `plugin-contract` issues are filed in the contract repository |
 
 ## 2. Layout
@@ -106,8 +113,8 @@ fetch, and the kit checks that none of it duplicates the kit.
   "repository": "github:we-the-rebel-alliance/<name>-plugin",
   "capabilities": { "version": 2, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
-    "@opencode/plugin": "2.6.6", "@opencode/sdk": "2.6.6", "@opencode/client": "2.6.6",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#beta-v0.0.0",
+    "@opencode/plugin": "2.6.7", "@opencode/sdk": "2.6.7", "@opencode/client": "2.6.7",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.1",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }
@@ -119,12 +126,14 @@ fetch, and the kit checks that none of it duplicates the kit.
 
 ## 4. Runtime rules
 
-1. **Public API only:** `@opencode/plugin` 2.6.6. The kit's `forbidden` check bans internal APIs. One documented
+1. **Public API only:** `@opencode/plugin` 2.6.7. The kit's `forbidden` check bans internal APIs. One documented
    exception: utilities' `utilities_sessions_grep` stopgap reads OpenCode's SQLite database over a read-only connection,
    refuses cleanly on an unknown schema, keeps a pinned host range, and is deleted when OpenCode ships exact-text search.
-2. **Host range:** `capabilities.plugin.host.opencode` is `2.6.6`. Leave `tested` empty pending stock binary
-   verification. Require that evidence and `tested: ["2.6.6"]` for release. An embedded SDK version string is
-   insufficient. The plugin refuses every other host with `HOST_UNTESTED`.
+2. **Host range:** `capabilities.plugin.host.opencode` is `2.6.7`. Leave `tested` empty (`[]`) pending stock binary
+   verification. Require that evidence and `tested: ["2.6.7"]` for release. Unmodified `2.6.7` has the same
+   C3/RPC/storage-CAS limitations as `2.6.6`. An embedded SDK version string is insufficient; conformance's `2.7.0`
+   start-and-report-untested check is a simulated `app.version` inside the embedded 2.6.7 SDK, not a real 2.7.0 host. The plugin starts on every other
+   host and reports it untested; it refuses only a missing required API and names it.
 3. **One `register` call** wires every method through doors 1 to 3. Handlers never touch tools, RPC or permissions directly.
 4. **Accounts** through the contract's `accounts` module: profiles in `options.accounts`, names per contract §3, `account` on
    every method that takes one, and `status` names every credential and the provider identity it can read for each alias
@@ -165,7 +174,7 @@ the schema and checks that the defaults validate.
 
 ## 6. Documentation
 
-All docs are written fresh for v0.0.0, in plain English, for two readers: a person installing the plugin, and an agent
+All docs are written fresh for 0.0.0-beta, in plain English, for two readers: a person installing the plugin, and an agent
 working in the repository. Sections marked *generated* are written by `plugin-kit docs` from the manifest between markers,
 and CI fails when they drift.
 
@@ -192,7 +201,18 @@ There is no doc about any one app. App guides live in each app's own repository.
   and the errors' next steps. Where `<name>` collides with a skill the plugin does not own, the main skill is
   `<name>-<topic>` instead (boxd's is `boxd-sessions`, because the boxd VM ships its own `boxd` skill).
 - More skills only for distinct workflows (`<name>-search`, `<name>-triage`).
-- Skills name tools as `tools.<name>.<method>` and never hard-code an account.
+- Skills are visible top-level `skills/<id>/SKILL.md` directories. The front matter `name` must be a genuine string
+  equal to `<id>` and `<id>` must be `<name>` or `<name>-<topic>`. Root `skills/<name>.md`, visible top-level
+  directories without `SKILL.md`, nested skills, hidden or ignored directories (with or without `SKILL.md`), duplicate
+  ids and symbolic links, including a symlinked `skills` root, are refused. A nested `SKILL.md` inside an accepted skill
+  is a supporting resource and is scanned with the skill.
+- A skill file must be valid UTF-8. Its description must be a genuine non-empty string of one line and at most 300
+  characters; an empty folded or literal block is refused. The strict YAML parser and stricter layout are intentional
+  and documented in [`conformance`](conformance.md#t0-the-static-gate).
+- Skills name tools as `tools.<name>.<method>` and never hard-code an account. Backticked references and every
+  supporting resource are checked: foreign namespaces and stale plugin-prefixed names fail, while declared tools,
+  actions, sources, operations, guest tools, domains (including reserved `.example` domains) and typed placeholders
+  remain valid.
 
 ## 8. Tests
 
@@ -200,13 +220,22 @@ There is no doc about any one app. App guides live in each app's own repository.
 |---|---|
 | unit | handlers, provider mapping, accounts resolution, error mapping |
 | conformance | the contract kit against recorded fixtures for at least two accounts, with the T0 and T1 gates (§0.2 rule 8) |
-| host | the built bundle loads in each tested OpenCode release; the methods show up as tools, Code Mode entries and RPC; access rules are generated; status validates |
-| pack | the packed tarball installs with `opencode plugin add` from a local path and starts |
+| host | the built bundle loads on stock OpenCode 2.6.7; the methods show up as tools, Code Mode entries and RPC; access rules are generated; status validates. Embedded SDK harness tests, `syntheticProviderFixture` measured-effect checks and the controlled mock MCP backend do not prove the stock binary or fill `tested` |
+| pack | the packed tarball installs with `opencode plugin add` from a local path and starts; keep this cold package proof separate from embedded conformance |
 
-Fixtures are recorded from real accounts with `plugin-kit record`, which redacts them before commit.
+Fixtures are recorded from real accounts with `plugin-kit record`, which redacts them before commit. A
+provider-dependent plugin's programmatic tests also pass a trusted `syntheticProviderFixture` with simulated provider
+state, method inputs, accounts/profiles, clearly synthetic credentials, a fake ask answer, exact `expectedEffects`
+operation/account/target and independently declared target-bearing path/identity before-to-after state transitions for
+every mutation; existing-entity updates, inserts, deletions and ordered values are checked exactly, while a no-op,
+property reorder, restored value, unrelated counter/literal, extra entry or metadata-only change is not proof, and
+no-effect paths observe exact state restoration. The CLI never accepts a fixture path and fails clearly when the adapter
+is missing. Host checks run in a fresh disposable child process with a minimal environment allowlist and empty
+disposable HOME/TMP/XDG directories, so synthetic credentials, fetch guards and network-client isolation never overlap
+parent or parallel runs; other network clients are blocked and cannot qualify.
 
-**The host harness and OpenCode 2.6.6.** `plugin-kit`'s host harness handles the host behaviour established since
-the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried forward on OpenCode `2.6.6`:
+**The host harness and OpenCode 2.6.7.** `plugin-kit`'s host harness handles the host behaviour established since
+the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried forward on OpenCode `2.6.7`:
 
 1. Plugins load in the background: wait, with a bound, for the plugin to be active before the first RPC.
 2. The embedded `@opencode/sdk` host never runs automations; only `@opencode/server` starts the scheduler. Tests that
@@ -222,8 +251,8 @@ the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried fo
 
 - `ci.yml`: `npx plugin-kit check` runs lint (biome), typecheck, build, unit, conformance (with T0 and T1), host
   (matrix over `tested`), pack, docs drift, forbidden APIs, and manifest/name checks, on every pull request.
-- `release.yml`: on a `vX.Y.Z` tag cut by `plugin-kit release`, it builds, checks again, and publishes the GitHub
-  release with `dist/`, `SHA256SUMS` and the conformance report attached. Native binaries (gws) carry provenance.
+- `release.yml`: publication is prepared and published only through the approved release gate. No tag-triggered
+  workflow builds or publishes a beta tag until that gate is complete. Native binaries (gws) carry provenance.
 
 ## 10. Security
 
@@ -266,6 +295,6 @@ From `AGENTS.template.md`, kept current with the code. The kit checks that its r
 - [ ] Docs, skills and AGENTS.md written fresh; generated sections match.
 - [ ] T0 and T1 pass, including the catalogue test `T1.telemetry`: within the fixed-context budget, no pinned method
   without evidence, no per-request hook.
-- [ ] `plugin-kit check` green; v0.0.0 released with SHA256SUMS and the conformance report.
+- [ ] `plugin-kit check` green; `beta-v0.0.0` released with SHA256SUMS and the conformance report.
 - [ ] Listed in plugin-contract's `SUPPORTED.md` at the matching version.
 

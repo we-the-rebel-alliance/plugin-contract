@@ -52,10 +52,10 @@ describe("the access levels", () => {
     for (const bad of ["", "read", "ALL", 7, null]) assert.equal(accessLevel({ access: bad }).ok, false, String(bad))
   })
 
-  test("all runs every class; ask-changes asks for a change; read-only turns a change off", () => {
+  test("all runs reads, changes and sends (send asks); ask-changes asks for a change; read-only turns a change off", () => {
     const all = rulesFor(demo, "all")
     assert.deepEqual(all.find((rule) => rule.action === "demo.events_list"), { action: "demo.events_list", resource: "*", effect: "allow" })
-    assert.deepEqual(all.find((rule) => rule.action === "demo.send_message"), { action: "demo.send_message", resource: "*", effect: "allow" })
+    assert.deepEqual(all.find((rule) => rule.action === "demo.send_message"), { action: "demo.send_message", resource: "*", effect: "ask" })
 
     const ask = rulesFor(demo, "ask-changes")
     assert.equal(ask.find((rule) => rule.action === "demo.events_list")?.effect, "allow")
@@ -64,6 +64,58 @@ describe("the access levels", () => {
     const readOnly = rulesFor(demo, "read-only")
     assert.equal(readOnly.find((rule) => rule.action === "demo.events_list")?.effect, "allow")
     assert.equal(readOnly.find((rule) => rule.action === "demo.send_message")?.effect, "deny")
+  })
+
+  test("Decision 0088 item 6 asks by default for send, share, delete, admin, export and every non-local action commit; deny is stronger", () => {
+    const own = value((m) => {
+      m.methods["delete_note"] = { class: "delete", accounts: "none" }
+      m.methods["share_note"] = { class: "share", accounts: "none" }
+      m.methods["admin_note"] = { class: "admin", accounts: "none" }
+      m.methods["download_note"] = { class: "export", accounts: "none" }
+      m.methods["denied_delete"] = { class: "delete", accounts: "none", effect: "deny" }
+      m.methods["write_note"] = { class: "write", accounts: "none" }
+      m.methods["plan_note"] = { class: "read", plans: true, accounts: "none" }
+      m.methods["commit_note"] = { class: "write", commits: "plan_note", accounts: "none" }
+      m.actions = [{
+        id: "demo.notes.notify",
+        title: "Notify",
+        description: "Notify on a note.",
+        reversible: false,
+        effects: ["notify"],
+        preview: "plan_note",
+        commit: "commit_note",
+        input: { type: "object", properties: {}, additionalProperties: false },
+        output: { type: "object", properties: {}, additionalProperties: false },
+      }]
+    })
+    for (const level of ["all", "ask-changes"] as const) {
+      const rules = rulesFor(own, level)
+      assert.equal(rules.find((rule) => rule.action === "demo.delete_note")?.effect, "ask", level)
+      assert.equal(rules.find((rule) => rule.action === "demo.share_note")?.effect, "ask", level)
+      assert.equal(rules.find((rule) => rule.action === "demo.admin_note")?.effect, "ask", level)
+      assert.equal(rules.find((rule) => rule.action === "demo.download_note")?.effect, "ask", level)
+      assert.equal(rules.find((rule) => rule.action === "demo.commit_note")?.effect, "ask", level)
+      assert.equal(rules.find((rule) => rule.action === "demo.write_note")?.effect, level === "all" ? "allow" : "ask", level)
+      assert.equal(rules.find((rule) => rule.action === "demo.plan_note")?.effect, "allow", level)
+      assert.equal(rules.find((rule) => rule.action === "demo.denied_delete")?.effect, "deny", level)
+    }
+    for (const effects of [["spend"], ["irreversible"]]) {
+      const local = value((m) => {
+        m.methods["plan_note"] = { class: "read", plans: true, accounts: "none" }
+        m.methods["commit_note"] = { class: "write", commits: "plan_note", accounts: "none" }
+        m.actions = [{
+          id: "demo.notes.change", title: "Change", description: "Change a note.", reversible: false, effects, preview: "plan_note", commit: "commit_note",
+          input: { type: "object", properties: {}, additionalProperties: false }, output: { type: "object", properties: {}, additionalProperties: false },
+        }]
+      })
+      assert.equal(rulesFor(local, "all").find((rule) => rule.action === "demo.commit_note")?.effect, "ask", effects.join(","))
+    }
+    const readOnly = rulesFor(own, "read-only")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.delete_note")?.effect, "deny")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.download_note")?.effect, "deny")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.commit_note")?.effect, "deny")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.denied_delete")?.effect, "deny")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.plan_note")?.effect, "allow")
   })
 
   test("a method's effect only narrows: ask forces an ask, deny turns it off, and there is no allow", () => {
@@ -96,7 +148,7 @@ describe("the access levels", () => {
     for (const level of ["all", "ask-changes", "read-only"] as const) {
       for (const mcpFirst of [true, false]) {
         const rules = rulesFor(order(mcpFirst), level, ["default", "work"])
-        const expected = level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny"
+        const expected = level === "all" ? "ask" : level === "ask-changes" ? "ask" : "deny"
         assert.equal(evaluate(rules, "demo_send_message"), expected, `${level} mcpFirst=${mcpFirst} default`)
         assert.equal(evaluate(rules, "demo-work_send_message"), expected, `${level} mcpFirst=${mcpFirst} work`)
         assert.equal(evaluate(rules, "demo_read_file"), "allow", `${level} mcpFirst=${mcpFirst} wildcard read`)

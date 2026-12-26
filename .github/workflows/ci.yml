@@ -1,8 +1,8 @@
 name: CI
 
-# Six jobs before `ci`. `check` runs the whole gate: typecheck, build, the committed dist/, Node 24 and Node 22 tests, Bun loading
-# and tests, the conformance self-test, the kit on every example, the release files and actionlint. `docs` builds the
-# site with mkdocs. `supported` reads every SUPPORTED.md row against the plugin's manifest and Release at its tag, on a
+# Eight jobs before `ci`. `check` runs the Node 24 gate: typecheck, build, the committed dist/, Node 24 tests, the
+# conformance self-test, the kit on every example, the release dry run and actionlint. `check-bun` runs the Bun 1.4.5
+# tests. `check-node22` runs the Node 22 tests. `docs` builds the site with mkdocs. `supported` reads every SUPPORTED.md row against the plugin's manifest and Release at its tag, on a
 # pull request that touches the matrix, its row builder or the check itself, on a master push that does, and every day.
 # `brand` runs the brand guard self-test and scans tracked runtime files against scripts/brand-allowlist.json.
 # `repo-check` verifies the organisation's repository baseline. `tear` runs the pinned Tear model-based test gate and
@@ -39,7 +39,7 @@ jobs:
   check:
     name: check
     runs-on: boxd-public
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       # The checker tests install the pinned v1 historical reader from local Git objects.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,13 +83,47 @@ jobs:
           for example in integration mcp tools; do
             node bin/plugin-kit.js check --dir "examples/$example"
           done
-      - run: npm run test:bun
       - name: Release files (dry run)
         run: node scripts/release.mjs --dry-run
+
+  check-bun:
+    name: check-bun
+    runs-on: boxd-public
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Bun 1.4.5, from the runner or the pinned installer
+        run: |
+          set -euo pipefail
+          if ! command -v bun >/dev/null 2>&1 || [ "$(printf '%s\n' "1.4.5" "$(bun --version)" | sort -V | head -n1)" != "1.4.5" ]; then
+            curl -fsSL https://bun.sh/install | bash -s -- bun-v1.4.5
+            echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          fi
+          bun --version
+      - run: npm ci --ignore-scripts
+      - run: npm run test:bun
+
+  check-node22:
+    name: check-node22
+    runs-on: boxd-public
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           package-manager-cache: false
+      - run: npm ci --ignore-scripts
       - run: npm run test:node
 
   docs:
@@ -198,7 +232,7 @@ jobs:
     # The required aggregate. It runs even when a job it needs failed or was cancelled, and fails unless every one of
     # them succeeded, so a skipped dependency can never pass the required check.
     if: always()
-    needs: [check, docs, supported, brand, repo-check, tear]
+    needs: [check, check-bun, check-node22, docs, supported, brand, repo-check, tear]
     runs-on: boxd-public
     timeout-minutes: 5
     steps:
@@ -206,6 +240,8 @@ jobs:
         run: |
           set -euo pipefail
           test "${{ needs.check.result }}" = "success"
+          test "${{ needs.check-bun.result }}" = "success"
+          test "${{ needs.check-node22.result }}" = "success"
           test "${{ needs.docs.result }}" = "success"
           test "${{ needs.supported.result }}" = "success"
           test "${{ needs.brand.result }}" = "success"

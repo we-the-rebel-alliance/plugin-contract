@@ -12,6 +12,7 @@
  */
 import type { UnguardedAgentsResult } from "../access/agents.ts"
 import { TESTED_OPENCODE, type JsonSchema, type Manifest, type Owner } from "../manifest/types.ts"
+import { hostTestStatus } from "../register/host.ts"
 import type { AccountProfile } from "./profiles.ts"
 
 /** What an account can be. */
@@ -125,6 +126,18 @@ function statusShortfall(shortfall: Shortfall): Shortfall {
   }
 }
 
+/** Without a host, an owner is only the provider's observation: never a verified person and never extra claims. */
+function statusOwner(owner: Owner): Owner {
+  return {
+    id: owner.id,
+    label: owner.label,
+    ...(owner.verified === false ? { verified: false as const } : {}),
+    ...(owner.orgs === undefined
+      ? {}
+      : { orgs: owner.orgs.map((org) => ({ id: org.id, label: org.label })) }),
+  }
+}
+
 /** One alias's status: its state, its identity when known, its owner, and a redacted one-line reason when it is not ready. */
 export function accountStatus(alias: string, signal: AccountSignal | undefined): AccountStatus {
   if (signal === undefined) return { alias, state: "needs_sign_in", reason: "Not signed in yet." }
@@ -144,7 +157,7 @@ export function accountStatus(alias: string, signal: AccountSignal | undefined):
             ...(credential.user === undefined ? {} : { user: credential.user }),
           })),
         }),
-    ...(signal.owner === undefined ? {} : { owner: signal.owner }),
+    ...(signal.owner === undefined ? {} : { owner: statusOwner(signal.owner) }),
     ...(signal.state === "ready" || signal.reason === undefined ? {} : { reason: redactReason(signal.reason) }),
     ...(signal.shortfalls === undefined || signal.shortfalls.length === 0 ? {} : { shortfalls: signal.shortfalls.map(statusShortfall) }),
   }
@@ -181,7 +194,7 @@ export interface StatusInput {
 export interface StatusAnswer {
   readonly name: string
   readonly version: string
-  readonly host: { readonly version: string; readonly range: string; readonly tested: readonly string[] }
+  readonly host: { readonly version: string; readonly range: string; readonly tested: readonly string[]; readonly note?: string | undefined }
   readonly state: AccountState
   readonly accounts: readonly AccountStatus[]
   readonly unguardedAgents: readonly string[]
@@ -204,10 +217,16 @@ export function statusAnswer(input: StatusInput): StatusAnswer {
   const unguarded = input.unguardedAgents
   if (!unguarded.ok) problems.push(unguarded.error)
   const needsSignIn = input.accounts.some((account) => account.state === "needs_sign_in")
+  const hostStatus = hostTestStatus({ app: { version: input.hostVersion } }, input.manifest)
   return {
     name: input.manifest.plugin.name,
     version: input.version,
-    host: { version: input.hostVersion, range: input.manifest.plugin.host.opencode, tested: [...input.manifest.plugin.host.tested] },
+    host: {
+      version: input.hostVersion,
+      range: input.manifest.plugin.host.opencode,
+      tested: [...input.manifest.plugin.host.tested],
+      ...(hostStatus.note === undefined ? {} : { note: hostStatus.note }),
+    },
     state: problems.length > 0 ? "error" : needsSignIn ? "needs_sign_in" : "ready",
     accounts: [...input.accounts],
     unguardedAgents: unguarded.ok ? [...unguarded.agents] : [],
@@ -231,6 +250,7 @@ export const STATUS_SCHEMA: JsonSchema = {
         version: { type: "string", minLength: 1 },
         range: { type: "string", minLength: 1 },
         tested: { type: "array", maxItems: 1, items: { type: "string", enum: [TESTED_OPENCODE] } },
+        note: { type: "string", minLength: 1, maxLength: 300 },
       },
       required: ["version", "range", "tested"],
       additionalProperties: false,

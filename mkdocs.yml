@@ -119,10 +119,12 @@ nav:
           - credentials: reference/credentials.md
           - service: reference/service.md
           - grant: reference/grant.md
+          - execution: reference/execution.md
           - presentation: reference/presentation.md
           - sign-in: reference/sign-in.md
           - outputs: reference/outputs.md
           - read: reference/read.md
+          - read-policy: reference/read-policy.md
           - act: reference/act.md
           - audit: reference/audit.md
           - params: reference/params.md
@@ -130,6 +132,7 @@ nav:
           - catalogue: reference/catalog.md
           - hints: reference/hints.md
           - schemas: reference/schemas.md
+          - release: reference/release.md
           - conformance: reference/conformance.md
           - kit: reference/kit.md
       - Decisions: decisions/index.md

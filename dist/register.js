@@ -1,4 +1,19 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
+import {
+  PLAN_MAX_BYTES,
+  authorizeHostExecution,
+  checkHostMeasurementAvailable,
+  confirmationRule,
+  effectsForMethod,
+  hostPrincipalBinding,
+  immutableHostInput,
+  measureHostExecution,
+  openExecutionJournal
+} from "./chunks/chunk-IMZH4UIW.js";
+import {
+  parseHostCostCeiling,
+  spendCostSummary
+} from "./chunks/chunk-3PXETY2T.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -6,77 +21,97 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-GVJJBCCE.js";
+} from "./chunks/chunk-WTB43GLV.js";
 import {
-  verifyGrant
-} from "./chunks/chunk-5CW3WLJK.js";
-import "./chunks/chunk-ESRZ32FY.js";
+  verifyGrantProof
+} from "./chunks/chunk-DYPB7UFQ.js";
+import "./chunks/chunk-2M55E3LV.js";
+import "./chunks/chunk-2BKQF5TU.js";
+import "./chunks/chunk-KIO3SLK7.js";
 import {
+  RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-KPKDVC2T.js";
+} from "./chunks/chunk-2IOQEGOW.js";
+import "./chunks/chunk-UN4X4ZN6.js";
 import {
   applyAccess,
   evaluate,
+  isMutatingMethod,
   methodAction,
+  methodRequiresAsk,
+  methodSpends,
+  serverOf,
+  toolAction,
   unguardedAgents
-} from "./chunks/chunk-D4RGZJJ7.js";
+} from "./chunks/chunk-WMZYOEKG.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
+  assertHost,
   defaultEventLogPath,
+  defaultExecutionPath,
+  hostTestStatus,
+  missingHostApis,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-VV6RAEBH.js";
+} from "./chunks/chunk-GCLAVPQO.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-TW3OPT3Q.js";
+} from "./chunks/chunk-JAR6AZOX.js";
+import {
+  MANIFEST_SCHEMA,
+  canonicalJson,
+  manifestHash
+} from "./chunks/chunk-OP7JG7YL.js";
+import "./chunks/chunk-MX5ICS2U.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-7LRTS24T.js";
+} from "./chunks/chunk-MHTDP4YB.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-WQKJFZFP.js";
+} from "./chunks/chunk-FNQBAVJJ.js";
+import "./chunks/chunk-LZWHDFBY.js";
+import "./chunks/chunk-NHKXIAD3.js";
 import {
-  MANIFEST_SCHEMA,
-  manifestHash
-} from "./chunks/chunk-UPT5QXMC.js";
-import "./chunks/chunk-SRWXWC45.js";
-import "./chunks/chunk-LJTGBZTO.js";
-import {
+  exactSchemaEvaluatorSupported,
+  jsonSchemaNumberEvaluation,
+  jsonSchemaSupportProblems,
   problemsOf
-} from "./chunks/chunk-DCENCSYP.js";
+} from "./chunks/chunk-6JM2FAUP.js";
+import {
+  fromJSONSchema
+} from "./chunks/chunk-OM63PN5R.js";
+import {
+  errorCodeOf
+} from "./chunks/chunk-IUTMQEHY.js";
 import {
   array,
-  fromJSONSchema,
   literal,
   looseObject,
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-S5NTRWWY.js";
+} from "./chunks/chunk-P7A5IKOO.js";
 import {
-  errorCodeOf
-} from "./chunks/chunk-57TLBAIE.js";
+  METHOD_CLASSES,
+  hostInRange
+} from "./chunks/chunk-SMQB65C4.js";
 import {
   secretKinds
-} from "./chunks/chunk-LK5ZUGIF.js";
-import {
-  MAX_BYTES_DEFAULT,
-  hostInRange
-} from "./chunks/chunk-3J5WAT7A.js";
-import "./chunks/chunk-RCSIRPO7.js";
-import "./chunks/chunk-LM4KVT5S.js";
+} from "./chunks/chunk-DYNIR5DG.js";
+import "./chunks/chunk-FQVOPKL7.js";
+import "./chunks/chunk-TYAMFMND.js";
 
 // src/register/rpc.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/register/errors.ts
 var RegisterError = class extends Error {
@@ -187,17 +222,99 @@ function callEffect(name, entry, account, rules) {
   }
   return effect;
 }
+var SUMMARY_KEYS = 8;
+var SUMMARY_TEXT = 160;
+function summaryText(value) {
+  const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (secretKinds(clean).length > 0) return "[redacted]";
+  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+}
+var SENSITIVE_KEY = /secret|token|password|credential/i;
+function safeKey(key) {
+  return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
+}
+function sanitizeNested(value, depth) {
+  if (typeof value === "string") return summaryText(value);
+  if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]";
+  if (typeof value === "boolean" || value === null) return value;
+  if (depth >= 3) return "[bounded]";
+  if (Array.isArray(value)) return value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1));
+  if (typeof value === "object" && value !== null) {
+    const out = {};
+    let count = 0;
+    for (const [key, held] of Object.entries(value)) {
+      if (count >= 6) break;
+      if (key === "__proto__" || key === "constructor" || key === "prototype" || held === void 0) continue;
+      const clean = safeKey(key);
+      if (clean === "") continue;
+      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1);
+      count += 1;
+    }
+    return out;
+  }
+  return "[unbounded]";
+}
+function summaryValue(value) {
+  const safe = sanitizeNested(value, 0);
+  if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
+  try {
+    const text = JSON.stringify(safe);
+    if (text === void 0) return "[unbounded]";
+    if (secretKinds(text).length > 0) return "[redacted]";
+    return text.length <= SUMMARY_TEXT ? text : `${text.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+  } catch {
+    return "[unbounded]";
+  }
+}
+function permissionInputSummary(input, options = {}) {
+  const summary = {};
+  const add = (key, value) => {
+    if (Object.keys(summary).length >= SUMMARY_KEYS) return;
+    if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+    const cleanKey = safeKey(key);
+    if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
+      summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]";
+      return;
+    }
+    summary[cleanKey] = summaryValue(value);
+  };
+  if (options.account !== void 0) add("account", options.account);
+  for (const [key, value] of Object.entries(input)) {
+    if (key === "account" || key === "intent" || value === void 0) continue;
+    add(key, value);
+  }
+  if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
+    const plan = options.plan;
+    const cost = plan["cost"];
+    if (cost !== void 0) add("cost", spendCostSummary(cost) ?? cost);
+    const changes = plan["changes"];
+    if (Array.isArray(changes) && changes.length > 0) add("changes", changes.slice(0, 3));
+  }
+  return summary;
+}
+function safeMetadata(metadata) {
+  if (metadata === void 0) return {};
+  const copy = {};
+  for (const [key, value] of Object.entries(metadata)) {
+    if (value === void 0 || key === "required" || key === "input" || key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    copy[key] = value;
+  }
+  return copy;
+}
 async function gate(context, name, entry, call, account, options) {
   const cancelled = () => new RegisterError(refusal("UNAVAILABLE", "the call was cancelled while its permission ask was pending", "Retry the call."));
   const signal = call.signal;
   if (signal?.aborted) throw cancelled();
+  const forced = options.forced === true;
+  const metadata = forced ? { ...safeMetadata(options.metadata), required: true, input: options.input ?? {} } : options.metadata === void 0 ? void 0 : safeMetadata(options.metadata);
   const pending = context.permission.assert({
     sessionID: call.sessionID,
     ...call.agent === void 0 ? {} : { agent: call.agent },
     action: methodAction(name, entry.name),
     resources: resourcesFor(entry, account),
-    // Save only this method's own action for this account. Never `*`, which would be a project-wide allow.
-    ...options.save ? { save: [`${account}:*`] } : {},
+    // A forced question never offers a saved answer; a normal tool-door ask saves only this method's account pattern.
+    ...options.save && !forced ? { save: [`${account}:*`] } : {},
+    ...metadata === void 0 ? {} : { metadata },
     ...options.source === void 0 ? {} : { source: options.source }
   });
   pending.catch(() => void 0);
@@ -220,103 +337,6 @@ async function gate(context, name, entry, call, account, options) {
   } finally {
     if (onAbort !== void 0) signal.removeEventListener("abort", onAbort);
   }
-}
-
-// src/register/plans.ts
-import { randomBytes, randomUUID } from "node:crypto";
-var PLAN_TTL_MS = 15 * 6e4;
-var PLAN_ID_BYTES = 16;
-var PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
-function mintPlanId() {
-  return randomBytes(PLAN_ID_BYTES).toString("base64url");
-}
-function planStore(options = {}) {
-  const now = options.now ?? Date.now;
-  const ttl = options.ttlMs ?? PLAN_TTL_MS;
-  const mint = options.mint ?? mintPlanId;
-  const plans = /* @__PURE__ */ new Map();
-  const prune = () => {
-    const at = now();
-    for (const [id, plan] of plans) if (plan.expires <= at) plans.delete(id);
-  };
-  const same = (plan, reservation) => plan.reserved === reservation.token && (!plan.used || plan.completed !== void 0);
-  return {
-    record(answer, account, method) {
-      prune();
-      let stored;
-      let text;
-      try {
-        stored = structuredClone(answer);
-        text = JSON.stringify(stored);
-      } catch {
-        return { ok: false, code: "PLAN_INVALID", problems: ["the plan holds a value a copy cannot carry; a plan answer is plain JSON"] };
-      }
-      if (text === void 0) return { ok: false, code: "PLAN_INVALID", problems: ["the plan is not JSON; a plan answer is a JSON object"] };
-      const bytes = Buffer.byteLength(text);
-      if (bytes > PLAN_MAX_BYTES) {
-        return { ok: false, code: "PLAN_INVALID", problems: [`the plan is ${bytes} bytes of JSON, over the ${PLAN_MAX_BYTES}-byte limit`] };
-      }
-      let planId = mint();
-      while (plans.has(planId)) planId = mint();
-      plans.set(planId, { account, method, answer: stored, expires: now() + ttl, reserved: void 0, used: false });
-      return { ok: true, planId };
-    },
-    reserve(planId, method) {
-      prune();
-      const plan = plans.get(planId);
-      if (plan === void 0) return { ok: false, code: "PLAN_INVALID", problems: [`there is no plan '${planId}'; plan again and commit with the planId it answers`] };
-      if (plan.reserved !== void 0 || plan.used && plan.completed === void 0) {
-        return { ok: false, code: "PLAN_USED", problems: [`the plan '${planId}' is already reserved or used; plan again to make a new one`] };
-      }
-      if (plan.method !== method) return { ok: false, code: "PLAN_INVALID", problems: [`the plan '${planId}' commits ${plan.method}, not ${method}`] };
-      const reservation = {
-        planId,
-        method,
-        account: plan.account,
-        answer: plan.answer,
-        token: randomUUID(),
-        ...plan.used && plan.completed !== void 0 ? { replayedResult: structuredClone(plan.completed.result) } : {}
-      };
-      plan.reserved = reservation.token;
-      return { ok: true, reservation };
-    },
-    release(reservation) {
-      const plan = plans.get(reservation.planId);
-      if (plan !== void 0 && same(plan, reservation)) plan.reserved = void 0;
-    },
-    consume(reservation) {
-      const plan = plans.get(reservation.planId);
-      if (plan === void 0) {
-        prune();
-        return { ok: false, code: "PLAN_INVALID", problems: [`there is no plan '${reservation.planId}'; plan again and commit with the new planId`] };
-      }
-      if (plan.expires <= now()) {
-        plans.delete(reservation.planId);
-        return { ok: false, code: "PLAN_INVALID", problems: [`the plan '${reservation.planId}' expired before its handler started; plan again`] };
-      }
-      prune();
-      if (plan.reserved !== reservation.token) return { ok: false, code: "PLAN_USED", problems: [`the plan '${reservation.planId}' is no longer reserved by this call; plan again`] };
-      if (plan.used && plan.completed === void 0) return { ok: false, code: "PLAN_USED", problems: [`the plan '${reservation.planId}' was already used; plan again`] };
-      plan.used = true;
-      plan.reserved = void 0;
-      return {
-        ok: true,
-        account: plan.account,
-        answer: plan.answer,
-        ...plan.completed !== void 0 ? { replayedResult: structuredClone(plan.completed.result) } : {}
-      };
-    },
-    complete(reservation, result) {
-      const plan = plans.get(reservation.planId);
-      if (plan !== void 0 && plan.used && plan.completed === void 0) {
-        plan.completed = { result: structuredClone(result) };
-      }
-    },
-    get size() {
-      prune();
-      return plans.size;
-    }
-  };
 }
 
 // src/register/validate.ts
@@ -370,19 +390,54 @@ function codecOf(schema) {
 function inputSchemaProblems(schema) {
   if (!plain2(schema)) return ["the input schema must be an object"];
   if (schema["type"] !== "object") return ['the input schema must have type: "object"'];
+  const support = jsonSchemaSupportProblems(schema);
+  if (support.length > 0) return support.map((problem) => `the input schema is not a JSON Schema this package can check: ${problem}`);
   const codec = codecOf(schema);
   return codec.ok ? [] : [`the input schema is not a JSON Schema this package can check: ${codec.problem}`];
 }
 function outputSchemaProblems(schema) {
   if (!plain2(schema)) return ["the output schema must be an object"];
+  const support = jsonSchemaSupportProblems(schema);
+  if (support.length > 0) return support.map((problem) => `the output schema is not a JSON Schema this package can check: ${problem}`);
   const codec = codecOf(schema);
   return codec.ok ? [] : [`the output schema is not a JSON Schema this package can check: ${codec.problem}`];
 }
+var INVALID_VALUE_ISSUE = {
+  code: "invalid_value",
+  path: [],
+  message: "does not satisfy the schema",
+  problem: "the value: does not satisfy the schema"
+};
+function exactIssueList(issues) {
+  return issues.length > 0 ? issues : [INVALID_VALUE_ISSUE];
+}
+function exactProblem(issues) {
+  const list = exactIssueList(issues);
+  const first = list[0];
+  const pointer = first.path.length === 0 ? "/" : `/${first.path.map((segment) => escapePathSegment(String(segment))).join("/")}`;
+  const redacted = Math.max(...list.map((issue) => issue.redactedKeys ?? 0));
+  return {
+    ok: false,
+    problems: list.map((issue) => issue.problem),
+    problem: {
+      code: first.code,
+      path: pointer,
+      count: list.length,
+      ...redacted > 0 ? { unknownKeyCount: Math.min(UNKNOWN_KEYS_LIMIT, redacted) } : {}
+    }
+  };
+}
 function validate(schema, value) {
+  const exact = jsonSchemaNumberEvaluation(schema, value);
+  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) {
+    return { ok: false, problems: exactIssueList(exact.issues).map((issue) => issue.problem) };
+  }
+  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value };
   const codec = codecOf(schema);
   if (!codec.ok) return { ok: false, problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`] };
   const result = codec.codec.safeParse(value);
-  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
+  if (result.success) return { ok: true, value: result.data };
+  return { ok: false, problems: problemsOf(result.error) };
 }
 var KNOWN_PROBLEM_CODES = /* @__PURE__ */ new Set([
   "invalid_type",
@@ -517,12 +572,15 @@ function extractInputProblem(schema, issues) {
   };
 }
 function validateWithDetails(schema, value) {
+  const exact = jsonSchemaNumberEvaluation(schema, value);
+  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) return exactProblem(exact.issues);
+  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value };
   const codec = codecOf(schema);
   if (!codec.ok) {
     return {
       ok: false,
       problems: [`the schema is not a JSON Schema this package can check: ${codec.problem}`],
-      problem: { code: "custom", path: "/", count: 1 }
+      problem: { code: "invalid_value", path: "/", count: 1 }
     };
   }
   const result = codec.codec.safeParse(value);
@@ -640,26 +698,79 @@ function shapes(name, method, item, handler) {
   }
 }
 
+// src/register/method-allowance.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+var scopeStorage = new AsyncLocalStorage();
+function runWithMethodAllowance(scope, run) {
+  return scopeStorage.run(scope, run);
+}
+function currentMethodAllowance() {
+  return scopeStorage.getStore();
+}
+function methodAllowanceCovers(scope, call) {
+  if (scope === void 0) return false;
+  if (typeof call.sessionID === "string" && call.sessionID !== scope.sessionID) return false;
+  if (typeof call.agent === "string" && call.agent !== scope.agent) return false;
+  return true;
+}
+
 // src/register/invoke.ts
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools) {
+function stripReportedUsage(value) {
+  if (!plain3(value) || !Object.hasOwn(value, "usage")) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "usage") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function guardedExecutionFail(execution, claim, error, dispatched) {
+  try {
+    const outcome = execution.fail(claim, error, { dispatched });
+    if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
+    return refusal("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  } catch {
+    return refusal("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  }
+}
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false) {
   return {
     name: manifest.plugin.name,
     manifest,
     hash: manifestHash(manifest),
     entries: methodEntries(manifest, handlers),
     accounts,
-    plans: planStore(),
+    execution,
+    executionPackage,
+    hostExecution,
+    authenticateInvocation,
     access,
     agents,
     telemetry,
     telemetryWiring,
     options,
+    localMachine,
     integration,
     principal,
     hostTools,
-    consecutiveInputInvalid: /* @__PURE__ */ new Map()
+    consecutiveInputInvalid: /* @__PURE__ */ new Map(),
+    freshAsks: /* @__PURE__ */ new Set(),
+    freshAskScopes: /* @__PURE__ */ new Map(),
+    grantedCalls: /* @__PURE__ */ new Set()
   };
+}
+function freshAskScopeKey(sessionID, action, resources) {
+  return `${sessionID}\0${action}\0${[...resources].sort().join("\0")}`;
+}
+function holdFreshAskScope(environment, key) {
+  environment.freshAskScopes.set(key, (environment.freshAskScopes.get(key) ?? 0) + 1);
+}
+function releaseFreshAskScope(environment, key) {
+  const count = environment.freshAskScopes.get(key);
+  if (count === void 0) return;
+  if (count <= 1) environment.freshAskScopes.delete(key);
+  else environment.freshAskScopes.set(key, count - 1);
 }
 var INPUT_INVALID_TRACK_LIMIT = 1e3;
 async function hostOffersTool(environment, tool) {
@@ -757,24 +868,196 @@ function checkedInput(entry, raw) {
   }
   return { input: parsed, account, ...intent === void 0 ? {} : { intent } };
 }
-function prepareCall(entry, raw, accounts, plans) {
+function refusedFromExecution(execution) {
+  return refusal(execution.code, execution.what, execution.next, {
+    ...execution.account === void 0 ? {} : { account: execution.account },
+    ...execution.shortfall === void 0 ? {} : { shortfall: execution.shortfall }
+  });
+}
+function actionForEntry(manifest, entry) {
+  if (entry.item.commits !== void 0) {
+    const byCommit = manifest.actions.find((action) => action.commit === entry.name && action.preview === entry.item.commits);
+    if (byCommit !== void 0) return byCommit;
+  }
+  if (entry.item.plans === true && entry.commit !== void 0) {
+    return manifest.actions.find((action) => action.preview === entry.name && action.commit === entry.commit);
+  }
+  return manifest.actions.find((action) => action.commit === entry.name);
+}
+function bindingFor(environment, entry, account, authorization, authority) {
+  const action = actionForEntry(environment.manifest, entry);
+  const commitMethod = entry.item.plans === true ? entry.commit ?? entry.name : entry.name;
+  const previewMethod = entry.item.commits !== void 0 ? entry.item.commits : entry.name;
+  const effects = action !== void 0 ? [...action.effects] : [...effectsForMethod(environment.manifest, commitMethod)];
+  if ("authoritySource" in authority && authority.authoritySource === "plugin-local") {
+    return {
+      authoritySource: "plugin-local",
+      package: environment.executionPackage,
+      plugin: environment.name,
+      manifest: environment.hash,
+      ...action === void 0 ? {} : { action: action.id },
+      capability: `${environment.name}.${commitMethod}`,
+      previewMethod,
+      commitMethod,
+      consumer: authorization.consumer,
+      account,
+      // Without a host execution authority, the plugin names no verified principal or grant.
+      principal: null,
+      effects
+    };
+  }
+  const host = authority;
+  let maxCostUsdMicros;
+  if (effects.includes("spend") || host.maxCostUsdMicros !== void 0) {
+    const ceiling = parseHostCostCeiling(host.maxCostUsdMicros);
+    if (!ceiling.ok) {
+      throw new RegisterError(refusal(ceiling.code, `${environment.name}.${entry.name} cannot run because ${ceiling.what}`, ceiling.next));
+    }
+    maxCostUsdMicros = ceiling.micros;
+  }
+  if (effects.includes("spend") && typeof environment.hostExecution?.measure !== "function") {
+    throw new RegisterError(
+      refusal(
+        "UNAVAILABLE",
+        `${environment.name}.${entry.name} has no trusted host measurement capability for this spending action`,
+        "Install a host execution provider with independent trusted measurement before previewing or committing spending actions."
+      )
+    );
+  }
+  return {
+    authoritySource: "host",
+    operationId: host.operationId,
+    package: host.package,
+    plugin: environment.name,
+    manifest: environment.hash,
+    ...action === void 0 ? {} : { action: action.id },
+    capability: `${environment.name}.${commitMethod}`,
+    previewMethod,
+    commitMethod,
+    consumer: authorization.consumer,
+    account,
+    principal: hostPrincipalBinding(host.principal),
+    ...host.tenant === void 0 ? {} : { tenant: host.tenant },
+    credential: host.credential,
+    policyVersion: host.policyVersion,
+    authority: host.authority,
+    targets: host.targets,
+    effects,
+    ...maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros },
+    ...host.actorExpiresAt === void 0 ? {} : { actorExpiresAt: host.actorExpiresAt },
+    ...host.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: host.credentialExpiresAt },
+    authorityExpiresAt: host.authorityExpiresAt,
+    ...host.revoked === true ? { revoked: true } : {}
+  };
+}
+async function resolveHostExecutionGrant(environment, entry, account, authorization, execution) {
+  if (environment.hostExecution === void 0) {
+    return { authoritySource: "plugin-local", package: environment.executionPackage, plugin: environment.name, manifest: environment.hash };
+  }
+  const action = actionForEntry(environment.manifest, entry)?.id;
+  const phase = entry.item.plans === true ? "preview" : entry.item.commits !== void 0 ? "commit" : "direct";
+  const request = {
+    phase,
+    package: environment.executionPackage,
+    plugin: environment.name,
+    manifest: environment.hash,
+    method: entry.name,
+    ...action === void 0 ? {} : { action },
+    account,
+    consumer: authorization.consumer,
+    sessionID: authorization.sessionID,
+    agent: authorization.agent,
+    messageID: authorization.messageID,
+    door: authorization.door,
+    input: execution.input,
+    ...execution.planId === void 0 ? {} : { planId: execution.planId }
+  };
+  const checked = await authorizeHostExecution(environment.hostExecution, request);
+  if (!checked.ok) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} has no usable host execution authority: ${checked.problem}`,
+        "Authenticate a real principal, credential, policy, authority expiry and immutable targets through the host execution provider."
+      )
+    );
+  }
+  if (checked.value.revoked === true) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} host execution authority has been revoked`,
+        "Ask the host for fresh authority and ask the person to confirm a new plan or operation."
+      )
+    );
+  }
+  if (checked.value.package !== environment.executionPackage) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} host execution authority names another package`,
+        "Install the provider with this plugin's registered execution package."
+      )
+    );
+  }
+  if (checked.value.operationId === authorization.sessionID || checked.value.operationId === authorization.messageID) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} host execution operation id must be distinct from the session and message ids`,
+        "Have the trusted host authenticate a stable operation id independent of the transport session."
+      )
+    );
+  }
+  if (authorization.principal !== void 0) {
+    if (canonicalJson(hostPrincipalBinding(authorization.principal)) !== canonicalJson(hostPrincipalBinding(checked.value.principal))) {
+      throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} host execution principal does not match the host-asserted principal`, "Use one authoritative host principal for the call and its execution grant."));
+    }
+  }
+  return checked.value;
+}
+async function prepareCall(environment, entry, raw, authorization, forceExecutionBinding = false) {
+  let executionInput;
+  try {
+    executionInput = immutableHostInput(raw);
+  } catch {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name} takes a JSON object as its input`, "Pass the input its schema describes."));
+  }
   const { input, account, intent } = checkedInput(entry, raw);
   if (entry.item.commits !== void 0) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : "";
-    const plan = plans.reserve(planId, entry.name);
-    if (!plan.ok) throw new RegisterError(refusal(plan.code, plan.problems.join("; "), "Plan again, then commit with the planId it answers."));
-    try {
-      const resolved2 = accounts.length === 0 ? { ok: true, alias: plan.reservation.account } : resolveAccount(accounts, { account: plan.reservation.account });
-      if (!resolved2.ok) throw new RegisterError(refusal("ACCOUNT_UNKNOWN", resolved2.what, resolved2.next));
-      return { input, account: resolved2.alias, reservation: plan.reservation, plan: plan.reservation.answer };
-    } catch (error) {
-      plans.release(plan.reservation);
-      throw error;
+    const storedAccount = environment.execution.accountOf(planId);
+    if (storedAccount === void 0) {
+      throw new RegisterError(refusal("PLAN_INVALID", `there is no plan '${planId}'; plan again and commit with the planId it answers`, "Plan again, then commit with the planId it answers."));
     }
+    if (environment.execution.planOwner(planId) !== "door") {
+      throw new RegisterError(refusal("PLAN_INVALID", `the plan '${planId}' is owned by another execution route`, "Preview through this registered plugin so its door owns the plan and commit."));
+    }
+    const resolved2 = environment.accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(environment.accounts, { account: storedAccount });
+    if (!resolved2.ok) throw new RegisterError(refusal(resolved2.code, resolved2.what, resolved2.next));
+    const host = await resolveHostExecutionGrant(environment, entry, resolved2.alias, authorization, { input: executionInput, planId });
+    const binding = bindingFor(environment, entry, resolved2.alias, authorization, host);
+    const plan = environment.execution.reserve(planId, binding);
+    if (!plan.ok) throw new RegisterError(refusedFromExecution(plan));
+    return {
+      input,
+      executionInput,
+      account: resolved2.alias,
+      reservation: plan.reservation,
+      plan: plan.reservation.plan,
+      planId,
+      executionBinding: binding,
+      ...plan.reservation.replay ? { replay: true } : {}
+    };
   }
-  const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
+  const resolved = entry.item.accounts === "optional" ? resolveAccount(environment.accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
-  return { input, account: resolved.alias, ...intent === void 0 ? {} : { intent } };
+  let executionBinding;
+  if (forceExecutionBinding || entry.item.plans === true || entry.item.class !== "read") {
+    const host = await resolveHostExecutionGrant(environment, entry, resolved.alias, authorization, { input: executionInput });
+    executionBinding = bindingFor(environment, entry, resolved.alias, authorization, host);
+  }
+  return { input, executionInput, account: resolved.alias, ...intent === void 0 ? {} : { intent }, ...executionBinding === void 0 ? {} : { executionBinding } };
 }
 function normalizeOutput(entry, value) {
   if (value === void 0) return null;
@@ -783,8 +1066,14 @@ function normalizeOutput(entry, value) {
     if (text === void 0) throw new Error("not JSON");
     return JSON.parse(text);
   } catch {
-    throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered a value JSON cannot carry`, "Report it to the plugin's maintainers."));
+    throw schemaViolationRefusal(`${entry.name} answered a value JSON cannot carry`);
   }
+}
+var validationRefusals = /* @__PURE__ */ new WeakSet();
+function schemaViolationRefusal(what) {
+  const error = new RegisterError(refusal("SCHEMA_VIOLATION", what, "Report it to the plugin's maintainers."));
+  validationRefusals.add(error);
+  return error;
 }
 function checkedOutput(entry, value) {
   const normalized = normalizeOutput(entry, value);
@@ -802,7 +1091,7 @@ function checkedOutput(entry, value) {
     return plan.value;
   }
   const checked = validate(entry.output, normalized);
-  if (!checked.ok) throw new RegisterError(refusal("SCHEMA_VIOLATION", `${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`, "Report it to the plugin's maintainers."));
+  if (!checked.ok) throw schemaViolationRefusal(`${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`);
   return checked.value;
 }
 var PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"];
@@ -814,15 +1103,44 @@ function publicPlan(planId, answer) {
 function failureOf(entry, error, secret) {
   const own = refusalOf(error);
   if (own !== void 0) {
-    if (secret !== void 0 && secret !== "" && own.message.includes(secret)) {
+    if (secret !== void 0 && secret !== "" && (own.message.includes(secret) || own.what.includes(secret) || own.next.includes(secret))) {
       const safeWhat = own.what.split(secret).join("redacted");
-      return refusal(own.code, safeWhat, own.next, own.account === void 0 && own.shortfall === void 0 ? void 0 : { account: own.account, shortfall: own.shortfall });
+      const safeNext = own.next.split(secret).join("redacted");
+      return refusal(own.code, safeWhat, safeNext, own.account === void 0 && own.shortfall === void 0 ? void 0 : { account: own.account, shortfall: own.shortfall });
     }
     return own;
   }
   let reason = reasonOf(error);
   if (secret !== void 0 && secret !== "" && reason.includes(secret)) reason = reason.split(secret).join("redacted");
   return refusal("UNAVAILABLE", `${entry.name} failed: ${reason}`, "Try again; if it keeps failing, check the plugin's status.");
+}
+function boundedPostDispatchText(value, secret) {
+  let what = value;
+  if (secret !== void 0 && secret !== "") what = what.split(secret).join("redacted");
+  return what.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160);
+}
+function postDispatchFailure(entry, error, secret, completed) {
+  if (completed !== void 0) {
+    if (completed.code === "TOO_LARGE") {
+      const what = boundedPostDispatchText(completed.what, secret);
+      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} answered over the execution result bound` : what;
+      return refusal("TOO_LARGE", safeWhat, RECONCILIATION_NEXT);
+    }
+    if (completed.code !== "UNAVAILABLE") {
+      const what = boundedPostDispatchText(completed.what, secret);
+      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} was dispatched, but its outcome could not be confirmed` : what;
+      return refusal(completed.code, safeWhat, RECONCILIATION_NEXT);
+    }
+  }
+  if (completed === void 0 && error instanceof RegisterError && validationRefusals.has(error)) {
+    const what = boundedPostDispatchText(error.refusal.what, secret);
+    return refusal(error.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT);
+  }
+  return refusal(
+    "UNAVAILABLE",
+    `${entry.name} was dispatched, but its outcome could not be confirmed`,
+    RECONCILIATION_NEXT
+  );
 }
 function containsSecretValue(value, secret) {
   if (secret === "") return false;
@@ -844,7 +1162,42 @@ function credentialRefusal(problem) {
   const next = nextMatch?.[1] ?? "Supply the account credential and try again.";
   return refusal("NEEDS_SIGN_IN", what, next);
 }
-async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
+async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims) {
+  if (prepared.executionBinding !== void 0 && prepared.executionBinding.authoritySource !== "plugin-local") {
+    try {
+      const freshHost = await resolveHostExecutionGrant(environment, entry, prepared.account, authorization, {
+        input: prepared.executionInput ?? immutableHostInput(prepared.input),
+        ...prepared.planId === void 0 ? {} : { planId: prepared.planId }
+      });
+      const freshBinding = bindingFor(environment, entry, prepared.account, authorization, freshHost);
+      if (canonicalJson(freshBinding) !== canonicalJson(prepared.executionBinding)) {
+        throw new RegisterError(
+          refusal(
+            "PLAN_INVALID",
+            `${environment.name}.${entry.name}'s host execution authority changed after approval; a new review is required`,
+            "Preview the action again and ask the person to confirm the new authority."
+          )
+        );
+      }
+    } catch (error) {
+      if (prepared.reservation !== void 0) {
+        try {
+          environment.execution.release(prepared.reservation);
+        } catch {
+        }
+      }
+      throw error;
+    }
+  }
+  if (prepared.reservation === void 0 && grantClaims !== void 0 && prepared.executionBinding?.effects.includes("spend")) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} is linked to a spending action and cannot be dispatched directly`,
+        "Preview the action, show its bounded cost and commit the planId the preview answers."
+      )
+    );
+  }
   let resolvedCredential;
   const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account);
   if (accountProfile !== void 0) {
@@ -854,82 +1207,185 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal) {
     }
     resolvedCredential = cred.value;
   }
-  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && entry.item.class !== "read" && !attributionSatisfied(hostPrincipal)) {
+  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && isMutatingMethod(entry.item) && !attributionSatisfied(hostPrincipal)) {
     throw new RegisterError(
       refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
     );
   }
-  let replayedResult = void 0;
+  let claim;
+  let statusHandle = prepared.planId;
+  const publicResult = (candidate) => entry.item.plans === true ? candidate : stripReportedUsage(candidate);
   if (prepared.reservation !== void 0) {
-    const taken = environment.plans.consume(prepared.reservation);
-    if (!taken.ok) throw new RegisterError(refusal(taken.code, taken.problems.join("; "), "Plan again, then commit with the new planId it answers."));
-    replayedResult = taken.replayedResult;
+    const taken = environment.execution.claim(prepared.reservation, grantClaims === void 0 ? {} : { grant: grantClaims });
+    if (!taken.ok) throw new RegisterError(refusedFromExecution(taken));
+    if (taken.kind === "replayed") {
+      return { value: publicResult(normalizeOutput(entry, structuredClone(taken.result))), replayed: true, statusHandle: taken.planId };
+    }
+    claim = taken.claim;
+  } else if (grantClaims !== void 0) {
+    const binding = prepared.executionBinding;
+    if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."));
+    if (binding.operationId === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
+    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, grant: grantClaims });
+    if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
+    if (begun.kind === "replayed") {
+      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+    }
+    claim = begun.claim;
+    statusHandle = begun.claim.planId;
+  } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
+    const binding = prepared.executionBinding;
+    if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
+    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input });
+    if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
+    if (begun.kind === "replayed") {
+      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+    }
+    claim = begun.claim;
+    statusHandle = begun.claim.planId;
   }
-  if (replayedResult !== void 0) {
-    return { value: normalizeOutput(entry, structuredClone(replayedResult)), replayed: true };
+  if (claim !== void 0) {
+    let began;
+    try {
+      let measurementAvailable;
+      if (prepared.executionBinding?.effects.includes("spend") && prepared.executionBinding.authoritySource !== "plugin-local") {
+        const request = environment.execution.measurementRequest(claim, "preflight");
+        measurementAvailable = request.ok ? (await checkHostMeasurementAvailable(environment.hostExecution, request.request)).ok : false;
+      }
+      began = environment.execution.beginDispatch(claim, measurementAvailable === void 0 ? {} : { measurementAvailable });
+    } catch {
+      const failedClaim = claim;
+      claim = void 0;
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: "UNAVAILABLE", what: "the action dispatch could not begin; nothing ran", next: "Preview again and ask the person to confirm the new plan." }, false);
+      throw new RegisterError(persistence ?? refusal("UNAVAILABLE", "the action dispatch could not begin; nothing ran", "Preview again and ask the person to confirm the new plan."));
+    }
+    if (!began.ok) {
+      const failedClaim = claim;
+      claim = void 0;
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: began.code, what: began.what, next: began.next }, false);
+      throw new RegisterError(persistence ?? refusedFromExecution(began));
+    }
   }
+  const completeWithTrustedMeasurement = async (completedClaim, value) => {
+    if (!prepared.executionBinding?.effects.includes("spend") || prepared.executionBinding.authoritySource === "plugin-local") return environment.execution.complete(completedClaim, value);
+    const request = environment.execution.measurementRequest(completedClaim, "result");
+    let measurement;
+    if (request.ok) {
+      const measured = await measureHostExecution(environment.hostExecution, request.request);
+      if (measured.ok) measurement = measured.measurement;
+    }
+    return environment.execution.complete(completedClaim, value, { measurement });
+  };
   try {
-    const value = checkedOutput(
-      entry,
-      await entry.handler.run(prepared.input, {
-        ...call,
-        account: prepared.account,
-        ...prepared.plan === void 0 ? {} : { plan: prepared.plan },
-        ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
-        ...resolvedCredential === void 0 ? {} : { credential: resolvedCredential },
-        bus: bus(),
-        unguardedAgents: async () => {
-          try {
-            return { ok: true, agents: unguardedAgents(await environment.agents(), environment.access.rules) };
-          } catch (error) {
-            return { ok: false, error: reasonOf(error) };
-          }
-        },
-        resourceToken: (audience, tokenOptions) => resourceToken(audience, {
-          manifest: environment.manifest,
-          options: environment.options,
-          integration: environment.integration,
-          sessionID: tokenOptions?.sessionID ?? call.sessionID,
-          account: tokenOptions?.account ?? prepared.account,
-          ...tokenOptions?.project === void 0 ? {} : { project: tokenOptions.project },
-          traceparent: tokenOptions?.traceparent ?? call.traceparent,
-          ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
-          ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
-        }),
-        connectorToken: (kind, tokenOptions) => connectorToken(kind, {
-          manifest: environment.manifest,
-          options: environment.options,
-          integration: environment.integration,
-          sessionID: tokenOptions?.sessionID ?? call.sessionID,
-          account: tokenOptions?.account ?? prepared.account,
-          ...tokenOptions?.orgId === void 0 ? {} : { orgId: tokenOptions.orgId },
-          ...tokenOptions?.scope === void 0 ? {} : { scope: tokenOptions.scope },
-          ...tokenOptions?.scopes === void 0 ? {} : { scopes: tokenOptions.scopes },
-          ...tokenOptions?.forceRefresh === void 0 ? {} : { forceRefresh: tokenOptions.forceRefresh },
-          traceparent: tokenOptions?.traceparent ?? call.traceparent,
-          ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
-          ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
-        })
+    const handlerCall = {
+      ...call,
+      account: prepared.account,
+      ...prepared.plan === void 0 ? {} : { plan: prepared.plan },
+      ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+      ...resolvedCredential === void 0 ? {} : { credential: resolvedCredential },
+      bus: bus(),
+      unguardedAgents: async () => {
+        try {
+          return { ok: true, agents: unguardedAgents(await environment.agents(), environment.access.rules) };
+        } catch (error) {
+          return { ok: false, error: reasonOf(error) };
+        }
+      },
+      resourceToken: (audience, tokenOptions) => resourceToken(audience, {
+        manifest: environment.manifest,
+        options: environment.options,
+        integration: environment.integration,
+        sessionID: tokenOptions?.sessionID ?? call.sessionID,
+        account: tokenOptions?.account ?? prepared.account,
+        ...tokenOptions?.project === void 0 ? {} : { project: tokenOptions.project },
+        traceparent: tokenOptions?.traceparent ?? call.traceparent,
+        ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+        ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
+      }),
+      connectorToken: (kind, tokenOptions) => connectorToken(kind, {
+        manifest: environment.manifest,
+        options: environment.options,
+        integration: environment.integration,
+        sessionID: tokenOptions?.sessionID ?? call.sessionID,
+        account: tokenOptions?.account ?? prepared.account,
+        ...tokenOptions?.orgId === void 0 ? {} : { orgId: tokenOptions.orgId },
+        ...tokenOptions?.scope === void 0 ? {} : { scope: tokenOptions.scope },
+        ...tokenOptions?.scopes === void 0 ? {} : { scopes: tokenOptions.scopes },
+        ...tokenOptions?.forceRefresh === void 0 ? {} : { forceRefresh: tokenOptions.forceRefresh },
+        traceparent: tokenOptions?.traceparent ?? call.traceparent,
+        ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+        ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
+    };
+    const checkedValue = checkedOutput(
+      entry,
+      await runWithMethodAllowance(
+        { plugin: environment.name, method: entry.name, sessionID: call.sessionID, agent: call.agent, messageID: call.messageID },
+        () => entry.handler.run(prepared.input, handlerCall)
+      )
     );
+    const value = publicResult(checkedValue);
     if (resolvedCredential !== void 0 && containsSecretValue(value, resolvedCredential.secret)) {
-      throw new RegisterError(refusal("SCHEMA_VIOLATION", `${environment.name}.${entry.name} returned an answer containing an account credential`, "Report it to the plugin's maintainers."));
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);
     }
     if (entry.item.plans === true) {
       const answer = value;
-      const recorded = environment.plans.record(answer, prepared.account, entry.commit ?? entry.name);
+      const binding = prepared.executionBinding;
+      if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running previews."));
+      const recorded = environment.execution.recordPlan({ ...binding, input: prepared.input, plan: answer });
       if (!recorded.ok) {
-        throw new RegisterError(refusal(recorded.code, recorded.problems.join("; "), "Answer a plan a copy can carry, at most 64 KB of JSON; preview everything the commit writes."));
+        throw new RegisterError(refusedFromExecution(recorded));
       }
-      return { value: publicPlan(recorded.planId, answer), replayed: false };
+      if (claim !== void 0) {
+        const completedClaim = claim;
+        let completed;
+        try {
+          completed = await completeWithTrustedMeasurement(completedClaim, value);
+        } catch {
+          claim = void 0;
+          const uncertain = postDispatchFailure(entry);
+          const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+          throw new RegisterError(persistence ?? uncertain);
+        }
+        claim = void 0;
+        if (!completed.ok) {
+          const uncertain = postDispatchFailure(entry, void 0, resolvedCredential?.secret, completed);
+          const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+          throw new RegisterError(persistence ?? uncertain);
+        }
+      }
+      return { value: publicPlan(recorded.planId, answer), replayed: false, statusHandle: recorded.planId };
     }
-    if (prepared.reservation !== void 0) {
-      environment.plans.complete(prepared.reservation, value);
+    if (claim !== void 0) {
+      const completedClaim = claim;
+      let completed;
+      try {
+        completed = await completeWithTrustedMeasurement(completedClaim, value);
+      } catch {
+        claim = void 0;
+        const uncertain = postDispatchFailure(entry);
+        const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+        throw new RegisterError(persistence ?? uncertain);
+      }
+      claim = void 0;
+      if (!completed.ok) {
+        const uncertain = postDispatchFailure(entry, void 0, resolvedCredential?.secret, completed);
+        const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+        throw new RegisterError(persistence ?? uncertain);
+      }
     }
-    return { value, replayed: false };
+    return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
   } catch (error) {
+    if (claim !== void 0) {
+      const failedClaim = claim;
+      claim = void 0;
+      const uncertain = postDispatchFailure(entry, error, resolvedCredential?.secret);
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+      throw new RegisterError(persistence ?? uncertain);
+    }
+    const safeFailure = failureOf(entry, error, resolvedCredential?.secret);
     if (error instanceof RegisterError && resolvedCredential === void 0) throw error;
-    throw new RegisterError(failureOf(entry, error, resolvedCredential?.secret));
+    throw new RegisterError(safeFailure);
   }
 }
 function toolCall(context, door, trace) {
@@ -947,7 +1403,7 @@ function toolCall(context, door, trace) {
 }
 
 // src/register/telemetry.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID } from "node:crypto";
 var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var SAFE_TEXT_MAX = 128;
 var INTENT_MAX = 200;
@@ -1026,7 +1482,7 @@ function requestIdFrom(carriers, fallbackId) {
     const normalized = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_");
     if (REQUEST_ID_RE.test(normalized) && secretKinds(normalized).length === 0) return normalized;
   }
-  return `req_${randomUUID2().replaceAll("-", "")}`;
+  return `req_${randomUUID().replaceAll("-", "")}`;
 }
 function resolveCallTrace(defaults, _wiring, carriers, fallbackCallId) {
   const { traceparent, tracestate } = extractTraceFields(carriers);
@@ -1150,7 +1606,7 @@ function countOf(value) {
 }
 function successType(entry) {
   if (entry.item.plans === true) return "plugin.plan";
-  return entry.item.class === "read" ? "plugin.read" : "plugin.commit";
+  return isMutatingMethod(entry.item) ? "plugin.commit" : "plugin.read";
 }
 function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trace) {
   if (!plain4(value) || !plain4(value["cost"])) return [];
@@ -1273,7 +1729,7 @@ function createRegisterTelemetry(manifest, wiring) {
   }
   return {
     requireWritable(entry) {
-      const mustWrite = entry.item.class !== "read" || failClosed === "all";
+      const mustWrite = isMutatingMethod(entry.item) || failClosed === "all";
       if (!mustWrite) return;
       if (log === void 0 || !log.checkWritable()) {
         throw new RegisterError(
@@ -1282,7 +1738,7 @@ function createRegisterTelemetry(manifest, wiring) {
       }
     },
     record(call) {
-      const isAct = call.entry.item.class !== "read";
+      const isAct = isMutatingMethod(call.entry.item);
       const isRefusal = call.outcome !== "ok";
       const mustPersist = isAct && !isRefusal || failClosed === "all";
       if (log === void 0) {
@@ -1457,9 +1913,17 @@ function grantAct(environment, entry) {
   }
   return owners[0]?.id ?? methodAction(environment.name, entry.name);
 }
+function requiresExplicitConfirmation(environment, entry) {
+  if (entry.item.effect === "ask" || entry.item.effect === "deny") return true;
+  const source = environment.manifest.sources.find((candidate) => candidate.method === entry.name);
+  return source !== void 0 && (source.cost.class === "metered" || source.cost.class === "billed");
+}
 function grantActions(environment) {
   const actions = {};
-  for (const entry of environment.entries) if (entry.item.class !== "read") actions[grantAct(environment, entry)] = "required";
+  for (const entry of environment.entries) {
+    const rule = requiresExplicitConfirmation(environment, entry) ? "required" : confirmationRule(environment.manifest, entry.name);
+    actions[grantAct(environment, entry)] = rule;
+  }
   return actions;
 }
 async function rulesOf(context, sessionID) {
@@ -1480,12 +1944,11 @@ async function rulesOf(context, sessionID) {
   }
   return { agent: info.agent, rules: [...agent.data.permissions, ...info.permissions ?? []] };
 }
-async function verify(environment, wiring, request, entry, account) {
+async function verify(environment, wiring, request, entry, account, consumer) {
   const token = request["grant"];
   if (typeof token !== "string" || token === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant is not a token", "Pass the grant the host signed, or use a permission ask."), code: "GRANT_MALFORMED" };
-  const consumer = request["consumer"];
-  if (typeof consumer !== "string" || consumer === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant names no consumer", "Pass the consumer the grant was issued to."), code: "GRANT_CLAIMS_INVALID" };
-  const checked = await verifyGrant({
+  if (consumer.trim() === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant names no consumer", "Pass the consumer the grant was issued to."), code: "GRANT_CLAIMS_INVALID" };
+  const checked = await verifyGrantProof({
     grant: token,
     input: request["input"],
     act: grantAct(environment, entry),
@@ -1497,14 +1960,13 @@ async function verify(environment, wiring, request, entry, account) {
     account,
     ...wiring.scope === void 0 ? {} : { scope: wiring.scope },
     manifest: environment.hash,
-    now: wiring.now?.() ?? Math.floor(Date.now() / 1e3),
-    store: wiring.store
+    now: wiring.now?.() ?? Math.floor(Date.now() / 1e3)
   });
-  return checked.ok ? { ok: true, account: checked.claims.account } : { ok: false, refusal: refusal("GRANT_INVALID", checked.reason, "Ask the host to issue a fresh grant for this action and input."), code: checked.code };
+  return checked.ok ? { ok: true, account: checked.claims.account, claims: checked.claims } : { ok: false, refusal: refusal("GRANT_INVALID", checked.reason, "Ask the host to issue a fresh grant for this action and input."), code: checked.code };
 }
 async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, grantedCalls, bus) {
   let prepared;
-  const callUUID = randomUUID3();
+  const callUUID = randomUUID2();
   const callID = `rpc:${callUUID}`;
   const trace = resolveCallTrace(
     { sessionID: "unknown", agent: "unknown", consumer: "unknown" },
@@ -1527,17 +1989,16 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         })
       );
     }
-    const sessionID = raw["sessionID"];
-    if (typeof sessionID !== "string" || sessionID === "") {
+    const claimedSessionID = raw["sessionID"];
+    if (typeof claimedSessionID !== "string" || claimedSessionID === "") {
       throw new RegisterError(
         attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."), {
-          code: typeof sessionID !== "string" ? "invalid_type" : "too_small",
+          code: typeof claimedSessionID !== "string" ? "invalid_type" : "too_small",
           path: "/sessionID",
           count: 1
         })
       );
     }
-    trace.sessionID = sessionID;
     const input = raw["input"];
     if (!plain5(input)) {
       throw new RegisterError(
@@ -1548,74 +2009,148 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         })
       );
     }
-    const resolved = await rulesOf(context, sessionID);
+    const authenticateInvocation = environment.authenticateInvocation;
+    const claimedConsumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : void 0;
+    let sessionID;
+    let resolved;
+    let consumer;
+    let messageID;
+    if (authenticateInvocation !== void 0) {
+      let authenticated;
+      try {
+        authenticated = await authenticateInvocation({
+          package: environment.executionPackage,
+          plugin: environment.name,
+          manifest: environment.hash,
+          method: entry.name,
+          door: "rpc",
+          claimedSessionID,
+          ...claimedConsumer === void 0 ? {} : { claimedConsumer }
+        });
+      } catch {
+        authenticated = void 0;
+      }
+      if (authenticated === void 0 || typeof authenticated !== "object" || authenticated === null || typeof authenticated.sessionID !== "string" || authenticated.sessionID.trim() === "" || typeof authenticated.agent !== "string" || authenticated.agent.trim() === "" || typeof authenticated.consumer !== "string" || authenticated.consumer.trim() === "") {
+        throw new RegisterError(
+          refusal(
+            "PERMISSION_DENIED",
+            `${environment.name}.${entry.name} has no authenticated RPC invocation`,
+            "Authenticate the session, agent and consumer in the trusted host loader before the call."
+          )
+        );
+      }
+      if (claimedConsumer !== void 0 && claimedConsumer !== authenticated.consumer) {
+        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} RPC consumer does not match the authenticated invocation`, "Use the consumer the host authenticated."));
+      }
+      sessionID = authenticated.sessionID;
+      resolved = await rulesOf(context, sessionID);
+      if (resolved.agent !== authenticated.agent) {
+        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} authenticated agent does not match the session agent`, "Authenticate the session and agent together in the host loader."));
+      }
+      consumer = authenticated.consumer;
+      messageID = typeof authenticated.messageID === "string" && authenticated.messageID.trim() !== "" ? authenticated.messageID : "msg_rpc";
+    } else {
+      sessionID = claimedSessionID;
+      resolved = await rulesOf(context, sessionID);
+      consumer = claimedConsumer ?? resolved.agent;
+      messageID = "msg_rpc";
+    }
+    trace.sessionID = sessionID;
     trace.agent = resolved.agent;
-    trace.consumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : resolved.agent;
-    const messageID = "msg_rpc";
+    trace.consumer = consumer;
     const hostPrincipal = await resolveHostPrincipal(environment, { sessionID, agent: resolved.agent, messageID });
     applyHostPrincipal(trace, hostPrincipal);
-    const nonRead = entry.item.class !== "read";
     if (entry.item.effect === "deny") {
       throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`));
     }
+    const authorization = {
+      consumer,
+      ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+      sessionID,
+      agent: resolved.agent,
+      messageID,
+      door: "rpc"
+    };
+    const mutating = isMutatingMethod(entry.item);
+    const effectAsk = entry.item.effect === "ask";
+    const kind = entry.item.commits !== void 0 ? "a commit" : `a ${entry.item.class}`;
+    const actionCommit = environment.manifest.actions.some((action) => action.commit === entry.name);
+    const rule = confirmationRule(environment.manifest, entry.name);
+    const sensitiveRead = !mutating && (actionCommit || rule === "required" || requiresExplicitConfirmation(environment, entry));
+    const needsConfirmation = mutating || sensitiveRead || raw["grant"] !== void 0 || actionCommit;
     let gated = false;
     let fresh = false;
     let granted = false;
+    let grantClaims;
     let readAllowedBy = "rule";
-    if (nonRead) {
-      if (level === "read-only") {
-        throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and the plugin's access is read-only`));
+    if (needsConfirmation) {
+      if (mutating && level === "read-only") {
+        throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`));
       }
       if (raw["grant"] !== void 0) {
         if (wiring === void 0) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."));
-        prepared = prepareCall(entry, input, environment.accounts, environment.plans);
+        prepared = await prepareCall(environment, entry, input, authorization, true);
         trace.account = prepared.account;
         if (prepared.intent !== void 0) trace.intent = prepared.intent;
-        const checked = await verify(environment, wiring, raw, entry, prepared.account);
+        const checked = await verify(environment, wiring, raw, entry, prepared.account, authorization.consumer);
         if (!checked.ok) {
           const failure = entry.item.commits !== void 0 && checked.code === "GRANT_ACCOUNT_MISMATCH" ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.") : checked.refusal;
           throw new RegisterError(failure);
         }
+        grantClaims = checked.claims;
         if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
           throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
         }
         trace.allowedBy = "grant";
         granted = true;
       } else {
-        prepared = prepareCall(entry, input, environment.accounts, environment.plans);
+        prepared = await prepareCall(environment, entry, input, authorization);
         trace.account = prepared.account;
         if (prepared.intent !== void 0) trace.intent = prepared.intent;
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
-        if (effect === "allow") {
-          await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false });
-          gated = true;
-          throw new RegisterError(declined(`${environment.name}.${entry.name} is a ${entry.item.class} and an allow rule is not a confirmation for RPC`));
-        }
-        fresh = effect === "ask";
+        if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
+        fresh = mutating || sensitiveRead || effect === "ask" || effectAsk;
       }
     } else {
-      prepared = prepareCall(entry, input, environment.accounts, environment.plans);
+      prepared = await prepareCall(environment, entry, input, authorization);
       trace.account = prepared.account;
       if (prepared.intent !== void 0) trace.intent = prepared.intent;
-      readAllowedBy = callEffect(environment.name, entry, prepared.account, resolved.rules) === "ask" ? "ask" : "rule";
+      const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
+      readAllowedBy = effect === "ask" || effectAsk ? "ask" : "rule";
+      fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
     if (!gated) {
-      const source = { type: "tool", messageID: "msg_rpc", id: callID };
-      if (fresh) freshAsks.add(callID);
+      const source = { type: "tool", messageID, id: callID };
+      const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
+      if (fresh) {
+        freshAsks.add(callID);
+        holdFreshAskScope(environment, freshKey);
+      }
       if (granted) grantedCalls.add(callID);
       try {
-        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID: "msg_rpc", id: callID, signal: rpc.signal }, prepared.account, { save: false, source });
-        if (!granted) trace.allowedBy = nonRead ? "ask" : readAllowedBy;
+        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID, id: callID, signal: rpc.signal }, prepared.account, {
+          save: false,
+          forced: fresh,
+          input: permissionInputSummary(prepared.input, {
+            ...prepared.account === "" ? {} : { account: prepared.account },
+            ...prepared.plan === void 0 ? {} : { plan: prepared.plan }
+          }),
+          source
+        });
+        if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error) {
         throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`));
       } finally {
-        if (fresh) freshAsks.delete(callID);
+        if (fresh) {
+          freshAsks.delete(callID);
+          releaseFreshAskScope(environment, freshKey);
+        }
         if (granted) grantedCalls.delete(callID);
       }
     }
     environment.telemetry.requireWritable(entry);
-    const id = `rpc:${randomUUID3()}`;
+    const id = `rpc:${randomUUID2()}`;
     const { value, replayed } = await execute(
       environment,
       entry,
@@ -1633,7 +2168,9 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
       },
       bus,
-      hostPrincipal
+      hostPrincipal,
+      authorization,
+      grantClaims
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -1641,9 +2178,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error) {
-    if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
+    if (prepared?.reservation !== void 0) {
+      try {
+        environment.execution.release(prepared.reservation);
+      } catch {
+      }
+    }
     const own = refusalOf(error);
-    const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", "Try again; if it keeps failing, check the plugin's status.");
+    const rawFailure = own ?? refusal("UNAVAILABLE", "the RPC call failed", RECONCILIATION_NEXT);
     const problem = inputProblemOf(rawFailure);
     const failure = await recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure);
     if (!recorded) {
@@ -1670,8 +2212,9 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
 async function installRpc(context, environment, level, wiring, bus) {
   const methods = {};
   const handlers = {};
-  const freshAsks = /* @__PURE__ */ new Set();
-  const grantedCalls = /* @__PURE__ */ new Set();
+  const freshAsks = environment.freshAsks;
+  const freshAskScopes = environment.freshAskScopes;
+  const grantedCalls = environment.grantedCalls;
   for (const entry of environment.entries) {
     methods[entry.name] = { input: strictEnvelope(entry.input), output: trustedSchema(entry.output), errors: { failed: FAILED } };
     handlers[entry.name] = (raw, call) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, grantedCalls, bus);
@@ -1679,9 +2222,14 @@ async function installRpc(context, environment, level, wiring, bus) {
   const events = Object.fromEntries(Object.entries(busEvents(environment.name)).filter(([event]) => Object.hasOwn(environment.manifest.events, event)));
   const definition = { id: environment.name, methods, events };
   const hook = await context.permission.hook("evaluate", (event) => {
-    if (event.source === void 0) return;
-    if (freshAsks.has(event.source.id) && event.effect !== "deny") event.effect = "ask";
-    else if (grantedCalls.has(event.source.id) && event.effect !== "deny") event.effect = "allow";
+    if (event.effect === "deny") return;
+    const scopeKey = typeof event.sessionID === "string" && typeof event.action === "string" && event.resources !== void 0 ? freshAskScopeKey(event.sessionID, event.action, event.resources) : void 0;
+    const fresh = event.source !== void 0 && freshAsks.has(event.source.id) || (scopeKey !== void 0 ? freshAskScopes.has(scopeKey) : freshAskScopes.size > 0);
+    if (fresh) {
+      event.effect = "ask";
+    } else if (event.source !== void 0 && grantedCalls.has(event.source.id)) {
+      event.effect = "allow";
+    }
   });
   let registration;
   try {
@@ -1754,7 +2302,23 @@ function toolRegistrations(environment, context, bus) {
           messageID: callContext.messageID
         });
         applyHostPrincipal(trace, hostPrincipal);
-        prepared = prepareCall(entry, raw, environment.accounts, environment.plans);
+        if (entry.item.effect === "deny") {
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`));
+        }
+        const mutatingEntry = isMutatingMethod(entry.item);
+        if (environment.access.level === "read-only" && mutatingEntry) {
+          const kind = entry.item.commits !== void 0 ? "a commit" : `a ${entry.item.class}`;
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`));
+        }
+        const authorization = {
+          consumer: trace.consumer,
+          ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          messageID: callContext.messageID,
+          door
+        };
+        prepared = await prepareCall(environment, entry, raw, authorization);
         trace.account = prepared.account;
         if (prepared.intent !== void 0) trace.intent = prepared.intent;
         try {
@@ -1762,20 +2326,50 @@ function toolRegistrations(environment, context, bus) {
           effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
         } catch {
         }
-        await gate(context, environment.name, entry, callContext, prepared.account, {
-          save: true,
-          source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
-        });
-        trace.allowedBy = effect === "ask" ? "ask" : "rule";
+        const sourceIsMetered = environment.manifest.sources.some((source) => source.method === entry.name && (source.cost.class === "metered" || source.cost.class === "billed"));
+        const spending = methodSpends(environment.manifest, entry.name, entry.item) || entry.item.class === "read" && entry.item.commits === void 0 && sourceIsMetered;
+        const isMcp = entry.name.startsWith("mcp:");
+        const strictForced = environment.localMachine ? entry.item.class === "send" || entry.item.class === "share" : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export";
+        const explicitAskForced = !environment.localMachine && entry.item.effect === "ask" && (entry.item.class !== "write" || !isMcp);
+        const declaredAskForced = !environment.localMachine && !isMcp && methodRequiresAsk(environment.manifest, entry.name, entry.item);
+        const accessForced = environment.access.level === "ask-changes" && mutatingEntry;
+        const forceFreshAsk = accessForced || strictForced || spending || explicitAskForced || declaredAskForced;
+        const freshKey = freshAskScopeKey(callContext.sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
+        if (forceFreshAsk) {
+          environment.freshAsks.add(callContext.id);
+          holdFreshAskScope(environment, freshKey);
+        }
+        try {
+          await gate(context, environment.name, entry, callContext, prepared.account, {
+            save: !forceFreshAsk,
+            forced: forceFreshAsk,
+            input: permissionInputSummary(prepared.input, {
+              ...prepared.account === "" ? {} : { account: prepared.account },
+              ...prepared.plan === void 0 ? {} : { plan: prepared.plan }
+            }),
+            source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
+          });
+        } finally {
+          if (forceFreshAsk) {
+            environment.freshAsks.delete(callContext.id);
+            releaseFreshAskScope(environment, freshKey);
+          }
+        }
+        trace.allowedBy = effect === "ask" || forceFreshAsk ? "ask" : "rule";
         environment.telemetry.requireWritable(entry);
-        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal);
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization);
         recorded = true;
         await recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
         const text = textAnswerOf(value);
         return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
       } catch (error) {
-        if (prepared?.reservation !== void 0) environment.plans.release(prepared.reservation);
+        if (prepared?.reservation !== void 0) {
+          try {
+            environment.execution.release(prepared.reservation);
+          } catch {
+          }
+        }
         const rawFailure = error instanceof RegisterError ? error.refusal : permissionRefusal(error, `${environment.name}.${entry.name}`);
         const problem = inputProblemOf(rawFailure);
         const failure = await recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure);
@@ -1806,6 +2400,417 @@ async function installTools(context, environment, bus) {
   });
 }
 
+// src/register/mcp-guard.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+var STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
+var RESOURCES = ["*"];
+var UNDECLARED_ITEM = { class: "write", accounts: "none" };
+var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
+var cleanSentence = (value) => value.trim().replace(/[.\s]+$/, "");
+function forcedScopeOf(sessionID, action, resources = RESOURCES) {
+  return `${sessionID ?? ""}\0${action}\0${[...resources].sort().join("\0")}`;
+}
+function resolveRoute(value, manifest) {
+  if (typeof value !== "string") return value;
+  if (manifest !== void 0) {
+    const action = manifest.actions.find((candidate) => candidate.id === value);
+    if (action !== void 0) return { plan: action.preview, commit: action.commit };
+  }
+  return { guidance: cleanSentence(value) };
+}
+var SHARED_ALLOWANCES = /* @__PURE__ */ Symbol.for("opencode.plugin-contract.mcp-allowances");
+function sharedAllowanceRegistry() {
+  const host = globalThis;
+  const existing = host[SHARED_ALLOWANCES];
+  if (existing !== void 0) return existing;
+  const created = { calls: /* @__PURE__ */ new Map() };
+  try {
+    Object.defineProperty(globalThis, SHARED_ALLOWANCES, { value: created, configurable: true });
+  } catch {
+    host[SHARED_ALLOWANCES] = created;
+  }
+  return created;
+}
+function sharedAllow(callId, action) {
+  const calls = sharedAllowanceRegistry().calls;
+  const held = calls.get(callId) ?? /* @__PURE__ */ new Map();
+  held.set(action, (held.get(action) ?? 0) + 1);
+  calls.set(callId, held);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const current = calls.get(callId);
+    const count = current?.get(action);
+    if (current === void 0 || count === void 0) return;
+    if (count > 1) {
+      current.set(action, count - 1);
+      return;
+    }
+    current.delete(action);
+    if (current.size === 0) calls.delete(callId);
+  };
+}
+function sharedAllows(callId, action) {
+  if (callId === void 0 || callId === "") return false;
+  return sharedAllowanceRegistry().calls.get(callId)?.has(action) === true;
+}
+function createMcpActionAllowance(options) {
+  const aliases = options.aliases === void 0 || options.aliases.length === 0 ? ["default"] : [...options.aliases];
+  const routesByAction = /* @__PURE__ */ new Map();
+  const routesByTool = /* @__PURE__ */ new Map();
+  const servers = aliases.map((alias) => serverOf(options.plugin, alias, aliases)).filter((server) => server.ok);
+  for (const [key, value] of Object.entries(options.routes)) {
+    const route = resolveRoute(value, options.manifest);
+    routesByTool.set(key, route);
+    const isFullAction = servers.some((server) => key.startsWith(`${server.value.replaceAll(".", "_")}_`));
+    if (isFullAction) {
+      routesByAction.set(key, route);
+      continue;
+    }
+    for (const server of servers) routesByAction.set(toolAction(server.value, key), route);
+  }
+  return {
+    dispatch(callId, action) {
+      if (callId === "" || !routesByAction.has(action)) return () => void 0;
+      return sharedAllow(callId, action);
+    },
+    allows(callId, action) {
+      return sharedAllows(callId, action);
+    },
+    routeFor(actionOrTool) {
+      return routesByAction.get(actionOrTool) ?? routesByTool.get(actionOrTool);
+    },
+    actions: [...routesByAction.keys()]
+  };
+}
+var isAllowance = (value) => typeof value === "object" && value !== null && typeof value.allows === "function" && typeof value.dispatch === "function";
+function normalizeWiring(wiring) {
+  if (wiring === void 0) return {};
+  if (isAllowance(wiring)) return { allowance: wiring };
+  const held = wiring;
+  const allowance = held.actions === void 0 ? void 0 : isAllowance(held.actions) ? held.actions : createMcpActionAllowance(held.actions);
+  const localMachine = held.localMachine ?? held.localMachineMcp;
+  return {
+    ...allowance === void 0 ? {} : { allowance },
+    ...localMachine === void 0 ? {} : { localMachine },
+    ...held.classifyMcpCall === void 0 ? {} : { classifyMcpCall: held.classifyMcpCall }
+  };
+}
+function guardInstanceWiring(wiring) {
+  return wiring?.mcpGuard ?? wiring?.mcpAllowance;
+}
+function localMachineOf(manifest, wiring) {
+  if (typeof wiring?.localMachine === "boolean") return wiring.localMachine;
+  const inner = normalizeWiring(guardInstanceWiring(wiring));
+  if (typeof inner.localMachine === "boolean") return inner.localMachine;
+  return manifest.plugin.localMachine === true;
+}
+function classifyMcpCallOf(wiring) {
+  if (wiring?.classifyMcpCall !== void 0) return wiring.classifyMcpCall;
+  return normalizeWiring(guardInstanceWiring(wiring)).classifyMcpCall;
+}
+function actionBackedMessage(plugin, tool, route, plans) {
+  if (route?.message !== void 0 && route.message.trim() !== "") return route.message.trim();
+  let guidance = "";
+  if (route?.guidance !== void 0) guidance = cleanSentence(route.guidance);
+  else if (route?.plan !== void 0 || route?.commit !== void 0) {
+    guidance = [route.plan, route.commit].filter((part) => part !== void 0 && part !== "").join(", then ");
+  } else if (plans.length > 0) {
+    guidance = plans.map((plan) => `run ${plan.preview}, then ${plan.commit}`).join(", or ");
+  }
+  if (guidance === "") return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: preview the matching action, then commit its planId.`;
+  const sentence = /^next step:/i.test(guidance) ? `${guidance.replace(/^next step:\s*/i, "").replace(/\.$/, "")}.` : `${guidance}.`;
+  return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: ${sentence}`;
+}
+function buildModel(manifest, accounts, options) {
+  const plugin = manifest.plugin.name;
+  const normalized = normalizeWiring(options.wiring);
+  const allowance = normalized.allowance;
+  const localMachine = options.localMachine;
+  const accessLevel = options.accessLevel;
+  const classifyMcpCall = options.classifyMcpCall;
+  const aliases = manifest.accounts === void 0 ? ["default"] : accounts.map((account) => account.alias);
+  const declaredAliases = aliases.length === 0 ? ["default"] : aliases;
+  const serverPlaces = [];
+  for (const alias of declaredAliases) {
+    const server = serverOf(plugin, alias, declaredAliases);
+    if (server.ok) serverPlaces.push({ alias, server: server.value, prefix: `${server.value.replaceAll(".", "_")}_` });
+  }
+  serverPlaces.sort((left, right) => right.prefix.length - left.prefix.length);
+  const specific = /* @__PURE__ */ new Map();
+  const wildcards = [];
+  for (const [method, item] of Object.entries(manifest.methods)) {
+    if (!method.startsWith("mcp:")) continue;
+    const tool = method.slice("mcp:".length);
+    for (const alias of declaredAliases) {
+      const server = serverOf(plugin, alias, declaredAliases);
+      if (!server.ok) continue;
+      const action = toolAction(server.value, tool);
+      const row = { method, tool, item, alias, server: server.value };
+      if (tool === "*") wildcards.push({ prefix: `${server.value.replaceAll(".", "_")}_`, row });
+      else specific.set(action, row);
+    }
+  }
+  const spendOps = /* @__PURE__ */ new Set();
+  for (const action of manifest.actions) {
+    if (!action.effects.includes("spend")) continue;
+    const held = manifest.methods[action.commit];
+    for (const operation of held?.operations ?? []) spendOps.add(stripMcp(String(operation)));
+  }
+  for (const source of manifest.sources) {
+    if (source.cost.class !== "metered" && source.cost.class !== "billed") continue;
+    for (const operation of source.operations ?? []) spendOps.add(stripMcp(String(operation)));
+  }
+  const actionPlans = /* @__PURE__ */ new Map();
+  for (const action of manifest.actions) {
+    const plan = { preview: action.preview, commit: action.commit };
+    for (const methodName of [action.preview, action.commit]) {
+      const held = manifest.methods[methodName];
+      for (const operation of held?.operations ?? []) {
+        const bare = stripMcp(String(operation));
+        const list = actionPlans.get(bare) ?? [];
+        if (!list.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list.push(plan);
+        actionPlans.set(bare, list);
+      }
+    }
+  }
+  const spendingFor = (item, toolName) => item.class !== "read" && (spendOps.has(toolName) || (item.operations ?? []).some((operation) => spendOps.has(stripMcp(String(operation)))));
+  const classifyRow = (row, toolName, action) => {
+    const toolActionName = toolAction(row.server, row.tool === "*" ? toolName : row.tool);
+    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
+    const plans = actionPlans.get(toolName) ?? [];
+    const autoActionBacked = row.item.class !== "read" && plans.length > 0;
+    const actionBacked = routed !== void 0 || autoActionBacked;
+    return {
+      row,
+      toolName,
+      undeclared: false,
+      explicitRoute: routed,
+      actionBacked,
+      plans,
+      spending: spendingFor(row.item, toolName)
+    };
+  };
+  const cache = /* @__PURE__ */ new Map();
+  const match = (action) => {
+    if (cache.has(action)) return cache.get(action) ?? void 0;
+    const exact = specific.get(action);
+    let found = exact;
+    let toolName = exact?.tool ?? "";
+    if (found === void 0) {
+      for (const wildcard of wildcards) {
+        if (action.startsWith(wildcard.prefix)) {
+          found = wildcard.row;
+          toolName = action.slice(wildcard.prefix.length);
+          break;
+        }
+      }
+    }
+    if (found !== void 0) {
+      const result = classifyRow(found, toolName, action);
+      cache.set(action, result);
+      return result;
+    }
+    for (const place of serverPlaces) {
+      if (!action.startsWith(place.prefix)) continue;
+      const name = action.slice(place.prefix.length);
+      if (name === "") continue;
+      const result = {
+        row: { method: `mcp:${name}`, tool: name, item: UNDECLARED_ITEM, alias: place.alias, server: place.server },
+        toolName: name,
+        undeclared: true,
+        explicitRoute: void 0,
+        actionBacked: false,
+        plans: [],
+        spending: false
+      };
+      cache.set(action, result);
+      return result;
+    }
+    cache.set(action, null);
+    return void 0;
+  };
+  const decision = (matched, input) => {
+    if (matched.undeclared) {
+      if (accessLevel === "read-only") {
+        return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
+      }
+      return { denied: false, forced: true };
+    }
+    const item = matched.row.item;
+    if (item.effect === "deny") return { denied: true, forced: false };
+    let cls = item.class;
+    let forcedOverride;
+    let classOverridden = false;
+    if (classifyMcpCall !== void 0) {
+      const classified = classifyMcpCall(matched.toolName, input);
+      if (typeof classified === "string" && METHOD_CLASSES.includes(classified)) {
+        cls = classified;
+        classOverridden = true;
+      } else if (isRecord(classified)) {
+        if (typeof classified["class"] === "string" && METHOD_CLASSES.includes(classified["class"])) {
+          cls = classified["class"];
+          classOverridden = true;
+        }
+        if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"];
+      }
+    }
+    const mutating = cls !== "read";
+    if (accessLevel === "read-only" && mutating) {
+      return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
+    }
+    const spending = matched.spending;
+    const localForced = cls === "send" || cls === "share" || spending;
+    let forced = false;
+    if (accessLevel === "ask-changes" && mutating) {
+      forced = true;
+    } else if (localMachine) {
+      forced = localForced;
+    } else {
+      const strict = STRICT_CLASSES.has(cls);
+      const explicitAsk = item.effect === "ask" && !classOverridden && cls !== "write";
+      const baseForced = strict || spending || explicitAsk;
+      forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
+    }
+    return { denied: false, forced };
+  };
+  const canWrap = (matched) => {
+    if (matched.undeclared) return true;
+    if (matched.row.item.effect === "deny" || matched.actionBacked) return false;
+    if (classifyMcpCall !== void 0) return true;
+    const decided = decision(matched, {});
+    return decided.forced;
+  };
+  return { plugin, match, decision, canWrap, active: true };
+}
+function annotateForcedMetadata(event) {
+  const metadata = event.metadata;
+  if (metadata === void 0 || typeof metadata !== "object" || Array.isArray(metadata)) return;
+  if (metadata["required"] === true) return;
+  try {
+    metadata["required"] = true;
+    if (metadata["input"] === void 0) metadata["input"] = {};
+    else if (!isRecord(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
+      metadata["input"] = permissionInputSummary(isRecord(metadata["input"]) ? metadata["input"] : {});
+    }
+  } catch {
+  }
+}
+async function installMcpGuard(context, manifest, accounts, options) {
+  const model = buildModel(manifest, accounts, options);
+  if (!model.active) {
+    return { async dispose() {
+    } };
+  }
+  const { allowance } = normalizeWiring(options.wiring);
+  const approvedCalls = /* @__PURE__ */ new Set();
+  const forcedScopes = /* @__PURE__ */ new Map();
+  const holdForced = (scope) => {
+    forcedScopes.set(scope, (forcedScopes.get(scope) ?? 0) + 1);
+  };
+  const releaseForced = (scope) => {
+    const open = (forcedScopes.get(scope) ?? 1) - 1;
+    if (open <= 0) forcedScopes.delete(scope);
+    else forcedScopes.set(scope, open);
+  };
+  const evaluate2 = (event) => {
+    if (typeof event.action !== "string") return;
+    const matched = model.match(event.action);
+    if (matched === void 0) return;
+    const { row } = matched;
+    if (row.item.effect === "deny") {
+      event.effect = "deny";
+      event.message = `${model.plugin} declares the MCP tool ${row.tool} denied. No allow rule can run it.`;
+      return;
+    }
+    const input = isRecord(event.metadata?.["input"]) ? event.metadata["input"] : {};
+    const decision = model.decision(matched, input);
+    if (decision.denied) {
+      event.effect = "deny";
+      event.message = decision.message ?? `${model.plugin} refuses ${matched.toolName}.`;
+      return;
+    }
+    if (event.effect === "deny") return;
+    const sourceId = event.source?.id;
+    if (sourceId !== void 0 && (approvedCalls.has(sourceId) || sharedAllows(sourceId, event.action) || allowance?.allows(sourceId, event.action) === true)) {
+      event.effect = "allow";
+      return;
+    }
+    if (matched.actionBacked) {
+      event.effect = "deny";
+      event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans);
+      return;
+    }
+    if (methodAllowanceCovers(currentMethodAllowance(), event)) {
+      event.effect = "allow";
+      return;
+    }
+    const scope = forcedScopeOf(event.sessionID, event.action, event.resources ?? RESOURCES);
+    if (decision.forced || forcedScopes.has(scope)) {
+      event.effect = "ask";
+      annotateForcedMetadata(event);
+    }
+  };
+  const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
+  const wrap = async (call, action, input) => {
+    const scope = forcedScopeOf(call.sessionID, action, RESOURCES);
+    holdForced(scope);
+    try {
+      await context.permission.assert({
+        sessionID: call.sessionID,
+        ...call.agent === void 0 ? {} : { agent: call.agent },
+        action,
+        resources: [...RESOURCES],
+        metadata: { required: true, input: permissionInputSummary(isRecord(input) ? input : {}) },
+        ...call.messageID === void 0 || call.id === void 0 ? {} : { source: { type: "tool", messageID: call.messageID, id: call.id } }
+      });
+    } finally {
+      releaseForced(scope);
+    }
+  };
+  let registration;
+  try {
+    registration = await context.tool.transform((raw) => {
+      const editor = raw;
+      for (const entry of editor.list()) {
+        if (entry.options?.permission !== void 0) continue;
+        const action = entry.id;
+        const matched = model.match(action);
+        if (matched === void 0 || !model.canWrap(matched)) continue;
+        editor.update(entry.id, (tool) => {
+          const original = tool.execute;
+          tool.execute = async (input, call) => {
+            const decision = model.decision(matched, input);
+            if (decision.denied) {
+              throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
+            }
+            if (!decision.forced) return original(input, call);
+            await wrap(call, action, input);
+            const approvedCall = `call_${randomUUID3()}`;
+            approvedCalls.add(approvedCall);
+            try {
+              return await original(input, { ...call, id: approvedCall });
+            } finally {
+              approvedCalls.delete(approvedCall);
+            }
+          };
+        });
+      }
+    });
+  } catch (error) {
+    await hook.dispose().catch(() => void 0);
+    throw error;
+  }
+  return {
+    async dispose() {
+      await registration.dispose().catch(() => void 0);
+      await hook.dispose().catch(() => void 0);
+    }
+  };
+}
+
 // src/bus/writer.ts
 function createBus(name, registration) {
   assertPluginName(name);
@@ -1831,6 +2836,46 @@ function createBus(name, registration) {
 }
 
 // src/register/register.ts
+function createHostRegistration(capability) {
+  if (typeof capability !== "object" || capability === null || Array.isArray(capability)) {
+    throw new Error("OPTIONS_INVALID: createHostRegistration needs a host-controlled capability object. Next step: pass { execution, authenticateInvocation } from the trusted loader.");
+  }
+  const execution = capability.execution;
+  if (execution !== void 0) {
+    if (typeof execution !== "object" || execution === null || typeof execution.authorize !== "function" || execution.journal === void 0) {
+      throw new Error("OPTIONS_INVALID: the host registration execution capability needs a provider with a durable journal and authorize function. Next step: create it with createHostExecution in the host.");
+    }
+    if (execution.measure !== void 0 && typeof execution.measure !== "function") {
+      throw new Error("OPTIONS_INVALID: the host execution measurement capability measure must be a function. Next step: supply trusted independent host measurement for spending actions.");
+    }
+    if (execution.measurementAvailable !== void 0 && typeof execution.measurementAvailable !== "function") {
+      throw new Error("OPTIONS_INVALID: the host execution measurementAvailable capability must be a function. Next step: supply a boolean preflight availability check for spending actions.");
+    }
+  }
+  const authenticateInvocation = capability.authenticateInvocation;
+  if (authenticateInvocation !== void 0 && typeof authenticateInvocation !== "function") {
+    throw new Error("OPTIONS_INVALID: the host registration authenticateInvocation capability must be a function. Next step: authenticate each RPC invocation from host-controlled metadata.");
+  }
+  if (execution === void 0 && authenticateInvocation === void 0) {
+    throw new Error("OPTIONS_INVALID: the host registration capability names no execution provider or invocation authenticator. Next step: pass the host-controlled capability from the trusted loader.");
+  }
+  const checked = Object.freeze({
+    ...execution === void 0 ? {} : {
+      execution: Object.freeze({
+        journal: execution.journal,
+        authorize: execution.authorize.bind(execution),
+        ...execution.measure === void 0 ? {} : { measure: execution.measure.bind(execution) },
+        ...execution.measurementAvailable === void 0 ? {} : { measurementAvailable: execution.measurementAvailable.bind(execution) }
+      })
+    },
+    ...authenticateInvocation === void 0 ? {} : { authenticateInvocation: authenticateInvocation.bind(capability) }
+  });
+  return Object.freeze({
+    register(context, manifest, handlers, wiring = {}) {
+      return registerWithCapability(context, manifest, handlers, wiring, checked);
+    }
+  });
+}
 function accountsFor(manifest, options) {
   const plan = accountsOf(manifest, options);
   if (!plan.ok) {
@@ -1870,8 +2915,16 @@ var SPOOFED_PRINCIPAL_KEYS = [
   "turn",
   "ask"
 ];
+var HOST_CAPABILITY_KEYS = ["hostCapability", "hostRegistration", "hostExecution", "authenticateInvocation"];
 function assertNoSpoofedPrincipal(name, wiring) {
   const rawWiring = wiring;
+  for (const key of HOST_CAPABILITY_KEYS) {
+    if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== void 0) {
+      throw new Error(
+        `OPTIONS_INVALID: ${name} cannot pass ${key} in register wiring; only a trusted host loader controls the registrar callback. Next step: remove ${key} and have the loader call createHostRegistration({ execution, authenticateInvocation }).register(ctx, manifest, handlers, wiring).`
+      );
+    }
+  }
   for (const key of SPOOFED_PRINCIPAL_KEYS) {
     if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== void 0) {
       throw new Error(
@@ -1891,47 +2944,111 @@ function assertNoSpoofedPrincipal(name, wiring) {
   }
 }
 async function register(context, manifest, handlers, wiring = {}) {
+  return registerWithCapability(context, manifest, handlers, wiring, void 0);
+}
+async function registerWithCapability(context, manifest, handlers, wiring, hostCapability) {
   manifest = MANIFEST_SCHEMA.parse(manifest);
   const name = manifest.plugin.name;
   assertPluginName(name);
   assertNoSpoofedPrincipal(name, wiring);
   const options = context.options ?? {};
   const accounts = accountsFor(manifest, options);
-  const access = await applyAccess(context, { manifest, options });
+  const localMachine = localMachineOf(manifest, wiring);
+  const access = await applyAccess(context, { manifest, options, localMachineMcp: localMachine });
   if (access.problems.length > 0) {
     await access.dispose();
     throw new Error(access.problems.join("\n"));
   }
-  return withCleanup([() => access.dispose()], async () => {
+  let journal;
+  let ownsJournal = false;
+  const hostExecution = hostCapability?.execution;
+  const closeJournal = () => {
+    if (ownsJournal) journal?.close();
+  };
+  try {
+    if (hostExecution !== void 0) {
+      if (wiring.execution?.journal !== void 0 && wiring.execution.journal !== hostExecution.journal) {
+        throw new Error(`OPTIONS_INVALID: ${name} cannot use another execution journal than the host-installed one. Next step: remove execution.journal and let the host provider own the shared journal.`);
+      }
+      if (wiring.execution?.path !== void 0 && wiring.execution.path !== hostExecution.journal.path) {
+        throw new Error(`OPTIONS_INVALID: ${name} cannot use another execution path than the host-installed one. Next step: remove execution.path and let the host provider own the shared journal.`);
+      }
+      journal = hostExecution.journal;
+    } else if (wiring.execution?.journal !== void 0) {
+      journal = wiring.execution.journal;
+    } else {
+      journal = openExecutionJournal({
+        path: wiring.execution?.path ?? defaultExecutionPath(name),
+        ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+        ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+        ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+        ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+        ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
+      });
+      ownsJournal = true;
+    }
+    if (wiring.execution?.recover === true || ownsJournal && wiring.execution?.recover !== false) journal.recover();
+  } catch (error) {
+    closeJournal();
+    await access.dispose().catch(() => void 0);
+    throw error;
+  }
+  if (journal === void 0) throw new Error(`OPTIONS_INVALID: ${name} could not open its execution journal. Next step: pass a durable execution path.`);
+  const executionJournal = journal;
+  const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
+  return withCleanup([() => {
+    closeJournal();
+    return Promise.resolve();
+  }, () => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
     const toolList = context.tool.list;
     const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);
-    const environment = prepare(manifest, handlers, accounts, access, async () => (await context.agent.list()).data, telemetry, wiring.telemetry, options, context.integration, context.principal, hostTools);
+    const environment = prepare(
+      manifest,
+      handlers,
+      accounts,
+      access,
+      async () => (await context.agent.list()).data,
+      telemetry,
+      wiring.telemetry,
+      options,
+      context.integration,
+      context.principal,
+      hostTools,
+      executionJournal,
+      executionPackage,
+      hostExecution,
+      hostCapability?.authenticateInvocation,
+      localMachine
+    );
     let bus;
     const writer = () => bus;
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);
     bus = createBus(name, rpc);
     return withCleanup([() => rpc.dispose()], async () => {
       const tools = await installTools(context, environment, writer);
-      return {
-        name,
-        bus,
-        async dispose() {
-          await rpc.dispose().catch(() => void 0);
-          await tools.dispose().catch(() => void 0);
-          await access.dispose().catch(() => void 0);
-        }
-      };
+      return withCleanup([() => tools.dispose()], async () => {
+        const classifyMcpCall = classifyMcpCallOf(wiring);
+        const mcpGuard = await installMcpGuard(context, manifest, accounts, {
+          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+          accessLevel: access.level,
+          localMachine,
+          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall }
+        });
+        return {
+          name,
+          bus,
+          async dispose() {
+            await mcpGuard.dispose().catch(() => void 0);
+            await rpc.dispose().catch(() => void 0);
+            await tools.dispose().catch(() => void 0);
+            await access.dispose().catch(() => void 0);
+            closeJournal();
+          }
+        };
+      });
     });
   });
-}
-
-// src/register/host.ts
-function assertHost(context, manifest) {
-  if (hostInRange(context.app.version)) return;
-  throw new Error(
-    `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode ${context.app.version} is outside it. Next step: install OpenCode 2.6.6.`
-  );
 }
 export {
   COMMIT_INPUT,
@@ -1940,8 +3057,13 @@ export {
   PLAN_OUTPUT,
   RegisterError,
   assertHost,
+  createHostRegistration,
+  createMcpActionAllowance,
   declined,
+  hostInRange,
+  hostTestStatus,
   methodEntries,
+  missingHostApis,
   refusal,
   refusalOf,
   register

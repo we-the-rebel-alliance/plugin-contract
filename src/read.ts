@@ -19,15 +19,20 @@ import { accountInput } from "./internal/account-input.ts"
 import type { Checked } from "./internal/checked.ts"
 import { PAGE, probeResultProblems, resultProblems } from "./internal/events.ts"
 import { failure, failureFromError, type ReadFailure } from "./internal/failure.ts"
-import { resolveParams, resolveSince, type ParamsContext } from "./params.ts"
-import { detailRules, grantCovers, methodAction, probeRules, sessionRules, type Grant, type PermissionRule } from "./access.ts"
-import { pick, pickProblemsForOutput } from "./pick.ts"
+import type { ParamsContext } from "./params.ts"
+import { detailRules, methodAction, probeRules, sessionRules, type Grant, type PermissionRule } from "./access.ts"
+import { pick } from "./pick.ts"
 import { checkOutput, isOutputName } from "./outputs.ts"
+import type { ReadPolicyAttachment, ReadPolicyHost } from "./read-policy.ts"
+import { preparePolicyRead, settleReadAtDelivery, snapshotPolicyReadCall, snapshotTransportAnswer, verifyPolicyCheckpoint, type PolicyReadCall } from "./internal/read-policy-request.ts"
+import { noRetryPaidFailure } from "./internal/read-usage.ts"
 
 export type { FailureCode, ReadFailure } from "./internal/failure.ts"
 
 /** What a project's host does for `read`. */
 export interface ReadHost {
+  /** Trusted server-side read policy attachment: authority resolver and reviewed source metadata. */
+  readonly policy: ReadPolicyHost
   /** Opens a session whose rules are exactly `rules`, for one read; `close` ends it. */
   openSession(request: { readonly rules: readonly PermissionRule[]; readonly title: string }): Promise<{ readonly sessionID: string; close(): Promise<void> }>
   /**
@@ -54,6 +59,8 @@ export interface ReadHost {
     readonly traceparent?: string
     /** Optional W3C tracestate carried alongside `traceparent`. */
     readonly tracestate?: string
+    /** Exact paid read invocation id for trusted transport and usage association; absent on free reads. */
+    readonly invocationId?: string
     readonly signal?: AbortSignal
   }): Promise<unknown>
 }
@@ -65,8 +72,14 @@ export interface ReadRequest {
   readonly grant: Grant
   /** The consumer reading; must be the grant's. */
   readonly consumer: string
-  /** Narrower than the grant's scope, or the grant's when absent. */
+  /** Legacy scope is refused in v2; the discriminated selection travels in `policy.selection`. */
   readonly scope?: Readonly<Record<string, readonly string[]>>
+  /**
+   * Required v2 policy attachment. Its request choices are checked against the trusted server-side `ReadHost.policy`
+   * authority before any transport or provider call. It carries no cost bound, ceiling or approval; those come only
+   * from authenticated host authority evidence.
+   */
+  readonly policy: ReadPolicyAttachment
   /** An events read. */
   readonly cursor?: string
   readonly since?: string
@@ -97,6 +110,7 @@ export interface EventsPage {
   readonly refused?: readonly unknown[]
   readonly failed?: readonly unknown[]
   readonly gap?: { readonly reason: string; readonly since: string }
+  /** Provider-reported measured usage; checked within the host bound and ceiling for a paid source before delivery. */
   readonly cost?: unknown
   readonly [key: string]: unknown
 }
@@ -105,6 +119,7 @@ export interface EventsPage {
 export interface Snapshot {
   readonly data: Readonly<Record<string, unknown>>
   readonly asOf: string
+  /** Provider-reported measured usage; checked within the host bound and ceiling for a paid source before delivery. */
   readonly cost?: unknown
   readonly trust: "untrusted"
 }
@@ -118,67 +133,14 @@ const plain = (value: unknown): value is Record<string, unknown> => typeof value
 const refused = (code: Parameters<typeof failure>[0], what: string, next: string): ReadOutcome => ({ ok: false, failure: failure(code, what, next) })
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 
-/**
- * The checks before any call, whoever makes it: the source is declared, the person has not turned it off, the grant is
- * this consumer's for the manifest as installed, the scope is within the grant, the inputs suit the source's kind,
- * and `pick` names paths of its output. The source and the scope to read when they pass.
- */
-export function checkReadRequest(request: ReadRequest): { readonly source: SourceItem; readonly scope?: Readonly<Record<string, readonly string[]>> } | ReadOutcome {
-  const { installed, grant } = request
-  const source = findSource(installed.manifest, request.source)
-  if (!source) return refused("UNAVAILABLE", `${installed.package} ${installed.version} declares no source ${request.source}`, "Check the source id against the installed plugin's manifest.")
-  if (grant.disabled) return refused("SOURCE_DISABLED", `${source.id} is turned off for ${grant.consumer}`, "Turn the source on again to read it.")
-  if (grant.consumer !== request.consumer) return refused("PERMISSION_DENIED", `the grant is ${grant.consumer}'s, not ${request.consumer}'s`, "Ask the person to grant this consumer the source.")
-  if (grant.manifestHash !== installed.hash) {
-    return refused("PERMISSION_DENIED", `${source.id}'s manifest changed since the person consented`, "Ask the person to review the source and consent again.")
-  }
-  const asked = request.scope ?? grant.scope
-  if (!grantCovers(grant, { source: source.id, account: grant.account, ...(asked === undefined ? {} : { scope: asked }) })) {
-    return refused("PERMISSION_DENIED", `the read asks for more of ${source.id} than the person granted`, "Read within the granted scope, or ask the person to widen it.")
-  }
-  // One canonical form (keys and values sorted, no repeats), so a cursor's binding and a cache key agree (#7, Q12).
-  const scope = asked === undefined ? undefined : (canonicalScope(asked) as Record<string, string[]>)
-  if (source.kind === "events") {
-    if (request.params !== undefined || request.pick !== undefined) return refused("SCHEMA_VIOLATION", "params and pick are for a snapshot source", "Pass cursor, since, limit and thumbnails to an events source.")
-    if (request.thumbnails === true && source.thumbnails !== true) {
-      return refused("SCHEMA_VIOLATION", `${source.id} does not declare thumbnails`, "Ask for thumbnails only from a source that declares them.")
-    }
-  } else {
-    if (request.cursor !== undefined || request.since !== undefined || request.limit !== undefined || request.thumbnails !== undefined) {
-      return refused("SCHEMA_VIOLATION", "cursor, since, limit and thumbnails are for an events source", "Pass params and pick to a snapshot source.")
-    }
-    if (request.pick !== undefined && (isOutputName(source.output) || source.outputSchema !== undefined)) {
-      const problems = pickProblemsForOutput(source.output, request.pick, source.outputSchema)
-      if (problems.length > 0) return refused("SCHEMA_VIOLATION", problems.join("; "), "Pick only paths of the source's output schema.")
-    }
-  }
-  return { source, ...(scope === undefined ? {} : { scope }) }
-}
-
-/** `checkReadRequest`, then the method's input: params and `since` resolved, and the account and scope the grant names. */
-function prepare(request: ReadRequest): { source: SourceItem; input: Record<string, unknown> } | ReadOutcome {
-  const checked = checkReadRequest(request)
-  if ("ok" in checked) return checked
-  const { source, scope } = checked
-  // A plugin that declares no accounts is sent no `account`: its register refuses one (#154). The grant, the fence and
-  // the answer's account still name the implicit `default`.
-  const input: Record<string, unknown> = { ...(source.input ?? {}), ...accountInput(request.installed, request.grant.account) }
-  if (scope !== undefined) input["scope"] = scope
-  if (source.kind === "events") {
-    if (request.since !== undefined) {
-      const since = resolveSince(request.since, request.context)
-      if (!since.ok) return refused("SCHEMA_VIOLATION", since.problems.join("; "), "Pass since as a relative time such as -7d, or an ISO date-time.")
-      input["since"] = since.value
-    }
-    if (request.cursor !== undefined) input["cursor"] = request.cursor
-    if (request.limit !== undefined) input["limit"] = request.limit
-    if (request.thumbnails === true) input["thumbnails"] = true
-    return { source, input }
-  }
-  const params = resolveParams(source.params, request.params, request.context)
-  if (!params.ok) return refused("SCHEMA_VIOLATION", params.problems.join("; "), "Pass only the params the source declares, each matching its schema.")
-  // The source's fixed input, the account and the scope win over a param of the same name.
-  return { source, input: { ...params.value, ...input } }
+/** A paid source cannot use a legacy route that has no authenticated cost authority or measured usage verification. */
+function paidRouteRefusal(source: SourceItem, route: string): ReadFailure | undefined {
+  if (source.cost.class === "free") return undefined
+  return failure(
+    "BUDGET_EXCEEDED",
+    `${source.id} is a paid (${source.cost.class}) source, and no authenticated host cost authority and measured usage are available for ${route}`,
+    "Use a paid source read with authenticated host authority, or do not use this paid path.",
+  )
 }
 
 /** The answer's problems against the contract, as a failure; undefined when it keeps it. */
@@ -198,7 +160,7 @@ function checkAnswer(source: SourceItem, account: string, answer: unknown): Read
  * status; a caller cannot invent the list. A host without a status reader, or a status without an accounts list, is
  * refused rather than defaulted. A plugin with no accounts has one implicit `default` account.
  */
-export async function statusAliases(host: ReadHost, installed: InstalledManifest): Promise<{ readonly ok: true; readonly value: readonly string[] } | { readonly ok: false; readonly failure: ReadFailure }> {
+export async function statusAliases(host: Pick<ReadHost, "status">, installed: InstalledManifest): Promise<{ readonly ok: true; readonly value: readonly string[] } | { readonly ok: false; readonly failure: ReadFailure }> {
   if (host.status === undefined) {
     return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} does not expose its status`, "The host must read the plugin's status before it can fence an account.") }
   }
@@ -226,24 +188,60 @@ export async function statusAliases(host: ReadHost, installed: InstalledManifest
 }
 
 /** Runs one call in a fenced session, and always closes the session. */
-async function fencedCall(host: ReadHost, rules: Checked<readonly PermissionRule[]>, call: Omit<Parameters<ReadHost["call"]>[0], "sessionID">, title: string): Promise<{ ok: true; answer: unknown } | { ok: false; failure: ReadFailure }> {
-  if (!rules.ok) return { ok: false, failure: failure("PERMISSION_DENIED", rules.problems.join("; "), "Fix the source's declaration or the grant.") }
+async function fencedCall(
+  host: ReadHost,
+  rules: Checked<readonly PermissionRule[]>,
+  call: Omit<Parameters<ReadHost["call"]>[0], "sessionID">,
+  title: string,
+  beforeCall?: () => Promise<{ readonly ok: true } | { readonly ok: false; readonly failure: ReadFailure }>,
+): Promise<
+  | { readonly ok: true; readonly answer: unknown; readonly dispatched: true }
+  | { readonly ok: false; readonly failure: ReadFailure; readonly dispatched: boolean }
+> {
+  if (!rules.ok) return { ok: false, failure: failure("PERMISSION_DENIED", rules.problems.join("; "), "Fix the source's declaration or the grant."), dispatched: false }
   let session: Awaited<ReturnType<ReadHost["openSession"]>> | undefined
+  let dispatched = false
   try {
     session = await host.openSession({ rules: rules.value, title })
-    return { ok: true, answer: await host.call({ ...call, sessionID: session.sessionID }) }
+    if (beforeCall !== undefined) {
+      const checked = await beforeCall()
+      if (!checked.ok) return { ...checked, dispatched: false }
+    }
+    dispatched = true
+    const raw = await host.call({ ...call, sessionID: session.sessionID })
+    const captured = snapshotTransportAnswer(raw, "the read answer")
+    if (!captured.ok) return { ...captured, dispatched: true }
+    return { ok: true, answer: captured.value, dispatched: true }
   } catch (error) {
-    return { ok: false, failure: failureFromError(error) }
+    return { ok: false, failure: failureFromError(error), dispatched }
   } finally {
     await session?.close().catch(() => undefined)
   }
 }
 
-/** Reads a source under a grant, in a session fenced by the grant's rules. Never throws for a refused or failed read. */
-export async function read(host: ReadHost, request: ReadRequest): Promise<ReadOutcome> {
-  const prepared = prepare(request)
-  if ("ok" in prepared) return prepared
-  const { source, input } = prepared
+/** A v2 read under the frozen policy: preflight, dispatch checks, fenced call, answer check, then delivery check. */
+async function readUnderPolicy(host: ReadHost, request: PolicyReadCall): Promise<ReadOutcome> {
+  const prepared = await preparePolicyRead({
+    installed: request.installed,
+    source: request.source,
+    grant: request.grant,
+    consumer: request.consumer,
+    policy: request.policy,
+    hostPolicy: request.hostPolicy,
+    ...(request.scope === undefined ? {} : { scope: request.scope }),
+    ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
+    ...(request.since === undefined ? {} : { since: request.since }),
+    ...(request.limit === undefined ? {} : { limit: request.limit }),
+    ...(request.thumbnails === undefined ? {} : { thumbnails: request.thumbnails }),
+    ...(request.params === undefined ? {} : { params: request.params }),
+    ...(request.pick === undefined ? {} : { pick: request.pick }),
+    context: request.context,
+  })
+  if (!prepared.ok) return { ok: false, failure: prepared.failure }
+  const { plan, source, input, options } = prepared.value
+  const authority = request.hostPolicy.authority
+  const dispatch = await verifyPolicyCheckpoint(authority, plan, "dispatch")
+  if (!dispatch.ok) return { ok: false, failure: dispatch.failure }
   const accounts = await statusAliases(host, request.installed)
   if (!accounts.ok) return { ok: false, failure: accounts.failure }
   const called = await fencedCall(
@@ -251,20 +249,46 @@ export async function read(host: ReadHost, request: ReadRequest): Promise<ReadOu
     sessionRules(source, request.grant, accounts.value),
     {
       package: request.installed.package,
-      method: source.method,
+      method: plan.source.method,
       input,
+      ...(source.cost.class === "free" ? {} : { invocationId: plan.invocationId }),
       ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
       ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
       ...(request.signal ? { signal: request.signal } : {}),
     },
     `${request.consumer} reads ${source.id}`,
+    async () => {
+      const current = await verifyPolicyCheckpoint(authority, plan, "dispatch")
+      return current.ok ? { ok: true } : { ok: false, failure: current.failure }
+    },
   )
-  if (!called.ok) return { ok: false, failure: called.failure }
-  return acceptAnswer(source, request.grant.account, called.answer, {
-    ...(request.limit === undefined ? {} : { limit: request.limit }),
-    ...(request.pick === undefined ? {} : { pick: request.pick }),
-    ...(request.thumbnails === undefined ? {} : { thumbnails: request.thumbnails }),
-  })
+  if (!called.ok) {
+    if (source.cost.class !== "free" && called.dispatched) {
+      const settled = await settleReadAtDelivery(authority, plan, source.cost, undefined)
+      if (!settled.ok) return { ok: false, failure: settled.failure }
+      return { ok: false, failure: noRetryPaidFailure(called.failure) }
+    }
+    return { ok: false, failure: called.failure }
+  }
+  const answer = called.answer
+  const accepted = acceptAnswer(source, plan.account, answer, options)
+  if (!accepted.ok) {
+    if (source.cost.class === "free") return accepted
+    const settled = await settleReadAtDelivery(authority, plan, source.cost, answer)
+    if (!settled.ok) return { ok: false, failure: settled.failure }
+    return { ok: false, failure: noRetryPaidFailure(accepted.failure) }
+  }
+  const settled = await settleReadAtDelivery(authority, plan, source.cost, answer)
+  if (!settled.ok) return { ok: false, failure: settled.failure }
+  return accepted
+}
+
+/** Reads a source under a grant, in a session fenced by the grant's rules. Never throws for a refused or failed read. */
+export async function read(host: ReadHost, requestInput: ReadRequest): Promise<ReadOutcome> {
+  const hostPolicy = (host as { readonly policy?: ReadPolicyHost } | undefined)?.policy
+  const snapshot = snapshotPolicyReadCall({ ...requestInput, hostPolicy: hostPolicy as ReadPolicyHost })
+  if (!snapshot.ok) return { ok: false, failure: snapshot.failure }
+  return readUnderPolicy(host, snapshot.value)
 }
 
 /**
@@ -349,6 +373,8 @@ export async function readDetail(host: ReadHost, request: DetailRequest): Promis
   const { installed, grant } = request
   const source = findSource(installed.manifest, request.source)
   if (!source) return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} declares no source ${request.source}`, "Check the source id.") }
+  const paidRefusal = paidRouteRefusal(source, "detail reads")
+  if (paidRefusal !== undefined) return { ok: false, failure: paidRefusal }
   if (grant.disabled) return { ok: false, failure: failure("SOURCE_DISABLED", `${source.id} is turned off for ${grant.consumer}`, "Turn the source on again to read it.") }
   if (grant.consumer !== request.consumer || grant.manifestHash !== installed.hash) {
     return { ok: false, failure: failure("PERMISSION_DENIED", `the grant does not cover ${request.consumer}'s read of ${source.id} as installed`, "Ask the person to consent again.") }
@@ -403,6 +429,8 @@ export interface ProbeAnswer {
 export async function probe(host: ReadHost, request: { readonly installed: InstalledManifest; readonly source: string; readonly account: string; readonly traceparent?: string; readonly tracestate?: string; readonly signal?: AbortSignal }): Promise<{ readonly ok: true; readonly answer: ProbeAnswer } | { readonly ok: false; readonly failure: ReadFailure }> {
   const source = findSource(request.installed.manifest, request.source)
   if (!source) return { ok: false, failure: failure("UNAVAILABLE", `${request.installed.package} declares no source ${request.source}`, "Check the source id.") }
+  const paidRefusal = paidRouteRefusal(source, "probe calls")
+  if (paidRefusal !== undefined) return { ok: false, failure: paidRefusal }
   const method = findMethod(request.installed.manifest, "probe")
   if (method === undefined) return { ok: false, failure: failure("PERMISSION_DENIED", `${request.installed.package} declares no probe method`, "Declare probe in the manifest's methods.") }
   const operations = method.operations ?? []

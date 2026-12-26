@@ -24,6 +24,13 @@ export interface PluginPresentation {
 const line = (max: number) => z.string().min(1).max(max).regex(/^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/u).refine(s => s.trim() === s)
 const name = z.string().regex(/^[a-z0-9]{1,31}$/)
 const scope = line(256).refine(key => !["__proto__", "prototype", "constructor"].includes(key))
+const scopeMap = z.record(scope, line(240)).refine(map => Object.keys(map).length <= 128)
+// JSON.parse can create an own "__proto__" key; assign it to an ordinary object would mutate its prototype and hide it,
+// so reject the own key before the record parses.
+const scopeDescriptions = z.preprocess(
+  value => (typeof value === "object" && value !== null && !Array.isArray(value) && Object.hasOwn(value, "__proto__") ? null : value),
+  scopeMap,
+).optional()
 const iconIndex = z.number().int().min(0).max(15)
 const presentation = z.strictObject({
   schemaVersion: z.literal(1),
@@ -38,7 +45,7 @@ const presentation = z.strictObject({
     accountLabel: line(80),
     instructions: line(500),
     setup: z.strictObject({ kind: z.literal("provider_registration"), audience: z.literal("admin") }).optional(),
-    scopeDescriptions: z.record(scope, line(240)).refine(map => Object.keys(map).length <= 128).optional(),
+    scopeDescriptions,
   }).optional(),
 })
 

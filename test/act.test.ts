@@ -103,11 +103,13 @@ interface RecordedCall {
 function fakeHost(reply: (method: string) => unknown = (method) => answers[method], status: () => unknown = () => ({ name: "demo", accounts: [{ alias: account }] })) {
   const sessions = new Map<string, readonly PermissionRule[]>()
   const calls: RecordedCall[] = []
+  const titles: string[] = []
   let closed = 0
   const host: ActHost = {
-    async openSession({ rules }) {
+    async openSession({ rules, title }) {
       const sessionID = `ses_${sessions.size + 1}`
       sessions.set(sessionID, rules)
+      titles.push(title)
       return { sessionID, close: async () => void closed++ }
     },
     async status() {
@@ -124,7 +126,7 @@ function fakeHost(reply: (method: string) => unknown = (method) => answers[metho
       return reply(method)
     },
   }
-  return { host, calls, closed: () => closed }
+  return { host, calls, titles, closed: () => closed }
 }
 
 const grantFor = (actionId: string, extra: Partial<ActGrant> = {}): ActGrant => ({
@@ -207,8 +209,8 @@ describe("act", () => {
     assert.equal(fake.calls.length, 0)
   })
 
-  test("a commit without a planId and a grant is refused before any call", async () => {
-    for (const extra of [{}, { planId: MINTED_SAVE }, { grantToken: "host-signed" }]) {
+  test("a commit without a planId is refused before any call, while a commit with a planId needs no signed grant on stock OpenCode", async () => {
+    for (const extra of [{}, { grantToken: "host-signed" }]) {
       const fake = fakeHost()
       const outcome = await act(fake.host, requestFor("demo.save", extra))
       assert.equal(outcome.ok, false)
@@ -216,9 +218,15 @@ describe("act", () => {
       assert.equal(outcome.failure.code, "PERMISSION_DENIED")
       assert.match(outcome.failure.message, /planId/)
       assert.match(outcome.failure.next, /Preview the act/)
-      assert.match(outcome.failure.next, /host-signed/)
-      assert.equal(fake.calls.length, 0, "a commit with no planId or grant calls nothing")
+      assert.equal(fake.calls.length, 0, "a commit with no planId calls nothing")
     }
+    const fake = fakeHost()
+    const outcome = await act(fake.host, requestFor("demo.save", { planId: MINTED_SAVE }))
+    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
+    assert.equal(fake.calls.length, 1)
+    assert.equal(fake.calls[0]!.grant, undefined, "a stock commit carries no signed grant")
+    assert.match(fake.titles[0]!, /Save/)
+    assert.match(fake.titles[0]!, /Save the changes/)
   })
 
   test("A plugin that declares no accounts is sent no account: its register would refuse one (#154)", async () => {
@@ -239,6 +247,7 @@ describe("act", () => {
     assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
     if (!outcome.ok || outcome.phase !== "commit") return
     assert.equal(outcome.result.output && (outcome.result.output as { saved: boolean }).saved, true)
+    for (const key of ["principal", "project", "grant", "grantToken"]) assert.equal(Object.hasOwn(outcome.result as object, key), false, `an act answer names no ${key}`)
     assert.equal(fake.calls.length, 1)
     const call = fake.calls[0]!
     assert.equal(call.method, "save_note")

@@ -155,7 +155,7 @@ export function rpcConfirmationFindings(manifest: Manifest, recorded: RecordedRp
       findings.push(error("rpc.method", `rpc.calls[${index}] names ${String(call.method)}, which is not a declared method`, { path: "fixtures/conformance.json" }))
       continue
     }
-    if (item.class === "read") continue
+    if (item.class === "read" && item.commits === undefined && item.effect !== "ask" && item.effect !== "deny") continue
     const expect = call.expect !== null && typeof call.expect === "object" ? (call.expect as Record<string, unknown>) : {}
     if (call.ask === "denied") {
       const refused = expect["code"] === "PERMISSION_DENIED"

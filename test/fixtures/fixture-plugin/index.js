@@ -98,7 +98,10 @@ const handlers = {
   },
   plan_send: { description: "Plan a message.", input: EMPTY, output: OBJECT, run: async () => ({ method: "send_message" }) },
   send_message: { description: "Send a planned message.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },
+  plan_write_note: { description: "Plan writing a note.", input: EMPTY, output: OBJECT, run: async () => ({ method: "write_note", output: { ok: true }, trust: "untrusted" }) },
   write_note: { description: "Write a note.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },
+  plan_delete_note: { description: "Plan deleting a note.", input: EMPTY, output: OBJECT, run: async () => ({ method: "delete_note", output: { ok: true }, trust: "untrusted" }) },
+  plan_share_note: { description: "Plan sharing a note.", input: EMPTY, output: OBJECT, run: async () => ({ method: "share_note", output: { ok: true }, trust: "untrusted" }) },
   delete_note: { description: "Delete a note.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },
   share_note: { description: "Share a note.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },
   pinned_status: { description: "Read the pinned status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) },
@@ -106,9 +109,13 @@ const handlers = {
 
 export default {
   id: manifest.plugin.name,
-  async setup(context) {
+  async setup(context, hostRegister) {
     assertHost(context, manifest)
-    const registration = await register(context, manifest, handlers)
+    // A trusted managed loader may pass its registration callback; a stock host passes none, so the plugin uses
+    // public `register`, which never installs host authority itself.
+    const registration = hostRegister === undefined
+      ? await register(context, manifest, handlers)
+      : await hostRegister(context, manifest, handlers)
     return () => registration.dispose()
   },
 }

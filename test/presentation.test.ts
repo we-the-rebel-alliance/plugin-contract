@@ -127,6 +127,125 @@ test("an untrusted string stays text and invalid images fall back to letters", (
   }
 })
 
+test("scope and setup copy accept the bounds, preserve reviewed text and refuse malformed values", () => {
+  const withSetup: PluginPresentation = {
+    ...presentation,
+    connection: {
+      ...connection,
+      setup: { kind: "provider_registration", audience: "admin" },
+      scopeDescriptions: { read: "x".repeat(240), write: "Send messages." },
+    },
+  }
+  const parsed = parsePresentation(withSetup, manifest())
+  assert.deepEqual(parsed.connection?.setup, { kind: "provider_registration", audience: "admin" })
+  assert.equal(parsed.connection?.scopeDescriptions?.["read"]?.length, 240)
+  const proto = JSON.parse('{"__proto__":"Read."}') as Record<string, string>
+  for (const bad of [
+    { connection: { ...connection, setup: { kind: "provider_registration" } } },
+    { connection: { ...connection, setup: { kind: "provider_registration", audience: "user" } } },
+    { connection: { ...connection, setup: { kind: "provider_registration", audience: "admin", copy: "Run setup." } } },
+    { connection: { ...connection, scopeDescriptions: { read: "x".repeat(241) } } },
+    { connection: { ...connection, scopeDescriptions: { read: " " } } },
+    { connection: { ...connection, scopeDescriptions: { "": "Read." } } },
+    { connection: { ...connection, scopeDescriptions: { ["a".repeat(257)]: "Read." } } },
+    { connection: { ...connection, scopeDescriptions: proto } },
+    { connection: { ...connection, instructions: "x".repeat(501) } },
+    { connection: { ...connection, accountLabel: "x".repeat(81) } },
+  ]) {
+    assert.throws(() => parsePresentation({ ...presentation, ...bad }, manifest()), JSON.stringify(bad))
+    assert.equal(PRESENTATION_SCHEMA.check({ ...presentation, ...bad }).ok, false)
+  }
+  const unknown = parsePresentation(
+    { ...presentation, connection: { ...connection, scopeDescriptions: { read: "Read messages.", toString: "not a prototype lookup" } } },
+    manifest(),
+  )
+  const view = connectionView({ ...input, presentation: unknown, stage: "review", scopes: ["read", "write", "missing"] })
+  assert.deepEqual(view.access, [
+    { scope: "read", description: "Read messages." },
+    { scope: "write", description: "write" },
+    { scope: "missing", description: "missing" },
+  ])
+  const granted = connectionView({ ...input, presentation: unknown, stage: "connected", observation: { ...observed, grantedScopes: ["read"] } })
+  assert.deepEqual(granted.access, [{ scope: "read", description: "Read messages." }])
+})
+
+test("connection state fallback never reuses host success copy or an unverified account", () => {
+  const pending = { ...input, stage: "connected", title: "Success", body: "Authorised", account: "Design" } as const
+  const verifying = connectionView(pending)
+  assert.equal(verifying.stage, "verifying")
+  assert.equal(verifying.title, "Checking the connection")
+  assert.equal(verifying.body, "Checking the selected account and the access it granted.")
+  assert.equal(verifying.account, undefined)
+  assert.deepEqual(verifying.access, [])
+  assert.doesNotMatch(connectionCard(pending, "Open team"), /Success|Authorised|<button/)
+  const mismatch = connectionView({ ...pending, observation: { ...observed, target: { ...target, workspace: "elsewhere" } } })
+  assert.equal(mismatch.stage, "failed")
+  assert.equal(mismatch.title, "Connection failed")
+  assert.equal(mismatch.body, "Return to the app to review the account and try again.")
+  assert.equal(mismatch.account, undefined)
+  assert.deepEqual(mismatch.access, [])
+  for (const observation of [
+    { ...observed, grantedScopes: [" "] },
+    { ...observed, grantedScopes: "read" as never },
+    { ...observed, target: { ...target, subject: " " } },
+    { ...observed, state: "needs_sign_in" as const },
+    { ...observed, state: "error" as const },
+    { ...observed, target: undefined as never },
+  ]) {
+    const result = connectionView({ ...pending, observation })
+    assert.equal(result.stage, "failed")
+    assert.equal(result.account, undefined)
+    assert.deepEqual(result.access, [])
+    assert.doesNotMatch(result.title, /Success|Connected/)
+  }
+  const reviewed = connectionView({ ...input, title: "Host title", body: "Host body" })
+  assert.equal(reviewed.title, "Host title")
+  assert.equal(reviewed.body, "Host body")
+  const waiting = connectionView({ ...input, stage: "waiting", title: "Host title", body: "Host body", account: "Design" })
+  assert.equal(waiting.title, "Host title")
+  assert.equal(waiting.body, "Host body")
+  assert.equal(waiting.account, "Design")
+  const downgraded = connectionView({ ...input, stage: "connected", title: "Host success", body: "Host body", account: "Design" })
+  assert.equal(downgraded.stage, "verifying")
+  assert.equal(downgraded.title, "Checking the connection")
+  assert.equal(downgraded.body, "Checking the selected account and the access it granted.")
+  assert.equal(downgraded.account, undefined)
+  // A reduced or empty grant is a real connected state with no implied scopes.
+  const limited = connectionView({ ...pending, observation: { ...observed, grantedScopes: [] } })
+  assert.equal(limited.stage, "connected")
+  assert.equal(limited.accountLabel, "Team")
+  assert.equal(limited.account, "Design")
+  assert.deepEqual(limited.access, [])
+})
+
+test("an account-free plugin has no connection flow and shows no sign-in", () => {
+  const { connection: _connection, ...passive } = presentation
+  const checked = parsePresentation(passive, manifest((value) => {
+    delete value.accounts
+  }))
+  assert.equal(checked.connection, undefined)
+  assert.throws(() => parsePresentation({ ...passive, connection }, manifest((value) => {
+    delete value.accounts
+  })))
+  assert.throws(() => parsePresentation(presentation, manifest((value) => {
+    delete value.accounts
+  })))
+  for (const stage of ["ready", "unavailable"] as const) {
+    const view = connectionView({ ...input, presentation: checked, stage, account: "ignored" })
+    assert.equal(view.stage, stage)
+    assert.equal(view.account, undefined)
+    assert.equal(view.accountLabel, undefined)
+    assert.deepEqual(view.access, [])
+  }
+  for (const stage of ["review", "waiting", "received", "verifying", "connected", "cancelled", "expired", "failed"] as const) {
+    assert.throws(() => connectionView({ ...input, presentation: checked, stage }))
+  }
+  const page = connectionPage({ presentation: checked, stage: "ready", account: "ignored" })
+  assert.match(page, /<title>Ready · Demo<\/title>/)
+  assert.match(page, /This plugin needs no separate sign-in\./)
+  assert.doesNotMatch(page, /Sign in|Connect Demo|ignored|<button|<script/)
+})
+
 test("the kit checks opt-in exports, bytes, dimensions, digests and symlinks", () => {
   const dir = mkdtempSync(join(tmpdir(), "presentation-"))
   try {

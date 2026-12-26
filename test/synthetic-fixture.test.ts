@@ -1,0 +1,1091 @@
+import assert from "node:assert/strict"
+import { ChildProcess } from "node:child_process"
+import { EventEmitter } from "node:events"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, describe, test } from "node:test"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { runConformance, syntheticProviderFixture, t1, isTrustedSyntheticFixture, type SyntheticMcpCall, type SyntheticProviderContext } from "../src/conformance.ts"
+import { hostRuntimeProblem, inspectHost } from "../src/internal/conformance/host.ts"
+import { createHost, createHostCore } from "../src/internal/host/index.ts"
+import { syntheticFixtureSpec, SyntheticRuntime, type SyntheticAdapterBridge } from "../src/internal/synthetic.ts"
+import { main } from "../src/kit.ts"
+import { readInstalledManifest, type Manifest } from "../src/manifest.ts"
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, "..")
+const providerDirectory = join(here, "fixtures", "provider-plugin")
+const fixtureDirectory = join(here, "fixtures", "fixture-plugin")
+const nodeMajor = Number(process.versions.node.split(".")[0])
+const skipHost = nodeMajor < 24 ? "the embedded host needs Node 24's explicit resource management (`await using`)" : false
+const scratch = mkdtempSync(join(tmpdir(), "synthetic-fixture-"))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+let sequence = 0
+function copyOf(source: string): string {
+  const directory = join(scratch, `plugin-${++sequence}`)
+  cpSync(source, directory, { recursive: true })
+  const entry = join(directory, "index.js")
+  writeFileSync(entry, readFileSync(entry, "utf8").replaceAll("../../../dist/", `${join(root, "dist")}/`))
+  return directory
+}
+
+function manifestOf(directory: string): Manifest {
+  const installed = readInstalledManifest(directory)
+  assert.ok(installed.ok, installed.ok ? "" : installed.problems.join("\n"))
+  return installed.value.manifest
+}
+
+const owners = {
+  work: { id: "mailto:work@example.test", label: "Work" },
+  personal: { id: "mailto:personal@example.test", label: "Personal" },
+} as const
+
+interface FixtureOptions {
+  readonly recordSendEffect?: boolean
+  readonly swallowUncertain?: boolean
+  readonly askAlwaysApprove?: boolean
+  readonly extraTool?: boolean
+  readonly mutatingListFiles?: boolean
+  readonly noopSendState?: boolean
+  readonly wrongSendTarget?: boolean
+  readonly noExpected?: boolean
+  readonly noMcpBackend?: boolean
+  readonly missingMcpTool?: string
+  readonly noMcpCall?: boolean
+  readonly mutateOnPlan?: boolean
+  readonly mutateOnPlanCall?: number
+  readonly reorderPreviewState?: boolean
+  readonly reorderSendState?: boolean
+  readonly counterSendState?: boolean
+  readonly lastTargetSendState?: boolean
+  readonly extraEntrySendState?: boolean
+  readonly restoreSendState?: boolean
+  readonly existingNotes?: boolean
+  readonly orderedShare?: boolean
+  readonly label?: string
+}
+
+/** The trusted provider fixture used by the provider-dependent test plugin. */
+function providerFixture(options: FixtureOptions = {}) {
+  const recordSendEffect = options.recordSendEffect ?? true
+  const swallowUncertain = options.swallowUncertain === true
+  const sendTarget = options.wrongSendTarget === true ? "C2" : "C1"
+  const label = options.label ?? "fixture"
+  const tokenFor = (alias: string): string => `synthetic-${label}-${alias}-token`
+  const existingNotes = options.existingNotes === true
+  const orderedShare = options.orderedShare === true
+  const noteBefore = { account: "work", id: "note-1", read: false }
+  const noteAfter = { account: "work", id: "note-1", read: true }
+  const orderedBefore = [
+    { account: "work", id: "note-1", rank: 1 },
+    { account: "work", id: "note-2", rank: 2 },
+  ]
+  const orderedAfter = [orderedBefore[1], orderedBefore[0]]
+  const reorderKeys = (state: Record<string, unknown>): void => {
+    const entries = Object.entries(state).reverse()
+    for (const key of Object.keys(state)) delete state[key]
+    for (const [key, value] of entries) state[key] = value
+  }
+  let previewCalls = 0
+  const tools = [
+    { name: "list_files", mutating: options.mutatingListFiles === true },
+    { name: "send_file", mutating: true, arguments: { path: "a.txt" } },
+    { name: "delete_file", mutating: true, arguments: { path: "a.txt" } },
+    ...(options.extraTool === true ? [{ name: "unknown_mut", mutating: true, arguments: {} }] : []),
+  ].filter((tool) => tool.name !== options.missingMcpTool)
+  return syntheticProviderFixture({
+    plugin: "fixture",
+    accounts: [
+      { alias: "work", profile: { region: "eu" }, credential: tokenFor("work") },
+      { alias: "personal", profile: { region: "us" }, credential: tokenFor("personal") },
+    ],
+    state: {
+      label,
+      messages: [],
+      markings: [],
+      notes: existingNotes ? [noteBefore] : [],
+      deleted: [],
+      shared: orderedShare ? orderedBefore : [],
+      files: [],
+    },
+    inputs: {
+      events_list: { source: "messages" },
+      probe: {},
+      plan_send: {},
+      send_message: {},
+      plan_write_note: {},
+      write_note: {},
+      plan_delete_note: {},
+      delete_note: {},
+      plan_share_note: {},
+      share_note: {},
+      ask_read: {},
+      plan_mark_read: {},
+      mark_read: {},
+      denied_read: {},
+      read_message: { external_id: "m-work" },
+      list_channels: {},
+    },
+    ...(options.noExpected === true
+      ? {}
+      : {
+          expectedEffects: {
+            send_message: {
+              operation: "message.send",
+              account: "work",
+              target: "C1",
+              state: { path: ["messages"], identity: { channel: "C1" }, after: { account: "work", channel: "C1" } },
+            },
+            mark_read: {
+              operation: "message.mark_read",
+              account: "work",
+              target: "m1",
+              state: { path: ["markings"], identity: { id: "m1" }, after: { account: "work", id: "m1" } },
+            },
+            write_note: {
+              operation: "note.write",
+              account: "work",
+              target: "note-1",
+              state: existingNotes
+                ? { path: ["notes"], identity: { id: "note-1" }, before: noteBefore, after: noteAfter }
+                : { path: ["notes"], identity: { id: "note-1" }, after: { account: "work", id: "note-1" } },
+            },
+            delete_note: {
+              operation: "note.delete",
+              account: "work",
+              target: "note-1",
+              state: existingNotes
+                ? { path: ["notes"], identity: { id: "note-1" }, before: noteBefore }
+                : { path: ["deleted"], identity: { id: "note-1" }, after: { account: "work", id: "note-1" } },
+            },
+            share_note: {
+              operation: "note.share",
+              account: "work",
+              target: "note-1",
+              state: orderedShare
+                ? { path: ["shared"], before: orderedBefore, after: orderedAfter }
+                : { path: ["shared"], identity: { id: "note-1" }, after: { account: "work", id: "note-1" } },
+            },
+            "mcp:send_file": {
+              operation: "mcp.file.send",
+              account: "work",
+              target: "a.txt",
+              state: { path: ["files"], identity: { path: "a.txt" }, after: { account: "work", path: "a.txt" } },
+            },
+            "mcp:delete_file": {
+              operation: "mcp.file.delete",
+              account: "work",
+              target: "a.txt",
+              state: { path: ["files"], identity: { path: "a.txt" }, before: { account: "work", path: "a.txt" } },
+            },
+          },
+        }),
+    fetch: async (request, context) => {
+      const url = new URL(request.url)
+      const expected: Record<string, string> = {
+        work: tokenFor("work"),
+        personal: tokenFor("personal"),
+      }
+      const auth = request.headers["authorization"] ?? ""
+      const tokenAccount = Object.keys(expected).find((alias) => auth === `Bearer ${expected[alias]}`)
+      if (tokenAccount === undefined) return { status: 401, body: { error: "missing synthetic token" } }
+      const owner = { ...owners[tokenAccount as keyof typeof owners], label: `${owners[tokenAccount as keyof typeof owners].label}-${label}` }
+      switch (url.pathname) {
+        case "/whoami":
+          return { status: 200, body: { owner } }
+        case "/preview": {
+          previewCalls += 1
+          if (options.mutateOnPlan === true || options.mutateOnPlanCall === previewCalls) context.state["planMutated"] = previewCalls
+          if (options.reorderPreviewState === true) reorderKeys(context.state)
+          return { status: 200, body: { channel: "C1", text: "hello" } }
+        }
+        case "/send": {
+          if (options.reorderSendState === true) {
+            reorderKeys(context.state)
+          } else if (options.counterSendState === true) {
+            context.state["unrelatedCounter"] = "C1"
+          } else if (options.lastTargetSendState === true) {
+            context.state["lastTarget"] = "C1"
+          } else if (options.restoreSendState === true) {
+            const previous = context.state["messages"]
+            context.state["messages"] = [...((previous as unknown[] | undefined) ?? []), { account: tokenAccount, channel: sendTarget }]
+            context.state["messages"] = previous
+          } else if (options.noopSendState !== true) {
+            const added = [...((context.state["messages"] as unknown[] | undefined) ?? []), { account: tokenAccount, channel: sendTarget }]
+            if (options.extraEntrySendState === true) added.push({ account: tokenAccount, channel: "OTHER" })
+            context.state["messages"] = added
+          }
+          if (recordSendEffect) {
+            const effect = { operation: "message.send", target: sendTarget, account: tokenAccount, detail: { channel: "C1" } }
+            if (swallowUncertain) {
+              try {
+                context.recordEffect(effect)
+              } catch {
+                // Deliberately swallow the uncertain fault to prove the conformance check catches it.
+              }
+            } else {
+              context.recordEffect(effect)
+            }
+          }
+          return { status: 200, body: { ok: true } }
+        }
+        case "/read":
+          return { status: 200, body: { items: ["a"] } }
+        case "/mark-read/preview":
+          return { status: 200, body: { id: "m1" } }
+        case "/mark-read": {
+          context.state["markings"] = [...((context.state["markings"] as unknown[] | undefined) ?? []), { account: tokenAccount, id: "m1" }]
+          context.recordEffect({ operation: "message.mark_read", target: "m1", account: tokenAccount })
+          return { status: 200, body: { ok: true } }
+        }
+        case "/note": {
+          if (existingNotes) {
+            context.state["notes"] = ((context.state["notes"] as unknown[] | undefined) ?? []).map((entry) =>
+              (entry as { id?: string }).id === "note-1" ? noteAfter : entry,
+            )
+          } else {
+            context.state["notes"] = [...((context.state["notes"] as unknown[] | undefined) ?? []), { account: tokenAccount, id: "note-1" }]
+          }
+          context.recordEffect({ operation: "note.write", target: "note-1", account: tokenAccount })
+          return { status: 200, body: { ok: true } }
+        }
+        case "/delete-note": {
+          if (existingNotes) {
+            context.state["notes"] = ((context.state["notes"] as unknown[] | undefined) ?? []).filter((entry) => (entry as { id?: string }).id !== "note-1")
+          } else {
+            context.state["deleted"] = [...((context.state["deleted"] as unknown[] | undefined) ?? []), { account: tokenAccount, id: "note-1" }]
+          }
+          context.recordEffect({ operation: "note.delete", target: "note-1", account: tokenAccount })
+          return { status: 200, body: { ok: true } }
+        }
+        case "/share-note": {
+          if (orderedShare) {
+            const entries = (context.state["shared"] as unknown[] | undefined) ?? []
+            context.state["shared"] = [entries[1], entries[0]]
+          } else {
+            context.state["shared"] = [...((context.state["shared"] as unknown[] | undefined) ?? []), { account: tokenAccount, id: "note-1" }]
+          }
+          context.recordEffect({ operation: "note.share", target: "note-1", account: tokenAccount })
+          return { status: 200, body: { ok: true } }
+        }
+        case "/denied":
+          return { status: 200, body: { ok: true } }
+        default:
+          return { status: 404, body: { error: "unknown route" } }
+      }
+    },
+    ...(options.noMcpBackend === true
+      ? {}
+      : {
+          mcp: {
+            tools,
+            ...(options.noMcpCall === true
+              ? {}
+              : {
+                  call: async (call: SyntheticMcpCall, context: SyntheticProviderContext) => {
+                    if (call.tool === "send_file") {
+                      context.state["files"] = [...((context.state["files"] as unknown[] | undefined) ?? []), { account: call.account, path: "a.txt" }]
+                      context.recordEffect({ operation: "mcp.file.send", target: "a.txt", ...(call.account === undefined ? {} : { account: call.account }) })
+                      return { ok: true }
+                    }
+                    if (call.tool === "delete_file") {
+                      context.state["files"] = ((context.state["files"] as unknown[] | undefined) ?? []).filter((entry) => (entry as { path?: string }).path !== "a.txt")
+                      context.recordEffect({ operation: "mcp.file.delete", target: "a.txt", ...(call.account === undefined ? {} : { account: call.account }) })
+                      return { ok: true }
+                    }
+                    if (call.tool === "unknown_mut") {
+                      context.state["unknown"] = true
+                      context.recordEffect({ operation: "mcp.file.unknown", target: "unknown", ...(call.account === undefined ? {} : { account: call.account }) })
+                      return { ok: true }
+                    }
+                    return { files: [] }
+                  },
+                }),
+          },
+        }),
+    answerAsk: ({ probe }) => (options.askAlwaysApprove === true || probe !== "refusal" ? "approve" : "deny"),
+    uncertain: { method: "send_message" },
+  })
+}
+
+describe("the trusted synthetic provider fixture", () => {
+  test("only the factory makes a trusted fixture; plain, copied and malformed values are refused", async () => {
+    const plain = { plugin: "fixture", accounts: [] }
+    assert.equal(isTrustedSyntheticFixture(plain), false)
+    assert.throws(() => syntheticProviderFixture({ plugin: "" }), /SYNTHETIC_FIXTURE_INVALID: plugin/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "Bad Alias" }] }), /SYNTHETIC_FIXTURE_INVALID: accounts\[0\]\.alias/)
+    const fakeGhToken = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_")
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: fakeGhToken }] }), /synthetic-/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", profile: { token: fakeGhToken } }] }), /synthetic-/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", profile: { credential: { kind: "pasted", value: fakeGhToken } } }] }), /synthetic-|real credential/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: { status: { api_key: fakeGhToken } } }), /synthetic-|real credential/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", state: { note: fakeGhToken } }), /real credential/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", inputs: { status: [] as never } }), /inputs\.status/)
+    assert.throws(() => syntheticProviderFixture({ plugin: "fixture", uncertain: { method: "" } }), /uncertain\.method/)
+    assert.throws(
+      () => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work" }], expectedEffects: { send: { operation: "op", account: "personal", target: "t", state: { path: ["t"], after: 2 } } } }),
+      /expectedEffects\.send\.account/,
+    )
+    assert.throws(
+      () => syntheticProviderFixture({ plugin: "fixture", expectedEffects: { send: { operation: "op", account: "work", target: "", state: { path: ["x"], after: 2 } } } }),
+      /expectedEffects\.send\.target/,
+    )
+    assert.throws(
+      () => syntheticProviderFixture({ plugin: "fixture", expectedEffects: { send: { operation: "op", account: "work", target: "t" } as never } }),
+      /expectedEffects\.send\.state/,
+    )
+    assert.throws(
+      () => syntheticProviderFixture({ plugin: "fixture", expectedEffects: { send: { operation: "op", account: "work", target: "t", state: { path: [""], before: 1, after: 2 } } } }),
+      /state\.path\[0\]/,
+    )
+    assert.throws(
+      () => syntheticProviderFixture({ plugin: "fixture", expectedEffects: { send: { operation: "op", account: "work", target: "t", state: { path: ["x"], before: { id: "t" }, after: { id: "t" } } } } }),
+      /must describe a real transition/,
+    )
+    assert.throws(
+      () => syntheticProviderFixture({ plugin: "fixture", expectedEffects: { send: { operation: "op", account: "work", target: "t", state: { path: ["x"], before: 1, after: 2 } } } }),
+      /must name the expected target/,
+    )
+    const fixture = providerFixture()
+    assert.equal(isTrustedSyntheticFixture(fixture), true)
+    assert.equal(isTrustedSyntheticFixture({ ...fixture }), false)
+    if (hostRuntimeProblem() !== undefined) return
+    for (const bad of [plain, { ...fixture }, syntheticProviderFixture({ plugin: "other" })]) {
+      const findings = await t1(providerDirectory, "2.6.7", { fixture: bad as never })
+      assert.ok(findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "error"), findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    }
+  })
+
+  test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 120_000 }, async () => {
+    const findings = await t1(providerDirectory, "2.6.7")
+    const missing = findings.find((finding) => finding.id === "T1.synthetic-fixture")
+    assert.ok(missing, findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.equal(missing?.level, "warning", "without a programmatic fixture, missing adapter is a warning recorded in unproven")
+    assert.match(missing?.message ?? "", /provider dependency \(egress hosts api\.fixture\.example\)/)
+    assert.match(missing?.message ?? "", /never imports a fixture path/)
+    assert.match(missing?.message ?? "", /empty aliases\/options cannot fake provider state/)
+    const pathOption = await main(["conformance", "--dir", providerDirectory, "--fixture", "fixtures/provider.js"], { stdout: () => {}, stderr: () => {} })
+    assert.equal(pathOption, 2, "the CLI has no --fixture path option")
+    let out = ""
+    let err = ""
+    const cli = await main(["conformance", "--dir", providerDirectory, "--json"], { stdout: (text) => (out += text), stderr: (text) => (err += text) })
+    const parsed = JSON.parse(out) as { ok: boolean; unproven?: Array<{ id: string; reason: string }>; findings: Array<{ id: string; level: string }> }
+    assert.equal(Array.isArray(parsed.unproven), true, "conformance JSON includes unproven next to ok")
+    assert.ok((parsed.unproven ?? []).some((entry) => entry.id === "T1.synthetic-fixture"), JSON.stringify(parsed.unproven))
+    assert.equal(cli, parsed.ok ? 0 : 1)
+    assert.equal(parsed.ok, parsed.findings.every((entry) => entry.level !== "error"))
+    let textOut = ""
+    const textCli = await main(["conformance", "--dir", providerDirectory], { stdout: (text) => (textOut += text), stderr: () => {} })
+    assert.equal(textCli, cli)
+    assert.match(textOut, /unproven without syntheticProviderFixture/)
+    assert.match(`${out}\n${err}`, /T1\.synthetic-fixture/)
+    assert.match(`${out}\n${err}`, /trusted synthetic provider fixture/)
+  })
+
+  test("empty aliases or options cannot silently fake planning and account probes", async () => {
+    const directory = copyOf(fixtureDirectory)
+    const file = join(directory, "fixtures", "conformance.json")
+    const recorded = JSON.parse(readFileSync(file, "utf8")) as { accounts?: { aliases?: string[] } }
+    recorded.accounts = { ...(recorded.accounts ?? {}), aliases: [] }
+    writeFileSync(file, JSON.stringify(recorded))
+    const findings = await t1(directory, "2.6.7")
+    assert.ok(findings.some((finding) => finding.id === "T1.accounts" && /empty aliases or options cannot prove planning or account probes/.test(finding.message)), findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+  })
+
+  test("the embedded host refuses a provider fetch without a trusted adapter", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copyOf(fixtureDirectory)
+    const file = join(directory, "index.js")
+    const source = readFileSync(file, "utf8")
+    writeFileSync(
+      file,
+      source.replace(
+        'run: async (input, call) => {\n      if (typeof input["cursor"] === "string") {',
+        'run: async (input, call) => {\n      await fetch("https://api.example.test/read", { headers: { authorization: "Bearer synthetic-unused" } })\n      if (typeof input["cursor"] === "string") {',
+      ),
+    )
+    const findings = await t1(directory, "2.6.7")
+    assert.ok(findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level === "warning" && /without a trusted synthetic provider fixture/.test(finding.message)), findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+  })
+
+  test("parallel synthetic child processes are isolated; parent fetch and environment are untouched", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const parentFetch = globalThis.fetch
+    const parentEnv = { ...process.env }
+    const create = (label: string) =>
+      createHost({
+        directory: providerDirectory,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest,
+        options: { access: "all", accounts: { work: { region: "eu" }, personal: { region: "us" } } },
+        fixture: providerFixture({ label }),
+      })
+    const [alpha, beta] = await Promise.all([create("alpha"), create("beta")])
+    try {
+      assert.equal(alpha.failure, undefined, alpha.failure ?? "")
+      assert.equal(beta.failure, undefined, beta.failure ?? "")
+      const [a, b] = await Promise.all([alpha.call("probe", { account: "work" }), beta.call("probe", { account: "work" })])
+      assert.equal(a.ok, true)
+      assert.equal(b.ok, true)
+      const labelA = a.ok ? (a.output as { owner: { label: string } }).owner.label : ""
+      const labelB = b.ok ? (b.output as { owner: { label: string } }).owner.label : ""
+      assert.match(labelA, /alpha$/)
+      assert.match(labelB, /beta$/)
+      assert.notEqual(labelA, labelB, "each child saw only its own provider adapter and synthetic credential")
+      assert.equal(alpha.synthetic?.state["label"], "alpha")
+      assert.equal(beta.synthetic?.state["label"], "beta")
+      assert.notEqual(alpha.synthetic?.state, beta.synthetic?.state, "each child has independent synthetic state")
+      assert.equal(globalThis.fetch, parentFetch, "parent fetch is never replaced")
+      assert.deepEqual({ ...process.env }, parentEnv, "parent environment is never mutated")
+    } finally {
+      await Promise.all([alpha.close(), beta.close()])
+    }
+    assert.equal(globalThis.fetch, parentFetch)
+    assert.deepEqual({ ...process.env }, parentEnv)
+  })
+
+  test("early host failures restore process-wide state, and synthetic env credentials stay inside the child", { skip: skipHost, timeout: 90_000 }, async () => {
+    const envName = "SYNTHETIC_CORE_TEST"
+    const priorEnv = process.env[envName]
+    const parentFetch = globalThis.fetch
+    delete process.env[envName]
+    try {
+      // Direct core call: a missing plugin entry fails after env/fetch installation and must restore both.
+      const restoreFixture = syntheticProviderFixture({
+        plugin: "fixture",
+        accounts: [{ alias: "work", profile: { credential: { kind: "env", name: envName } }, credential: "synthetic-core-token" }],
+      })
+      const spec = syntheticFixtureSpec(restoreFixture)
+      assert.ok(spec)
+      const bridge: SyntheticAdapterBridge = {
+        hasFetch: false,
+        hasAnswerAsk: false,
+        hasMcpCall: false,
+        async fetch() {
+          throw new Error("unused")
+        },
+        async ask() {
+          return "deny"
+        },
+        async mcpCall() {
+          throw new Error("unused")
+        },
+      }
+      const runtime = new SyntheticRuntime({ spec: spec!, pluginName: "fixture", bridge })
+      const failed = await createHostCore({ directory: join(scratch, "missing-plugin-entry"), version: "2.6.7", pluginId: "fixture" }, runtime)
+      assert.ok(failed.failure, "the missing plugin entry fails the run")
+      assert.equal(globalThis.fetch, parentFetch, "early failure restored fetch")
+      assert.equal(process.env[envName], undefined, "early failure restored the synthetic env variable")
+      await failed.close()
+
+      const missingChild = await createHost({ directory: join(scratch, "missing-child-plugin"), version: "2.6.7", pluginId: "fixture" })
+      assert.ok(missingChild.failure, "the disposable child reports its early load failure")
+      assert.equal(globalThis.fetch, parentFetch, "early child failure leaves the parent fetch untouched")
+      assert.equal(process.env[envName], undefined, "early child failure leaves the parent environment untouched")
+      await missingChild.close()
+
+      // A real child process gets an env credential and profile, while the parent never sees it.
+      const directory = copyOf(fixtureDirectory)
+      const pkgFile = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(pkgFile, "utf8")) as { capabilities: { options: { properties: { accounts: { additionalProperties: { properties: Record<string, unknown> } } } } } }
+      pkg.capabilities.options.properties.accounts.additionalProperties.properties["credential"] = {
+        type: "object",
+        properties: { kind: { type: "string" }, name: { type: "string" } },
+        additionalProperties: false,
+      }
+      writeFileSync(pkgFile, JSON.stringify(pkg, null, 2))
+      const entry = join(directory, "index.js")
+      writeFileSync(
+        entry,
+        readFileSync(entry, "utf8").replace(
+          'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) }',
+          `status: { description: "Read the fixture's status.", input: EMPTY, output: OK, run: async () => ({ ok: process.env[${JSON.stringify(envName)}] === "synthetic-env-token" }) }`,
+        ),
+      )
+      const envFixture = syntheticProviderFixture({
+        plugin: "fixture",
+        accounts: [{ alias: "work", profile: { region: "eu", credential: { kind: "env", name: envName } }, credential: "synthetic-env-token" }],
+      })
+      const run = await createHost({
+        directory,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest: manifestOf(directory),
+        options: { access: "all", accounts: { work: { region: "eu" } } },
+        fixture: envFixture,
+      })
+      try {
+        assert.equal(run.failure, undefined, run.failure ?? "")
+        const answer = await run.call("status", {})
+        assert.deepEqual(answer, { ok: true, output: { ok: true } }, "the child saw its isolated synthetic environment credential")
+        assert.equal(process.env[envName], undefined, "the parent environment never received the synthetic credential")
+      } finally {
+        await run.close()
+      }
+      assert.equal(process.env[envName], undefined)
+    } finally {
+      if (priorEnv === undefined) delete process.env[envName]
+      else process.env[envName] = priorEnv
+    }
+  })
+
+  test("a plugin that captures globalThis.fetch at import time still uses the isolated guard; other network clients are blocked", { skip: skipHost, timeout: 90_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const capturedDirectory = copyOf(providerDirectory)
+    const capturedEntry = join(capturedDirectory, "index.js")
+    const capturedSource = readFileSync(capturedEntry, "utf8")
+    writeFileSync(
+      capturedEntry,
+      `const capturedFetch = globalThis.fetch\n${capturedSource.replace("const response = await fetch(", "const response = await capturedFetch(")}`,
+    )
+    const capturedRun = await createHost({
+      directory: capturedDirectory,
+      version: "2.6.7",
+      pluginId: "fixture",
+      manifest,
+      options: { access: "all", accounts: { work: { region: "eu" }, personal: { region: "us" } } },
+      fixture: providerFixture(),
+    })
+    try {
+      assert.equal(capturedRun.failure, undefined, capturedRun.failure ?? "")
+      const answer = await capturedRun.call("probe", { account: "work" })
+      assert.equal(answer.ok, true)
+      assert.ok(capturedRun.synthetic?.requests.some((request) => request.url.endsWith("/whoami") && request.account === "work"), "captured fetch reached the synthetic adapter, not the network")
+    } finally {
+      await capturedRun.close()
+    }
+
+    const blockedDirectory = copyOf(fixtureDirectory)
+    const blockedEntry = join(blockedDirectory, "index.js")
+    const blockedSource = readFileSync(blockedEntry, "utf8")
+    writeFileSync(
+      blockedEntry,
+      `import http from "node:http"\n${blockedSource.replace(
+        'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) }',
+        'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => { http.get("http://127.0.0.1:1234/api/v1/models"); return { ok: true } } }',
+      )}`,
+    )
+    const blocked = await createHost({
+      directory: blockedDirectory,
+      version: "2.6.7",
+      pluginId: "fixture",
+      manifest: manifestOf(blockedDirectory),
+      options: { access: "all" },
+    })
+    try {
+      assert.equal(blocked.failure, undefined, blocked.failure ?? "")
+      const answer = await blocked.call("status", {})
+      assert.equal(answer.ok, false)
+      assert.match(answer.ok ? "" : answer.message, /NETWORK_DISABLED: .*http\.get/, "other network clients fail closed inside the isolated child")
+    } finally {
+      await blocked.close()
+    }
+  })
+
+  test("a worker gets a minimal environment with empty disposable HOME/TMP and no inherited secrets", { skip: skipHost, timeout: 90_000 }, async () => {
+    const directory = copyOf(fixtureDirectory)
+    const entry = join(directory, "index.js")
+    const source = readFileSync(entry, "utf8")
+      .replace('import { readFileSync } from "node:fs"', 'import { readdirSync, readFileSync } from "node:fs"')
+      .replace(
+        "const manifest = JSON.parse",
+        'const initialHomeEntries = readdirSync(process.env["HOME"] ?? ".")\nconst initialTmpEntries = readdirSync(process.env["TMPDIR"] ?? ".")\nconst manifest = JSON.parse',
+      )
+      .replace(
+        'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) }',
+        'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OBJECT, run: async () => { const home = process.env["HOME"] ?? ""; const tmp = process.env["TMPDIR"] ?? ""; return { ok: true, nodeOptions: process.env["NODE_OPTIONS"] ?? null, secret: process.env["SYNTHETIC_PARENT_SECRET"] ?? null, home, tmp, dataHome: process.env["XDG_DATA_HOME"] ?? "", initialHomeEntries, initialTmpEntries, homeEntries: home === "" ? ["missing"] : readdirSync(home) } } }',
+      )
+    writeFileSync(entry, source)
+    const previousNodeOptions = process.env["NODE_OPTIONS"]
+    const previousSecret = process.env["SYNTHETIC_PARENT_SECRET"]
+    process.env["NODE_OPTIONS"] = "--no-warnings"
+    process.env["SYNTHETIC_PARENT_SECRET"] = "synthetic-parent-secret-must-not-reach-child"
+    const run = await createHost({
+      directory,
+      version: "2.6.7",
+      pluginId: "fixture",
+      manifest: manifestOf(directory),
+      options: { access: "all" },
+    })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const answer = await run.call("status", {})
+      assert.equal(answer.ok, true, answer.ok ? "" : answer.message)
+      const seen = answer.ok ? (answer.output as { nodeOptions: string | null; secret: string | null; home: string; tmp: string; dataHome: string; initialHomeEntries: string[]; initialTmpEntries: string[]; homeEntries: string[] }) : undefined
+      assert.ok(seen)
+      assert.equal(seen!.nodeOptions, null, "NODE_OPTIONS is not inherited")
+      assert.equal(seen!.secret, null, "parent credentials are not inherited")
+      assert.notEqual(seen!.home, process.env["HOME"], "HOME is a dedicated directory, not the parent's")
+      assert.notEqual(seen!.tmp, tmpdir(), "TMPDIR is a dedicated directory, not the parent's temp root")
+      assert.notEqual(seen!.dataHome, process.env["XDG_DATA_HOME"], "the data home is dedicated to the worker")
+      assert.deepEqual(seen!.initialHomeEntries, [], "HOME starts empty")
+      assert.deepEqual(seen!.initialTmpEntries, [], "TMPDIR starts empty")
+      assert.deepEqual(seen!.homeEntries, [], "HOME stays dedicated to the worker")
+      assert.equal(existsSync(seen!.home), true)
+      assert.equal(existsSync(seen!.tmp), true)
+      const home = seen!.home
+      const tmp = seen!.tmp
+      await run.close()
+      assert.equal(existsSync(home), false, "the disposable HOME is removed after close")
+      assert.equal(existsSync(tmp), false, "the disposable TMP is removed after close")
+    } finally {
+      await run.close()
+      if (previousNodeOptions === undefined) delete process.env["NODE_OPTIONS"]
+      else process.env["NODE_OPTIONS"] = previousNodeOptions
+      if (previousSecret === undefined) delete process.env["SYNTHETIC_PARENT_SECRET"]
+      else process.env["SYNTHETIC_PARENT_SECRET"] = previousSecret
+    }
+  })
+
+  test("a packed dist bundle under a src ancestor selects the dist worker entry", { skip: skipHost, timeout: 90_000 }, async () => {
+    const packed = join(scratch, "packed-under-src", "src", "plugin-contract")
+    cpSync(join(root, "dist"), join(packed, "dist"), { recursive: true })
+    cpSync(join(root, "package.json"), join(packed, "package.json"))
+    symlinkSync(join(root, "node_modules"), join(packed, "node_modules"), "dir")
+    const packedHost = (await import(pathToFileURL(join(packed, "dist", "kit.js")).href)) as { createHost: typeof createHost }
+    const directory = copyOf(fixtureDirectory)
+    const run = await packedHost.createHost({
+      directory,
+      version: "2.6.7",
+      pluginId: "fixture",
+      manifest: manifestOf(directory),
+      options: { access: "all" },
+    })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      assert.deepEqual(await run.call("status", {}), { ok: true, output: { ok: true } })
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("worker send backpressure is not a delivery failure, and a hanging command has a bounded uncertain deadline with no re-dispatch", { skip: skipHost, timeout: 90_000 }, async () => {
+    const prototype = ChildProcess.prototype as unknown as {
+      send: (this: ChildProcess, message: unknown, ...args: unknown[]) => boolean
+    }
+    const originalSend = prototype.send
+    let forcedInit = false
+    let forcedCommand = false
+    prototype.send = function (this: ChildProcess, message: unknown, ...args: unknown[]) {
+      const result = Reflect.apply(originalSend, this, [message, ...args]) as boolean
+      const type = typeof message === "object" && message !== null ? (message as { readonly type?: unknown }).type : undefined
+      if (type === "init" && !forcedInit) {
+        forcedInit = true
+        return false
+      }
+      if (type === "command" && !forcedCommand) {
+        forcedCommand = true
+        return false
+      }
+      return result
+    }
+    try {
+      const directory = copyOf(fixtureDirectory)
+      const run = await createHost({
+        directory,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest: manifestOf(directory),
+        options: { access: "all" },
+      })
+      try {
+        assert.equal(run.failure, undefined, run.failure ?? "")
+        assert.deepEqual(await run.call("status", {}), { ok: true, output: { ok: true } }, "false backpressure return values still deliver init and command")
+      } finally {
+        await run.close()
+      }
+    } finally {
+      prototype.send = originalSend
+    }
+
+    const hanging = copyOf(fixtureDirectory)
+    const entry = join(hanging, "index.js")
+    const logFile = join(hanging, "invocations.log")
+    writeFileSync(
+      entry,
+      readFileSync(entry, "utf8")
+        .replace('import { readFileSync } from "node:fs"', 'import { appendFileSync, readFileSync } from "node:fs"')
+        .replace(
+          'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) }',
+          `status: { description: "Read the fixture's status.", input: EMPTY, output: OK, run: async () => { appendFileSync(${JSON.stringify(logFile)}, "x"); return await new Promise(() => {}) } }`,
+        ),
+    )
+    const run = await createHost({
+      directory: hanging,
+      version: "2.6.7",
+      pluginId: "fixture",
+      manifest: manifestOf(hanging),
+      options: { access: "all" },
+      timeoutMs: 2_000,
+    })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const answer = await run.call("status", {})
+      assert.equal(answer.ok, false)
+      assert.equal(answer.ok ? "" : answer.code, "UNAVAILABLE")
+      assert.match(answer.ok ? "" : answer.message, /did not answer call within 2000 ms; delivery and outcome are uncertain and the worker was stopped without re-dispatch/)
+      assert.equal(readFileSync(logFile, "utf8"), "x", "the hanging command ran once and was never re-dispatched")
+      const again = await run.call("status", {})
+      assert.equal(again.ok, false)
+      assert.equal(readFileSync(logFile, "utf8"), "x", "a stopped worker cannot re-run the uncertain command")
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("late IPC after timeout or teardown cannot invoke adapters, and unmatched results never publish snapshots", { skip: skipHost, timeout: 120_000 }, async () => {
+    const emitter = EventEmitter.prototype as unknown as {
+      emit: (this: EventEmitter, event: string | symbol, ...args: unknown[]) => boolean
+    }
+    const originalEmit = emitter.emit
+    let captured: ChildProcess | undefined
+    emitter.emit = function (this: EventEmitter, event: string | symbol, ...args: unknown[]) {
+      if (captured === undefined && this instanceof ChildProcess) captured = this
+      return Reflect.apply(originalEmit, this, [event, ...args]) as boolean
+    }
+    let adapterCalls = 0
+    const forgedSnapshot = {
+      host: "embedded-sdk",
+      version: "2.6.7",
+      tools: [],
+      agents: [],
+      asks: [],
+      calls: [],
+      promptedAsks: [],
+      providerRefusals: [],
+      synthetic: {
+        plugin: "fixture",
+        accounts: [],
+        inputs: {},
+        expectedEffects: {},
+        state: { marker: "forged" },
+        effects: [],
+        requests: [],
+        prompts: [],
+        mcpCalls: [],
+        providerErrors: [],
+        mcpTools: [],
+        hasMcpBackend: false,
+      },
+    }
+    const lateAdapterRequest = {
+      type: "adapter-request",
+      id: 123,
+      kind: "fetch",
+      payload: {
+        request: { url: "https://api.example.test/x", method: "GET", headers: {}, body: "", json: null },
+        context: { state: {}, credentials: {} },
+      },
+    }
+    try {
+      const directory = copyOf(fixtureDirectory)
+      const run = await createHost({
+        directory,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest: manifestOf(directory),
+        options: { access: "all" },
+        fixture: syntheticProviderFixture({
+          plugin: "fixture",
+          state: { marker: "initial" },
+          fetch: async () => {
+            adapterCalls += 1
+            return { status: 200, body: {} }
+          },
+        }),
+      })
+      try {
+        assert.equal(run.failure, undefined, run.failure ?? "")
+        assert.ok(captured)
+        assert.equal(run.synthetic?.state["marker"], "initial")
+        captured!.emit("message", { type: "command-result", id: 999_999, ok: true, value: { ok: true }, snapshot: forgedSnapshot })
+        assert.equal(run.synthetic?.state["marker"], "initial", "unmatched command-result did not publish its snapshot")
+      } finally {
+        await run.close()
+      }
+      assert.ok(captured)
+      captured!.emit("message", lateAdapterRequest)
+      await new Promise((done) => setTimeout(done, 20))
+      assert.equal(adapterCalls, 0, "adapter request after teardown was ignored")
+      captured!.emit("message", { type: "command-result", id: 999_998, ok: true, value: { ok: true }, snapshot: forgedSnapshot })
+      assert.equal(run.synthetic?.state["marker"], "initial", "late command-result after teardown was ignored")
+
+      captured = undefined
+      const hanging = copyOf(fixtureDirectory)
+      const entry = join(hanging, "index.js")
+      writeFileSync(
+        entry,
+        readFileSync(entry, "utf8").replace(
+          'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => ({ ok: true }) }',
+          'status: { description: "Read the fixture\'s status.", input: EMPTY, output: OK, run: async () => await new Promise(() => {}) }',
+        ),
+      )
+      const timed = await createHost({
+        directory: hanging,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest: manifestOf(hanging),
+        options: { access: "all" },
+        fixture: syntheticProviderFixture({
+          plugin: "fixture",
+          state: { marker: "timeout" },
+          fetch: async () => {
+            adapterCalls += 1
+            return { status: 200, body: {} }
+          },
+        }),
+        timeoutMs: 2_000,
+      })
+      try {
+        assert.equal(timed.failure, undefined, timed.failure ?? "")
+        const answer = await timed.call("status", {})
+        assert.equal(answer.ok, false)
+        const timedWorker = captured as unknown as ChildProcess | undefined
+        assert.ok(timedWorker)
+        timedWorker.emit("message", lateAdapterRequest)
+        await new Promise((done) => setTimeout(done, 20))
+        assert.equal(adapterCalls, 0, "adapter request after the command timeout was ignored")
+        timedWorker.emit("message", { type: "command-result", id: 999_997, ok: true, value: { ok: true }, snapshot: forgedSnapshot })
+        assert.equal(timed.synthetic?.state["marker"], "timeout", "late command-result after timeout did not publish a snapshot")
+      } finally {
+        await timed.close()
+      }
+    } finally {
+      emitter.emit = originalEmit
+    }
+  })
+
+  test("a child error does not fake exit or remove a live workspace; close stays bounded and cleanup waits for exit", { skip: skipHost, timeout: 90_000 }, async () => {
+    const emitter = EventEmitter.prototype as unknown as {
+      emit: (this: EventEmitter, event: string | symbol, ...args: unknown[]) => boolean
+    }
+    const originalEmit = emitter.emit
+    let captured: ChildProcess | undefined
+    emitter.emit = function (this: EventEmitter, event: string | symbol, ...args: unknown[]) {
+      if (captured === undefined && this instanceof ChildProcess) captured = this
+      return Reflect.apply(originalEmit, this, [event, ...args]) as boolean
+    }
+    const alive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    try {
+      const directory = copyOf(fixtureDirectory)
+      const run = await createHost({
+        directory,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest: manifestOf(directory),
+        options: { access: "all" },
+      })
+      try {
+        assert.equal(run.failure, undefined, run.failure ?? "")
+        assert.ok(captured)
+        const pid = captured!.pid
+        assert.ok(typeof pid === "number" && pid > 0)
+        const root = dirname(run.dataHome!)
+        assert.equal(existsSync(join(root, "home")), true)
+        const originalKill = captured!.kill
+        let killCalls = 0
+        captured!.kill = (() => {
+          killCalls += 1
+          return false
+        }) as typeof captured.kill
+        captured!.emit("error", new Error("injected child error"))
+        assert.ok(killCalls > 0, "a child error requests forced termination")
+        const started = Date.now()
+        await run.close()
+        const elapsed = Date.now() - started
+        assert.ok(elapsed < 5_000, `close stayed bounded (${elapsed} ms)`)
+        assert.ok(killCalls >= 2, "close retried forced termination")
+        assert.equal(existsSync(root), true, "the live workspace was not removed before the process exited")
+        assert.equal(alive(pid), true, "the live process still exists after the error")
+        captured!.kill = originalKill
+        process.kill(pid, "SIGKILL")
+        const deadline = Date.now() + 3_000
+        while (Date.now() < deadline && (existsSync(root) || alive(pid))) await new Promise((done) => setTimeout(done, 25))
+        assert.equal(existsSync(root), false, "the workspace was removed after actual exit")
+        assert.equal(alive(pid), false, "the worker process exited after forced termination")
+      } finally {
+        await run.close()
+      }
+    } finally {
+      emitter.emit = originalEmit
+    }
+  })
+
+  test("a synchronous init send failure has error/exit listeners installed and cleans its workspace", { skip: skipHost, timeout: 60_000 }, async () => {
+    const isolatedTmp = join(scratch, "sync-init-tmp")
+    mkdirSync(isolatedTmp)
+    const previousTmp = process.env["TMPDIR"]
+    process.env["TMPDIR"] = isolatedTmp
+    try {
+      const directory = copyOf(fixtureDirectory)
+      const circular: Record<string, unknown> = { access: "all" }
+      circular["self"] = circular
+      const run = await createHost({
+        directory,
+        version: "2.6.7",
+        pluginId: "fixture",
+        manifest: manifestOf(directory),
+        options: circular,
+      })
+      assert.match(run.failure ?? "", /could not be initialized|init/)
+      await run.close()
+      const deadline = Date.now() + 2_000
+      while (Date.now() < deadline && readdirSync(isolatedTmp).length > 0) await new Promise((done) => setTimeout(done, 25))
+      assert.deepEqual(readdirSync(isolatedTmp), [], "the killed live child's workspace was cleaned after exit")
+    } finally {
+      if (previousTmp === undefined) delete process.env["TMPDIR"]
+      else process.env["TMPDIR"] = previousTmp
+    }
+  })
+})
+
+describe("provider-dependent conformance with the synthetic fixture adapter", () => {
+  test("proves plan positive, refusal/zero effect, approved one effect, identical repeat, uncertain path, asks, denied routes and mock MCP", { skip: skipHost, timeout: 180_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const fixture = providerFixture({ reorderPreviewState: true })
+    const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", {
+      fixture,
+      realAccounts: true,
+      accountMethod: "events_list",
+      accountCursor: { method: "events_list", account: "work", other: "personal" },
+    })
+    assert.deepEqual(inspection.findings, [], inspection.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    const checks = inspection.checks ?? []
+    for (const check of [
+      "T1.synthetic-fixture",
+      "T1.effect-plan",
+      "T1.effect-refusal",
+      "T1.effect-approved",
+      "T1.effect-replay",
+      "T1.effect-uncertain",
+      "T1.ask-effects",
+      "T1.denied-routes",
+      "T1.mcp-mutations",
+      "T1.accounts",
+      "T1.embedded-host",
+    ]) {
+      assert.ok(checks.includes(check), `the check ${check} ran: ${checks.join(", ")}`)
+    }
+    assert.equal(checks.includes("T1.binary-host"), false, "the embedded synthetic run never claims a stock binary")
+    const synthetic = inspection.run?.synthetic
+    assert.ok(synthetic, "the run exposes its synthetic state and measured effects")
+    assert.ok(synthetic!.effects.some((effect) => effect.operation === "message.send"))
+    assert.ok(synthetic!.effects.some((effect) => effect.operation === "message.mark_read"))
+    assert.ok(synthetic!.effects.some((effect) => effect.operation === "mcp.file.send"))
+    assert.equal(synthetic!.effects.some((effect) => effect.operation === "mcp.file.delete"), false, "effect deny reached no mock MCP call")
+    assert.equal(synthetic!.effects.some((effect) => effect.operation === "denied.read"), false, "effect deny reached no provider call")
+    assert.equal(synthetic!.mcpCalls.length, 2, "the approved send_file call and every mutation's uncertain path reached the backend, with no deny call")
+    assert.deepEqual(synthetic!.mcpCalls.map((call) => call.tool), ["send_file", "send_file"])
+    const whoamiAccounts = synthetic!.requests.filter((request) => request.url.endsWith("/whoami")).map((request) => request.account)
+    assert.ok(whoamiAccounts.includes("work") && whoamiAccounts.includes("personal"), `both synthetic alias credentials reached the provider: ${whoamiAccounts.join(", ")}`)
+    const probes = (inspection.run?.promptedAsks ?? []).map((ask) => `${ask.action}:${ask.probe}:${ask.decision}`)
+    assert.ok(probes.includes("fixture.send_message:refusal:deny"))
+    assert.ok(probes.includes("fixture.send_message:approval:approve"))
+    assert.ok(probes.includes("fixture.send_message:repeat:approve"))
+    assert.ok(probes.includes("fixture.send_message:uncertain:approve"))
+    assert.ok(probes.includes("fixture.mark_read:uncertain:approve"))
+    assert.ok(probes.includes("fixture.write_note:uncertain:approve"))
+    assert.ok(probes.includes("fixture.delete_note:uncertain:approve"))
+    assert.ok(probes.includes("fixture.share_note:uncertain:approve"))
+    assert.ok(probes.includes("fixture.ask_read:refusal:deny"))
+    assert.ok(probes.includes("fixture.ask_read:approval:approve"))
+    assert.ok(probes.includes("fixture-work_send_file:refusal:deny"))
+    assert.ok(probes.includes("fixture-work_send_file:approval:approve"))
+    assert.ok(probes.includes("fixture-work_send_file:uncertain:approve"))
+  })
+
+  test("accepts existing-entity updates, deletions, and exact ordered state transitions", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture: providerFixture({ existingNotes: true, orderedShare: true }) })
+    assert.deepEqual(inspection.findings, [], inspection.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.ok(inspection.checks?.includes("T1.effect-approved"))
+    assert.ok(inspection.checks?.includes("T1.effect-uncertain"))
+  })
+
+  test("runConformance accepts the programmatic fixture option for the provider-dependent plugin", { skip: skipHost, timeout: 180_000 }, async () => {
+    const report = await runConformance(providerDirectory, { hosts: ["2.6.7"], fixture: providerFixture() })
+    assert.deepEqual(report.findings.filter((finding) => finding.level === "error"), [], report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    assert.ok(report.checks?.includes("T1.synthetic-fixture"))
+    assert.ok(report.checks?.includes("T1.effect-approved"))
+    assert.ok(report.checks?.includes("T1.embedded-host"))
+    assert.equal(report.checks?.includes("T1.binary-host"), false)
+    assert.deepEqual(manifestOf(providerDirectory).plugin.host.tested, [], "embedded synthetic proof never populates tested")
+  })
+
+  test("a provider fixture that records no effect, denies no refusal or swallows the uncertain fault fails the matching effect checks", { skip: skipHost, timeout: 360_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const cases: readonly (readonly [FixtureOptions, string, RegExp])[] = [
+      [{ recordSendEffect: false }, "T1.effect-approved", /recorded 0 provider effects/],
+      [{ noopSendState: true }, "T1.effect-approved", /left the independent synthetic provider state unchanged/],
+      [{ reorderSendState: true }, "T1.effect-approved", /left the independent synthetic provider state unchanged/],
+      [{ restoreSendState: true }, "T1.effect-approved", /left the independent synthetic provider state unchanged/],
+      [{ counterSendState: true }, "T1.effect-approved", /changed provider state outside the declared target path \["messages"\]/],
+      [{ lastTargetSendState: true }, "T1.effect-approved", /changed provider state outside the declared target path \["messages"\]/],
+      [{ extraEntrySendState: true }, "T1.effect-approved", /changed unrelated entries in target-bearing collection \["messages"\]/],
+      [{ wrongSendTarget: true }, "T1.effect-approved", /does not match expected message\.send\/work\/C1/],
+      [{ noExpected: true }, "T1.synthetic-fixture", /has no expectedEffects\.send_message/],
+      [{ mutateOnPlan: true }, "T1.effect-plan", /changed provider state/],
+      [{ mutateOnPlanCall: 4 }, "T1.effect-plan", /changed provider state/],
+      [{ askAlwaysApprove: true }, "T1.effect-refusal", /not PERMISSION_DENIED/],
+      [{ swallowUncertain: true }, "T1.effect-uncertain", /answered success after its synthetic provider failed/],
+      [{ extraTool: true }, "T1.mcp-mutations", /unknown_mut/],
+      [{ noMcpBackend: true }, "T1.mcp-mutations", /supplies no controlled mock MCP backend/],
+      [{ missingMcpTool: "send_file" }, "T1.mcp-mutations", /does not list tool send_file/],
+      [{ noMcpCall: true }, "T1.mcp-mutations", /supplies no mcp\.call handler/],
+    ]
+    for (const [options, id, pattern] of cases) {
+      const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture: providerFixture(options) })
+      const finding = inspection.findings.find((entry) => entry.id === id)
+      assert.ok(finding, `${JSON.stringify(options)} expected ${id}: ${inspection.findings.map((entry) => `${entry.id}: ${entry.message}`).join("\n")}`)
+      assert.match(finding?.message ?? "", pattern)
+    }
+  })
+
+  test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 60_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const fixture = providerFixture({ mutatingListFiles: true })
+    const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture })
+    assert.ok(inspection.findings.some((finding) => finding.id === "T1.mcp-mutations" && /unprotected/.test(finding.message)), inspection.findings.map((entry) => `${entry.id}: ${entry.message}`).join("\n"))
+    const run = await createHost({ directory: providerDirectory, version: "2.6.7", pluginId: "fixture", manifest, options: { access: "all", accounts: { work: { region: "eu" }, personal: { region: "us" } } }, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      // The host dispatch does not manufacture a denial: the generated read allow rule plus the session allow rule let
+      // the unprotected mock tool run, which is why the conformance finding refuses qualification.
+      const allowed = await run.invokeMcp?.({ server: "fixture-work", account: "work", tool: "list_files", arguments: {}, rules: [{ action: "*", resource: "*", effect: "allow" }] })
+      assert.equal(allowed?.ok, true)
+      assert.equal(run.synthetic?.mcpCalls.length, 1, "the mock backend ran the unprotected tool because the actual host rules allowed it")
+      // An unclassified tool has no generated rule: the real host dispatch follows the session rules. An explicit
+      // deny rule refuses it before the backend; conformance's unprotected-path finding is what withholds qualification.
+      const unclassified = providerFixture({ extraTool: true })
+      const extraInspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture: unclassified })
+      assert.ok(extraInspection.findings.some((finding) => finding.id === "T1.mcp-mutations" && /unknown_mut/.test(finding.message)))
+      const extraRun = await createHost({ directory: providerDirectory, version: "2.6.7", pluginId: "fixture", manifest, options: { access: "all", accounts: { work: { region: "eu" }, personal: { region: "us" } } }, fixture: unclassified })
+      try {
+        assert.equal(extraRun.failure, undefined, extraRun.failure ?? "")
+        const denied = await extraRun.invokeMcp?.({
+          server: "fixture-work",
+          account: "work",
+          tool: "unknown_mut",
+          arguments: {},
+          rules: [{ action: "fixture-work_unknown_mut", resource: "*", effect: "deny" }],
+        })
+        assert.equal(denied?.ok, false)
+        assert.equal(denied?.ok === false ? denied.code : "", "PERMISSION_DENIED")
+        assert.equal(extraRun.synthetic?.mcpCalls.length, 0, "the actual host session deny rule refuses the unclassified tool before the backend")
+      } finally {
+        await extraRun.close()
+      }
+    } finally {
+      await run.close()
+    }
+  })
+})

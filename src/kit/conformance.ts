@@ -20,7 +20,7 @@ export async function loadConformance(importModule: () => Promise<unknown> = () 
     throw new KitError(
       "KIT_CONFORMANCE",
       `the installed plugin-contract publishes no ${missing.join(", ")} in its conformance module`,
-      "install the plugin-contract version this plugin declares (v0.0.0 or later), which publishes runConformance, t0 and t1",
+      "install the plugin-contract version this plugin declares (a 0.0.N-beta release), which publishes runConformance, t0 and t1",
     )
   }
   return module as ConformanceRunner
@@ -40,7 +40,9 @@ export async function runConformance(
     context.io.stdout(`${JSON.stringify(report, null, 2)}\n`)
   } else {
     for (const finding of report.findings) printFinding(context, finding)
-    context.io.stdout(`conformance: ${report.ok ? "ok" : "failed"} (${report.findings.length} finding${report.findings.length === 1 ? "" : "s"})\n`)
+    const unprovenCount = report.unproven?.length ?? 0
+    const unprovenSuffix = unprovenCount > 0 ? `, ${unprovenCount} unproven without syntheticProviderFixture` : ""
+    context.io.stdout(`conformance: ${report.ok ? "ok" : "failed"} (${report.findings.length} finding${report.findings.length === 1 ? "" : "s"}${unprovenSuffix})\n`)
   }
   return report.ok ? 0 : 1
 }

@@ -809,7 +809,7 @@
       "opencode"
     ],
     "valid": false,
-    "value": ">=2.6.6"
+    "value": ">=2.6.7"
   },
   {
     "name": "unsupported host proof",
@@ -820,7 +820,7 @@
     ],
     "valid": false,
     "value": [
-      "2.6.5"
+      "2.6.6"
     ]
   },
   {
@@ -1431,5 +1431,874 @@
       "commits": "plan"
     },
     "registration": true
+  },
+  {
+    "name": "unknown scope descriptor field",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "set",
+      "describe": "Labels.",
+      "extra": true
+    },
+    "valid": false
+  },
+  {
+    "name": "missing scope descriptor kind",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "missing scope descriptor describe",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "set"
+    },
+    "valid": false
+  },
+  {
+    "name": "independent on non-set scope key",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "scalar",
+      "independent": true,
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "invalid scope cardinality",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      0,
+      "cardinality"
+    ],
+    "value": {
+      "min": 3,
+      "max": 1
+    },
+    "valid": false
+  },
+  {
+    "name": "empty scope default",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      0,
+      "default"
+    ],
+    "value": [],
+    "valid": false
+  },
+  {
+    "name": "duplicate scope key",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": "folders",
+    "valid": false
+  },
+  {
+    "name": "valid scalar scope descriptor",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "scalar",
+      "default": "ok",
+      "describe": "Labels."
+    },
+    "valid": true
+  },
+  {
+    "name": "missing param binding",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query"
+    ],
+    "value": {
+      "type": "string"
+    },
+    "valid": false,
+    "registration": true
+  },
+  {
+    "name": "trusted binding without relative or me",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query"
+    ],
+    "value": {
+      "type": "string",
+      "binding": {
+        "kind": "trusted"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "relative conflicts with authority binding",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "since"
+    ],
+    "value": {
+      "type": "string",
+      "relative": true,
+      "binding": {
+        "kind": "authority",
+        "capability": "notes.read"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "scope binding names unknown key",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query",
+      "binding"
+    ],
+    "value": {
+      "kind": "scope",
+      "key": "missing"
+    },
+    "valid": false
+  },
+  {
+    "name": "unknown param binding field",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query",
+      "binding"
+    ],
+    "value": {
+      "kind": "authority",
+      "capability": "notes.read",
+      "extra": true
+    },
+    "valid": false,
+    "registration": true
+  },
+  {
+    "name": "empty authority capability",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query",
+      "binding",
+      "capability"
+    ],
+    "value": "",
+    "valid": false
+  },
+  {
+    "name": "scope binding with foreign field",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query",
+      "binding"
+    ],
+    "value": {
+      "kind": "scope",
+      "key": "folders",
+      "capability": "notes.read"
+    },
+    "valid": false
+  },
+  {
+    "name": "scope set default below cardinality",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      0
+    ],
+    "value": {
+      "key": "folders",
+      "kind": "set",
+      "independent": true,
+      "dynamic": true,
+      "cardinality": {
+        "min": 2,
+        "max": 4
+      },
+      "default": [
+        "P1"
+      ],
+      "describe": "Folder ids to read."
+    },
+    "valid": false
+  },
+  {
+    "name": "scope scalar default empty",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "scalar",
+      "default": "",
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "scope opaque default empty list",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "opaque",
+      "default": [],
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "me param literal default",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query"
+    ],
+    "value": {
+      "type": "string",
+      "me": true,
+      "default": "person-a"
+    },
+    "valid": false
+  },
+  {
+    "name": "me param dollar-me default",
+    "path": [
+      "sources",
+      "0",
+      "params",
+      "query"
+    ],
+    "value": {
+      "type": "string",
+      "me": true,
+      "default": "$me"
+    },
+    "valid": true
+  },
+  {
+    "name": "scope scalar cardinality rejected",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "scalar",
+      "cardinality": {
+        "min": 2
+      },
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "scope opaque cardinality non-array default",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "opaque",
+      "cardinality": {
+        "min": 1
+      },
+      "default": null,
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "scope opaque nested empty default",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "opaque",
+      "default": {
+        "q": []
+      },
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "scope opaque null default valid",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "opaque",
+      "default": null,
+      "describe": "Labels."
+    },
+    "valid": true
+  },
+  {
+    "name": "scope scalar null default valid",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "scalar",
+      "default": null,
+      "describe": "Labels."
+    },
+    "valid": true
+  },
+  {
+    "name": "scope scalar default over limit",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "scalar",
+      "default": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "scope scalar default control",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "scalar",
+      "default": "a\u0001b",
+      "describe": "Labels."
+    },
+    "valid": false
+  },
+  {
+    "name": "scope opaque array cardinality default valid",
+    "path": [
+      "sources",
+      "0",
+      "scope",
+      "keys",
+      1
+    ],
+    "value": {
+      "key": "labels",
+      "kind": "opaque",
+      "cardinality": {
+        "min": 1,
+        "max": 2
+      },
+      "default": [
+        "A"
+      ],
+      "describe": "Labels."
+    },
+    "valid": true
+  },
+  {
+    "name": "free cost with price units refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "free",
+      "units": [
+        {
+          "per": "call",
+          "usd": 0.01
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "billed cost without units refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "billed"
+    },
+    "valid": false
+  },
+  {
+    "name": "billed cost with empty units refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "billed",
+      "units": []
+    },
+    "valid": false
+  },
+  {
+    "name": "billed cost with priced units accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 0.01
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "metered cost without units means unknown price accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "metered"
+    },
+    "valid": true
+  },
+  {
+    "name": "metered cost with empty units refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "metered",
+      "units": []
+    },
+    "valid": false
+  },
+  {
+    "name": "metered cost with priced units accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "metered",
+      "units": [
+        {
+          "per": "company",
+          "usd": 0.02
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "cost unit price must be positive",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 0
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "cost unit price must convert exactly to micros",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 1e-7
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "cost unit rejects an unknown field",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 0.01,
+          "currency": "EUR"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "cost rejects an unknown class",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "paid"
+    },
+    "valid": false
+  },
+  {
+    "name": "cost rejects an unknown field",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "value": {
+      "class": "free",
+      "currency": "USD"
+    },
+    "valid": false
+  },
+  {
+    "name": "cost unit price at one micro accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": true,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 0.000001
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price at exact safe maximum accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": true,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 9007199254.74099
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price negative refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": -0.01
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price fractional micro refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 1.2345678
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price near one non-exact refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 1.0000000000000002
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price overflow refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 9007199254.740992
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price at binary64 rounding to exact safe maximum accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": true,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 9007199254.7409904
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price at binary64 rounding to overflow refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 9007199254.7409907
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price negative zero refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": -0
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price one micro exponent form accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": true,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 1e-6
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price one billion dollars accepted",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": true,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 1e9
+        }
+      ]
+    }
+  },
+  {
+    "name": "cost unit price high-magnitude non-exact refused",
+    "path": [
+      "sources",
+      "0",
+      "cost"
+    ],
+    "valid": false,
+    "value": {
+      "class": "billed",
+      "units": [
+        {
+          "per": "call",
+          "usd": 1000000000.0000001
+        }
+      ]
+    }
   }
 ]

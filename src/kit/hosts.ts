@@ -5,7 +5,7 @@ import type { CommandContext } from "./types.ts"
 /** Every OpenCode release the kit knows how to load a plugin on. */
 export const HOSTS: readonly string[] = Object.freeze([TESTED_OPENCODE])
 
-/** The matrix as `plugin-kit hosts` prints it: `[2.6.6]`. */
+/** The matrix as `plugin-kit hosts` prints it: `[2.6.7]`. */
 export function formatHosts(hosts: readonly string[] = HOSTS): string {
   return `[${hosts.join(", ")}]`
 }

@@ -123,7 +123,7 @@ export declare const OUTPUTS: {
             label: string;
         } | {
             name: string;
-            type: "string" | "number" | "boolean" | "integer" | "date" | "date-time" | "json";
+            type: "string" | "number" | "boolean" | "date" | "integer" | "date-time" | "json";
             label?: string | undefined;
         })[];
         rows: Record<string, string | number | boolean | null>[];

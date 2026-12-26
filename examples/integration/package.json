@@ -15,7 +15,7 @@
       "summary": "Notes from Harbour, as contract events, with a sign-in per account.",
       "vendor": { "id": "harbour", "name": "Harbour", "domain": "harbour.example.com" },
       "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
-      "host": { "opencode": "2.6.6", "tested": [] }
+      "host": { "opencode": "2.6.7", "tested": [] }
     },
     "accounts": {
       "via": "integration",
@@ -35,7 +35,7 @@
             "additionalProperties": false
           }
         },
-        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.6." }
+        "allowUntestedHost": { "type": "boolean", "default": false, "description": "Reserved. The beta requires OpenCode 2.6.7." }
       },
       "additionalProperties": false
     },

@@ -11,10 +11,10 @@ contract version in its `package.json`, and ships `conformance.json` and `SHA256
 not reach `supported` is not listed as supported under this contract version.
 
 
-Every row below is released on OpenCode `2.6.4` and names `tested` including `"2.6.4"` (inside `>=2.5.1 <2.7.0`);
-rows that also tested the `2.5.1` compatibility floor list it alongside `"2.6.4"`.
+Every row below is a historical v1 release, recorded on OpenCode `2.6.4` with `tested` including `"2.6.4"` (inside
+`>=2.5.1 <2.7.0`); rows that also tested the `2.5.1` compatibility floor list it alongside `"2.6.4"`.
 
-Contract: `plugin-contract` **v0.10.0**. OpenCode: **2.6.4** primary target (`>=2.5.1 <2.7.0`; `tested: ["2.6.4"]`; `2.5.1` retained as a temporary 1-release compatibility floor).
+Contract: `plugin-contract` **v0.10.0**. OpenCode: **2.6.7** exact beta host baseline (`2.6.7`; `tested: []` pending independent stock binary verification). Unmodified `2.6.7` has the same C3/RPC/storage-CAS limitations as `2.6.6`; the historical v1 rows and pins are unchanged.
 
 Legend:
 - **Tag:** the plugin's released tag the row was read at: `v<version>` from its `package.json`.

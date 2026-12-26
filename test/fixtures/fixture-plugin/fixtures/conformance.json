@@ -231,11 +231,9 @@
       "name": "fixture",
       "version": "1.0.0",
       "host": {
-        "version": "2.6.6",
-        "range": "2.6.6",
-        "tested": [
-          "2.6.6"
-        ]
+        "version": "2.6.7",
+        "range": "2.6.7",
+        "tested": []
       },
       "state": "ready",
       "accounts": [
@@ -455,14 +453,17 @@
       "send_message": {
         "planId": "plan-1"
       },
+      "plan_write_note": {},
       "write_note": {
-        "account": "work"
+        "planId": "plan-1"
       },
+      "plan_delete_note": {},
       "delete_note": {
-        "account": "work"
+        "planId": "plan-1"
       },
+      "plan_share_note": {},
       "share_note": {
-        "account": "work"
+        "planId": "plan-1"
       }
     }
   },

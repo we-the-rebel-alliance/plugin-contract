@@ -1,0 +1,23350 @@
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// src/accounts/alias.ts
+function isAlias(value) {
+  return typeof value === "string" && ALIAS_PATTERN.test(value);
+}
+function aliasProblem(value, where = "the account alias") {
+  if (typeof value !== "string") return `${where} must be a string`;
+  if (!ALIAS_PATTERN.test(value)) return `${where} must match ${ALIAS_PATTERN.source}: one lowercase letter, then up to 31 lowercase letters or digits`;
+  return void 0;
+}
+var DEFAULT_ALIAS, ALIAS_PATTERN;
+var init_alias = __esm({
+  "src/accounts/alias.ts"() {
+    "use strict";
+    DEFAULT_ALIAS = "default";
+    ALIAS_PATTERN = /^[a-z][a-z0-9]{0,31}$/;
+  }
+});
+
+// src/accounts/names.ts
+function accountName(plugin2, alias) {
+  if (!isAlias(alias)) throw new Error(`accounts: "${alias}" is not an account alias`);
+  return alias === DEFAULT_ALIAS ? plugin2 : `${plugin2}-${alias}`;
+}
+var init_names = __esm({
+  "src/accounts/names.ts"() {
+    "use strict";
+    init_alias();
+  }
+});
+
+// src/manifest/canonical.ts
+import { createHash } from "node:crypto";
+function canonicalJson(value) {
+  return write(value, /* @__PURE__ */ new Set());
+}
+function write(value, seen) {
+  if (value === null) return "null";
+  switch (typeof value) {
+    case "string":
+      return JSON.stringify(value);
+    case "boolean":
+      return value ? "true" : "false";
+    case "number":
+      if (!Number.isFinite(value)) throw new Error("canonical JSON cannot represent a number that is not finite");
+      return Object.is(value, -0) ? "0" : JSON.stringify(value);
+    case "undefined":
+      return "null";
+    case "object":
+      break;
+    default:
+      throw new Error(`canonical JSON cannot represent a ${typeof value}`);
+  }
+  const object2 = value;
+  if (seen.has(object2)) throw new Error("canonical JSON cannot represent a cycle");
+  seen.add(object2);
+  try {
+    if (Array.isArray(value)) return `[${value.map((item2) => write(item2, seen)).join(",")}]`;
+    const record3 = value;
+    const entries = [];
+    for (const key of Object.keys(record3).sort()) {
+      const item2 = record3[key];
+      if (item2 === void 0) continue;
+      entries.push(`${JSON.stringify(key)}:${write(item2, seen)}`);
+    }
+    return `{${entries.join(",")}}`;
+  } finally {
+    seen.delete(object2);
+  }
+}
+function manifestHash(value) {
+  return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
+}
+var init_canonical = __esm({
+  "src/manifest/canonical.ts"() {
+    "use strict";
+  }
+});
+
+// src/internal/secrets.ts
+function documentation(value) {
+  const v = String(value ?? "").trim();
+  return PLACEHOLDER.test(v) || /example/i.test(v) || /x{4,}/i.test(v) || /<[^>]*>/.test(v) || /\byour[-_][\w-]*here\b/i.test(v) || /\$\{|\{\{/.test(v) || JWT_IO_SAMPLE.test(v) || /[…]|\.{3}$/.test(v);
+}
+function codeValue(value) {
+  const v = String(value ?? "").trim();
+  return (
+    // `session.accessToken`, `config.secretKey`: identifiers, not a random token with digits in it.
+    /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+;?$/.test(v) && (v.match(/\d/g) ?? []).length <= 2 || /^(?:await\s+)?[A-Za-z_$][\w$.]*\(/.test(v) || /^(?:~|\.{1,2})?\/[\w./-]*$/.test(v) || /^(?:process\.env|os\.environ|import\.meta\.env)\b/.test(v)
+  );
+}
+function entropy(value) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) {
+    const p = count / value.length;
+    bits -= p * Math.log2(p);
+  }
+  return bits;
+}
+function tokenShaped(value, min = 12) {
+  const v = String(value ?? "").trim();
+  return v.length >= min && TOKENISH.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && entropy(v) >= 3 && !documentation(v) && !codeValue(v);
+}
+function passphrase(rest) {
+  const line = String(rest ?? "").trim();
+  if (line.length < 16 || /[.!?]$/.test(line)) return false;
+  const words = line.split(/\s+/);
+  return words.length >= 3 && words.length <= 8 && words.every((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word) && !PROSE_WORDS.has(word.toLowerCase()));
+}
+function credentialValue(value, quoted, key, query) {
+  const v = String(value ?? "").trim();
+  if (!v || documentation(v)) return false;
+  if (query) return tokenShaped(v, 16);
+  const loose = /^(?:token|secret)$/i.test(key);
+  if (quoted) return v.length >= (loose ? 8 : 4) && !/^\d+(?:\.\d+)?$/.test(v) && !/^[A-Za-z_$][\w$.]*\(|^\$\{/.test(v);
+  if (codeValue(v) || !TOKENISH.test(v) || /^\d+(?:\.\d+)?$/.test(v)) return false;
+  if (v.length < (loose ? 8 : 6)) return false;
+  return /\d/.test(v) || /[^A-Za-z0-9]/.test(v) || /.[A-Z]/.test(v);
+}
+function secretFindings(text3) {
+  const value = String(text3 ?? "");
+  const findings = [];
+  const add = (kind, index, assignment) => {
+    findings.push(assignment === void 0 ? { kind, index } : { kind, index, assignment });
+  };
+  const privateKey = new RegExp(PRIVATE_KEY_BLOCK.source).exec(value);
+  if (privateKey) add("private key", privateKey.index);
+  for (const [kind, pattern, valid] of SHAPED) {
+    for (const match of value.matchAll(pattern)) if (!documentation(match[0]) && (!valid || valid(match[0]))) add(kind, match.index);
+  }
+  for (const match of value.matchAll(BEARER)) if (tokenShaped(match[1])) add("token", match.index);
+  for (const match of value.matchAll(AUTH_HEADER)) {
+    const v = String(match[1] ?? match[2] ?? match[3] ?? "").trim().replace(/^(?:Bearer|Basic|Token|Bot)\s+/i, "");
+    if (tokenShaped(v)) add("token", match.index);
+  }
+  for (const match of value.matchAll(CONNECTION)) if (match[2].length >= 3 && !documentation(match[2])) add("connection string", match.index);
+  for (const match of value.matchAll(ASSIGNMENT)) {
+    const key = match[2];
+    const quoted = match[4] ?? match[5] ?? match[6];
+    const bare = match[7];
+    const crossed = /\n/.test(match[3]);
+    if (crossed && bare !== void 0 && /^[A-Za-z_][\w.-]*[:=]/.test(bare)) continue;
+    const query = /[?&]/.test(value[match.index - 1] ?? "");
+    const password = /pass|pwd/i.test(key);
+    let credential = credentialValue(quoted ?? bare, quoted !== void 0, key, query);
+    if (!credential && password && quoted === void 0 && !query) {
+      const start = match.index + match[0].length - (bare ?? "").length;
+      const end = value.indexOf("\n", start);
+      credential = passphrase(value.slice(start, end === -1 ? value.length : end));
+    }
+    if (!credential) continue;
+    const written = quoted ?? bare ?? "";
+    const quote = quoted === void 0 ? void 0 : match[4] !== void 0 ? '"' : match[5] !== void 0 ? "'" : "`";
+    const valueIndex = match.index + match[0].length - written.length - (quote === void 0 ? 0 : 1);
+    add(password ? "password" : /token/i.test(key) ? "token" : "api key", match.index, { separator: match[3], quote, valueIndex, value: written });
+  }
+  return findings;
+}
+function secretKinds(text3) {
+  return [...new Set(secretFindings(text3).map((finding) => finding.kind))];
+}
+var PRIVATE_KEY_BLOCK, SHAPED, BEARER, AUTH_HEADER, CONNECTION, CREDENTIAL_KEYS, ASSIGNMENT, PLACEHOLDER, JWT_IO_SAMPLE, TOKENISH, PROSE_WORDS;
+var init_secrets = __esm({
+  "src/internal/secrets.ts"() {
+    "use strict";
+    PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
+    SHAPED = Object.freeze([
+      // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
+      ["api key", /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g, (match) => /\d/.test(match.slice(3)) && /[A-Za-z]/.test(match.slice(3))],
+      ["api key", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/g],
+      ["api key", /\bAIza[0-9A-Za-z_-]{30,}/g],
+      ["api key", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
+      ["api key", /\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}/g],
+      ["token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}/g],
+      ["token", /\bgithub_pat_[A-Za-z0-9_]{20,}/g],
+      ["token", /\bglpat-[A-Za-z0-9_-]{16,}/g],
+      ["token", /\bxox[bpars]-[A-Za-z0-9-]{10,}/g],
+      ["token", /\bnpm_[A-Za-z0-9]{30,}/g],
+      ["token", /\bhf_[A-Za-z0-9]{30,}/g],
+      ["token", /\bdop_v1_[A-Za-z0-9]{40,}/g],
+      ["token", /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{20,}/g],
+      ["token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g]
+    ]);
+    BEARER = /\bBearer\s+([A-Za-z0-9._~+/=-]+)/gi;
+    AUTH_HEADER = /\b(?:authorization|x-api-key)\b["']?\s*[:=]\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,;]+(?:[ \t]+[^\s,;]+)?))/gi;
+    CONNECTION = /\b[a-z][a-z0-9+.-]*:\/\/([^\s:@/]+):([^\s/]*)@[^\s@/]+/gi;
+    CREDENTIAL_KEYS = "api[_-]?key|apikey|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|passphrase|password|passwd|pwd|token|secret";
+    ASSIGNMENT = new RegExp(
+      String.raw`(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(${CREDENTIAL_KEYS}))["']?((?:[ \t]+(?:is|was))?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?)(?:"([^"\n]*)"|'([^'\n]*)'|` + "`([^`\\n]*)`" + String.raw`|([^\s,;&]+))`,
+      "gi"
+    );
+    PLACEHOLDER = /^(?:\[[^\]]*\]|<[^>]*>|\{\{.*\}\}|\$\{?[A-Za-z_][\w.]*\}?|%[A-Za-z_]\w*%|\*+|x{3,}|\.{2,}|…|-+|true|false|null|nil|none|undefined|string|str|number|int|bool|required|optional|env|secret|password|token|redacted|placeholder|changeme|example|your[_-]?\w*|(?:process\.env|os\.environ|env)\b.*)$/i;
+    JWT_IO_SAMPLE = /eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c/;
+    TOKENISH = /^[A-Za-z0-9._~+/=!@#$%^&*()\-:]+$/;
+    PROSE_WORDS = new Set(
+      "a an the is are was were be been must should shall will can may not no never always every each at least most of to in on for and or with by from via see use uses used set stored managed rotated rotate required policy characters chars minimum maximum change changed expires expire reset same as one this that it its".split(" ")
+    );
+  }
+});
+
+// src/access/rules.ts
+function accessLevel(options = {}) {
+  const value = options["access"];
+  if (value === void 0) return { ok: true, value: DEFAULT_ACCESS };
+  if (typeof value === "string" && ACCESS_LEVELS.includes(value)) return { ok: true, value };
+  return { ok: false, problems: [`options.access: must be one of ${ACCESS_LEVELS.join(", ")}`] };
+}
+function isMcpMethod(method) {
+  return method.startsWith("mcp:");
+}
+function methodAction(name, method) {
+  return `${name}.${method}`;
+}
+function normalizeToolName(name) {
+  return name.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+function toolAction(server, tool) {
+  const namespace = server.replaceAll(".", "_");
+  return tool === "*" ? `${namespace}_*` : `${namespace}_${normalizeToolName(tool)}`;
+}
+function isMutatingMethod(method) {
+  return method.class !== "read" || method.commits !== void 0;
+}
+function methodRequiresAsk(manifest, method, item2) {
+  if (item2.effect === "deny") return false;
+  if (ASK_CLASSES.has(item2.class)) return true;
+  return manifest.actions.some((action2) => action2.commit === method && action2.effects.some((effect) => effect !== "local"));
+}
+function effectForItem(method, level, requireAsk) {
+  if (method.effect === "deny") return "deny";
+  const base = isMutatingMethod(method) ? level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny" : "allow";
+  return (method.effect === "ask" || requireAsk) && base === "allow" ? "ask" : base;
+}
+function spendingOperations(manifest) {
+  const operations = /* @__PURE__ */ new Set();
+  const add = (operation) => operations.add(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation);
+  for (const action2 of manifest.actions) {
+    if (!action2.effects.includes("spend")) continue;
+    for (const operation of manifest.methods[action2.commit]?.operations ?? []) add(operation);
+  }
+  for (const source2 of manifest.sources) {
+    if (source2.cost.class !== "metered" && source2.cost.class !== "billed") continue;
+    for (const operation of source2.operations ?? []) add(String(operation));
+  }
+  return operations;
+}
+function isMcpSpending(manifest, method, item2, operations = spendingOperations(manifest)) {
+  if (!isMcpMethod(method)) return false;
+  const tool = method.slice("mcp:".length);
+  if (tool !== "*" && operations.has(tool)) return true;
+  return (item2.operations ?? []).some((operation) => operations.has(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation));
+}
+function methodSpends(manifest, method, item2, operations = spendingOperations(manifest)) {
+  if (manifest.actions.some((action2) => action2.commit === method && action2.effects.includes("spend"))) return true;
+  if (manifest.sources.some((source2) => source2.method === method && (source2.cost.class === "metered" || source2.cost.class === "billed"))) return true;
+  return isMcpMethod(method) && isMcpSpending(manifest, method, item2, operations);
+}
+function effectForMethod(manifest, method, level, localMachineMcp = manifest.plugin.localMachine === true) {
+  const item2 = manifest.methods[method];
+  if (item2 === void 0) return "deny";
+  if (item2.effect === "deny") return "deny";
+  if (localMachineMcp) {
+    const forced = item2.class === "send" || item2.class === "share" || methodSpends(manifest, method, item2);
+    const base = isMutatingMethod(item2) ? level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny" : "allow";
+    return forced && base === "allow" ? "ask" : base;
+  }
+  return effectForItem(item2, level, methodRequiresAsk(manifest, method, item2));
+}
+function serverOf(name, alias, aliases) {
+  if (!isAlias(alias)) return { ok: false, problems: [`"${alias}" is not an account alias: lowercase letters and digits, starting with a letter`] };
+  if (!aliases.includes(alias)) return { ok: false, problems: [`the account alias "${alias}" is not one this plugin declares`] };
+  return { ok: true, value: alias === DEFAULT_ALIAS ? name : `${name}-${alias}` };
+}
+function aliasesFrom(options = {}) {
+  const raw = options["accounts"];
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [DEFAULT_ALIAS];
+  const aliases = Object.keys(raw).filter(isAlias);
+  return aliases.length === 0 ? [DEFAULT_ALIAS] : aliases;
+}
+function rulesFor(manifest, level, aliases = [DEFAULT_ALIAS], localMachineMcp = manifest.plugin.localMachine === true) {
+  const name = manifest.plugin.name;
+  const declared = aliases.length === 0 ? [DEFAULT_ALIAS] : aliases;
+  const methods = Object.entries(manifest.methods);
+  const ordered = [...methods].sort(([left], [right]) => Number(!left.endsWith(":*")) - Number(!right.endsWith(":*")));
+  const rules = [];
+  const push = (rule) => {
+    const existing = rules.findIndex((held) => held.action === rule.action && held.resource === rule.resource);
+    if (existing !== -1) rules.splice(existing, 1);
+    rules.push(rule);
+  };
+  for (const [method] of ordered) {
+    const effect = effectForMethod(manifest, method, level, localMachineMcp);
+    if (isMcpMethod(method)) {
+      const tool = method.slice("mcp:".length);
+      for (const alias of declared) {
+        const server = serverOf(name, alias, declared);
+        if (!server.ok) throw new Error(`access: ${server.problems.join("; ")}`);
+        push({ action: toolAction(server.value, tool), resource: "*", effect });
+      }
+      continue;
+    }
+    push({ action: methodAction(name, method), resource: "*", effect });
+  }
+  return rules;
+}
+var ACCESS_LEVELS, DEFAULT_ACCESS, ASK_CLASSES;
+var init_rules = __esm({
+  "src/access/rules.ts"() {
+    "use strict";
+    init_alias();
+    ACCESS_LEVELS = ["all", "ask-changes", "read-only"];
+    DEFAULT_ACCESS = "all";
+    ASK_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
+  }
+});
+
+// src/accounts/sign-in-page.ts
+var init_sign_in_page = __esm({
+  "src/accounts/sign-in-page.ts"() {
+    "use strict";
+  }
+});
+
+// node_modules/zod/v4/core/util.js
+var util_exports = {};
+__export(util_exports, {
+  BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
+  CONSTANT_CATCH: () => CONSTANT_CATCH,
+  Class: () => Class,
+  NUMBER_FORMAT_RANGES: () => NUMBER_FORMAT_RANGES,
+  aborted: () => aborted,
+  allowsEval: () => allowsEval,
+  assert: () => assert,
+  assertEqual: () => assertEqual,
+  assertIs: () => assertIs,
+  assertNever: () => assertNever,
+  assertNotEqual: () => assertNotEqual,
+  assignProp: () => assignProp,
+  attachSchema: () => attachSchema,
+  base64ToUint8Array: () => base64ToUint8Array,
+  base64urlToUint8Array: () => base64urlToUint8Array,
+  cached: () => cached,
+  captureStackTrace: () => captureStackTrace,
+  cleanEnum: () => cleanEnum,
+  cleanRegex: () => cleanRegex,
+  clone: () => clone,
+  cloneDef: () => cloneDef,
+  codePointLength: () => codePointLength,
+  constantCatch: () => constantCatch,
+  createTransparentProxy: () => createTransparentProxy,
+  defineLazy: () => defineLazy,
+  defineLazyInternal: () => defineLazyInternal,
+  derived: () => derived,
+  esc: () => esc,
+  escapeRegex: () => escapeRegex,
+  explicitlyAborted: () => explicitlyAborted,
+  extend: () => extend,
+  finalizeIssue: () => finalizeIssue,
+  floatSafeRemainder: () => floatSafeRemainder,
+  getElementAtPath: () => getElementAtPath,
+  getEnumValues: () => getEnumValues,
+  getLengthableOrigin: () => getLengthableOrigin,
+  getParsedType: () => getParsedType,
+  getSizableOrigin: () => getSizableOrigin,
+  hexToUint8Array: () => hexToUint8Array,
+  hide: () => hide,
+  installLazyProp: () => installLazyProp,
+  isObject: () => isObject,
+  isPlainObject: () => isPlainObject,
+  issue: () => issue,
+  joinValues: () => joinValues,
+  jsonStringifyReplacer: () => jsonStringifyReplacer,
+  members: () => members,
+  merge: () => merge,
+  mergeDefs: () => mergeDefs,
+  normalizeParams: () => normalizeParams,
+  nullish: () => nullish,
+  numKeys: () => numKeys,
+  objectClone: () => objectClone,
+  omit: () => omit,
+  optionalKeys: () => optionalKeys,
+  own: () => own,
+  parsedType: () => parsedType,
+  partial: () => partial,
+  pick: () => pick,
+  prefixIssues: () => prefixIssues,
+  primitiveTypes: () => primitiveTypes,
+  promiseAllObject: () => promiseAllObject,
+  propertyKeyTypes: () => propertyKeyTypes,
+  randomString: () => randomString,
+  rawShape: () => rawShape,
+  required: () => required,
+  safeExtend: () => safeExtend,
+  shallowClone: () => shallowClone,
+  sizeCaps: () => sizeCaps,
+  slugify: () => slugify,
+  stringifyPrimitive: () => stringifyPrimitive,
+  toZod: () => toZod,
+  uint8ArrayToBase64: () => uint8ArrayToBase64,
+  uint8ArrayToBase64url: () => uint8ArrayToBase64url,
+  uint8ArrayToHex: () => uint8ArrayToHex,
+  unwrapMessage: () => unwrapMessage
+});
+function assertEqual(val) {
+  return val;
+}
+function assertNotEqual(val) {
+  return val;
+}
+function toZod() {
+  return (schema) => schema;
+}
+function assertIs(_arg) {
+}
+function assertNever(_x) {
+  throw new Error("Unexpected value in exhaustive check");
+}
+function assert(_) {
+}
+function getEnumValues(entries) {
+  const numericValues = Object.values(entries).filter((v) => typeof v === "number");
+  const values = Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
+  return values;
+}
+function joinValues(array2, separator = "|") {
+  return array2.map((val) => stringifyPrimitive(val)).join(separator);
+}
+function jsonStringifyReplacer(_, value) {
+  if (typeof value === "bigint")
+    return value.toString();
+  return value;
+}
+function cached(getter) {
+  return new Cached(getter);
+}
+function nullish(input) {
+  return input === null || input === void 0;
+}
+function cleanRegex(source2) {
+  const start = source2.startsWith("^") ? 1 : 0;
+  const end = source2.endsWith("$") ? source2.length - 1 : source2.length;
+  return source2.slice(start, end);
+}
+function floatSafeRemainder(val, step) {
+  const ratio = val / step;
+  const roundedRatio = Math.round(ratio);
+  const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(ratio), 1);
+  if (Math.abs(ratio - roundedRatio) < tolerance)
+    return 0;
+  return ratio - roundedRatio;
+}
+function defineLazy(object2, key, getter) {
+  let value = void 0;
+  Object.defineProperty(object2, key, {
+    get() {
+      if (value === EVALUATING) {
+        return void 0;
+      }
+      if (value === void 0) {
+        value = EVALUATING;
+        value = getter();
+      }
+      return value;
+    },
+    set(v) {
+      Object.defineProperty(object2, key, {
+        value: v
+        // configurable: true,
+      });
+    },
+    configurable: true
+  });
+}
+function objectClone(obj) {
+  return Object.create(Object.getPrototypeOf(obj), Object.getOwnPropertyDescriptors(obj));
+}
+function assignProp(target, prop, value) {
+  Object.defineProperty(target, prop, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+}
+function rawShape(def) {
+  const desc = Object.getOwnPropertyDescriptor(def, "shape");
+  return desc?.get ? desc.get.raw : desc?.value;
+}
+function sourceShape(schema) {
+  return rawShape(schema._zod.def) ?? schema._zod.def.shape;
+}
+function deferProp(target, key, getter) {
+  Object.defineProperty(target, key, {
+    get() {
+      const value = getter();
+      assignProp(this, key, value);
+      return value;
+    },
+    enumerable: true,
+    configurable: true
+  });
+}
+function putProp(target, key, value) {
+  if (key in target)
+    assignProp(target, key, value);
+  else
+    target[key] = value;
+}
+function mirrorShape(target, source2, keys, wrap) {
+  const raw = sourceShape(source2);
+  for (const key of keys) {
+    const desc = Object.getOwnPropertyDescriptor(raw, key);
+    if (!desc.enumerable)
+      continue;
+    if (desc.get) {
+      deferProp(target, key, () => {
+        const value = source2._zod.def.shape[key];
+        return wrap ? wrap(value, key) : value;
+      });
+    } else
+      putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+  }
+}
+function mirrorProps(target, source2) {
+  for (const key of Reflect.ownKeys(source2)) {
+    const desc = Object.getOwnPropertyDescriptor(source2, key);
+    if (!desc.enumerable)
+      continue;
+    if (desc.get)
+      deferProp(target, key, () => source2[key]);
+    else
+      putProp(target, key, desc.value);
+  }
+}
+function mergeDefs(...defs) {
+  const mergedDescriptors = {};
+  for (const def of defs) {
+    const descriptors = Object.getOwnPropertyDescriptors(def);
+    Object.assign(mergedDescriptors, descriptors);
+  }
+  return Object.defineProperties({}, mergedDescriptors);
+}
+function cloneDef(schema) {
+  return mergeDefs(schema._zod.def);
+}
+function getElementAtPath(obj, path) {
+  if (!path)
+    return obj;
+  return path.reduce((acc, key) => acc?.[key], obj);
+}
+function promiseAllObject(promisesObj) {
+  const keys = Object.keys(promisesObj);
+  const promises = keys.map((key) => promisesObj[key]);
+  return Promise.all(promises).then((results) => {
+    const resolvedObj = {};
+    for (let i = 0; i < keys.length; i++) {
+      resolvedObj[keys[i]] = results[i];
+    }
+    return resolvedObj;
+  });
+}
+function randomString(length = 10) {
+  const chars = "abcdefghijklmnopqrstuvwxyz";
+  let str = "";
+  for (let i = 0; i < length; i++) {
+    str += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return str;
+}
+function esc(str) {
+  return JSON.stringify(str);
+}
+function slugify(input) {
+  return input.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
+}
+function isObject(data) {
+  return typeof data === "object" && data !== null && !Array.isArray(data);
+}
+function isPlainObject(o) {
+  if (isObject(o) === false)
+    return false;
+  const ctor = o.constructor;
+  if (ctor === void 0)
+    return true;
+  if (typeof ctor !== "function")
+    return true;
+  const prot = ctor.prototype;
+  if (isObject(prot) === false)
+    return false;
+  if (Object.prototype.hasOwnProperty.call(prot, "isPrototypeOf") === false) {
+    return false;
+  }
+  return true;
+}
+function shallowClone(o) {
+  if (isPlainObject(o))
+    return { ...o };
+  if (Array.isArray(o))
+    return [...o];
+  if (o instanceof Map)
+    return new Map(o);
+  if (o instanceof Set)
+    return new Set(o);
+  return o;
+}
+function numKeys(data) {
+  let keyCount = 0;
+  for (const key in data) {
+    if (Object.prototype.hasOwnProperty.call(data, key)) {
+      keyCount++;
+    }
+  }
+  return keyCount;
+}
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function clone(inst, def, params) {
+  const cl = new inst._zod.constr(def ?? inst._zod.def);
+  if (!def || params?.parent)
+    cl._zod.parent = inst;
+  return cl;
+}
+function normalizeParams(_params) {
+  const params = _params;
+  if (!params)
+    return {};
+  if (typeof params === "string")
+    return { error: () => params };
+  if (params?.message !== void 0) {
+    if (params?.error !== void 0)
+      throw new Error("Cannot specify both `message` and `error` params");
+    params.error = params.message;
+  }
+  delete params.message;
+  if (typeof params.error === "string")
+    return { ...params, error: () => params.error };
+  return params;
+}
+function createTransparentProxy(getter) {
+  let target;
+  return new Proxy({}, {
+    get(_, prop, receiver) {
+      target ?? (target = getter());
+      return Reflect.get(target, prop, receiver);
+    },
+    set(_, prop, value, receiver) {
+      target ?? (target = getter());
+      return Reflect.set(target, prop, value, receiver);
+    },
+    has(_, prop) {
+      target ?? (target = getter());
+      return Reflect.has(target, prop);
+    },
+    deleteProperty(_, prop) {
+      target ?? (target = getter());
+      return Reflect.deleteProperty(target, prop);
+    },
+    ownKeys(_) {
+      target ?? (target = getter());
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(_, prop) {
+      target ?? (target = getter());
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+    defineProperty(_, prop, descriptor) {
+      target ?? (target = getter());
+      return Reflect.defineProperty(target, prop, descriptor);
+    }
+  });
+}
+function stringifyPrimitive(value) {
+  if (typeof value === "bigint")
+    return value.toString() + "n";
+  if (typeof value === "string")
+    return `"${value}"`;
+  return `${value}`;
+}
+function optionalKeys(shape) {
+  return Object.keys(shape).filter((k) => {
+    return shape[k]._zod.optin !== void 0 && shape[k]._zod.optout === "optional";
+  });
+}
+function pick(schema, mask) {
+  const currDef = schema._zod.def;
+  const checks = currDef.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    throw new Error(".pick() cannot be used on object schemas containing refinements");
+  }
+  const newShape = {};
+  mirrorShape(newShape, schema, maskedKeys(schema, mask));
+  return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
+}
+function maskedKeys(schema, mask) {
+  const raw = sourceShape(schema);
+  const keys = [];
+  for (const key of Reflect.ownKeys(mask)) {
+    if (!Object.getOwnPropertyDescriptor(raw, key)?.enumerable) {
+      throw new Error(`Unrecognized key: "${String(key)}"`);
+    }
+    if (mask[key])
+      keys.push(key);
+  }
+  return keys;
+}
+function omit(schema, mask) {
+  const currDef = schema._zod.def;
+  const checks = currDef.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    throw new Error(".omit() cannot be used on object schemas containing refinements");
+  }
+  const omitted = new Set(maskedKeys(schema, mask));
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)).filter((key) => !omitted.has(key)));
+  return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
+}
+function extend(schema, shape) {
+  if (!isPlainObject(shape)) {
+    throw new Error("Invalid input to extend: expected a plain object");
+  }
+  const checks = schema._zod.def.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    const existingShape = sourceShape(schema);
+    for (const key of Reflect.ownKeys(shape)) {
+      if (Object.getOwnPropertyDescriptor(existingShape, key) !== void 0) {
+        throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.");
+      }
+    }
+  }
+  return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
+}
+function extended(schema, shape) {
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)));
+  mirrorProps(newShape, shape);
+  return newShape;
+}
+function safeExtend(schema, shape) {
+  if (!isPlainObject(shape)) {
+    throw new Error("Invalid input to safeExtend: expected a plain object");
+  }
+  return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
+}
+function merge(a, b) {
+  if (!b?._zod?.def) {
+    throw new Error("Invalid input to merge: expected an object schema. To merge a plain shape, use `.extend()`.");
+  }
+  if (a._zod.def.checks?.length) {
+    throw new Error(".merge() cannot be used on object schemas containing refinements. Use .safeExtend() instead.");
+  }
+  const newShape = {};
+  mirrorShape(newShape, a, Reflect.ownKeys(sourceShape(a)));
+  mirrorShape(newShape, b, Reflect.ownKeys(sourceShape(b)));
+  const def = mergeDefs(a._zod.def, {
+    shape: newShape,
+    get catchall() {
+      return b._zod.def.catchall;
+    },
+    checks: b._zod.def.checks ?? []
+  });
+  return clone(a, def);
+}
+function partial(Class2, schema, mask, name = "partial") {
+  const currDef = schema._zod.def;
+  const checks = currDef.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    throw new Error(`.${name}() cannot be used on object schemas containing refinements`);
+  }
+  const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), Class2 && ((value, key) => selected && !selected.has(key) ? value : new Class2({ type: "optional", innerType: value })));
+  return clone(schema, mergeDefs(schema._zod.def, { shape: newShape, checks: [] }));
+}
+function required(Class2, schema, mask) {
+  const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), (value, key) => (
+    // overwrite with non-optional
+    selected && !selected.has(key) ? value : new Class2({ type: "nonoptional", innerType: value })
+  ));
+  return clone(schema, mergeDefs(schema._zod.def, { shape: newShape }));
+}
+function aborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex; i < x.issues.length; i++) {
+    if (x.issues[i]?.continue !== true) {
+      return true;
+    }
+  }
+  return false;
+}
+function explicitlyAborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex; i < x.issues.length; i++) {
+    if (x.issues[i]?.continue === false) {
+      return true;
+    }
+  }
+  return false;
+}
+function prefixIssues(path, issues) {
+  return issues.map((iss) => {
+    var _a3;
+    (_a3 = iss).path ?? (_a3.path = []);
+    iss.path.unshift(path);
+    return iss;
+  });
+}
+function unwrapMessage(message) {
+  return typeof message === "string" ? message : message?.message;
+}
+function sizeCaps(defChecks) {
+  const caps = [];
+  for (const ch of defChecks ?? []) {
+    const d = ch._zod.def;
+    if (!/_(length|size)$|_equals$/.test(d.check))
+      break;
+    const max = d.maximum ?? d.length ?? d.size;
+    if (max >= 0)
+      caps.push([max, ch]);
+  }
+  return caps;
+}
+function attachSchema(issues, start, inst) {
+  var _a3;
+  for (let i = start; i < issues.length; i++) {
+    (_a3 = issues[i]).schema ?? (_a3.schema = inst);
+  }
+}
+function finalizeIssue(iss, ctx, config2) {
+  var _a3;
+  const traits = iss.inst?._zod?.traits;
+  if (traits?.has("$ZodType")) {
+    if (traits.has("$ZodCheck"))
+      (_a3 = iss).schema ?? (_a3.schema = iss.inst);
+    else
+      iss.schema = iss.inst;
+  }
+  const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : void 0;
+  const message = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(schemaError?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config2.customError?.(iss)) ?? unwrapMessage(config2.localeError?.(iss)) ?? "Invalid input";
+  const full = {};
+  for (const k of Object.keys(iss)) {
+    if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__")
+      continue;
+    full[k] = iss[k];
+  }
+  full.path ?? (full.path = []);
+  full.message = message;
+  if (ctx?.reportInput) {
+    full.input = iss.input;
+  }
+  return full;
+}
+function getSizableOrigin(input) {
+  if (input instanceof Set)
+    return "set";
+  if (input instanceof Map)
+    return "map";
+  if (input instanceof File)
+    return "file";
+  return "unknown";
+}
+function codePointLength(str) {
+  const units = str.length;
+  if (!highSurrogate.test(str))
+    return units;
+  let count = units;
+  for (let i = 0; i < units - 1; i++) {
+    if ((str.charCodeAt(i) & 64512) === 55296 && (str.charCodeAt(i + 1) & 64512) === 56320) {
+      count--;
+      i++;
+    }
+  }
+  return count;
+}
+function getLengthableOrigin(input) {
+  if (Array.isArray(input))
+    return "array";
+  if (typeof input === "string")
+    return "string";
+  return "unknown";
+}
+function parsedType(data) {
+  const t = typeof data;
+  switch (t) {
+    case "number": {
+      return Number.isNaN(data) ? "nan" : "number";
+    }
+    case "object": {
+      if (data === null) {
+        return "null";
+      }
+      if (Array.isArray(data)) {
+        return "array";
+      }
+      const obj = data;
+      if (obj && Object.getPrototypeOf(obj) !== Object.prototype && "constructor" in obj && obj.constructor) {
+        return obj.constructor.name;
+      }
+    }
+  }
+  return t;
+}
+function issue(...args) {
+  const [iss, input, inst] = args;
+  if (typeof iss === "string") {
+    return {
+      message: iss,
+      code: "custom",
+      input,
+      inst
+    };
+  }
+  return { ...iss };
+}
+function cleanEnum(obj) {
+  return Object.entries(obj).filter(([k, _]) => {
+    return Number.isNaN(Number.parseInt(k, 10));
+  }).map((el) => el[1]);
+}
+function base64ToUint8Array(base643) {
+  const binaryString = atob(base643);
+  const bytes2 = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes2[i] = binaryString.charCodeAt(i);
+  }
+  return bytes2;
+}
+function uint8ArrayToBase64(bytes2) {
+  let binaryString = "";
+  for (let i = 0; i < bytes2.length; i++) {
+    binaryString += String.fromCharCode(bytes2[i]);
+  }
+  return btoa(binaryString);
+}
+function base64urlToUint8Array(base64url3) {
+  const base643 = base64url3.replace(/-/g, "+").replace(/_/g, "/");
+  const padding = "=".repeat((4 - base643.length % 4) % 4);
+  return base64ToUint8Array(base643 + padding);
+}
+function uint8ArrayToBase64url(bytes2) {
+  return uint8ArrayToBase64(bytes2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+}
+function hexToUint8Array(hex3) {
+  const cleanHex = hex3.replace(/^0x/, "");
+  if (cleanHex.length % 2 !== 0) {
+    throw new Error("Invalid hex string length");
+  }
+  const bytes2 = new Uint8Array(cleanHex.length / 2);
+  for (let i = 0; i < cleanHex.length; i += 2) {
+    bytes2[i / 2] = Number.parseInt(cleanHex.slice(i, i + 2), 16);
+  }
+  return bytes2;
+}
+function uint8ArrayToHex(bytes2) {
+  return Array.from(bytes2).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function members(proto, table2) {
+  for (const key in table2) {
+    const desc = Object.getOwnPropertyDescriptor(table2, key);
+    if (desc.get)
+      Object.defineProperty(proto, key, { ...desc, enumerable: false });
+    else
+      defineBound(proto, key, desc.value);
+  }
+}
+function own(inst, key, value, enumerable = true) {
+  Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
+  return value;
+}
+function hide(inst, key, value) {
+  return own(inst, key, value, false);
+}
+// @__NO_SIDE_EFFECTS__
+function derived(computes, table2) {
+  for (const key in computes) {
+    const compute = computes[key];
+    Object.defineProperty(table2, key, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return own(this, key, compute(this));
+      },
+      set(value) {
+        own(this, key, value);
+      }
+    });
+  }
+  return table2;
+}
+function defineBound(proto, key, fn) {
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    get() {
+      return this == null ? fn : own(this, key, fn.bind(this));
+    },
+    set(value) {
+      own(this, key, value);
+    }
+  });
+}
+function claim(inst, sentinel) {
+  const proto = Object.getPrototypeOf(inst);
+  return sentinel in proto ? void 0 : proto;
+}
+function defineLazyInternal(inst, key, compute) {
+  const proto = Object.getPrototypeOf(inst._zod);
+  if (key in proto && installing !== inst._zod) {
+    installing = void 0;
+    return;
+  }
+  installing = inst._zod;
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    get() {
+      Object.defineProperty(this, key, breaker);
+      const outer = broke;
+      broke = false;
+      try {
+        const value = compute(this);
+        if (broke)
+          delete this[key];
+        else
+          Object.defineProperty(this, key, { configurable: true, writable: true, value });
+        broke = broke || outer;
+        return value;
+      } catch (err) {
+        delete this[key];
+        broke = broke || outer;
+        throw err;
+      }
+    },
+    set(value) {
+      Object.defineProperty(this, key, { configurable: true, writable: true, value });
+    }
+  });
+}
+function installLazyProp(inst, key, make, enumerable) {
+  const proto = claim(inst, key);
+  if (!proto)
+    return;
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    get() {
+      const desc = { configurable: true, writable: true, enumerable, value: void 0 };
+      Object.defineProperty(this, key, desc);
+      desc.value = make(this);
+      Object.defineProperty(this, key, desc);
+      return desc.value;
+    },
+    set(value) {
+      Object.defineProperty(this, key, { configurable: true, writable: true, enumerable, value });
+    }
+  });
+}
+function constantCatch(value) {
+  const fn = () => value;
+  fn[CONSTANT_CATCH] = true;
+  return fn;
+}
+var Cached, EVALUATING, captureStackTrace, allowsEval, getParsedType, propertyKeyTypes, primitiveTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, Class, installing, broke, breaker, CONSTANT_CATCH;
+var init_util = __esm({
+  "node_modules/zod/v4/core/util.js"() {
+    init_core();
+    Cached = class {
+      constructor(getter) {
+        this._getter = getter;
+        this._value = void 0;
+      }
+      get value() {
+        const getter = this._getter;
+        if (getter !== void 0) {
+          this._value = getter();
+          this._getter = void 0;
+        }
+        return this._value;
+      }
+    };
+    EVALUATING = /* @__PURE__ */ Symbol("evaluating");
+    captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {
+    };
+    allowsEval = /* @__PURE__ */ cached(() => {
+      if (globalConfig.jitless) {
+        return false;
+      }
+      if (typeof navigator !== "undefined" && navigator?.userAgent?.includes("Cloudflare")) {
+        return false;
+      }
+      try {
+        const F = Function;
+        new F("");
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+    getParsedType = (data) => {
+      const t = typeof data;
+      switch (t) {
+        case "undefined":
+          return "undefined";
+        case "string":
+          return "string";
+        case "number":
+          return Number.isNaN(data) ? "nan" : "number";
+        case "boolean":
+          return "boolean";
+        case "function":
+          return "function";
+        case "bigint":
+          return "bigint";
+        case "symbol":
+          return "symbol";
+        case "object":
+          if (Array.isArray(data)) {
+            return "array";
+          }
+          if (data === null) {
+            return "null";
+          }
+          if (data.then && typeof data.then === "function" && data.catch && typeof data.catch === "function") {
+            return "promise";
+          }
+          if (typeof Map !== "undefined" && data instanceof Map) {
+            return "map";
+          }
+          if (typeof Set !== "undefined" && data instanceof Set) {
+            return "set";
+          }
+          if (typeof Date !== "undefined" && data instanceof Date) {
+            return "date";
+          }
+          if (typeof File !== "undefined" && data instanceof File) {
+            return "file";
+          }
+          return "object";
+        default:
+          throw new Error(`Unknown data type: ${t}`);
+      }
+    };
+    propertyKeyTypes = /* @__PURE__ */ new Set(["string", "number", "symbol"]);
+    primitiveTypes = /* @__PURE__ */ new Set([
+      "string",
+      "number",
+      "bigint",
+      "boolean",
+      "symbol",
+      "undefined"
+    ]);
+    NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
+      safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+      int32: [-2147483648, 2147483647],
+      uint32: [0, 4294967295],
+      float32: [-34028234663852886e22, 34028234663852886e22],
+      float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
+    }))();
+    BIGINT_FORMAT_RANGES = {
+      int64: [/* @__PURE__ */ BigInt("-9223372036854775808"), /* @__PURE__ */ BigInt("9223372036854775807")],
+      uint64: [/* @__PURE__ */ BigInt(0), /* @__PURE__ */ BigInt("18446744073709551615")]
+    };
+    highSurrogate = /[\uD800-\uDBFF]/;
+    Class = class {
+      constructor(..._args) {
+      }
+    };
+    broke = false;
+    breaker = {
+      configurable: true,
+      get() {
+        broke = true;
+        return void 0;
+      }
+    };
+    CONSTANT_CATCH = "~constantCatch";
+  }
+});
+
+// node_modules/zod/v4/core/core.js
+function newError(Definition) {
+  const E = _E;
+  if (E) {
+    const saved = E.stackTraceLimit;
+    if (typeof saved === "number") {
+      try {
+        E.stackTraceLimit = 0;
+      } catch {
+        _E = null;
+        return new Definition();
+      }
+      try {
+        return new Definition();
+      } finally {
+        E.stackTraceLimit = saved;
+      }
+    }
+  }
+  return new Definition();
+}
+// @__NO_SIDE_EFFECTS__
+function $constructor(name, initializer3, proto, params) {
+  const zodProto = {};
+  function Internals(def) {
+    this.def = def;
+    this.constr = _;
+    this.traits = /* @__PURE__ */ new Set();
+  }
+  Internals.prototype = zodProto;
+  const protoMembers = proto;
+  const initialized = protoMembers && /* @__PURE__ */ new WeakSet();
+  function init2(inst, def) {
+    if (!inst._zod) {
+      _zodDesc.value = new Internals(def);
+      try {
+        Object.defineProperty(inst, "_zod", _zodDesc);
+      } finally {
+        _zodDesc.value = void 0;
+      }
+    } else if (inst._zod.traits.has(name)) {
+      return;
+    }
+    inst._zod.traits.add(name);
+    initializer3(inst, def);
+    if (initialized) {
+      const own2 = Object.getPrototypeOf(inst);
+      const ctorProto = inst._zod.constr.prototype;
+      let up = own2;
+      while (up && up !== ctorProto)
+        up = Object.getPrototypeOf(up);
+      const target = up ?? own2;
+      if (!initialized.has(target)) {
+        initialized.add(target);
+        members(target, protoMembers);
+      }
+    }
+    const proto2 = _.prototype;
+    for (const k in proto2) {
+      if (!Object.prototype.hasOwnProperty.call(proto2, k))
+        continue;
+      if (!(k in inst)) {
+        inst[k] = proto2[k].bind(inst);
+      }
+    }
+  }
+  const Parent = params?.Parent ?? Object;
+  class Definition extends Parent {
+  }
+  Object.defineProperty(Definition, "name", { value: name });
+  function _(def) {
+    const inst = params?.Parent ? newError(Definition) : this;
+    init2(inst, def);
+    const deferred = inst._zod.deferred;
+    if (deferred) {
+      for (const fn of deferred) {
+        fn();
+      }
+      inst._zod.deferred = void 0;
+    }
+    const pp = globalThis.__zod_globalConfig?.postProcessor;
+    if (pp)
+      pp(inst);
+    return inst;
+  }
+  Object.defineProperty(_, "init", { value: init2 });
+  Object.defineProperty(_, Symbol.hasInstance, {
+    value: (inst) => {
+      if (params?.Parent && inst instanceof params.Parent)
+        return true;
+      return inst?._zod?.traits?.has(name);
+    }
+  });
+  Object.defineProperty(_, "name", { value: name });
+  return _;
+}
+function config(newConfig) {
+  if (newConfig)
+    Object.assign(globalConfig, newConfig);
+  return globalConfig;
+}
+var _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig;
+var init_core = __esm({
+  "node_modules/zod/v4/core/core.js"() {
+    init_util();
+    _zodDesc = { value: void 0, enumerable: false };
+    _E = "captureStackTrace" in Error ? Error : null;
+    $ZodAsyncError = class extends Error {
+      constructor() {
+        super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
+      }
+    };
+    $ZodEncodeError = class extends Error {
+      constructor(name) {
+        super(`Encountered unidirectional transform during encode: ${name}`);
+        this.name = "ZodEncodeError";
+      }
+    };
+    (_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
+    globalConfig = globalThis.__zod_globalConfig;
+  }
+});
+
+// node_modules/zod/v4/core/errors.js
+function _getMessage() {
+  const internals = this._zod;
+  internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
+  return internals.message;
+}
+function _setMessage(value) {
+  this._zod.message = value;
+}
+function node(obj, key, make) {
+  if (!Object.prototype.hasOwnProperty.call(obj, key)) {
+    if (key === "__proto__") {
+      Object.defineProperty(obj, key, { value: make(), writable: true, enumerable: true, configurable: true });
+    } else {
+      obj[key] = make();
+    }
+  }
+  return obj[key];
+}
+function flattenError(error2, mapper = (issue2) => issue2.message) {
+  const fieldErrors = {};
+  const formErrors = [];
+  for (const sub of error2.issues) {
+    if (sub.path.length > 0) {
+      node(fieldErrors, sub.path[0], () => []).push(mapper(sub));
+    } else {
+      formErrors.push(mapper(sub));
+    }
+  }
+  return { formErrors, fieldErrors };
+}
+function formatError(error2, mapper = (issue2) => issue2.message) {
+  const fieldErrors = { _errors: [] };
+  const processError = (error3, path = []) => {
+    for (const issue2 of error3.issues) {
+      if (issue2.code === "invalid_union" && issue2.errors.length) {
+        issue2.errors.map((issues) => processError({ issues }, [...path, ...issue2.path]));
+      } else if (issue2.code === "invalid_key") {
+        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+      } else if (issue2.code === "invalid_element") {
+        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+      } else {
+        const fullpath = [...path, ...issue2.path];
+        if (fullpath.length === 0) {
+          fieldErrors._errors.push(mapper(issue2));
+        } else {
+          let curr = fieldErrors;
+          let i = 0;
+          while (i < fullpath.length) {
+            const el = fullpath[i];
+            const terminal = i === fullpath.length - 1;
+            if (el === "_errors") {
+              if (terminal)
+                curr._errors.push(mapper(issue2));
+              i++;
+              continue;
+            }
+            if (!Object.prototype.hasOwnProperty.call(curr, el)) {
+              Object.defineProperty(curr, el, {
+                value: { _errors: [] },
+                enumerable: true,
+                writable: true,
+                configurable: true
+              });
+            }
+            const node2 = curr[el];
+            if (terminal) {
+              node2._errors.push(mapper(issue2));
+            }
+            curr = node2;
+            i++;
+          }
+        }
+      }
+    }
+  };
+  processError(error2);
+  return fieldErrors;
+}
+var _messageDesc, _issuesDesc, _installedToString, initializer, $ZodError, $ZodRealError;
+var init_errors = __esm({
+  "node_modules/zod/v4/core/errors.js"() {
+    init_core();
+    init_util();
+    _messageDesc = {
+      get: _getMessage,
+      set: _setMessage,
+      enumerable: true,
+      configurable: true
+    };
+    _issuesDesc = { value: void 0, enumerable: false };
+    _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+    initializer = (inst, def) => {
+      inst.name = "$ZodError";
+      _issuesDesc.value = def;
+      Object.defineProperty(inst, "issues", _issuesDesc);
+      _issuesDesc.value = void 0;
+      Object.defineProperty(inst, "message", _messageDesc);
+      const proto = Object.getPrototypeOf(inst);
+      if (!_installedToString.has(proto)) {
+        _installedToString.add(proto);
+        Object.defineProperty(proto, "toString", {
+          configurable: true,
+          enumerable: false,
+          get() {
+            const value = () => this.message;
+            Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+            return value;
+          },
+          set(value) {
+            Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+          }
+        });
+      }
+    };
+    $ZodError = $constructor("$ZodError", initializer);
+    $ZodRealError = $constructor("$ZodError", initializer, void 0, {
+      Parent: Error
+    });
+  }
+});
+
+// node_modules/zod/v4/core/parse.js
+function finalizeParams(callee, params) {
+  return { callee: params?.callee ?? callee, Err: params?.Err };
+}
+function failure(Err, issues, ctx) {
+  let error2;
+  return {
+    success: false,
+    get error() {
+      if (!error2) {
+        error2 = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config())));
+        issues = void 0;
+        ctx = void 0;
+      }
+      return error2;
+    },
+    set error(e) {
+      error2 = e;
+      issues = void 0;
+      ctx = void 0;
+    }
+  };
+}
+function validateFallback(schema, value, _ctx) {
+  const ctx = _ctx ? { ..._ctx, async: false, abortEarly: true } : { async: false, abortEarly: true };
+  const fallbackRun = schema._zod.bag.fallbackRun;
+  let result;
+  if (fallbackRun) {
+    ctx[COMPILE_FALLBACK] = true;
+    result = fallbackRun({ value, issues: [] }, ctx);
+  } else {
+    result = schema._zod.run({ value, issues: [] }, ctx);
+  }
+  if (result instanceof Promise) {
+    throw new $ZodAsyncError();
+  }
+  return result.issues.length === 0;
+}
+var _parse, parse, _parseAsync, parseAsync, _safeParse, _safeParseAsync, COMPILE_INVALID, COMPILE_FALLBACK, validate, validateAsync, _encode, _decode, _encodeAsync, _decodeAsync, _safeEncode, _safeDecode, _safeEncodeAsync, _safeDecodeAsync;
+var init_parse = __esm({
+  "node_modules/zod/v4/core/parse.js"() {
+    init_core();
+    init_errors();
+    init_util();
+    _parse = (_Err) => {
+      const fn = (schema, value, _ctx, _params) => {
+        const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+        const result = schema._zod.run({ value, issues: [] }, ctx);
+        if (result instanceof Promise) {
+          throw new $ZodAsyncError();
+        }
+        if (result.issues.length) {
+          const e = new (_params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+          captureStackTrace(e, _params?.callee ?? fn);
+          throw e;
+        }
+        return result.value;
+      };
+      return fn;
+    };
+    parse = /* @__PURE__ */ _parse($ZodRealError);
+    _parseAsync = (_Err) => {
+      const fn = async (schema, value, _ctx, params) => {
+        const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+        let result = schema._zod.run({ value, issues: [] }, ctx);
+        if (result instanceof Promise)
+          result = await result;
+        if (result.issues.length) {
+          const e = new (params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+          captureStackTrace(e, params?.callee ?? fn);
+          throw e;
+        }
+        return result.value;
+      };
+      return fn;
+    };
+    parseAsync = /* @__PURE__ */ _parseAsync($ZodRealError);
+    _safeParse = (_Err) => (schema, value, _ctx) => {
+      const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+      const result = schema._zod.run({ value, issues: [] }, ctx);
+      if (result instanceof Promise) {
+        throw new $ZodAsyncError();
+      }
+      return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+    };
+    _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
+      const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+      let result = schema._zod.run({ value, issues: [] }, ctx);
+      if (result instanceof Promise)
+        result = await result;
+      return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+    };
+    COMPILE_INVALID = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
+    COMPILE_FALLBACK = /* @__PURE__ */ Symbol.for("zod.compile.fallback");
+    validate = ((schema, value, _ctx) => {
+      const validator2 = schema._zod.bag.validator;
+      if (validator2 !== void 0) {
+        if (validator2(value) !== COMPILE_INVALID)
+          return true;
+        if (validator2.definite === true && _ctx === void 0)
+          return false;
+      }
+      return validateFallback(schema, value, _ctx);
+    });
+    validateAsync = async (schema, value, _ctx) => {
+      const ctx = _ctx ? { ..._ctx, async: true, abortEarly: true } : { async: true, abortEarly: true };
+      let result = schema._zod.run({ value, issues: [] }, ctx);
+      if (result instanceof Promise)
+        result = await result;
+      return result.issues.length === 0;
+    };
+    _encode = (_Err) => {
+      const parse3 = _parse(_Err);
+      const fn = (schema, value, _ctx, _params) => {
+        const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+        return parse3(schema, value, ctx, finalizeParams(fn, _params));
+      };
+      return fn;
+    };
+    _decode = (_Err) => {
+      const parse3 = _parse(_Err);
+      const fn = (schema, value, _ctx, _params) => {
+        return parse3(schema, value, _ctx, finalizeParams(fn, _params));
+      };
+      return fn;
+    };
+    _encodeAsync = (_Err) => {
+      const parseAsync3 = _parseAsync(_Err);
+      const fn = async (schema, value, _ctx, _params) => {
+        const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+        return await parseAsync3(schema, value, ctx, finalizeParams(fn, _params));
+      };
+      return fn;
+    };
+    _decodeAsync = (_Err) => {
+      const parseAsync3 = _parseAsync(_Err);
+      const fn = async (schema, value, _ctx, _params) => {
+        return await parseAsync3(schema, value, _ctx, finalizeParams(fn, _params));
+      };
+      return fn;
+    };
+    _safeEncode = (_Err) => (schema, value, _ctx) => {
+      const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+      return _safeParse(_Err)(schema, value, ctx);
+    };
+    _safeDecode = (_Err) => (schema, value, _ctx) => {
+      return _safeParse(_Err)(schema, value, _ctx);
+    };
+    _safeEncodeAsync = (_Err) => async (schema, value, _ctx) => {
+      const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+      return _safeParseAsync(_Err)(schema, value, ctx);
+    };
+    _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
+      return _safeParseAsync(_Err)(schema, value, _ctx);
+    };
+  }
+});
+
+// node_modules/zod/v4/core/regexes.js
+var regexes_exports = {};
+__export(regexes_exports, {
+  anyString: () => anyString,
+  base64: () => base64,
+  base64url: () => base64url,
+  bigint: () => bigint,
+  boolean: () => boolean,
+  browserEmail: () => browserEmail,
+  cidrv4: () => cidrv4,
+  cidrv6: () => cidrv6,
+  creditCard: () => creditCard,
+  cuid: () => cuid,
+  cuid2: () => cuid2,
+  currencyCode: () => currencyCode,
+  date: () => date,
+  datetime: () => datetime,
+  domain: () => domain,
+  duration: () => duration,
+  e164: () => e164,
+  email: () => email,
+  emoji: () => emoji,
+  extendedDuration: () => extendedDuration,
+  guid: () => guid,
+  hex: () => hex,
+  hostname: () => hostname,
+  html5Email: () => html5Email,
+  httpProtocol: () => httpProtocol,
+  iban: () => iban,
+  idnEmail: () => idnEmail,
+  integer: () => integer,
+  ipv4: () => ipv4,
+  ipv6: () => ipv6,
+  ksuid: () => ksuid,
+  lowercase: () => lowercase,
+  mac: () => mac,
+  md5_base64: () => md5_base64,
+  md5_base64url: () => md5_base64url,
+  md5_hex: () => md5_hex,
+  nanoid: () => nanoid,
+  nanoidOfLength: () => nanoidOfLength,
+  null: () => _null,
+  number: () => number,
+  rfc5322Email: () => rfc5322Email,
+  sha1_base64: () => sha1_base64,
+  sha1_base64url: () => sha1_base64url,
+  sha1_hex: () => sha1_hex,
+  sha256_base64: () => sha256_base64,
+  sha256_base64url: () => sha256_base64url,
+  sha256_hex: () => sha256_hex,
+  sha384_base64: () => sha384_base64,
+  sha384_base64url: () => sha384_base64url,
+  sha384_hex: () => sha384_hex,
+  sha512_base64: () => sha512_base64,
+  sha512_base64url: () => sha512_base64url,
+  sha512_hex: () => sha512_hex,
+  string: () => string,
+  time: () => time,
+  ulid: () => ulid,
+  undefined: () => _undefined,
+  unicodeEmail: () => unicodeEmail,
+  uppercase: () => uppercase,
+  uuid: () => uuid,
+  uuid4: () => uuid4,
+  uuid6: () => uuid6,
+  uuid7: () => uuid7,
+  xid: () => xid
+});
+function nanoidOfLength(length) {
+  return new RegExp(`^[a-zA-Z0-9_-]{${length}}$`);
+}
+function emoji() {
+  return new RegExp(_emoji, "u");
+}
+function anchor(source2) {
+  return new RegExp(`^${source2}$`);
+}
+function timeSource(args) {
+  const hhmm = `(?:[01]\\d|2[0-3]):[0-5]\\d`;
+  const regex = typeof args.precision === "number" ? args.precision === -1 ? `${hhmm}` : args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}` : args.seconds ? `${hhmm}:[0-5]\\d(?:\\.\\d+)?` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+  return regex;
+}
+function time(args) {
+  return new RegExp(`^${timeSource(args)}$`);
+}
+function datetime(args) {
+  const opts = ["Z"];
+  if (args.offset)
+    opts.push(`([+-](?:[01]\\d|2[0-3]):[0-5]\\d)`);
+  const qualified = `${timeSource({ precision: args.precision, seconds: true })}(?:${opts.join("|")})`;
+  const timeRegex = args.local ? `${qualified}|${timeSource({ precision: args.precision })}` : qualified;
+  return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
+}
+function fixedBase64(bodyLength, padding) {
+  return new RegExp(`^[A-Za-z0-9+/]{${bodyLength}}${padding}$`);
+}
+function fixedBase64url(length) {
+  return new RegExp(`^[A-Za-z0-9_-]{${length}}$`);
+}
+var cuid, cuid2, ulid, xid, ksuid, nanoid, duration, extendedDuration, guid, uuid, uuid4, uuid6, uuid7, email, html5Email, rfc5322Email, unicodeEmail, idnEmail, browserEmail, _emoji, ipv4, ipv6, mac, cidrv4, cidrv6, base64, base64url, hostname, domain, httpProtocol, e164, creditCard, currencyCode, iban, dateSource, date, anyString, string, bigint, integer, number, boolean, _null, _undefined, lowercase, uppercase, hex, md5_hex, md5_base64, md5_base64url, sha1_hex, sha1_base64, sha1_base64url, sha256_hex, sha256_base64, sha256_base64url, sha384_hex, sha384_base64, sha384_base64url, sha512_hex, sha512_base64, sha512_base64url;
+var init_regexes = __esm({
+  "node_modules/zod/v4/core/regexes.js"() {
+    init_util();
+    cuid = /^[cC][0-9a-z]{6,}$/;
+    cuid2 = /^[0-9a-z]+$/;
+    ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
+    xid = /^[0-9a-vA-V]{20}$/;
+    ksuid = /^[A-Za-z0-9]{27}$/;
+    nanoid = /^[a-zA-Z0-9_-]{21}$/;
+    duration = /^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;
+    extendedDuration = /^[-+]?P(?!$)(?:(?:[-+]?\d+Y)|(?:[-+]?\d+[.,]\d+Y$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:(?:[-+]?\d+W)|(?:[-+]?\d+[.,]\d+W$))?(?:(?:[-+]?\d+D)|(?:[-+]?\d+[.,]\d+D$))?(?:T(?=[\d+-])(?:(?:[-+]?\d+H)|(?:[-+]?\d+[.,]\d+H$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:[-+]?\d+(?:[.,]\d+)?S)?)??$/;
+    guid = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+    uuid = (version2) => {
+      if (!version2)
+        return /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+      return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version2}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`);
+    };
+    uuid4 = /* @__PURE__ */ uuid(4);
+    uuid6 = /* @__PURE__ */ uuid(6);
+    uuid7 = /* @__PURE__ */ uuid(7);
+    email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+    html5Email = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+    rfc5322Email = /^(([^<>()\[\]\\.,;:\s@"]+(\.[^<>()\[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
+    unicodeEmail = /^[^\s@"]{1,64}@[^\s@]{1,255}$/u;
+    idnEmail = unicodeEmail;
+    browserEmail = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+    _emoji = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`;
+    ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
+    ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
+    mac = (delimiter) => {
+      const escapedDelim = escapeRegex(delimiter ?? ":");
+      return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
+    };
+    cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
+    cidrv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
+    base64 = /^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/;
+    base64url = /^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;
+    hostname = /^(?=.{1,253}\.?$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[-0-9a-zA-Z]{0,61}[0-9a-zA-Z])?)*\.?$/;
+    domain = /^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
+    httpProtocol = /^https?$/;
+    e164 = /^\+[1-9]\d{6,14}$/;
+    creditCard = /^\d(?:[ -]?\d){11,18}$/;
+    currencyCode = /^(?:AED|AFN|ALL|AMD|AOA|ARS|AUD|AWG|AZN|BAM|BBD|BDT|BHD|BIF|BMD|BND|BOB|BOV|BRL|BSD|BTN|BWP|BYN|BZD|CAD|CDF|CHE|CHF|CHW|CLF|CLP|CNY|COP|COU|CRC|CUP|CVE|CZK|DJF|DKK|DOP|DZD|EGP|ERN|ETB|EUR|FJD|FKP|GBP|GEL|GHS|GIP|GMD|GNF|GTQ|GYD|HKD|HNL|HTG|HUF|IDR|ILS|INR|IQD|IRR|ISK|JMD|JOD|JPY|KES|KGS|KHR|KMF|KPW|KRW|KWD|KYD|KZT|LAK|LBP|LKR|LRD|LSL|LYD|MAD|MDL|MGA|MKD|MMK|MNT|MOP|MRU|MUR|MVR|MWK|MXN|MXV|MYR|MZN|NAD|NGN|NIO|NOK|NPR|NZD|OMR|PAB|PEN|PGK|PHP|PKR|PLN|PYG|QAR|RON|RSD|RUB|RWF|SAR|SBD|SCR|SDG|SEK|SGD|SHP|SLE|SOS|SRD|SSP|STN|SVC|SYP|SZL|THB|TJS|TMT|TND|TOP|TRY|TTD|TWD|TZS|UAH|UGX|USD|USN|UYI|UYU|UYW|UZS|VED|VES|VND|VUV|WST|XAD|XAF|XAG|XAU|XBA|XBB|XBC|XBD|XCD|XCG|XDR|XOF|XPD|XPF|XPT|XSU|XTS|XUA|XXX|YER|ZAR|ZMW|ZWG)$/;
+    iban = /^[A-Z]{2}(?!00|01|99)\d{2}[A-Z0-9]{11,30}$/;
+    dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`;
+    date = /* @__PURE__ */ anchor(dateSource);
+    anyString = /^[\s\S]{0,}$/;
+    string = (params) => {
+      const regex = params ? `[\\s\\S]{${params?.minimum ?? 0},${params?.maximum ?? ""}}` : `[\\s\\S]*`;
+      return new RegExp(`^${regex}$`);
+    };
+    bigint = /^-?\d+n?$/;
+    integer = /^-?\d+$/;
+    number = /^-?\d+(?:\.\d+)?$/;
+    boolean = /^(?:true|false)$/i;
+    _null = /^null$/i;
+    _undefined = /^undefined$/i;
+    lowercase = /^[^A-Z]*$/;
+    uppercase = /^[^a-z]*$/;
+    hex = /^[0-9a-fA-F]*$/;
+    md5_hex = /^[0-9a-fA-F]{32}$/;
+    md5_base64 = /* @__PURE__ */ fixedBase64(22, "==");
+    md5_base64url = /* @__PURE__ */ fixedBase64url(22);
+    sha1_hex = /^[0-9a-fA-F]{40}$/;
+    sha1_base64 = /* @__PURE__ */ fixedBase64(27, "=");
+    sha1_base64url = /* @__PURE__ */ fixedBase64url(27);
+    sha256_hex = /^[0-9a-fA-F]{64}$/;
+    sha256_base64 = /* @__PURE__ */ fixedBase64(43, "=");
+    sha256_base64url = /* @__PURE__ */ fixedBase64url(43);
+    sha384_hex = /^[0-9a-fA-F]{96}$/;
+    sha384_base64 = /* @__PURE__ */ fixedBase64(64, "");
+    sha384_base64url = /* @__PURE__ */ fixedBase64url(64);
+    sha512_hex = /^[0-9a-fA-F]{128}$/;
+    sha512_base64 = /* @__PURE__ */ fixedBase64(86, "==");
+    sha512_base64url = /* @__PURE__ */ fixedBase64url(86);
+  }
+});
+
+// node_modules/zod/v4/core/checks.js
+function handleCheckPropertyResult(result, payload, property) {
+  if (result.issues.length) {
+    payload.issues.push(...prefixIssues(property, result.issues));
+  }
+}
+var $ZodCheck, _whenHasSize, _whenHasLength, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckBigIntFormat, $ZodCheckMaxSize, $ZodCheckMinSize, $ZodCheckSizeEquals, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckProperty, $ZodCheckProperties, $ZodCheckMimeType, $ZodCheckOverwrite;
+var init_checks = __esm({
+  "node_modules/zod/v4/core/checks.js"() {
+    init_core();
+    init_regexes();
+    init_util();
+    $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
+      var _a3;
+      inst._zod ?? (inst._zod = {});
+      inst._zod.def = def;
+      (_a3 = inst._zod).onattach ?? (_a3.onattach = []);
+    });
+    _whenHasSize = (payload) => {
+      const val = payload.value;
+      return !nullish(val) && val.size !== void 0;
+    };
+    _whenHasLength = (payload) => {
+      const val = payload.value;
+      return !nullish(val) && val.length !== void 0;
+    };
+    numericOriginMap = {
+      number: "number",
+      bigint: "bigint",
+      object: "date"
+    };
+    $ZodCheckLessThan = /* @__PURE__ */ $constructor("$ZodCheckLessThan", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      const origin = numericOriginMap[typeof def.value];
+      inst._zod.check = (payload) => {
+        if (def.inclusive ? payload.value <= def.value : payload.value < def.value) {
+          return;
+        }
+        payload.issues.push({
+          origin: numericOriginMap[typeof payload.value] ?? origin,
+          code: "too_big",
+          maximum: typeof def.value === "object" ? def.value.getTime() : def.value,
+          input: payload.value,
+          inclusive: def.inclusive,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      const origin = numericOriginMap[typeof def.value];
+      inst._zod.check = (payload) => {
+        if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+          return;
+        }
+        payload.issues.push({
+          origin: numericOriginMap[typeof payload.value] ?? origin,
+          code: "too_small",
+          minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
+          input: payload.value,
+          inclusive: def.inclusive,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckMultipleOf = /* @__PURE__ */ $constructor("$ZodCheckMultipleOf", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (typeof payload.value !== typeof def.value)
+          throw new Error("Cannot mix number and bigint in multiple_of check.");
+        const isMultiple = typeof payload.value === "bigint" ? (
+          // `value % 0n` throws, and nothing is a multiple of zero — the number branch already fails this way via NaN
+          def.value !== BigInt(0) && payload.value % def.value === BigInt(0)
+        ) : floatSafeRemainder(payload.value, def.value) === 0;
+        if (isMultiple)
+          return;
+        payload.issues.push({
+          origin: typeof payload.value,
+          code: "not_multiple_of",
+          divisor: def.value,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      def.format = def.format || "float64";
+      const isInt = def.format?.includes("int");
+      const origin = isInt ? "int" : "number";
+      const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        if (isInt) {
+          if (!Number.isInteger(input)) {
+            payload.issues.push({
+              expected: origin,
+              format: def.format,
+              code: "invalid_type",
+              continue: false,
+              input,
+              inst
+            });
+            return;
+          }
+          if (!Number.isSafeInteger(input)) {
+            if (input > 0) {
+              payload.issues.push({
+                input,
+                code: "too_big",
+                maximum: Number.MAX_SAFE_INTEGER,
+                note: "Integers must be within the safe integer range.",
+                inst,
+                origin,
+                inclusive: true,
+                continue: !def.abort
+              });
+            } else {
+              payload.issues.push({
+                input,
+                code: "too_small",
+                minimum: Number.MIN_SAFE_INTEGER,
+                note: "Integers must be within the safe integer range.",
+                inst,
+                origin,
+                inclusive: true,
+                continue: !def.abort
+              });
+            }
+            return;
+          }
+        }
+        if (input < minimum) {
+          payload.issues.push({
+            origin: "number",
+            input,
+            code: "too_small",
+            minimum,
+            inclusive: true,
+            inst,
+            continue: !def.abort
+          });
+        }
+        if (input > maximum) {
+          payload.issues.push({
+            origin: "number",
+            input,
+            code: "too_big",
+            maximum,
+            inclusive: true,
+            inst,
+            continue: !def.abort
+          });
+        }
+      };
+    });
+    $ZodCheckBigIntFormat = /* @__PURE__ */ $constructor("$ZodCheckBigIntFormat", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      const [minimum, maximum] = BIGINT_FORMAT_RANGES[def.format];
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        if (input < minimum) {
+          payload.issues.push({
+            origin: "bigint",
+            input,
+            code: "too_small",
+            minimum,
+            inclusive: true,
+            inst,
+            continue: !def.abort
+          });
+        }
+        if (input > maximum) {
+          payload.issues.push({
+            origin: "bigint",
+            input,
+            code: "too_big",
+            maximum,
+            inclusive: true,
+            inst,
+            continue: !def.abort
+          });
+        }
+      };
+    });
+    $ZodCheckMaxSize = /* @__PURE__ */ $constructor("$ZodCheckMaxSize", (inst, def) => {
+      var _a3;
+      $ZodCheck.init(inst, def);
+      (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasSize);
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        const size = input.size;
+        if (size <= def.maximum)
+          return;
+        payload.issues.push({
+          origin: getSizableOrigin(input),
+          code: "too_big",
+          maximum: def.maximum,
+          inclusive: true,
+          input,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckMinSize = /* @__PURE__ */ $constructor("$ZodCheckMinSize", (inst, def) => {
+      var _a3;
+      $ZodCheck.init(inst, def);
+      (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasSize);
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        const size = input.size;
+        if (size >= def.minimum)
+          return;
+        payload.issues.push({
+          origin: getSizableOrigin(input),
+          code: "too_small",
+          minimum: def.minimum,
+          inclusive: true,
+          input,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckSizeEquals = /* @__PURE__ */ $constructor("$ZodCheckSizeEquals", (inst, def) => {
+      var _a3;
+      $ZodCheck.init(inst, def);
+      (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasSize);
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        const size = input.size;
+        if (size === def.size)
+          return;
+        const tooBig = size > def.size;
+        payload.issues.push({
+          origin: getSizableOrigin(input),
+          ...tooBig ? { code: "too_big", maximum: def.size } : { code: "too_small", minimum: def.size },
+          inclusive: true,
+          exact: true,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckMaxLength = /* @__PURE__ */ $constructor("$ZodCheckMaxLength", (inst, def) => {
+      var _a3;
+      $ZodCheck.init(inst, def);
+      (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasLength);
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        const units = input.length;
+        const length = typeof input === "string" && units > def.maximum ? codePointLength(input) : units;
+        if (length <= def.maximum)
+          return;
+        const origin = getLengthableOrigin(input);
+        payload.issues.push({
+          origin,
+          code: "too_big",
+          maximum: def.maximum,
+          inclusive: true,
+          input,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (inst, def) => {
+      var _a3;
+      $ZodCheck.init(inst, def);
+      (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasLength);
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        const units = input.length;
+        const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
+        if (length >= def.minimum)
+          return;
+        const origin = getLengthableOrigin(input);
+        payload.issues.push({
+          origin,
+          code: "too_small",
+          minimum: def.minimum,
+          inclusive: true,
+          input,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckLengthEquals = /* @__PURE__ */ $constructor("$ZodCheckLengthEquals", (inst, def) => {
+      var _a3;
+      $ZodCheck.init(inst, def);
+      (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasLength);
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        const units = input.length;
+        const length = typeof input === "string" && units >= def.length && units <= def.length * 2 ? codePointLength(input) : units;
+        if (length === def.length)
+          return;
+        const origin = getLengthableOrigin(input);
+        const tooBig = length > def.length;
+        payload.issues.push({
+          origin,
+          ...tooBig ? { code: "too_big", maximum: def.length } : { code: "too_small", minimum: def.length },
+          inclusive: true,
+          exact: true,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckStringFormat = /* @__PURE__ */ $constructor("$ZodCheckStringFormat", (inst, def) => {
+      var _a3, _b;
+      $ZodCheck.init(inst, def);
+      if (def.pattern)
+        (_a3 = inst._zod).check ?? (_a3.check = (payload) => {
+          def.pattern.lastIndex = 0;
+          if (def.pattern.test(payload.value))
+            return;
+          payload.issues.push({
+            origin: "string",
+            code: "invalid_format",
+            format: def.format,
+            input: payload.value,
+            ...def.pattern ? { pattern: def.pattern.toString() } : {},
+            inst,
+            continue: !def.abort
+          });
+        });
+      else
+        (_b = inst._zod).check ?? (_b.check = () => {
+        });
+    });
+    $ZodCheckRegex = /* @__PURE__ */ $constructor("$ZodCheckRegex", (inst, def) => {
+      $ZodCheckStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        def.pattern.lastIndex = 0;
+        if (def.pattern.test(payload.value))
+          return;
+        payload.issues.push({
+          origin: "string",
+          code: "invalid_format",
+          format: "regex",
+          input: payload.value,
+          pattern: def.pattern.toString(),
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckLowerCase = /* @__PURE__ */ $constructor("$ZodCheckLowerCase", (inst, def) => {
+      def.pattern ?? (def.pattern = lowercase);
+      $ZodCheckStringFormat.init(inst, def);
+    });
+    $ZodCheckUpperCase = /* @__PURE__ */ $constructor("$ZodCheckUpperCase", (inst, def) => {
+      def.pattern ?? (def.pattern = uppercase);
+      $ZodCheckStringFormat.init(inst, def);
+    });
+    $ZodCheckIncludes = /* @__PURE__ */ $constructor("$ZodCheckIncludes", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      const escapedRegex = escapeRegex(def.includes);
+      const pattern = new RegExp(typeof def.position === "number" ? `^.{${def.position},}${escapedRegex}` : escapedRegex);
+      def.pattern = pattern;
+      inst._zod.check = (payload) => {
+        if (payload.value.includes(def.includes, def.position))
+          return;
+        payload.issues.push({
+          origin: "string",
+          code: "invalid_format",
+          format: "includes",
+          includes: def.includes,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckStartsWith = /* @__PURE__ */ $constructor("$ZodCheckStartsWith", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      const pattern = new RegExp(`^${escapeRegex(def.prefix)}.*`);
+      def.pattern ?? (def.pattern = pattern);
+      inst._zod.check = (payload) => {
+        if (payload.value.startsWith(def.prefix))
+          return;
+        payload.issues.push({
+          origin: "string",
+          code: "invalid_format",
+          format: "starts_with",
+          prefix: def.prefix,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckEndsWith = /* @__PURE__ */ $constructor("$ZodCheckEndsWith", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      const pattern = new RegExp(`.*${escapeRegex(def.suffix)}$`);
+      def.pattern ?? (def.pattern = pattern);
+      inst._zod.check = (payload) => {
+        if (payload.value.endsWith(def.suffix))
+          return;
+        payload.issues.push({
+          origin: "string",
+          code: "invalid_format",
+          format: "ends_with",
+          suffix: def.suffix,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckProperty = /* @__PURE__ */ $constructor("$ZodCheckProperty", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      inst._zod.check = (payload) => {
+        const result = def.schema._zod.run({
+          value: payload.value[def.property],
+          issues: []
+        }, {});
+        if (result instanceof Promise) {
+          return result.then((result2) => handleCheckPropertyResult(result2, payload, def.property));
+        }
+        handleCheckPropertyResult(result, payload, def.property);
+        return;
+      };
+    });
+    $ZodCheckProperties = /* @__PURE__ */ $constructor("$ZodCheckProperties", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      hide(inst, Symbol.iterator, function* () {
+        yield inst;
+      });
+      let entries;
+      inst._zod.check = (payload) => {
+        if (payload.value == null) {
+          payload.issues.push({ expected: "object", code: "invalid_type", input: payload.value, inst });
+          return void 0;
+        }
+        entries ?? (entries = Reflect.ownKeys(def.shape).map((key) => [key, def.shape[key]]));
+        const input = payload.value;
+        let proms;
+        for (const [key, schema] of entries) {
+          const result = schema._zod.run({ value: input[key], issues: [] }, {});
+          if (result instanceof Promise) {
+            proms ?? (proms = []);
+            proms.push(result.then((result2) => handleCheckPropertyResult(result2, payload, key)));
+          } else {
+            handleCheckPropertyResult(result, payload, key);
+          }
+        }
+        if (proms)
+          return Promise.all(proms).then(() => void 0);
+        return void 0;
+      };
+    });
+    $ZodCheckMimeType = /* @__PURE__ */ $constructor("$ZodCheckMimeType", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      const mimeSet = new Set(def.mime);
+      inst._zod.check = (payload) => {
+        if (mimeSet.has(payload.value.type))
+          return;
+        payload.issues.push({
+          code: "invalid_value",
+          values: def.mime,
+          input: payload.value.type,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      inst._zod.check = (payload) => {
+        payload.value = def.tx(payload.value);
+      };
+    });
+  }
+});
+
+// node_modules/zod/v4/core/doc.js
+var Doc;
+var init_doc = __esm({
+  "node_modules/zod/v4/core/doc.js"() {
+    Doc = class {
+      constructor(args = [], closed = {}) {
+        this.content = [];
+        this.indent = 0;
+        this.args = args;
+        this.closed = closed;
+      }
+      // the compiler catches a child's throw and keeps writing into this doc, so the indent has to unwind with it
+      indented(fn) {
+        this.indent += 1;
+        try {
+          fn(this);
+        } finally {
+          this.indent -= 1;
+        }
+      }
+      write(arg) {
+        if (typeof arg === "function") {
+          arg(this, { execution: "sync" });
+          arg(this, { execution: "async" });
+          return;
+        }
+        const content = arg;
+        const lines = content.split("\n").filter((x) => x);
+        const minIndent = Math.min(...lines.map((x) => x.length - x.trimStart().length));
+        const dedented = lines.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
+        for (const line of dedented) {
+          this.content.push(line);
+        }
+      }
+      compile() {
+        const F = Function;
+        const content = this?.content ?? [``];
+        const factory = new F(...Object.keys(this.closed), `return function (${this.args.join(", ")}) {
+${content.join("\n")}
+};`);
+        return factory(...Object.values(this.closed));
+      }
+    };
+  }
+});
+
+// node_modules/zod/v4/core/versions.js
+var version;
+var init_versions = __esm({
+  "node_modules/zod/v4/core/versions.js"() {
+    version = {
+      major: 4,
+      minor: 6,
+      patch: 7
+    };
+  }
+});
+
+// node_modules/zod/v4/core/schemas.js
+async function validateAsync2(inst, value) {
+  const ctx = { async: true };
+  return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
+}
+function standardProps(inst) {
+  return {
+    validate: (value) => {
+      const ctx = { async: false };
+      try {
+        const r = inst._zod.run({ value, issues: [] }, ctx);
+        if (!(r instanceof Promise))
+          return toStandardResult(r, ctx);
+      } catch (_) {
+      }
+      return validateAsync2(inst, value);
+    },
+    vendor: "zod",
+    version: 1
+  };
+}
+function canParseURL(input) {
+  try {
+    if (typeof URL !== "undefined" && typeof URL.canParse === "function")
+      return URL.canParse(input);
+    new URL(input);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function validateURL(trimmed, def) {
+  if (!("normalize" in def) && !("hostname" in def) && !("protocol" in def)) {
+    return canParseURL(trimmed) || URL_UNPARSEABLE;
+  }
+  return parseURLObject(trimmed, def);
+}
+function parseURLObject(trimmed, def) {
+  if (!def.normalize && def.protocol?.source === httpProtocol.source && !/^https?:\/\//i.test(trimmed)) {
+    return URL_BAD_FORMAT;
+  }
+  try {
+    if (typeof URL !== "undefined") {
+      const URLStatic = URL;
+      if (typeof URLStatic.parse === "function")
+        return URLStatic.parse(trimmed) ?? URL_UNPARSEABLE;
+    }
+    return new URL(trimmed);
+  } catch {
+    return URL_UNPARSEABLE;
+  }
+}
+function stripTabAndNewline(value) {
+  return value.replace(asciiTabOrNewline, "");
+}
+function urlHostnameOk(url2, hostname4) {
+  hostname4.lastIndex = 0;
+  return hostname4.test(url2.hostname);
+}
+function urlProtocolOk(url2, protocol) {
+  protocol.lastIndex = 0;
+  return protocol.test(url2.protocol.endsWith(":") ? url2.protocol.slice(0, -1) : url2.protocol);
+}
+function isValidIPv6(value) {
+  if (!ipv6Alphabet.test(value))
+    return false;
+  return canParseURL(`http://[${value}]`);
+}
+function isValidCIDRv6(value) {
+  const parts = value.split("/");
+  if (parts.length !== 2)
+    return false;
+  const [address, prefix] = parts;
+  if (!prefix)
+    return false;
+  const prefixNum = Number(prefix);
+  if (`${prefixNum}` !== prefix)
+    return false;
+  if (prefixNum < 0 || prefixNum > 128)
+    return false;
+  return isValidIPv6(address);
+}
+function isValidBase64(data) {
+  if (data === "")
+    return true;
+  if (/\s/.test(data))
+    return false;
+  if (data.length % 4 !== 0)
+    return false;
+  try {
+    atob(data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isValidBase64URL(data) {
+  if (!base64urlCharset.test(data))
+    return false;
+  const base643 = data.replace(/[-_]/g, (c) => c === "-" ? "+" : "/");
+  const padded = base643.padEnd(Math.ceil(base643.length / 4) * 4, "=");
+  return isValidBase64(padded);
+}
+function isLuhnAlgo(digits) {
+  let length = digits.length;
+  let bit = 1;
+  let sum = 0;
+  while (length) {
+    const value = digits.charCodeAt(--length) - 48;
+    bit ^= 1;
+    sum += bit ? [0, 2, 4, 6, 8, 1, 3, 5, 7, 9][value] : value;
+  }
+  return sum % 10 === 0;
+}
+function isValidCreditCard(input) {
+  if (!creditCard.test(input))
+    return false;
+  return isLuhnAlgo(input.replace(CC_SANITIZE, ""));
+}
+function isIso7064Mod97(iban3) {
+  let remainder = 0;
+  const len = iban3.length;
+  for (let i = 4; i < len; i++) {
+    const code = iban3.charCodeAt(i);
+    remainder = (code >= 65 ? remainder * 100 + (code - 55) : remainder * 10 + (code - 48)) % 97;
+  }
+  for (let i = 0; i < 4; i++) {
+    const code = iban3.charCodeAt(i);
+    remainder = (code >= 65 ? remainder * 100 + (code - 55) : remainder * 10 + (code - 48)) % 97;
+  }
+  return remainder === 1;
+}
+function isValidIBAN(input) {
+  if (!iban.test(input))
+    return false;
+  return isIso7064Mod97(input);
+}
+function isValidJWT(token, algorithm = null) {
+  try {
+    const tokensParts = token.split(".");
+    if (tokensParts.length !== 3)
+      return false;
+    const [header] = tokensParts;
+    if (!header)
+      return false;
+    const parsedHeader = JSON.parse(atob(header));
+    if ("typ" in parsedHeader && parsedHeader?.typ !== "JWT")
+      return false;
+    if (!parsedHeader.alg)
+      return false;
+    if (algorithm && (!("alg" in parsedHeader) || parsedHeader.alg !== algorithm))
+      return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function capSize(inst, size) {
+  const caps = sizeCaps(inst._zod.def.checks);
+  if (!caps.length)
+    return;
+  const cap = Math.min(...caps.map((c) => c[0]));
+  const parse3 = inst._zod.parse;
+  inst._zod.parse = (payload, ctx) => {
+    const n = size(payload.value);
+    if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
+      for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
+        if (n > max && ch._zod.def.when(payload)) {
+          const start = payload.issues.length;
+          ch._zod.check(payload);
+          payload.issues[start].continue = false;
+          attachSchema(payload.issues, start, inst);
+          return payload;
+        }
+      }
+    }
+    return parse3(payload, ctx);
+  };
+}
+function handleArrayResult(result, final, index) {
+  if (result.issues.length) {
+    final.issues.push(...prefixIssues(index, result.issues));
+  }
+  final.value[index] = result.value;
+}
+function handlePropertyResult(result, final, key, input, optin, optout) {
+  const isPresent = key in input;
+  const isOptionalOut = optout === "optional";
+  if (!isPresent && isOptionalOut && optin === "optional") {
+    return;
+  }
+  if (result.issues.length) {
+    if (optin !== void 0 && isOptionalOut && !isPresent) {
+      return;
+    }
+    final.issues.push(...prefixIssues(key, result.issues));
+  }
+  if (!isPresent && optin === void 0) {
+    if (!result.issues.length) {
+      final.issues.push({
+        code: "invalid_type",
+        expected: "nonoptional",
+        input: void 0,
+        path: [key]
+      });
+    }
+    return;
+  }
+  if (result.value === void 0) {
+    if (isPresent || optin === "defaulted" && !isOptionalOut) {
+      final.value[key] = void 0;
+    }
+  } else {
+    final.value[key] = result.value;
+  }
+}
+function normalizeDef(def) {
+  const keys = Object.keys(def.shape);
+  const ownSymbols = Object.getOwnPropertySymbols(def.shape);
+  const symbolKeys = ownSymbols.length ? ownSymbols : NO_SYMBOL_KEYS;
+  const allKeys = symbolKeys.length ? [...keys, ...symbolKeys] : keys;
+  for (const k of allKeys) {
+    if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) {
+      throw new Error(`Invalid element at key "${String(k)}": expected a Zod schema`);
+    }
+  }
+  const okeys = optionalKeys(def.shape);
+  return {
+    ...def,
+    allKeys,
+    symbolKeys,
+    // string-only: handleCatchall matches it against `for...in`, which never yields a symbol
+    keySet: new Set(keys),
+    numKeys: keys.length,
+    optionalKeys: new Set(okeys)
+  };
+}
+function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
+  const unrecognized = [];
+  const keySet = def.keySet;
+  const _catchall = def.catchall._zod;
+  const t = _catchall.def.type;
+  const optin = _catchall.optin;
+  const optout = _catchall.optout;
+  let seen = 0;
+  for (const key in input) {
+    if (abortEarly && payload.issues.length !== seen) {
+      if (aborted(payload, seen))
+        break;
+      seen = payload.issues.length;
+    }
+    if (keySet.has(key))
+      continue;
+    if (key === "__proto__") {
+      if (t === "never")
+        unrecognized.push(key);
+      continue;
+    }
+    if (t === "never") {
+      unrecognized.push(key);
+      continue;
+    }
+    const r = _catchall.run({ value: input[key], issues: [] }, ctx);
+    if (r instanceof Promise) {
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key, input, optin, optout)));
+    } else {
+      handlePropertyResult(r, payload, key, input, optin, optout);
+    }
+  }
+  if (unrecognized.length) {
+    payload.issues.push({
+      code: "unrecognized_keys",
+      keys: unrecognized,
+      input,
+      inst,
+      // Describes the shape of the input, not the validity of the parsed value, so it never aborts. The parse still fails; the schema's own checks just get to run first, and an enclosing intersection can reconcile the key against a sibling operand.
+      continue: true
+    });
+  }
+  if (!proms.length)
+    return payload;
+  return Promise.all(proms).then(() => {
+    return payload;
+  });
+}
+function handleUnionResults(results, final, inst, ctx) {
+  for (const result of results) {
+    if (result.issues.length === 0) {
+      final.value = result.value;
+      return final;
+    }
+  }
+  const nonaborted = results.filter((r) => !aborted(r));
+  if (nonaborted.length === 1) {
+    final.value = nonaborted[0].value;
+    return nonaborted[0];
+  }
+  final.issues.push({
+    code: "invalid_union",
+    input: final.value,
+    inst,
+    errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+  });
+  return final;
+}
+function handleExclusiveUnionResults(results, final, inst, ctx) {
+  const matches2 = [];
+  for (let i = 0; i < results.length; i++) {
+    if (results[i].issues.length === 0)
+      matches2.push(i);
+  }
+  if (matches2.length === 1) {
+    final.value = results[matches2[0]].value;
+    return final;
+  }
+  if (matches2.length === 0) {
+    final.issues.push({
+      code: "invalid_union",
+      input: final.value,
+      inst,
+      errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+    });
+  } else {
+    final.issues.push({
+      code: "invalid_union",
+      input: final.value,
+      inst,
+      errors: [],
+      inclusive: false,
+      matches: matches2
+    });
+  }
+  return final;
+}
+function discriminatorMap(def) {
+  const map2 = /* @__PURE__ */ new Map();
+  for (const option of def.options) {
+    const values = option._zod.propValues?.[def.discriminator];
+    if (!values || values.size === 0)
+      throw new Error(`Invalid discriminated union option at index "${def.options.indexOf(option)}"`);
+    for (const value of values) {
+      if (map2.has(value)) {
+        if (value !== void 0)
+          throw new Error(`Duplicate discriminator value "${String(value)}"`);
+        map2.set(value, null);
+      } else {
+        map2.set(value, option);
+      }
+    }
+  }
+  return map2;
+}
+function mergeValues(a, b) {
+  if (a === b) {
+    return { valid: true, data: a };
+  }
+  if (a instanceof Date && b instanceof Date && +a === +b) {
+    return { valid: true, data: a };
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const bKeys = Object.keys(b);
+    const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
+    const newObj = { ...a, ...b };
+    if (Object.prototype.hasOwnProperty.call(newObj, "__proto__"))
+      delete newObj.__proto__;
+    for (const key of sharedKeys) {
+      if (key === "__proto__")
+        continue;
+      const sharedValue = mergeValues(a[key], b[key]);
+      if (!sharedValue.valid) {
+        return {
+          valid: false,
+          mergeErrorPath: [key, ...sharedValue.mergeErrorPath]
+        };
+      }
+      newObj[key] = sharedValue.data;
+    }
+    return { valid: true, data: newObj };
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) {
+      return { valid: false, mergeErrorPath: [] };
+    }
+    const newArray = [];
+    for (let index = 0; index < a.length; index++) {
+      const itemA = a[index];
+      const itemB = b[index];
+      const sharedValue = mergeValues(itemA, itemB);
+      if (!sharedValue.valid) {
+        return {
+          valid: false,
+          mergeErrorPath: [index, ...sharedValue.mergeErrorPath]
+        };
+      }
+      newArray.push(sharedValue.data);
+    }
+    return { valid: true, data: newArray };
+  }
+  return { valid: false, mergeErrorPath: [] };
+}
+function handleIntersectionResults(result, left, right) {
+  const unrecKeys = /* @__PURE__ */ new Map();
+  let unrecIssue;
+  const keyIssues = /* @__PURE__ */ new Map();
+  const collect = (iss, side) => {
+    let keys;
+    if (iss.code === "unrecognized_keys" && !iss.path?.length) {
+      unrecIssue ?? (unrecIssue = iss);
+      keys = iss.keys;
+    } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
+      const k = String(iss.path[0]);
+      if (!keyIssues.has(k))
+        keyIssues.set(k, iss);
+      keys = [k];
+    } else {
+      return false;
+    }
+    for (const k of keys) {
+      if (!unrecKeys.has(k))
+        unrecKeys.set(k, {});
+      unrecKeys.get(k)[side] = true;
+    }
+    return true;
+  };
+  for (const iss of left.issues) {
+    if (!collect(iss, "l"))
+      result.issues.push(iss);
+  }
+  for (const iss of right.issues) {
+    if (!collect(iss, "r"))
+      result.issues.push(iss);
+  }
+  const bothKeys = [...unrecKeys].filter(([, f]) => f.l && f.r).map(([k]) => k);
+  if (bothKeys.length) {
+    const aggregated = unrecIssue ? bothKeys.filter((k) => unrecIssue.keys.includes(k)) : [];
+    if (aggregated.length)
+      result.issues.push({ ...unrecIssue, keys: aggregated });
+    for (const k of bothKeys) {
+      if (!aggregated.includes(k) && keyIssues.has(k))
+        result.issues.push(keyIssues.get(k));
+    }
+  }
+  const merged = mergeValues(left.value, right.value);
+  if (!merged.valid) {
+    if (aborted(result))
+      return result;
+    throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged.mergeErrorPath)}`);
+  }
+  result.value = merged.data;
+  return result;
+}
+function getTupleOptStart(items, key) {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const omittable = key === "optin" ? items[i]._zod.optin !== void 0 : items[i]._zod.optout === "optional";
+    if (!omittable)
+      return i + 1;
+  }
+  return 0;
+}
+function handleTupleResult(result, final, index) {
+  if (result.issues.length) {
+    final.issues.push(...prefixIssues(index, result.issues));
+  }
+  final.value[index] = result.value;
+}
+function handleTupleResults(itemResults, final, items, input, optoutStart) {
+  for (let i = 0; i < items.length; i++) {
+    const r = itemResults[i];
+    const isPresent = i < input.length;
+    if (!isPresent && i >= optoutStart && items[i]._zod.optin === "optional") {
+      final.value.length = i;
+      break;
+    }
+    if (r.issues.length) {
+      if (!isPresent && i >= optoutStart) {
+        final.value.length = i;
+        break;
+      }
+      final.issues.push(...prefixIssues(i, r.issues));
+    }
+    final.value[i] = r.value;
+  }
+  for (let i = final.value.length - 1; i >= input.length; i--) {
+    if (items[i]._zod.optout === "optional" && final.value[i] === void 0) {
+      final.value.length = i;
+    } else {
+      break;
+    }
+  }
+  return final;
+}
+function handleMapResult(keyResult, valueResult, final, key, input, inst, ctx) {
+  if (keyResult.issues.length) {
+    if (propertyKeyTypes.has(typeof key)) {
+      final.issues.push(...prefixIssues(key, keyResult.issues));
+    } else {
+      final.issues.push({
+        code: "invalid_key",
+        origin: "map",
+        input,
+        inst,
+        issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+      });
+    }
+  }
+  if (valueResult.issues.length) {
+    if (propertyKeyTypes.has(typeof key)) {
+      final.issues.push(...prefixIssues(key, valueResult.issues));
+    } else {
+      final.issues.push({
+        origin: "map",
+        code: "invalid_element",
+        input,
+        inst,
+        key,
+        issues: valueResult.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+      });
+    }
+  }
+  final.value.set(keyResult.value, valueResult.value);
+}
+function handleSetResult(result, final) {
+  if (result.issues.length) {
+    final.issues.push(...result.issues);
+  }
+  final.value.add(result.value);
+}
+function handleOptionalResult(payload, result) {
+  payload.value = result.issues.length ? void 0 : result.value;
+  return payload;
+}
+function handleDefaultResult(payload, def) {
+  if (payload.value === void 0) {
+    payload.value = def.defaultValue;
+  }
+  return payload;
+}
+function handleNonOptionalResult(payload, inst) {
+  if (!payload.issues.length && payload.value === void 0) {
+    payload.issues.push({
+      code: "invalid_type",
+      expected: "nonoptional",
+      input: payload.value,
+      inst
+    });
+  }
+  return payload;
+}
+function handleCatchResult(payload, result, def, ctx) {
+  if (!result.issues.length) {
+    payload.value = result.value;
+    if (result.memo)
+      payload.memo = true;
+    return payload;
+  }
+  payload.value = def.catchValue({
+    ...result,
+    value: payload.value,
+    error: {
+      issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+    },
+    input: payload.value
+  });
+  return payload;
+}
+function handlePipeResult(left, next, ctx) {
+  if (left.issues.some((iss) => iss.code !== "unrecognized_keys")) {
+    left.aborted = true;
+    return left;
+  }
+  return next._zod.run({ value: left.value, issues: left.issues }, ctx);
+}
+function handleCodecAResult(result, def, ctx) {
+  if (result.issues.length) {
+    result.aborted = true;
+    return result;
+  }
+  const direction = ctx.direction || "forward";
+  if (direction === "forward") {
+    const transformed = def.transform(result.value, result);
+    if (transformed instanceof Promise) {
+      return transformed.then((value) => handleCodecTxResult(result, value, def.out, ctx));
+    }
+    return handleCodecTxResult(result, transformed, def.out, ctx);
+  } else {
+    const transformed = def.reverseTransform(result.value, result);
+    if (transformed instanceof Promise) {
+      return transformed.then((value) => handleCodecTxResult(result, value, def.in, ctx));
+    }
+    return handleCodecTxResult(result, transformed, def.in, ctx);
+  }
+}
+function handleCodecTxResult(left, value, nextSchema, ctx) {
+  if (left.issues.length) {
+    left.aborted = true;
+    return left;
+  }
+  return nextSchema._zod.run({ value, issues: left.issues }, ctx);
+}
+function handleReadonlyResult(payload) {
+  if (!payload.memo)
+    payload.value = Object.freeze(payload.value);
+  return payload;
+}
+function leafPattern(schema) {
+  const def = schema._zod.def;
+  let pattern = def.pattern;
+  let isInt = !!def.format?.includes("int");
+  let minimum;
+  let maximum;
+  for (const ch of def.checks ?? []) {
+    const d = ch._zod.def;
+    if (d.pattern)
+      pattern = d.pattern;
+    isInt || (isInt = !!d.format?.includes("int"));
+    const lo = d.minimum ?? d.length;
+    const hi = d.maximum ?? d.length;
+    if (lo !== void 0 && (minimum === void 0 || lo > minimum))
+      minimum = lo;
+    if (hi !== void 0 && (maximum === void 0 || hi < maximum))
+      maximum = hi;
+  }
+  if (pattern)
+    return pattern.source;
+  if (minimum !== void 0 && maximum !== void 0 && minimum > maximum)
+    return "(?!)";
+  if (minimum !== void 0 || maximum !== void 0)
+    return string({ minimum, maximum }).source;
+  const own2 = schema._zod.pattern;
+  return (isInt && own2 === number ? integer : own2)?.source;
+}
+function partPattern(schema) {
+  const def = schema._zod.def;
+  const own2 = schema._zod.pattern?.source;
+  const inner = def.innerType ?? schema._zod.innerType;
+  if (inner) {
+    const before = inner._zod.pattern?.source;
+    const after = partPattern(inner);
+    if (own2 && before && after && after !== before) {
+      return own2.replace(cleanRegex(before), () => cleanRegex(after));
+    }
+    return own2;
+  }
+  if (def.options) {
+    const sources = def.options.map(partPattern);
+    if (sources.every(Boolean))
+      return `^(${sources.map((s) => cleanRegex(s)).join("|")})$`;
+  }
+  return leafPattern(schema);
+}
+function handleRefineResult(result, payload, input, inst) {
+  if (!result) {
+    const _iss = {
+      code: "custom",
+      input,
+      inst,
+      // incorporates params.error into issue reporting
+      path: [...inst._zod.def.path ?? []],
+      // incorporates params.error into issue reporting
+      continue: !inst._zod.def.abort
+      // params: inst._zod.def.params,
+    };
+    if (inst._zod.def.params)
+      _iss.params = inst._zod.def.params;
+    payload.issues.push(issue(_iss));
+  }
+}
+var $ZodType, toStandardResult, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT, URL_UNPARSEABLE, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodMAC, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, CC_SANITIZE, $ZodCreditCard, $ZodIBAN, $ZodJWT, $ZodCustomStringFormat, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodBigInt, $ZodBigIntFormat, $ZodSymbol, $ZodUndefined, $ZodNull, $ZodAny, $ZodUnknown, $ZodNever, $ZodVoid, $ZodDate, arraySize, mapSize, setSize, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodXor, $ZodDiscriminatedUnion, $ZodIntersection, $ZodTuple, $ZodRecord, $ZodMap, $ZodSet, $ZodEnum, $ZodLiteral, $ZodFile, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodSuccess, $ZodCatch, $ZodNaN, $ZodPipe, $ZodCodec, $ZodPreprocess, $ZodReadonly, $ZodTemplateLiteral, $ZodFunction, $ZodPromise, $ZodLazy, $ZodCustom;
+var init_schemas = __esm({
+  "node_modules/zod/v4/core/schemas.js"() {
+    init_checks();
+    init_core();
+    init_doc();
+    init_parse();
+    init_regexes();
+    init_util();
+    init_versions();
+    init_util();
+    $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
+      var _a3;
+      inst ?? (inst = {});
+      inst._zod.def = def;
+      inst._zod.bag = inst._zod.bag || {};
+      inst._zod.version = version;
+      const defChecks = inst._zod.def.checks;
+      const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
+      for (const ch of checks) {
+        for (const fn of ch._zod.onattach) {
+          fn(inst);
+        }
+      }
+      if (checks.length === 0) {
+        (_a3 = inst._zod).deferred ?? (_a3.deferred = []);
+        inst._zod.deferred?.push(() => {
+          inst._zod.run = inst._zod.parse;
+        });
+      } else {
+        const runChecks = (payload, checks2, ctx) => {
+          if (payload.memo)
+            return payload;
+          let isAborted = aborted(payload);
+          let asyncResult;
+          for (const ch of checks2) {
+            if (ch._zod.def.when) {
+              if (explicitlyAborted(payload))
+                continue;
+              const shouldRun = ch._zod.def.when(payload);
+              if (!shouldRun)
+                continue;
+            } else if (isAborted) {
+              continue;
+            }
+            const currLen = payload.issues.length;
+            const _ = ch._zod.check(payload);
+            if (_ instanceof Promise && ctx?.async === false) {
+              throw new $ZodAsyncError();
+            }
+            if (asyncResult || _ instanceof Promise) {
+              asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
+                await _;
+                const nextLen = payload.issues.length;
+                if (nextLen === currLen)
+                  return;
+                attachSchema(payload.issues, currLen, inst);
+                if (!isAborted)
+                  isAborted = aborted(payload, currLen);
+              });
+            } else {
+              const nextLen = payload.issues.length;
+              if (nextLen === currLen)
+                continue;
+              attachSchema(payload.issues, currLen, inst);
+              if (!isAborted)
+                isAborted = aborted(payload, currLen);
+            }
+          }
+          if (asyncResult) {
+            return asyncResult.then(() => {
+              return payload;
+            });
+          }
+          return payload;
+        };
+        const handleCanaryResult = (canary, payload, ctx) => {
+          if (aborted(canary)) {
+            canary.aborted = true;
+            return canary;
+          }
+          const checkResult = runChecks(payload, checks, ctx);
+          if (checkResult instanceof Promise) {
+            if (ctx.async === false)
+              throw new $ZodAsyncError();
+            return checkResult.then((checkResult2) => inst._zod.parse(checkResult2, ctx));
+          }
+          return inst._zod.parse(checkResult, ctx);
+        };
+        inst._zod.run = (payload, ctx) => {
+          if (ctx.skipChecks) {
+            return inst._zod.parse(payload, ctx);
+          }
+          if (ctx.direction === "backward") {
+            const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+            if (canary instanceof Promise) {
+              return canary.then((canary2) => {
+                return handleCanaryResult(canary2, payload, ctx);
+              });
+            }
+            return handleCanaryResult(canary, payload, ctx);
+          }
+          const result = inst._zod.parse(payload, ctx);
+          if (result instanceof Promise) {
+            if (ctx.async === false)
+              throw new $ZodAsyncError();
+            return result.then((result2) => runChecks(result2, checks, ctx));
+          }
+          return runChecks(result, checks, ctx);
+        };
+      }
+    }, {
+      // Wrappers extend this by installing a richer factory over it; reading it eagerly would defeat the laziness.
+      get "~standard"() {
+        return hide(this, "~standard", standardProps(this));
+      },
+      set "~standard"(value) {
+        own(this, "~standard", value);
+      }
+    });
+    toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value };
+    $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.pattern = def.pattern ?? anyString;
+      inst._zod.parse = (payload, _) => {
+        if (def.coerce)
+          try {
+            payload.value = String(payload.value);
+          } catch (_2) {
+          }
+        if (typeof payload.value === "string")
+          return payload;
+        payload.issues.push({
+          expected: "string",
+          code: "invalid_type",
+          input: payload.value,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodStringFormat = /* @__PURE__ */ $constructor("$ZodStringFormat", (inst, def) => {
+      $ZodCheckStringFormat.init(inst, def);
+      $ZodString.init(inst, def);
+    });
+    $ZodGUID = /* @__PURE__ */ $constructor("$ZodGUID", (inst, def) => {
+      def.pattern ?? (def.pattern = guid);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodUUID = /* @__PURE__ */ $constructor("$ZodUUID", (inst, def) => {
+      if (def.version) {
+        const versionMap = {
+          v1: 1,
+          v2: 2,
+          v3: 3,
+          v4: 4,
+          v5: 5,
+          v6: 6,
+          v7: 7,
+          v8: 8
+        };
+        const v = versionMap[def.version];
+        if (v === void 0)
+          throw new Error(`Invalid UUID version: "${def.version}"`);
+        def.pattern ?? (def.pattern = uuid(v));
+      } else
+        def.pattern ?? (def.pattern = uuid());
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodEmail = /* @__PURE__ */ $constructor("$ZodEmail", (inst, def) => {
+      def.pattern ?? (def.pattern = email);
+      $ZodStringFormat.init(inst, def);
+    });
+    URL_BAD_FORMAT = 1;
+    URL_UNPARSEABLE = 2;
+    asciiTabOrNewline = /[\t\n\r]/g;
+    $ZodURL = /* @__PURE__ */ $constructor("$ZodURL", (inst, def) => {
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        try {
+          const trimmed = payload.value.trim();
+          const url2 = validateURL(trimmed, def);
+          if (url2 === URL_BAD_FORMAT) {
+            payload.issues.push({
+              code: "invalid_format",
+              format: "url",
+              note: "Invalid URL format",
+              input: payload.value,
+              inst,
+              continue: !def.abort
+            });
+            return;
+          }
+          if (url2 === URL_UNPARSEABLE) {
+            payload.issues.push({
+              code: "invalid_format",
+              format: "url",
+              input: payload.value,
+              inst,
+              continue: !def.abort
+            });
+            return;
+          }
+          if (url2 === true) {
+            payload.value = stripTabAndNewline(trimmed);
+            return;
+          }
+          if (def.hostname && !urlHostnameOk(url2, def.hostname)) {
+            payload.issues.push({
+              code: "invalid_format",
+              format: "url",
+              note: "Invalid hostname",
+              pattern: def.hostname.source,
+              input: payload.value,
+              inst,
+              continue: !def.abort
+            });
+          }
+          if (def.protocol && !urlProtocolOk(url2, def.protocol)) {
+            payload.issues.push({
+              code: "invalid_format",
+              format: "url",
+              note: "Invalid protocol",
+              pattern: def.protocol.source,
+              input: payload.value,
+              inst,
+              continue: !def.abort
+            });
+          }
+          payload.value = def.normalize ? url2.href : stripTabAndNewline(trimmed);
+          return;
+        } catch (_) {
+          payload.issues.push({
+            code: "invalid_format",
+            format: "url",
+            input: payload.value,
+            inst,
+            continue: !def.abort
+          });
+        }
+      };
+    });
+    $ZodEmoji = /* @__PURE__ */ $constructor("$ZodEmoji", (inst, def) => {
+      def.pattern ?? (def.pattern = emoji());
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodNanoID = /* @__PURE__ */ $constructor("$ZodNanoID", (inst, def) => {
+      if (def.length !== void 0 && (!Number.isInteger(def.length) || def.length < 1))
+        throw new Error(`Invalid nanoid length: ${def.length}`);
+      def.pattern ?? (def.pattern = def.length === void 0 ? nanoid : nanoidOfLength(def.length));
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodCUID = /* @__PURE__ */ $constructor("$ZodCUID", (inst, def) => {
+      def.pattern ?? (def.pattern = cuid);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodCUID2 = /* @__PURE__ */ $constructor("$ZodCUID2", (inst, def) => {
+      def.pattern ?? (def.pattern = cuid2);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodULID = /* @__PURE__ */ $constructor("$ZodULID", (inst, def) => {
+      def.pattern ?? (def.pattern = ulid);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodXID = /* @__PURE__ */ $constructor("$ZodXID", (inst, def) => {
+      def.pattern ?? (def.pattern = xid);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodKSUID = /* @__PURE__ */ $constructor("$ZodKSUID", (inst, def) => {
+      def.pattern ?? (def.pattern = ksuid);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodISODateTime = /* @__PURE__ */ $constructor("$ZodISODateTime", (inst, def) => {
+      def.pattern ?? (def.pattern = datetime(def));
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodISODate = /* @__PURE__ */ $constructor("$ZodISODate", (inst, def) => {
+      def.pattern ?? (def.pattern = date);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodISOTime = /* @__PURE__ */ $constructor("$ZodISOTime", (inst, def) => {
+      def.pattern ?? (def.pattern = time(def));
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodISODuration = /* @__PURE__ */ $constructor("$ZodISODuration", (inst, def) => {
+      def.pattern ?? (def.pattern = duration);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodIPv4 = /* @__PURE__ */ $constructor("$ZodIPv4", (inst, def) => {
+      def.pattern ?? (def.pattern = ipv4);
+      $ZodStringFormat.init(inst, def);
+    });
+    ipv6Alphabet = /^[0-9a-fA-F:.]+$/;
+    $ZodIPv6 = /* @__PURE__ */ $constructor("$ZodIPv6", (inst, def) => {
+      def.pattern ?? (def.pattern = ipv6);
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (!isValidIPv6(payload.value)) {
+          payload.issues.push({
+            code: "invalid_format",
+            format: "ipv6",
+            input: payload.value,
+            inst,
+            continue: !def.abort
+          });
+        }
+      };
+    });
+    $ZodMAC = /* @__PURE__ */ $constructor("$ZodMAC", (inst, def) => {
+      def.pattern ?? (def.pattern = mac(def.delimiter));
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodCIDRv4 = /* @__PURE__ */ $constructor("$ZodCIDRv4", (inst, def) => {
+      def.pattern ?? (def.pattern = cidrv4);
+      $ZodStringFormat.init(inst, def);
+    });
+    $ZodCIDRv6 = /* @__PURE__ */ $constructor("$ZodCIDRv6", (inst, def) => {
+      def.pattern ?? (def.pattern = cidrv6);
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (!isValidCIDRv6(payload.value)) {
+          payload.issues.push({
+            code: "invalid_format",
+            format: "cidrv6",
+            input: payload.value,
+            inst,
+            continue: !def.abort
+          });
+        }
+      };
+    });
+    base64Charset = /^[0-9a-zA-Z+/]*={0,2}$/;
+    $ZodBase64 = /* @__PURE__ */ $constructor("$ZodBase64", (inst, def) => {
+      def.pattern ?? (def.pattern = base64Charset);
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (isValidBase64(payload.value))
+          return;
+        payload.issues.push({
+          code: "invalid_format",
+          format: "base64",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    base64urlCharset = /^[A-Za-z0-9_-]*$/;
+    $ZodBase64URL = /* @__PURE__ */ $constructor("$ZodBase64URL", (inst, def) => {
+      def.pattern ?? (def.pattern = base64urlCharset);
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (isValidBase64URL(payload.value))
+          return;
+        payload.issues.push({
+          code: "invalid_format",
+          format: "base64url",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodE164 = /* @__PURE__ */ $constructor("$ZodE164", (inst, def) => {
+      def.pattern ?? (def.pattern = e164);
+      $ZodStringFormat.init(inst, def);
+    });
+    CC_SANITIZE = /[- ]/g;
+    $ZodCreditCard = /* @__PURE__ */ $constructor("$ZodCreditCard", (inst, def) => {
+      def.pattern ?? (def.pattern = creditCard);
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (isValidCreditCard(payload.value))
+          return;
+        payload.issues.push({
+          code: "invalid_format",
+          format: "credit_card",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodIBAN = /* @__PURE__ */ $constructor("$ZodIBAN", (inst, def) => {
+      def.pattern ?? (def.pattern = iban);
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (isValidIBAN(payload.value))
+          return;
+        payload.issues.push({
+          code: "invalid_format",
+          format: "iban",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodJWT = /* @__PURE__ */ $constructor("$ZodJWT", (inst, def) => {
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (isValidJWT(payload.value, def.alg))
+          return;
+        payload.issues.push({
+          code: "invalid_format",
+          format: "jwt",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodCustomStringFormat = /* @__PURE__ */ $constructor("$ZodCustomStringFormat", (inst, def) => {
+      $ZodStringFormat.init(inst, def);
+      inst._zod.check = (payload) => {
+        if (def.fn(payload.value))
+          return;
+        payload.issues.push({
+          code: "invalid_format",
+          format: def.format,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      };
+    });
+    $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.pattern = number;
+      inst._zod.parse = (payload, _ctx) => {
+        if (def.coerce)
+          try {
+            payload.value = Number(payload.value);
+          } catch (_) {
+          }
+        const input = payload.value;
+        if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
+          return payload;
+        }
+        const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : void 0 : void 0;
+        payload.issues.push({
+          expected: "number",
+          code: "invalid_type",
+          input,
+          inst,
+          ...received ? { received } : {}
+        });
+        return payload;
+      };
+    });
+    $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
+      $ZodCheckNumberFormat.init(inst, def);
+      $ZodNumber.init(inst, def);
+    });
+    $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.pattern = boolean;
+      inst._zod.parse = (payload, _ctx) => {
+        if (def.coerce)
+          try {
+            payload.value = Boolean(payload.value);
+          } catch (_) {
+          }
+        const input = payload.value;
+        if (typeof input === "boolean")
+          return payload;
+        payload.issues.push({
+          expected: "boolean",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodBigInt = /* @__PURE__ */ $constructor("$ZodBigInt", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.pattern = bigint;
+      inst._zod.parse = (payload, _ctx) => {
+        if (def.coerce)
+          try {
+            payload.value = BigInt(payload.value);
+          } catch (_) {
+          }
+        if (typeof payload.value === "bigint")
+          return payload;
+        payload.issues.push({
+          expected: "bigint",
+          code: "invalid_type",
+          input: payload.value,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodBigIntFormat = /* @__PURE__ */ $constructor("$ZodBigIntFormat", (inst, def) => {
+      $ZodCheckBigIntFormat.init(inst, def);
+      $ZodBigInt.init(inst, def);
+    });
+    $ZodSymbol = /* @__PURE__ */ $constructor("$ZodSymbol", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (typeof input === "symbol")
+          return payload;
+        payload.issues.push({
+          expected: "symbol",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodUndefined = /* @__PURE__ */ $constructor("$ZodUndefined", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.pattern = _undefined;
+      inst._zod.values = /* @__PURE__ */ new Set([void 0]);
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (typeof input === "undefined")
+          return payload;
+        payload.issues.push({
+          expected: "undefined",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.pattern = _null;
+      inst._zod.values = /* @__PURE__ */ new Set([null]);
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (input === null)
+          return payload;
+        payload.issues.push({
+          expected: "null",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodAny = /* @__PURE__ */ $constructor("$ZodAny", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload) => payload;
+    });
+    $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload) => payload;
+    });
+    $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, _ctx) => {
+        payload.issues.push({
+          expected: "never",
+          code: "invalid_type",
+          input: payload.value,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodVoid = /* @__PURE__ */ $constructor("$ZodVoid", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (typeof input === "undefined")
+          return payload;
+        payload.issues.push({
+          expected: "void",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, _ctx) => {
+        if (def.coerce) {
+          try {
+            payload.value = new Date(payload.value);
+          } catch (_err) {
+          }
+        }
+        const input = payload.value;
+        const isDate = input instanceof Date;
+        const isValidDate = isDate && !Number.isNaN(input.getTime());
+        if (isValidDate)
+          return payload;
+        payload.issues.push({
+          expected: "date",
+          code: "invalid_type",
+          input,
+          ...isDate ? { received: "Invalid Date" } : {},
+          inst
+        });
+        return payload;
+      };
+    });
+    arraySize = (input) => Array.isArray(input) ? input.length : -1;
+    mapSize = (input) => input instanceof Map ? input.size : -1;
+    setSize = (input) => input instanceof Set ? input.size : -1;
+    $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
+      $ZodType.init(inst, def);
+      const memo2 = globalConfig.memoizer;
+      memo2?.attach(inst);
+      inst._zod.parse = (payload, ctx) => {
+        const input = payload.value;
+        if (!Array.isArray(input)) {
+          payload.issues.push({
+            expected: "array",
+            code: "invalid_type",
+            input,
+            inst
+          });
+          return payload;
+        }
+        payload.value = memo2 ? memo2.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+        const proms = [];
+        const abortEarly = ctx?.abortEarly;
+        for (let i = 0; i < input.length; i++) {
+          const item2 = input[i];
+          const result = def.element._zod.run({
+            value: item2,
+            issues: []
+          }, ctx);
+          if (result instanceof Promise) {
+            proms.push(result.then((result2) => handleArrayResult(result2, payload, i)));
+          } else {
+            handleArrayResult(result, payload, i);
+            if (abortEarly && result.issues.length !== 0 && aborted(result))
+              break;
+          }
+        }
+        if (proms.length) {
+          return Promise.all(proms).then(() => payload);
+        }
+        return payload;
+      };
+      capSize(inst, arraySize);
+    });
+    NO_SYMBOL_KEYS = [];
+    $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
+      $ZodType.init(inst, def);
+      const desc = Object.getOwnPropertyDescriptor(def, "shape");
+      const sh = desc?.get ? desc.get.raw : def.shape ?? {};
+      if (sh) {
+        const get = () => {
+          const newSh = { ...sh };
+          Object.defineProperty(def, "shape", { value: newSh });
+          get.raw = newSh;
+          return newSh;
+        };
+        get.raw = sh;
+        Object.defineProperty(def, "shape", { get });
+      }
+      const _normalized = cached(() => normalizeDef(def));
+      defineLazyInternal(inst, "propValues", (zod) => {
+        const shape = zod.def.shape;
+        const propValues = {};
+        for (const key in shape) {
+          const field = shape[key]._zod;
+          if (field.values) {
+            if (!Object.prototype.hasOwnProperty.call(propValues, key)) {
+              assignProp(propValues, key, /* @__PURE__ */ new Set());
+            }
+            for (const v of field.values)
+              propValues[key].add(v);
+            if (field.optin !== void 0)
+              propValues[key].add(void 0);
+          }
+        }
+        return propValues;
+      });
+      const isObject2 = isObject;
+      const catchall = def.catchall;
+      let value;
+      const memo2 = globalConfig.memoizer;
+      memo2?.attach(inst);
+      inst._zod.parse = (payload, ctx) => {
+        value ?? (value = _normalized.value);
+        const input = payload.value;
+        if (!isObject2(input)) {
+          payload.issues.push({
+            expected: "object",
+            code: "invalid_type",
+            input,
+            inst
+          });
+          return payload;
+        }
+        payload.value = memo2 ? memo2.alloc(inst, payload, {}, ctx) : {};
+        const proms = [];
+        const shape = value.shape;
+        const abortEarly = ctx?.abortEarly;
+        let seen = payload.issues.length;
+        for (const key of value.allKeys) {
+          if (abortEarly && payload.issues.length !== seen) {
+            if (aborted(payload, seen))
+              break;
+            seen = payload.issues.length;
+          }
+          if (key === "__proto__")
+            continue;
+          const el = shape[key];
+          const optin = el._zod.optin;
+          const optout = el._zod.optout;
+          const r = el._zod.run({ value: input[key], issues: [] }, ctx);
+          if (r instanceof Promise) {
+            proms.push(r.then((r2) => handlePropertyResult(r2, payload, key, input, optin, optout)));
+          } else {
+            handlePropertyResult(r, payload, key, input, optin, optout);
+          }
+        }
+        if (!catchall) {
+          return proms.length ? Promise.all(proms).then(() => payload) : payload;
+        }
+        return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
+      };
+    });
+    $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) => {
+      $ZodObject.init(inst, def);
+      const superParse = inst._zod.parse;
+      const _normalized = cached(() => normalizeDef(def));
+      const memo2 = globalConfig.memoizer;
+      const generateFastpass = (shape) => {
+        const normalized = _normalized.value;
+        const syms = normalized.symbolKeys;
+        const doc = new Doc(["payload", "ctx"], { shape, inst, memo: memo2, syms });
+        const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
+        const prefixStr = (id, k) => `
+          let ${id}_ab = false;
+          for (let i = 0; i < ${id}.issues.length; i++) {
+            const iss = ${id}.issues[i];
+            iss.path = iss.path ? [${k}, ...iss.path] : [${k}];
+            payload.issues.push(iss);
+            if (iss.continue !== true) ${id}_ab = true;
+          }
+          if (${id}_ab && ctx && ctx.abortEarly) {
+            payload.value = newResult;
+            return payload;
+          }`;
+        doc.write(`const input = payload.value;`);
+        const ids = /* @__PURE__ */ Object.create(null);
+        let counter = 0;
+        for (const key of normalized.allKeys) {
+          ids[key] = `key_${counter++}`;
+        }
+        doc.write(memo2 ? `const newResult = memo.alloc(inst, payload, {}, ctx);` : `const newResult = {};`);
+        for (const key of normalized.allKeys) {
+          if (key === "__proto__")
+            continue;
+          const id = ids[key];
+          const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
+          const isPresent = `${k} in input`;
+          const schema = shape[key];
+          const optin = schema?._zod?.optin;
+          const isOptionalIn = optin !== void 0;
+          const isOptionalOut = schema?._zod?.optout === "optional";
+          doc.write(`const ${id} = ${parseStr(k)};`);
+          if (isOptionalIn && isOptionalOut) {
+            const assign = optin === "optional" ? `${id}_present` : `${id}.value !== undefined || ${id}_present`;
+            doc.write(`
+        const ${id}_present = ${isPresent};
+        if (!${id}.issues.length || ${id}_present) {
+          if (${id}.issues.length) {${prefixStr(id, k)}
+          }
+
+          if (${assign}) {
+            newResult[${k}] = ${id}.value;
+          }
+        }
+
+      `);
+          } else if (!isOptionalIn) {
+            doc.write(`
+        const ${id}_present = ${isPresent};
+        if (${id}.issues.length) {${prefixStr(id, k)}
+        }
+        if (!${id}_present && !${id}.issues.length) {
+          payload.issues.push({
+            code: "invalid_type",
+            expected: "nonoptional",
+            input: undefined,
+            path: [${k}]
+          });
+          if (ctx && ctx.abortEarly) {
+            payload.value = newResult;
+            return payload;
+          }
+        }
+
+        if (${id}_present) {
+          newResult[${k}] = ${id}.value;
+        }
+
+      `);
+          } else {
+            doc.write(`
+        if (${id}.issues.length) {${prefixStr(id, k)}
+        }
+      `);
+            if (optin === "defaulted") {
+              doc.write(`newResult[${k}] = ${id}.value;`);
+            } else {
+              doc.write(`
+        if (${id}.value !== undefined || ${isPresent}) {
+          newResult[${k}] = ${id}.value;
+        }
+      `);
+            }
+          }
+        }
+        doc.write(`payload.value = newResult;`);
+        doc.write(`return payload;`);
+        return doc.compile();
+      };
+      let fastpass;
+      const isObject2 = isObject;
+      const jit = !globalConfig.jitless;
+      const allowsEval2 = allowsEval;
+      const fastEnabled = jit && allowsEval2.value;
+      const catchall = def.catchall;
+      let value;
+      inst._zod.parse = (payload, ctx) => {
+        value ?? (value = _normalized.value);
+        const input = payload.value;
+        if (!isObject2(input)) {
+          payload.issues.push({
+            expected: "object",
+            code: "invalid_type",
+            input,
+            inst
+          });
+          return payload;
+        }
+        if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true) {
+          if (!fastpass)
+            fastpass = generateFastpass(def.shape);
+          payload = fastpass(payload, ctx);
+          if (!catchall)
+            return payload;
+          return handleCatchall([], input, payload, ctx, value, inst, ctx?.abortEarly === true);
+        }
+        return superParse(payload, ctx);
+      };
+    });
+    $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "optin", (zod) => zod.def.options.some((o) => o._zod.optin === "defaulted") ? "defaulted" : zod.def.options.some((o) => o._zod.optin !== void 0) ? "optional" : void 0);
+      defineLazyInternal(inst, "optout", (zod) => zod.def.options.some((o) => o._zod.optout === "optional") ? "optional" : void 0);
+      defineLazyInternal(inst, "values", (zod) => {
+        if (zod.def.options.every((o) => o._zod.values)) {
+          return new Set(zod.def.options.flatMap((option) => Array.from(option._zod.values)));
+        }
+        return void 0;
+      });
+      defineLazyInternal(inst, "pattern", (zod) => {
+        if (zod.def.options.every((o) => o._zod.pattern)) {
+          const patterns = zod.def.options.map((o) => o._zod.pattern);
+          return new RegExp(`^(${patterns.map((p) => cleanRegex(p.source)).join("|")})$`);
+        }
+        return void 0;
+      });
+      const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+      inst._zod.parse = (payload, ctx) => {
+        if (first) {
+          return first(payload, ctx);
+        }
+        let async = false;
+        const results = [];
+        for (const option of def.options) {
+          const result = option._zod.run({
+            value: payload.value,
+            issues: []
+          }, ctx);
+          if (result instanceof Promise) {
+            results.push(result);
+            async = true;
+          } else {
+            if (result.issues.length === 0)
+              return result;
+            results.push(result);
+          }
+        }
+        if (!async)
+          return handleUnionResults(results, payload, inst, ctx);
+        return Promise.all(results).then((results2) => {
+          return handleUnionResults(results2, payload, inst, ctx);
+        });
+      };
+    });
+    $ZodXor = /* @__PURE__ */ $constructor("$ZodXor", (inst, def) => {
+      $ZodUnion.init(inst, def);
+      def.inclusive = false;
+      const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+      inst._zod.parse = (payload, ctx) => {
+        if (first) {
+          return first(payload, ctx);
+        }
+        let async = false;
+        const results = [];
+        for (const option of def.options) {
+          const result = option._zod.run({
+            value: payload.value,
+            issues: []
+          }, ctx);
+          if (result instanceof Promise) {
+            results.push(result);
+            async = true;
+          } else {
+            results.push(result);
+          }
+        }
+        if (!async)
+          return handleExclusiveUnionResults(results, payload, inst, ctx);
+        return Promise.all(results).then((results2) => {
+          return handleExclusiveUnionResults(results2, payload, inst, ctx);
+        });
+      };
+    });
+    $ZodDiscriminatedUnion = /* @__PURE__ */ $constructor("$ZodDiscriminatedUnion", (inst, def) => {
+      def.inclusive = false;
+      $ZodUnion.init(inst, def);
+      const _super = inst._zod.parse;
+      defineLazyInternal(inst, "propValues", (zod) => {
+        const propValues = {};
+        let undefinedCount = 0;
+        for (const option of zod.def.options) {
+          const pv = option._zod.propValues;
+          if (!pv || Object.keys(pv).length === 0)
+            throw new Error(`Invalid discriminated union option at index "${zod.def.options.indexOf(option)}"`);
+          if (pv[zod.def.discriminator]?.has(void 0))
+            undefinedCount++;
+          for (const [k, v] of Object.entries(pv)) {
+            if (!Object.prototype.hasOwnProperty.call(propValues, k)) {
+              assignProp(propValues, k, /* @__PURE__ */ new Set());
+            }
+            for (const val of v) {
+              propValues[k].add(val);
+            }
+          }
+        }
+        if (!zod.def.unionFallback && undefinedCount > 1)
+          propValues[zod.def.discriminator]?.delete(void 0);
+        return propValues;
+      });
+      def.options.forEach((option, i) => {
+        const propShape = rawShape(option._zod.def);
+        if (propShape && !Object.prototype.hasOwnProperty.call(propShape, def.discriminator)) {
+          throw new Error(`Invalid discriminated union option at index "${i}"`);
+        }
+      });
+      const disc = cached(() => discriminatorMap(def));
+      inst._zod.parse = (payload, ctx) => {
+        const input = payload.value;
+        if (!isObject(input)) {
+          payload.issues.push({
+            code: "invalid_type",
+            expected: "object",
+            input,
+            inst
+          });
+          return payload;
+        }
+        const value = input?.[def.discriminator];
+        const opt = disc.value.get(value);
+        if (opt && (value !== void 0 || ctx.direction !== "backward")) {
+          return opt._zod.run(payload, ctx);
+        }
+        if (def.unionFallback || ctx.direction === "backward") {
+          return _super(payload, ctx);
+        }
+        payload.issues.push({
+          code: "invalid_union",
+          errors: [],
+          note: "No matching discriminator",
+          discriminator: def.discriminator,
+          options: Array.from(disc.value.keys()).filter((value2) => disc.value.get(value2) !== null),
+          input,
+          path: [def.discriminator],
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodIntersection = /* @__PURE__ */ $constructor("$ZodIntersection", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, ctx) => {
+        const input = payload.value;
+        const left = def.left._zod.run({ value: input, issues: [] }, ctx);
+        const right = def.right._zod.run({ value: input, issues: [] }, ctx);
+        const async = left instanceof Promise || right instanceof Promise;
+        if (async) {
+          return Promise.all([left, right]).then(([left2, right2]) => {
+            return handleIntersectionResults(payload, left2, right2);
+          });
+        }
+        return handleIntersectionResults(payload, left, right);
+      };
+    });
+    $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
+      $ZodType.init(inst, def);
+      const items = def.items;
+      const memo2 = globalConfig.memoizer;
+      memo2?.attach(inst);
+      inst._zod.parse = (payload, ctx) => {
+        const input = payload.value;
+        if (!Array.isArray(input)) {
+          payload.issues.push({
+            input,
+            inst,
+            expected: "tuple",
+            code: "invalid_type"
+          });
+          return payload;
+        }
+        payload.value = memo2 ? memo2.alloc(inst, payload, [], ctx) : [];
+        const proms = [];
+        const optinStart = getTupleOptStart(items, "optin");
+        const optoutStart = getTupleOptStart(items, "optout");
+        if (!def.rest) {
+          if (input.length < optinStart) {
+            payload.issues.push({
+              code: "too_small",
+              minimum: optinStart,
+              inclusive: true,
+              input,
+              inst,
+              origin: "array"
+            });
+            return payload;
+          }
+          if (input.length > items.length) {
+            payload.issues.push({
+              code: "too_big",
+              maximum: items.length,
+              inclusive: true,
+              input,
+              inst,
+              origin: "array"
+            });
+          }
+        }
+        const itemResults = new Array(items.length);
+        const abortEarly = def.rest ? ctx?.abortEarly : void 0;
+        let itemAborted = false;
+        for (let i = 0; i < items.length; i++) {
+          const r = items[i]._zod.run({ value: input[i], issues: [] }, ctx);
+          if (r instanceof Promise) {
+            proms.push(r.then((rr) => {
+              itemResults[i] = rr;
+            }));
+          } else {
+            itemResults[i] = r;
+            if (abortEarly && !itemAborted && r.issues.length)
+              itemAborted = aborted(r);
+          }
+        }
+        if (def.rest && !itemAborted) {
+          let i = items.length - 1;
+          const rest = input.slice(items.length);
+          let seen = payload.issues.length;
+          for (const el of rest) {
+            if (abortEarly && payload.issues.length !== seen) {
+              if (aborted(payload, seen))
+                break;
+              seen = payload.issues.length;
+            }
+            i++;
+            const result = def.rest._zod.run({ value: el, issues: [] }, ctx);
+            if (result instanceof Promise) {
+              proms.push(result.then((r) => handleTupleResult(r, payload, i)));
+            } else {
+              handleTupleResult(result, payload, i);
+            }
+          }
+        }
+        if (proms.length) {
+          return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optoutStart));
+        }
+        return handleTupleResults(itemResults, payload, items, input, optoutStart);
+      };
+    });
+    $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
+      $ZodType.init(inst, def);
+      const memo2 = globalConfig.memoizer;
+      memo2?.attach(inst);
+      inst._zod.parse = (payload, ctx) => {
+        const input = payload.value;
+        if (!isPlainObject(input)) {
+          payload.issues.push({
+            expected: "record",
+            code: "invalid_type",
+            input,
+            inst
+          });
+          return payload;
+        }
+        const proms = [];
+        const values = def.keyType._zod.values;
+        if (values && !def.partial) {
+          payload.value = memo2 ? memo2.alloc(inst, payload, {}, ctx) : {};
+          const recordKeys = /* @__PURE__ */ new Set();
+          for (const key of values) {
+            if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
+              recordKeys.add(typeof key === "number" ? key.toString() : key);
+              if (key === "__proto__")
+                continue;
+              const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+              if (keyResult instanceof Promise) {
+                throw new Error("Async schemas not supported in object keys currently");
+              }
+              if (keyResult.issues.length) {
+                payload.issues.push({
+                  code: "invalid_key",
+                  origin: "record",
+                  issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+                  input: key,
+                  path: [key],
+                  inst
+                });
+                continue;
+              }
+              const outKey = keyResult.value;
+              if (outKey === "__proto__")
+                continue;
+              const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+              if (result instanceof Promise) {
+                proms.push(result.then((result2) => {
+                  if (result2.issues.length) {
+                    payload.issues.push(...prefixIssues(key, result2.issues));
+                  }
+                  payload.value[outKey] = result2.value;
+                }));
+              } else {
+                if (result.issues.length) {
+                  payload.issues.push(...prefixIssues(key, result.issues));
+                }
+                payload.value[outKey] = result.value;
+              }
+            }
+          }
+          let unrecognized;
+          for (const key in input) {
+            if (!recordKeys.has(key)) {
+              if (def.mode === "loose") {
+                if (key === "__proto__")
+                  continue;
+                payload.value[key] = input[key];
+              } else {
+                unrecognized = unrecognized ?? [];
+                unrecognized.push(key);
+              }
+            }
+          }
+          if (unrecognized && unrecognized.length > 0) {
+            payload.issues.push({
+              code: "unrecognized_keys",
+              input,
+              inst,
+              keys: unrecognized,
+              continue: true
+            });
+          }
+        } else {
+          payload.value = memo2 ? memo2.alloc(inst, payload, {}, ctx) : {};
+          let unrecognized;
+          for (const key of Reflect.ownKeys(input)) {
+            if (key === "__proto__")
+              continue;
+            if (!Object.prototype.propertyIsEnumerable.call(input, key))
+              continue;
+            let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+            if (keyResult instanceof Promise) {
+              throw new Error("Async schemas not supported in object keys currently");
+            }
+            const checkNumericKey = typeof key === "string" && number.test(key) && keyResult.issues.length;
+            if (checkNumericKey) {
+              const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
+              if (retryResult instanceof Promise) {
+                throw new Error("Async schemas not supported in object keys currently");
+              }
+              if (retryResult.issues.length === 0) {
+                keyResult = retryResult;
+              }
+            }
+            if (keyResult.issues.length) {
+              if (def.mode === "loose") {
+                payload.value[key] = input[key];
+              } else if (values) {
+                unrecognized = unrecognized ?? [];
+                unrecognized.push(key);
+              } else {
+                payload.issues.push({
+                  code: "invalid_key",
+                  origin: "record",
+                  issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+                  input: key,
+                  path: [key],
+                  inst
+                });
+              }
+              continue;
+            }
+            const outKey = keyResult.value;
+            if (outKey === "__proto__")
+              continue;
+            const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+            if (result instanceof Promise) {
+              proms.push(result.then((result2) => {
+                if (result2.issues.length) {
+                  payload.issues.push(...prefixIssues(key, result2.issues));
+                }
+                payload.value[outKey] = result2.value;
+              }));
+            } else {
+              if (result.issues.length) {
+                payload.issues.push(...prefixIssues(key, result.issues));
+              }
+              payload.value[outKey] = result.value;
+            }
+          }
+          if (unrecognized && unrecognized.length > 0) {
+            payload.issues.push({
+              code: "unrecognized_keys",
+              input,
+              inst,
+              keys: unrecognized,
+              continue: true
+            });
+          }
+        }
+        if (proms.length) {
+          return Promise.all(proms).then(() => payload);
+        }
+        return payload;
+      };
+    });
+    $ZodMap = /* @__PURE__ */ $constructor("$ZodMap", (inst, def) => {
+      $ZodType.init(inst, def);
+      const memo2 = globalConfig.memoizer;
+      memo2?.attach(inst);
+      inst._zod.parse = (payload, ctx) => {
+        const input = payload.value;
+        if (!(input instanceof Map)) {
+          payload.issues.push({
+            expected: "map",
+            code: "invalid_type",
+            input,
+            inst
+          });
+          return payload;
+        }
+        const proms = [];
+        payload.value = memo2 ? memo2.alloc(inst, payload, /* @__PURE__ */ new Map(), ctx) : /* @__PURE__ */ new Map();
+        const abortEarly = ctx?.abortEarly;
+        let seen = payload.issues.length;
+        for (const [key, value] of input) {
+          if (abortEarly && payload.issues.length !== seen) {
+            if (aborted(payload, seen))
+              break;
+            seen = payload.issues.length;
+          }
+          const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+          const valueResult = def.valueType._zod.run({ value, issues: [] }, ctx);
+          if (keyResult instanceof Promise || valueResult instanceof Promise) {
+            proms.push(Promise.all([keyResult, valueResult]).then(([keyResult2, valueResult2]) => {
+              handleMapResult(keyResult2, valueResult2, payload, key, input, inst, ctx);
+            }));
+          } else {
+            handleMapResult(keyResult, valueResult, payload, key, input, inst, ctx);
+          }
+        }
+        if (proms.length)
+          return Promise.all(proms).then(() => payload);
+        return payload;
+      };
+      capSize(inst, mapSize);
+    });
+    $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
+      $ZodType.init(inst, def);
+      const memo2 = globalConfig.memoizer;
+      memo2?.attach(inst);
+      inst._zod.parse = (payload, ctx) => {
+        const input = payload.value;
+        if (!(input instanceof Set)) {
+          payload.issues.push({
+            input,
+            inst,
+            expected: "set",
+            code: "invalid_type"
+          });
+          return payload;
+        }
+        const proms = [];
+        payload.value = memo2 ? memo2.alloc(inst, payload, /* @__PURE__ */ new Set(), ctx) : /* @__PURE__ */ new Set();
+        const abortEarly = ctx?.abortEarly;
+        let seen = payload.issues.length;
+        for (const item2 of input) {
+          if (abortEarly && payload.issues.length !== seen) {
+            if (aborted(payload, seen))
+              break;
+            seen = payload.issues.length;
+          }
+          const result = def.valueType._zod.run({ value: item2, issues: [] }, ctx);
+          if (result instanceof Promise) {
+            proms.push(result.then((result2) => handleSetResult(result2, payload)));
+          } else
+            handleSetResult(result, payload);
+        }
+        if (proms.length)
+          return Promise.all(proms).then(() => payload);
+        return payload;
+      };
+      capSize(inst, setSize);
+    });
+    $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
+      $ZodType.init(inst, def);
+      const values = getEnumValues(def.entries);
+      const valuesSet = new Set(values);
+      inst._zod.values = valuesSet;
+      defineLazyInternal(inst, "pattern", (zod) => {
+        const patternValues = getEnumValues(zod.def.entries).filter((k) => propertyKeyTypes.has(typeof k));
+        return new RegExp(patternValues.length ? `^(${patternValues.map((o) => escapeRegex(o.toString())).join("|")})$` : "^[^\\s\\S]$");
+      });
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (valuesSet.has(input)) {
+          return payload;
+        }
+        payload.issues.push({
+          code: "invalid_value",
+          values,
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
+      $ZodType.init(inst, def);
+      const values = new Set(def.values);
+      inst._zod.values = values;
+      defineLazyInternal(inst, "pattern", (zod) => {
+        const vals = zod.def.values;
+        return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
+      });
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (values.has(input)) {
+          return payload;
+        }
+        payload.issues.push({
+          code: "invalid_value",
+          values: def.values,
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodFile = /* @__PURE__ */ $constructor("$ZodFile", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, _ctx) => {
+        const input = payload.value;
+        if (input instanceof File)
+          return payload;
+        payload.issues.push({
+          expected: "file",
+          code: "invalid_type",
+          input,
+          inst
+        });
+        return payload;
+      };
+    });
+    $ZodTransform = /* @__PURE__ */ $constructor("$ZodTransform", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.optin = "optional";
+      globalConfig.memoizer?.guard(inst);
+      inst._zod.parse = (payload, ctx) => {
+        if (ctx.direction === "backward") {
+          throw new $ZodEncodeError(inst.constructor.name);
+        }
+        const _out = def.transform(payload.value, payload);
+        if (ctx.async) {
+          const output = _out instanceof Promise ? _out : Promise.resolve(_out);
+          return output.then((output2) => {
+            payload.value = output2;
+            return payload;
+          });
+        }
+        if (_out instanceof Promise) {
+          throw new $ZodAsyncError();
+        }
+        payload.value = _out;
+        return payload;
+      };
+    });
+    $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+      inst._zod.optout = "optional";
+      defineLazyInternal(inst, "values", (zod) => {
+        const values = zod.def.innerType._zod.values;
+        return values ? /* @__PURE__ */ new Set([...values, void 0]) : void 0;
+      });
+      defineLazyInternal(inst, "pattern", (zod) => {
+        const pattern = zod.def.innerType._zod.pattern;
+        return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
+      });
+      inst._zod.parse = (payload, ctx) => {
+        if (payload.value === void 0) {
+          if (def.innerType._zod.optin !== "defaulted")
+            return payload;
+          const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+          if (result instanceof Promise)
+            return result.then((result2) => handleOptionalResult(payload, result2));
+          return handleOptionalResult(payload, result);
+        }
+        return def.innerType._zod.run(payload, ctx);
+      };
+    });
+    $ZodExactOptional = /* @__PURE__ */ $constructor("$ZodExactOptional", (inst, def) => {
+      $ZodOptional.init(inst, def);
+      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+      defineLazyInternal(inst, "pattern", (zod) => zod.def.innerType._zod.pattern);
+      inst._zod.parse = (payload, ctx) => {
+        return def.innerType._zod.run(payload, ctx);
+      };
+    });
+    $ZodNullable = /* @__PURE__ */ $constructor("$ZodNullable", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin);
+      defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+      defineLazyInternal(inst, "pattern", (zod) => {
+        const pattern = zod.def.innerType._zod.pattern;
+        return pattern ? new RegExp(`^(${cleanRegex(pattern.source)}|null)$`) : void 0;
+      });
+      defineLazyInternal(inst, "values", (zod) => {
+        return zod.def.innerType._zod.values ? /* @__PURE__ */ new Set([...zod.def.innerType._zod.values, null]) : void 0;
+      });
+      inst._zod.parse = (payload, ctx) => {
+        if (payload.value === null)
+          return payload;
+        return def.innerType._zod.run(payload, ctx);
+      };
+    });
+    $ZodDefault = /* @__PURE__ */ $constructor("$ZodDefault", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.optin = "defaulted";
+      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+      inst._zod.parse = (payload, ctx) => {
+        if (ctx.direction === "backward") {
+          return def.innerType._zod.run(payload, ctx);
+        }
+        if (payload.value === void 0) {
+          payload.value = def.defaultValue;
+          return payload;
+        }
+        const result = def.innerType._zod.run(payload, ctx);
+        if (result instanceof Promise) {
+          return result.then((result2) => handleDefaultResult(result2, def));
+        }
+        return handleDefaultResult(result, def);
+      };
+    });
+    $ZodPrefault = /* @__PURE__ */ $constructor("$ZodPrefault", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.optin = "defaulted";
+      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+      inst._zod.parse = (payload, ctx) => {
+        if (ctx.direction === "backward") {
+          return def.innerType._zod.run(payload, ctx);
+        }
+        if (payload.value === void 0) {
+          payload.value = def.defaultValue;
+        }
+        return def.innerType._zod.run(payload, ctx);
+      };
+    });
+    $ZodNonOptional = /* @__PURE__ */ $constructor("$ZodNonOptional", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "values", (zod) => {
+        const v = zod.def.innerType._zod.values;
+        return v ? new Set([...v].filter((x) => x !== void 0)) : void 0;
+      });
+      inst._zod.parse = (payload, ctx) => {
+        const result = def.innerType._zod.run(payload, ctx);
+        if (result instanceof Promise) {
+          return result.then((result2) => handleNonOptionalResult(result2, inst));
+        }
+        return handleNonOptionalResult(result, inst);
+      };
+    });
+    $ZodSuccess = /* @__PURE__ */ $constructor("$ZodSuccess", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, ctx) => {
+        if (ctx.direction === "backward") {
+          throw new $ZodEncodeError("ZodSuccess");
+        }
+        const result = def.innerType._zod.run(payload, ctx);
+        if (result instanceof Promise) {
+          return result.then((result2) => {
+            payload.value = result2.issues.length === 0;
+            return payload;
+          });
+        }
+        payload.value = result.issues.length === 0;
+        return payload;
+      };
+    });
+    $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+      defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+      inst._zod.parse = (payload, ctx) => {
+        if (ctx.direction === "backward") {
+          return def.innerType._zod.run(payload, ctx);
+        }
+        const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+        if (result instanceof Promise) {
+          return result.then((result2) => handleCatchResult(payload, result2, def, ctx));
+        }
+        return handleCatchResult(payload, result, def, ctx);
+      };
+    });
+    $ZodNaN = /* @__PURE__ */ $constructor("$ZodNaN", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, _ctx) => {
+        if (typeof payload.value !== "number" || !Number.isNaN(payload.value)) {
+          payload.issues.push({
+            input: payload.value,
+            inst,
+            expected: "nan",
+            code: "invalid_type"
+          });
+          return payload;
+        }
+        return payload;
+      };
+    });
+    $ZodPipe = /* @__PURE__ */ $constructor("$ZodPipe", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "values", (zod) => zod.def.in._zod.values);
+      defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
+      defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
+      defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
+      inst._zod.parse = (payload, ctx) => {
+        if (ctx.direction === "backward") {
+          const right = def.out._zod.run(payload, ctx);
+          if (right instanceof Promise) {
+            return right.then((right2) => handlePipeResult(right2, def.in, ctx));
+          }
+          return handlePipeResult(right, def.in, ctx);
+        }
+        const left = def.in._zod.run(payload, ctx);
+        if (left instanceof Promise) {
+          return left.then((left2) => handlePipeResult(left2, def.out, ctx));
+        }
+        return handlePipeResult(left, def.out, ctx);
+      };
+    });
+    $ZodCodec = /* @__PURE__ */ $constructor("$ZodCodec", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "values", (zod) => zod.def.in._zod.values);
+      defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
+      defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
+      defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
+      inst._zod.parse = (payload, ctx) => {
+        const direction = ctx.direction || "forward";
+        if (direction === "forward") {
+          const left = def.in._zod.run(payload, ctx);
+          if (left instanceof Promise) {
+            return left.then((left2) => handleCodecAResult(left2, def, ctx));
+          }
+          return handleCodecAResult(left, def, ctx);
+        } else {
+          const right = def.out._zod.run(payload, ctx);
+          if (right instanceof Promise) {
+            return right.then((right2) => handleCodecAResult(right2, def, ctx));
+          }
+          return handleCodecAResult(right, def, ctx);
+        }
+      };
+    });
+    $ZodPreprocess = /* @__PURE__ */ $constructor("$ZodPreprocess", (inst, def) => {
+      $ZodPipe.init(inst, def);
+    });
+    $ZodReadonly = /* @__PURE__ */ $constructor("$ZodReadonly", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazyInternal(inst, "propValues", (zod) => zod.def.innerType._zod.propValues);
+      defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+      defineLazyInternal(inst, "optin", (zod) => zod.def.innerType?._zod?.optin);
+      defineLazyInternal(inst, "optout", (zod) => zod.def.innerType?._zod?.optout);
+      inst._zod.parse = (payload, ctx) => {
+        if (ctx.direction === "backward") {
+          return def.innerType._zod.run(payload, ctx);
+        }
+        const result = def.innerType._zod.run(payload, ctx);
+        if (result instanceof Promise) {
+          return result.then(handleReadonlyResult);
+        }
+        return handleReadonlyResult(result);
+      };
+    });
+    $ZodTemplateLiteral = /* @__PURE__ */ $constructor("$ZodTemplateLiteral", (inst, def) => {
+      $ZodType.init(inst, def);
+      const regexParts = [];
+      for (const part of def.parts) {
+        if (typeof part === "object" && part !== null) {
+          const source2 = partPattern(part);
+          if (!source2) {
+            throw new Error(`Invalid template literal part, no pattern found: ${[...part._zod.traits].shift()}`);
+          }
+          regexParts.push(cleanRegex(source2));
+        } else if (part === null || primitiveTypes.has(typeof part)) {
+          regexParts.push(escapeRegex(`${part}`));
+        } else {
+          throw new Error(`Invalid template literal part: ${part}`);
+        }
+      }
+      inst._zod.pattern = new RegExp(`^${regexParts.join("")}$`);
+      inst._zod.parse = (payload, _ctx) => {
+        if (typeof payload.value !== "string") {
+          payload.issues.push({
+            input: payload.value,
+            inst,
+            expected: "string",
+            code: "invalid_type"
+          });
+          return payload;
+        }
+        inst._zod.pattern.lastIndex = 0;
+        if (!inst._zod.pattern.test(payload.value)) {
+          payload.issues.push({
+            input: payload.value,
+            inst,
+            code: "invalid_format",
+            format: def.format ?? "template_literal",
+            pattern: inst._zod.pattern.source
+          });
+          return payload;
+        }
+        return payload;
+      };
+    });
+    $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
+      $ZodType.init(inst, def);
+      Object.defineProperty(inst, "_def", { value: def });
+      inst._zod.def = def;
+      inst.implement = (func) => {
+        if (typeof func !== "function") {
+          throw new Error("implement() must be called with a function");
+        }
+        return Object.defineProperty(function(...args) {
+          const parsedArgs = inst._def.input ? parse(inst._def.input, args) : args;
+          const result = Reflect.apply(func, this, parsedArgs);
+          if (inst._def.output) {
+            return parse(inst._def.output, result);
+          }
+          return result;
+        }, "_zod", { value: inst._zod, enumerable: false });
+      };
+      inst.implementAsync = (func) => {
+        if (typeof func !== "function") {
+          throw new Error("implementAsync() must be called with a function");
+        }
+        return Object.defineProperty(async function(...args) {
+          const parsedArgs = inst._def.input ? await parseAsync(inst._def.input, args) : args;
+          const result = await Reflect.apply(func, this, parsedArgs);
+          if (inst._def.output) {
+            return await parseAsync(inst._def.output, result);
+          }
+          return result;
+        }, "_zod", { value: inst._zod, enumerable: false });
+      };
+      inst._zod.parse = (payload, _ctx) => {
+        if (typeof payload.value !== "function") {
+          payload.issues.push({
+            code: "invalid_type",
+            expected: "function",
+            input: payload.value,
+            inst
+          });
+          return payload;
+        }
+        const hasPromiseOutput = inst._def.output && inst._def.output._zod.def.type === "promise";
+        if (hasPromiseOutput) {
+          payload.value = inst.implementAsync(payload.value);
+        } else {
+          payload.value = inst.implement(payload.value);
+        }
+        return payload;
+      };
+      inst.input = (...args) => {
+        const F = inst.constructor;
+        if (Array.isArray(args[0])) {
+          return new F({
+            type: "function",
+            input: new $ZodTuple({
+              type: "tuple",
+              items: args[0],
+              rest: args[1]
+            }),
+            output: inst._def.output
+          });
+        }
+        return new F({
+          type: "function",
+          input: args[0],
+          output: inst._def.output
+        });
+      };
+      inst.output = (output) => {
+        const F = inst.constructor;
+        return new F({
+          type: "function",
+          input: inst._def.input,
+          output
+        });
+      };
+      return inst;
+    });
+    $ZodPromise = /* @__PURE__ */ $constructor("$ZodPromise", (inst, def) => {
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, ctx) => {
+        return Promise.resolve(payload.value).then((inner) => def.innerType._zod.run({ value: inner, issues: [] }, ctx));
+      };
+    });
+    $ZodLazy = /* @__PURE__ */ $constructor("$ZodLazy", (inst, def) => {
+      $ZodType.init(inst, def);
+      defineLazy(inst._zod, "innerType", () => {
+        const d = def;
+        if (!d._cachedInner)
+          d._cachedInner = def.getter();
+        return d._cachedInner;
+      });
+      defineLazyInternal(inst, "pattern", (zod) => zod.innerType?._zod?.pattern);
+      defineLazyInternal(inst, "propValues", (zod) => zod.innerType?._zod?.propValues);
+      defineLazyInternal(inst, "optin", (zod) => zod.innerType?._zod?.optin ?? void 0);
+      defineLazyInternal(inst, "optout", (zod) => zod.innerType?._zod?.optout ?? void 0);
+      inst._zod.parse = (payload, ctx) => {
+        const inner = inst._zod.innerType;
+        return inner._zod.run(payload, ctx);
+      };
+    });
+    $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
+      $ZodCheck.init(inst, def);
+      $ZodType.init(inst, def);
+      inst._zod.parse = (payload, _) => {
+        return payload;
+      };
+      inst._zod.check = (payload) => {
+        const input = payload.value;
+        const r = def.fn(input);
+        if (r instanceof Promise) {
+          return r.then((r2) => handleRefineResult(r2, payload, input, inst));
+        }
+        handleRefineResult(r, payload, input, inst);
+        return;
+      };
+    });
+  }
+});
+
+// node_modules/zod/v4/core/memoizer.js
+function isRef(value) {
+  return value !== null && typeof value === "object";
+}
+function cloneIssues(issues) {
+  return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
+}
+function isRecursive(inst, stack, resolve3) {
+  const cached2 = recursive.get(inst);
+  if (cached2 !== void 0)
+    return cached2 ? PROVEN : NONE;
+  if (stack.has(inst))
+    return PROVEN;
+  stack.add(inst);
+  let result = NONE;
+  const check2 = (child) => {
+    if (result !== PROVEN && child?._zod) {
+      const answer = isRecursive(child, stack, resolve3);
+      if (answer > result)
+        result = answer;
+    }
+  };
+  const shape = (sh, spread) => {
+    let answer = NONE;
+    for (const key of Reflect.ownKeys(sh)) {
+      const desc = Object.getOwnPropertyDescriptor(sh, key);
+      if (spread && !desc.enumerable)
+        continue;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
+      if (child > answer)
+        answer = child;
+    }
+    return answer;
+  };
+  const merge2 = (answer) => {
+    if (answer > result)
+      result = answer;
+  };
+  const def = inst._zod.def;
+  const kind = def.type;
+  switch (kind) {
+    case "object": {
+      const raw = rawShape(def);
+      merge2(raw ? shape(raw, true) : ASSUMED);
+      check2(def.catchall);
+      break;
+    }
+    case "array":
+      check2(def.element);
+      break;
+    case "tuple":
+      for (const el of def.items)
+        check2(el);
+      check2(def.rest);
+      break;
+    case "record":
+    case "map":
+      check2(def.keyType);
+      check2(def.valueType);
+      break;
+    case "set":
+      check2(def.valueType);
+      break;
+    case "union":
+      for (const el of def.options)
+        check2(el);
+      break;
+    case "intersection":
+      check2(def.left);
+      check2(def.right);
+      break;
+    case "optional":
+    case "nullable":
+    case "default":
+    case "prefault":
+    case "catch":
+    case "readonly":
+    case "nonoptional":
+    case "promise":
+    case "success":
+      check2(def.innerType);
+      break;
+    case "pipe":
+      check2(def.in);
+      check2(def.out);
+      break;
+    case "function":
+      check2(def.input);
+      check2(def.output);
+      break;
+    // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
+    case "lazy": {
+      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
+      merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
+      break;
+    }
+    // a leaf by choice: `parts` are regex fragments, not data positions
+    case "template_literal":
+    // leaves
+    case "string":
+    case "number":
+    case "int":
+    case "boolean":
+    case "bigint":
+    case "symbol":
+    case "undefined":
+    case "null":
+    case "void":
+    case "never":
+    case "any":
+    case "unknown":
+    case "date":
+    case "nan":
+    case "enum":
+    case "literal":
+    case "file":
+    case "transform":
+    case "custom":
+      break;
+    default: {
+      kind;
+      for (const key in def) {
+        const desc = Object.getOwnPropertyDescriptor(def, key);
+        if (!desc || desc.get)
+          continue;
+        const value = desc.value;
+        if (!value || typeof value !== "object")
+          continue;
+        if (value._zod)
+          check2(value);
+        else if (Array.isArray(value))
+          for (const el of value)
+            check2(el);
+      }
+    }
+  }
+  stack.delete(inst);
+  return settle(inst, result);
+}
+function settle(inst, answer) {
+  if (answer !== ASSUMED)
+    recursive.set(inst, answer === PROVEN);
+  return answer;
+}
+function bucketFor(state, inst) {
+  let bucket = state.buckets.get(inst);
+  if (!bucket) {
+    bucket = /* @__PURE__ */ new WeakMap();
+    state.buckets.set(inst, bucket);
+  }
+  return bucket;
+}
+function memoizer() {
+  return memo;
+}
+function isBackEdge(ctx, value) {
+  const backEdges = ctx[STATE]?.backEdges;
+  return backEdges !== void 0 && isRef(value) && backEdges.has(value);
+}
+var $ZodCyclicError, STATE, NO_ISSUES, recursive, NONE, ASSUMED, PROVEN, handoff, open, memo;
+var init_memoizer = __esm({
+  "node_modules/zod/v4/core/memoizer.js"() {
+    init_util();
+    $ZodCyclicError = class extends Error {
+      constructor() {
+        super(`Cannot parse a reference cycle that closes through a transform`);
+        this.name = "ZodCyclicError";
+      }
+    };
+    STATE = "~memo";
+    NO_ISSUES = [];
+    recursive = /* @__PURE__ */ new WeakMap();
+    NONE = 0;
+    ASSUMED = 1;
+    PROVEN = 2;
+    open = [];
+    memo = {
+      alloc(_inst, payload, empty) {
+        const bucket = handoff;
+        if (!bucket)
+          return empty;
+        handoff = void 0;
+        const entry = { value: empty, issues: null };
+        bucket.set(payload.value, entry);
+        open.push(entry);
+        return empty;
+      },
+      guard(inst) {
+        var _a3;
+        (_a3 = inst._zod).deferred ?? (_a3.deferred = []);
+        inst._zod.deferred.push(() => {
+          const base = inst._zod.parse;
+          const wrapped = (payload, ctx) => {
+            if (ctx.direction !== "backward" && isBackEdge(ctx, payload.value))
+              throw new $ZodCyclicError();
+            return base(payload, ctx);
+          };
+          inst._zod.parse = wrapped;
+          if (inst._zod.run === base)
+            inst._zod.run = wrapped;
+        });
+      },
+      attach(inst) {
+        var _a3;
+        let isRecursiveInst;
+        let rechecked = false;
+        let lastCtx;
+        let lastBucket;
+        (_a3 = inst._zod).deferred ?? (_a3.deferred = []);
+        inst._zod.deferred.push(() => {
+          const base = inst._zod.parse;
+          const wrapped = (payload, ctx) => {
+            if (isRecursiveInst === void 0) {
+              const walked = isRecursive(inst, /* @__PURE__ */ new Set(), false);
+              if (walked === NONE) {
+                inst._zod.parse = base;
+                if (inst._zod.run === wrapped)
+                  inst._zod.run = base;
+                return base(payload, ctx);
+              }
+              if (walked === PROVEN || rechecked)
+                isRecursiveInst = true;
+              else
+                rechecked = true;
+            }
+            const input = payload.value;
+            if (!isRef(input))
+              return base(payload, ctx);
+            let state = ctx[STATE];
+            if (!state) {
+              state = { buckets: /* @__PURE__ */ new WeakMap(), backEdges: void 0 };
+              ctx[STATE] = state;
+            }
+            let bucket;
+            if (lastCtx === ctx) {
+              bucket = lastBucket;
+            } else {
+              bucket = bucketFor(state, inst);
+              lastCtx = ctx;
+              lastBucket = bucket;
+            }
+            const hit = bucket.get(input);
+            if (hit) {
+              payload.value = hit.value;
+              if (hit.issues) {
+                if (hit.issues.length)
+                  payload.issues.push(...cloneIssues(hit.issues));
+              } else {
+                payload.memo = true;
+                state.backEdges ?? (state.backEdges = /* @__PURE__ */ new WeakSet());
+                state.backEdges.add(hit.value);
+              }
+              return payload;
+            }
+            handoff = bucket;
+            const depth = open.length;
+            const result = base(payload, ctx);
+            handoff = void 0;
+            const entry = open.length > depth ? open.pop() : void 0;
+            if (result instanceof Promise) {
+              return result.then((r) => {
+                if (entry)
+                  entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
+                return r;
+              });
+            }
+            if (entry)
+              entry.issues = result.issues.length ? cloneIssues(result.issues) : NO_ISSUES;
+            return result;
+          };
+          inst._zod.parse = wrapped;
+          if (inst._zod.run === base)
+            inst._zod.run = wrapped;
+        });
+      }
+    };
+  }
+});
+
+// node_modules/zod/v4/locales/en.js
+function en_default() {
+  return {
+    localeError: error()
+  };
+}
+var error;
+var init_en = __esm({
+  "node_modules/zod/v4/locales/en.js"() {
+    init_util();
+    error = () => {
+      const Sizable = {
+        string: { unit: "characters", verb: "to have" },
+        file: { unit: "bytes", verb: "to have" },
+        array: { unit: "items", verb: "to have" },
+        set: { unit: "items", verb: "to have" },
+        map: { unit: "entries", verb: "to have" }
+      };
+      function getSizing(origin) {
+        return Sizable[origin] ?? null;
+      }
+      const FormatDictionary = {
+        regex: "input",
+        email: "email address",
+        url: "URL",
+        emoji: "emoji",
+        uuid: "UUID",
+        uuidv4: "UUIDv4",
+        uuidv6: "UUIDv6",
+        nanoid: "nanoid",
+        guid: "GUID",
+        cuid: "cuid",
+        cuid2: "cuid2",
+        ulid: "ULID",
+        xid: "XID",
+        ksuid: "KSUID",
+        datetime: "ISO datetime",
+        date: "ISO date",
+        time: "ISO time",
+        duration: "ISO duration",
+        ipv4: "IPv4 address",
+        ipv6: "IPv6 address",
+        mac: "MAC address",
+        cidrv4: "IPv4 range",
+        cidrv6: "IPv6 range",
+        base64: "base64-encoded string",
+        base64url: "base64url-encoded string",
+        json_string: "JSON string",
+        e164: "E.164 number",
+        currency_code: "currency code",
+        credit_card: "credit card number",
+        iban: "IBAN",
+        jwt: "JWT",
+        template_literal: "input"
+      };
+      const TypeDictionary = {
+        // Compatibility: "nan" -> "NaN" for display
+        nan: "NaN"
+        // All other type names omitted - they fall back to raw values via ?? operator
+      };
+      function getTypeName(type, input) {
+        if (type === "number" && typeof input === "number" && !Number.isFinite(input)) {
+          return String(input);
+        }
+        return TypeDictionary[type] ?? type;
+      }
+      return (issue2) => {
+        switch (issue2.code) {
+          case "invalid_type": {
+            const expected = getTypeName(issue2.expected);
+            const receivedType = parsedType(issue2.input);
+            const received = getTypeName(receivedType, issue2.input);
+            return `Invalid input: expected ${expected}, received ${received}`;
+          }
+          case "invalid_value":
+            if (issue2.values.length === 1)
+              return `Invalid input: expected ${stringifyPrimitive(issue2.values[0])}`;
+            return `Invalid option: expected one of ${joinValues(issue2.values, "|")}`;
+          case "too_big": {
+            const adj = issue2.exact ? "exactly " : issue2.inclusive ? "<=" : "<";
+            const sizing = getSizing(issue2.origin);
+            if (sizing)
+              return `Too big: expected ${issue2.origin ?? "value"} to have ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
+            return `Too big: expected ${issue2.origin ?? "value"} to be ${adj}${issue2.maximum.toString()}`;
+          }
+          case "too_small": {
+            const adj = issue2.exact ? "exactly " : issue2.inclusive ? ">=" : ">";
+            const sizing = getSizing(issue2.origin);
+            if (sizing) {
+              return `Too small: expected ${issue2.origin} to have ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+            }
+            return `Too small: expected ${issue2.origin} to be ${adj}${issue2.minimum.toString()}`;
+          }
+          case "invalid_format": {
+            const _issue = issue2;
+            if (_issue.format === "starts_with") {
+              return `Invalid string: must start with "${_issue.prefix}"`;
+            }
+            if (_issue.format === "ends_with")
+              return `Invalid string: must end with "${_issue.suffix}"`;
+            if (_issue.format === "includes")
+              return `Invalid string: must include "${_issue.includes}"`;
+            if (_issue.format === "regex")
+              return `Invalid string: must match pattern ${_issue.pattern}`;
+            return `Invalid ${FormatDictionary[_issue.format] ?? issue2.format}`;
+          }
+          case "not_multiple_of":
+            return `Invalid number: must be a multiple of ${issue2.divisor}`;
+          case "unrecognized_keys":
+            return `Unrecognized key${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+          case "invalid_key":
+            return `Invalid key in ${issue2.origin}`;
+          case "invalid_union":
+            if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
+              const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+              return `Invalid discriminator value. Expected ${opts}`;
+            }
+            if (issue2.inclusive === false) {
+              return "Invalid input: more than one option matched";
+            }
+            return "Invalid input";
+          case "invalid_element":
+            return `Invalid value in ${issue2.origin}`;
+          default:
+            return `Invalid input`;
+        }
+      };
+    };
+  }
+});
+
+// node_modules/zod/v4/locales/index.js
+var init_locales = __esm({
+  "node_modules/zod/v4/locales/index.js"() {
+  }
+});
+
+// node_modules/zod/v4/core/registries.js
+function registry() {
+  return new $ZodRegistry();
+}
+var _a2, $ZodRegistry, globalRegistry;
+var init_registries = __esm({
+  "node_modules/zod/v4/core/registries.js"() {
+    $ZodRegistry = class {
+      constructor() {
+        this._map = /* @__PURE__ */ new WeakMap();
+        this._idmap = /* @__PURE__ */ new Map();
+      }
+      add(schema, ..._meta) {
+        const meta3 = _meta[0];
+        this._map.set(schema, meta3);
+        if (meta3 && typeof meta3 === "object" && "id" in meta3) {
+          this._idmap.set(meta3.id, schema);
+        }
+        return this;
+      }
+      clear() {
+        this._map = /* @__PURE__ */ new WeakMap();
+        this._idmap = /* @__PURE__ */ new Map();
+        return this;
+      }
+      remove(schema) {
+        const meta3 = this._map.get(schema);
+        if (meta3 && typeof meta3 === "object" && "id" in meta3) {
+          this._idmap.delete(meta3.id);
+        }
+        this._map.delete(schema);
+        return this;
+      }
+      get(schema) {
+        const p = schema._zod.parent;
+        if (p) {
+          const pm = { ...this.get(p) ?? {} };
+          delete pm.id;
+          const f = { ...pm, ...this._map.get(schema) };
+          return Object.keys(f).length ? f : void 0;
+        }
+        return this._map.get(schema);
+      }
+      has(schema) {
+        return this._map.has(schema);
+      }
+    };
+    (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
+    globalRegistry = globalThis.__zod_globalRegistry;
+  }
+});
+
+// node_modules/zod/v4/core/compile.js
+var init_compile = __esm({
+  "node_modules/zod/v4/core/compile.js"() {
+  }
+});
+
+// node_modules/zod/v4/core/api.js
+function snapshotChecks(def) {
+  if (def.checks)
+    def.checks = [...def.checks];
+  return def;
+}
+// @__NO_SIDE_EFFECTS__
+function _string(Class2, params) {
+  return new Class2(snapshotChecks({ type: "string", ...normalizeParams(params) }));
+}
+// @__NO_SIDE_EFFECTS__
+function _email(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "email",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _guid(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "guid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _uuid(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _uuidv4(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    version: "v4",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _uuidv6(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    version: "v6",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _uuidv7(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    version: "v7",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _url(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "url",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _emoji2(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "emoji",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _nanoid(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "nanoid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _cuid(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "cuid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _cuid2(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "cuid2",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _ulid(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "ulid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _xid(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "xid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _ksuid(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "ksuid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _ipv4(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "ipv4",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _ipv6(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "ipv6",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _mac(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "mac",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _cidrv4(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "cidrv4",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _cidrv6(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "cidrv6",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _base64(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "base64",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _base64url(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "base64url",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _e164(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "e164",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _creditCard(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "credit_card",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _iban(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "iban",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _jwt(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "jwt",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _isoDateTime(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "datetime",
+    check: "string_format",
+    offset: false,
+    local: false,
+    precision: null,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _isoDate(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "date",
+    check: "string_format",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _isoTime(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "time",
+    check: "string_format",
+    precision: null,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _isoDuration(Class2, params) {
+  return new Class2({
+    type: "string",
+    format: "duration",
+    check: "string_format",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _number(Class2, params) {
+  return new Class2(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
+}
+// @__NO_SIDE_EFFECTS__
+function _int(Class2, params) {
+  return new Class2({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "safeint",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _float32(Class2, params) {
+  return new Class2({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "float32",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _float64(Class2, params) {
+  return new Class2({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "float64",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _int32(Class2, params) {
+  return new Class2({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "int32",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _uint32(Class2, params) {
+  return new Class2({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "uint32",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _boolean(Class2, params) {
+  return new Class2({
+    type: "boolean",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _bigint(Class2, params) {
+  return new Class2({
+    type: "bigint",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _int64(Class2, params) {
+  return new Class2({
+    type: "bigint",
+    check: "bigint_format",
+    abort: false,
+    format: "int64",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _uint64(Class2, params) {
+  return new Class2({
+    type: "bigint",
+    check: "bigint_format",
+    abort: false,
+    format: "uint64",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _symbol(Class2, params) {
+  return new Class2({
+    type: "symbol",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _undefined2(Class2, params) {
+  return new Class2({
+    type: "undefined",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _null2(Class2, params) {
+  return new Class2({
+    type: "null",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _any(Class2) {
+  return new Class2({
+    type: "any"
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _unknown(Class2) {
+  return new Class2({
+    type: "unknown"
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _never(Class2, params) {
+  return new Class2({
+    type: "never",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _void(Class2, params) {
+  return new Class2({
+    type: "void",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _date(Class2, params) {
+  return new Class2({
+    type: "date",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _nan(Class2, params) {
+  return new Class2({
+    type: "nan",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _lt(value, params) {
+  return new $ZodCheckLessThan({
+    check: "less_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: false
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _lte(value, params) {
+  return new $ZodCheckLessThan({
+    check: "less_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: true
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _gt(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: false
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _gte(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: true
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _positive(params) {
+  return /* @__PURE__ */ _gt(0, params);
+}
+// @__NO_SIDE_EFFECTS__
+function _negative(params) {
+  return /* @__PURE__ */ _lt(0, params);
+}
+// @__NO_SIDE_EFFECTS__
+function _nonpositive(params) {
+  return /* @__PURE__ */ _lte(0, params);
+}
+// @__NO_SIDE_EFFECTS__
+function _nonnegative(params) {
+  return /* @__PURE__ */ _gte(0, params);
+}
+// @__NO_SIDE_EFFECTS__
+function _multipleOf(value, params) {
+  return new $ZodCheckMultipleOf({
+    check: "multiple_of",
+    ...normalizeParams(params),
+    value
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _maxSize(maximum, params) {
+  return new $ZodCheckMaxSize({
+    check: "max_size",
+    ...normalizeParams(params),
+    maximum
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _minSize(minimum, params) {
+  return new $ZodCheckMinSize({
+    check: "min_size",
+    ...normalizeParams(params),
+    minimum
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _size(size, params) {
+  return new $ZodCheckSizeEquals({
+    check: "size_equals",
+    ...normalizeParams(params),
+    size
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _maxLength(maximum, params) {
+  const ch = new $ZodCheckMaxLength({
+    check: "max_length",
+    ...normalizeParams(params),
+    maximum
+  });
+  return ch;
+}
+// @__NO_SIDE_EFFECTS__
+function _minLength(minimum, params) {
+  return new $ZodCheckMinLength({
+    check: "min_length",
+    ...normalizeParams(params),
+    minimum
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _length(length, params) {
+  return new $ZodCheckLengthEquals({
+    check: "length_equals",
+    ...normalizeParams(params),
+    length
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _regex(pattern, params) {
+  return new $ZodCheckRegex({
+    check: "string_format",
+    format: "regex",
+    ...normalizeParams(params),
+    pattern
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _lowercase(params) {
+  return new $ZodCheckLowerCase({
+    check: "string_format",
+    format: "lowercase",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _uppercase(params) {
+  return new $ZodCheckUpperCase({
+    check: "string_format",
+    format: "uppercase",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _includes(includes, params) {
+  return new $ZodCheckIncludes({
+    check: "string_format",
+    format: "includes",
+    ...normalizeParams(params),
+    includes
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _startsWith(prefix, params) {
+  return new $ZodCheckStartsWith({
+    check: "string_format",
+    format: "starts_with",
+    ...normalizeParams(params),
+    prefix
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _endsWith(suffix, params) {
+  return new $ZodCheckEndsWith({
+    check: "string_format",
+    format: "ends_with",
+    ...normalizeParams(params),
+    suffix
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _property(property, schema, params) {
+  return new $ZodCheckProperty({
+    check: "property",
+    property,
+    schema,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _properties(shape, params) {
+  return new $ZodCheckProperties({
+    check: "properties",
+    shape,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _mime(types, params) {
+  return new $ZodCheckMimeType({
+    check: "mime_type",
+    mime: types,
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _overwrite(tx) {
+  return new $ZodCheckOverwrite({
+    check: "overwrite",
+    tx
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _normalize(form) {
+  return /* @__PURE__ */ _overwrite((input) => input.normalize(form));
+}
+// @__NO_SIDE_EFFECTS__
+function _trim() {
+  return /* @__PURE__ */ _overwrite((input) => input.trim());
+}
+// @__NO_SIDE_EFFECTS__
+function _toLowerCase() {
+  return /* @__PURE__ */ _overwrite((input) => input.toLowerCase());
+}
+// @__NO_SIDE_EFFECTS__
+function _toUpperCase() {
+  return /* @__PURE__ */ _overwrite((input) => input.toUpperCase());
+}
+// @__NO_SIDE_EFFECTS__
+function _slugify() {
+  return /* @__PURE__ */ _overwrite((input) => slugify(input));
+}
+// @__NO_SIDE_EFFECTS__
+function _array(Class2, element, params) {
+  return new Class2({
+    type: "array",
+    element,
+    // get element() {
+    //   return element;
+    // },
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _file(Class2, params) {
+  return new Class2({
+    type: "file",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _custom(Class2, fn, _params) {
+  const norm = normalizeParams(_params);
+  norm.abort ?? (norm.abort = true);
+  const schema = new Class2({
+    type: "custom",
+    check: "custom",
+    fn,
+    ...norm
+  });
+  return schema;
+}
+// @__NO_SIDE_EFFECTS__
+function _refine(Class2, fn, _params) {
+  const schema = new Class2({
+    type: "custom",
+    check: "custom",
+    fn,
+    ...normalizeParams(_params)
+  });
+  return schema;
+}
+// @__NO_SIDE_EFFECTS__
+function _superRefine(fn, params) {
+  const ch = /* @__PURE__ */ _check((payload) => {
+    payload.addIssue = (issue2) => {
+      if (typeof issue2 === "string") {
+        payload.issues.push(issue(issue2, payload.value, ch._zod.def));
+      } else {
+        const _issue = issue2;
+        if (_issue.fatal)
+          _issue.continue = false;
+        _issue.code ?? (_issue.code = "custom");
+        if (!("input" in _issue))
+          _issue.input = payload.value;
+        _issue.inst ?? (_issue.inst = ch);
+        _issue.continue ?? (_issue.continue = !ch._zod.def.abort);
+        payload.issues.push(issue(_issue));
+      }
+    };
+    return fn(payload.value, payload);
+  }, params);
+  return ch;
+}
+// @__NO_SIDE_EFFECTS__
+function _check(fn, params) {
+  const ch = new $ZodCheck({
+    check: "custom",
+    ...normalizeParams(params)
+  });
+  ch._zod.check = fn;
+  return ch;
+}
+// @__NO_SIDE_EFFECTS__
+function describe(description) {
+  const ch = new $ZodCheck({ check: "describe" });
+  ch._zod.onattach = [
+    (inst) => {
+      const existing = globalRegistry.get(inst) ?? {};
+      globalRegistry.add(inst, { ...existing, description });
+    }
+  ];
+  ch._zod.check = () => {
+  };
+  return ch;
+}
+// @__NO_SIDE_EFFECTS__
+function meta(metadata) {
+  const ch = new $ZodCheck({ check: "meta" });
+  ch._zod.onattach = [
+    (inst) => {
+      const existing = globalRegistry.get(inst) ?? {};
+      globalRegistry.add(inst, { ...existing, ...metadata });
+    }
+  ];
+  ch._zod.check = () => {
+  };
+  return ch;
+}
+// @__NO_SIDE_EFFECTS__
+function _stringbool(Classes, _params) {
+  const params = normalizeParams(_params);
+  let truthyArray = params.truthy ?? ["true", "1", "yes", "on", "y", "enabled"];
+  let falsyArray = params.falsy ?? ["false", "0", "no", "off", "n", "disabled"];
+  if (params.case !== "sensitive") {
+    truthyArray = truthyArray.map((v) => typeof v === "string" ? v.toLowerCase() : v);
+    falsyArray = falsyArray.map((v) => typeof v === "string" ? v.toLowerCase() : v);
+  }
+  const truthySet = new Set(truthyArray);
+  const falsySet = new Set(falsyArray);
+  const _Codec = Classes.Codec ?? $ZodCodec;
+  const _Boolean = Classes.Boolean ?? $ZodBoolean;
+  const _String = Classes.String ?? $ZodString;
+  const stringSchema = new _String({ type: "string", error: params.error });
+  const booleanSchema = new _Boolean({ type: "boolean", error: params.error });
+  const codec2 = new _Codec({
+    type: "pipe",
+    in: stringSchema,
+    out: booleanSchema,
+    transform: ((input, payload) => {
+      let data = input;
+      if (params.case !== "sensitive")
+        data = data.toLowerCase();
+      if (truthySet.has(data)) {
+        return true;
+      } else if (falsySet.has(data)) {
+        return false;
+      } else {
+        payload.issues.push({
+          code: "invalid_value",
+          expected: "stringbool",
+          values: [...truthySet, ...falsySet],
+          input: payload.value,
+          inst: codec2,
+          continue: false
+        });
+        return {};
+      }
+    }),
+    reverseTransform: ((input, _payload) => {
+      if (input === true) {
+        return truthyArray[0] || "true";
+      } else {
+        return falsyArray[0] || "false";
+      }
+    }),
+    error: params.error
+  });
+  codec2._zod.bag.truthy = truthyArray;
+  codec2._zod.bag.falsy = falsyArray;
+  codec2._zod.bag.case = params.case ?? "insensitive";
+  return codec2;
+}
+// @__NO_SIDE_EFFECTS__
+function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
+  const params = normalizeParams(_params);
+  const def = {
+    check: "string_format",
+    type: "string",
+    format,
+    fn: typeof fnOrRegex === "function" ? fnOrRegex : (val) => fnOrRegex.test(val),
+    ...params
+  };
+  if (fnOrRegex instanceof RegExp) {
+    def.pattern = fnOrRegex;
+  }
+  const inst = new Class2(def);
+  return inst;
+}
+var init_api = __esm({
+  "node_modules/zod/v4/core/api.js"() {
+    init_checks();
+    init_registries();
+    init_schemas();
+    init_util();
+  }
+});
+
+// node_modules/zod/v4/core/to-json-schema.js
+function assignProps(target, ...sources) {
+  for (const source2 of sources) {
+    for (const key of Reflect.ownKeys(source2)) {
+      if (Object.prototype.propertyIsEnumerable.call(source2, key)) {
+        assignProp(target, key, source2[key]);
+      }
+    }
+  }
+  return target;
+}
+function initializeContext(params) {
+  let target = params?.target ?? "draft-2020-12";
+  if (target === "draft-4")
+    target = "draft-04";
+  if (target === "draft-7")
+    target = "draft-07";
+  return {
+    processors: params.processors ?? {},
+    metadataRegistry: params?.metadata ?? globalRegistry,
+    target,
+    unrepresentable: params?.unrepresentable ?? "throw",
+    override: params?.override ?? (() => {
+    }),
+    io: params?.io ?? "output",
+    counter: 0,
+    seen: /* @__PURE__ */ new Map(),
+    sharedDefsExtractedFor: void 0,
+    sharedEmitDoneFor: void 0,
+    cycles: params?.cycles ?? "ref",
+    reused: params?.reused ?? "inline",
+    intersections: [],
+    deferred: [],
+    external: params?.external ?? void 0
+  };
+}
+function handleUnrepresentable(schema, ctx, json2, params, message) {
+  const result = typeof ctx.unrepresentable === "function" ? ctx.unrepresentable({ zodSchema: schema, path: params.path, message }) : ctx.unrepresentable;
+  if (result === "any")
+    return false;
+  if (result === void 0 || result === "throw")
+    throw new Error(message);
+  Object.assign(json2, result);
+  return true;
+}
+function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
+  var _a3;
+  const def = schema._zod.def;
+  const seen = ctx.seen.get(schema);
+  if (seen) {
+    seen.count++;
+    const isCycle = _params.schemaPath.includes(schema);
+    if (isCycle) {
+      seen.cycle = _params.path;
+    }
+    return seen.schema;
+  }
+  const result = { schema: {}, count: 1, cycle: void 0, path: _params.path };
+  ctx.seen.set(schema, result);
+  ctx.sharedDefsExtractedFor = void 0;
+  ctx.sharedEmitDoneFor = void 0;
+  const overrideSchema = schema._zod.toJSONSchema?.();
+  if (overrideSchema) {
+    result.schema = overrideSchema;
+  } else {
+    const params = {
+      ..._params,
+      schemaPath: [..._params.schemaPath, schema],
+      path: _params.path
+    };
+    if (schema._zod.processJSONSchema) {
+      schema._zod.processJSONSchema(ctx, result.schema, params);
+    } else {
+      const _json = result.schema;
+      const processor = ctx.processors[def.type];
+      if (!processor) {
+        throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
+      }
+      processor(schema, ctx, _json, params);
+    }
+    const parent = schema._zod.parent;
+    if (parent) {
+      if (!result.ref)
+        result.ref = parent;
+      processSchema(parent, ctx, params);
+      ctx.seen.get(parent).isParent = true;
+    }
+  }
+  const meta3 = ctx.metadataRegistry.get(schema);
+  if (meta3)
+    assignProps(result.schema, meta3);
+  if (ctx.io === "input" && isTransforming(schema)) {
+    delete result.schema.examples;
+    delete result.schema.default;
+  }
+  if (ctx.io === "input" && "_prefault" in result.schema)
+    (_a3 = result.schema).default ?? (_a3.default = result.schema._prefault);
+  delete result.schema._prefault;
+  const _result = ctx.seen.get(schema);
+  return _result.schema;
+}
+function encodeJSONPointerSegment(segment) {
+  return segment.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+function extractDefs(ctx, schema) {
+  const root = ctx.seen.get(schema);
+  if (!root)
+    throw new Error("Unprocessed schema. This is a bug in Zod.");
+  if (ctx.external && ctx.sharedDefsExtractedFor === ctx.external)
+    return;
+  const idToSchema = /* @__PURE__ */ new Map();
+  for (const entry of ctx.seen.entries()) {
+    const id = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id) {
+      const existing = idToSchema.get(id);
+      if (existing && existing !== entry[0]) {
+        throw new Error(`Duplicate schema id "${id}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);
+      }
+      idToSchema.set(id, entry[0]);
+    }
+  }
+  const makeURI = (entry) => {
+    const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
+    if (ctx.external) {
+      const externalId = ctx.external.registry.get(entry[0])?.id;
+      const uriGenerator = ctx.external.uri ?? ((id2) => id2);
+      if (externalId) {
+        return { ref: uriGenerator(externalId) };
+      }
+      const id = entry[1].defId ?? entry[1].schema.id ?? `schema${ctx.counter++}`;
+      entry[1].defId = id;
+      return { defId: id, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id)}` };
+    }
+    const uriPrefix = `#`;
+    const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
+    if (entry[1] === root && !entry[1].schema.id) {
+      return { ref: uriPrefix };
+    }
+    const defId = entry[1].schema.id ?? `__schema${ctx.counter++}`;
+    return { defId, ref: defUriPrefix + encodeJSONPointerSegment(defId) };
+  };
+  const extractToDef = (entry) => {
+    if (entry[1].schema.$ref) {
+      return;
+    }
+    const seen = entry[1];
+    const { ref, defId } = makeURI(entry);
+    seen.def = { ...seen.schema };
+    if (defId)
+      seen.defId = defId;
+    const schema2 = seen.schema;
+    for (const key in schema2) {
+      delete schema2[key];
+    }
+    schema2.$ref = ref;
+  };
+  if (ctx.cycles === "throw") {
+    for (const entry of ctx.seen.entries()) {
+      const seen = entry[1];
+      if (seen.cycle) {
+        throw new Error(`Cycle detected: #/${seen.cycle?.join("/")}/<root>
+
+Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.`);
+      }
+    }
+  }
+  for (const entry of ctx.seen.entries()) {
+    const seen = entry[1];
+    if (schema === entry[0]) {
+      extractToDef(entry);
+      continue;
+    }
+    if (ctx.external) {
+      const ext = ctx.external.registry.get(entry[0])?.id;
+      if (schema !== entry[0] && ext) {
+        extractToDef(entry);
+        continue;
+      }
+    }
+    const id = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id) {
+      extractToDef(entry);
+      continue;
+    }
+    if (seen.cycle) {
+      extractToDef(entry);
+      continue;
+    }
+    if (seen.count > 1) {
+      if (ctx.reused === "ref") {
+        extractToDef(entry);
+      }
+    }
+  }
+  if (ctx.external)
+    ctx.sharedDefsExtractedFor = ctx.external;
+}
+function compactTypeUnion(schema) {
+  const options = schema.anyOf;
+  if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
+    return;
+  const types = [];
+  for (const option of options) {
+    if (!option || typeof option !== "object")
+      return;
+    compactTypeUnion(option);
+    const keys = Object.keys(option);
+    if (keys.length !== 1 || keys[0] !== "type")
+      return;
+    const type = option.type;
+    for (const member of Array.isArray(type) ? type : [type]) {
+      if (typeof member !== "string")
+        return;
+      if (!types.includes(member))
+        types.push(member);
+    }
+  }
+  delete schema.anyOf;
+  schema.type = types.length === 1 ? types[0] : types;
+}
+function undeclaredConstraint(member) {
+  const extra = member.additionalProperties;
+  if (extra === void 0 || extra === false || typeof extra !== "object" || extra === null)
+    return null;
+  return Object.keys(extra).length ? extra : null;
+}
+function foldObjects(members2) {
+  const objects = [];
+  for (const member of members2) {
+    if (typeof member !== "object" || member.type !== "object")
+      return null;
+    for (const key in member) {
+      if (!FOLDABLE_KEYS.has(key))
+        return null;
+    }
+    objects.push(member);
+  }
+  const properties = {};
+  const required2 = /* @__PURE__ */ new Set();
+  for (const object2 of objects) {
+    for (const key in object2.properties) {
+      if (Object.prototype.hasOwnProperty.call(properties, key))
+        continue;
+      const parts = [];
+      for (const other of objects) {
+        const part = other.properties?.[key] ?? undeclaredConstraint(other);
+        if (part === null || part === void 0)
+          continue;
+        if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part)))
+          parts.push(part);
+      }
+      const merged = parts.length === 1 ? parts[0] : foldObjects(parts) ?? { allOf: parts };
+      assignProp(properties, key, merged);
+    }
+    for (const key of object2.required ?? [])
+      required2.add(key);
+  }
+  const folded = { type: "object", properties };
+  if (required2.size)
+    folded.required = [...required2];
+  if (objects.every((object2) => object2.additionalProperties === false)) {
+    folded.additionalProperties = false;
+  } else {
+    const constraints = [];
+    for (const object2 of objects) {
+      const constraint = undeclaredConstraint(object2);
+      if (constraint && !constraints.some((seen) => JSON.stringify(seen) === JSON.stringify(constraint)))
+        constraints.push(constraint);
+    }
+    if (constraints.length === 1)
+      folded.additionalProperties = constraints[0];
+    else if (constraints.length > 1)
+      folded.additionalProperties = { allOf: constraints };
+  }
+  return folded;
+}
+function foldIntersection(json2) {
+  const allOf = json2.allOf;
+  if (!Array.isArray(allOf) || allOf.length < 2)
+    return;
+  for (const key of FOLDABLE_KEYS)
+    if (key in json2)
+      return;
+  const unions = allOf.filter((m) => UNION_KEYS.some((k) => Array.isArray(m[k])));
+  let folded = null;
+  if (!unions.length) {
+    folded = foldObjects(allOf);
+  } else {
+    const union2 = unions[0];
+    const keyword = UNION_KEYS.find((k) => Array.isArray(union2[k]));
+    if (Object.keys(union2).length !== 1)
+      return;
+    const rest = allOf.filter((m) => m !== union2);
+    const branches = union2[keyword].map((branch) => foldObjects([...rest, branch]));
+    if (branches.some((b) => !b))
+      return;
+    folded = { [keyword]: branches };
+  }
+  if (!folded)
+    return;
+  delete json2.allOf;
+  assignProps(json2, folded);
+}
+function finalize(ctx, schema) {
+  const root = ctx.seen.get(schema);
+  if (!root)
+    throw new Error("Unprocessed schema. This is a bug in Zod.");
+  const flattenRef = (zodSchema) => {
+    const seen = ctx.seen.get(zodSchema);
+    if (seen.ref === null)
+      return;
+    const schema2 = seen.def ?? seen.schema;
+    const _cached = { ...schema2 };
+    const ref = seen.ref;
+    seen.ref = null;
+    if (ref) {
+      flattenRef(ref);
+      const refSeen = ctx.seen.get(ref);
+      const refSchema = refSeen.schema;
+      if (refSchema.$ref && (ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0")) {
+        schema2.allOf = schema2.allOf ?? [];
+        schema2.allOf.push(refSchema);
+      } else {
+        assignProps(schema2, refSchema);
+      }
+      assignProps(schema2, _cached);
+      const isParentRef = zodSchema._zod.parent === ref;
+      if (isParentRef) {
+        for (const key in schema2) {
+          if (key === "$ref" || key === "allOf")
+            continue;
+          if (!(key in _cached)) {
+            delete schema2[key];
+          }
+        }
+      }
+      if (refSchema.$ref && refSeen.def) {
+        for (const key in schema2) {
+          if (key === "$ref" || key === "allOf")
+            continue;
+          if (key in refSeen.def && JSON.stringify(schema2[key]) === JSON.stringify(refSeen.def[key])) {
+            delete schema2[key];
+          }
+        }
+      }
+    }
+    const parent = zodSchema._zod.parent;
+    if (parent && parent !== ref) {
+      flattenRef(parent);
+      const parentSeen = ctx.seen.get(parent);
+      if (parentSeen?.schema.$ref) {
+        schema2.$ref = parentSeen.schema.$ref;
+        if (parentSeen.def) {
+          for (const key in schema2) {
+            if (key === "$ref" || key === "allOf")
+              continue;
+            if (key in parentSeen.def && JSON.stringify(schema2[key]) === JSON.stringify(parentSeen.def[key])) {
+              delete schema2[key];
+            }
+          }
+        }
+      }
+    }
+    ctx.override({
+      zodSchema,
+      jsonSchema: schema2,
+      path: seen.path ?? []
+    });
+  };
+  if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
+    for (const entry of [...ctx.seen.entries()].reverse()) {
+      flattenRef(entry[0]);
+    }
+    if (ctx.target !== "openapi-3.0") {
+      for (const entry of ctx.seen.entries()) {
+        compactTypeUnion(entry[1].def ?? entry[1].schema);
+      }
+    }
+    for (const rewrite of ctx.deferred)
+      rewrite();
+    if (ctx.intersections.length) {
+      const carriers = /* @__PURE__ */ new Map();
+      for (const seen of ctx.seen.values()) {
+        for (const json2 of [seen.schema, seen.def]) {
+          const allOf = json2?.allOf;
+          if (!Array.isArray(allOf))
+            continue;
+          const existing = carriers.get(allOf);
+          if (existing)
+            existing.push(json2);
+          else
+            carriers.set(allOf, [json2]);
+        }
+      }
+      for (const allOf of ctx.intersections) {
+        for (const json2 of carriers.get(allOf) ?? [])
+          foldIntersection(json2);
+      }
+    }
+  }
+  const result = {};
+  if (ctx.target === "draft-2020-12") {
+    result.$schema = "https://json-schema.org/draft/2020-12/schema";
+  } else if (ctx.target === "draft-07") {
+    result.$schema = "http://json-schema.org/draft-07/schema#";
+  } else if (ctx.target === "draft-04") {
+    result.$schema = "http://json-schema.org/draft-04/schema#";
+  } else if (ctx.target === "openapi-3.0") {
+  } else {
+  }
+  if (ctx.external?.uri) {
+    const id = ctx.external.registry.get(schema)?.id;
+    if (!id)
+      throw new Error("Schema is missing an `id` property");
+    result.$id = ctx.external.uri(id);
+  }
+  assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
+  const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
+  if (rootMetaId !== void 0 && result.id === rootMetaId)
+    delete result.id;
+  const defs = ctx.external?.defs ?? {};
+  if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
+    for (const entry of ctx.seen.entries()) {
+      const seen = entry[1];
+      if (seen.def && seen.defId) {
+        if (seen.def.id === seen.defId)
+          delete seen.def.id;
+        assignProp(defs, seen.defId, seen.def);
+      }
+    }
+  }
+  if (ctx.external)
+    ctx.sharedEmitDoneFor = ctx.external;
+  if (ctx.external) {
+  } else {
+    if (Object.keys(defs).length > 0) {
+      if (ctx.target === "draft-2020-12") {
+        result.$defs = defs;
+      } else {
+        result.definitions = defs;
+      }
+    }
+  }
+  try {
+    const finalized = JSON.parse(JSON.stringify(result));
+    Object.defineProperty(finalized, "~standard", {
+      value: {
+        ...schema["~standard"],
+        jsonSchema: {
+          input: createStandardJSONSchemaMethod(schema, "input", ctx.processors),
+          output: createStandardJSONSchemaMethod(schema, "output", ctx.processors)
+        }
+      },
+      enumerable: false,
+      writable: false
+    });
+    return finalized;
+  } catch (_err) {
+    throw new Error("Error converting schema to JSON.");
+  }
+}
+function isTransforming(_schema, _ctx) {
+  const ctx = _ctx ?? { seen: /* @__PURE__ */ new Set() };
+  if (ctx.seen.has(_schema))
+    return false;
+  ctx.seen.add(_schema);
+  const def = _schema._zod.def;
+  if (def.type === "transform")
+    return true;
+  if (def.type === "array")
+    return isTransforming(def.element, ctx);
+  if (def.type === "set")
+    return isTransforming(def.valueType, ctx);
+  if (def.type === "lazy")
+    return isTransforming(def.getter(), ctx);
+  if (def.type === "promise" || def.type === "optional" || def.type === "nonoptional" || def.type === "nullable" || def.type === "readonly" || def.type === "default" || def.type === "prefault" || def.type === "catch") {
+    return isTransforming(def.innerType, ctx);
+  }
+  if (def.type === "intersection") {
+    return isTransforming(def.left, ctx) || isTransforming(def.right, ctx);
+  }
+  if (def.type === "record" || def.type === "map") {
+    return isTransforming(def.keyType, ctx) || isTransforming(def.valueType, ctx);
+  }
+  if (def.type === "pipe") {
+    if (_schema._zod.traits.has("$ZodCodec"))
+      return true;
+    return isTransforming(def.in, ctx) || isTransforming(def.out, ctx);
+  }
+  if (def.type === "object") {
+    for (const key in def.shape) {
+      if (isTransforming(def.shape[key], ctx))
+        return true;
+    }
+    return false;
+  }
+  if (def.type === "union") {
+    for (const option of def.options) {
+      if (isTransforming(option, ctx))
+        return true;
+    }
+    return false;
+  }
+  if (def.type === "tuple") {
+    for (const item2 of def.items) {
+      if (isTransforming(item2, ctx))
+        return true;
+    }
+    if (def.rest && isTransforming(def.rest, ctx))
+      return true;
+    return false;
+  }
+  return false;
+}
+var FOLDABLE_KEYS, UNION_KEYS, createToJSONSchemaMethod, createStandardJSONSchemaMethod;
+var init_to_json_schema = __esm({
+  "node_modules/zod/v4/core/to-json-schema.js"() {
+    init_registries();
+    init_util();
+    FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
+    UNION_KEYS = ["oneOf", "anyOf"];
+    createToJSONSchemaMethod = (schema, processors = {}) => (params) => {
+      const ctx = initializeContext({ ...params, processors });
+      processSchema(schema, ctx);
+      extractDefs(ctx, schema);
+      return finalize(ctx, schema);
+    };
+    createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) => {
+      const { libraryOptions, target } = params ?? {};
+      const ctx = initializeContext({ ...libraryOptions ?? {}, target, io, processors });
+      processSchema(schema, ctx);
+      extractDefs(ctx, schema);
+      return finalize(ctx, schema);
+    };
+  }
+});
+
+// node_modules/zod/v4/core/json-schema-processors.js
+function aggregateChecks(schema) {
+  const agg = {};
+  const def = schema._zod.def;
+  const list2 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list2)
+    contributors[ch._zod.def.check]?.(agg, ch._zod.def);
+  const bag = schema._zod.bag;
+  if (bag.minimum !== void 0)
+    narrowMin(agg, "minimum", bag.minimum);
+  if (bag.exclusiveMinimum !== void 0)
+    narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
+  if (bag.maximum !== void 0)
+    narrowMax(agg, "maximum", bag.maximum);
+  if (bag.exclusiveMaximum !== void 0)
+    narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
+  if (bag.multipleOf !== void 0)
+    addDivisor(agg, bag.multipleOf);
+  if (bag.format !== void 0) {
+    agg.format ?? (agg.format = bag.format);
+    if (bag.format.includes("int"))
+      agg.isInt = true;
+  }
+  if (bag.mime)
+    intersectMime(agg, bag.mime);
+  for (const pattern of bag.patterns ?? [])
+    addPattern(agg, pattern);
+  return agg;
+}
+function inputOptin(schema) {
+  const def = schema._zod.def;
+  if (def.type === "pipe" && def.in._zod.traits.has("$ZodTransform")) {
+    return inputOptin(def.out);
+  }
+  if (def.type === "catch") {
+    return inputOptin(def.innerType);
+  }
+  return schema._zod.optin;
+}
+function stringifyKeyNames(bySchema, json2, visited) {
+  if (json2.$ref) {
+    if (visited.has(json2))
+      return json2;
+    visited.add(json2);
+    const def = bySchema.get(json2)?.def;
+    if (!def)
+      return json2;
+    const inlined = stringifyKeyNames(bySchema, def, visited);
+    return inlined === def ? json2 : inlined;
+  }
+  for (const keyword of ["anyOf", "oneOf"]) {
+    const branches = json2[keyword];
+    if (!Array.isArray(branches))
+      continue;
+    const mapped = branches.map((branch) => stringifyKeyNames(bySchema, branch, visited));
+    if (mapped.some((branch, i) => branch !== branches[i]))
+      json2 = { ...json2, [keyword]: mapped };
+  }
+  const types = Array.isArray(json2.type) ? json2.type : [json2.type];
+  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const values = json2.enum ?? (json2.const !== void 0 ? [json2.const] : void 0);
+  if (!numericType && !values?.some((v) => typeof v === "number"))
+    return json2;
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id, ...rest } = json2;
+  if (rest.enum)
+    rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
+  else if (typeof rest.const === "number")
+    rest.const = String(rest.const);
+  if (!numericType)
+    return rest;
+  rest.type = "string";
+  if (!values)
+    rest.pattern = (types.includes("number") ? number : integer).source;
+  return rest;
+}
+function rewriteKeyNames(ctx) {
+  const bySchema = /* @__PURE__ */ new Map();
+  for (const entry of ctx.seen.values()) {
+    if (entry.def && !bySchema.has(entry.schema))
+      bySchema.set(entry.schema, entry);
+  }
+  const rewrites = /* @__PURE__ */ new Map();
+  for (const record3 of pendingRecords.get(ctx) ?? []) {
+    const seen = ctx.seen.get(record3);
+    const names = (seen?.def ?? seen?.schema)?.propertyNames;
+    if (!names || names === true || rewrites.has(names))
+      continue;
+    const rewritten = stringifyKeyNames(bySchema, names, /* @__PURE__ */ new Set());
+    if (rewritten !== names)
+      rewrites.set(names, rewritten);
+  }
+  if (!rewrites.size)
+    return;
+  for (const entry of ctx.seen.values()) {
+    for (const carrier of [entry.schema, entry.def]) {
+      const rewritten = carrier && rewrites.get(carrier.propertyNames);
+      if (rewritten)
+        carrier.propertyNames = rewritten;
+    }
+  }
+}
+function serializeDefaultValue(value, schema, ctx, json2, params) {
+  let unrepresentable = false;
+  const serialized = JSON.stringify(value, (_, val) => {
+    if (typeof val !== "bigint")
+      return val;
+    unrepresentable = true;
+    return null;
+  });
+  if (!unrepresentable)
+    return JSON.parse(serialized);
+  handleUnrepresentable(schema, ctx, json2, params, "BigInt defaults cannot be represented in JSON Schema");
+  return UNREPRESENTABLE_DEFAULT;
+}
+function toJSONSchema(input, params) {
+  if ("_idmap" in input) {
+    const registry2 = input;
+    const ctx2 = initializeContext({ ...params, processors: allProcessors });
+    const defs = {};
+    for (const entry of registry2._idmap.entries()) {
+      const [_, schema] = entry;
+      processSchema(schema, ctx2);
+    }
+    const schemas = {};
+    const external = {
+      registry: registry2,
+      uri: params?.uri,
+      defs
+    };
+    ctx2.external = external;
+    for (const entry of registry2._idmap.entries()) {
+      const [key, schema] = entry;
+      extractDefs(ctx2, schema);
+      assignProp(schemas, key, finalize(ctx2, schema));
+    }
+    if (Object.keys(defs).length > 0) {
+      const defsSegment = ctx2.target === "draft-2020-12" ? "$defs" : "definitions";
+      schemas.__shared = {
+        [defsSegment]: defs
+      };
+    }
+    return { schemas };
+  }
+  const ctx = initializeContext({ ...params, processors: allProcessors });
+  processSchema(input, ctx);
+  extractDefs(ctx, input);
+  return finalize(ctx, input);
+}
+var narrowMin, narrowMax, narrowBoth, addDivisor, addPattern, intersectMime, setFormat, minContributor, maxContributor, formatContributor, contributors, formatMap, exactPatterns, exactPattern, stringProcessor, numberProcessor, booleanProcessor, bigintProcessor, symbolProcessor, nullProcessor, undefinedProcessor, voidProcessor, neverProcessor, anyProcessor, unknownProcessor, dateProcessor, enumProcessor, literalProcessor, nanProcessor, templateLiteralProcessor, fileProcessor, successProcessor, customProcessor, functionProcessor, transformProcessor, mapProcessor, setProcessor, arrayProcessor, objectProcessor, unionProcessor, intersectionProcessor, tupleProcessor, pendingRecords, recordProcessor, nullableProcessor, nonoptionalProcessor, UNREPRESENTABLE_DEFAULT, defaultProcessor, prefaultProcessor, catchProcessor, pipeProcessor, readonlyProcessor, promiseProcessor, optionalProcessor, lazyProcessor, allProcessors;
+var init_json_schema_processors = __esm({
+  "node_modules/zod/v4/core/json-schema-processors.js"() {
+    init_regexes();
+    init_schemas();
+    init_to_json_schema();
+    init_util();
+    narrowMin = (agg, key, value) => {
+      if (agg[key] === void 0 || value > agg[key])
+        agg[key] = value;
+    };
+    narrowMax = (agg, key, value) => {
+      if (agg[key] === void 0 || value < agg[key])
+        agg[key] = value;
+    };
+    narrowBoth = (agg, value) => {
+      narrowMin(agg, "minimum", value);
+      narrowMax(agg, "maximum", value);
+    };
+    addDivisor = (agg, value) => {
+      agg.multipleOf ?? (agg.multipleOf = []);
+      if (!agg.multipleOf.includes(value))
+        agg.multipleOf.push(value);
+    };
+    addPattern = (agg, pattern) => {
+      agg.patterns ?? (agg.patterns = /* @__PURE__ */ new Set());
+      agg.patterns.add(pattern);
+    };
+    intersectMime = (agg, mime) => {
+      agg.mime = agg.mime ? agg.mime.filter((m) => mime.includes(m)) : [...mime];
+    };
+    setFormat = (agg, format) => {
+      agg.format = format;
+      if (format.includes("int"))
+        agg.isInt = true;
+    };
+    minContributor = (agg, def) => narrowMin(agg, "minimum", def.minimum);
+    maxContributor = (agg, def) => narrowMax(agg, "maximum", def.maximum);
+    formatContributor = (ranges) => (agg, def) => {
+      setFormat(agg, def.format);
+      const [minimum, maximum] = ranges[def.format];
+      narrowMin(agg, "minimum", minimum);
+      narrowMax(agg, "maximum", maximum);
+    };
+    contributors = {
+      greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
+      less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
+      multiple_of: (agg, def) => addDivisor(agg, def.value),
+      number_format: formatContributor(NUMBER_FORMAT_RANGES),
+      bigint_format: formatContributor(BIGINT_FORMAT_RANGES),
+      min_length: minContributor,
+      max_length: maxContributor,
+      length_equals: (agg, def) => narrowBoth(agg, def.length),
+      min_size: minContributor,
+      max_size: maxContributor,
+      size_equals: (agg, def) => narrowBoth(agg, def.size),
+      string_format: (agg, def) => {
+        setFormat(agg, def.format);
+        if (def.pattern)
+          addPattern(agg, def.pattern);
+        if (def.format === "base64" || def.format === "base64url")
+          agg.contentEncoding = def.format;
+        if (def.local || def.precision === -1)
+          agg.laxFormat = true;
+      },
+      mime_type: (agg, def) => intersectMime(agg, def.mime)
+    };
+    formatMap = {
+      guid: "uuid",
+      url: "uri",
+      datetime: "date-time",
+      json_string: "json-string",
+      regex: ""
+      // do not set
+    };
+    exactPatterns = /* @__PURE__ */ new Map([
+      [base64Charset, base64],
+      [base64urlCharset, base64url]
+    ]);
+    exactPattern = (p) => exactPatterns.get(p) ?? p;
+    stringProcessor = (schema, ctx, _json, _params) => {
+      const json2 = _json;
+      json2.type = "string";
+      const { minimum, maximum, format, patterns, contentEncoding, laxFormat } = aggregateChecks(schema);
+      if (typeof minimum === "number")
+        json2.minLength = minimum;
+      if (typeof maximum === "number")
+        json2.maxLength = maximum;
+      if (format) {
+        json2.format = formatMap[format] ?? format;
+        if (json2.format === "")
+          delete json2.format;
+        if (format === "time" || laxFormat) {
+          delete json2.format;
+        }
+      }
+      if (contentEncoding)
+        json2.contentEncoding = contentEncoding;
+      if (patterns && patterns.size > 0) {
+        const patternList = [...patterns].map(exactPattern);
+        if (patternList.length === 1)
+          json2.pattern = patternList[0].source;
+        else if (patternList.length > 1) {
+          json2.allOf = [
+            ...patternList.map((regex) => ({
+              ...ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0" ? { type: "string" } : {},
+              pattern: regex.source
+            }))
+          ];
+        }
+      }
+    };
+    numberProcessor = (schema, ctx, _json, params) => {
+      const json2 = _json;
+      const { minimum, maximum, multipleOf, exclusiveMaximum, exclusiveMinimum, isInt } = aggregateChecks(schema);
+      json2.type = isInt ? "integer" : "number";
+      const exMin = typeof exclusiveMinimum === "number" && exclusiveMinimum >= (minimum ?? Number.NEGATIVE_INFINITY);
+      const exMax = typeof exclusiveMaximum === "number" && exclusiveMaximum <= (maximum ?? Number.POSITIVE_INFINITY);
+      const legacy = ctx.target === "draft-04" || ctx.target === "openapi-3.0";
+      if (exMin) {
+        if (legacy) {
+          json2.minimum = exclusiveMinimum;
+          json2.exclusiveMinimum = true;
+        } else {
+          json2.exclusiveMinimum = exclusiveMinimum;
+        }
+      } else if (typeof minimum === "number") {
+        json2.minimum = minimum;
+      }
+      if (exMax) {
+        if (legacy) {
+          json2.maximum = exclusiveMaximum;
+          json2.exclusiveMaximum = true;
+        } else {
+          json2.exclusiveMaximum = exclusiveMaximum;
+        }
+      } else if (typeof maximum === "number") {
+        json2.maximum = maximum;
+      }
+      if (multipleOf) {
+        const divisors = /* @__PURE__ */ new Set();
+        for (const divisor of multipleOf) {
+          if (Number.isFinite(divisor) && divisor !== 0)
+            divisors.add(Math.abs(divisor));
+          else
+            handleUnrepresentable(schema, ctx, json2, params, `A multipleOf divisor of ${divisor} cannot be represented in JSON Schema`);
+        }
+        const [first, ...rest] = divisors;
+        if (first !== void 0)
+          json2.multipleOf = first;
+        if (rest.length)
+          json2.allOf = [...json2.allOf ?? [], ...rest.map((m) => ({ multipleOf: m }))];
+      }
+    };
+    booleanProcessor = (_schema, _ctx, json2, _params) => {
+      json2.type = "boolean";
+    };
+    bigintProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "BigInt cannot be represented in JSON Schema");
+    };
+    symbolProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Symbols cannot be represented in JSON Schema");
+    };
+    nullProcessor = (_schema, ctx, json2, _params) => {
+      if (ctx.target === "openapi-3.0") {
+        json2.type = "string";
+        json2.nullable = true;
+        json2.enum = [null];
+      } else {
+        json2.type = "null";
+      }
+    };
+    undefinedProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Undefined cannot be represented in JSON Schema");
+    };
+    voidProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Void cannot be represented in JSON Schema");
+    };
+    neverProcessor = (_schema, _ctx, json2, _params) => {
+      json2.not = {};
+    };
+    anyProcessor = (_schema, _ctx, _json, _params) => {
+    };
+    unknownProcessor = (_schema, _ctx, _json, _params) => {
+    };
+    dateProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Date cannot be represented in JSON Schema");
+    };
+    enumProcessor = (schema, _ctx, json2, _params) => {
+      const def = schema._zod.def;
+      const values = getEnumValues(def.entries);
+      if (values.length === 0) {
+        json2.not = {};
+        return;
+      }
+      if (values.every((v) => typeof v === "number"))
+        json2.type = "number";
+      if (values.every((v) => typeof v === "string"))
+        json2.type = "string";
+      json2.enum = values;
+    };
+    literalProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      if (def.values.length === 0) {
+        json2.not = {};
+        return;
+      }
+      const vals = [];
+      for (const val of def.values) {
+        if (val === void 0) {
+          if (handleUnrepresentable(schema, ctx, json2, params, "Literal `undefined` cannot be represented in JSON Schema"))
+            return;
+        } else if (typeof val === "bigint") {
+          if (handleUnrepresentable(schema, ctx, json2, params, "BigInt literals cannot be represented in JSON Schema"))
+            return;
+          vals.push(Number(val));
+        } else {
+          vals.push(val);
+        }
+      }
+      if (vals.length === 0) {
+      } else if (vals.length === 1) {
+        const val = vals[0];
+        json2.type = val === null ? "null" : typeof val;
+        if (ctx.target === "draft-04" || ctx.target === "openapi-3.0") {
+          json2.enum = [val];
+        } else {
+          json2.const = val;
+        }
+      } else {
+        if (vals.every((v) => typeof v === "number"))
+          json2.type = "number";
+        if (vals.every((v) => typeof v === "string"))
+          json2.type = "string";
+        if (vals.every((v) => typeof v === "boolean"))
+          json2.type = "boolean";
+        if (vals.every((v) => v === null))
+          json2.type = "null";
+        json2.enum = vals;
+      }
+    };
+    nanProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "NaN cannot be represented in JSON Schema");
+    };
+    templateLiteralProcessor = (schema, _ctx, json2, _params) => {
+      const _json = json2;
+      const pattern = schema._zod.pattern;
+      if (!pattern)
+        throw new Error("Pattern not found in template literal");
+      _json.type = "string";
+      _json.pattern = pattern.source;
+    };
+    fileProcessor = (schema, _ctx, json2, _params) => {
+      const _json = json2;
+      _json.type = "string";
+      _json.format = "binary";
+      _json.contentEncoding = "binary";
+      const { minimum, maximum, mime } = aggregateChecks(schema);
+      if (minimum !== void 0)
+        _json.minLength = minimum;
+      if (maximum !== void 0)
+        _json.maxLength = maximum;
+      if (!mime)
+        return;
+      if (mime.length === 0)
+        _json.not = {};
+      else if (mime.length === 1)
+        _json.contentMediaType = mime[0];
+      else
+        _json.anyOf = mime.map((m) => ({ contentMediaType: m }));
+    };
+    successProcessor = (_schema, _ctx, json2, _params) => {
+      json2.type = "boolean";
+    };
+    customProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Custom types cannot be represented in JSON Schema");
+    };
+    functionProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Function types cannot be represented in JSON Schema");
+    };
+    transformProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Transforms cannot be represented in JSON Schema");
+    };
+    mapProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Map cannot be represented in JSON Schema");
+    };
+    setProcessor = (schema, ctx, json2, params) => {
+      handleUnrepresentable(schema, ctx, json2, params, "Set cannot be represented in JSON Schema");
+    };
+    arrayProcessor = (schema, ctx, _json, params) => {
+      const json2 = _json;
+      const def = schema._zod.def;
+      const { minimum, maximum } = aggregateChecks(schema);
+      if (typeof minimum === "number")
+        json2.minItems = minimum;
+      if (typeof maximum === "number")
+        json2.maxItems = maximum;
+      json2.type = "array";
+      json2.items = processSchema(def.element, ctx, {
+        ...params,
+        path: [...params.path, "items"]
+      });
+    };
+    objectProcessor = (schema, ctx, _json, params) => {
+      const json2 = _json;
+      const def = schema._zod.def;
+      const shape = def.shape;
+      const symbolKeys = Object.getOwnPropertySymbols(shape);
+      if (symbolKeys.length && handleUnrepresentable(schema, ctx, json2, params, "Symbol keys cannot be represented in JSON Schema")) {
+        return;
+      }
+      json2.type = "object";
+      json2.properties = {};
+      for (const key in shape) {
+        assignProp(json2.properties, key, processSchema(shape[key], ctx, {
+          ...params,
+          path: [...params.path, "properties", key]
+        }));
+      }
+      const requiredKeys = [];
+      for (const key of Object.keys(shape)) {
+        const field = def.shape[key];
+        if (ctx.io === "input" ? inputOptin(field) === void 0 : field._zod.optout === void 0) {
+          requiredKeys.push(key);
+        }
+      }
+      if (requiredKeys.length > 0) {
+        json2.required = requiredKeys;
+      }
+      if (def.catchall?._zod.def.type === "never") {
+        json2.additionalProperties = false;
+      } else if (!def.catchall) {
+        if (ctx.io === "output")
+          json2.additionalProperties = false;
+      } else if (def.catchall) {
+        json2.additionalProperties = processSchema(def.catchall, ctx, {
+          ...params,
+          path: [...params.path, "additionalProperties"]
+        });
+      }
+    };
+    unionProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      const isExclusive = def.inclusive === false;
+      const options = def.options.map((x, i) => processSchema(x, ctx, {
+        ...params,
+        path: [...params.path, isExclusive ? "oneOf" : "anyOf", i]
+      }));
+      if (isExclusive) {
+        json2.oneOf = options;
+      } else {
+        json2.anyOf = options;
+      }
+    };
+    intersectionProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      const a = processSchema(def.left, ctx, {
+        ...params,
+        path: [...params.path, "allOf", 0]
+      });
+      const b = processSchema(def.right, ctx, {
+        ...params,
+        path: [...params.path, "allOf", 1]
+      });
+      const isSimpleIntersection = (val) => "allOf" in val && Object.keys(val).length === 1;
+      const allOf = [
+        ...isSimpleIntersection(a) ? a.allOf : [a],
+        ...isSimpleIntersection(b) ? b.allOf : [b]
+      ];
+      json2.allOf = allOf;
+      ctx.intersections.push(allOf);
+    };
+    tupleProcessor = (schema, ctx, _json, params) => {
+      const json2 = _json;
+      const def = schema._zod.def;
+      json2.type = "array";
+      const prefixPath = ctx.target === "draft-2020-12" ? "prefixItems" : "items";
+      const restPath = ctx.target === "draft-2020-12" ? "items" : ctx.target === "openapi-3.0" ? "items" : "additionalItems";
+      const prefixItems = def.items.map((x, i) => processSchema(x, ctx, {
+        ...params,
+        path: [...params.path, prefixPath, i]
+      }));
+      const rest = def.rest ? processSchema(def.rest, ctx, {
+        ...params,
+        path: [...params.path, restPath, ...ctx.target === "openapi-3.0" ? [def.items.length] : []]
+      }) : null;
+      let minItems = def.items.length;
+      while (minItems > 0) {
+        const item2 = def.items[minItems - 1];
+        const optional2 = ctx.io === "input" ? inputOptin(item2) !== void 0 : item2._zod.optout === "optional";
+        if (!optional2)
+          break;
+        minItems--;
+      }
+      const maxItems = def.items.length;
+      const isClosed = !def.rest;
+      if (ctx.target === "draft-2020-12") {
+        json2.prefixItems = prefixItems;
+        if (isClosed) {
+          json2.items = false;
+        } else if (rest) {
+          json2.items = rest;
+        }
+        if (minItems > 0)
+          json2.minItems = minItems;
+        if (isClosed)
+          json2.maxItems = maxItems;
+      } else if (ctx.target === "openapi-3.0") {
+        json2.items = {
+          anyOf: prefixItems
+        };
+        if (rest) {
+          json2.items.anyOf.push(rest);
+        }
+        if (minItems > 0)
+          json2.minItems = minItems;
+        if (isClosed)
+          json2.maxItems = maxItems;
+      } else {
+        json2.items = prefixItems;
+        if (isClosed) {
+          json2.additionalItems = false;
+        } else if (rest) {
+          json2.additionalItems = rest;
+        }
+        if (minItems > 0)
+          json2.minItems = minItems;
+        if (isClosed)
+          json2.maxItems = maxItems;
+      }
+      const { minimum, maximum } = aggregateChecks(schema);
+      if (typeof minimum === "number")
+        json2.minItems = minimum;
+      if (typeof maximum === "number")
+        json2.maxItems = maximum;
+    };
+    pendingRecords = /* @__PURE__ */ new WeakMap();
+    recordProcessor = (schema, ctx, _json, params) => {
+      const json2 = _json;
+      const def = schema._zod.def;
+      json2.type = "object";
+      const keyType = def.keyType;
+      const patterns = aggregateChecks(keyType).patterns;
+      if (def.mode === "loose" && patterns && patterns.size > 0) {
+        const valueSchema = processSchema(def.valueType, ctx, {
+          ...params,
+          path: [...params.path, "patternProperties", "*"]
+        });
+        json2.patternProperties = {};
+        for (const pattern of patterns) {
+          assignProp(json2.patternProperties, exactPattern(pattern).source, valueSchema);
+        }
+      } else {
+        if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
+          json2.propertyNames = processSchema(def.keyType, ctx, {
+            ...params,
+            path: [...params.path, "propertyNames"]
+          });
+          let pending = pendingRecords.get(ctx);
+          if (!pending) {
+            pending = [];
+            pendingRecords.set(ctx, pending);
+            ctx.deferred.push(() => rewriteKeyNames(ctx));
+          }
+          pending.push(schema);
+        }
+        json2.additionalProperties = processSchema(def.valueType, ctx, {
+          ...params,
+          path: [...params.path, "additionalProperties"]
+        });
+      }
+      const keyValues = keyType._zod.values;
+      const omittableOnInput = ctx.io === "input" && inputOptin(def.valueType) !== void 0;
+      if (keyValues && !def.partial && !omittableOnInput) {
+        const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
+        if (validKeyValues.length > 0) {
+          json2.required = validKeyValues.map(String);
+        }
+      }
+    };
+    nullableProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      const inner = processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      if (ctx.target === "openapi-3.0") {
+        seen.ref = def.innerType;
+        json2.nullable = true;
+      } else {
+        json2.anyOf = [inner, { type: "null" }];
+      }
+    };
+    nonoptionalProcessor = (schema, ctx, _json, params) => {
+      const def = schema._zod.def;
+      processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = def.innerType;
+    };
+    UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
+    defaultProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = def.innerType;
+      const value = serializeDefaultValue(def.defaultValue, schema, ctx, json2, params);
+      if (value !== UNREPRESENTABLE_DEFAULT)
+        json2.default = value;
+    };
+    prefaultProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = def.innerType;
+      if (ctx.io !== "input")
+        return;
+      const value = serializeDefaultValue(def.defaultValue, schema, ctx, json2, params);
+      if (value !== UNREPRESENTABLE_DEFAULT)
+        json2._prefault = value;
+    };
+    catchProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = def.innerType;
+      let catchValue;
+      try {
+        catchValue = def.catchValue(void 0);
+      } catch {
+        handleUnrepresentable(schema, ctx, json2, params, "Dynamic catch values are not supported in JSON Schema");
+        return;
+      }
+      json2.default = catchValue;
+    };
+    pipeProcessor = (schema, ctx, _json, params) => {
+      const def = schema._zod.def;
+      const inIsTransform = def.in._zod.traits.has("$ZodTransform");
+      const innerType = ctx.io === "input" ? inIsTransform ? def.out : def.in : def.out;
+      processSchema(innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = innerType;
+    };
+    readonlyProcessor = (schema, ctx, json2, params) => {
+      const def = schema._zod.def;
+      processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = def.innerType;
+      json2.readOnly = true;
+    };
+    promiseProcessor = (schema, ctx, _json, params) => {
+      const def = schema._zod.def;
+      processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = def.innerType;
+    };
+    optionalProcessor = (schema, ctx, _json, params) => {
+      const def = schema._zod.def;
+      processSchema(def.innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = def.innerType;
+    };
+    lazyProcessor = (schema, ctx, _json, params) => {
+      const innerType = schema._zod.innerType;
+      processSchema(innerType, ctx, params);
+      const seen = ctx.seen.get(schema);
+      seen.ref = innerType;
+    };
+    allProcessors = {
+      string: stringProcessor,
+      number: numberProcessor,
+      boolean: booleanProcessor,
+      bigint: bigintProcessor,
+      symbol: symbolProcessor,
+      null: nullProcessor,
+      undefined: undefinedProcessor,
+      void: voidProcessor,
+      never: neverProcessor,
+      any: anyProcessor,
+      unknown: unknownProcessor,
+      date: dateProcessor,
+      enum: enumProcessor,
+      literal: literalProcessor,
+      nan: nanProcessor,
+      template_literal: templateLiteralProcessor,
+      file: fileProcessor,
+      success: successProcessor,
+      custom: customProcessor,
+      function: functionProcessor,
+      transform: transformProcessor,
+      map: mapProcessor,
+      set: setProcessor,
+      array: arrayProcessor,
+      object: objectProcessor,
+      union: unionProcessor,
+      intersection: intersectionProcessor,
+      tuple: tupleProcessor,
+      record: recordProcessor,
+      nullable: nullableProcessor,
+      nonoptional: nonoptionalProcessor,
+      default: defaultProcessor,
+      prefault: prefaultProcessor,
+      catch: catchProcessor,
+      pipe: pipeProcessor,
+      readonly: readonlyProcessor,
+      promise: promiseProcessor,
+      optional: optionalProcessor,
+      lazy: lazyProcessor
+    };
+  }
+});
+
+// node_modules/zod/v4/core/json-schema.js
+var init_json_schema = __esm({
+  "node_modules/zod/v4/core/json-schema.js"() {
+  }
+});
+
+// node_modules/zod/v4/core/index.js
+var init_core2 = __esm({
+  "node_modules/zod/v4/core/index.js"() {
+    init_core();
+    init_parse();
+    init_errors();
+    init_schemas();
+    init_memoizer();
+    init_checks();
+    init_versions();
+    init_util();
+    init_regexes();
+    init_locales();
+    init_registries();
+    init_doc();
+    init_compile();
+    init_api();
+    init_to_json_schema();
+    init_json_schema();
+  }
+});
+
+// node_modules/zod/v4/classic/checks.js
+var checks_exports2 = {};
+__export(checks_exports2, {
+  endsWith: () => _endsWith,
+  gt: () => _gt,
+  gte: () => _gte,
+  includes: () => _includes,
+  length: () => _length,
+  lowercase: () => _lowercase,
+  lt: () => _lt,
+  lte: () => _lte,
+  maxLength: () => _maxLength,
+  maxSize: () => _maxSize,
+  mime: () => _mime,
+  minLength: () => _minLength,
+  minSize: () => _minSize,
+  multipleOf: () => _multipleOf,
+  negative: () => _negative,
+  nonnegative: () => _nonnegative,
+  nonpositive: () => _nonpositive,
+  normalize: () => _normalize,
+  overwrite: () => _overwrite,
+  positive: () => _positive,
+  properties: () => _properties,
+  property: () => _property,
+  regex: () => _regex,
+  size: () => _size,
+  slugify: () => _slugify,
+  startsWith: () => _startsWith,
+  toLowerCase: () => _toLowerCase,
+  toUpperCase: () => _toUpperCase,
+  trim: () => _trim,
+  uppercase: () => _uppercase
+});
+var init_checks2 = __esm({
+  "node_modules/zod/v4/classic/checks.js"() {
+    init_core2();
+  }
+});
+
+// node_modules/zod/v4/classic/errors.js
+function _lazyMethod(proto, key, make) {
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    enumerable: false,
+    get() {
+      const value = make(this);
+      Object.defineProperty(this, key, { value, configurable: true, writable: true });
+      return value;
+    },
+    set(value) {
+      Object.defineProperty(this, key, { value, configurable: true, writable: true });
+    }
+  });
+}
+var _installedErrorProtos, initializer2, ZodRealError;
+var init_errors2 = __esm({
+  "node_modules/zod/v4/classic/errors.js"() {
+    init_core2();
+    init_core2();
+    init_util();
+    _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+    initializer2 = (inst, issues) => {
+      $ZodError.init(inst, issues);
+      inst.name = "ZodError";
+      const proto = Object.getPrototypeOf(inst);
+      if (_installedErrorProtos.has(proto))
+        return;
+      _installedErrorProtos.add(proto);
+      _lazyMethod(proto, "format", (self) => (mapper) => formatError(self, mapper));
+      _lazyMethod(proto, "flatten", (self) => (mapper) => flattenError(self, mapper));
+      _lazyMethod(proto, "addIssue", (self) => (issue2) => {
+        self.issues.push(issue2);
+        self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+      });
+      _lazyMethod(proto, "addIssues", (self) => (issues2) => {
+        self.issues.push(...issues2);
+        self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+      });
+      Object.defineProperty(proto, "isEmpty", {
+        configurable: true,
+        enumerable: false,
+        get() {
+          return this.issues.length === 0;
+        }
+      });
+    };
+    ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0, {
+      Parent: Error
+    });
+  }
+});
+
+// node_modules/zod/v4/classic/parse.js
+var parse2, parseAsync2, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync;
+var init_parse2 = __esm({
+  "node_modules/zod/v4/classic/parse.js"() {
+    init_core2();
+    init_errors2();
+    init_core2();
+    parse2 = /* @__PURE__ */ _parse(ZodRealError);
+    parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
+    safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
+    safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
+    encode = /* @__PURE__ */ _encode(ZodRealError);
+    decode = /* @__PURE__ */ _decode(ZodRealError);
+    encodeAsync = /* @__PURE__ */ _encodeAsync(ZodRealError);
+    decodeAsync = /* @__PURE__ */ _decodeAsync(ZodRealError);
+    safeEncode = /* @__PURE__ */ _safeEncode(ZodRealError);
+    safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
+    safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
+    safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
+  }
+});
+
+// node_modules/zod/v4/classic/schemas.js
+var schemas_exports2 = {};
+__export(schemas_exports2, {
+  ZodAny: () => ZodAny,
+  ZodArray: () => ZodArray,
+  ZodBase64: () => ZodBase64,
+  ZodBase64URL: () => ZodBase64URL,
+  ZodBigInt: () => ZodBigInt,
+  ZodBigIntFormat: () => ZodBigIntFormat,
+  ZodBoolean: () => ZodBoolean,
+  ZodCIDRv4: () => ZodCIDRv4,
+  ZodCIDRv6: () => ZodCIDRv6,
+  ZodCUID: () => ZodCUID,
+  ZodCUID2: () => ZodCUID2,
+  ZodCatch: () => ZodCatch,
+  ZodCodec: () => ZodCodec,
+  ZodCreditCard: () => ZodCreditCard,
+  ZodCustom: () => ZodCustom,
+  ZodCustomStringFormat: () => ZodCustomStringFormat,
+  ZodDate: () => ZodDate,
+  ZodDefault: () => ZodDefault,
+  ZodDiscriminatedUnion: () => ZodDiscriminatedUnion,
+  ZodE164: () => ZodE164,
+  ZodEmail: () => ZodEmail,
+  ZodEmoji: () => ZodEmoji,
+  ZodEnum: () => ZodEnum,
+  ZodExactOptional: () => ZodExactOptional,
+  ZodFile: () => ZodFile,
+  ZodFunction: () => ZodFunction,
+  ZodGUID: () => ZodGUID,
+  ZodIBAN: () => ZodIBAN,
+  ZodIPv4: () => ZodIPv4,
+  ZodIPv6: () => ZodIPv6,
+  ZodISODate: () => ZodISODate,
+  ZodISODateTime: () => ZodISODateTime,
+  ZodISODuration: () => ZodISODuration,
+  ZodISOTime: () => ZodISOTime,
+  ZodInstanceOf: () => ZodInstanceOf,
+  ZodIntersection: () => ZodIntersection,
+  ZodJWT: () => ZodJWT,
+  ZodKSUID: () => ZodKSUID,
+  ZodLazy: () => ZodLazy,
+  ZodLiteral: () => ZodLiteral,
+  ZodMAC: () => ZodMAC,
+  ZodMap: () => ZodMap,
+  ZodNaN: () => ZodNaN,
+  ZodNanoID: () => ZodNanoID,
+  ZodNever: () => ZodNever,
+  ZodNonOptional: () => ZodNonOptional,
+  ZodNull: () => ZodNull,
+  ZodNullable: () => ZodNullable,
+  ZodNumber: () => ZodNumber,
+  ZodNumberFormat: () => ZodNumberFormat,
+  ZodObject: () => ZodObject,
+  ZodOptional: () => ZodOptional,
+  ZodPipe: () => ZodPipe,
+  ZodPrefault: () => ZodPrefault,
+  ZodPreprocess: () => ZodPreprocess,
+  ZodPromise: () => ZodPromise,
+  ZodReadonly: () => ZodReadonly,
+  ZodRecord: () => ZodRecord,
+  ZodSet: () => ZodSet,
+  ZodString: () => ZodString,
+  ZodStringFormat: () => ZodStringFormat,
+  ZodSuccess: () => ZodSuccess,
+  ZodSymbol: () => ZodSymbol,
+  ZodTemplateLiteral: () => ZodTemplateLiteral,
+  ZodTransform: () => ZodTransform,
+  ZodTuple: () => ZodTuple,
+  ZodType: () => ZodType,
+  ZodULID: () => ZodULID,
+  ZodURL: () => ZodURL,
+  ZodUUID: () => ZodUUID,
+  ZodUndefined: () => ZodUndefined,
+  ZodUnion: () => ZodUnion,
+  ZodUnknown: () => ZodUnknown,
+  ZodVoid: () => ZodVoid,
+  ZodXID: () => ZodXID,
+  ZodXor: () => ZodXor,
+  _ZodString: () => _ZodString,
+  _default: () => _default,
+  _function: () => _function,
+  any: () => any,
+  array: () => array,
+  base64: () => base642,
+  base64url: () => base64url2,
+  bigint: () => bigint2,
+  boolean: () => boolean2,
+  catch: () => _catch,
+  check: () => check,
+  cidrv4: () => cidrv42,
+  cidrv6: () => cidrv62,
+  codec: () => codec,
+  creditCard: () => creditCard2,
+  cuid: () => cuid3,
+  cuid2: () => cuid22,
+  currencyCode: () => currencyCode2,
+  custom: () => custom,
+  date: () => date2,
+  describe: () => describe2,
+  discriminatedUnion: () => discriminatedUnion,
+  e164: () => e1642,
+  email: () => email2,
+  emoji: () => emoji2,
+  enum: () => _enum,
+  exactOptional: () => exactOptional,
+  file: () => file,
+  float32: () => float32,
+  float64: () => float64,
+  function: () => _function,
+  guid: () => guid2,
+  hash: () => hash,
+  hex: () => hex2,
+  hostname: () => hostname2,
+  httpUrl: () => httpUrl,
+  iban: () => iban2,
+  instanceof: () => _instanceof,
+  int: () => int,
+  int32: () => int32,
+  int64: () => int64,
+  intersection: () => intersection,
+  invertCodec: () => invertCodec,
+  ipv4: () => ipv42,
+  ipv6: () => ipv62,
+  json: () => json,
+  jwt: () => jwt,
+  keyof: () => keyof,
+  ksuid: () => ksuid2,
+  lazy: () => lazy,
+  literal: () => literal,
+  looseObject: () => looseObject,
+  looseRecord: () => looseRecord,
+  mac: () => mac2,
+  map: () => map,
+  meta: () => meta2,
+  nan: () => nan,
+  nanoid: () => nanoid2,
+  nativeEnum: () => nativeEnum,
+  never: () => never,
+  nonoptional: () => nonoptional,
+  null: () => _null3,
+  nullable: () => nullable,
+  nullish: () => nullish2,
+  number: () => number2,
+  object: () => object,
+  optional: () => optional,
+  partialRecord: () => partialRecord,
+  pipe: () => pipe,
+  prefault: () => prefault,
+  preprocess: () => preprocess,
+  promise: () => promise,
+  readonly: () => readonly,
+  record: () => record,
+  refine: () => refine,
+  set: () => set,
+  strictObject: () => strictObject,
+  string: () => string2,
+  stringFormat: () => stringFormat,
+  stringbool: () => stringbool,
+  success: () => success,
+  superRefine: () => superRefine,
+  symbol: () => symbol,
+  templateLiteral: () => templateLiteral,
+  transform: () => transform,
+  tuple: () => tuple,
+  uint32: () => uint32,
+  uint64: () => uint64,
+  ulid: () => ulid2,
+  undefined: () => _undefined3,
+  union: () => union,
+  unknown: () => unknown,
+  url: () => url,
+  uuid: () => uuid2,
+  uuidv4: () => uuidv4,
+  uuidv6: () => uuidv6,
+  uuidv7: () => uuidv7,
+  void: () => _void2,
+  xid: () => xid2,
+  xor: () => xor
+});
+function _ensureDefaultLocale() {
+  if (!globalConfig.localeError)
+    config(en_default());
+}
+function _ensureDefaultMemoizer() {
+  if (!globalConfig.memoizer)
+    config({ memoizer: memoizer() });
+}
+function string2(params) {
+  return _string(ZodString, params);
+}
+function email2(params) {
+  return _email(ZodEmail, params);
+}
+function guid2(params) {
+  return _guid(ZodGUID, params);
+}
+function uuid2(params) {
+  return _uuid(ZodUUID, params);
+}
+function uuidv4(params) {
+  return _uuidv4(ZodUUID, params);
+}
+function uuidv6(params) {
+  return _uuidv6(ZodUUID, params);
+}
+function uuidv7(params) {
+  return _uuidv7(ZodUUID, params);
+}
+function url(params) {
+  return _url(ZodURL, params);
+}
+function httpUrl(params) {
+  return _url(ZodURL, {
+    protocol: httpProtocol,
+    hostname: domain,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function emoji2(params) {
+  return _emoji2(ZodEmoji, params);
+}
+function nanoid2(params) {
+  return _nanoid(ZodNanoID, params);
+}
+function cuid3(params) {
+  return _cuid(ZodCUID, params);
+}
+function cuid22(params) {
+  return _cuid2(ZodCUID2, params);
+}
+function ulid2(params) {
+  return _ulid(ZodULID, params);
+}
+function xid2(params) {
+  return _xid(ZodXID, params);
+}
+function ksuid2(params) {
+  return _ksuid(ZodKSUID, params);
+}
+function ipv42(params) {
+  return _ipv4(ZodIPv4, params);
+}
+function mac2(params) {
+  return _mac(ZodMAC, params);
+}
+function ipv62(params) {
+  return _ipv6(ZodIPv6, params);
+}
+function cidrv42(params) {
+  return _cidrv4(ZodCIDRv4, params);
+}
+function cidrv62(params) {
+  return _cidrv6(ZodCIDRv6, params);
+}
+function base642(params) {
+  return _base64(ZodBase64, params);
+}
+function base64url2(params) {
+  return _base64url(ZodBase64URL, params);
+}
+function e1642(params) {
+  return _e164(ZodE164, params);
+}
+function creditCard2(params) {
+  return _creditCard(ZodCreditCard, params);
+}
+function iban2(params) {
+  return _iban(ZodIBAN, params);
+}
+function jwt(params) {
+  return _jwt(ZodJWT, params);
+}
+function stringFormat(format, fnOrRegex, _params = {}) {
+  return _stringFormat(ZodCustomStringFormat, format, fnOrRegex, _params);
+}
+function hostname2(_params) {
+  return _stringFormat(ZodCustomStringFormat, "hostname", hostname, _params);
+}
+function hex2(_params) {
+  return _stringFormat(ZodCustomStringFormat, "hex", hex, _params);
+}
+function currencyCode2(_params) {
+  return _stringFormat(ZodCustomStringFormat, "currency_code", currencyCode, _params);
+}
+function hash(alg, params) {
+  const enc = params?.enc ?? "hex";
+  const format = `${alg}_${enc}`;
+  const regex = regexes_exports[format];
+  if (!regex)
+    throw new Error(`Unrecognized hash format: ${format}`);
+  return _stringFormat(ZodCustomStringFormat, format, regex, params);
+}
+function number2(params) {
+  return _number(ZodNumber, params);
+}
+function int(params) {
+  return _int(ZodNumberFormat, params);
+}
+function float32(params) {
+  return _float32(ZodNumberFormat, params);
+}
+function float64(params) {
+  return _float64(ZodNumberFormat, params);
+}
+function int32(params) {
+  return _int32(ZodNumberFormat, params);
+}
+function uint32(params) {
+  return _uint32(ZodNumberFormat, params);
+}
+function boolean2(params) {
+  return _boolean(ZodBoolean, params);
+}
+function bigint2(params) {
+  return _bigint(ZodBigInt, params);
+}
+function int64(params) {
+  return _int64(ZodBigIntFormat, params);
+}
+function uint64(params) {
+  return _uint64(ZodBigIntFormat, params);
+}
+function symbol(params) {
+  return _symbol(ZodSymbol, params);
+}
+function _undefined3(params) {
+  return _undefined2(ZodUndefined, params);
+}
+function _null3(params) {
+  return _null2(ZodNull, params);
+}
+function any() {
+  return _any(ZodAny);
+}
+function unknown() {
+  return _unknown(ZodUnknown);
+}
+function never(params) {
+  return _never(ZodNever, params);
+}
+function _void2(params) {
+  return _void(ZodVoid, params);
+}
+function date2(params) {
+  return _date(ZodDate, params);
+}
+function array(element, params) {
+  return _array(ZodArray, element, params);
+}
+function keyof(schema) {
+  const shape = schema._zod.def.shape;
+  return _enum(Object.keys(shape));
+}
+function object(shape, params) {
+  const def = {
+    type: "object",
+    shape: shape ?? {},
+    ...util_exports.normalizeParams(params)
+  };
+  return new ZodObject(def);
+}
+function strictObject(shape, params) {
+  return new ZodObject({
+    type: "object",
+    shape,
+    catchall: never(),
+    ...util_exports.normalizeParams(params)
+  });
+}
+function looseObject(shape, params) {
+  return new ZodObject({
+    type: "object",
+    shape,
+    catchall: unknown(),
+    ...util_exports.normalizeParams(params)
+  });
+}
+function union(options, params) {
+  return new ZodUnion({
+    type: "union",
+    options,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function xor(options, params) {
+  return new ZodXor({
+    type: "union",
+    options,
+    inclusive: false,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function discriminatedUnion(discriminator, options, params) {
+  return new ZodDiscriminatedUnion({
+    type: "union",
+    options,
+    discriminator,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function intersection(left, right) {
+  return new ZodIntersection({
+    type: "intersection",
+    left,
+    right
+  });
+}
+function tuple(items, _paramsOrRest, _params) {
+  const hasRest = _paramsOrRest instanceof $ZodType;
+  const params = hasRest ? _params : _paramsOrRest;
+  const rest = hasRest ? _paramsOrRest : null;
+  return new ZodTuple({
+    type: "tuple",
+    items,
+    rest,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function record(keyType, valueType, params) {
+  if (!valueType || !valueType._zod) {
+    return new ZodRecord({
+      type: "record",
+      keyType: string2(),
+      valueType: keyType,
+      ...util_exports.normalizeParams(valueType)
+    });
+  }
+  return new ZodRecord({
+    type: "record",
+    keyType,
+    valueType,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function partialRecord(keyType, valueType, params) {
+  return new ZodRecord({
+    type: "record",
+    keyType,
+    valueType,
+    ...util_exports.normalizeParams(params),
+    partial: true
+  });
+}
+function looseRecord(keyType, valueType, params) {
+  return new ZodRecord({
+    type: "record",
+    keyType,
+    valueType,
+    mode: "loose",
+    ...util_exports.normalizeParams(params)
+  });
+}
+function map(keyType, valueType, params) {
+  return new ZodMap({
+    type: "map",
+    keyType,
+    valueType,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function set(valueType, params) {
+  return new ZodSet({
+    type: "set",
+    valueType,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function _enum(values, params) {
+  const entries = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
+  return new ZodEnum({
+    type: "enum",
+    entries,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function nativeEnum(entries, params) {
+  return new ZodEnum({
+    type: "enum",
+    entries,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function literal(value, params) {
+  return new ZodLiteral({
+    type: "literal",
+    values: Array.isArray(value) ? value : [value],
+    ...util_exports.normalizeParams(params)
+  });
+}
+function file(params) {
+  return _file(ZodFile, params);
+}
+function transform(fn) {
+  return new ZodTransform({
+    type: "transform",
+    transform: fn
+  });
+}
+function optional(innerType) {
+  return new ZodOptional({
+    type: "optional",
+    innerType
+  });
+}
+function exactOptional(innerType) {
+  return new ZodExactOptional({
+    type: "optional",
+    innerType
+  });
+}
+function nullable(innerType) {
+  return new ZodNullable({
+    type: "nullable",
+    innerType
+  });
+}
+function nullish2(innerType) {
+  return optional(nullable(innerType));
+}
+function _default(innerType, defaultValue) {
+  return new ZodDefault({
+    type: "default",
+    innerType,
+    get defaultValue() {
+      return typeof defaultValue === "function" ? defaultValue() : util_exports.shallowClone(defaultValue);
+    }
+  });
+}
+function prefault(innerType, defaultValue) {
+  return new ZodPrefault({
+    type: "prefault",
+    innerType,
+    get defaultValue() {
+      return typeof defaultValue === "function" ? defaultValue() : util_exports.shallowClone(defaultValue);
+    }
+  });
+}
+function nonoptional(innerType, params) {
+  return new ZodNonOptional({
+    type: "nonoptional",
+    innerType,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function success(innerType) {
+  return new ZodSuccess({
+    type: "success",
+    innerType
+  });
+}
+function _catch(innerType, catchValue) {
+  return new ZodCatch({
+    type: "catch",
+    innerType,
+    catchValue: typeof catchValue === "function" ? catchValue : util_exports.constantCatch(catchValue)
+  });
+}
+function nan(params) {
+  return _nan(ZodNaN, params);
+}
+function pipe(in_, out) {
+  return new ZodPipe({
+    type: "pipe",
+    in: in_,
+    out
+    // ...util.normalizeParams(params),
+  });
+}
+function codec(in_, out, params) {
+  return new ZodCodec({
+    type: "pipe",
+    in: in_,
+    out,
+    transform: params.decode,
+    reverseTransform: params.encode
+  });
+}
+function invertCodec(codec2) {
+  const def = codec2._zod.def;
+  return new ZodCodec({
+    type: "pipe",
+    in: def.out,
+    out: def.in,
+    transform: def.reverseTransform,
+    reverseTransform: def.transform
+  });
+}
+function readonly(innerType) {
+  return new ZodReadonly({
+    type: "readonly",
+    innerType
+  });
+}
+function templateLiteral(parts, params) {
+  return new ZodTemplateLiteral({
+    type: "template_literal",
+    parts,
+    ...util_exports.normalizeParams(params)
+  });
+}
+function lazy(getter) {
+  return new ZodLazy({
+    type: "lazy",
+    getter
+  });
+}
+function promise(innerType) {
+  return new ZodPromise({
+    type: "promise",
+    innerType
+  });
+}
+function _function(params) {
+  return new ZodFunction({
+    type: "function",
+    input: Array.isArray(params?.input) ? tuple(params?.input) : params?.input ?? array(unknown()),
+    output: params?.output ?? unknown()
+  });
+}
+function check(fn) {
+  const ch = new $ZodCheck({
+    check: "custom"
+    // ...util.normalizeParams(params),
+  });
+  ch._zod.check = fn;
+  return ch;
+}
+function custom(fn, _params) {
+  return _custom(ZodCustom, fn ?? (() => true), _params);
+}
+function refine(fn, _params = {}) {
+  return _refine(ZodCustom, fn, _params);
+}
+function superRefine(fn, params) {
+  return _superRefine(fn, params);
+}
+function _instanceof(cls, params = {}) {
+  const inst = new ZodInstanceOf({
+    type: "custom",
+    check: "custom",
+    fn: (data) => data instanceof cls,
+    abort: true,
+    ...util_exports.normalizeParams(params)
+  });
+  inst._zod.bag.Class = cls;
+  inst._zod.check = (payload) => {
+    if (!(payload.value instanceof cls)) {
+      payload.issues.push({
+        code: "invalid_type",
+        expected: cls.name,
+        input: payload.value,
+        inst,
+        path: [...inst._zod.def.path ?? []]
+      });
+    }
+  };
+  return inst;
+}
+function json(params) {
+  const jsonSchema = lazy(() => {
+    return union([string2(params), number2(), boolean2(), _null3(), array(jsonSchema), record(string2(), jsonSchema)]);
+  });
+  return jsonSchema;
+}
+function preprocess(fn, schema) {
+  return new ZodPreprocess({
+    type: "pipe",
+    in: transform(fn),
+    out: schema
+  });
+}
+var ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodMAC, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodCreditCard, ZodIBAN, ZodJWT, ZodCustomStringFormat, ZodNumber, ZodNumberFormat, ZodBoolean, ZodBigInt, ZodBigIntFormat, ZodSymbol, ZodUndefined, ZodNull, ZodAny, ZodUnknown, ZodNever, ZodVoid, ZodDate, ZodArray, ZodObject, ZodUnion, ZodXor, ZodDiscriminatedUnion, ZodIntersection, ZodTuple, ZodRecord, ZodMap, ZodSet, ZodEnum, ZodLiteral, ZodFile, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodSuccess, ZodCatch, ZodNaN, ZodPipe, ZodCodec, ZodPreprocess, ZodReadonly, ZodTemplateLiteral, ZodLazy, ZodPromise, ZodFunction, ZodCustom, describe2, meta2, ZodInstanceOf, stringbool;
+var init_schemas2 = __esm({
+  "node_modules/zod/v4/classic/schemas.js"() {
+    init_core2();
+    init_core2();
+    init_json_schema_processors();
+    init_regexes();
+    init_to_json_schema();
+    init_en();
+    init_checks2();
+    init_parse2();
+    ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
+      _ensureDefaultLocale();
+      $ZodType.init(inst, def);
+      inst.def = def;
+      inst.type = def.type;
+      return inst;
+    }, {
+      check(...chks) {
+        const def = this.def;
+        return this.clone(util_exports.mergeDefs(def, {
+          checks: [
+            ...def.checks ?? [],
+            ...chks.map((ch) => typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch)
+          ]
+        }), { parent: true });
+      },
+      with(...chks) {
+        return this.check(...chks);
+      },
+      clone(def, params) {
+        return clone(this, def, params);
+      },
+      brand() {
+        return this;
+      },
+      register(reg, meta3) {
+        reg.add(this, meta3);
+        return this;
+      },
+      refine(check2, params) {
+        return this.check(refine(check2, params));
+      },
+      superRefine(refinement, params) {
+        return this.check(superRefine(refinement, params));
+      },
+      overwrite(fn) {
+        return this.check(_overwrite(fn));
+      },
+      optional() {
+        return optional(this);
+      },
+      exactOptional() {
+        return exactOptional(this);
+      },
+      nullable() {
+        return nullable(this);
+      },
+      nullish() {
+        return optional(nullable(this));
+      },
+      nonoptional(params) {
+        return nonoptional(this, params);
+      },
+      array() {
+        return array(this);
+      },
+      or(arg) {
+        return union([this, arg]);
+      },
+      and(arg) {
+        return intersection(this, arg);
+      },
+      transform(tx) {
+        return pipe(this, transform(tx));
+      },
+      default(d) {
+        return _default(this, d);
+      },
+      prefault(d) {
+        return prefault(this, d);
+      },
+      catch(params) {
+        return _catch(this, params);
+      },
+      pipe(target) {
+        return pipe(this, target);
+      },
+      readonly() {
+        return readonly(this);
+      },
+      describe(description) {
+        const cl = this.clone();
+        globalRegistry.add(cl, { description });
+        return cl;
+      },
+      meta(...args) {
+        if (args.length === 0)
+          return globalRegistry.get(this);
+        const cl = this.clone();
+        globalRegistry.add(cl, args[0]);
+        return cl;
+      },
+      isOptional() {
+        return this.safeParse(void 0).success;
+      },
+      isNullable() {
+        return this.safeParse(null).success;
+      },
+      apply(fn, ...args) {
+        return args.length === 0 ? fn(this) : fn(this, ...args);
+      },
+      // Overrides core's `~standard` to add `jsonSchema`. Must stay a prototype entry: redefining it per instance demotes instances to dictionary mode.
+      get "~standard"() {
+        return util_exports.hide(this, "~standard", {
+          ...standardProps(this),
+          jsonSchema: {
+            input: createStandardJSONSchemaMethod(this, "input"),
+            output: createStandardJSONSchemaMethod(this, "output")
+          }
+        });
+      },
+      set "~standard"(value) {
+        util_exports.own(this, "~standard", value);
+      },
+      parse: function _parse2(data, params) {
+        return parse2(this, data, params, { callee: _parse2 });
+      },
+      parseAsync: async function _parseAsync2(data, params) {
+        return await parseAsync2(this, data, params, { callee: _parseAsync2 });
+      },
+      safeParse(data, params) {
+        return safeParse(this, data, params);
+      },
+      async safeParseAsync(data, params) {
+        return safeParseAsync(this, data, params);
+      },
+      // `spa` is an alias: same function object as `safeParseAsync`, as before.
+      get spa() {
+        return this?.safeParseAsync;
+      },
+      set spa(value) {
+        util_exports.own(this, "spa", value);
+      },
+      validate(data, params) {
+        return validate(this, data, params);
+      },
+      validateAsync(data, params) {
+        return validateAsync(this, data, params);
+      },
+      encode: function _encode2(data, params) {
+        return encode(this, data, params, { callee: _encode2 });
+      },
+      decode: function _decode2(data, params) {
+        return decode(this, data, params, { callee: _decode2 });
+      },
+      encodeAsync: async function _encodeAsync2(data, params) {
+        return await encodeAsync(this, data, params, { callee: _encodeAsync2 });
+      },
+      decodeAsync: async function _decodeAsync2(data, params) {
+        return await decodeAsync(this, data, params, { callee: _decodeAsync2 });
+      },
+      safeEncode(data, params) {
+        return safeEncode(this, data, params);
+      },
+      safeDecode(data, params) {
+        return safeDecode(this, data, params);
+      },
+      async safeEncodeAsync(data, params) {
+        return safeEncodeAsync(this, data, params);
+      },
+      async safeDecodeAsync(data, params) {
+        return safeDecodeAsync(this, data, params);
+      },
+      toJSONSchema(params) {
+        return createToJSONSchemaMethod(this, {})(params);
+      },
+      // Reads through to the registry on every access, so it must not cache.
+      get description() {
+        return globalRegistry.get(this)?.description;
+      },
+      // No setter: `schema._def = x` throws, as it did when `_def` was a non-writable own property.
+      get _def() {
+        return this._zod.def;
+      }
+    });
+    _ZodString = /* @__PURE__ */ $constructor(
+      "_ZodString",
+      (inst, def) => {
+        $ZodString.init(inst, def);
+        ZodType.init(inst, def);
+        inst._zod.processJSONSchema = (ctx, json2, params) => stringProcessor(inst, ctx, json2, params);
+      },
+      /* @__PURE__ */ util_exports.derived({
+        format: (inst) => aggregateChecks(inst).format ?? null,
+        minLength: (inst) => aggregateChecks(inst).minimum ?? null,
+        maxLength: (inst) => aggregateChecks(inst).maximum ?? null
+      }, {
+        regex(...args) {
+          return this.check(_regex(...args));
+        },
+        includes(...args) {
+          return this.check(_includes(...args));
+        },
+        startsWith(...args) {
+          return this.check(_startsWith(...args));
+        },
+        endsWith(...args) {
+          return this.check(_endsWith(...args));
+        },
+        min(...args) {
+          return this.check(_minLength(...args));
+        },
+        max(...args) {
+          return this.check(_maxLength(...args));
+        },
+        length(...args) {
+          return this.check(_length(...args));
+        },
+        nonempty(...args) {
+          return this.check(_minLength(1, ...args));
+        },
+        lowercase(params) {
+          return this.check(_lowercase(params));
+        },
+        uppercase(params) {
+          return this.check(_uppercase(params));
+        },
+        trim() {
+          return this.check(_trim());
+        },
+        normalize(...args) {
+          return this.check(_normalize(...args));
+        },
+        toLowerCase() {
+          return this.check(_toLowerCase());
+        },
+        toUpperCase() {
+          return this.check(_toUpperCase());
+        },
+        slugify() {
+          return this.check(_slugify());
+        }
+      })
+    );
+    ZodString = /* @__PURE__ */ $constructor("ZodString", (inst, def) => {
+      $ZodString.init(inst, def);
+      _ZodString.init(inst, def);
+    }, {
+      email(params) {
+        return this.check(_email(ZodEmail, params));
+      },
+      url(params) {
+        return this.check(_url(ZodURL, params));
+      },
+      jwt(params) {
+        return this.check(_jwt(ZodJWT, params));
+      },
+      emoji(params) {
+        return this.check(_emoji2(ZodEmoji, params));
+      },
+      guid(params) {
+        return this.check(_guid(ZodGUID, params));
+      },
+      uuid(params) {
+        return this.check(_uuid(ZodUUID, params));
+      },
+      uuidv4(params) {
+        return this.check(_uuidv4(ZodUUID, params));
+      },
+      uuidv6(params) {
+        return this.check(_uuidv6(ZodUUID, params));
+      },
+      uuidv7(params) {
+        return this.check(_uuidv7(ZodUUID, params));
+      },
+      nanoid(params) {
+        return this.check(_nanoid(ZodNanoID, params));
+      },
+      cuid(params) {
+        return this.check(_cuid(ZodCUID, params));
+      },
+      cuid2(params) {
+        return this.check(_cuid2(ZodCUID2, params));
+      },
+      ulid(params) {
+        return this.check(_ulid(ZodULID, params));
+      },
+      base64(params) {
+        return this.check(_base64(ZodBase64, params));
+      },
+      base64url(params) {
+        return this.check(_base64url(ZodBase64URL, params));
+      },
+      xid(params) {
+        return this.check(_xid(ZodXID, params));
+      },
+      ksuid(params) {
+        return this.check(_ksuid(ZodKSUID, params));
+      },
+      ipv4(params) {
+        return this.check(_ipv4(ZodIPv4, params));
+      },
+      ipv6(params) {
+        return this.check(_ipv6(ZodIPv6, params));
+      },
+      cidrv4(params) {
+        return this.check(_cidrv4(ZodCIDRv4, params));
+      },
+      cidrv6(params) {
+        return this.check(_cidrv6(ZodCIDRv6, params));
+      },
+      e164(params) {
+        return this.check(_e164(ZodE164, params));
+      },
+      datetime(params) {
+        return this.check(_isoDateTime(ZodISODateTime, params));
+      },
+      date(params) {
+        return this.check(_isoDate(ZodISODate, params));
+      },
+      time(params) {
+        return this.check(_isoTime(ZodISOTime, params));
+      },
+      duration(params) {
+        return this.check(_isoDuration(ZodISODuration, params));
+      }
+    });
+    ZodStringFormat = /* @__PURE__ */ $constructor("ZodStringFormat", (inst, def) => {
+      $ZodStringFormat.init(inst, def);
+      _ZodString.init(inst, def);
+    });
+    ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
+      $ZodISODateTime.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodISODate = /* @__PURE__ */ $constructor("ZodISODate", (inst, def) => {
+      $ZodISODate.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodISOTime = /* @__PURE__ */ $constructor("ZodISOTime", (inst, def) => {
+      $ZodISOTime.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodISODuration = /* @__PURE__ */ $constructor("ZodISODuration", (inst, def) => {
+      $ZodISODuration.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodEmail = /* @__PURE__ */ $constructor("ZodEmail", (inst, def) => {
+      $ZodEmail.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodGUID = /* @__PURE__ */ $constructor("ZodGUID", (inst, def) => {
+      $ZodGUID.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
+      $ZodUUID.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
+      $ZodURL.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodEmoji = /* @__PURE__ */ $constructor("ZodEmoji", (inst, def) => {
+      $ZodEmoji.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodNanoID = /* @__PURE__ */ $constructor("ZodNanoID", (inst, def) => {
+      $ZodNanoID.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodCUID = /* @__PURE__ */ $constructor("ZodCUID", (inst, def) => {
+      $ZodCUID.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodCUID2 = /* @__PURE__ */ $constructor("ZodCUID2", (inst, def) => {
+      $ZodCUID2.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodULID = /* @__PURE__ */ $constructor("ZodULID", (inst, def) => {
+      $ZodULID.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodXID = /* @__PURE__ */ $constructor("ZodXID", (inst, def) => {
+      $ZodXID.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodKSUID = /* @__PURE__ */ $constructor("ZodKSUID", (inst, def) => {
+      $ZodKSUID.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodIPv4 = /* @__PURE__ */ $constructor("ZodIPv4", (inst, def) => {
+      $ZodIPv4.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodMAC = /* @__PURE__ */ $constructor("ZodMAC", (inst, def) => {
+      $ZodMAC.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodIPv6 = /* @__PURE__ */ $constructor("ZodIPv6", (inst, def) => {
+      $ZodIPv6.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodCIDRv4 = /* @__PURE__ */ $constructor("ZodCIDRv4", (inst, def) => {
+      $ZodCIDRv4.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodCIDRv6 = /* @__PURE__ */ $constructor("ZodCIDRv6", (inst, def) => {
+      $ZodCIDRv6.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodBase64 = /* @__PURE__ */ $constructor("ZodBase64", (inst, def) => {
+      $ZodBase64.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodBase64URL = /* @__PURE__ */ $constructor("ZodBase64URL", (inst, def) => {
+      $ZodBase64URL.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodE164 = /* @__PURE__ */ $constructor("ZodE164", (inst, def) => {
+      $ZodE164.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodCreditCard = /* @__PURE__ */ $constructor("ZodCreditCard", (inst, def) => {
+      $ZodCreditCard.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodIBAN = /* @__PURE__ */ $constructor("ZodIBAN", (inst, def) => {
+      $ZodIBAN.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodJWT = /* @__PURE__ */ $constructor("ZodJWT", (inst, def) => {
+      $ZodJWT.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodCustomStringFormat = /* @__PURE__ */ $constructor("ZodCustomStringFormat", (inst, def) => {
+      $ZodCustomStringFormat.init(inst, def);
+      ZodStringFormat.init(inst, def);
+    });
+    ZodNumber = /* @__PURE__ */ $constructor(
+      "ZodNumber",
+      (inst, def) => {
+        $ZodNumber.init(inst, def);
+        ZodType.init(inst, def);
+        inst._zod.processJSONSchema = (ctx, json2, params) => numberProcessor(inst, ctx, json2, params);
+        inst.isFinite = true;
+      },
+      /* @__PURE__ */ util_exports.derived({
+        minValue: (inst) => {
+          const { minimum, exclusiveMinimum } = aggregateChecks(inst);
+          return Math.max(minimum ?? Number.NEGATIVE_INFINITY, exclusiveMinimum ?? Number.NEGATIVE_INFINITY);
+        },
+        maxValue: (inst) => {
+          const { maximum, exclusiveMaximum } = aggregateChecks(inst);
+          return Math.min(maximum ?? Number.POSITIVE_INFINITY, exclusiveMaximum ?? Number.POSITIVE_INFINITY);
+        },
+        isInt: (inst) => {
+          const { isInt, multipleOf } = aggregateChecks(inst);
+          return !!isInt || !!multipleOf?.some(Number.isSafeInteger);
+        },
+        format: (inst) => aggregateChecks(inst).format ?? null
+      }, {
+        gt(value, params) {
+          return this.check(_gt(value, params));
+        },
+        gte(value, params) {
+          return this.check(_gte(value, params));
+        },
+        min(value, params) {
+          return this.check(_gte(value, params));
+        },
+        lt(value, params) {
+          return this.check(_lt(value, params));
+        },
+        lte(value, params) {
+          return this.check(_lte(value, params));
+        },
+        max(value, params) {
+          return this.check(_lte(value, params));
+        },
+        int(params) {
+          return this.check(int(params));
+        },
+        safe(params) {
+          return this.check(int(params));
+        },
+        positive(params) {
+          return this.check(_gt(0, params));
+        },
+        nonnegative(params) {
+          return this.check(_gte(0, params));
+        },
+        negative(params) {
+          return this.check(_lt(0, params));
+        },
+        nonpositive(params) {
+          return this.check(_lte(0, params));
+        },
+        multipleOf(value, params) {
+          return this.check(_multipleOf(value, params));
+        },
+        step(value, params) {
+          return this.check(_multipleOf(value, params));
+        },
+        finite() {
+          return this;
+        }
+      })
+    );
+    ZodNumberFormat = /* @__PURE__ */ $constructor("ZodNumberFormat", (inst, def) => {
+      $ZodNumberFormat.init(inst, def);
+      ZodNumber.init(inst, def);
+    });
+    ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
+      $ZodBoolean.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => booleanProcessor(inst, ctx, json2, params);
+    });
+    ZodBigInt = /* @__PURE__ */ $constructor(
+      "ZodBigInt",
+      (inst, def) => {
+        $ZodBigInt.init(inst, def);
+        ZodType.init(inst, def);
+        inst._zod.processJSONSchema = (ctx, json2, params) => bigintProcessor(inst, ctx, json2, params);
+      },
+      /* @__PURE__ */ util_exports.derived({
+        minValue: (inst) => aggregateChecks(inst).minimum ?? null,
+        maxValue: (inst) => aggregateChecks(inst).maximum ?? null,
+        format: (inst) => aggregateChecks(inst).format ?? null
+      }, {
+        gte(value, params) {
+          return this.check(_gte(value, params));
+        },
+        min(value, params) {
+          return this.check(_gte(value, params));
+        },
+        gt(value, params) {
+          return this.check(_gt(value, params));
+        },
+        lt(value, params) {
+          return this.check(_lt(value, params));
+        },
+        lte(value, params) {
+          return this.check(_lte(value, params));
+        },
+        max(value, params) {
+          return this.check(_lte(value, params));
+        },
+        positive(params) {
+          return this.check(_gt(BigInt(0), params));
+        },
+        negative(params) {
+          return this.check(_lt(BigInt(0), params));
+        },
+        nonpositive(params) {
+          return this.check(_lte(BigInt(0), params));
+        },
+        nonnegative(params) {
+          return this.check(_gte(BigInt(0), params));
+        },
+        multipleOf(value, params) {
+          return this.check(_multipleOf(value, params));
+        }
+      })
+    );
+    ZodBigIntFormat = /* @__PURE__ */ $constructor("ZodBigIntFormat", (inst, def) => {
+      $ZodBigIntFormat.init(inst, def);
+      ZodBigInt.init(inst, def);
+    });
+    ZodSymbol = /* @__PURE__ */ $constructor("ZodSymbol", (inst, def) => {
+      $ZodSymbol.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => symbolProcessor(inst, ctx, json2, params);
+    });
+    ZodUndefined = /* @__PURE__ */ $constructor("ZodUndefined", (inst, def) => {
+      $ZodUndefined.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => undefinedProcessor(inst, ctx, json2, params);
+    });
+    ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
+      $ZodNull.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => nullProcessor(inst, ctx, json2, params);
+    });
+    ZodAny = /* @__PURE__ */ $constructor("ZodAny", (inst, def) => {
+      $ZodAny.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => anyProcessor(inst, ctx, json2, params);
+    });
+    ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
+      $ZodUnknown.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => unknownProcessor(inst, ctx, json2, params);
+    });
+    ZodNever = /* @__PURE__ */ $constructor("ZodNever", (inst, def) => {
+      $ZodNever.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => neverProcessor(inst, ctx, json2, params);
+    });
+    ZodVoid = /* @__PURE__ */ $constructor("ZodVoid", (inst, def) => {
+      $ZodVoid.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => voidProcessor(inst, ctx, json2, params);
+    });
+    ZodDate = /* @__PURE__ */ $constructor(
+      "ZodDate",
+      (inst, def) => {
+        $ZodDate.init(inst, def);
+        ZodType.init(inst, def);
+        inst._zod.processJSONSchema = (ctx, json2, params) => dateProcessor(inst, ctx, json2, params);
+        inst.min = (value, params) => inst.check(_gte(value, params));
+        inst.max = (value, params) => inst.check(_lte(value, params));
+      },
+      /* @__PURE__ */ util_exports.derived({
+        minDate: (inst) => {
+          const { minimum } = aggregateChecks(inst);
+          return minimum ? new Date(minimum) : null;
+        },
+        maxDate: (inst) => {
+          const { maximum } = aggregateChecks(inst);
+          return maximum ? new Date(maximum) : null;
+        }
+      }, {})
+    );
+    ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
+      _ensureDefaultMemoizer();
+      $ZodArray.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => arrayProcessor(inst, ctx, json2, params);
+      inst.element = def.element;
+    }, {
+      min(n, params) {
+        return this.check(_minLength(n, params));
+      },
+      nonempty(params) {
+        return this.check(_minLength(1, params));
+      },
+      max(n, params) {
+        return this.check(_maxLength(n, params));
+      },
+      length(n, params) {
+        return this.check(_length(n, params));
+      },
+      unwrap() {
+        return this.element;
+      }
+    });
+    ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
+      _ensureDefaultMemoizer();
+      $ZodObjectJIT.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => objectProcessor(inst, ctx, json2, params);
+      util_exports.installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+    }, {
+      keyof() {
+        return _enum(Object.keys(this._zod.def.shape));
+      },
+      catchall(catchall) {
+        return this.clone(util_exports.mergeDefs(this._zod.def, { catchall }));
+      },
+      passthrough() {
+        return this.clone(util_exports.mergeDefs(this._zod.def, { catchall: unknown() }));
+      },
+      loose() {
+        return this.clone(util_exports.mergeDefs(this._zod.def, { catchall: unknown() }));
+      },
+      strict() {
+        return this.clone(util_exports.mergeDefs(this._zod.def, { catchall: never() }));
+      },
+      strip() {
+        return this.clone(util_exports.mergeDefs(this._zod.def, { catchall: void 0 }));
+      },
+      extend(incoming) {
+        return util_exports.extend(this, incoming);
+      },
+      safeExtend(incoming) {
+        return util_exports.safeExtend(this, incoming);
+      },
+      merge(other) {
+        return util_exports.merge(this, other);
+      },
+      pick(mask) {
+        return util_exports.pick(this, mask);
+      },
+      omit(mask) {
+        return util_exports.omit(this, mask);
+      },
+      partial(...args) {
+        return util_exports.partial(ZodOptional, this, args[0]);
+      },
+      exactPartial(...args) {
+        return util_exports.partial(ZodExactOptional, this, args[0], "exactPartial");
+      },
+      required(...args) {
+        return util_exports.required(ZodNonOptional, this, args[0]);
+      }
+    });
+    ZodUnion = /* @__PURE__ */ $constructor("ZodUnion", (inst, def) => {
+      $ZodUnion.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => unionProcessor(inst, ctx, json2, params);
+      inst.options = def.options;
+    });
+    ZodXor = /* @__PURE__ */ $constructor("ZodXor", (inst, def) => {
+      ZodUnion.init(inst, def);
+      $ZodXor.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => unionProcessor(inst, ctx, json2, params);
+      inst.options = def.options;
+    });
+    ZodDiscriminatedUnion = /* @__PURE__ */ $constructor("ZodDiscriminatedUnion", (inst, def) => {
+      ZodUnion.init(inst, def);
+      $ZodDiscriminatedUnion.init(inst, def);
+    });
+    ZodIntersection = /* @__PURE__ */ $constructor("ZodIntersection", (inst, def) => {
+      $ZodIntersection.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => intersectionProcessor(inst, ctx, json2, params);
+    });
+    ZodTuple = /* @__PURE__ */ $constructor("ZodTuple", (inst, def) => {
+      _ensureDefaultMemoizer();
+      $ZodTuple.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => tupleProcessor(inst, ctx, json2, params);
+    }, {
+      rest(rest) {
+        return this.clone({
+          ...this._zod.def,
+          rest
+        });
+      },
+      partial() {
+        const def = this._zod.def;
+        if (def.checks?.length)
+          throw new Error(".partial() cannot be used on tuple schemas containing refinements");
+        return this.clone({
+          ...def,
+          items: def.items.map((item2) => new ZodOptional({ type: "optional", innerType: item2 }))
+        });
+      }
+    });
+    ZodRecord = /* @__PURE__ */ $constructor("ZodRecord", (inst, def) => {
+      _ensureDefaultMemoizer();
+      $ZodRecord.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => recordProcessor(inst, ctx, json2, params);
+      inst.keyType = def.keyType;
+      inst.valueType = def.valueType;
+    });
+    ZodMap = /* @__PURE__ */ $constructor("ZodMap", (inst, def) => {
+      _ensureDefaultMemoizer();
+      $ZodMap.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => mapProcessor(inst, ctx, json2, params);
+      inst.keyType = def.keyType;
+      inst.valueType = def.valueType;
+      inst.min = (...args) => inst.check(_minSize(...args));
+      inst.nonempty = (params) => inst.check(_minSize(1, params));
+      inst.max = (...args) => inst.check(_maxSize(...args));
+      inst.size = (...args) => inst.check(_size(...args));
+    });
+    ZodSet = /* @__PURE__ */ $constructor("ZodSet", (inst, def) => {
+      _ensureDefaultMemoizer();
+      $ZodSet.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => setProcessor(inst, ctx, json2, params);
+      inst.min = (...args) => inst.check(_minSize(...args));
+      inst.nonempty = (params) => inst.check(_minSize(1, params));
+      inst.max = (...args) => inst.check(_maxSize(...args));
+      inst.size = (...args) => inst.check(_size(...args));
+    });
+    ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
+      $ZodEnum.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => enumProcessor(inst, ctx, json2, params);
+      inst.enum = def.entries;
+      inst.options = [...inst._zod.values];
+      const keys = new Set(Object.keys(def.entries));
+      inst.extract = (values, params) => {
+        const newEntries = {};
+        for (const value of values) {
+          if (keys.has(value)) {
+            newEntries[value] = def.entries[value];
+          } else
+            throw new Error(`Key ${value} not found in enum`);
+        }
+        return new ZodEnum({
+          ...def,
+          checks: [],
+          ...util_exports.normalizeParams(params),
+          entries: newEntries
+        });
+      };
+      inst.exclude = (values, params) => {
+        const newEntries = { ...def.entries };
+        for (const value of values) {
+          if (keys.has(value)) {
+            delete newEntries[value];
+          } else
+            throw new Error(`Key ${value} not found in enum`);
+        }
+        return new ZodEnum({
+          ...def,
+          checks: [],
+          ...util_exports.normalizeParams(params),
+          entries: newEntries
+        });
+      };
+    });
+    ZodLiteral = /* @__PURE__ */ $constructor("ZodLiteral", (inst, def) => {
+      $ZodLiteral.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => literalProcessor(inst, ctx, json2, params);
+      inst.values = new Set(def.values);
+      Object.defineProperty(inst, "value", {
+        get() {
+          if (def.values.length > 1) {
+            throw new Error("This schema contains multiple valid literal values. Use `.values` instead.");
+          }
+          return def.values[0];
+        }
+      });
+    });
+    ZodFile = /* @__PURE__ */ $constructor("ZodFile", (inst, def) => {
+      $ZodFile.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => fileProcessor(inst, ctx, json2, params);
+      inst.min = (size, params) => inst.check(_minSize(size, params));
+      inst.max = (size, params) => inst.check(_maxSize(size, params));
+      inst.mime = (types, params) => inst.check(_mime(Array.isArray(types) ? types : [types], params));
+    });
+    ZodTransform = /* @__PURE__ */ $constructor("ZodTransform", (inst, def) => {
+      _ensureDefaultMemoizer();
+      $ZodTransform.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => transformProcessor(inst, ctx, json2, params);
+      inst._zod.parse = (payload, _ctx) => {
+        if (_ctx.direction === "backward") {
+          throw new $ZodEncodeError(inst.constructor.name);
+        }
+        payload.addIssue = (issue2) => {
+          if (typeof issue2 === "string") {
+            payload.issues.push(util_exports.issue(issue2, payload.value, def));
+          } else {
+            const _issue = issue2;
+            if (_issue.fatal)
+              _issue.continue = false;
+            _issue.code ?? (_issue.code = "custom");
+            if (!("input" in _issue))
+              _issue.input = payload.value;
+            _issue.inst ?? (_issue.inst = inst);
+            payload.issues.push(util_exports.issue(_issue));
+          }
+        };
+        const output = def.transform(payload.value, payload);
+        if (output instanceof Promise) {
+          return output.then((output2) => {
+            payload.value = output2;
+            return payload;
+          });
+        }
+        payload.value = output;
+        return payload;
+      };
+    });
+    ZodOptional = /* @__PURE__ */ $constructor("ZodOptional", (inst, def) => {
+      $ZodOptional.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => optionalProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodExactOptional = /* @__PURE__ */ $constructor("ZodExactOptional", (inst, def) => {
+      $ZodExactOptional.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => optionalProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodNullable = /* @__PURE__ */ $constructor("ZodNullable", (inst, def) => {
+      $ZodNullable.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => nullableProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodDefault = /* @__PURE__ */ $constructor("ZodDefault", (inst, def) => {
+      $ZodDefault.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => defaultProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+      inst.removeDefault = inst.unwrap;
+    });
+    ZodPrefault = /* @__PURE__ */ $constructor("ZodPrefault", (inst, def) => {
+      $ZodPrefault.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => prefaultProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodNonOptional = /* @__PURE__ */ $constructor("ZodNonOptional", (inst, def) => {
+      $ZodNonOptional.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => nonoptionalProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodSuccess = /* @__PURE__ */ $constructor("ZodSuccess", (inst, def) => {
+      $ZodSuccess.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => successProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodCatch = /* @__PURE__ */ $constructor("ZodCatch", (inst, def) => {
+      $ZodCatch.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => catchProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+      inst.removeCatch = inst.unwrap;
+    });
+    ZodNaN = /* @__PURE__ */ $constructor("ZodNaN", (inst, def) => {
+      $ZodNaN.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => nanProcessor(inst, ctx, json2, params);
+    });
+    ZodPipe = /* @__PURE__ */ $constructor("ZodPipe", (inst, def) => {
+      $ZodPipe.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => pipeProcessor(inst, ctx, json2, params);
+      inst.in = def.in;
+      inst.out = def.out;
+    });
+    ZodCodec = /* @__PURE__ */ $constructor("ZodCodec", (inst, def) => {
+      ZodPipe.init(inst, def);
+      $ZodCodec.init(inst, def);
+    });
+    ZodPreprocess = /* @__PURE__ */ $constructor("ZodPreprocess", (inst, def) => {
+      ZodPipe.init(inst, def);
+      $ZodPreprocess.init(inst, def);
+    });
+    ZodReadonly = /* @__PURE__ */ $constructor("ZodReadonly", (inst, def) => {
+      $ZodReadonly.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => readonlyProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodTemplateLiteral = /* @__PURE__ */ $constructor("ZodTemplateLiteral", (inst, def) => {
+      $ZodTemplateLiteral.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => templateLiteralProcessor(inst, ctx, json2, params);
+    });
+    ZodLazy = /* @__PURE__ */ $constructor("ZodLazy", (inst, def) => {
+      $ZodLazy.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => lazyProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.getter();
+    });
+    ZodPromise = /* @__PURE__ */ $constructor("ZodPromise", (inst, def) => {
+      $ZodPromise.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => promiseProcessor(inst, ctx, json2, params);
+      inst.unwrap = () => inst._zod.def.innerType;
+    });
+    ZodFunction = /* @__PURE__ */ $constructor("ZodFunction", (inst, def) => {
+      $ZodFunction.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => functionProcessor(inst, ctx, json2, params);
+    });
+    ZodCustom = /* @__PURE__ */ $constructor("ZodCustom", (inst, def) => {
+      $ZodCustom.init(inst, def);
+      ZodType.init(inst, def);
+      inst._zod.processJSONSchema = (ctx, json2, params) => customProcessor(inst, ctx, json2, params);
+    });
+    describe2 = describe;
+    meta2 = meta;
+    ZodInstanceOf = /* @__PURE__ */ $constructor("ZodInstanceOf", (inst, def) => {
+      ZodCustom.init(inst, def);
+    }, {
+      properties(shape, params) {
+        return this.check(_properties(shape, params));
+      }
+    });
+    stringbool = (...args) => _stringbool({
+      Codec: ZodCodec,
+      Boolean: ZodBoolean,
+      String: ZodString
+    }, ...args);
+  }
+});
+
+// node_modules/zod/v4/classic/compat.js
+var ZodFirstPartyTypeKind;
+var init_compat = __esm({
+  "node_modules/zod/v4/classic/compat.js"() {
+    /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
+    })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
+  }
+});
+
+// node_modules/zod/v4/classic/iso.js
+var iso_exports = {};
+__export(iso_exports, {
+  ZodISODate: () => ZodISODate,
+  ZodISODateTime: () => ZodISODateTime,
+  ZodISODuration: () => ZodISODuration,
+  ZodISOTime: () => ZodISOTime,
+  date: () => date3,
+  datetime: () => datetime2,
+  duration: () => duration2,
+  time: () => time2
+});
+function datetime2(params) {
+  return _isoDateTime(ZodISODateTime, params);
+}
+function date3(params) {
+  return _isoDate(ZodISODate, params);
+}
+function time2(params) {
+  return _isoTime(ZodISOTime, params);
+}
+function duration2(params) {
+  return _isoDuration(ZodISODuration, params);
+}
+var init_iso = __esm({
+  "node_modules/zod/v4/classic/iso.js"() {
+    init_core2();
+    init_schemas2();
+    init_schemas2();
+  }
+});
+
+// node_modules/zod/v4/classic/from-json-schema.js
+function detectVersion(schema, defaultTarget) {
+  const $schema = schema.$schema;
+  if ($schema === "https://json-schema.org/draft/2020-12/schema") {
+    return "draft-2020-12";
+  }
+  if ($schema === "http://json-schema.org/draft-07/schema#") {
+    return "draft-7";
+  }
+  if ($schema === "http://json-schema.org/draft-04/schema#") {
+    return "draft-4";
+  }
+  return defaultTarget ?? "draft-2020-12";
+}
+function applyMinItems(items, minItems) {
+  return items.map((item2, index) => index < minItems ? item2 : item2.optional());
+}
+function decodeJSONPointerSegment(segment) {
+  return segment.replace(/~1/g, "/").replace(/~0/g, "~");
+}
+function resolveRef(ref, ctx) {
+  if (!ref.startsWith("#")) {
+    throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
+  }
+  const path = ref.slice(1).split("/").filter(Boolean);
+  if (path.length === 0) {
+    return ctx.rootSchema;
+  }
+  const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
+  if (path[0] === defsKey) {
+    const key = path[1] === void 0 ? void 0 : decodeJSONPointerSegment(path[1]);
+    if (!key || !ctx.defs[key]) {
+      throw new Error(`Reference not found: ${ref}`);
+    }
+    return ctx.defs[key];
+  }
+  throw new Error(`Reference not found: ${ref}`);
+}
+function checkObjectGuards(objectSchema, guards) {
+  const guard = z.transform((value) => value).check((payload) => {
+    const value = payload.value;
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      return;
+    const keys = Object.getOwnPropertyNames(value);
+    if (guards.minProperties !== void 0 && keys.length < guards.minProperties) {
+      payload.issues.push({
+        origin: "object",
+        code: "too_small",
+        minimum: guards.minProperties,
+        inclusive: true,
+        message: `Too small: expected object to have >=${guards.minProperties} properties`,
+        input: value,
+        inst: objectSchema,
+        continue: true
+      });
+    }
+    if (guards.maxProperties !== void 0 && keys.length > guards.maxProperties) {
+      payload.issues.push({
+        origin: "object",
+        code: "too_big",
+        maximum: guards.maxProperties,
+        inclusive: true,
+        message: `Too big: expected object to have <=${guards.maxProperties} properties`,
+        input: value,
+        inst: objectSchema,
+        continue: true
+      });
+    }
+    if (guards.keySchema) {
+      for (const key of keys) {
+        const result = guards.keySchema.safeParse(key);
+        if (result.success)
+          continue;
+        payload.issues.push({
+          code: "invalid_key",
+          origin: "record",
+          issues: result.error.issues,
+          input: key,
+          path: [key],
+          continue: true
+        });
+      }
+    }
+  });
+  return guard.pipe(objectSchema);
+}
+function canonicalKey(value, seen) {
+  if (value === null)
+    return "z";
+  const type = typeof value;
+  if (type !== "object") {
+    if (type === "number" && Number.isNaN(value))
+      return null;
+    const raw = String(value);
+    return `${type[0]}${raw.length}:${raw}`;
+  }
+  if (seen.has(value))
+    return null;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const parts2 = [];
+      for (const item2 of value) {
+        const key = canonicalKey(item2, seen);
+        if (key === null)
+          return null;
+        parts2.push(key);
+      }
+      return `a${parts2.length}:[${parts2.join(",")}]`;
+    }
+    const keys = Object.keys(value).sort();
+    const parts = [];
+    for (const k of keys) {
+      const key = canonicalKey(value[k], seen);
+      if (key === null)
+        return null;
+      parts.push(`${k.length}:${k}=${key}`);
+    }
+    return `o${parts.length}:{${parts.join(",")}}`;
+  } finally {
+    seen.delete(value);
+  }
+}
+function containsRef(value) {
+  if (typeof value !== "object" || value === null)
+    return false;
+  if (Array.isArray(value))
+    return value.some(containsRef);
+  if (typeof value.$ref === "string")
+    return true;
+  return Object.entries(value).some(([key, sub]) => {
+    if (SCHEMA_KEYWORDS.has(key))
+      return containsRef(sub);
+    if (!SCHEMA_MAP_KEYWORDS.has(key) || typeof sub !== "object" || sub === null)
+      return false;
+    return Object.values(sub).some(containsRef);
+  });
+}
+function plural(n) {
+  return n === 1 ? "element" : "elements";
+}
+function checkArrayGuards(arraySchema, guards) {
+  const guard = z.transform((value) => value).check((payload) => {
+    const items = payload.value;
+    if (!Array.isArray(items))
+      return;
+    if (guards.uniqueItems === true) {
+      const firstSeen = /* @__PURE__ */ new Map();
+      for (let i = 0; i < items.length; i++) {
+        const key = canonicalKey(items[i], /* @__PURE__ */ new Set());
+        if (key === null)
+          continue;
+        const first = firstSeen.get(key);
+        if (first === void 0) {
+          firstSeen.set(key, i);
+          continue;
+        }
+        payload.issues.push({
+          code: "custom",
+          message: `Array items must be unique: element at index ${i} duplicates the one at index ${first}`,
+          input: items,
+          path: [i],
+          continue: true
+        });
+      }
+    }
+    if (guards.containsSchema) {
+      const minContains = guards.minContains ?? 1;
+      const ceiling = guards.maxContains !== void 0 ? guards.maxContains + 1 : Number.POSITIVE_INFINITY;
+      let matches2 = 0;
+      for (const item2 of items) {
+        if (guards.containsSchema.safeParse(item2).success && ++matches2 >= ceiling)
+          break;
+      }
+      if (matches2 < minContains) {
+        payload.issues.push({
+          code: "custom",
+          message: `Array must contain at least ${minContains} matching ${plural(minContains)}; found ${matches2}`,
+          input: items,
+          continue: true
+        });
+      }
+      if (guards.maxContains !== void 0 && matches2 > guards.maxContains) {
+        payload.issues.push({
+          code: "custom",
+          message: `Array must contain at most ${guards.maxContains} matching ${plural(guards.maxContains)}`,
+          input: items,
+          continue: true
+        });
+      }
+    }
+  });
+  return guard.pipe(arraySchema);
+}
+function getTupleRest(restSchema, ctx) {
+  if (restSchema === false) {
+    return void 0;
+  }
+  if (restSchema === void 0 || restSchema === true) {
+    return z.any();
+  }
+  return convertSchema(restSchema, ctx);
+}
+function convertBaseSchema(schema, ctx) {
+  if (schema.not !== void 0) {
+    if (typeof schema.not === "object" && Object.keys(schema.not).length === 0) {
+      return z.never();
+    }
+    throw new Error("not is not supported in Zod (except { not: {} } for never)");
+  }
+  if (schema.unevaluatedItems !== void 0) {
+    throw new Error("unevaluatedItems is not supported");
+  }
+  if (schema.unevaluatedProperties !== void 0) {
+    throw new Error("unevaluatedProperties is not supported");
+  }
+  if (schema.if !== void 0 || schema.then !== void 0 || schema.else !== void 0) {
+    throw new Error("Conditional schemas (if/then/else) are not supported");
+  }
+  if (schema.dependentSchemas !== void 0 || schema.dependentRequired !== void 0) {
+    throw new Error("dependentSchemas and dependentRequired are not supported");
+  }
+  if (schema.$ref) {
+    const refPath = schema.$ref;
+    if (ctx.refs.has(refPath)) {
+      return ctx.refs.get(refPath);
+    }
+    if (ctx.processing.has(refPath)) {
+      return z.lazy(() => {
+        if (!ctx.refs.has(refPath)) {
+          throw new Error(`Circular reference not resolved: ${refPath}`);
+        }
+        return ctx.refs.get(refPath);
+      });
+    }
+    ctx.processing.add(refPath);
+    const resolved = resolveRef(refPath, ctx);
+    const zodSchema2 = convertSchema(resolved, ctx);
+    ctx.refs.set(refPath, zodSchema2);
+    ctx.processing.delete(refPath);
+    return zodSchema2;
+  }
+  if (schema.enum !== void 0) {
+    const enumValues = schema.enum;
+    if (ctx.version === "openapi-3.0" && schema.nullable === true && enumValues.length === 1 && enumValues[0] === null) {
+      return z.null();
+    }
+    if (enumValues.length === 0) {
+      return z.never();
+    }
+    if (enumValues.length === 1) {
+      return z.literal(enumValues[0]);
+    }
+    if (enumValues.every((v) => typeof v === "string")) {
+      return z.enum(enumValues);
+    }
+    const literalSchemas = enumValues.map((v) => z.literal(v));
+    if (literalSchemas.length < 2) {
+      return literalSchemas[0];
+    }
+    return z.union([literalSchemas[0], literalSchemas[1], ...literalSchemas.slice(2)]);
+  }
+  if (schema.const !== void 0) {
+    return z.literal(schema.const);
+  }
+  const type = schema.type;
+  if (Array.isArray(type)) {
+    const typeSchemas = type.map((t) => {
+      const typeSchema = { ...schema, type: t };
+      return convertBaseSchema(typeSchema, ctx);
+    });
+    if (typeSchemas.length === 0) {
+      return z.never();
+    }
+    if (typeSchemas.length === 1) {
+      return typeSchemas[0];
+    }
+    return z.union(typeSchemas);
+  }
+  if (!type) {
+    return z.any();
+  }
+  let zodSchema;
+  switch (type) {
+    case "string": {
+      let stringSchema = z.string();
+      if (schema.format) {
+        const format = schema.format;
+        if (format === "email") {
+          stringSchema = stringSchema.check(z.email());
+        } else if (format === "uri" || format === "uri-reference") {
+          stringSchema = stringSchema.check(z.url());
+        } else if (format === "uuid" || format === "guid") {
+          stringSchema = stringSchema.check(z.uuid());
+        } else if (format === "date-time") {
+          stringSchema = stringSchema.check(z.iso.datetime({ offset: true }));
+        } else if (format === "date") {
+          stringSchema = stringSchema.check(z.iso.date());
+        } else if (format === "time") {
+          stringSchema = stringSchema.check(z.regex(fullTime));
+        } else if (format === "duration") {
+          stringSchema = stringSchema.check(z.iso.duration());
+        } else if (format === "hostname") {
+          stringSchema = stringSchema.check(z.hostname());
+        } else if (format === "ipv4") {
+          stringSchema = stringSchema.check(z.ipv4());
+        } else if (format === "ipv6") {
+          stringSchema = stringSchema.check(z.ipv6());
+        } else if (format === "mac") {
+          stringSchema = stringSchema.check(z.mac());
+        } else if (format === "cidr") {
+          stringSchema = stringSchema.check(z.cidrv4());
+        } else if (format === "cidr-v6") {
+          stringSchema = stringSchema.check(z.cidrv6());
+        } else if (format === "base64") {
+          stringSchema = stringSchema.check(z.base64());
+        } else if (format === "base64url") {
+          stringSchema = stringSchema.check(z.base64url());
+        } else if (format === "e164") {
+          stringSchema = stringSchema.check(z.e164());
+        } else if (format === "credit_card") {
+          stringSchema = stringSchema.check(z.creditCard());
+        } else if (format === "iban") {
+          stringSchema = stringSchema.check(z.iban());
+        } else if (format === "jwt") {
+          stringSchema = stringSchema.check(z.jwt());
+        } else if (format === "emoji") {
+          stringSchema = stringSchema.check(z.emoji());
+        } else if (format === "nanoid") {
+          stringSchema = stringSchema.check(z.nanoid());
+        } else if (format === "cuid") {
+          stringSchema = stringSchema.check(z.cuid());
+        } else if (format === "cuid2") {
+          stringSchema = stringSchema.check(z.cuid2());
+        } else if (format === "ulid") {
+          stringSchema = stringSchema.check(z.ulid());
+        } else if (format === "xid") {
+          stringSchema = stringSchema.check(z.xid());
+        } else if (format === "ksuid") {
+          stringSchema = stringSchema.check(z.ksuid());
+        }
+      }
+      if (typeof schema.minLength === "number") {
+        stringSchema = stringSchema.min(schema.minLength);
+      }
+      if (typeof schema.maxLength === "number") {
+        stringSchema = stringSchema.max(schema.maxLength);
+      }
+      if (schema.pattern) {
+        stringSchema = stringSchema.regex(new RegExp(schema.pattern));
+      }
+      zodSchema = stringSchema;
+      break;
+    }
+    case "number":
+    case "integer": {
+      let numberSchema = type === "integer" ? z.number().int() : z.number();
+      if (typeof schema.minimum === "number" && schema.exclusiveMinimum !== true) {
+        numberSchema = numberSchema.min(schema.minimum);
+      }
+      if (typeof schema.maximum === "number" && schema.exclusiveMaximum !== true) {
+        numberSchema = numberSchema.max(schema.maximum);
+      }
+      if (typeof schema.exclusiveMinimum === "number") {
+        numberSchema = numberSchema.gt(schema.exclusiveMinimum);
+      } else if (schema.exclusiveMinimum === true && typeof schema.minimum === "number") {
+        numberSchema = numberSchema.gt(schema.minimum);
+      }
+      if (typeof schema.exclusiveMaximum === "number") {
+        numberSchema = numberSchema.lt(schema.exclusiveMaximum);
+      } else if (schema.exclusiveMaximum === true && typeof schema.maximum === "number") {
+        numberSchema = numberSchema.lt(schema.maximum);
+      }
+      if (typeof schema.multipleOf === "number") {
+        numberSchema = numberSchema.multipleOf(schema.multipleOf);
+      }
+      zodSchema = numberSchema;
+      break;
+    }
+    case "boolean": {
+      zodSchema = z.boolean();
+      break;
+    }
+    case "null": {
+      zodSchema = z.null();
+      break;
+    }
+    case "object": {
+      const shape = {};
+      const properties = schema.properties || {};
+      const requiredSet = new Set(schema.required || []);
+      const additionalSchema = typeof schema.additionalProperties === "object" ? convertSchema(schema.additionalProperties, ctx) : void 0;
+      for (const [key, propSchema] of Object.entries(properties)) {
+        const propZodSchema = convertSchema(propSchema, ctx);
+        assignProp(shape, key, requiredSet.has(key) ? propZodSchema : propZodSchema.optional());
+      }
+      if (schema.patternProperties) {
+        const patternProps = schema.patternProperties;
+        const patternKeys = Object.keys(patternProps);
+        const looseRecords = [];
+        for (const pattern of patternKeys) {
+          const patternValue = convertSchema(patternProps[pattern], ctx);
+          const keySchema = z.string().regex(new RegExp(pattern));
+          looseRecords.push(z.looseRecord(keySchema, patternValue));
+        }
+        const schemasToIntersect = [];
+        if (Object.keys(shape).length > 0) {
+          schemasToIntersect.push(z.object(shape).passthrough());
+        }
+        schemasToIntersect.push(...looseRecords);
+        if (schemasToIntersect.length === 0) {
+          zodSchema = z.object({}).passthrough();
+        } else if (schemasToIntersect.length === 1) {
+          zodSchema = schemasToIntersect[0];
+        } else {
+          let result = z.intersection(schemasToIntersect[0], schemasToIntersect[1]);
+          for (let i = 2; i < schemasToIntersect.length; i++) {
+            result = z.intersection(result, schemasToIntersect[i]);
+          }
+          zodSchema = result;
+        }
+        if (schema.additionalProperties === false) {
+          const propertyKeys = Object.keys(shape);
+          const patterns = patternKeys.map((p) => new RegExp(p));
+          const basePatternSchema = zodSchema;
+          zodSchema = zodSchema.check((payload) => {
+            if (!isPlainObject(payload.value))
+              return;
+            const unrecognized = [];
+            for (const key of Object.keys(payload.value)) {
+              if (propertyKeys.includes(key))
+                continue;
+              if (patterns.some((regex) => regex.test(key)))
+                continue;
+              unrecognized.push(key);
+            }
+            if (unrecognized.length) {
+              payload.issues.push({
+                code: "unrecognized_keys",
+                keys: unrecognized,
+                input: payload.value,
+                inst: basePatternSchema
+              });
+            }
+          });
+        }
+      } else {
+        const objectSchema = z.object(shape);
+        if (schema.additionalProperties === false) {
+          zodSchema = objectSchema.strict();
+        } else if (additionalSchema) {
+          zodSchema = objectSchema.catchall(additionalSchema);
+        } else {
+          zodSchema = objectSchema.passthrough();
+        }
+      }
+      const hasKeyGuard = schema.propertyNames !== void 0 && schema.propertyNames !== true;
+      const minProperties = typeof schema.minProperties === "number" ? schema.minProperties : void 0;
+      const maxProperties = typeof schema.maxProperties === "number" ? schema.maxProperties : void 0;
+      if (hasKeyGuard || minProperties !== void 0 || maxProperties !== void 0) {
+        let keySchema;
+        if (hasKeyGuard) {
+          const keyJSONSchema = typeof schema.propertyNames === "object" && schema.propertyNames.type === void 0 ? { type: "string", ...schema.propertyNames } : schema.propertyNames;
+          keySchema = convertSchema(keyJSONSchema, ctx);
+        }
+        zodSchema = checkObjectGuards(zodSchema, { keySchema, minProperties, maxProperties });
+      }
+      break;
+    }
+    case "array": {
+      const prefixItems = schema.prefixItems;
+      const items = schema.items;
+      if (prefixItems && Array.isArray(prefixItems)) {
+        const minItems = typeof schema.minItems === "number" ? schema.minItems : 0;
+        const tupleItems = prefixItems.map((item2) => convertSchema(item2, ctx));
+        const positionalItems = applyMinItems(tupleItems, minItems);
+        const rest = !Array.isArray(items) ? getTupleRest(items, ctx) : void 0;
+        const tupleSchema = z.tuple(positionalItems);
+        zodSchema = rest ? tupleSchema.rest(rest) : tupleSchema;
+        if (typeof schema.minItems === "number") {
+          zodSchema = zodSchema.check(z.minLength(schema.minItems));
+        }
+        if (typeof schema.maxItems === "number") {
+          zodSchema = zodSchema.check(z.maxLength(schema.maxItems));
+        }
+      } else if (Array.isArray(items)) {
+        const minItems = typeof schema.minItems === "number" ? schema.minItems : 0;
+        const tupleItems = items.map((item2) => convertSchema(item2, ctx));
+        const positionalItems = applyMinItems(tupleItems, minItems);
+        const rest = getTupleRest(schema.additionalItems, ctx);
+        const tupleSchema = z.tuple(positionalItems);
+        zodSchema = rest ? tupleSchema.rest(rest) : tupleSchema;
+        if (typeof schema.minItems === "number") {
+          zodSchema = zodSchema.check(z.minLength(schema.minItems));
+        }
+        if (typeof schema.maxItems === "number") {
+          zodSchema = zodSchema.check(z.maxLength(schema.maxItems));
+        }
+      } else if (items !== void 0) {
+        const element = convertSchema(items, ctx);
+        let arraySchema = z.array(element);
+        if (typeof schema.minItems === "number") {
+          arraySchema = arraySchema.min(schema.minItems);
+        }
+        if (typeof schema.maxItems === "number") {
+          arraySchema = arraySchema.max(schema.maxItems);
+        }
+        zodSchema = arraySchema;
+      } else {
+        zodSchema = z.array(z.any());
+      }
+      if (schema.uniqueItems === true || schema.contains !== void 0) {
+        zodSchema = checkArrayGuards(zodSchema, {
+          uniqueItems: schema.uniqueItems === true,
+          containsSchema: schema.contains !== void 0 ? convertSchema(schema.contains, ctx) : void 0,
+          minContains: typeof schema.minContains === "number" ? schema.minContains : void 0,
+          maxContains: typeof schema.maxContains === "number" ? schema.maxContains : void 0
+        });
+      }
+      break;
+    }
+    default:
+      throw new Error(`Unsupported type: ${type}`);
+  }
+  return zodSchema;
+}
+function convertSchema(schema, ctx) {
+  if (typeof schema === "boolean") {
+    return schema ? z.any() : z.never();
+  }
+  let baseSchema = convertBaseSchema(schema, ctx);
+  const hasExplicitType = schema.type || schema.enum !== void 0 || schema.const !== void 0;
+  if (schema.anyOf && Array.isArray(schema.anyOf)) {
+    const options = schema.anyOf.map((s) => convertSchema(s, ctx));
+    const anyOfUnion = z.union(options);
+    baseSchema = hasExplicitType ? z.intersection(baseSchema, anyOfUnion) : anyOfUnion;
+  }
+  if (schema.oneOf && Array.isArray(schema.oneOf)) {
+    const options = schema.oneOf.map((s) => convertSchema(s, ctx));
+    const oneOfUnion = z.xor(options);
+    baseSchema = hasExplicitType ? z.intersection(baseSchema, oneOfUnion) : oneOfUnion;
+  }
+  if (schema.allOf && Array.isArray(schema.allOf)) {
+    if (schema.allOf.length === 0) {
+      baseSchema = hasExplicitType ? baseSchema : z.any();
+    } else {
+      let result = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
+      const startIdx = hasExplicitType ? 0 : 1;
+      for (let i = startIdx; i < schema.allOf.length; i++) {
+        result = z.intersection(result, convertSchema(schema.allOf[i], ctx));
+      }
+      baseSchema = result;
+    }
+  }
+  if (schema.nullable === true && ctx.version === "openapi-3.0") {
+    baseSchema = z.nullable(baseSchema);
+  }
+  if (schema.readOnly === true) {
+    baseSchema = z.readonly(baseSchema);
+  }
+  if (schema.default !== void 0) {
+    baseSchema = baseSchema.default(schema.default);
+  }
+  const extraMeta = {};
+  const coreMetadataKeys = ["$id", "id", "$comment", "$anchor", "$vocabulary", "$dynamicRef", "$dynamicAnchor"];
+  for (const key of coreMetadataKeys) {
+    if (key in schema) {
+      extraMeta[key] = schema[key];
+    }
+  }
+  const contentMetadataKeys = ["contentEncoding", "contentMediaType", "contentSchema"];
+  for (const key of contentMetadataKeys) {
+    if (key in schema) {
+      extraMeta[key] = schema[key];
+    }
+  }
+  if (schema.type === "object" && schema.$ref === void 0) {
+    if (schema.propertyNames !== void 0 && !containsRef(schema.propertyNames)) {
+      extraMeta.propertyNames = schema.propertyNames;
+    }
+    for (const key of ["minProperties", "maxProperties"]) {
+      if (schema[key] !== void 0)
+        extraMeta[key] = schema[key];
+    }
+  }
+  if (schema.type === "array" && schema.$ref === void 0) {
+    if (schema.contains !== void 0 && !containsRef(schema.contains)) {
+      extraMeta.contains = schema.contains;
+    }
+    for (const key of ["uniqueItems", "minContains", "maxContains"]) {
+      if (schema[key] !== void 0)
+        extraMeta[key] = schema[key];
+    }
+  }
+  for (const key of Object.keys(schema)) {
+    if (!RECOGNIZED_KEYS.has(key)) {
+      assignProp(extraMeta, key, schema[key]);
+    }
+  }
+  if (Object.keys(extraMeta).length > 0) {
+    ctx.registry.add(baseSchema, extraMeta);
+  }
+  if (schema.description) {
+    baseSchema = baseSchema.describe(schema.description);
+  }
+  return baseSchema;
+}
+function fromJSONSchema(schema, params) {
+  if (typeof schema === "boolean") {
+    return schema ? z.any() : z.never();
+  }
+  let normalized;
+  try {
+    normalized = JSON.parse(JSON.stringify(schema));
+  } catch {
+    throw new Error("fromJSONSchema input is not valid JSON (possibly cyclic); use $defs/$ref for recursive schemas");
+  }
+  const version2 = detectVersion(normalized, params?.defaultTarget);
+  const defs = normalized.$defs || normalized.definitions || {};
+  const ctx = {
+    version: version2,
+    defs,
+    refs: /* @__PURE__ */ new Map(),
+    processing: /* @__PURE__ */ new Set(),
+    rootSchema: normalized,
+    registry: params?.registry ?? globalRegistry
+  };
+  return convertSchema(normalized, ctx);
+}
+var z, RECOGNIZED_KEYS, SCHEMA_KEYWORDS, SCHEMA_MAP_KEYWORDS, fullTime;
+var init_from_json_schema = __esm({
+  "node_modules/zod/v4/classic/from-json-schema.js"() {
+    init_registries();
+    init_util();
+    init_checks2();
+    init_iso();
+    init_schemas2();
+    z = {
+      ...schemas_exports2,
+      ...checks_exports2,
+      iso: iso_exports
+    };
+    RECOGNIZED_KEYS = /* @__PURE__ */ new Set([
+      // Schema identification
+      "$schema",
+      "$ref",
+      "$defs",
+      "definitions",
+      // Core schema keywords
+      "$id",
+      "id",
+      "$comment",
+      "$anchor",
+      "$vocabulary",
+      "$dynamicRef",
+      "$dynamicAnchor",
+      // Type
+      "type",
+      "enum",
+      "const",
+      // Composition
+      "anyOf",
+      "oneOf",
+      "allOf",
+      "not",
+      // Object
+      "properties",
+      "required",
+      "additionalProperties",
+      "patternProperties",
+      "propertyNames",
+      "minProperties",
+      "maxProperties",
+      // Array
+      "items",
+      "prefixItems",
+      "additionalItems",
+      "minItems",
+      "maxItems",
+      "uniqueItems",
+      "contains",
+      "minContains",
+      "maxContains",
+      // String
+      "minLength",
+      "maxLength",
+      "pattern",
+      "format",
+      // Number
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+      "multipleOf",
+      // Already handled metadata
+      "description",
+      "default",
+      // Content
+      "contentEncoding",
+      "contentMediaType",
+      "contentSchema",
+      // Unsupported (error-throwing)
+      "unevaluatedItems",
+      "unevaluatedProperties",
+      "if",
+      "then",
+      "else",
+      "dependentSchemas",
+      "dependentRequired",
+      // OpenAPI
+      "nullable",
+      "readOnly"
+    ]);
+    SCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
+      "items",
+      "prefixItems",
+      "additionalItems",
+      "additionalProperties",
+      "contains",
+      "propertyNames",
+      "not",
+      "if",
+      "then",
+      "else",
+      "allOf",
+      "anyOf",
+      "oneOf",
+      "unevaluatedItems",
+      "unevaluatedProperties",
+      "contentSchema"
+    ]);
+    SCHEMA_MAP_KEYWORDS = /* @__PURE__ */ new Set([
+      "properties",
+      "patternProperties",
+      "dependentSchemas",
+      "dependencies",
+      "$defs",
+      "definitions"
+    ]);
+    fullTime = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+  }
+});
+
+// node_modules/zod/v4/classic/coerce.js
+var init_coerce = __esm({
+  "node_modules/zod/v4/classic/coerce.js"() {
+  }
+});
+
+// node_modules/zod/v4/classic/external.js
+var init_external = __esm({
+  "node_modules/zod/v4/classic/external.js"() {
+    init_core2();
+    init_schemas2();
+    init_checks2();
+    init_errors2();
+    init_parse2();
+    init_compat();
+    init_json_schema_processors();
+    init_from_json_schema();
+    init_locales();
+    init_iso();
+    init_coerce();
+  }
+});
+
+// node_modules/zod/index.js
+var init_zod = __esm({
+  "node_modules/zod/index.js"() {
+    init_external();
+  }
+});
+
+// src/accounts/profiles.ts
+import { hostname as hostname3, userInfo } from "node:os";
+function localIdentity(identity = {}) {
+  const user = identity.user ?? safeUser();
+  const host2 = identity.host ?? safeHost();
+  return `os-user:${user}@${host2}`;
+}
+function safeUser() {
+  try {
+    const user = userInfo().username;
+    if (user) return user;
+  } catch {
+  }
+  return process.env["USER"] ?? "unknown";
+}
+function safeHost() {
+  try {
+    const host2 = hostname3();
+    if (host2) return host2;
+  } catch {
+  }
+  return "unknown";
+}
+function profileSchema(manifest) {
+  const properties = manifest.options["properties"];
+  if (!plain2(properties)) return void 0;
+  const accounts = properties["accounts"];
+  if (!plain2(accounts)) return void 0;
+  const additional = accounts["additionalProperties"];
+  return plain2(additional) || typeof additional === "boolean" ? additional : void 0;
+}
+function profileProblems(schema, profile, alias) {
+  if (schema === void 0) return [`options.accounts.${alias}: the manifest declares no profile schema`];
+  let validator2;
+  try {
+    validator2 = fromJSONSchema(schema);
+  } catch {
+    return [`options.accounts.${alias}: the manifest's profile schema is not a JSON Schema this package can check`];
+  }
+  const result = validator2.safeParse(profile);
+  if (result.success) return [];
+  return result.error.issues.flatMap((issue2) => {
+    if (issue2.code === "unrecognized_keys") {
+      return issue2.keys.map((key) => `options.accounts.${alias}.${[...issue2.path, key].join(".")}: is not a profile field the plugin declares`);
+    }
+    return [`options.accounts.${alias}${issue2.path.length === 0 ? "" : `.${issue2.path.join(".")}`}: ${issue2.message}`];
+  });
+}
+function accountsOf(manifest, options = {}) {
+  const declared = manifest.accounts;
+  if (declared === void 0) return { ok: true, value: { plugin: manifest.plugin.name, mechanism: void 0, accounts: [] } };
+  const problems = [];
+  const raw = options["accounts"];
+  if (raw !== void 0 && !plain2(raw)) return { ok: false, problems: ["options.accounts: must be a map of alias to profile"] };
+  const entries = raw === void 0 ? [] : Object.entries(raw);
+  if (declared.via === "local" && entries.some(([alias]) => alias !== DEFAULT_ALIAS)) {
+    problems.push("options.accounts: a local plugin has one account, named default");
+  }
+  const profiles = [];
+  if (entries.length === 0) {
+    profiles.push({ alias: DEFAULT_ALIAS, ...declared.via === "local" ? { identity: localIdentity() } : {} });
+  } else {
+    const schema = profileSchema(manifest);
+    for (const [alias, value] of entries) {
+      const bad = aliasProblem(alias, `options.accounts.${alias}`);
+      if (bad !== void 0) {
+        problems.push(bad);
+        continue;
+      }
+      if (!plain2(value)) {
+        problems.push(`options.accounts.${alias}: must be an object`);
+        continue;
+      }
+      problems.push(...profileProblems(schema, value, alias));
+      profiles.push({ alias, profile: value, ...declared.via === "local" ? { identity: localIdentity() } : {} });
+    }
+  }
+  return problems.length === 0 ? { ok: true, value: { plugin: manifest.plugin.name, mechanism: declared.via, accounts: profiles } } : { ok: false, problems };
+}
+var plain2;
+var init_profiles = __esm({
+  "src/accounts/profiles.ts"() {
+    "use strict";
+    init_zod();
+    init_alias();
+    plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+});
+
+// src/manifest/types.ts
+function hostInRange(version2) {
+  return version2 === OPENCODE_RANGE;
+}
+function isSharePreview(method) {
+  const bare = method.startsWith("mcp:") ? method.slice("mcp:".length) : method;
+  return /^share_(?:[a-z0-9_]*_)?preview$/.test(bare);
+}
+var MANIFEST_VERSION, OPENCODE_RANGE, TESTED_OPENCODE, AUDIENCE_NAME, AUDIENCES_LIMIT, SERVICE_PROTOCOL, SERVICE_CAPABILITIES, SERVICE_HOST_CAPABILITIES, PLUGIN_NAME, EXTENSION_KEY, METHOD_CLASSES, METHOD_ACCOUNTS, METHOD_EFFECTS, ACCOUNT_MECHANISMS, SOURCE_CATEGORIES, SOURCE_SIGNALS, ACTION_EFFECTS, ERROR_SURFACES, TOOL_LIST_EVENTS, MAX_BYTES_LIMIT, MAX_BYTES_DEFAULT, SERVICE_ID_MAX, SERVICE_LABEL_MAX, SERVICE_NAME_MAX, OWNER_ORGS_LIMIT, THUMBNAIL_URL_MAX, SCOPE_KEY_KINDS, DETAIL_FIELDS, ACTION_EVENT_FIELDS;
+var init_types = __esm({
+  "src/manifest/types.ts"() {
+    "use strict";
+    MANIFEST_VERSION = 2;
+    OPENCODE_RANGE = "2.6.7";
+    TESTED_OPENCODE = OPENCODE_RANGE;
+    AUDIENCE_NAME = /^[a-z][a-z0-9._-]{0,63}$/;
+    AUDIENCES_LIMIT = 16;
+    SERVICE_PROTOCOL = 1;
+    SERVICE_CAPABILITIES = ["ticket", "renewal", "wake", "delivery", "narrow", "announcement"];
+    SERVICE_HOST_CAPABILITIES = ["service.ticket@1", "service.renewal@1", "service.wake@1", "service.delivery@1"];
+    PLUGIN_NAME = /^[a-z0-9]{1,31}$/;
+    EXTENSION_KEY = /^x-[a-z][a-z0-9-]*$/;
+    METHOD_CLASSES = ["read", "write", "send", "share", "delete", "export", "admin"];
+    METHOD_ACCOUNTS = ["optional", "none"];
+    METHOD_EFFECTS = ["ask", "deny"];
+    ACCOUNT_MECHANISMS = ["integration", "mcp", "local"];
+    SOURCE_CATEGORIES = [
+      "email",
+      "chat",
+      "meeting",
+      "calendar",
+      "session",
+      "document",
+      "file",
+      "web",
+      "work",
+      "code",
+      "social"
+    ];
+    SOURCE_SIGNALS = ["bus", "mcp-events", "webhook"];
+    ACTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
+    ERROR_SURFACES = ["status"];
+    TOOL_LIST_EVENTS = ["sign_in", "sign_out", "account_change", "credential_refresh"];
+    MAX_BYTES_LIMIT = 1048576;
+    MAX_BYTES_DEFAULT = 65536;
+    SERVICE_ID_MAX = 128;
+    SERVICE_LABEL_MAX = 64;
+    SERVICE_NAME_MAX = 64;
+    OWNER_ORGS_LIMIT = 5;
+    THUMBNAIL_URL_MAX = 2048;
+    SCOPE_KEY_KINDS = ["set", "scalar", "opaque"];
+    DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
+    ACTION_EVENT_FIELDS = [...DETAIL_FIELDS, "source", "account", "reply_to", "audience", "domains"];
+  }
+});
+
+// src/manifest/owner.ts
+var init_owner = __esm({
+  "src/manifest/owner.ts"() {
+    "use strict";
+    init_types();
+  }
+});
+
+// src/manifest/category.ts
+var init_category = __esm({
+  "src/manifest/category.ts"() {
+    "use strict";
+    init_types();
+  }
+});
+
+// src/manifest/service.ts
+var init_service = __esm({
+  "src/manifest/service.ts"() {
+    "use strict";
+  }
+});
+
+// src/manifest/thumbnail.ts
+var init_thumbnail = __esm({
+  "src/manifest/thumbnail.ts"() {
+    "use strict";
+    init_types();
+  }
+});
+
+// src/manifest/url-schemes.ts
+function urlSchemeProblem(scheme) {
+  if (typeof scheme !== "string" || !URL_SCHEME_PATTERN.test(scheme)) {
+    return "is not a lowercase scheme name such as tg, with no colon and no slashes";
+  }
+  if (scheme === "https") return "is https, which is always allowed and is not declared";
+  if (FORBIDDEN_URL_SCHEMES.includes(scheme)) return "is forbidden and can never be declared";
+  return null;
+}
+var URL_SCHEME_PATTERN, URL_SCHEMES_MAX, FORBIDDEN_URL_SCHEMES;
+var init_url_schemes = __esm({
+  "src/manifest/url-schemes.ts"() {
+    "use strict";
+    URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
+    URL_SCHEMES_MAX = 8;
+    FORBIDDEN_URL_SCHEMES = Object.freeze([
+      "about",
+      "afp",
+      "applescript",
+      "blob",
+      "chrome",
+      "chrome-devtools",
+      "chrome-extension",
+      "chrome-search",
+      "chrome-untrusted",
+      "cifs",
+      "content",
+      "data",
+      "dav",
+      "davs",
+      "devtools",
+      "dict",
+      "edge",
+      "file",
+      "filesystem",
+      "ftp",
+      "ftps",
+      "gopher",
+      "hcp",
+      "http",
+      "intent",
+      "itms-services",
+      "jar",
+      "javascript",
+      "jnlp",
+      "ldap",
+      "ldaps",
+      "livescript",
+      "mhtml",
+      "microsoft-edge",
+      "mk",
+      "moz-extension",
+      "ms-appinstaller",
+      "ms-browser-extension",
+      "ms-its",
+      "ms-msdt",
+      "ms-officecmd",
+      "ms-search",
+      "nfs",
+      "rdp",
+      "res",
+      "resource",
+      "rlogin",
+      "safari-extension",
+      "safari-web-extension",
+      "search",
+      "search-ms",
+      "sftp",
+      "shell",
+      "shortcuts",
+      "smb",
+      "ssh",
+      "telnet",
+      "vbscript",
+      "view-source",
+      "vnc",
+      "vscode",
+      "ws",
+      "wss"
+    ]);
+  }
+});
+
+// src/cursor.ts
+var MAX_CURSOR_LENGTH;
+var init_cursor = __esm({
+  "src/cursor.ts"() {
+    "use strict";
+    MAX_CURSOR_LENGTH = 1024;
+  }
+});
+
+// src/internal/cost.ts
+function usdMicrosOf(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
+  if (value === 0) return 0;
+  const text3 = String(value);
+  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text3);
+  if (match === null) return void 0;
+  const whole = match[1];
+  const fraction = match[2] ?? "";
+  const exponent = match[3] === void 0 ? 0 : Number(match[3]);
+  if (!Number.isSafeInteger(exponent)) return void 0;
+  const digits = BigInt(`${whole}${fraction}`);
+  const scale = exponent - fraction.length + 6;
+  let micros;
+  if (scale >= 0) {
+    if (scale > 400) return void 0;
+    micros = digits * 10n ** BigInt(scale);
+  } else {
+    if (-scale > 400) return void 0;
+    const divisor = 10n ** BigInt(-scale);
+    if (digits % divisor !== 0n) return void 0;
+    micros = digits / divisor;
+  }
+  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return void 0;
+  return Number(micros);
+}
+var PRICE_PER, USD_MICRO_USD, MAX_USD_MICROS, MAX_USD, USD_NUMBER_CONTRACT, positiveExactMicros, priceSchema, costSchema;
+var init_cost = __esm({
+  "src/internal/cost.ts"() {
+    "use strict";
+    init_zod();
+    init_types();
+    PRICE_PER = /^[a-z][a-z0-9-]{0,31}$/;
+    USD_MICRO_USD = 1e-6;
+    MAX_USD_MICROS = Number.MAX_SAFE_INTEGER;
+    MAX_USD = 900719925474099e-5;
+    USD_NUMBER_CONTRACT = "JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values.";
+    positiveExactMicros = (value) => {
+      const micros = usdMicrosOf(value);
+      return micros !== void 0 && micros > 0;
+    };
+    priceSchema = strictObject({
+      per: string2().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
+      usd: number2().finite().positive().max(MAX_USD, { error: `must be at most ${MAX_USD} USD, the largest exact safe USD micro price` }).refine(positiveExactMicros, { error: "must convert exactly to a whole positive USD micro amount" }).meta({ multipleOf: USD_MICRO_USD }).describe(`Positive USD price per unit. ${USD_NUMBER_CONTRACT}`)
+    }).describe("One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule.");
+    costSchema = discriminatedUnion("class", [
+      strictObject({ class: literal("free") }).describe("A source with no provider charge. It states no price units."),
+      strictObject({ class: literal("billed"), units: array(priceSchema).min(1) }).describe("A source with a known provider charge. It states exact nonempty price units."),
+      strictObject({ class: literal("metered"), units: array(priceSchema).min(1).optional() }).describe("A metered source. Priced units are authoritative when present; omitted units mean the unit price is unknown, never free or zero.")
+    ]).describe("What one read costs. free states no units; billed states exact nonempty price units; metered without units means the unit price is unknown, never free.");
+  }
+});
+
+// src/internal/events.ts
+function extensionNamespace(kind) {
+  return isEventKind(kind) && kind.startsWith("x-") ? kind.slice(2, kind.indexOf("/")) : void 0;
+}
+function isEventKindIn(kind, namespace) {
+  if (!isEventKind(kind)) return false;
+  const own2 = extensionNamespace(kind);
+  return own2 === void 0 || own2 === namespace;
+}
+function errorCodeOf(code) {
+  return ERROR_CODES.includes(code) ? code : void 0;
+}
+var EVENT_KINDS, EXTENSION_SEGMENT_MAX, EXTENSION_NAME, isExtensionName, isEventKind, EVENT_LIMITS, PAGE, TRUST, ACTOR_KINDS, IDENTITY_STRENGTHS, AUDIENCES, FACT_TYPES, SIGNAL_SEVERITIES, REFUSAL_REASONS, REMOVAL_REASONS, GAP_REASONS, FORBIDDEN_SCHEME_PATTERN, EVENT_URL_PATTERN, EVENT_SCHEMA, REMOVAL_SCHEMA, pageOwnerSchema, scopeValueSchema, eventCostUnitsSchema, eventCostUsdSchema, eventCostUsdMicrosSchema, eventCostSchema, PAGE_SCHEMA, EVENTS_LIST_INPUT_SCHEMA, ERROR_CODES;
+var init_events = __esm({
+  "src/internal/events.ts"() {
+    "use strict";
+    init_cursor();
+    init_owner();
+    init_types();
+    init_thumbnail();
+    init_url_schemes();
+    init_cost();
+    init_secrets();
+    init_secrets();
+    EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file", "signal"];
+    EXTENSION_SEGMENT_MAX = 32;
+    EXTENSION_NAME = new RegExp(`^x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}$`);
+    isExtensionName = (name) => typeof name === "string" && EXTENSION_NAME.test(name);
+    isEventKind = (kind) => typeof kind === "string" && (EVENT_KINDS.includes(kind) || isExtensionName(kind));
+    EVENT_LIMITS = {
+      source: 64,
+      account: 128,
+      externalId: 512,
+      thread: 512,
+      title: 300,
+      text: 4096,
+      url: 2048,
+      actors: 20,
+      actorRole: 32,
+      actorId: 320,
+      actorName: 200,
+      labels: 20,
+      label: 64,
+      ownerId: 320,
+      ownerLabel: 200,
+      cursor: MAX_CURSOR_LENGTH,
+      scopeKeys: 16,
+      scopeKey: 64,
+      scopeValues: 64,
+      scopeValue: 256,
+      refused: 500,
+      failed: 500,
+      detail: 200,
+      costUnits: 8,
+      /** The identities one actor may carry, and the lengths of each part of one. */
+      identities: 10,
+      identityBasis: 64,
+      /** The identifier map one event may carry: at most 16 identifiers, keys up to 64 characters, string values up to 256. */
+      idKeys: 16,
+      idKey: 64,
+      idValue: 256,
+      /** The metadata one event may carry. */
+      replyTo: 512,
+      domains: 20,
+      domain: 253,
+      sections: 20,
+      sectionHeading: 300,
+      parts: 50,
+      partId: 512,
+      /** The facts one event may carry, and the lengths of their fields. */
+      facts: 20,
+      factKey: 200,
+      factTitle: 300,
+      factAttribute: 120,
+      /** The structured metadata one `signal` event may carry, and the lengths of its fields. */
+      signalSchema: 128,
+      signalSubjectType: 64,
+      signalSubjectId: 320,
+      signalSubjectLabel: 200,
+      signalCondition: 300,
+      signalMetrics: 20,
+      signalMetricName: 64,
+      signalMetricValue: 100,
+      signalMetricUnit: 20,
+      signalMetricWindow: 64,
+      signalConfidenceMethod: 64,
+      signalConfidenceCalibration: 128,
+      signalObjectBytes: 4096,
+      signalArtifactId: 320,
+      signalArtifactType: 64,
+      signalArtifactVersion: 128,
+      signalArtifactLabel: 200,
+      signalRecipients: 20,
+      signalRecipientRole: 32
+    };
+    PAGE = { default: 100, min: 1, max: 500 };
+    TRUST = "untrusted";
+    ACTOR_KINDS = ["person", "agent", "bot", "service"];
+    IDENTITY_STRENGTHS = ["strong", "weak"];
+    AUDIENCES = ["dm", "group", "channel", "email", "public"];
+    FACT_TYPES = ["commitment", "person.attribute", "meeting.attended"];
+    SIGNAL_SEVERITIES = ["info", "watch", "act"];
+    REFUSAL_REASONS = ["instruction", "secret", "owner"];
+    REMOVAL_REASONS = ["deleted", "withheld", "expired"];
+    GAP_REASONS = ["expired", "window-truncated"];
+    FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"].map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$`;
+    EVENT_SCHEMA = {
+      type: "object",
+      properties: {
+        source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
+        account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
+        external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+        kind: {
+          type: "string",
+          pattern: `^(?:${EVENT_KINDS.join("|")}|x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}})$`
+        },
+        occurred_at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+        thread: { type: ["string", "null"], maxLength: EVENT_LIMITS.thread },
+        actors: {
+          type: "array",
+          maxItems: EVENT_LIMITS.actors,
+          items: {
+            type: "object",
+            properties: {
+              role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorRole, pattern: "^[a-z][a-z0-9_-]*$" },
+              id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+              name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorName },
+              kind: { type: "string", enum: [...ACTOR_KINDS] },
+              identities: {
+                type: "array",
+                maxItems: EVENT_LIMITS.identities,
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+                    strength: { type: "string", enum: [...IDENTITY_STRENGTHS] },
+                    basis: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.identityBasis }
+                  },
+                  required: ["id", "strength", "basis"],
+                  additionalProperties: true
+                }
+              },
+              self: { type: "boolean" }
+            },
+            required: ["role", "id"],
+            additionalProperties: true
+          }
+        },
+        title: { type: "string", maxLength: EVENT_LIMITS.title },
+        text: { type: "string", maxLength: EVENT_LIMITS.text },
+        // A JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with the source's declaration is the real check.
+        url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: EVENT_URL_PATTERN },
+        labels: { type: "array", maxItems: EVENT_LIMITS.labels, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.label, pattern: "^\\S+$" } },
+        hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
+        reply_to: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.replyTo },
+        audience: { type: "string", enum: [...AUDIENCES] },
+        domains: {
+          type: "array",
+          maxItems: EVENT_LIMITS.domains,
+          items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.domain, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$" }
+        },
+        sections: {
+          type: "array",
+          maxItems: EVENT_LIMITS.sections,
+          items: {
+            type: "object",
+            properties: {
+              heading: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.sectionHeading },
+              text: { type: "string", maxLength: EVENT_LIMITS.text }
+            },
+            required: ["heading", "text"],
+            additionalProperties: true
+          }
+        },
+        parts: {
+          type: "array",
+          maxItems: EVENT_LIMITS.parts,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.partId },
+              text: { type: "string", maxLength: EVENT_LIMITS.text },
+              actor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId }
+            },
+            required: ["id", "text"],
+            additionalProperties: true
+          }
+        },
+        facts: {
+          type: "array",
+          maxItems: EVENT_LIMITS.facts,
+          items: {
+            type: "object",
+            properties: { type: { type: "string", enum: [...FACT_TYPES] } },
+            required: ["type"],
+            additionalProperties: true
+          }
+        },
+        signal: {
+          type: "object",
+          properties: {
+            schema: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSchema },
+            subject: {
+              type: "object",
+              properties: {
+                type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectType, pattern: "^[a-z][a-z0-9_.-]*$" },
+                id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectId },
+                label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
+              },
+              required: ["type", "id"],
+              additionalProperties: true
+            },
+            condition: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalCondition },
+            severity: { type: "string", enum: [...SIGNAL_SEVERITIES] },
+            metrics: {
+              type: "array",
+              maxItems: EVENT_LIMITS.signalMetrics,
+              items: {
+                type: "object",
+                properties: {
+                  name: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricName },
+                  value: {
+                    anyOf: [
+                      { type: "number" },
+                      { type: "string", maxLength: EVENT_LIMITS.signalMetricValue },
+                      { type: "boolean" },
+                      { type: "null" }
+                    ]
+                  },
+                  unit: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricUnit },
+                  baseline: { anyOf: [{ type: "number" }, { type: "string", maxLength: EVENT_LIMITS.signalMetricValue }] },
+                  delta: { type: "number" },
+                  window: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalMetricWindow },
+                  at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
+                },
+                required: ["name", "value"],
+                additionalProperties: true
+              }
+            },
+            confidence: {
+              type: "object",
+              properties: {
+                value: { type: "number", minimum: 0, maximum: 1 },
+                lower: { type: "number", minimum: 0, maximum: 1 },
+                upper: { type: "number", minimum: 0, maximum: 1 },
+                method: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceMethod },
+                sampleSize: { type: "integer", minimum: 0 },
+                calibration: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalConfidenceCalibration }
+              },
+              additionalProperties: true
+            },
+            provenance: {
+              type: "object",
+              properties: {
+                manifestSha256: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+                sqlHash: { type: "string", pattern: "^(?:sha256:)?[0-9a-f]{64}$" },
+                recipeId: { type: "string", minLength: 1, maxLength: 200 }
+              },
+              additionalProperties: true
+            },
+            artifactRef: {
+              type: "object",
+              properties: {
+                id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactId },
+                type: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactType },
+                version: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactVersion },
+                url: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+                label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalArtifactLabel }
+              },
+              required: ["id"],
+              additionalProperties: true
+            },
+            recipients: {
+              type: "array",
+              maxItems: EVENT_LIMITS.signalRecipients,
+              items: {
+                type: "object",
+                properties: {
+                  id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.actorId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+                  role: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalRecipientRole, pattern: "^[a-z][a-z0-9_-]*$" },
+                  label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.signalSubjectLabel }
+                },
+                required: ["id"],
+                additionalProperties: true
+              }
+            }
+          },
+          required: ["subject", "condition", "severity"],
+          additionalProperties: true
+        },
+        ids: {
+          type: "object",
+          maxProperties: EVENT_LIMITS.idKeys,
+          propertyNames: { pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,63}$" },
+          additionalProperties: {
+            anyOf: [
+              { type: "string", minLength: 1, maxLength: EVENT_LIMITS.idValue },
+              { type: "integer", minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER }
+            ]
+          }
+        },
+        thumbnail: { type: "string", minLength: 1, maxLength: THUMBNAIL_URL_MAX, pattern: "^https:\\/\\/\\S+$" }
+      },
+      required: ["source", "account", "external_id", "kind", "occurred_at", "thread", "actors", "title", "text", "url", "labels", "hash"],
+      additionalProperties: true
+    };
+    REMOVAL_SCHEMA = {
+      type: "object",
+      properties: {
+        external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+        at: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" },
+        reason: { type: "string", enum: [...REMOVAL_REASONS] }
+      },
+      required: ["external_id", "at", "reason"],
+      additionalProperties: true
+    };
+    pageOwnerSchema = {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+        label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel },
+        verified: { const: false },
+        orgs: {
+          type: "array",
+          maxItems: OWNER_ORGS_LIMIT,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerId, pattern: "^[a-z][a-z0-9+.-]*:\\S+$" },
+              label: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.ownerLabel }
+            },
+            required: ["id", "label"],
+            additionalProperties: true
+          }
+        }
+      },
+      required: ["id", "label"],
+      additionalProperties: true
+    };
+    scopeValueSchema = { type: "string", minLength: 1, maxLength: EVENT_LIMITS.scopeValue };
+    eventCostUnitsSchema = {
+      type: "array",
+      minItems: 1,
+      maxItems: EVENT_LIMITS.costUnits,
+      items: {
+        type: "object",
+        properties: {
+          per: { type: "string", minLength: 1, pattern: "^[a-z][a-z0-9_-]*$" },
+          count: { type: "integer", minimum: 0, maximum: MAX_USD_MICROS }
+        },
+        required: ["per", "count"],
+        additionalProperties: false
+      }
+    };
+    eventCostUsdSchema = {
+      type: "number",
+      minimum: 0,
+      maximum: MAX_USD,
+      multipleOf: USD_MICRO_USD,
+      description: `Non-negative USD measured usage. ${USD_NUMBER_CONTRACT}`
+    };
+    eventCostUsdMicrosSchema = {
+      type: "integer",
+      minimum: 0,
+      maximum: MAX_USD_MICROS,
+      description: "Exact non-negative safe integer USD micros (at most 9007199254740991), the unambiguous integer alternative to usd for measured usage."
+    };
+    eventCostSchema = {
+      type: "object",
+      properties: {
+        units: eventCostUnitsSchema,
+        usd: eventCostUsdSchema,
+        usd_micros: eventCostUsdMicrosSchema
+      },
+      additionalProperties: false,
+      description: "Measured usage: non-empty units, canonical IEEE-754 binary64 exact non-negative USD (use usd_micros for unambiguous integer micros), or safe non-negative usd_micros; never both usd and usd_micros.",
+      oneOf: [
+        {
+          type: "object",
+          properties: { units: eventCostUnitsSchema, usd: eventCostUsdSchema },
+          required: ["usd"],
+          additionalProperties: false
+        },
+        {
+          type: "object",
+          properties: { units: eventCostUnitsSchema, usd_micros: eventCostUsdMicrosSchema },
+          required: ["usd_micros"],
+          additionalProperties: false
+        },
+        {
+          type: "object",
+          properties: { units: eventCostUnitsSchema },
+          required: ["units"],
+          additionalProperties: false
+        }
+      ]
+    };
+    PAGE_SCHEMA = {
+      type: "object",
+      properties: {
+        source: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.source, pattern: "^[a-z][a-z0-9-]*$" },
+        account: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.account },
+        owner: pageOwnerSchema,
+        events: { type: "array", items: EVENT_SCHEMA },
+        cursor: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.cursor },
+        more: { type: "boolean" },
+        trust: { const: TRUST },
+        scope: {
+          type: "object",
+          maxProperties: EVENT_LIMITS.scopeKeys,
+          propertyNames: { pattern: "^[a-z][A-Za-z0-9_-]*$", maxLength: EVENT_LIMITS.scopeKey },
+          additionalProperties: {
+            anyOf: [scopeValueSchema, { type: "array", maxItems: EVENT_LIMITS.scopeValues, uniqueItems: true, items: scopeValueSchema }]
+          }
+        },
+        refused: {
+          type: "array",
+          maxItems: EVENT_LIMITS.refused,
+          items: {
+            type: "object",
+            properties: {
+              external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+              reason: { type: "string", enum: [...REFUSAL_REASONS] },
+              detail: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.detail }
+            },
+            required: ["external_id", "reason"],
+            additionalProperties: true
+          }
+        },
+        failed: {
+          type: "array",
+          maxItems: EVENT_LIMITS.failed,
+          items: {
+            type: "object",
+            properties: {
+              external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
+              code: { type: "string", pattern: "^[A-Z][A-Z0-9_]*$" },
+              retryAfterSec: { type: "integer", minimum: 0 }
+            },
+            required: ["external_id", "code"],
+            additionalProperties: true
+          }
+        },
+        removals: { type: "array", maxItems: EVENT_LIMITS.refused, items: REMOVAL_SCHEMA },
+        gap: {
+          type: "object",
+          properties: {
+            reason: { type: "string", enum: [...GAP_REASONS] },
+            since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
+          },
+          required: ["reason", "since"],
+          additionalProperties: true
+        },
+        cost: eventCostSchema,
+        plugin: { type: "string", minLength: 1, maxLength: 214 },
+        asOf: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$" }
+      },
+      required: ["source", "account", "owner", "events", "cursor", "more", "trust"],
+      additionalProperties: true
+    };
+    EVENTS_LIST_INPUT_SCHEMA = {
+      type: "object",
+      properties: {
+        source: { type: "string" },
+        cursor: { type: "string" },
+        since: { type: "string" },
+        limit: { type: "integer", minimum: PAGE.min, maximum: PAGE.max },
+        scope: { type: "object" }
+      },
+      additionalProperties: false
+    };
+    ERROR_CODES = [
+      "NEEDS_SIGN_IN",
+      "SCOPE_MISSING",
+      "ACCOUNT_REQUIRED",
+      "ACCOUNT_UNKNOWN",
+      "ACCOUNT_MISMATCH",
+      "CURSOR_INVALID",
+      "CURSOR_EXPIRED",
+      "RATE_LIMITED",
+      "BUDGET_EXCEEDED",
+      "SOURCE_DISABLED",
+      "TOO_LARGE",
+      "INPUT_INVALID",
+      "SOURCE_UNKNOWN",
+      "SCHEMA_VIOLATION",
+      "PERMISSION_DENIED",
+      "PLAN_INVALID",
+      "PLAN_USED",
+      "GRANT_INVALID",
+      "HOST_UNTESTED",
+      "OPTIONS_INVALID",
+      "UNAVAILABLE"
+    ];
+  }
+});
+
+// src/internal/validator.ts
+function pathText(path) {
+  if (path.length === 0) return "the value";
+  return path.map((part, index) => typeof part === "number" ? `[${part}]` : index === 0 ? String(part) : `.${String(part)}`).join("");
+}
+function problemsOf(error2) {
+  return error2.issues.map((issue2) => `${pathText(issue2.path)}: ${issue2.message}`);
+}
+function decimalParts(value) {
+  if (!Number.isFinite(value)) return void 0;
+  const match = DECIMAL_NUMBER.exec(String(Math.abs(value)));
+  if (match === null) return void 0;
+  const fraction = match[2] ?? "";
+  const exponent = match[3] === void 0 ? 0 : Number(match[3]);
+  if (!Number.isSafeInteger(exponent)) return void 0;
+  return { digits: BigInt(`${match[1]}${fraction}`), exponent: exponent - fraction.length };
+}
+function isExactMultiple(value, divisor) {
+  if (!Number.isFinite(value) || !Number.isFinite(divisor) || divisor === 0) return false;
+  const numerator = decimalParts(value);
+  const denominator = decimalParts(divisor);
+  if (numerator === void 0 || denominator === void 0 || denominator.digits === 0n) return false;
+  const shift = numerator.exponent - denominator.exponent;
+  let top2 = numerator.digits;
+  let bottom = denominator.digits;
+  if (shift >= 0) top2 *= 10n ** BigInt(shift);
+  else bottom *= 10n ** BigInt(-shift);
+  return bottom !== 0n && top2 % bottom === 0n;
+}
+function jsonEqual(left, right) {
+  if (left === right) return true;
+  if (Array.isArray(left)) {
+    return Array.isArray(right) && left.length === right.length && left.every((item2, index) => jsonEqual(item2, right[index]));
+  }
+  if (isRecord(left)) {
+    if (!isRecord(right)) return false;
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && jsonEqual(left[key], right[key]));
+  }
+  return false;
+}
+function matchesType(value, type) {
+  if (type === "null") return value === null;
+  if (type === "boolean") return typeof value === "boolean";
+  if (type === "object") return isRecord(value);
+  if (type === "array") return Array.isArray(value);
+  if (type === "number") return typeof value === "number" && Number.isFinite(value);
+  if (type === "integer") return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value);
+  if (type === "string") return typeof value === "string";
+  return false;
+}
+function resolveRef2(root, ref) {
+  if (ref === "#") return root;
+  if (!ref.startsWith("#/")) return void 0;
+  let current = root;
+  for (const segment of ref.slice(2).split("/")) {
+    let part;
+    try {
+      part = decodeURIComponent(segment);
+    } catch {
+      part = segment;
+    }
+    part = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (Array.isArray(current)) {
+      const index = Number(part);
+      if (!Number.isInteger(index) || index < 0 || index >= current.length) return void 0;
+      current = current[index];
+    } else if (isRecord(current) && Object.hasOwn(current, part)) {
+      current = current[part];
+    } else {
+      return void 0;
+    }
+  }
+  return current;
+}
+function hasMultipleOf(node2, seen = /* @__PURE__ */ new Set()) {
+  if (typeof node2 !== "object" || node2 === null) return false;
+  if (seen.has(node2)) return false;
+  seen.add(node2);
+  if (Array.isArray(node2)) return node2.some((item2) => hasMultipleOf(item2, seen));
+  const record3 = node2;
+  if (typeof record3["multipleOf"] === "number") return true;
+  return Object.values(record3).some((value) => hasMultipleOf(value, seen));
+}
+function schemaChildren(node2) {
+  const children = [];
+  for (const key of RECORD_SCHEMA_CONTAINERS) {
+    const value = node2[key];
+    if (isRecord(value)) children.push(...Object.values(value));
+  }
+  for (const key of ARRAY_SCHEMA_CONTAINERS) {
+    const value = node2[key];
+    if (Array.isArray(value)) children.push(...value);
+  }
+  const items = node2["items"];
+  if (Array.isArray(items)) children.push(...items);
+  else if (Object.hasOwn(node2, "items")) children.push(items);
+  for (const key of ["additionalProperties", "additionalItems", "not", "if", "then", "else", "contains", "propertyNames"]) {
+    if (Object.hasOwn(node2, key)) children.push(node2[key]);
+  }
+  return children;
+}
+function malformedContainerProblems(node2) {
+  const problems = [];
+  for (const key of RECORD_SCHEMA_CONTAINERS) {
+    if (Object.hasOwn(node2, key) && !isRecord(node2[key])) problems.push(`schema keyword ${key} must be an object`);
+  }
+  if (Object.hasOwn(node2, "dependentRequired") && !isRecord(node2["dependentRequired"])) problems.push("schema keyword dependentRequired must be an object");
+  for (const key of ARRAY_SCHEMA_CONTAINERS) {
+    if (Object.hasOwn(node2, key) && !Array.isArray(node2[key])) problems.push(`schema keyword ${key} must be an array`);
+  }
+  if (Object.hasOwn(node2, "required") && !Array.isArray(node2["required"])) problems.push("schema keyword required must be an array");
+  if (Object.hasOwn(node2, "enum") && !Array.isArray(node2["enum"])) problems.push("schema keyword enum must be an array");
+  return problems;
+}
+function schemaSupportIssues(schema) {
+  const issues = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (message) => {
+    issues.push({ code: "invalid_value", path: [], message, problem: `${pathText([])}: ${message}` });
+  };
+  const visit = (node2) => {
+    if (typeof node2 === "boolean") return;
+    if (!isRecord(node2)) {
+      add("schema node must be an object or boolean");
+      return;
+    }
+    if (seen.has(node2)) return;
+    seen.add(node2);
+    for (const key of Object.keys(node2)) {
+      if (UNSUPPORTED_EVALUATOR_KEYWORDS.has(key)) add(`schema uses unsupported keyword ${key}`);
+    }
+    if (Object.hasOwn(node2, "$id") && (typeof node2["$id"] !== "string" || !node2["$id"].startsWith("#"))) {
+      add("schema uses an unsupported non-fragment $id");
+    }
+    if (Object.hasOwn(node2, "$ref")) {
+      const ref = node2["$ref"];
+      if (typeof ref !== "string" || !ref.startsWith("#")) add("schema uses an unsupported non-fragment $ref");
+      else if (resolveRef2(schema, ref) === void 0) add("schema $ref cannot be resolved locally");
+    }
+    if (Object.hasOwn(node2, "multipleOf")) {
+      const multiple = node2["multipleOf"];
+      if (typeof multiple !== "number" || !Number.isFinite(multiple) || multiple <= 0) add("schema multipleOf must be a positive finite number");
+    }
+    if (Object.hasOwn(node2, "pattern")) {
+      const pattern = node2["pattern"];
+      if (typeof pattern !== "string") add("schema pattern must be a string");
+      else {
+        try {
+          new RegExp(pattern);
+        } catch {
+          add("schema pattern is not a valid regular expression");
+        }
+      }
+    }
+    for (const problem of malformedContainerProblems(node2)) add(problem);
+    if (isRecord(node2["patternProperties"])) {
+      for (const pattern of Object.keys(node2["patternProperties"])) {
+        try {
+          new RegExp(pattern);
+        } catch {
+          add("schema patternProperties pattern is not a valid regular expression");
+        }
+      }
+    }
+    for (const child of schemaChildren(node2)) visit(child);
+  };
+  visit(schema);
+  return issues;
+}
+function jsonSchemaSupportProblems(schema) {
+  return schemaSupportIssues(schema).map((issue2) => issue2.problem);
+}
+function evaluateSchema(node2, value, path, report, redacted, ctx) {
+  if (node2 === true) return { valid: true, issues: [] };
+  let valid = true;
+  const issues = [];
+  const add = (code, message, issuePath = report, issueRedacted = redacted.size, divisor) => {
+    valid = false;
+    issues.push({
+      code,
+      path: [...issuePath],
+      ...divisor === void 0 ? {} : { divisor },
+      message,
+      problem: `${pathText(issuePath)}: ${message}`,
+      ...issueRedacted > 0 ? { redactedKeys: issueRedacted } : {}
+    });
+  };
+  if (node2 === false) {
+    add("invalid_value", "is not allowed");
+    return { valid, issues };
+  }
+  if (!isRecord(node2)) {
+    add("invalid_value", "schema node must be an object or boolean");
+    return { valid, issues };
+  }
+  const record3 = node2;
+  const childReport = (key) => redacted.size > 0 ? report : [...report, key];
+  const merge2 = (result) => {
+    if (!result.valid) valid = false;
+    for (const issue2 of result.issues) issues.push(issue2);
+  };
+  for (const key of Object.keys(record3)) {
+    if (UNSUPPORTED_EVALUATOR_KEYWORDS.has(key)) add("invalid_value", `schema uses unsupported keyword ${key}`);
+  }
+  for (const problem of malformedContainerProblems(record3)) add("invalid_value", problem);
+  if (Object.hasOwn(record3, "$id") && (typeof record3["$id"] !== "string" || !record3["$id"].startsWith("#"))) {
+    add("invalid_value", "schema uses an unsupported non-fragment $id");
+  }
+  if (Object.hasOwn(record3, "$ref")) {
+    const ref = record3["$ref"];
+    if (typeof ref !== "string" || !ref.startsWith("#")) {
+      add("invalid_value", "schema uses an unsupported non-fragment $ref");
+    } else {
+      const target = resolveRef2(ctx.root, ref);
+      if (target === void 0) add("invalid_value", "schema $ref cannot be resolved locally");
+      else {
+        const key = `${ref}\0${JSON.stringify(path)}`;
+        if (!ctx.refs.has(key)) {
+          const next = { root: ctx.root, refs: /* @__PURE__ */ new Set([...ctx.refs, key]) };
+          merge2(evaluateSchema(target, value, path, report, redacted, next));
+        }
+      }
+    }
+  }
+  if (Object.hasOwn(record3, "type")) {
+    const raw = record3["type"];
+    const types = Array.isArray(raw) ? raw : [raw];
+    if (!types.some((type) => matchesType(value, type))) add("invalid_type", `must be ${types.map(String).join(" or ")}`);
+  }
+  if (Array.isArray(record3["enum"]) && !record3["enum"].some((entry) => jsonEqual(entry, value))) add("invalid_value", "must be one of the allowed values");
+  if (Object.hasOwn(record3, "const") && !jsonEqual(record3["const"], value)) add("invalid_value", "must equal the required value");
+  if (Object.hasOwn(record3, "multipleOf")) {
+    const divisor = record3["multipleOf"];
+    if (typeof divisor !== "number" || !Number.isFinite(divisor) || divisor <= 0) {
+      add("invalid_value", "schema multipleOf must be a positive finite number");
+    } else if (typeof value === "number" && !isExactMultiple(value, divisor)) {
+      add("not_multiple_of", `must be a multiple of ${divisor}`, report, redacted.size, divisor);
+    }
+  }
+  if (typeof value === "number") {
+    if (typeof record3["minimum"] === "number" && !(value >= record3["minimum"])) add("too_small", `must be at least ${record3["minimum"]}`);
+    if (typeof record3["maximum"] === "number" && !(value <= record3["maximum"])) add("too_big", `must be at most ${record3["maximum"]}`);
+    if (typeof record3["exclusiveMinimum"] === "number" && !(value > record3["exclusiveMinimum"])) add("too_small", `must be greater than ${record3["exclusiveMinimum"]}`);
+    if (typeof record3["exclusiveMaximum"] === "number" && !(value < record3["exclusiveMaximum"])) add("too_big", `must be less than ${record3["exclusiveMaximum"]}`);
+  }
+  if (typeof value === "string") {
+    const length = [...value].length;
+    if (typeof record3["minLength"] === "number" && length < record3["minLength"]) add("too_small", `must be at least ${record3["minLength"]} characters`);
+    if (typeof record3["maxLength"] === "number" && length > record3["maxLength"]) add("too_big", `must be at most ${record3["maxLength"]} characters`);
+    if (typeof record3["pattern"] === "string") {
+      try {
+        if (!new RegExp(record3["pattern"]).test(value)) add("invalid_value", "must match the required pattern");
+      } catch {
+        add("invalid_value", "schema pattern is not a valid regular expression");
+      }
+    }
+  }
+  if (Array.isArray(value)) {
+    const prefix = record3["prefixItems"];
+    const prefixLength = Array.isArray(prefix) ? prefix.length : 0;
+    if (Array.isArray(prefix)) {
+      for (let index = 0; index < Math.min(prefix.length, value.length); index++) {
+        const child = prefix[index];
+        if (child !== void 0) merge2(evaluateSchema(child, value[index], [...path, index], childReport(index), redacted, ctx));
+      }
+    }
+    if (Array.isArray(record3["items"])) {
+      const tuple2 = record3["items"];
+      for (let index = 0; index < Math.min(tuple2.length, value.length); index++) {
+        merge2(evaluateSchema(tuple2[index], value[index], [...path, index], childReport(index), redacted, ctx));
+      }
+      if (Object.hasOwn(record3, "additionalItems") && value.length > tuple2.length) {
+        for (let index = tuple2.length; index < value.length; index++) {
+          merge2(evaluateSchema(record3["additionalItems"], value[index], [...path, index], childReport(index), redacted, ctx));
+        }
+      }
+    } else if (Object.hasOwn(record3, "items")) {
+      for (let index = prefixLength; index < value.length; index++) {
+        merge2(evaluateSchema(record3["items"], value[index], [...path, index], childReport(index), redacted, ctx));
+      }
+    }
+    if (typeof record3["minItems"] === "number" && value.length < record3["minItems"]) add("too_small", `must have at least ${record3["minItems"]} items`);
+    if (typeof record3["maxItems"] === "number" && value.length > record3["maxItems"]) add("too_big", `must have at most ${record3["maxItems"]} items`);
+    if (record3["uniqueItems"] === true) {
+      let duplicate = false;
+      for (let left = 0; left < value.length; left++) {
+        for (let right = left + 1; right < value.length; right++) if (jsonEqual(value[left], value[right])) duplicate = true;
+      }
+      if (duplicate) add("invalid_value", "must not contain duplicate items");
+    }
+    if (Object.hasOwn(record3, "contains")) {
+      let matches2 = 0;
+      for (const item2 of value) if (evaluateSchema(record3["contains"], item2, path, report, redacted, ctx).valid) matches2++;
+      const minimum = typeof record3["minContains"] === "number" ? record3["minContains"] : 1;
+      const maximum = typeof record3["maxContains"] === "number" ? record3["maxContains"] : void 0;
+      if (matches2 < minimum) add("invalid_value", "must contain an item matching the required schema");
+      else if (maximum !== void 0 && matches2 > maximum) add("invalid_value", "contains too many matching items");
+    }
+  }
+  if (isRecord(value)) {
+    const keys = Object.keys(value);
+    if (Array.isArray(record3["required"])) {
+      for (const key of record3["required"]) if (typeof key === "string" && !Object.hasOwn(value, key)) add("invalid_value", "is required", childReport(key));
+    }
+    const properties = isRecord(record3["properties"]) ? record3["properties"] : void 0;
+    if (properties !== void 0) {
+      for (const [key, child] of Object.entries(properties)) {
+        if (Object.hasOwn(value, key)) merge2(evaluateSchema(child, value[key], [...path, key], childReport(key), redacted, ctx));
+      }
+    }
+    const untrusted = /* @__PURE__ */ new Set([...redacted, path.length]);
+    const patterns = [];
+    if (isRecord(record3["patternProperties"])) {
+      for (const [pattern, child] of Object.entries(record3["patternProperties"])) {
+        try {
+          const regex = new RegExp(pattern);
+          patterns.push({ regex, child });
+          for (const key of keys) {
+            if (regex.test(key)) merge2(evaluateSchema(child, value[key], [...path, key], report, untrusted, ctx));
+          }
+        } catch {
+          add("invalid_value", "schema patternProperties pattern is not a valid regular expression");
+        }
+      }
+    }
+    if (Object.hasOwn(record3, "additionalProperties")) {
+      const declared = new Set(properties === void 0 ? [] : Object.keys(properties));
+      for (const key of keys) {
+        if (declared.has(key) || patterns.some(({ regex }) => regex.test(key))) continue;
+        merge2(evaluateSchema(record3["additionalProperties"], value[key], [...path, key], report, untrusted, ctx));
+      }
+    }
+    if (Object.hasOwn(record3, "propertyNames")) {
+      for (const key of keys) if (!evaluateSchema(record3["propertyNames"], key, path, report, redacted, ctx).valid) add("invalid_value", "property name is not allowed");
+    }
+    if (typeof record3["minProperties"] === "number" && keys.length < record3["minProperties"]) add("too_small", `must have at least ${record3["minProperties"]} properties`);
+    if (typeof record3["maxProperties"] === "number" && keys.length > record3["maxProperties"]) add("too_big", `must have at most ${record3["maxProperties"]} properties`);
+    if (isRecord(record3["dependentRequired"])) {
+      for (const [key, required2] of Object.entries(record3["dependentRequired"])) {
+        if (Object.hasOwn(value, key) && Array.isArray(required2)) {
+          for (const dependency of required2) {
+            if (typeof dependency === "string" && !Object.hasOwn(value, dependency)) add("invalid_value", "is required by a dependent property", childReport(dependency));
+          }
+        }
+      }
+    }
+    if (isRecord(record3["dependentSchemas"])) {
+      for (const [key, child] of Object.entries(record3["dependentSchemas"])) {
+        if (Object.hasOwn(value, key)) merge2(evaluateSchema(child, value, path, report, redacted, ctx));
+      }
+    }
+  }
+  if (Array.isArray(record3["allOf"])) {
+    for (const branch of record3["allOf"]) merge2(evaluateSchema(branch, value, path, report, redacted, ctx));
+  }
+  if (Array.isArray(record3["anyOf"])) {
+    const results = record3["anyOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx));
+    if (!results.some((result) => result.valid)) {
+      valid = false;
+      let carried2 = 0;
+      for (const result of results) {
+        for (const issue2 of result.issues) {
+          issues.push(issue2);
+          carried2++;
+        }
+      }
+      if (carried2 === 0) add("invalid_union", "must match at least one schema in anyOf");
+    }
+  }
+  if (Array.isArray(record3["oneOf"])) {
+    const results = record3["oneOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx));
+    const matched = results.filter((result) => result.valid).length;
+    if (matched !== 1) {
+      valid = false;
+      if (matched === 0) {
+        let carried2 = 0;
+        for (const result of results) {
+          for (const issue2 of result.issues) {
+            issues.push(issue2);
+            carried2++;
+          }
+        }
+        if (carried2 === 0) add("invalid_union", "must match exactly one schema in oneOf");
+      } else {
+        add("invalid_union", "must match exactly one schema in oneOf");
+      }
+    }
+  }
+  if (Object.hasOwn(record3, "not")) {
+    if (evaluateSchema(record3["not"], value, path, report, redacted, ctx).valid) add("invalid_value", "must not match the forbidden schema");
+  }
+  if (Object.hasOwn(record3, "if")) {
+    const condition = evaluateSchema(record3["if"], value, path, report, redacted, ctx);
+    if (condition.valid) {
+      if (Object.hasOwn(record3, "then")) merge2(evaluateSchema(record3["then"], value, path, report, redacted, ctx));
+    } else if (Object.hasOwn(record3, "else")) {
+      merge2(evaluateSchema(record3["else"], value, path, report, redacted, ctx));
+    }
+  }
+  if (!valid && issues.length === 0) add("invalid_value", "does not satisfy the schema");
+  return { valid, issues };
+}
+function jsonSchemaNumberEvaluation(schema, value) {
+  const support = schemaSupportIssues(schema);
+  if (support.length > 0) return { checked: true, valid: false, issues: support };
+  if (!hasMultipleOf(schema)) return { checked: false, valid: false, issues: [] };
+  const result = evaluateSchema(schema, value, [], [], /* @__PURE__ */ new Set(), { root: schema, refs: /* @__PURE__ */ new Set() });
+  const seen = /* @__PURE__ */ new Set();
+  const issues = [];
+  for (const issue2 of result.issues) {
+    const key = `${issue2.code}\0${JSON.stringify(issue2.path.map(String))}\0${issue2.divisor ?? ""}\0${issue2.message}\0${issue2.redactedKeys ?? 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    issues.push(issue2);
+  }
+  if (!result.valid && issues.length === 0) {
+    issues.push({ code: "invalid_value", path: [], message: "does not satisfy the schema", problem: `${pathText([])}: does not satisfy the schema` });
+  }
+  return { checked: true, valid: result.valid && issues.length === 0, issues };
+}
+function exactSchemaEvaluatorSupported(schema, seen = /* @__PURE__ */ new Set()) {
+  if (typeof schema === "boolean") return true;
+  if (!isRecord(schema)) return false;
+  if (seen.has(schema)) return true;
+  seen.add(schema);
+  for (const key of Object.keys(schema)) {
+    if (!EVALUATOR_KEYWORDS.has(key)) return false;
+  }
+  if (malformedContainerProblems(schema).length > 0) return false;
+  for (const child of schemaChildren(schema)) if (!exactSchemaEvaluatorSupported(child, seen)) return false;
+  return true;
+}
+function validator(name, schema) {
+  let generated;
+  const check2 = (value) => {
+    const result = schema.safeParse(value);
+    return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
+  };
+  return {
+    name,
+    check: check2,
+    parse(value) {
+      const checked = check2(value);
+      if (checked.ok) return checked.value;
+      throw new Error(`${name}: the value breaks the schema:
+- ${checked.problems.join("\n- ")}`);
+    },
+    jsonSchema() {
+      generated ??= toJSONSchema(schema, { target: "draft-2020-12", unrepresentable: "any" });
+      return structuredClone(generated);
+    }
+  };
+}
+var DECIMAL_NUMBER, isRecord, UNSUPPORTED_EVALUATOR_KEYWORDS, EVALUATOR_KEYWORDS, RECORD_SCHEMA_CONTAINERS, ARRAY_SCHEMA_CONTAINERS;
+var init_validator = __esm({
+  "src/internal/validator.ts"() {
+    "use strict";
+    init_zod();
+    DECIMAL_NUMBER = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+    isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    UNSUPPORTED_EVALUATOR_KEYWORDS = /* @__PURE__ */ new Set([
+      "unevaluatedProperties",
+      "unevaluatedItems",
+      "$dynamicRef",
+      "$dynamicAnchor",
+      "contentEncoding",
+      "contentMediaType",
+      "contentSchema"
+    ]);
+    EVALUATOR_KEYWORDS = /* @__PURE__ */ new Set([
+      "$schema",
+      "$id",
+      "$comment",
+      "$defs",
+      "definitions",
+      "$ref",
+      "title",
+      "description",
+      "default",
+      "examples",
+      "readOnly",
+      "writeOnly",
+      "deprecated",
+      "type",
+      "enum",
+      "const",
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+      "multipleOf",
+      "minLength",
+      "maxLength",
+      "pattern",
+      "minItems",
+      "maxItems",
+      "uniqueItems",
+      "contains",
+      "minContains",
+      "maxContains",
+      "prefixItems",
+      "items",
+      "additionalItems",
+      "properties",
+      "required",
+      "additionalProperties",
+      "patternProperties",
+      "propertyNames",
+      "minProperties",
+      "maxProperties",
+      "dependentRequired",
+      "dependentSchemas",
+      "allOf",
+      "anyOf",
+      "oneOf",
+      "not",
+      "if",
+      "then",
+      "else"
+    ]);
+    RECORD_SCHEMA_CONTAINERS = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"];
+    ARRAY_SCHEMA_CONTAINERS = ["allOf", "anyOf", "oneOf", "prefixItems"];
+  }
+});
+
+// src/outputs.ts
+function isOutputName(name) {
+  return typeof name === "string" && Object.hasOwn(OUTPUTS, name);
+}
+function isExtensionOutput(name) {
+  return typeof name === "string" && EXTENSION_NAME.test(name);
+}
+function inlineOutputSchema(schema) {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return { problem: "must be a JSON Schema object" };
+  let codec2;
+  try {
+    codec2 = fromJSONSchema(schema);
+  } catch (error2) {
+    const reason = error2 instanceof Error ? error2.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
+    return { problem: `must be a JSON Schema 2020-12 object this package compiles: ${reason}` };
+  }
+  return {
+    check: (data) => {
+      const checked = codec2.safeParse(data);
+      return checked.success ? { ok: true, value: checked.data } : { ok: false, problems: problemsOf(checked.error) };
+    }
+  };
+}
+var text, httpsUrl, timestamp, date4, item, IMAGE_DATA_URI_MAX, TABLE_COLUMN_TYPES, TABLE_LIMITS, agenda, inbox, metric, list, progress, note, links, countdown, image, thread, tableKey, tableColumns, tableCell, tableProvenance, table, record2, OUTPUTS, OUTPUT_NAMES;
+var init_outputs = __esm({
+  "src/outputs.ts"() {
+    "use strict";
+    init_zod();
+    init_events();
+    init_validator();
+    text = (max) => string2().max(max);
+    httpsUrl = string2().max(2048).refine((value) => {
+      try {
+        return new URL(value).protocol === "https:";
+      } catch {
+        return false;
+      }
+    }, "must be an https URL");
+    timestamp = iso_exports.datetime({ offset: true });
+    date4 = union([timestamp, string2().regex(/^\d{4}-\d{2}-\d{2}$/, "must be an ISO date-time with an offset, or a date")]);
+    item = {
+      id: string2().min(1).max(128),
+      url: httpsUrl.optional(),
+      ask: text(200).optional()
+    };
+    IMAGE_DATA_URI_MAX = 1024 * 1024 - 4 * 1024;
+    TABLE_COLUMN_TYPES = ["string", "number", "integer", "boolean", "date", "date-time", "json"];
+    TABLE_LIMITS = {
+      columns: 32,
+      rows: 500,
+      cell: 4096,
+      maxBytes: 1024 * 1024
+    };
+    agenda = object({
+      items: array(
+        object({
+          ...item,
+          title: text(120),
+          start: date4,
+          end: date4.optional(),
+          allDay: boolean2().optional(),
+          location: text(120).optional(),
+          calendar: text(60).optional(),
+          joinUrl: httpsUrl.optional()
+        }).strict()
+      ).max(50),
+      rangeEnd: date4.optional()
+    }).strict();
+    inbox = object({
+      unread: number2().int().nonnegative().nullable(),
+      unit: text(20).optional(),
+      label: text(60).optional(),
+      items: array(
+        object({
+          ...item,
+          title: text(120),
+          from: text(60).optional(),
+          preview: text(200).optional(),
+          at: timestamp,
+          count: number2().int().nonnegative().optional(),
+          important: boolean2().optional()
+        }).strict()
+      ).max(30)
+    }).strict();
+    metric = object({
+      label: text(40),
+      value: union([number2().finite(), text(20)]),
+      unit: text(10).optional(),
+      delta: object({
+        value: number2().finite(),
+        direction: _enum(["up", "down", "flat"]),
+        good: boolean2().optional()
+      }).strict().optional(),
+      spark: array(number2().finite()).max(48).optional()
+    }).strict();
+    list = object({
+      items: array(
+        object({
+          id: item.id,
+          text: text(200),
+          done: boolean2().optional(),
+          note: text(200).optional(),
+          due: date4.optional()
+        }).strict()
+      ).max(50),
+      editable: boolean2()
+    }).strict();
+    progress = object({
+      label: text(60),
+      value: number2().nonnegative(),
+      max: number2().positive(),
+      steps: array(object({ label: text(40), done: boolean2() }).strict()).max(12).optional(),
+      eta: timestamp.optional()
+    }).strict().refine((value) => value.value <= value.max, { message: "value must not exceed max", path: ["value"] });
+    note = object({ markdown: text(16 * 1024) }).strict();
+    links = object({
+      items: array(
+        object({
+          ...item,
+          title: text(60),
+          url: httpsUrl,
+          hint: text(60).optional()
+        }).strict()
+      ).max(12)
+    }).strict();
+    countdown = object({
+      label: text(60),
+      target: timestamp,
+      style: _enum(["relative", "timer"])
+    }).strict();
+    image = object({
+      url: httpsUrl.optional(),
+      dataUri: string2().max(IMAGE_DATA_URI_MAX).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/, "must be a base64 data URI of a png, jpeg or webp image").optional(),
+      alt: string2().min(1).max(200),
+      caption: text(120).optional()
+    }).strict().refine((value) => value.url === void 0 !== (value.dataUri === void 0), { message: "give exactly one of url and dataUri" });
+    thread = object({
+      subject: text(200),
+      messages: array(
+        object({
+          ...item,
+          from: text(120),
+          at: timestamp,
+          body: text(4e3),
+          quoted: text(4e3).optional()
+        }).strict()
+      ).min(1).max(50)
+    }).strict();
+    tableKey = string2().regex(/^[A-Za-z0-9_-]{1,40}$/);
+    tableColumns = union([
+      object({ key: tableKey, label: text(40) }).strict(),
+      object({ name: tableKey, type: _enum(TABLE_COLUMN_TYPES), label: text(40).optional() }).strict()
+    ]);
+    tableCell = union([text(TABLE_LIMITS.cell), number2().finite(), boolean2(), _null3()]);
+    tableProvenance = object({
+      manifestSha256: string2().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+      sqlHash: string2().regex(/^(?:sha256:)?[0-9a-f]{64}$/, "must be 64 lowercase hex digits, optionally prefixed with sha256:").optional(),
+      recipeId: string2().min(1).max(200).optional()
+    }).strict();
+    table = object({
+      columns: array(tableColumns).min(1).max(TABLE_LIMITS.columns),
+      rows: array(record(string2(), tableCell)).max(TABLE_LIMITS.rows),
+      asOf: timestamp.optional(),
+      truncated: boolean2().optional(),
+      provenance: tableProvenance.optional(),
+      dryRun: boolean2().optional(),
+      bytesEstimated: number2().int().nonnegative().max(TABLE_LIMITS.maxBytes).optional(),
+      rowCount: number2().int().nonnegative().optional(),
+      notice: text(300).optional()
+    }).strict().superRefine((value, context) => {
+      if (value.dryRun === true && value.rows.length > 0) {
+        context.addIssue({ code: "custom", path: ["rows"], message: "a dry run carries no rows" });
+      }
+      const bytes2 = new TextEncoder().encode(JSON.stringify(value)).length;
+      if (bytes2 > TABLE_LIMITS.maxBytes) {
+        context.addIssue({ code: "custom", path: [], message: `must be at most ${TABLE_LIMITS.maxBytes} bytes of JSON` });
+      }
+    });
+    record2 = object({
+      title: text(120),
+      fields: array(object({ label: text(60), value: text(400) }).strict()).min(1).max(24)
+    }).strict();
+    OUTPUTS = {
+      agenda: validator("output.agenda", agenda),
+      inbox: validator("output.inbox", inbox),
+      metric: validator("output.metric", metric),
+      list: validator("output.list", list),
+      progress: validator("output.progress", progress),
+      note: validator("output.note", note),
+      links: validator("output.links", links),
+      countdown: validator("output.countdown", countdown),
+      image: validator("output.image", image),
+      thread: validator("output.thread", thread),
+      table: validator("output.table", table),
+      record: validator("output.record", record2)
+    };
+    OUTPUT_NAMES = Object.keys(OUTPUTS);
+  }
+});
+
+// src/internal/param-schema.ts
+function paramSchemaOf(spec) {
+  if (!plain3(spec)) return void 0;
+  const { binding: _binding, relative: _relative, me: _me, describe: _describe, ...schema } = spec;
+  if (typeof schema["required"] !== "boolean") return schema;
+  const { required: _required, ...rest } = schema;
+  return rest;
+}
+function paramSchemaProblems(spec, what) {
+  const schema = paramSchemaOf(spec);
+  if (schema === void 0) return [`${what} must be a JSON Schema object`];
+  try {
+    fromJSONSchema(schema);
+  } catch (error2) {
+    const reason = error2 instanceof Error ? error2.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
+    return [`${what} must be a JSON Schema 2020-12 object: ${reason}`];
+  }
+  return [];
+}
+var plain3;
+var init_param_schema = __esm({
+  "src/internal/param-schema.ts"() {
+    "use strict";
+    init_zod();
+    plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+});
+
+// src/grant/text.ts
+function isPlainObject2(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function surrogateProblem(text3) {
+  for (let index = 0; index < text3.length; index++) {
+    const unit = text3.charCodeAt(index);
+    if (unit >= 55296 && unit <= 56319) {
+      const next = text3.charCodeAt(index + 1);
+      if (!(next >= 56320 && next <= 57343)) return "holds a lone surrogate";
+      index++;
+    } else if (unit >= 56320 && unit <= 57343) {
+      return "holds a lone surrogate";
+    }
+  }
+  return void 0;
+}
+function textProblem(value, what, max = 200) {
+  if (typeof value !== "string") return `${what} is not a string`;
+  if (value.length === 0) return `${what} is empty`;
+  if (value.length > max) return `${what} is over ${max} characters`;
+  if (CONTROL.test(value)) return `${what} holds a control character`;
+  const surrogate = surrogateProblem(value);
+  if (surrogate !== void 0) return `${what} ${surrogate}`;
+  return void 0;
+}
+function accountProblem(value) {
+  const text3 = textProblem(value, "the account", 32);
+  if (text3 !== void 0) return text3;
+  return ACCOUNT_ALIAS.test(value) ? void 0 : "the account is not an alias: lowercase letters, digits and underscores, starting with a letter";
+}
+function kidProblem(value) {
+  const text3 = textProblem(value, "the key id", 64);
+  if (text3 !== void 0) return text3;
+  return KID.test(value) ? void 0 : "the key id holds a character other than letters, digits, dot, underscore, colon or hyphen";
+}
+function jtiProblem(value) {
+  const text3 = textProblem(value, "the grant id", 128);
+  if (text3 !== void 0) return text3;
+  return JTI.test(value) ? void 0 : "the grant id holds a character other than letters, digits, dot, underscore, colon or hyphen";
+}
+function hashProblem(value, what) {
+  return typeof value === "string" && HASH.test(value) ? void 0 : `${what} is not a sha256:<64 lowercase hex digits> hash`;
+}
+var CONTROL, ACCOUNT_ALIAS, KID, JTI, HASH;
+var init_text = __esm({
+  "src/grant/text.ts"() {
+    "use strict";
+    CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+    ACCOUNT_ALIAS = /^[a-z][a-z0-9_]{0,31}$/;
+    KID = /^[A-Za-z0-9._:-]{1,64}$/;
+    JTI = /^[A-Za-z0-9._:-]{1,128}$/;
+    HASH = /^sha256:[0-9a-f]{64}$/;
+  }
+});
+
+// src/manifest/schema.ts
+function emptyJsonValueProblem(value, where) {
+  if (typeof value === "string") return value.length === 0 ? `${where} must not be empty` : void 0;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return `${where} must not be empty`;
+    for (let index = 0; index < value.length; index++) {
+      const problem = emptyJsonValueProblem(value[index], `${where}[${index}]`);
+      if (problem !== void 0) return problem;
+    }
+    return void 0;
+  }
+  if (plain4(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 0) return `${where} must not be empty`;
+    for (const key of keys) {
+      const problem = emptyJsonValueProblem(value[key], `${where}.${key}`);
+      if (problem !== void 0) return problem;
+    }
+  }
+  return void 0;
+}
+function jsonSchemaProblems(schema, what) {
+  const inline = inlineOutputSchema(schema);
+  return inline.check === void 0 ? [`${what} ${inline.problem}`] : [];
+}
+function inlineProblems(schema) {
+  const inline = inlineOutputSchema(schema);
+  return inline.check === void 0 ? [inline.problem ?? "must be a JSON Schema object"] : [];
+}
+function optionProblems(schema) {
+  if (!plain4(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];
+  if (schema["type"] !== "object") return [{ path: ["type"], message: 'options must be a JSON Schema object, with "type": "object"' }];
+  const properties = schema["properties"];
+  if (!plain4(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }];
+  const problems = [];
+  if (!Object.hasOwn(properties, "access")) problems.push({ path: ["properties", "access"], message: "the options schema must include access" });
+  else if (!plain4(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" });
+  for (const key of ["access", "accounts", "allowUntestedHost"]) {
+    const property = properties[key];
+    if (property !== void 0 && !plain4(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" });
+  }
+  if (problems.length > 0) return problems;
+  try {
+    fromJSONSchema(schema);
+  } catch (error2) {
+    const reason = error2 instanceof Error ? error2.message.replace(/\s+/g, " ").slice(0, 200) : "it cannot be read";
+    problems.push({ path: [], message: `options must be a JSON Schema 2020-12 object: ${reason}` });
+  }
+  return problems;
+}
+function crossProblems(value, parsed) {
+  const problems = [];
+  const issue2 = (path, message) => problems.push(`capabilities${pathText2(path)}: ${message}`);
+  const plugin2 = asObject(parsed["plugin"]) ?? asObject(value["plugin"]);
+  const name = typeof plugin2?.["name"] === "string" ? plugin2["name"] : void 0;
+  const accounts = asObject(parsed["accounts"]) ?? asObject(value["accounts"]);
+  const methods = objectRecord(parsed["methods"] ?? value["methods"]);
+  const callable = (name2) => {
+    if (name2.startsWith("mcp:")) {
+      const kind = name2 === "mcp:*" ? "the MCP wildcard" : "a pass-through MCP declaration";
+      return { problem: `"${name2}" is ${kind}, not a callable method` };
+    }
+    const method = declaredMethod(methods, name2);
+    return method === void 0 ? { problem: `"${name2}" is not a declared method` } : { method };
+  };
+  if (!Object.hasOwn(methods, "status")) issue2(["methods", "status"], "every plugin declares status");
+  if (accounts !== void 0 && !Object.hasOwn(methods, "probe")) issue2(["methods", "probe"], "a plugin with accounts declares probe");
+  if (value["options"] !== void 0) for (const problem of optionProblems(value["options"])) issue2(["options", ...problem.path], problem.message);
+  if (accounts !== void 0) {
+    const options = asObject(value["options"]);
+    const properties = options === void 0 ? void 0 : asObject(options["properties"]);
+    if (properties === void 0) issue2(["options", "properties", "accounts"], "an account-taking plugin declares accounts in its options schema");
+    else if (!Object.hasOwn(properties, "accounts")) issue2(["options", "properties", "accounts"], "an account-taking plugin declares accounts in its options schema");
+    else {
+      const accountSchema = asObject(properties["accounts"]);
+      if (accountSchema === void 0 || !plain4(accountSchema["additionalProperties"])) {
+        issue2(["options", "properties", "accounts", "additionalProperties"], "must define the profile schema every alias is checked against");
+      }
+    }
+    const profile = asObject(accounts["profile"]);
+    if (profile !== void 0 && profile["$ref"] !== PROFILE_REF) issue2(["accounts", "profile", "$ref"], `must be "${PROFILE_REF}"`);
+  }
+  let pinned = 0;
+  const commitEdges = /* @__PURE__ */ new Map();
+  for (const [methodNameValue, item2] of Object.entries(methods)) {
+    const record3 = objectRecord(item2);
+    if (methodNameValue.startsWith("mcp:")) {
+      if (record3["plans"] === true) issue2(["methods", methodNameValue, "plans"], "a pass-through MCP declaration cannot be a plugin plan");
+      if (record3["commits"] !== void 0) issue2(["methods", methodNameValue, "commits"], "a pass-through MCP declaration cannot commit a plugin plan");
+    }
+    if (record3["pinned"] === true) pinned++;
+    if (record3["input"] !== void 0) for (const problem of jsonSchemaProblems(record3["input"], "input")) issue2(["methods", methodNameValue, "input"], problem.replace(/^input: /, ""));
+    if (record3["plans"] === true && record3["class"] !== "read") issue2(["methods", methodNameValue, "class"], "a planning method must be class read");
+    const commits = record3["commits"];
+    if (typeof commits === "string") {
+      const target = callable(commits);
+      if (target.problem !== void 0) issue2(["methods", methodNameValue, "commits"], target.problem);
+      else {
+        if (target.method["plans"] !== true) issue2(["methods", methodNameValue, "commits"], `"${commits}" does not declare plans: true`);
+        if (target.method["class"] !== "read") issue2(["methods", methodNameValue, "commits"], `"${commits}" must be class read`);
+      }
+      if (commits === methodNameValue) issue2(["methods", methodNameValue, "commits"], "a method cannot commit itself");
+      else if (!methodNameValue.startsWith("mcp:") && target.problem === void 0 && target.method["plans"] === true) {
+        const edges = commitEdges.get(commits) ?? [];
+        edges.push(methodNameValue);
+        commitEdges.set(commits, edges);
+      }
+    }
+    const named = methodNameValue.startsWith("mcp:") ? methodNameValue.slice(4) : methodNameValue;
+    if (named !== "*") {
+      if (/^(?:delete|remove)_/.test(named) && record3["class"] !== "delete") issue2(["methods", methodNameValue, "class"], "a delete_* or remove_* method must be class delete");
+      if (/^(?:send|post)_/.test(named) && record3["class"] !== "send") issue2(["methods", methodNameValue, "class"], "a send_* or post_* method must be class send");
+      if (/^share_/.test(named)) {
+        const allowed = isSharePreview(methodNameValue) ? record3["class"] === "read" || record3["class"] === "share" : record3["class"] === "share";
+        if (!allowed) {
+          issue2(["methods", methodNameValue, "class"], isSharePreview(methodNameValue) ? "a share_* preview method must be class read or class share" : "a share_* method must be class share");
+        }
+      }
+    }
+  }
+  if (pinned > 1) issue2(["methods"], "at most one method may be pinned");
+  for (const [plan, committers] of commitEdges) {
+    if (committers.length > 1) issue2(["methods", plan], `is committed by more than one method (${committers.join(", ")}): a plan has one commit method`);
+  }
+  const guestTools = Array.isArray(parsed["guestTools"]) ? parsed["guestTools"] : [];
+  const seenGuestTools = /* @__PURE__ */ new Set();
+  for (const [index, tool] of guestTools.entries()) {
+    if (typeof tool !== "string") continue;
+    if (seenGuestTools.has(tool)) issue2(["guestTools", index], `"${tool}" is declared twice`);
+    seenGuestTools.add(tool);
+    if (Object.hasOwn(methods, tool)) issue2(["guestTools", index], `"${tool}" is also a declared method; a guest tool is not a host method`);
+  }
+  const sourceIds = /* @__PURE__ */ new Set();
+  const serviceLabels = /* @__PURE__ */ new Map();
+  for (const [index, item2] of objectList(value["sources"]).entries()) {
+    const id = item2["id"];
+    if (typeof id === "string") {
+      if (name !== void 0 && id.split(".")[0] !== name) issue2(["sources", index, "id"], `must begin with the plugin's name "${name}"`);
+      if (sourceIds.has(id)) issue2(["sources", index, "id"], `"${id}" is declared twice`);
+      sourceIds.add(id);
+    }
+    const method = item2["method"];
+    if (typeof method === "string") {
+      const declared = callable(method);
+      if (declared.problem !== void 0) issue2(["sources", index, "method"], declared.problem);
+      else if (declared.method["class"] !== "read") issue2(["sources", index, "method"], `"${method}" must be class read`);
+    }
+    const kind = item2["kind"];
+    if (kind === "events") {
+      const reads = item2["reads"];
+      if (typeof reads === "string" && name !== void 0 && !isEventKindIn(reads, name)) issue2(["sources", index, "reads"], `must be one of ${EVENT_KINDS.join(", ")}, or x-${name}/<kind>`);
+    } else if (kind === "snapshot") {
+      const output = item2["output"];
+      if (typeof output === "string") {
+        if (!isOutputName(output) && !isExtensionOutput(output)) issue2(["sources", index, "output"], `"${output}" is not a registered output and not an x-<namespace>/<name>`);
+        else if (isExtensionOutput(output) && name !== void 0 && !output.startsWith(`x-${name}/`)) issue2(["sources", index, "output"], `an extension output must be in the plugin's namespace, x-${name}/<name>`);
+      }
+      for (const [param, spec] of Object.entries(objectRecord(item2["params"]))) {
+        for (const problem of paramSchemaProblems(spec, "param")) issue2(["sources", index, "params", param], problem.replace(/^param: /, ""));
+      }
+    }
+    const service = asObject(item2["service"]);
+    if (service !== void 0 && typeof service["id"] === "string" && typeof service["label"] === "string") {
+      const seen = serviceLabels.get(service["id"]);
+      if (seen !== void 0 && seen !== service["label"]) issue2(["sources", index, "service", "label"], `is "${service["label"]}", and ${service["id"]} says "${seen}" everywhere else`);
+      else serviceLabels.set(service["id"], service["label"]);
+    }
+    const scope2 = asObject(item2["scope"]);
+    const suggest = scope2 === void 0 ? void 0 : asObject(scope2["suggest"]);
+    const suggested = suggest?.["method"];
+    if (typeof suggested === "string") {
+      const declared = callable(suggested);
+      if (declared.problem !== void 0) issue2(["sources", index, "scope", "suggest", "method"], declared.problem);
+      else if (declared.method["class"] !== "read") issue2(["sources", index, "scope", "suggest", "method"], `"${suggested}" must be class read`);
+    }
+    for (const [detailIndex, entry] of objectList(item2["details"]).entries()) {
+      const detailMethod = entry["method"];
+      if (typeof detailMethod === "string") {
+        const declared = callable(detailMethod);
+        if (declared.problem !== void 0) issue2(["sources", index, "details", detailIndex, "method"], declared.problem);
+        else if (declared.method["class"] !== "read") issue2(["sources", index, "details", detailIndex, "method"], `"${detailMethod}" must be class read`);
+      }
+    }
+  }
+  const actionIds = /* @__PURE__ */ new Set();
+  const actionPreviews = /* @__PURE__ */ new Map();
+  const actionCommits = /* @__PURE__ */ new Map();
+  const actions = objectList(value["actions"]);
+  function form(schema, path, seen = /* @__PURE__ */ new Set()) {
+    if (!plain4(schema) || seen.has(schema)) return;
+    seen.add(schema);
+    for (const [key, field] of Object.entries(objectRecord(schema["properties"]))) {
+      const child = [...path, "properties", key];
+      const title = objectRecord(field)["title"];
+      if (typeof title !== "string" || !title.trim()) issue2([...child, "title"], "a rendered field needs a title");
+      form(field, child, seen);
+    }
+    for (const key of ["items", "additionalProperties", "if", "then", "else"]) form(schema[key], [...path, key], seen);
+    for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) {
+      const branches = schema[key];
+      if (Array.isArray(branches)) branches.forEach((branch, i) => form(branch, [...path, key, i], seen));
+    }
+    for (const key of ["$defs", "definitions", "dependentSchemas", "patternProperties"]) {
+      for (const [id, branch] of Object.entries(objectRecord(schema[key]))) form(branch, [...path, key, id], seen);
+    }
+  }
+  for (const [index, item2] of actions.entries()) {
+    const id = item2["id"];
+    if (typeof id === "string") {
+      if (name !== void 0 && id.split(".")[0] !== name) issue2(["actions", index, "id"], `must begin with the plugin's name "${name}"`);
+      if (actionIds.has(id)) issue2(["actions", index, "id"], `"${id}" is declared twice`);
+      actionIds.add(id);
+    }
+    const preview = item2["preview"];
+    const commit2 = item2["commit"];
+    const owner = typeof id === "string" ? id : `actions[${index}]`;
+    if (typeof preview === "string" && preview === commit2) issue2(["actions", index, "commit"], "the commit must be a different method from the preview");
+    if (typeof preview === "string") {
+      const method = callable(preview);
+      if (method.problem !== void 0) issue2(["actions", index, "preview"], method.problem);
+      else if (method.method["class"] !== "read" || method.method["plans"] !== true) issue2(["actions", index, "preview"], "must name a read method with plans: true");
+      const owners = actionPreviews.get(preview) ?? [];
+      owners.push(owner);
+      actionPreviews.set(preview, owners);
+      if (owners.length > 1) issue2(["actions", index, "preview"], `"${preview}" is already the preview method of ${owners.slice(0, -1).join(", ")}, and each preview belongs to one action`);
+    }
+    if (typeof commit2 === "string") {
+      const method = callable(commit2);
+      if (method.problem !== void 0) issue2(["actions", index, "commit"], method.problem);
+      else {
+        if (method.method["commits"] !== preview) issue2(["actions", index, "commit"], "must name the declared commit for this preview");
+        if (method.method["class"] === "read") issue2(["actions", index, "commit"], "a commit for an action must not be class read");
+      }
+      const owners = actionCommits.get(commit2) ?? [];
+      owners.push(owner);
+      actionCommits.set(commit2, owners);
+      if (owners.length > 1) issue2(["actions", index, "commit"], `"${commit2}" is already the commit method of ${owners.slice(0, -1).join(", ")}, and each commit belongs to one action`);
+    }
+    if (typeof preview === "string" && typeof commit2 === "string") {
+      const committers = commitEdges.get(preview) ?? [];
+      if (committers.length > 0 && (committers.length !== 1 || committers[0] !== commit2)) {
+        issue2(["actions", index, "commit"], `must be the only method that commits ${preview}`);
+      }
+    }
+    if (item2["input"] !== void 0) for (const problem of jsonSchemaProblems(item2["input"], "input")) issue2(["actions", index, "input"], problem.replace(/^input: /, ""));
+    if (item2["output"] !== void 0) for (const problem of jsonSchemaProblems(item2["output"], "output")) issue2(["actions", index, "output"], problem.replace(/^output: /, ""));
+    form(item2["input"], ["actions", index, "input"]);
+    const undo = item2["undo"];
+    if (item2["reversible"] === true) {
+      if (typeof undo !== "string" || undo === id || !actions.some((other) => other["id"] === undo)) {
+        issue2(["actions", index, "undo"], "must reference another declared action");
+      }
+      if (Array.isArray(item2["effects"]) && item2["effects"].includes("irreversible")) {
+        issue2(["actions", index, "effects"], "a reversible action cannot be irreversible");
+      }
+    } else if (undo !== void 0) issue2(["actions", index, "undo"], "requires reversible: true");
+    const appliesTo = asObject(item2["appliesTo"]);
+    if (appliesTo !== void 0) {
+      const declared = objectList(value["sources"]).flatMap((source2) => typeof source2["id"] === "string" ? [source2["id"]] : []);
+      const prefixes = appliesTo["sources"];
+      if (Array.isArray(prefixes)) {
+        for (const [sourceIndex, prefix] of prefixes.entries()) {
+          if (typeof prefix !== "string") continue;
+          if (!declared.some((source2) => source2 === prefix || source2.startsWith(`${prefix}.`))) {
+            issue2(["actions", index, "appliesTo", "sources", sourceIndex], `"${prefix}" is not a declared source or a prefix of one`);
+          }
+        }
+      }
+      const actionInput = asObject(item2["input"]);
+      const inputProperties = actionInput === void 0 ? void 0 : asObject(actionInput["properties"]);
+      for (const [eventIndex, binding] of objectList(appliesTo["events"]).entries()) {
+        const kinds = [];
+        const kind = binding["kind"];
+        if (typeof kind === "string") kinds.push(kind);
+        else if (Array.isArray(kind)) {
+          for (const value2 of kind) if (typeof value2 === "string") kinds.push(value2);
+        }
+        if (Array.isArray(binding["kinds"])) {
+          for (const value2 of binding["kinds"]) if (typeof value2 === "string") kinds.push(value2);
+        }
+        for (const kindValue of kinds) {
+          if (kindValue.startsWith("x-") && name !== void 0 && !kindValue.startsWith(`x-${name}/`)) {
+            issue2(["actions", index, "appliesTo", "events", eventIndex, "kind"], `an extension kind must begin with x-${name}/`);
+          }
+        }
+        const mapped = asObject(binding["input"]) ?? {};
+        const genericInput = inputProperties === void 0 && actionInput?.["additionalProperties"] !== false;
+        for (const field of Object.keys(mapped)) {
+          if (inputProperties !== void 0 ? !Object.hasOwn(inputProperties, field) : !genericInput) {
+            issue2(["actions", index, "appliesTo", "events", eventIndex, "input", field], `"${field}" is not a declared property of the action's input schema`);
+          }
+        }
+        const promptField = binding["promptField"];
+        if (typeof promptField === "string") {
+          const property = inputProperties === void 0 ? void 0 : asObject(inputProperties[promptField]);
+          if (property === void 0) {
+            issue2(["actions", index, "appliesTo", "events", eventIndex, "promptField"], `"${promptField}" is not a property of the action's input schema`);
+          } else {
+            const type = property["type"];
+            const isString = type === "string" || Array.isArray(type) && type.includes("string");
+            if (!isString) issue2(["actions", index, "appliesTo", "events", eventIndex, "promptField"], `"${promptField}" must be a string input field for the person's own words`);
+          }
+          if (Object.hasOwn(mapped, promptField)) {
+            issue2(["actions", index, "appliesTo", "events", eventIndex, "promptField"], `"${promptField}" cannot also be filled from the event`);
+          }
+        }
+      }
+    }
+  }
+  return problems;
+}
+function pathText2(path) {
+  return path.map((part) => typeof part === "number" ? `[${part}]` : `.${String(part)}`).join("");
+}
+function rawValueProblems(value, path = [], active = /* @__PURE__ */ new Set()) {
+  if (value === void 0) return [`capabilities${pathText2(path)}: must be a JSON value`];
+  if (value === null) return [];
+  const kind = typeof value;
+  if (kind === "string" || kind === "boolean") return [];
+  if (kind === "number") {
+    return Number.isFinite(value) ? [] : [`capabilities${pathText2(path)}: must be a finite number`];
+  }
+  if (kind !== "object") return [`capabilities${pathText2(path)}: must be a JSON value`];
+  if (active.has(value)) return [`capabilities${pathText2(path)}: must not contain a cycle`];
+  const at = `capabilities${pathText2(path)}`;
+  active.add(value);
+  const problems = [];
+  try {
+    if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) return [`${at}: must be a plain JSON array`];
+      for (const key in value) {
+        if (!Object.hasOwn(value, key)) return [`${at}: must not inherit members from a prototype`];
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        if (key === "length") continue;
+        if (typeof key !== "string" || !/^(?:0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length) {
+          return [`${at}: must be a plain JSON array`];
+        }
+      }
+      for (let index = 0; index < value.length; index++) {
+        const item2 = Object.getOwnPropertyDescriptor(value, String(index));
+        if (item2 === void 0 || !("value" in item2) || !item2.enumerable) {
+          problems.push(`${at}[${index}]: must be an own enumerable data member`);
+          continue;
+        }
+        problems.push(...rawValueProblems(item2.value, [...path, index], active));
+      }
+      return problems;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return [`${at}: must be a plain JSON object`];
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) {
+        problems.push(`${at}: must not inherit members from a prototype`);
+        break;
+      }
+    }
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== "string") {
+        problems.push(`${at}: must not have symbol keys`);
+        continue;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (descriptor === void 0 || !("value" in descriptor) || !descriptor.enumerable) {
+        problems.push(`${at}${pathText2([key])}: must be an own enumerable data member`);
+        continue;
+      }
+      if (key === "__proto__") {
+        problems.push(`${at}${pathText2([key])}: must not use the reserved key "__proto__"`);
+        continue;
+      }
+      problems.push(...rawValueProblems(descriptor.value, [...path, key], active));
+    }
+    return problems;
+  } finally {
+    active.delete(value);
+  }
+}
+function problemsOf2(error2) {
+  const problems = [];
+  const collect = (issues, base) => {
+    for (const issue2 of issues) {
+      if (issue2.code === "unrecognized_keys") {
+        for (const key of issue2.keys) problems.push(`capabilities${pathText2([...base, ...issue2.path, key])}: is not a key the manifest defines; app-only hints use x-<app>`);
+        continue;
+      }
+      if (issue2.code === "invalid_union" && Array.isArray(issue2.errors)) {
+        const branches = issue2.errors.map((branch) => {
+          const list2 = branch;
+          const deepest = list2.reduce((max, nested) => Math.max(max, nested.path.length + (nested.code === "unrecognized_keys" ? 1 : 0)), 0);
+          const specific = list2.some((nested) => nested.code !== "invalid_type" && nested.code !== "invalid_union");
+          return { list: list2, score: deepest * 2 + (specific ? 1 : 0) };
+        });
+        const best = branches.reduce((found, branch) => branch.score > found.score ? branch : found, { list: [], score: -1 });
+        if (best.list.length > 0 && best.score > 0) {
+          collect(best.list, [...base, ...issue2.path]);
+          continue;
+        }
+      }
+      problems.push(`capabilities${pathText2([...base, ...issue2.path])}: ${issue2.message}`);
+    }
+  };
+  collect(error2.issues, []);
+  return problems;
+}
+function checkManifest(value) {
+  if (!plain4(value)) return { ok: false, problems: ["capabilities: must be an object"] };
+  let rawProblems;
+  try {
+    rawProblems = rawValueProblems(value);
+  } catch (error2) {
+    const reason = error2 instanceof Error ? error2.message : "it is not a plain JSON value";
+    return { ok: false, problems: [`capabilities: must be a plain JSON value: ${reason}`] };
+  }
+  if (rawProblems.length > 0) return { ok: false, problems: rawProblems };
+  if (!Object.hasOwn(value, "version") || value["version"] !== MANIFEST_VERSION) {
+    return { ok: false, problems: [`capabilities.version: must be the number ${MANIFEST_VERSION}`] };
+  }
+  const fields = FIELDS;
+  const problems = [];
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(fields, key) && !EXTENSION_KEY.test(key)) {
+      problems.push(`capabilities.${key}: is not a key the manifest defines; app-only hints use x-<app>`);
+    }
+  }
+  const parsed = {};
+  for (const key of Object.keys(value)) if (EXTENSION_KEY.test(key)) parsed[key] = value[key];
+  for (const [key, field] of Object.entries(fields)) {
+    const raw = value[key];
+    if (raw === void 0) {
+      if (field.required) problems.push(`capabilities.${key}: Required`);
+      continue;
+    }
+    const result = field.schema.safeParse(raw);
+    if (result.success) parsed[key] = result.data;
+    else problems.push(...problemsOf2(result.error).map((problem) => `capabilities.${key}${problem.slice("capabilities".length)}`));
+  }
+  problems.push(...crossProblems(value, parsed));
+  if (problems.length === 0) {
+    try {
+      if (canonicalJson(value) !== canonicalJson(parsed)) {
+        problems.push("capabilities: validation changed the manifest value, so its canonical form must match the input exactly");
+      }
+    } catch (error2) {
+      const reason = error2 instanceof Error ? error2.message : "it cannot be represented as canonical JSON";
+      problems.push(`capabilities: validation could not compare the manifest value: ${reason}`);
+    }
+  }
+  return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
+}
+function findAction(manifest, id) {
+  return manifest.actions.find((action2) => action2.id === id);
+}
+function findMethod(manifest, name) {
+  return Object.hasOwn(manifest.methods, name) ? manifest.methods[name] : void 0;
+}
+var plain4, METHOD_NAME, MCP_METHOD_NAME, SOURCE_ID, SOURCE_PREFIX, SCOPE_KEY, OPERATION, CONTROL_TEXT, contractText, jsonScalar, HOST, SCHEME, SERVICE_NAME, VENDOR_ID, DOMAIN, ICON_TYPE, FILE_PATH, CATALOGUE_PATH, SHA256_HEX, ERROR_CODE, PROFILE_REF, nonEmpty, vendor, icon, host, plugin, ATTRIBUTION_HEADER, accountsAttribution, accountsInfo, EGRESS_HOST, egressHost, egress, methodName, methodItem, serviceProduct, serviceName, cost, scopeKeyName, scopeCardinality, scopeKeyDescriptor, scopeKey, scope, cadence, detail, sourceBase, eventsSource, paramBinding, paramSpec, snapshotSource, source, eventKind, actionEventField, actionEventBinding, actionAppliesTo, action, events, telemetryField, errorItem, errorsField, versionField, optionsField, audiencesField, serviceInfoField, normalizedMCPTool, guestToolsField, methodsField, sourcesField, actionsField, eventsField, toolListField, FIELDS, top, asObject, objectRecord, objectList, declaredMethod, MANIFEST_SCHEMA;
+var init_schema = __esm({
+  "src/manifest/schema.ts"() {
+    "use strict";
+    init_zod();
+    init_events();
+    init_outputs();
+    init_cost();
+    init_param_schema();
+    init_text();
+    init_canonical();
+    init_url_schemes();
+    init_types();
+    plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    METHOD_NAME = /^[a-z][a-z0-9_]*$/;
+    MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
+    SOURCE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
+    SOURCE_PREFIX = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/;
+    SCOPE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+    OPERATION = /^[A-Za-z][A-Za-z0-9._-]{0,199}$/;
+    CONTROL_TEXT = /[\u0000-\u001f\u007f-\u009f]/;
+    contractText = (max, what) => string2().min(1).max(max).refine((value) => !CONTROL_TEXT.test(value) && surrogateProblem(value) === void 0, {
+      error: `${what} must be well-formed text without control characters`
+    });
+    jsonScalar = (value) => value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number";
+    HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+    SCHEME = /^[a-z][a-z0-9+.-]{0,31}$/;
+    SERVICE_NAME = /^(?!(?:mailto|tel|domain|http|https|urn|email)$)[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
+    VENDOR_ID = /^[a-z][a-z0-9-]{0,31}$/;
+    DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+    ICON_TYPE = /^image\/[a-z0-9][a-z0-9.+-]*$/;
+    FILE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.md$/;
+    CATALOGUE_PATH = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*\.json$/;
+    SHA256_HEX = /^[0-9a-f]{64}$/;
+    ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+    PROFILE_REF = "#/options/properties/accounts/additionalProperties";
+    nonEmpty = (max) => string2().min(1).max(max).regex(/\S/);
+    vendor = strictObject({
+      id: string2().regex(VENDOR_ID, { error: "must be a lowercase vendor id such as google" }),
+      name: nonEmpty(80),
+      domain: string2().regex(DOMAIN, { error: "must be a domain such as google.com, with no scheme or path" })
+    }).describe("Who makes the provider the plugin talks to.");
+    icon = strictObject({
+      src: string2().min(1).max(200).describe("A path inside the installed package, such as assets/icon.svg."),
+      type: string2().regex(ICON_TYPE, { error: "must be an image MIME type such as image/svg+xml" })
+    }).describe("One icon the package ships.");
+    host = strictObject({
+      opencode: literal(OPENCODE_RANGE),
+      tested: array(literal(TESTED_OPENCODE)).max(1).describe("Verified stock releases only. Empty pending verification.")
+    });
+    plugin = strictObject({
+      name: string2().regex(PLUGIN_NAME, { error: "must be 1 to 31 lowercase letters or digits, with no hyphen" }),
+      title: nonEmpty(80),
+      summary: nonEmpty(300),
+      vendor,
+      icons: array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
+      host,
+      localMachine: literal(true).optional().describe("Explicit local-machine opt-in: ordinary local tools follow the person's rules, and only send, share and spending tools force a fresh question.")
+    }).describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.");
+    ATTRIBUTION_HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
+    accountsAttribution = strictObject({
+      kind: _enum(["none", "on_behalf_of"]),
+      header: string2().regex(ATTRIBUTION_HEADER, { error: "must be an HTTP header name such as X-On-Behalf-Of" }).optional()
+    }).superRefine((value, context) => {
+      if (value.kind === "none" && value.header !== void 0) {
+        context.addIssue({ code: "custom", path: ["header"], message: 'cannot declare header when attribution.kind is "none"' });
+      }
+    });
+    accountsInfo = strictObject({
+      via: _enum(ACCOUNT_MECHANISMS),
+      profile: strictObject({ $ref: literal(PROFILE_REF, { error: `must be { "$ref": "${PROFILE_REF}" }` }) }).describe("A JSON-Schema $ref to the profile schema in options.").optional(),
+      owner: string2().regex(SCHEME, { error: "must be a scheme such as mailto" }),
+      attribution: accountsAttribution.optional()
+    }).describe("How accounts work. Absent: the plugin signs in to nothing.");
+    EGRESS_HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+    egressHost = string2().min(1).max(253, { error: "must be at most 253 characters, the longest a DNS name may be" }).regex(EGRESS_HOST, {
+      error: "must be a lowercase DNS name ending in a name label with a letter, or *. before one for its subdomains, with no scheme, port or path and no IPv4 address"
+    }).describe("A host the plugin calls.");
+    egress = strictObject({
+      hosts: array(egressHost).min(1).describe("Every host the plugin's code, or a binary it runs, calls to read or act. Not a host it only displays as a link."),
+      authorization: array(egressHost).describe("The authorisation server and token endpoint hosts a sign-in uses. Empty when sign-in is a key.")
+    }).superRefine((value, context) => {
+      for (const field of ["hosts", "authorization"]) {
+        if (new Set(value[field]).size !== value[field].length) {
+          context.addIssue({ code: "custom", path: [field], message: "must not repeat a host" });
+        }
+      }
+    }).describe("The hosts the plugin calls, and the authorisation server a sign-in uses. Absent: it declares none.");
+    methodName = string2().refine((value) => METHOD_NAME.test(value) || MCP_METHOD_NAME.test(value), {
+      error: "must be a method name such as events_list, or mcp:<tool> / mcp:*"
+    });
+    methodItem = strictObject({
+      class: _enum(METHOD_CLASSES),
+      description: string2().min(1).optional().describe("The tool's description. Not on mcp:*, which has no one tool."),
+      input: record(string2(), unknown()).optional().describe("The tool's input, as JSON Schema 2020-12. Not on mcp:*, which has no one tool."),
+      accounts: _enum(METHOD_ACCOUNTS).optional().describe("optional when the method takes an account, none when it does not. Defaults to none."),
+      operations: array(string2().regex(OPERATION, { error: "must be a provider operation of letters, digits, dots, underscores or hyphens" })).min(1).optional(),
+      plans: literal(true).optional().describe("The method dry-runs a change and answers { planId, method }."),
+      commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
+      effect: _enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
+      pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
+      intent: literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string.")
+    }).superRefine((value, context) => {
+      if (value.plans === true && value.commits !== void 0) context.addIssue({ code: "custom", path: ["commits"], message: "a method either plans a change or commits one, not both" });
+      if (value.commits !== void 0 && value.intent === true) context.addIssue({ code: "custom", path: ["intent"], message: "a commit method takes only { planId } and cannot declare intent" });
+      if (value.commits !== void 0 && !METHOD_NAME.test(value.commits)) {
+        context.addIssue({ code: "custom", path: ["commits"], message: "must name a declared method" });
+      }
+      if (value.operations !== void 0 && new Set(value.operations).size !== value.operations.length) {
+        context.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" });
+      }
+    }).describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.");
+    serviceProduct = strictObject({
+      id: nonEmpty(SERVICE_ID_MAX),
+      label: nonEmpty(SERVICE_LABEL_MAX)
+    }).describe("A product a person turns on or off, such as Gmail. Sources with the same id are one service with one label.");
+    serviceName = string2().min(1).max(SERVICE_NAME_MAX, { error: `must be at most ${SERVICE_NAME_MAX} characters` }).regex(SERVICE_NAME, { error: "must be an identity service such as slack or google: lowercase letters, digits and hyphens, starting and ending with a letter or digit, and never an address scheme such as mailto" }).describe("An identity service a source's actor ids belong to, such as slack or google.");
+    cost = costSchema;
+    scopeKeyName = string2().regex(SCOPE_KEY, { error: "must be a lowercase scope key such as channels" });
+    scopeCardinality = strictObject({
+      min: number2().int().min(1).optional().describe("The fewest values a restriction may hold."),
+      max: number2().int().min(1).optional().describe("The most values a restriction may hold.")
+    }).superRefine((value, context) => {
+      if (value.min !== void 0 && value.max !== void 0 && value.min > value.max) {
+        context.addIssue({ code: "custom", path: ["min"], message: "min is greater than max" });
+      }
+    }).describe("Published cardinality bounds for a set or array restriction.");
+    scopeKeyDescriptor = strictObject({
+      key: scopeKeyName,
+      kind: _enum(SCOPE_KEY_KINDS).describe("set: a list of exact strings; scalar: one JSON scalar; opaque: an exact JSON value."),
+      independent: boolean2().optional().describe("Only on a set: true allows a request subset within the granted set. Default false."),
+      dynamic: boolean2().optional().describe("True when membership can change over time; dynamic dimensions require exact equality. Default false."),
+      cardinality: scopeCardinality.optional(),
+      default: unknown().optional().describe("Published default value. Omission still inherits the grant."),
+      describe: contractText(200, "describe")
+    }).superRefine((value, context) => {
+      if (value.kind !== "set" && value.independent === true) {
+        context.addIssue({ code: "custom", path: ["independent"], message: "independent is only declared on a set key" });
+      }
+      if (value.cardinality !== void 0 && value.kind === "scalar") {
+        context.addIssue({ code: "custom", path: ["cardinality"], message: "cardinality is not supported on a scalar key" });
+      }
+      if (value.default !== void 0) {
+        const fallback = value.default;
+        const min = value.cardinality?.min;
+        const max = value.cardinality?.max;
+        if (value.kind === "set") {
+          if (!Array.isArray(fallback) || fallback.length === 0) {
+            context.addIssue({ code: "custom", path: ["default"], message: "default must be a non-empty list of strings for a set key" });
+          } else {
+            const items = [];
+            let valid = true;
+            for (const [index, item2] of fallback.entries()) {
+              if (typeof item2 !== "string" || item2.length === 0 || item2.length > 200 || CONTROL_TEXT.test(item2) || surrogateProblem(item2) !== void 0) {
+                context.addIssue({ code: "custom", path: ["default", index], message: "default items must be non-empty well-formed strings of at most 200 characters" });
+                valid = false;
+              } else {
+                items.push(item2);
+              }
+            }
+            if (valid) {
+              const count = new Set(items).size;
+              if (min !== void 0 && count < min) context.addIssue({ code: "custom", path: ["default"], message: `default has ${count} values, under the declared minimum ${min}` });
+              if (max !== void 0 && count > max) context.addIssue({ code: "custom", path: ["default"], message: `default has ${count} values, over the declared maximum ${max}` });
+            }
+          }
+        } else if (value.kind === "scalar") {
+          if (!jsonScalar(fallback)) context.addIssue({ code: "custom", path: ["default"], message: "default must be a JSON scalar for a scalar key" });
+          else if (typeof fallback === "string") {
+            if (fallback.length === 0) context.addIssue({ code: "custom", path: ["default"], message: "default must not be empty for a scalar key" });
+            else if (fallback.length > 200 || CONTROL_TEXT.test(fallback) || surrogateProblem(fallback) !== void 0) {
+              context.addIssue({ code: "custom", path: ["default"], message: "default must be well-formed text of at most 200 characters for a scalar key" });
+            }
+          }
+        } else if (value.kind === "opaque") {
+          const empty = emptyJsonValueProblem(fallback, "default");
+          if (empty !== void 0) context.addIssue({ code: "custom", path: ["default"], message: empty });
+          if (value.cardinality !== void 0 && !Array.isArray(fallback)) {
+            context.addIssue({ code: "custom", path: ["default"], message: "default must be an array when an opaque key declares cardinality" });
+          }
+          if (Array.isArray(fallback)) {
+            if (min !== void 0 && fallback.length < min) context.addIssue({ code: "custom", path: ["default"], message: `default has ${fallback.length} values, under the declared minimum ${min}` });
+            if (max !== void 0 && fallback.length > max) context.addIssue({ code: "custom", path: ["default"], message: `default has ${fallback.length} values, over the declared maximum ${max}` });
+          }
+        }
+      }
+    }).describe("One declared scope key: its normalisation, cardinality, default and meaning.");
+    scopeKey = union([scopeKeyName, scopeKeyDescriptor]).describe("A bare scope key name (exact non-independent set) or a strict descriptor.");
+    scope = strictObject({
+      keys: array(scopeKey).min(1).describe("The keys a person confirms: labels, channels, repositories. A bare name is an exact non-independent set."),
+      describe: contractText(200, "scope describe"),
+      suggest: strictObject({ method: methodName, operations: array(string2().regex(OPERATION)).min(1).optional() }).describe("The read-only method that lists the values a person may pick.").optional()
+    }).superRefine((value, context) => {
+      const seen = /* @__PURE__ */ new Set();
+      for (const [index, entry] of value.keys.entries()) {
+        const key = typeof entry === "string" ? entry : entry.key;
+        if (seen.has(key)) context.addIssue({ code: "custom", path: ["keys", index], message: `"${key}" is declared twice` });
+        seen.add(key);
+      }
+    }).describe("What a person confirms at consent.");
+    cadence = strictObject({
+      providerMinMinutes: number2().int().positive().optional(),
+      suggestMinutes: number2().int().positive().optional()
+    }).describe("The provider's floor between reads, and a suggested cadence, in minutes.");
+    detail = strictObject({
+      id: string2().regex(SOURCE_ID, { error: "must be a dotted, lowercase detail id such as gws.gmail.message" }),
+      method: methodName,
+      from: array(_enum(DETAIL_FIELDS)).min(1).describe("The event fields the detail's input comes from: identifiers, never the event's prose.")
+    }).describe("One follow-up read of an event's detail.");
+    sourceBase = {
+      id: string2().regex(SOURCE_ID, { error: "must be a dotted, lowercase source id such as gws.gmail" }),
+      category: _enum(SOURCE_CATEGORIES).describe("The semantic category of what the source reads, such as email, chat or document."),
+      method: methodName.describe("The declared method that reads this source."),
+      input: record(string2(), unknown()).optional().describe("The fixed input that selects this source."),
+      service: serviceProduct.optional(),
+      identityService: serviceName.optional(),
+      operations: array(string2().regex(OPERATION, { error: "must be a provider operation" })).min(1).refine((ops) => new Set(ops).size === ops.length, "must not repeat an operation").meta({ uniqueItems: true }),
+      scope: scope.optional(),
+      cadence: cadence.optional(),
+      signals: array(_enum(SOURCE_SIGNALS)).min(1).optional(),
+      private: boolean2(),
+      cost,
+      maxBytes: number2().int().positive().max(MAX_BYTES_LIMIT, { error: `must be at most ${MAX_BYTES_LIMIT} (1 MB)` }).optional(),
+      details: array(detail).min(1).optional(),
+      facts: array(_enum(FACT_TYPES)).min(1).optional(),
+      hints: array(string2().max(200).regex(FILE_PATH, { error: "must be a relative path in the package ending in .md" })).min(1).optional(),
+      urlHosts: array(string2().regex(HOST, { error: "must be a lowercase domain, or *. and a domain for its subdomains" })).min(1).optional().describe("The hosts an event's url and thumbnail may point at.")
+    };
+    eventsSource = strictObject({
+      ...sourceBase,
+      kind: literal("events"),
+      reads: string2().describe("A core event kind, or x-<name>/<kind>."),
+      thumbnails: literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts."),
+      urlSchemes: array(string2()).min(1).max(URL_SCHEMES_MAX).optional().describe("The schemes besides https that an event's url may use, such as tg.")
+    }).superRefine((value, context) => {
+      if (value.thumbnails === true && value.urlHosts === void 0) context.addIssue({ code: "custom", path: ["thumbnails"], message: "a source that declares thumbnails must declare urlHosts" });
+      if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
+      if (value.details !== void 0 && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" });
+      if (value.urlSchemes !== void 0) {
+        for (const [index, scheme] of value.urlSchemes.entries()) {
+          const problem = urlSchemeProblem(scheme);
+          if (problem !== null) context.addIssue({ code: "custom", path: ["urlSchemes", index], message: problem });
+        }
+        if (new Set(value.urlSchemes).size !== value.urlSchemes.length) context.addIssue({ code: "custom", path: ["urlSchemes"], message: "must not repeat a scheme" });
+      }
+    }).describe("An events source: append-only items read with a cursor.");
+    paramBinding = discriminatedUnion("kind", [
+      strictObject({ kind: literal("scope"), key: scopeKeyName.describe("A scope key the source declares.") }),
+      strictObject({ kind: literal("trusted") }),
+      strictObject({
+        kind: literal("authority"),
+        capability: contractText(100, "capability").describe("The host-verified capability this param requires.")
+      })
+    ]).describe("How a read-time param is authorised: a granted scope key, trusted host resolution, or a host-verified capability.");
+    paramSpec = looseObject({
+      binding: paramBinding.optional().describe("Published binding for this param. Absent only when relative: true or me: true implies trusted."),
+      relative: boolean2().optional().describe("The param resolves a relative time or a window at read time."),
+      me: boolean2().optional().describe("The param may be $me, the signed-in account."),
+      required: union([boolean2(), array(string2())]).optional().describe("True when every read must supply it; a JSON Schema required list is part of the schema."),
+      describe: contractText(200, "param describe").optional().describe("The sentence a person reads for this param.")
+    }).describe("One param: a JSON Schema 2020-12 with optional annotations and a binding beside it.");
+    snapshotSource = strictObject({
+      ...sourceBase,
+      kind: literal("snapshot"),
+      output: string2().describe("A registry output name such as agenda, or x-<namespace>/<name>."),
+      outputSchema: record(string2(), unknown()).optional().describe("The output's JSON Schema 2020-12 on an x- output, which the registry does not hold. A registry output keeps the registry's schema and refuses the key."),
+      params: record(string2().min(1), paramSpec).optional().describe("The params a consumer supplies at read time, each with a JSON Schema. Absent: the source takes none.")
+    }).superRefine((value, context) => {
+      const output = value.output;
+      if (!isOutputName(output) && !isExtensionOutput(output)) context.addIssue({ code: "custom", path: ["output"], message: `"${output}" is not a registered output and not an x-<namespace>/<name>` });
+      if (isOutputName(output) && value.outputSchema !== void 0) {
+        context.addIssue({ code: "custom", path: ["outputSchema"], message: `"${output}" is a registry output, so it keeps the registry's schema and the source does not state one` });
+      }
+      if (isExtensionOutput(output) && value.outputSchema !== void 0) {
+        for (const problem of inlineProblems(value.outputSchema)) context.addIssue({ code: "custom", path: ["outputSchema"], message: problem });
+      }
+      if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
+      if (value.details !== void 0) context.addIssue({ code: "custom", path: ["details"], message: "only an events source has detail reads" });
+      const scopeKeys = new Set((value.scope?.keys ?? []).map((entry) => typeof entry === "string" ? entry : entry.key));
+      for (const [name, spec] of Object.entries(value.params ?? {})) {
+        const relative2 = spec.relative === true;
+        const me = spec.me === true;
+        const binding = spec.binding;
+        const rawDefault = spec["default"];
+        if (me && Object.hasOwn(spec, "default") && rawDefault !== "$me") {
+          context.addIssue({ code: "custom", path: ["params", name, "default"], message: 'a me: true param default must be "$me" so it maps to the trusted signed-in owner' });
+        }
+        if (binding === void 0) {
+          if (!relative2 && !me) {
+            context.addIssue({ code: "custom", path: ["params", name, "binding"], message: "a param needs a binding; only relative: true or me: true implies trusted" });
+          }
+          continue;
+        }
+        if (binding.kind === "scope") {
+          if (!scopeKeys.has(binding.key)) {
+            context.addIssue({ code: "custom", path: ["params", name, "binding", "key"], message: "must name a scope key this source declares" });
+          }
+        } else if (binding.kind === "trusted") {
+          if (!relative2 && !me) {
+            context.addIssue({ code: "custom", path: ["params", name, "binding"], message: "a trusted binding requires relative: true or me: true" });
+          }
+        }
+        if ((relative2 || me) && binding.kind !== "trusted") {
+          context.addIssue({ code: "custom", path: ["params", name, "binding"], message: "conflicts with relative/me; a relative or $me param uses the trusted binding" });
+        }
+      }
+    }).describe("A snapshot source: the latest state, read on demand.");
+    source = discriminatedUnion("kind", [eventsSource, snapshotSource]).describe("A source: an events feed or a snapshot.");
+    eventKind = string2().refine((value) => EVENT_KINDS.includes(value) || /^x-[a-z][a-z0-9-]{0,31}\/[a-z][a-z0-9-]{0,31}$/.test(value), {
+      error: `must be one of ${EVENT_KINDS.join(", ")}, or x-<plugin>/<kind>`
+    });
+    actionEventField = union([
+      _enum(ACTION_EVENT_FIELDS),
+      string2().regex(/^ids\.[a-zA-Z][a-zA-Z0-9_]{0,63}$/, { error: "must be one of the event fields, or ids.<key> with a lowercase or camelCase key of at most 64 characters" })
+    ]);
+    actionEventBinding = strictObject({
+      kind: union([eventKind, array(eventKind).min(1).max(32)]).optional().describe("The event kind, or a list of specific event kinds, that fills the action's input."),
+      kinds: array(eventKind).min(1).max(32).optional().describe("One or more specific event kinds that fill the action's input."),
+      input: record(string2().min(1).max(128), actionEventField).refine((value) => Object.keys(value).length > 0, { error: "must name at least one input field" }).describe("The action input's fields, each mapped to the event field it comes from."),
+      promptField: string2().min(1).max(128).optional().describe("The action input property for the person's own words; it is not filled from the event.")
+    }).superRefine((value, context) => {
+      if (value.kind === void 0 && value.kinds === void 0) {
+        context.addIssue({ code: "custom", path: ["kind"], message: "must declare kind or kinds" });
+      }
+      if (Array.isArray(value.kind) && new Set(value.kind).size !== value.kind.length) {
+        context.addIssue({ code: "custom", path: ["kind"], message: "must not repeat an event kind" });
+      }
+      if (value.kinds !== void 0 && new Set(value.kinds).size !== value.kinds.length) {
+        context.addIssue({ code: "custom", path: ["kinds"], message: "must not repeat an event kind" });
+      }
+    }).describe("An event kind or kinds and the action input fields they fill.");
+    actionAppliesTo = strictObject({
+      sources: array(
+        string2().max(128).regex(SOURCE_PREFIX, { error: "must be a dotted, lowercase source prefix such as gws.gmail" })
+      ).min(1).describe("The source prefixes the action writes to."),
+      events: array(actionEventBinding).min(1).optional().describe("The event kinds that fill the action's input.")
+    }).superRefine((value, context) => {
+      if (new Set(value.sources).size !== value.sources.length) context.addIssue({ code: "custom", path: ["sources"], message: "must not repeat a source prefix" });
+    }).describe("What an action acts on: source prefixes, and optionally how an event fills its input.");
+    action = strictObject({
+      id: string2().regex(SOURCE_ID, { error: "must be a dotted, lowercase action id such as gws.gmail.send" }),
+      title: nonEmpty(80).describe("The name a person reads, such as Send reply."),
+      description: nonEmpty(500).describe("What the action does, in one sentence."),
+      reversible: boolean2(),
+      undo: string2().regex(SOURCE_ID).optional().describe("The id of a separate undo action."),
+      appliesTo: actionAppliesTo.optional(),
+      effects: union([
+        array(literal("local")).length(1),
+        array(_enum(ACTION_EFFECTS).exclude(["local"])).min(1).max(3).refine((items) => new Set(items).size === items.length, "effects must be unique").meta({ uniqueItems: true })
+      ]),
+      preview: methodName.describe("The declared method that previews the action. It writes nothing."),
+      commit: methodName.describe("The declared method that commits the action. A different method from preview."),
+      input: record(string2(), unknown()).describe("JSON Schema 2020-12 for the caller's input."),
+      output: record(string2(), unknown()).describe("JSON Schema 2020-12 for the answer's output.")
+    }).describe("One write an app can offer a person.");
+    events = strictObject({
+      changed: strictObject({}).optional().describe("The plugin knows a source changed."),
+      status: strictObject({}).optional().describe("The plugin's state changed."),
+      account: strictObject({}).optional().describe("An account signed in, out, or needs sign-in.")
+    }).describe("The bus events the plugin emits. Each is declared with an empty object.");
+    telemetryField = strictObject({
+      catalogue: string2().min(1).max(200).regex(CATALOGUE_PATH, { error: "must be a relative JSON path inside the package, such as telemetry/catalogue.json" }).refine((value) => !value.split("/").some((segment) => segment === "." || segment === ".."), {
+        error: "must not contain . or .. path segments"
+      }).describe("Relative path inside the package to the plugin's brick telemetry catalogue."),
+      sha256: string2().regex(SHA256_HEX, { error: "must be 64 lower-case hexadecimal digits" }).optional().describe("Optional SHA-256 hex digest of the catalogue file.")
+    }).describe("Optional telemetry catalogue declaration for plugin.<plugin>.<event>@<version> events.");
+    errorItem = strictObject({
+      surface: _enum(ERROR_SURFACES),
+      meaning: string2().min(1).max(200).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), { error: "must be one line of plain text" })
+    }).describe("One error code the plugin declares beyond the contract's table.");
+    errorsField = record(string2(), errorItem).superRefine((codes, context) => {
+      for (const name of Object.keys(codes)) {
+        if (!ERROR_CODE.test(name) || name.length > 40) context.addIssue({ code: "custom", path: [name], message: "must be an upper-case code of at most 40 characters, such as SKILLS_INVALID" });
+        else if (ERROR_CODES.includes(name)) context.addIssue({ code: "custom", path: [name], message: "is in the contract's error table already, so the plugin does not declare it" });
+      }
+    }).describe("The plugin's own error codes, beyond the contract's table (\xA712). Absent: the plugin uses only the contract's.");
+    versionField = literal(MANIFEST_VERSION);
+    optionsField = record(string2(), unknown()).describe("JSON Schema 2020-12 of the plugin's options. It must include access.");
+    audiencesField = array(
+      string2().regex(AUDIENCE_NAME, { error: "must be a lowercase service audience such as artifacts or models" })
+    ).min(1).max(AUDIENCES_LIMIT, { error: `must declare at most ${AUDIENCES_LIMIT} audiences` }).superRefine((values, context) => {
+      if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat an audience" });
+    }).describe("Service audiences this plugin requests short-lived resource tokens for via resourceToken(audience). Absent: it requests none.");
+    serviceInfoField = strictObject({
+      protocol: literal(SERVICE_PROTOCOL, { error: `must be ${SERVICE_PROTOCOL} in version 2 of the contract` }),
+      capabilities: array(_enum(SERVICE_CAPABILITIES)).min(1).superRefine((values, context) => {
+        if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a capability" });
+      }).describe("Host-embedding capabilities this service plugin offers."),
+      requires: array(_enum(SERVICE_HOST_CAPABILITIES)).min(1).superRefine((values, context) => {
+        if (new Set(values).size !== values.length) context.addIssue({ code: "custom", path: [], message: "must not repeat a host capability" });
+      }).optional().describe("Host capabilities this service plugin requires; a host without one refuses with HOST_UNTESTED.")
+    }).describe("Host-neutral service-embedding declaration. Absent: the plugin is not a host-embedded service plugin.");
+    normalizedMCPTool = (tool) => tool.replace(/[^A-Za-z0-9_-]/g, "_").toLowerCase();
+    guestToolsField = array(string2().regex(METHOD_NAME, { error: "must be a tool name such as done" })).max(64).describe("Tools a plugin's helper adds on another machine, such as the guest's done tool. They are names for T0, not methods this plugin registers.");
+    methodsField = record(methodName, methodItem).superRefine((methods, context) => {
+      const wildcard2 = methods["mcp:*"];
+      for (const field of ["description", "input", "intent"]) {
+        if (wildcard2?.[field] === void 0) continue;
+        context.addIssue({
+          code: "custom",
+          path: ["mcp:*", field],
+          message: `mcp:* is a wildcard and has no one tool, so it cannot carry a ${field === "description" ? "description" : field === "input" ? "input schema" : "intent flag"}; put it on an mcp:<tool> row`
+        });
+      }
+      const groups = /* @__PURE__ */ new Map();
+      for (const name of Object.keys(methods)) {
+        if (!name.startsWith("mcp:") || name === "mcp:*") continue;
+        const tool = name.slice("mcp:".length);
+        const effective = normalizedMCPTool(tool);
+        const group = groups.get(effective);
+        if (group === void 0) groups.set(effective, [name]);
+        else group.push(name);
+      }
+      for (const [effective, names] of groups) {
+        if (names.length < 2) continue;
+        for (const name of names) {
+          context.addIssue({
+            code: "custom",
+            path: [name],
+            message: `collides with ${names.filter((other) => other !== name).join(", ")}: OpenCode's tool action is ${effective} (punctuation becomes _, and Windows matches case-insensitively)`
+          });
+        }
+      }
+    }).describe("Every callable, including pass-through MCP tools.");
+    sourcesField = array(source);
+    actionsField = array(action);
+    eventsField = events;
+    toolListField = strictObject({
+      stable: literal(true).optional().describe("The tool list never changes after the plugin starts."),
+      changesOn: array(_enum(TOOL_LIST_EVENTS)).min(1).optional().describe("The closed list of events that change the tool list.")
+    }).superRefine((value, context) => {
+      if (value.stable !== true && value.changesOn === void 0) {
+        context.addIssue({ code: "custom", path: [], message: "must declare stable: true, or changesOn with at least one event" });
+      }
+      if (value.stable === true && value.changesOn !== void 0) {
+        context.addIssue({ code: "custom", path: ["changesOn"], message: "a stable tool list names no event" });
+      }
+      if (value.changesOn !== void 0 && new Set(value.changesOn).size !== value.changesOn.length) {
+        context.addIssue({ code: "custom", path: ["changesOn"], message: "must not repeat an event" });
+      }
+    }).describe("Whether the plugin's tool list is stable, or the closed list of events that change it. Absent: a host may list again on any event.");
+    FIELDS = {
+      version: { schema: versionField, required: true },
+      plugin: { schema: plugin, required: true },
+      accounts: { schema: accountsInfo, required: false },
+      audiences: { schema: audiencesField, required: false },
+      service: { schema: serviceInfoField, required: false },
+      egress: { schema: egress, required: false },
+      options: { schema: optionsField, required: true },
+      methods: { schema: methodsField, required: true },
+      toolList: { schema: toolListField, required: false },
+      guestTools: { schema: guestToolsField, required: false },
+      sources: { schema: sourcesField, required: true },
+      actions: { schema: actionsField, required: true },
+      telemetry: { schema: telemetryField, required: false },
+      events: { schema: eventsField, required: true },
+      errors: { schema: errorsField, required: false }
+    };
+    top = looseObject({
+      version: versionField,
+      plugin,
+      accounts: accountsInfo.optional(),
+      audiences: audiencesField.optional(),
+      service: serviceInfoField.optional(),
+      egress: egress.optional(),
+      options: optionsField,
+      methods: methodsField,
+      toolList: toolListField.optional(),
+      guestTools: guestToolsField.optional(),
+      sources: sourcesField,
+      actions: actionsField,
+      telemetry: telemetryField.optional(),
+      events: eventsField,
+      errors: errorsField.optional()
+    });
+    asObject = (value) => plain4(value) ? value : void 0;
+    objectRecord = (value) => asObject(value) ?? {};
+    objectList = (value) => Array.isArray(value) ? value.filter(plain4) : [];
+    declaredMethod = (methods, name) => METHOD_NAME.test(name) && Object.hasOwn(methods, name) ? asObject(methods[name]) : void 0;
+    MANIFEST_SCHEMA = {
+      name: "capabilities",
+      check: checkManifest,
+      parse(value) {
+        const checked = checkManifest(value);
+        if (checked.ok) return checked.value;
+        throw new Error(`capabilities: the manifest breaks the schema:
+- ${checked.problems.join("\n- ")}`);
+      },
+      jsonSchema() {
+        const generated = toJSONSchema(top, { target: "draft-2020-12", unrepresentable: "any" });
+        return {
+          ...generated,
+          additionalProperties: false,
+          patternProperties: { "^x-[a-z][a-z0-9-]*$": {} }
+        };
+      }
+    };
+  }
+});
+
+// src/manifest.ts
+var init_manifest = __esm({
+  "src/manifest.ts"() {
+    "use strict";
+    init_canonical();
+    init_owner();
+    init_category();
+    init_service();
+    init_types();
+    init_thumbnail();
+    init_url_schemes();
+    init_schema();
+    init_types();
+    init_schema();
+  }
+});
+
+// src/accounts/register.ts
+var init_register = __esm({
+  "src/accounts/register.ts"() {
+    "use strict";
+    init_manifest();
+    init_profiles();
+    init_names();
+  }
+});
+
+// src/accounts/resolve.ts
+function resolveAccount(accounts, input = {}) {
+  const aliases = accounts.map((account) => account.alias);
+  const named = input.account;
+  if (named !== void 0 && named !== null) {
+    if (typeof named !== "string" || !aliases.includes(named)) {
+      return {
+        ok: false,
+        code: "ACCOUNT_UNKNOWN",
+        what: typeof named === "string" ? `this plugin has no account "${named}"` : "account must be an alias, such as work",
+        next: aliases.length === 0 ? "Leave account out: this plugin signs in to no accounts." : `Pass account, one of: ${aliases.join(", ")}.`
+      };
+    }
+    return { ok: true, alias: named };
+  }
+  if (accounts.length === 0) return { ok: true, alias: DEFAULT_ALIAS };
+  if (accounts.length === 1) return { ok: true, alias: accounts[0].alias };
+  return {
+    ok: false,
+    code: "ACCOUNT_REQUIRED",
+    what: `this plugin has ${accounts.length} accounts and the call names none`,
+    next: `Pass account, one of: ${aliases.join(", ")}.`
+  };
+}
+var init_resolve = __esm({
+  "src/accounts/resolve.ts"() {
+    "use strict";
+    init_alias();
+  }
+});
+
+// src/register/host.ts
+function missingHostApis(context) {
+  const missing = [];
+  if (typeof context.app?.version !== "string" || context.app.version.trim() === "") missing.push("ctx.app.version");
+  const registrationPresent = context.agent !== void 0 || context.tool !== void 0 || context.session !== void 0 || context.permission !== void 0 || context.rpc !== void 0;
+  if (!registrationPresent) return missing;
+  for (const [name, read] of REQUIRED_APIS) {
+    if (typeof read(context) !== "function") missing.push(name);
+  }
+  return missing;
+}
+function hostTestStatus(context, manifest) {
+  const version2 = typeof context.app?.version === "string" && context.app.version.trim() !== "" ? context.app.version : "unknown";
+  const range = manifest.plugin.host.opencode;
+  const testedOn = [...manifest.plugin.host.tested];
+  const tested = testedOn.some((release) => release === version2);
+  const note2 = tested ? void 0 : version2 === range ? `OpenCode ${version2} is the supported target for ${manifest.plugin.name}, and has not been recorded as tested yet.` : `OpenCode ${version2} is untested with ${manifest.plugin.name}; supported target ${range}, tested releases: ${testedOn.length === 0 ? "none" : testedOn.join(", ")}.`;
+  return { version: version2, range, testedOn, tested, ...note2 === void 0 ? {} : { note: note2 } };
+}
+function assertHost(context, manifest) {
+  const missing = missingHostApis(context);
+  if (missing.length > 0) {
+    const list2 = missing.join(", ");
+    throw new Error(
+      `UNAVAILABLE: ${manifest.plugin.name} needs ${list2}, and this OpenCode host does not provide ${missing.length === 1 ? "it" : "them"}. Next step: install an OpenCode release that provides ${list2}, or update the plugin.`
+    );
+  }
+  return hostTestStatus(context, manifest);
+}
+var REQUIRED_APIS;
+var init_host = __esm({
+  "src/register/host.ts"() {
+    "use strict";
+    init_manifest();
+    REQUIRED_APIS = [
+      ["ctx.agent.list", (context) => context.agent?.list],
+      ["ctx.agent.transform", (context) => context.agent?.transform],
+      ["ctx.agent.get", (context) => context.agent?.get],
+      ["ctx.tool.transform", (context) => context.tool?.transform],
+      ["ctx.session.get", (context) => context.session?.get],
+      ["ctx.permission.assert", (context) => context.permission?.assert],
+      ["ctx.permission.hook", (context) => context.permission?.hook],
+      ["ctx.rpc.register", (context) => context.rpc?.register]
+    ];
+  }
+});
+
+// src/accounts/status.ts
+function redactReason(reason) {
+  if (typeof reason !== "string" || reason.length === 0) return "No reason was given.";
+  let text3 = reason.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/([?&][^=\s&]+)=[^&\s]*/g, "$1=\u2026").replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 \u2026").replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "\u2026").replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "\u2026").replace(/\b[A-Za-z0-9_-]{40,}\b/g, "\u2026");
+  if (text3.length === 0) text3 = "No reason was given.";
+  if (text3.length > REASON_MAX) {
+    let end = REASON_MAX - 1;
+    const code = text3.charCodeAt(end - 1);
+    if (end > 0 && code >= 55296 && code <= 56319) end--;
+    text3 = `${text3.slice(0, end)}\u2026`;
+  }
+  return text3;
+}
+var ACCOUNT_STATES, SHORTFALL_FIXES, IDENTITY_MAX, REASON_MAX, STATUS_SCHEMA;
+var init_status = __esm({
+  "src/accounts/status.ts"() {
+    "use strict";
+    init_types();
+    init_host();
+    ACCOUNT_STATES = ["ready", "needs_sign_in", "error"];
+    SHORTFALL_FIXES = ["sign_in", "settings", "provider_admin", "none"];
+    IDENTITY_MAX = 320;
+    REASON_MAX = 160;
+    STATUS_SCHEMA = {
+      type: "object",
+      properties: {
+        name: { type: "string", minLength: 1 },
+        version: { type: "string", minLength: 1 },
+        host: {
+          type: "object",
+          properties: {
+            version: { type: "string", minLength: 1 },
+            range: { type: "string", minLength: 1 },
+            tested: { type: "array", maxItems: 1, items: { type: "string", enum: [TESTED_OPENCODE] } },
+            note: { type: "string", minLength: 1, maxLength: 300 }
+          },
+          required: ["version", "range", "tested"],
+          additionalProperties: false
+        },
+        state: { type: "string", enum: [...ACCOUNT_STATES] },
+        accounts: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              alias: { type: "string", minLength: 1 },
+              state: { type: "string", enum: [...ACCOUNT_STATES] },
+              integrationID: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+              server: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+              credentials: {
+                type: "array",
+                minItems: 1,
+                items: {
+                  type: "object",
+                  properties: {
+                    credentialID: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                    active: { type: "boolean" },
+                    email: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                    workspace: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
+                    user: { type: "string", minLength: 1, maxLength: IDENTITY_MAX }
+                  },
+                  required: ["credentialID", "active"],
+                  additionalProperties: false
+                }
+              },
+              owner: { type: "object", additionalProperties: true },
+              reason: { type: "string", maxLength: REASON_MAX },
+              shortfalls: {
+                type: "array",
+                minItems: 1,
+                items: {
+                  type: "object",
+                  properties: {
+                    what: { type: "string", minLength: 1, maxLength: REASON_MAX },
+                    fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+                    signIn: { type: "object", additionalProperties: true }
+                  },
+                  required: ["what", "fix"],
+                  additionalProperties: false
+                }
+              }
+            },
+            required: ["alias", "state"],
+            additionalProperties: false
+          }
+        },
+        unguardedAgents: { type: "array", items: { type: "string" } },
+        nextStep: {}
+      },
+      required: ["name", "version", "host", "state", "accounts", "unguardedAgents", "nextStep"],
+      additionalProperties: false
+    };
+  }
+});
+
+// src/internal/data-path.ts
+import { homedir } from "node:os";
+import { join } from "node:path";
+function defaultEventLogPath(name) {
+  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share");
+  return join(data, "opencode", "plugin-data", name, "events.jsonl");
+}
+function defaultExecutionPath(name) {
+  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share");
+  return join(data, "opencode", "plugin-data", name, "execution.sqlite");
+}
+var init_data_path = __esm({
+  "src/internal/data-path.ts"() {
+    "use strict";
+  }
+});
+
+// src/telemetry/canonical.ts
+function canonicalJson2(value) {
+  return write2(value, /* @__PURE__ */ new Set());
+}
+function write2(value, seen) {
+  if (value === null) return "null";
+  switch (typeof value) {
+    case "string":
+      return JSON.stringify(value);
+    case "boolean":
+      return value ? "true" : "false";
+    case "number":
+      if (!Number.isFinite(value)) throw new TypeError(`telemetry: canonical JSON refuses non-finite number ${String(value)}`);
+      return Object.is(value, -0) ? "0" : JSON.stringify(value);
+    case "object":
+      break;
+    default:
+      throw new TypeError(`telemetry: canonical JSON refuses ${typeof value}`);
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) throw new TypeError("telemetry: canonical JSON refuses cycles");
+    seen.add(value);
+    const items = [];
+    for (let index = 0; index < value.length; index += 1) {
+      if (!(index in value)) throw new TypeError("telemetry: canonical JSON refuses sparse arrays");
+      items.push(write2(value[index], seen));
+    }
+    seen.delete(value);
+    return `[${items.join(",")}]`;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError("telemetry: canonical JSON refuses class instances");
+  }
+  if (seen.has(value)) throw new TypeError("telemetry: canonical JSON refuses cycles");
+  seen.add(value);
+  const record3 = value;
+  const keys = Object.keys(record3).sort();
+  const entries = keys.map((key) => `${JSON.stringify(key)}:${write2(record3[key], seen)}`);
+  seen.delete(value);
+  return `{${entries.join(",")}}`;
+}
+var init_canonical2 = __esm({
+  "src/telemetry/canonical.ts"() {
+    "use strict";
+  }
+});
+
+// src/telemetry/time.ts
+function daysFromCivil(year, month, day) {
+  const shifted = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(shifted / 400);
+  const yearOfEra = shifted - era * 400;
+  const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
+  return era * 146097 + dayOfEra - 719468;
+}
+function isLeapYear(year) {
+  return year % 4 === 0 && year % 100 !== 0 || year % 400 === 0;
+}
+function daysInMonth(year, month) {
+  const lengths = [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return lengths[month - 1] ?? 0;
+}
+function isEventTime(time3) {
+  if (typeof time3 !== "string") return false;
+  try {
+    parseTimeToUnixNano(time3);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function parseTimeToUnixNano(time3) {
+  if (typeof time3 !== "string") throw new TypeError("telemetry: time is not text");
+  const match = TIME.exec(time3);
+  if (match === null) throw new TypeError(`telemetry: "${time3}" is not an RFC 3339 instant`);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const fraction = match[7] ?? "";
+  const sign2 = match[8];
+  const offsetHour = Number(match[9] ?? "0");
+  const offsetMinute = Number(match[10] ?? "0");
+  if (month < 1 || month > 12) throw new TypeError(`telemetry: "${time3}" names a month outside 1..12`);
+  if (day < 1 || day > daysInMonth(year, month)) throw new TypeError(`telemetry: "${time3}" names a non-existent calendar day`);
+  if (hour > 23 || minute > 59 || second > 59) throw new TypeError(`telemetry: "${time3}" names a non-existent time of day`);
+  if (offsetHour > 23 || offsetMinute > 59) throw new TypeError(`telemetry: "${time3}" names an invalid offset`);
+  const offsetSeconds = sign2 === void 0 ? 0 : (sign2 === "-" ? -1 : 1) * (offsetHour * 3600 + offsetMinute * 60);
+  const seconds = BigInt(daysFromCivil(year, month, day)) * SECONDS_PER_DAY + BigInt(hour * 3600 + minute * 60 + second - offsetSeconds);
+  const nanos = BigInt(fraction.padEnd(9, "0") || "0");
+  const total = seconds * NANOS_PER_SECOND + nanos;
+  if (total < INT64_MIN || total > INT64_MAX) throw new TypeError(`telemetry: "${time3}" exceeds the signed 64-bit nanosecond range`);
+  return total;
+}
+var TIME, NANOS_PER_SECOND, SECONDS_PER_DAY, NANOS_PER_DAY, INT64_MIN, INT64_MAX;
+var init_time = __esm({
+  "src/telemetry/time.ts"() {
+    "use strict";
+    TIME = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
+    NANOS_PER_SECOND = 1000000000n;
+    SECONDS_PER_DAY = 86400n;
+    NANOS_PER_DAY = SECONDS_PER_DAY * NANOS_PER_SECOND;
+    INT64_MIN = -9223372036854775808n;
+    INT64_MAX = 9223372036854775807n;
+  }
+});
+
+// src/telemetry/audit.ts
+import { createHash as createHash2 } from "node:crypto";
+function auditHashInput(record3) {
+  const withoutHash = {};
+  for (const [key, value] of Object.entries(record3)) {
+    if (key === "hash" || value === void 0) continue;
+    withoutHash[key] = value;
+  }
+  return canonicalJson2(withoutHash);
+}
+function computeAuditHash(record3) {
+  return createHash2("sha256").update(auditHashInput(record3), "utf8").digest("hex");
+}
+function sealAuditRecord(record3) {
+  const hash2 = computeAuditHash(record3);
+  const sealed = { ...record3, hash: hash2 };
+  const result = validateAuditRecord(sealed);
+  if (!result.ok) throw new TypeError(`telemetry.audit: ${result.field}: ${result.message}`);
+  return sealed;
+}
+function validateAuditRecord(value) {
+  const checked = AUDIT_RECORD_SCHEMA.check(value);
+  if (!checked.ok) {
+    const first = checked.problems[0] ?? "the audit record does not match its schema";
+    const colon = first.indexOf(": ");
+    const field = colon > 0 ? first.slice(0, colon).split(".")[0].split("[")[0] : "(root)";
+    const message = colon > 0 ? first.slice(colon + 2) : first;
+    return { ok: false, field: field === "the value" ? "(root)" : field, message };
+  }
+  const record3 = checked.value;
+  if (record3.seq === 1 && record3.prev_hash !== GENESIS_PREV_HASH) {
+    return { ok: false, field: "prev_hash", message: "Sequence 1 must carry 64 zeros as prev_hash." };
+  }
+  const expected = computeAuditHash(record3);
+  if (record3.hash !== expected) {
+    return { ok: false, field: "hash", message: `hash mismatch: expected ${expected}, got ${record3.hash}.` };
+  }
+  return { ok: true };
+}
+var GENESIS_PREV_HASH, AT_PATTERN, ACTION_PATTERN, REQUEST_ID_PATTERN, HEX64_PATTERN, principalSchema, grantBindingSchema, auditRecordZod, AUDIT_RECORD_SCHEMA;
+var init_audit = __esm({
+  "src/telemetry/audit.ts"() {
+    "use strict";
+    init_zod();
+    init_validator();
+    init_canonical2();
+    init_time();
+    GENESIS_PREV_HASH = "0".repeat(64);
+    AT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+    ACTION_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
+    REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+    HEX64_PATTERN = /^[0-9a-f]{64}$/;
+    principalSchema = strictObject({
+      kind: _enum(["person", "agent", "service", "operator"]),
+      id: string2().min(1)
+    });
+    grantBindingSchema = strictObject({
+      grant_id: string2().min(1),
+      grant_rev: number2().int().min(0)
+    });
+    auditRecordZod = strictObject({
+      chain: string2().min(1),
+      seq: number2().int().min(1),
+      at: string2().regex(AT_PATTERN, { error: "must be an RFC 3339 UTC timestamp" }).refine(isEventTime, { error: "must be a valid instant" }),
+      actor: principalSchema,
+      on_behalf_of: principalSchema.nullable().optional(),
+      agent_id: string2().min(1).nullable().optional(),
+      project_id: string2().min(1).nullable().optional(),
+      project_role: _enum(["owner", "manage", "edit", "view"]).nullable().optional(),
+      session_id: string2().min(1).nullable().optional(),
+      turn_id: string2().min(1).nullable().optional(),
+      ask_id: string2().min(1).nullable().optional(),
+      grants: array(grantBindingSchema).nullable().optional(),
+      claims_version: number2().int().min(1).nullable().optional(),
+      action: string2().regex(ACTION_PATTERN, { error: "must be a dotted lowercase action such as plugin.demo.send" }),
+      resource: strictObject({ type: string2().min(1), id: string2().min(1) }),
+      outcome: _enum(["allowed", "denied", "failed"]),
+      reason: string2().nullable().optional(),
+      request_id: string2().regex(REQUEST_ID_PATTERN, { error: "must be 8 to 64 request-id characters" }).nullable().optional(),
+      prev_hash: string2().regex(HEX64_PATTERN, { error: "must be 64 lower-case hex digits" }),
+      hash: string2().regex(HEX64_PATTERN, { error: "must be 64 lower-case hex digits" })
+    });
+    AUDIT_RECORD_SCHEMA = validator("telemetry.audit-record", auditRecordZod);
+  }
+});
+
+// src/telemetry/cost-line.ts
+function validateCostLine(value) {
+  const checked = COST_LINE_SCHEMA.check(value);
+  if (checked.ok) return { ok: true, line: checked.value };
+  const first = checked.problems[0] ?? "The cost line does not match the schema.";
+  const colon = first.indexOf(": ");
+  let field = colon > 0 ? first.slice(0, colon).split(".")[0].split("[")[0] : "(root)";
+  const message = colon > 0 ? first.slice(colon + 2) : first;
+  if (field === "the value") {
+    const reqMatch = /expected \S+, received undefined/.test(message) ? void 0 : /Unrecognized key.*?"([^"]+)"/.exec(message)?.[1];
+    field = reqMatch ?? "(root)";
+  }
+  return { ok: false, field, message };
+}
+var nonEmptyNullable, costLineZod, COST_LINE_SCHEMA;
+var init_cost_line = __esm({
+  "src/telemetry/cost-line.ts"() {
+    "use strict";
+    init_zod();
+    init_validator();
+    nonEmptyNullable = string2().min(1).nullable().optional();
+    costLineZod = strictObject({
+      payer: nonEmptyNullable,
+      org: nonEmptyNullable,
+      plan: nonEmptyNullable,
+      app: nonEmptyNullable,
+      service: string2().min(1),
+      meter: string2().min(1),
+      quantity: number2().finite(),
+      unit_price: number2().finite().nullable().optional(),
+      cost: number2().finite().min(0),
+      currency: string2().regex(/^[a-z]{3}$/, { error: "must be three lower-case letters such as usd" }),
+      provider: nonEmptyNullable,
+      sub_provider: nonEmptyNullable,
+      model: nonEmptyNullable,
+      price_version: string2().min(1),
+      request_id: nonEmptyNullable,
+      host: nonEmptyNullable,
+      agent: nonEmptyNullable,
+      session: nonEmptyNullable
+    });
+    COST_LINE_SCHEMA = validator("telemetry.cost-line", costLineZod);
+  }
+});
+
+// src/telemetry/rules.ts
+import { isIPv4, isIPv6 } from "node:net";
+function parseIpv4Int(ip) {
+  if (!isIPv4(ip)) return void 0;
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return void 0;
+  return ((parts[0] ?? 0) << 24 | (parts[1] ?? 0) << 16 | (parts[2] ?? 0) << 8 | (parts[3] ?? 0)) >>> 0;
+}
+function parseIpv6Bytes(raw) {
+  const ip = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1) : raw;
+  const zoneIdx = ip.indexOf("%");
+  const clean = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
+  if (!isIPv6(clean)) return void 0;
+  const halves = clean.split("::");
+  if (halves.length > 2) return void 0;
+  const expandPart = (part) => {
+    if (part === "") return [];
+    const tokens = part.split(":");
+    const groups2 = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i] ?? "";
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1) return void 0;
+        const v4 = parseIpv4Int(tok);
+        if (v4 === void 0) return void 0;
+        groups2.push(v4 >>> 16 & 65535, v4 & 65535);
+      } else {
+        const val = Number.parseInt(tok, 16);
+        if (Number.isNaN(val) || val < 0 || val > 65535) return void 0;
+        groups2.push(val);
+      }
+    }
+    return groups2;
+  };
+  const left = expandPart(halves[0] ?? "");
+  if (left === void 0) return void 0;
+  const right = halves.length === 2 ? expandPart(halves[1] ?? "") : [];
+  if (right === void 0) return void 0;
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0 || halves.length === 2 && missing < 0) return void 0;
+  const groups = [...left, ...new Array(missing).fill(0), ...right];
+  const bytes2 = new Uint8Array(16);
+  for (let i = 0; i < 8; i += 1) {
+    const g = groups[i] ?? 0;
+    bytes2[i * 2] = g >>> 8 & 255;
+    bytes2[i * 2 + 1] = g & 255;
+  }
+  return bytes2;
+}
+function canonicalIpv6(bytes2) {
+  const groups = [];
+  for (let i = 0; i < 16; i += 2) groups.push(((bytes2[i] ?? 0) << 8 | (bytes2[i + 1] ?? 0)).toString(16));
+  return groups.join(":");
+}
+var CONTRACT_RULES, DENIED_KEYS, CORRELATION_KEYS, ALIAS_SUBJECTS, DEFAULT_RAW_ID_REGEXES, REDUCED_KEY_RE, REDUCED_SCALAR_RE, METADATA_V4, METADATA_V6_CANONICAL;
+var init_rules2 = __esm({
+  "src/telemetry/rules.ts"() {
+    "use strict";
+    init_canonical2();
+    CONTRACT_RULES = Object.freeze({
+      version: 1,
+      scrub: Object.freeze({
+        denied_keys: Object.freeze([
+          "account",
+          "account_id",
+          "acct",
+          "person",
+          "user",
+          "user_id",
+          "end_user",
+          "payer",
+          "org",
+          "org_id",
+          "organisation_id",
+          "organization_id",
+          "tenant",
+          "tenant_id",
+          "workspace_id",
+          "key_id",
+          "host",
+          "host_id",
+          "email",
+          "name",
+          "ip",
+          "user_agent"
+        ]),
+        denied_suffix: "_id",
+        raw_id_patterns: Object.freeze(["^[a-z]{2,8}_[0-9A-Za-z]{16,}$"]),
+        alias_subjects: Object.freeze({
+          agent_id: "agent_p",
+          session_id: "session_p",
+          device_id: "device_p"
+        }),
+        correlation_keys: Object.freeze(["request_id", "trace_id", "span_id", "audit_id"]),
+        stripped_span_attributes: Object.freeze([
+          "gen_ai.prompt",
+          "gen_ai.completion",
+          "gen_ai.request.messages",
+          "gen_ai.response.text",
+          "gen_ai.input.messages",
+          "gen_ai.output.messages",
+          "gen_ai.system_instructions",
+          "gen_ai.tool.call.arguments",
+          "gen_ai.tool.call.result",
+          "url.full",
+          "url.query",
+          "http.url",
+          "http.target",
+          "client.address",
+          "net.peer.ip",
+          "network.peer.address",
+          "user_agent.original",
+          "http.user_agent"
+        ]),
+        stripped_span_prefixes: Object.freeze(["gen_ai.prompt.", "gen_ai.completion."]),
+        allowed_resource_attributes: Object.freeze([
+          "service.name",
+          "service.version",
+          "service.namespace",
+          "service.instance.id",
+          "deployment.environment.name",
+          "deployment.environment",
+          "telemetry.sdk.name",
+          "telemetry.sdk.version",
+          "telemetry.sdk.language"
+        ]),
+        redacted_placeholder: "[redacted]"
+      }),
+      reduced: Object.freeze({
+        max_body_bytes: 16384,
+        max_depth: 3,
+        max_members: 64,
+        max_array_items: 16,
+        key_pattern: "^[a-z][a-z0-9_]{0,47}$",
+        scalar_pattern: "^[a-z0-9][a-z0-9_.-]{0,47}$",
+        max_digit_part_length: 12,
+        max_part_length: 16,
+        redacted_placeholder: "[redacted]"
+      }),
+      collector_address: Object.freeze({
+        allowed_schemes: Object.freeze(["http", "https"]),
+        metadata_ips: Object.freeze(["169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254"]),
+        link_local_cidrs: Object.freeze(["169.254.0.0/16", "fe80::/10"]),
+        private_cidrs: Object.freeze(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]),
+        disallowed_cidrs: Object.freeze(["0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4", "::/128", "ff00::/8"]),
+        loopback_hosts: Object.freeze(["localhost", "127.0.0.1", "::1"])
+      })
+    });
+    DENIED_KEYS = new Set(CONTRACT_RULES.scrub.denied_keys);
+    CORRELATION_KEYS = new Set(CONTRACT_RULES.scrub.correlation_keys);
+    ALIAS_SUBJECTS = CONTRACT_RULES.scrub.alias_subjects;
+    DEFAULT_RAW_ID_REGEXES = CONTRACT_RULES.scrub.raw_id_patterns.map((pattern) => new RegExp(pattern, "u"));
+    REDUCED_KEY_RE = new RegExp(CONTRACT_RULES.reduced.key_pattern, "u");
+    REDUCED_SCALAR_RE = new RegExp(CONTRACT_RULES.reduced.scalar_pattern, "u");
+    METADATA_V4 = new Set(CONTRACT_RULES.collector_address.metadata_ips.filter((ip) => isIPv4(ip)));
+    METADATA_V6_CANONICAL = new Set(
+      CONTRACT_RULES.collector_address.metadata_ips.filter((ip) => isIPv6(ip)).map((ip) => {
+        const bytes2 = parseIpv6Bytes(ip);
+        return bytes2 ? canonicalIpv6(bytes2) : ip;
+      })
+    );
+  }
+});
+
+// src/telemetry/subject.ts
+import { randomBytes } from "node:crypto";
+function nonZeroHex(bytes2) {
+  for (; ; ) {
+    const hex3 = randomBytes(bytes2).toString("hex");
+    if (!/^0+$/.test(hex3)) return hex3;
+  }
+}
+function isTraceparent(value) {
+  if (typeof value !== "string") return false;
+  const match = TRACEPARENT.exec(value);
+  if (match === null) return false;
+  const [, version2, traceId, spanId] = match;
+  return version2 !== "ff" && !ZERO_TRACE.test(traceId) && !ZERO_SPAN.test(spanId);
+}
+function isTracestate(value) {
+  return typeof value === "string" && TRACESTATE_TEXT.test(value);
+}
+function parseTraceparent(value) {
+  if (!isTraceparent(value)) throw new TypeError(`telemetry: "${value}" is not a W3C traceparent`);
+  const [, , traceId = "", spanId = "", flags = "00"] = TRACEPARENT.exec(value) ?? [];
+  return { traceparent: value, traceId, spanId, flags: Number.parseInt(flags, 16) };
+}
+function formatTraceparent(traceId, spanId, flags) {
+  const flag = (flags & 255).toString(16).padStart(2, "0");
+  const value = `00-${traceId}-${spanId}-${flag}`;
+  if (!isTraceparent(value)) throw new TypeError("telemetry: traceId, spanId or flags are not valid");
+  return value;
+}
+function startTraceparent() {
+  return `00-${nonZeroHex(16)}-${nonZeroHex(8)}-01`;
+}
+function continueTraceparent(parent) {
+  const parsed = parseTraceparent(parent);
+  return formatTraceparent(parsed.traceId, nonZeroHex(8), parsed.flags);
+}
+function traceHeaders(trace) {
+  if (!isTraceparent(trace.traceparent)) return {};
+  return {
+    traceparent: trace.traceparent,
+    ...isTracestate(trace.tracestate) ? { tracestate: trace.tracestate } : {}
+  };
+}
+var SUBJECT_KINDS, PSEUDONYM_KINDS, TRACEPARENT, ZERO_TRACE, ZERO_SPAN, TRACESTATE_TEXT;
+var init_subject = __esm({
+  "src/telemetry/subject.ts"() {
+    "use strict";
+    SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
+    PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
+    TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+    ZERO_TRACE = /^0{32}$/;
+    ZERO_SPAN = /^0{16}$/;
+    TRACESTATE_TEXT = /^[\x21-\x7e](?:[\x20-\x7e]{0,510}[\x21-\x7e])?$/;
+  }
+});
+
+// src/telemetry/definition.ts
+function eventType(name, version2) {
+  const formatted = `${name}@${version2}`;
+  if (!isEventType(formatted)) throw new TypeError(`telemetry: "${formatted}" is not an event type of the form <name>@<version>`);
+  return formatted;
+}
+function isEventType(value) {
+  return typeof value === "string" && EVENT_TYPE_PATTERN.test(value);
+}
+function parseEventType(value) {
+  if (!isEventType(value)) throw new TypeError(`telemetry: "${value}" is not an event type of the form <name>@<version>`);
+  const at = value.lastIndexOf("@");
+  const version2 = Number(value.slice(at + 1));
+  if (!Number.isSafeInteger(version2) || version2 < 1) throw new TypeError(`telemetry: "${value}" has an invalid positive integer version`);
+  return { name: value.slice(0, at), version: version2 };
+}
+function catalogueEvents(catalogue) {
+  if (Array.isArray(catalogue)) {
+    if (catalogue.length === 0) return [];
+    const first = catalogue[0];
+    if (typeof first === "object" && first !== null && "format" in first && "events" in first) {
+      return catalogue.flatMap((entry) => entry.events);
+    }
+    return catalogue;
+  }
+  return catalogue.events;
+}
+function catalogueEvent(catalogue, typeOrName, version2) {
+  const targetType = typeOrName.includes("@") ? typeOrName : `${typeOrName}@${version2 ?? 1}`;
+  if (!isEventType(targetType)) return void 0;
+  const { name, version: targetVersion } = parseEventType(targetType);
+  const events2 = catalogueEvents(catalogue);
+  const direct = events2.find((entry) => entry.type === targetType);
+  if (direct !== void 0) return direct;
+  return events2.find((entry) => {
+    if (!entry.aliases?.includes(name)) return false;
+    return parseEventType(entry.type).version === targetVersion;
+  });
+}
+function freezeCatalogue(catalogue) {
+  return Object.freeze({
+    ...catalogue,
+    events: Object.freeze(catalogue.events.map((event) => Object.freeze({ ...event, fields: Object.freeze(event.fields.map((f) => Object.freeze({ ...f }))) })))
+  });
+}
+var TELEMETRY_FIELD_CLASSES, TELEMETRY_FIELD_TYPES, EVENT_STAGES, CONTENT_LEVELS, EVENT_TYPE_PATTERN, NAMESPACE_PATTERN, POINTER_PATTERN, ALIAS_NAME_PATTERN, fieldSchema, catalogueEventZod, brickCatalogueZod, BRICK_CATALOGUE_SCHEMA, BRAND_PARTS, VENDOR_WORDS, VENDOR_PATTERN, CALL_FIELDS, ACCOUNT_FIELDS, PLUGIN_CATALOGUE, ACCOUNT_CATALOGUE, CORE_CATALOGUE, TELEMETRY_CATALOGUE, CONTRACT_CATALOGUES;
+var init_definition = __esm({
+  "src/telemetry/definition.ts"() {
+    "use strict";
+    init_zod();
+    init_validator();
+    init_rules2();
+    init_subject();
+    TELEMETRY_FIELD_CLASSES = ["metadata", "personal", "content"];
+    TELEMETRY_FIELD_TYPES = ["string", "number", "boolean", "object", "array"];
+    EVENT_STAGES = ["s1", "s2", "s3", "s4"];
+    CONTENT_LEVELS = ["none", "metadata", "content"];
+    EVENT_TYPE_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+@[1-9][0-9]*$/;
+    NAMESPACE_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
+    POINTER_PATTERN = /^(\/([^~/]|~[01])*)+$/;
+    ALIAS_NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+    fieldSchema = strictObject({
+      pointer: string2().regex(POINTER_PATTERN, { error: "must be a JSON Pointer starting with /" }),
+      type: _enum(TELEMETRY_FIELD_TYPES),
+      class: _enum(TELEMETRY_FIELD_CLASSES),
+      pseudonym: _enum(PSEUDONYM_KINDS).optional(),
+      enum: array(string2().min(1)).min(1).optional(),
+      pattern: string2().min(1).optional()
+    }).superRefine((field, context) => {
+      if (field.class !== "personal" && field.pseudonym !== void 0) {
+        context.addIssue({ code: "custom", path: ["pseudonym"], message: "pseudonym may only be set on a personal field" });
+      }
+      if (field.enum !== void 0) {
+        if (field.class !== "metadata" || field.type !== "string") {
+          context.addIssue({ code: "custom", path: ["enum"], message: "enum may only be set on a metadata string field" });
+        }
+        if (new Set(field.enum).size !== field.enum.length) {
+          context.addIssue({ code: "custom", path: ["enum"], message: "enum must not repeat a value" });
+        }
+      }
+      if (field.pattern !== void 0) {
+        if (field.class !== "metadata" || field.type !== "string") {
+          context.addIssue({ code: "custom", path: ["pattern"], message: "pattern may only be set on a metadata string field" });
+        } else {
+          try {
+            new RegExp(field.pattern, "u");
+          } catch {
+            context.addIssue({ code: "custom", path: ["pattern"], message: "pattern must be a valid regular expression" });
+          }
+        }
+      }
+    });
+    catalogueEventZod = strictObject({
+      type: string2().regex(EVENT_TYPE_PATTERN, { error: "must be <name>@<version>" }),
+      stage: _enum(EVENT_STAGES),
+      public: boolean2().optional(),
+      summary: string2().min(1).optional(),
+      aliases: array(string2().regex(ALIAS_NAME_PATTERN, { error: "must be a dotted lowercase event name" })).optional(),
+      fields: array(fieldSchema)
+    });
+    brickCatalogueZod = strictObject({
+      format: literal(1),
+      namespace: string2().regex(NAMESPACE_PATTERN, { error: "must be a dotted lowercase namespace such as plugin.demo" }),
+      events: array(catalogueEventZod).min(1)
+    });
+    BRICK_CATALOGUE_SCHEMA = validator("telemetry.catalogue", brickCatalogueZod);
+    BRAND_PARTS = [
+      ["jel", "ly"],
+      ["to", "qan"]
+    ];
+    VENDOR_WORDS = [
+      ...BRAND_PARTS.map((parts) => parts.join("")),
+      "metal",
+      "opencode",
+      "boxd",
+      "prosus",
+      "nova",
+      "bigquery",
+      "clickhouse",
+      "duckdb",
+      "sqlite",
+      "postgres",
+      "mysql",
+      "aws",
+      "gcp",
+      "azure",
+      "google",
+      "amazon",
+      "microsoft",
+      "openai",
+      "anthropic",
+      "minio",
+      "gcs",
+      "s3"
+    ];
+    VENDOR_PATTERN = new RegExp(`\\b(?:${VENDOR_WORDS.join("|")})\\b`, "iu");
+    CALL_FIELDS = [
+      { pointer: "/method", type: "string", class: "metadata" },
+      { pointer: "/method_class", type: "string", class: "metadata" },
+      { pointer: "/effect", type: "string", class: "metadata" },
+      { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
+      { pointer: "/consumer", type: "string", class: "metadata" },
+      { pointer: "/allowed_by", type: "string", class: "metadata" },
+      { pointer: "/outcome", type: "string", class: "metadata" },
+      { pointer: "/duration_ms", type: "number", class: "metadata" },
+      { pointer: "/intent", type: "string", class: "content" },
+      { pointer: "/agent_id", type: "string", class: "metadata" },
+      { pointer: "/project_id", type: "string", class: "personal", pseudonym: "ref" },
+      { pointer: "/project_role", type: "string", class: "metadata", enum: ["owner", "manage", "edit", "view"] }
+    ];
+    ACCOUNT_FIELDS = [
+      { pointer: "/account", type: "string", class: "personal", pseudonym: "ref" },
+      { pointer: "/state", type: "string", class: "metadata" },
+      { pointer: "/reason", type: "string", class: "metadata" }
+    ];
+    PLUGIN_CATALOGUE = freezeCatalogue({
+      format: 1,
+      namespace: "plugin",
+      events: [
+        {
+          type: "plugin.read@1",
+          stage: "s1",
+          summary: "One read through a plugin door returned, with the count of events and call metadata.",
+          fields: [...CALL_FIELDS, { pointer: "/count", type: "number", class: "metadata" }]
+        },
+        {
+          type: "plugin.plan@1",
+          stage: "s1",
+          summary: "One planning call through a plugin door returned a plan without writing anything.",
+          fields: CALL_FIELDS
+        },
+        {
+          type: "plugin.commit@1",
+          stage: "s1",
+          summary: "One act or commit through a plugin door completed.",
+          fields: CALL_FIELDS
+        },
+        {
+          type: "plugin.refused@1",
+          stage: "s1",
+          summary: "One plugin call was refused with a contract error code.",
+          fields: [
+            ...CALL_FIELDS,
+            { pointer: "/problem_code", type: "string", class: "metadata", pattern: "^[a-z0-9_]{1,48}$" },
+            { pointer: "/problem_path", type: "string", class: "metadata" },
+            { pointer: "/problem_count", type: "number", class: "metadata" },
+            { pointer: "/unknown_key_count", type: "number", class: "metadata" }
+          ]
+        }
+      ]
+    });
+    ACCOUNT_CATALOGUE = freezeCatalogue({
+      format: 1,
+      namespace: "account",
+      events: [
+        {
+          type: "account.signed_in@1",
+          stage: "s1",
+          summary: "One plugin account became ready.",
+          fields: ACCOUNT_FIELDS
+        },
+        {
+          type: "account.signed_out@1",
+          stage: "s1",
+          summary: "One plugin account signed out.",
+          fields: ACCOUNT_FIELDS
+        },
+        {
+          type: "account.needs_sign_in@1",
+          stage: "s1",
+          summary: "One plugin account needs a person to sign in again.",
+          fields: ACCOUNT_FIELDS
+        }
+      ]
+    });
+    CORE_CATALOGUE = freezeCatalogue({
+      format: 1,
+      namespace: "core",
+      events: [
+        {
+          type: "agent.turn@1",
+          stage: "s2",
+          public: false,
+          aliases: ["turn.used"],
+          summary: "One agent turn: the provider and model, the token counts, the latency and the outcome.",
+          fields: [
+            { pointer: "/provider", type: "string", class: "metadata" },
+            { pointer: "/sub_provider", type: "string", class: "metadata" },
+            { pointer: "/model", type: "string", class: "metadata" },
+            { pointer: "/surface", type: "string", class: "metadata" },
+            { pointer: "/outcome", type: "string", class: "metadata" },
+            { pointer: "/error_code", type: "string", class: "metadata" },
+            { pointer: "/error_class", type: "string", class: "metadata" },
+            { pointer: "/duration_ms", type: "number", class: "metadata" },
+            { pointer: "/ttft_ms", type: "number", class: "metadata" },
+            { pointer: "/tokens", type: "object", class: "metadata" },
+            { pointer: "/tokens/input", type: "number", class: "metadata" },
+            { pointer: "/tokens/output", type: "number", class: "metadata" },
+            { pointer: "/tokens/reasoning", type: "number", class: "metadata" },
+            { pointer: "/tokens/cached", type: "number", class: "metadata" },
+            { pointer: "/prompt", type: "string", class: "content" },
+            { pointer: "/completion", type: "string", class: "content" }
+          ]
+        },
+        {
+          type: "audit.record@1",
+          stage: "s1",
+          public: false,
+          summary: "One hash-chained audit record committed with a mutation and stored write-once.",
+          fields: [
+            { pointer: "/chain", type: "string", class: "metadata" },
+            { pointer: "/seq", type: "number", class: "metadata" },
+            { pointer: "/at", type: "string", class: "metadata" },
+            { pointer: "/actor", type: "object", class: "metadata" },
+            { pointer: "/on_behalf_of", type: "object", class: "metadata" },
+            { pointer: "/action", type: "string", class: "metadata" },
+            { pointer: "/resource", type: "object", class: "metadata" },
+            { pointer: "/outcome", type: "string", class: "metadata" },
+            { pointer: "/reason", type: "string", class: "metadata" },
+            { pointer: "/request_id", type: "string", class: "metadata" },
+            { pointer: "/prev_hash", type: "string", class: "metadata" },
+            { pointer: "/hash", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "audit.recorded@1",
+          stage: "s1",
+          public: false,
+          summary: "One collector-derived audit shadow with pseudonymised actor and no resource identifier.",
+          fields: [
+            { pointer: "/chain", type: "string", class: "metadata" },
+            { pointer: "/seq", type: "number", class: "metadata" },
+            { pointer: "/at", type: "string", class: "metadata" },
+            { pointer: "/actor_kind", type: "string", class: "metadata" },
+            { pointer: "/actor_p", type: "string", class: "metadata" },
+            { pointer: "/on_behalf_of_kind", type: "string", class: "metadata" },
+            { pointer: "/on_behalf_of_p", type: "string", class: "metadata" },
+            { pointer: "/action", type: "string", class: "metadata" },
+            { pointer: "/resource_type", type: "string", class: "metadata" },
+            { pointer: "/outcome", type: "string", class: "metadata" },
+            { pointer: "/reason", type: "string", class: "metadata" },
+            { pointer: "/request_id", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "auth.pkce_failed@1",
+          stage: "s1",
+          public: true,
+          summary: "One failed PKCE sign-in attempt before a person receives a session.",
+          fields: [
+            { pointer: "/reason", type: "string", class: "metadata" },
+            { pointer: "/surface", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "client.boot_failed@1",
+          stage: "s1",
+          public: true,
+          summary: "One client boot failure before authentication or telemetry preferences load.",
+          fields: [
+            { pointer: "/stage", type: "string", class: "metadata" },
+            { pointer: "/error_class", type: "string", class: "metadata" },
+            { pointer: "/error_code", type: "string", class: "metadata" },
+            { pointer: "/surface", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "client.error@1",
+          stage: "s1",
+          public: true,
+          summary: "One client crash or unhandled error report.",
+          fields: [
+            { pointer: "/error_class", type: "string", class: "metadata" },
+            { pointer: "/error_code", type: "string", class: "metadata" },
+            { pointer: "/fatal", type: "boolean", class: "metadata" },
+            { pointer: "/surface", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "client.started@1",
+          stage: "s2",
+          public: true,
+          summary: "One client launch reporting app surface, release, platform and architecture.",
+          fields: [
+            { pointer: "/app", type: "string", class: "metadata" },
+            { pointer: "/surface", type: "string", class: "metadata" },
+            { pointer: "/release", type: "string", class: "metadata" },
+            { pointer: "/platform", type: "string", class: "metadata" },
+            { pointer: "/arch", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "client.vitals@1",
+          stage: "s3",
+          public: true,
+          summary: "One client performance measurement such as frame timing or web vital.",
+          fields: [
+            { pointer: "/metric", type: "string", class: "metadata" },
+            { pointer: "/value", type: "number", class: "metadata" },
+            { pointer: "/rating", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "cost.line@2",
+          stage: "s2",
+          public: false,
+          aliases: ["models.cost"],
+          summary: "One cost line: the quantity of one meter, priced once, in one currency, by one provider, under one version of the price list.",
+          fields: [
+            { pointer: "/payer", type: "string", class: "personal", pseudonym: "acct" },
+            { pointer: "/org", type: "string", class: "personal", pseudonym: "org" },
+            { pointer: "/plan", type: "string", class: "metadata" },
+            { pointer: "/app", type: "string", class: "metadata" },
+            { pointer: "/service", type: "string", class: "metadata" },
+            { pointer: "/meter", type: "string", class: "metadata" },
+            { pointer: "/quantity", type: "number", class: "metadata" },
+            { pointer: "/unit_price", type: "number", class: "metadata" },
+            { pointer: "/cost", type: "number", class: "metadata" },
+            { pointer: "/currency", type: "string", class: "metadata" },
+            { pointer: "/provider", type: "string", class: "metadata" },
+            { pointer: "/sub_provider", type: "string", class: "metadata" },
+            { pointer: "/model", type: "string", class: "metadata" },
+            { pointer: "/price_version", type: "string", class: "metadata" },
+            { pointer: "/request_id", type: "string", class: "metadata" },
+            { pointer: "/host", type: "string", class: "personal", pseudonym: "host" },
+            { pointer: "/agent", type: "string", class: "personal", pseudonym: "agent" },
+            { pointer: "/session", type: "string", class: "personal", pseudonym: "session" }
+          ]
+        },
+        {
+          type: "host.health@1",
+          stage: "s1",
+          public: false,
+          summary: "One periodic host health reading: resource buckets, awake engines, telemetry queue depth and failed flushes.",
+          fields: [
+            { pointer: "/calls_open", type: "number", class: "metadata" },
+            { pointer: "/cpu_pct_bucket", type: "number", class: "metadata" },
+            { pointer: "/disk_free_pct_bucket", type: "number", class: "metadata" },
+            { pointer: "/engines_awake", type: "number", class: "metadata" },
+            { pointer: "/engines_limit", type: "number", class: "metadata" },
+            { pointer: "/memory_state", type: "string", class: "metadata" },
+            { pointer: "/rss_mb_bucket", type: "number", class: "metadata" },
+            { pointer: "/sse_streams", type: "number", class: "metadata" },
+            { pointer: "/telemetry_failed_flushes", type: "number", class: "metadata" },
+            { pointer: "/telemetry_oldest_s", type: "number", class: "metadata" },
+            { pointer: "/telemetry_queue", type: "number", class: "metadata" },
+            { pointer: "/turns_without_trace", type: "number", class: "metadata" }
+          ]
+        },
+        {
+          type: "host.loop_measured@1",
+          stage: "s1",
+          public: false,
+          summary: "One host event-loop measurement window: the longest block duration and the count of slow blocks.",
+          fields: [
+            { pointer: "/blocks", type: "object", class: "metadata" },
+            { pointer: "/blocks/over_10", type: "number", class: "metadata" },
+            { pointer: "/max_ms", type: "number", class: "metadata" }
+          ]
+        },
+        {
+          type: "rpc.call@1",
+          stage: "s1",
+          public: false,
+          aliases: ["rpc.called"],
+          summary: "One remote procedure call: the method, the arguments and result, the duration, retries and the outcome.",
+          fields: [
+            { pointer: "/service", type: "string", class: "metadata" },
+            { pointer: "/kind", type: "string", class: "metadata" },
+            { pointer: "/tool", type: "string", class: "metadata" },
+            { pointer: "/method", type: "string", class: "metadata" },
+            { pointer: "/outcome", type: "string", class: "metadata" },
+            { pointer: "/error_code", type: "string", class: "metadata" },
+            { pointer: "/error_class", type: "string", class: "metadata" },
+            { pointer: "/duration_ms", type: "number", class: "metadata" },
+            { pointer: "/confirmed", type: "boolean", class: "metadata" },
+            { pointer: "/retry", type: "boolean", class: "metadata" },
+            { pointer: "/retries", type: "number", class: "metadata" },
+            { pointer: "/arguments", type: "array", class: "content" },
+            { pointer: "/result", type: "object", class: "content" }
+          ]
+        },
+        {
+          type: "session.started@1",
+          stage: "s2",
+          public: false,
+          summary: "A person started a session in a product surface.",
+          fields: [
+            { pointer: "/surface", type: "string", class: "metadata" },
+            { pointer: "/platform", type: "string", class: "metadata" },
+            { pointer: "/arch", type: "string", class: "metadata" },
+            { pointer: "/device_class", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "slo.check@1",
+          stage: "s1",
+          public: false,
+          summary: "One service-objective check: the objective, the measured value and whether it was met.",
+          fields: [
+            { pointer: "/slo", type: "string", class: "metadata" },
+            { pointer: "/objective", type: "number", class: "metadata" },
+            { pointer: "/value", type: "number", class: "metadata" },
+            { pointer: "/good", type: "boolean", class: "metadata" },
+            { pointer: "/service", type: "string", class: "metadata" },
+            { pointer: "/release", type: "string", class: "metadata" },
+            { pointer: "/check_p", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "slo.missed@1",
+          stage: "s1",
+          public: false,
+          summary: "One service-objective miss: the objective and the measured value that missed it.",
+          fields: [
+            { pointer: "/slo", type: "string", class: "metadata" },
+            { pointer: "/objective", type: "number", class: "metadata" },
+            { pointer: "/value", type: "number", class: "metadata" },
+            { pointer: "/service", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "telemetry.dropped@1",
+          stage: "s1",
+          public: false,
+          summary: "One drop report: the number of telemetry events dropped before reaching the collector.",
+          fields: [
+            { pointer: "/count", type: "number", class: "metadata" },
+            { pointer: "/reason", type: "string", class: "metadata" }
+          ]
+        },
+        {
+          type: "tool.call@1",
+          stage: "s1",
+          public: false,
+          aliases: ["tool.called"],
+          summary: "One tool call: the tool, the arguments and result, the duration, confirmations, retries and the outcome.",
+          fields: [
+            { pointer: "/service", type: "string", class: "metadata" },
+            { pointer: "/kind", type: "string", class: "metadata" },
+            { pointer: "/tool", type: "string", class: "metadata" },
+            { pointer: "/plugin", type: "string", class: "metadata" },
+            { pointer: "/outcome", type: "string", class: "metadata" },
+            { pointer: "/error_code", type: "string", class: "metadata" },
+            { pointer: "/error_class", type: "string", class: "metadata" },
+            { pointer: "/duration_ms", type: "number", class: "metadata" },
+            { pointer: "/confirmed", type: "boolean", class: "metadata" },
+            { pointer: "/retry", type: "boolean", class: "metadata" },
+            { pointer: "/retries", type: "number", class: "metadata" },
+            { pointer: "/confirmations", type: "number", class: "metadata" },
+            { pointer: "/arguments", type: "object", class: "content" },
+            { pointer: "/result", type: "string", class: "content" }
+          ]
+        }
+      ]
+    });
+    TELEMETRY_CATALOGUE = Object.freeze([
+      ...PLUGIN_CATALOGUE.events,
+      ...ACCOUNT_CATALOGUE.events
+    ]);
+    CONTRACT_CATALOGUES = Object.freeze([
+      PLUGIN_CATALOGUE,
+      ACCOUNT_CATALOGUE,
+      CORE_CATALOGUE
+    ]);
+  }
+});
+
+// src/telemetry/schema.ts
+var SOURCE, TRACEPARENT2, subjectsSchema, envelope, TELEMETRY_EVENT_SCHEMA;
+var init_schema2 = __esm({
+  "src/telemetry/schema.ts"() {
+    "use strict";
+    init_zod();
+    init_validator();
+    init_definition();
+    init_subject();
+    init_time();
+    SOURCE = /^(?:plugin|host|service|client):\/\/[^/\s?#]+\/[^/\s?#]+(?:\/[^/\s?#]+)?$/;
+    TRACEPARENT2 = /^[\da-f]{2}-[\da-f]{32}-[\da-f]{16}-[\da-f]{2}$/;
+    subjectsSchema = strictObject(
+      Object.fromEntries(SUBJECT_KINDS.map((kind) => [kind, string2().min(1).refine((v) => !/[\u0000-\u001f\u007f]/.test(v), { error: "must not carry a control character" }).optional()]))
+    );
+    envelope = strictObject({
+      specversion: literal("1.0"),
+      id: string2().min(1).max(200).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), { error: "must not carry a control character" }),
+      time: string2().refine(isEventTime, { error: "must be an RFC 3339 instant inside the signed 64-bit nanosecond range, such as 2026-12-03T16:12:00.123456789Z" }),
+      type: string2().regex(EVENT_TYPE_PATTERN, { error: "must be <name>@<version>, such as plugin.read@1" }),
+      source: string2().regex(SOURCE, { error: "must be plugin://<component>/<version>[/<deployment>]" }),
+      subjects: subjectsSchema.optional(),
+      traceparent: string2().regex(TRACEPARENT2, { error: "must be a W3C traceparent" }).refine(isTraceparent, { error: "must name a real trace and span" }).optional(),
+      tracestate: string2().refine(isTracestate, { error: "must be a valid W3C tracestate string" }).optional(),
+      content: _enum(CONTENT_LEVELS).optional(),
+      data: record(string2(), json())
+    }).superRefine((value, context) => {
+      if (value.tracestate !== void 0 && value.traceparent === void 0) {
+        context.addIssue({ code: "custom", path: ["tracestate"], message: "tracestate requires traceparent" });
+      }
+    });
+    TELEMETRY_EVENT_SCHEMA = validator("telemetry.event", envelope);
+  }
+});
+
+// src/telemetry/validate.ts
+function matchesJsonType(value, expected) {
+  switch (expected) {
+    case "string":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "array":
+      return Array.isArray(value);
+    case "object":
+      return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+}
+function escapePointer(segment) {
+  return segment.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+function validateDeclaredFields(data, declared, problems) {
+  const required2 = REQUIRED_FIELDS[declared.type] ?? [];
+  for (const fieldName of required2) {
+    if (!Object.hasOwn(data, fieldName) || data[fieldName] === void 0) {
+      problems.push(`data.${fieldName}: is missing, and ${declared.type} requires it`);
+    }
+  }
+  const byPointer = /* @__PURE__ */ new Map();
+  const hasChildren = /* @__PURE__ */ new Set();
+  for (const field of declared.fields) {
+    byPointer.set(field.pointer, field);
+    const parts = field.pointer.slice(1).split("/");
+    let prefix = "";
+    hasChildren.add("");
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      prefix += `/${parts[i]}`;
+      hasChildren.add(prefix);
+    }
+  }
+  function walk(node2, pointer, dotPath) {
+    if (pointer !== "") {
+      const field = byPointer.get(pointer);
+      if (field === void 0) {
+        if (!hasChildren.has(pointer)) {
+          problems.push(`${dotPath}: is not declared in ${declared.type}`);
+          return;
+        }
+        if (typeof node2 !== "object" || node2 === null || Array.isArray(node2)) {
+          problems.push(`${dotPath}: must be an object`);
+          return;
+        }
+      } else {
+        const isRequired = (REQUIRED_FIELDS[declared.type] ?? []).includes(pointer.slice(1));
+        if (node2 === null && !isRequired && (!hasChildren.has(pointer) || field.type === "object")) return;
+        if (!matchesJsonType(node2, field.type)) {
+          problems.push(`${dotPath}: must be ${field.type}`);
+          return;
+        }
+        if (field.type === "string" && typeof node2 === "string") {
+          if (field.enum !== void 0 && !field.enum.includes(node2)) {
+            problems.push(`${dotPath}: must be one of ${field.enum.join(", ")}`);
+            return;
+          }
+          if (field.pattern !== void 0) {
+            try {
+              if (!new RegExp(field.pattern, "u").test(node2)) {
+                problems.push(`${dotPath}: does not match pattern ${field.pattern}`);
+                return;
+              }
+            } catch {
+              problems.push(`${dotPath}: field declares an invalid pattern`);
+              return;
+            }
+          }
+        }
+        if (!hasChildren.has(pointer) || field.type !== "object") return;
+      }
+    }
+    if (typeof node2 === "object" && node2 !== null && !Array.isArray(node2)) {
+      for (const [key, val] of Object.entries(node2)) {
+        walk(val, `${pointer}/${escapePointer(key)}`, `${dotPath}.${key}`);
+      }
+    }
+  }
+  walk(data, "", "data");
+}
+function secretProblems(event) {
+  const problems = [];
+  const check2 = (value, where) => {
+    let text3;
+    try {
+      text3 = JSON.stringify(value);
+    } catch {
+      problems.push(`${where}: is not JSON`);
+      return;
+    }
+    const kind = secretKinds(text3)[0];
+    if (kind !== void 0) problems.push(`${where}: holds a ${kind}, and a secret is never captured`);
+  };
+  const scanObjectKeys = (node2, where) => {
+    if (typeof node2 !== "object" || node2 === null) return;
+    if (Array.isArray(node2)) {
+      node2.forEach((item2, index) => scanObjectKeys(item2, `${where}[${index}]`));
+      return;
+    }
+    for (const [key, val] of Object.entries(node2)) {
+      if (SECRET_NAME.test(key)) problems.push(`${where}.${key}: the field name is secret-shaped`);
+      scanObjectKeys(val, `${where}.${key}`);
+    }
+  };
+  scanObjectKeys(event.data, "data");
+  check2(event.data, "data");
+  check2(event.id, "id");
+  check2(event.source, "source");
+  if (event.subjects !== void 0) {
+    for (const [kind, value] of Object.entries(event.subjects)) {
+      if (value !== void 0) check2(value, `subjects.${kind}`);
+    }
+  }
+  return problems;
+}
+function validateEvent(event, catalogue = CONTRACT_CATALOGUES) {
+  const envelope2 = TELEMETRY_EVENT_SCHEMA.check(event);
+  if (!envelope2.ok) return envelope2;
+  const parsed = envelope2.value;
+  const problems = [];
+  const declared = catalogueEvent(catalogue, parsed.type);
+  if (declared === void 0) {
+    return { ok: false, problems: [`type: "${parsed.type}" is not in the catalogue`] };
+  }
+  if (declared.type === "audit.record@1") {
+    const audit = validateAuditRecord(parsed.data);
+    if (!audit.ok) problems.push(`data.${audit.field}: ${audit.message}`);
+  } else if (declared.type === "cost.line@2") {
+    const cost2 = validateCostLine(parsed.data);
+    if (!cost2.ok) problems.push(`data.${cost2.field}: ${cost2.message}`);
+  } else {
+    validateDeclaredFields(parsed.data, declared, problems);
+  }
+  problems.push(...secretProblems(parsed));
+  return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
+}
+var SECRET_NAME, REQUIRED_FIELDS;
+var init_validate = __esm({
+  "src/telemetry/validate.ts"() {
+    "use strict";
+    init_secrets();
+    init_audit();
+    init_cost_line();
+    init_definition();
+    init_schema2();
+    SECRET_NAME = /^(?:(?:api|access|secret|private|signing|session)[_-]?key|apikey|secret|client[_-]?secret|password|passwd|passphrase|access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer|authorization|cookie|set[_-]?cookie|credentials?|private[_-]?key)$/i;
+    REQUIRED_FIELDS = {
+      "plugin.read@1": ["method", "method_class", "effect", "account", "consumer", "allowed_by", "outcome", "duration_ms", "count"],
+      "plugin.plan@1": ["method", "method_class", "effect", "account", "consumer", "allowed_by", "outcome", "duration_ms"],
+      "plugin.commit@1": ["method", "method_class", "effect", "account", "consumer", "allowed_by", "outcome", "duration_ms"],
+      "plugin.refused@1": ["method", "method_class", "effect", "account", "consumer", "allowed_by", "outcome", "duration_ms"],
+      "account.signed_in@1": ["account", "state"],
+      "account.signed_out@1": ["account", "state"],
+      "account.needs_sign_in@1": ["account", "state"]
+    };
+  }
+});
+
+// src/telemetry/envelope.ts
+import { randomUUID } from "node:crypto";
+function text2(value, where) {
+  if (typeof value !== "string" || value.trim() === "") throw new TypeError(`telemetry: ${where} is not a non-empty string`);
+  if (/[\u0000-\u001f\u007f]/.test(value)) throw new TypeError(`telemetry: ${where} carries a control character`);
+  return value;
+}
+function sourceString(source2) {
+  if (typeof source2 !== "object" || source2 === null) throw new TypeError("telemetry: source names the component and version");
+  const component = encodeURIComponent(text2(source2.component, "source.component"));
+  const version2 = encodeURIComponent(text2(source2.version, "source.version"));
+  if (source2.deployment !== void 0 && source2.deployment.trim() !== "") {
+    return `plugin://${component}/${version2}/${encodeURIComponent(text2(source2.deployment, "source.deployment"))}`;
+  }
+  return `plugin://${component}/${version2}`;
+}
+function eventTime(value) {
+  if (value === void 0) return (/* @__PURE__ */ new Date()).toISOString();
+  if (typeof value === "string") {
+    if (!isEventTime(value)) throw new TypeError(`telemetry: time "${value}" is not an RFC 3339 instant`);
+    return value;
+  }
+  const date5 = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date5.getTime())) throw new TypeError("telemetry: time is not a date");
+  return date5.toISOString();
+}
+function cleanSubjects(subjects) {
+  if (subjects === void 0) return void 0;
+  const allowed = new Set(SUBJECT_KINDS);
+  const out = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(subjects)) {
+    if (!allowed.has(key)) throw new TypeError(`telemetry: subjects.${key} is not a valid subject kind`);
+    if (value === void 0) continue;
+    out[key] = text2(value, `subjects.${key}`);
+    count += 1;
+  }
+  return count === 0 ? void 0 : out;
+}
+function createEvent(input) {
+  const catalogue = input.catalogue ?? CONTRACT_CATALOGUES;
+  const fullType = input.type.includes("@") ? input.type : eventType(input.type, input.version ?? 1);
+  const declared = catalogueEvent(catalogue, fullType);
+  if (declared === void 0) throw new TypeError(`telemetry: ${fullType} is not in the catalogue`);
+  if (typeof input.fields !== "object" || input.fields === null || Array.isArray(input.fields)) {
+    throw new TypeError(`telemetry: ${fullType} fields is not an object`);
+  }
+  if (input.traceparent !== void 0 && !isTraceparent(input.traceparent)) {
+    throw new TypeError("telemetry: traceparent is not a W3C traceparent");
+  }
+  if (input.tracestate !== void 0) {
+    if (input.traceparent === void 0) throw new TypeError("telemetry: tracestate requires traceparent");
+    if (!isTracestate(input.tracestate)) throw new TypeError("telemetry: tracestate is not a valid W3C tracestate");
+  }
+  const data = {};
+  for (const [key, value] of Object.entries(input.fields)) {
+    if (value !== void 0) data[key] = value;
+  }
+  const subjects = cleanSubjects(input.subjects);
+  const event = {
+    specversion: "1.0",
+    id: input.id === void 0 ? randomUUID() : text2(input.id, "id"),
+    time: eventTime(input.time),
+    type: declared.type,
+    source: sourceString(input.source),
+    ...subjects === void 0 ? {} : { subjects },
+    ...input.traceparent === void 0 ? {} : { traceparent: input.traceparent },
+    ...input.tracestate === void 0 ? {} : { tracestate: input.tracestate },
+    ...input.content === void 0 ? {} : { content: input.content },
+    data
+  };
+  const checked = validateEvent(event, catalogue);
+  if (!checked.ok) throw new TypeError(`telemetry: ${declared.type} is not valid:
+- ${checked.problems.join("\n- ")}`);
+  return checked.value;
+}
+var init_envelope = __esm({
+  "src/telemetry/envelope.ts"() {
+    "use strict";
+    init_definition();
+    init_subject();
+    init_time();
+    init_validate();
+  }
+});
+
+// src/telemetry/log.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+function syncDirectory(directory) {
+  let fd;
+  try {
+    fd = openSync(directory, "r");
+    fsyncSync(fd);
+  } catch {
+  } finally {
+    if (fd !== void 0) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+function repairTornTail(path) {
+  let fd;
+  try {
+    fd = openSync(path, "r+");
+  } catch {
+    return;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size === 0) return;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    if (last[0] === 10) return;
+    let end = size;
+    let truncate = 0;
+    while (end > 0) {
+      const start = Math.max(0, end - 64 * 1024);
+      const chunk = Buffer.alloc(end - start);
+      readSync(fd, chunk, 0, chunk.length, start);
+      const found = chunk.lastIndexOf(10);
+      if (found !== -1) {
+        truncate = start + found + 1;
+        break;
+      }
+      end = start;
+    }
+    ftruncateSync(fd, truncate);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+function createEventLog(options) {
+  if (typeof options?.path !== "string" || options.path.trim() === "") throw new TypeError("telemetry: the event log needs a path");
+  const path = resolve(options.path);
+  const catalogue = options.catalogue ?? CONTRACT_CATALOGUES;
+  const chains = /* @__PURE__ */ new Map();
+  let chainsLoaded = false;
+  function readAll() {
+    try {
+      const text3 = readFileSync(path, "utf8");
+      const lines = text3.split("\n");
+      if (lines.at(-1) === "") lines.pop();
+      const events2 = [];
+      for (const line of lines) {
+        if (line === "") continue;
+        try {
+          const value = JSON.parse(line);
+          const checked = validateEvent(value, catalogue);
+          if (checked.ok) events2.push(checked.value);
+        } catch {
+        }
+      }
+      return events2;
+    } catch {
+      return [];
+    }
+  }
+  function loadChains() {
+    if (chainsLoaded) return;
+    chainsLoaded = true;
+    for (const event of readAll()) {
+      if (event.type !== "audit.record@1") continue;
+      const row = event.data;
+      const tip = chains.get(row.chain);
+      if (tip === void 0 || row.seq > tip.seq) {
+        chains.set(row.chain, { seq: row.seq, hash: row.hash });
+      }
+    }
+  }
+  function resolveMaxBytes() {
+    if (typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0) {
+      return Math.floor(options.maxBytes);
+    }
+    const raw = process.env["TELEMETRY_SPOOL_MAX_BYTES"];
+    if (raw !== void 0 && raw.trim() !== "") {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+    }
+    return DEFAULT_SPOOL_MAX_BYTES;
+  }
+  function isProtected(type) {
+    return type === "audit.record@1" || type === "cost.line@2";
+  }
+  function isSpoolDroppedEvent(event) {
+    return event.type === "telemetry.dropped@1" && event.data["reason"] === "spool_max_bytes";
+  }
+  function droppedLineFor(source2, count) {
+    const candidate = {
+      specversion: "1.0",
+      id: randomUUID2(),
+      time: (/* @__PURE__ */ new Date()).toISOString(),
+      type: "telemetry.dropped@1",
+      source: source2,
+      data: { count, reason: "spool_max_bytes" }
+    };
+    const checked = validateEvent(candidate, catalogue);
+    if (!checked.ok) return void 0;
+    const line = `${JSON.stringify(checked.value)}
+`;
+    return { line, bytes: Buffer.byteLength(line, "utf8") };
+  }
+  function writeAtomic(lines) {
+    const tmpPath = `${path}.tmp.${process.pid}.${randomUUID2()}`;
+    let fd;
+    try {
+      const existed = existsSync(path);
+      fd = openSync(tmpPath, "w", 384);
+      try {
+        fchmodSync(fd, 384);
+      } catch {
+      }
+      const bytes2 = Buffer.from(lines.join(""), "utf8");
+      let offset = 0;
+      while (offset < bytes2.length) offset += writeSync(fd, bytes2, offset, bytes2.length - offset);
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = void 0;
+      renameSync(tmpPath, path);
+      if (!existed) syncDirectory(dirname(path));
+      return true;
+    } catch {
+      if (fd !== void 0) {
+        try {
+          closeSync(fd);
+        } catch {
+        }
+      }
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+      }
+      return false;
+    }
+  }
+  function appendLineDirect(line) {
+    const created = !existsSync(path);
+    const fd = openSync(path, "a", 384);
+    try {
+      try {
+        fchmodSync(fd, 384);
+      } catch {
+      }
+      const bytes2 = Buffer.from(line, "utf8");
+      let offset = 0;
+      while (offset < bytes2.length) offset += writeSync(fd, bytes2, offset, bytes2.length - offset);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    if (created) syncDirectory(dirname(path));
+    return true;
+  }
+  function writeBounded(event, line) {
+    try {
+      mkdirSync(dirname(path), { recursive: true, mode: 448 });
+      repairTornTail(path);
+      const maxBytes = resolveMaxBytes();
+      const lineBytes = Buffer.byteLength(line, "utf8");
+      const currentSize = existsSync(path) ? statSync(path).size : 0;
+      if (currentSize + lineBytes <= maxBytes) {
+        return appendLineDirect(line);
+      }
+      const existing = readAll();
+      const entries = [];
+      let priorDropped = 0;
+      for (const item2 of existing) {
+        if (isSpoolDroppedEvent(item2)) {
+          const prevCount = typeof item2.data["count"] === "number" && Number.isFinite(item2.data["count"]) ? item2.data["count"] : 1;
+          priorDropped += prevCount;
+          continue;
+        }
+        const itemLine = `${JSON.stringify(item2)}
+`;
+        entries.push({ index: entries.length, event: item2, line: itemLine, bytes: Buffer.byteLength(itemLine, "utf8") });
+      }
+      const protectedEntries = entries.filter((item2) => isProtected(item2.event.type));
+      const evictableEntries = entries.filter((item2) => !isProtected(item2.event.type));
+      const protectedBytes = protectedEntries.reduce((sum, item2) => sum + item2.bytes, 0);
+      const newIsProtected = isProtected(event.type);
+      let keepNew = newIsProtected;
+      let newlyDropped = 0;
+      if (!newIsProtected) {
+        const minMarker = droppedLineFor(event.source, priorDropped + evictableEntries.length + 1);
+        const minMarkerBytes = minMarker?.bytes ?? 0;
+        if (protectedBytes + lineBytes + minMarkerBytes <= maxBytes || protectedBytes + lineBytes <= maxBytes) {
+          keepNew = true;
+        } else {
+          keepNew = false;
+          newlyDropped += 1;
+        }
+      }
+      const keptEvictable = [...evictableEntries];
+      let evictableBytes = keptEvictable.reduce((sum, item2) => sum + item2.bytes, 0);
+      const newBytes = keepNew ? lineBytes : 0;
+      while (keptEvictable.length > 0) {
+        const totalDropped2 = priorDropped + newlyDropped;
+        const marker2 = totalDropped2 > 0 ? droppedLineFor(event.source, totalDropped2) : void 0;
+        const markerBytes = marker2?.bytes ?? 0;
+        if (protectedBytes + evictableBytes + newBytes + markerBytes <= maxBytes) break;
+        const oldest = keptEvictable.shift();
+        evictableBytes -= oldest.bytes;
+        newlyDropped += 1;
+      }
+      let totalDropped = priorDropped + newlyDropped;
+      let marker = totalDropped > 0 ? droppedLineFor(event.source, totalDropped) : void 0;
+      if (!newIsProtected && keepNew && marker !== void 0 && protectedBytes + evictableBytes + newBytes + marker.bytes > maxBytes) {
+        if (keptEvictable.length === 0) {
+          keepNew = false;
+          newlyDropped += 1;
+          totalDropped = priorDropped + newlyDropped;
+          marker = droppedLineFor(event.source, totalDropped);
+        }
+      }
+      const keptSet = new Set(keptEvictable.map((item2) => item2.index));
+      const outLines = [];
+      for (const item2 of entries) {
+        if (isProtected(item2.event.type) || keptSet.has(item2.index)) {
+          outLines.push(item2.line);
+        }
+      }
+      if (keepNew) outLines.push(line);
+      if (marker !== void 0) {
+        const currentTotal = outLines.reduce((sum, item2) => sum + Buffer.byteLength(item2, "utf8"), 0);
+        if (currentTotal + marker.bytes <= maxBytes || newIsProtected) {
+          if (currentTotal + marker.bytes <= maxBytes) outLines.push(marker.line);
+        }
+      }
+      return writeAtomic(outLines);
+    } catch {
+      return false;
+    }
+  }
+  return {
+    path,
+    checkWritable() {
+      try {
+        mkdirSync(dirname(path), { recursive: true, mode: 448 });
+        const fd = openSync(path, "a", 384);
+        closeSync(fd);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    append(event) {
+      let checked;
+      try {
+        checked = validateEvent(event, catalogue);
+      } catch {
+        return { ok: false, reason: "invalid", problems: ["the event could not be read"] };
+      }
+      if (!checked.ok) return { ok: false, reason: "invalid", problems: checked.problems };
+      let line;
+      try {
+        line = `${JSON.stringify(checked.value)}
+`;
+      } catch {
+        return { ok: false, reason: "invalid", problems: ["the event is not JSON"] };
+      }
+      if (!writeBounded(checked.value, line)) return { ok: false, reason: "unavailable" };
+      if (checked.value.type === "audit.record@1") {
+        loadChains();
+        const row = checked.value.data;
+        chains.set(row.chain, { seq: row.seq, hash: row.hash });
+      }
+      return { ok: true, id: checked.value.id };
+    },
+    appendAudit(input) {
+      loadChains();
+      const tip = chains.get(input.record.chain);
+      const seq = tip === void 0 ? 1 : tip.seq + 1;
+      const prevHash = tip === void 0 ? GENESIS_PREV_HASH : tip.hash;
+      let sealed;
+      let event;
+      try {
+        sealed = sealAuditRecord({ ...input.record, seq, prev_hash: prevHash });
+        event = createEvent({
+          type: "audit.record@1",
+          source: input.source,
+          ...input.subjects === void 0 ? {} : { subjects: input.subjects },
+          ...input.traceparent === void 0 ? {} : { traceparent: input.traceparent },
+          ...input.tracestate === void 0 ? {} : { tracestate: input.tracestate },
+          ...input.content === void 0 ? {} : { content: input.content },
+          id: input.id ?? randomUUID2(),
+          time: sealed.at,
+          fields: sealed,
+          catalogue
+        });
+      } catch (error2) {
+        return { ok: false, reason: "invalid", problems: [error2 instanceof Error ? error2.message : String(error2)] };
+      }
+      let line;
+      try {
+        line = `${JSON.stringify(event)}
+`;
+      } catch {
+        return { ok: false, reason: "invalid", problems: ["the audit event is not JSON"] };
+      }
+      if (!writeBounded(event, line)) return { ok: false, reason: "unavailable" };
+      chains.set(sealed.chain, { seq: sealed.seq, hash: sealed.hash });
+      return { ok: true, id: event.id, record: sealed };
+    },
+    read: readAll
+  };
+}
+var DEFAULT_SPOOL_MAX_BYTES;
+var init_log = __esm({
+  "src/telemetry/log.ts"() {
+    "use strict";
+    init_audit();
+    init_definition();
+    init_envelope();
+    init_validate();
+    DEFAULT_SPOOL_MAX_BYTES = 256 * 1024 * 1024;
+  }
+});
+
+// src/telemetry/otlp.ts
+var SUBJECT_SET;
+var init_otlp = __esm({
+  "src/telemetry/otlp.ts"() {
+    "use strict";
+    init_canonical2();
+    init_definition();
+    init_subject();
+    init_time();
+    SUBJECT_SET = new Set(SUBJECT_KINDS);
+  }
+});
+
+// src/telemetry.ts
+var init_telemetry = __esm({
+  "src/telemetry.ts"() {
+    "use strict";
+    init_canonical2();
+    init_time();
+    init_audit();
+    init_cost_line();
+    init_definition();
+    init_envelope();
+    init_log();
+    init_otlp();
+    init_rules2();
+    init_schema2();
+    init_subject();
+    init_validate();
+  }
+});
+
+// src/accounts/telemetry.ts
+var init_telemetry2 = __esm({
+  "src/accounts/telemetry.ts"() {
+    "use strict";
+    init_data_path();
+    init_secrets();
+    init_telemetry();
+    init_alias();
+    init_status();
+  }
+});
+
+// src/credentials.ts
+import { readFileSync as readFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { resolve as resolve2 } from "node:path";
+function fail(code, what, next) {
+  const cleanWhat = what.replace(/[.\s]+$/u, "");
+  return {
+    ok: false,
+    code,
+    what: cleanWhat,
+    next,
+    message: `${code}: ${cleanWhat}. Next step: ${next}`
+  };
+}
+function safeDetail(raw) {
+  const text3 = typeof raw === "string" ? raw : raw instanceof Error ? raw.message : "";
+  const line = text3.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
+  if (line === "") return "";
+  const secrets = secretKinds(line);
+  if (secrets.length > 0) return `(redacted ${secrets.join(", ")})`;
+  return line.length <= MAX_ERROR_TEXT ? line : `${line.slice(0, MAX_ERROR_TEXT - 1)}\u2026`;
+}
+function nonEmptyString(value) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.trim();
+  return trimmed === "" ? void 0 : trimmed;
+}
+function optionValue(options, account, key) {
+  if (options === void 0) return void 0;
+  const accounts = options["accounts"];
+  if (plain5(accounts) && plain5(accounts[account])) {
+    const profileValue = nonEmptyString(accounts[account][key]);
+    if (profileValue !== void 0) return profileValue;
+  }
+  return nonEmptyString(options[key]);
+}
+function parseTokenPayload(payload, audience, source2, nowMs) {
+  if (typeof payload === "string") {
+    const token = payload.trim();
+    if (token === "") return void 0;
+    return {
+      ok: true,
+      value: {
+        accessToken: token,
+        tokenType: "Bearer",
+        audience,
+        source: source2
+      }
+    };
+  }
+  if (!plain5(payload)) return void 0;
+  const rawToken = nonEmptyString(payload["accessToken"]) ?? nonEmptyString(payload["access_token"]) ?? nonEmptyString(payload["token"]);
+  if (rawToken === void 0) return void 0;
+  let expiresAt;
+  if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
+    expiresAt = payload["expiresAt"] > 1e12 ? Math.floor(payload["expiresAt"] / 1e3) : payload["expiresAt"];
+  } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
+    expiresAt = payload["expires_at"] > 1e12 ? Math.floor(payload["expires_at"] / 1e3) : payload["expires_at"];
+  } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
+    expiresAt = Math.floor(nowMs / 1e3) + Math.max(0, Math.floor(payload["expires_in"]));
+  }
+  const project = nonEmptyString(payload["project"]) ?? nonEmptyString(payload["project_id"]);
+  const rawRole = nonEmptyString(payload["projectRole"]) ?? nonEmptyString(payload["project_role"]);
+  const projectRole = rawRole !== void 0 && PROJECT_ROLES.includes(rawRole) ? rawRole : void 0;
+  return {
+    ok: true,
+    value: {
+      accessToken: rawToken,
+      tokenType: "Bearer",
+      audience,
+      source: source2,
+      ...expiresAt === void 0 ? {} : { expiresAt },
+      ...project === void 0 ? {} : { project },
+      ...projectRole === void 0 ? {} : { projectRole }
+    }
+  };
+}
+function projectScopedResult(parsed, audience, project) {
+  if (project === void 0) return parsed;
+  if (!parsed.ok) return parsed;
+  if (parsed.value.project !== project) {
+    return fail(
+      "PERMISSION_DENIED",
+      `the host did not confirm a resource token scoped to project ${project} for ${audience}`,
+      "Request the project-scoped token through a host that verifies project membership, or omit project."
+    );
+  }
+  return parsed;
+}
+function parseBrokerBody(text3, contentType) {
+  const trimmed = text3.trim();
+  if (trimmed === "") return void 0;
+  if (contentType !== null && contentType.toLowerCase().includes("text/event-stream")) {
+    let last;
+    for (const line of text3.split(/\r?\n/)) {
+      const match = /^data:\s?(.*)$/.exec(line);
+      if (match === null) continue;
+      const value = match[1].trim();
+      if (value !== "" && value !== "[DONE]") last = value;
+    }
+    if (last === void 0) return void 0;
+    try {
+      return JSON.parse(last);
+    } catch {
+      return last;
+    }
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+function readSymbolBridge(name) {
+  try {
+    const found = globalThis[Symbol.for(name)];
+    if (!plain5(found)) return void 0;
+    if (typeof found["resourceToken"] !== "function" && typeof found["token"] !== "function") return void 0;
+    return found;
+  } catch {
+    return void 0;
+  }
+}
+async function resolveFromEndpoint(endpoint, audience, account, options, isExplicitOverride = false) {
+  let url2;
+  try {
+    url2 = new URL(endpoint);
+  } catch {
+    return fail("UNAVAILABLE", `the host resource token endpoint is not a valid URL`, "Configure a valid http:// or https:// resource token URL.");
+  }
+  if (url2.protocol !== "http:" && url2.protocol !== "https:") {
+    return fail("UNAVAILABLE", `the host resource token endpoint uses unsupported scheme ${url2.protocol}`, "Use http:// or https:// for the resource token endpoint.");
+  }
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(new Error("timeout")), timeoutMs);
+  const signal = options.signal === void 0 ? timeoutController.signal : AbortSignal.any([options.signal, timeoutController.signal]);
+  const env = options.env ?? process.env;
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
+  const sameEnvOrigin = (() => {
+    if (!isExplicitOverride) return true;
+    if (envEndpoint === void 0) return false;
+    try {
+      return new URL(envEndpoint).origin === url2.origin;
+    } catch {
+      return false;
+    }
+  })();
+  const brokerToken = nonEmptyString(options.brokerToken) ?? (sameEnvOrigin ? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]) : void 0);
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json",
+    ...traceHeaders(options)
+  };
+  if (brokerToken !== void 0) headers["authorization"] = `Bearer ${brokerToken}`;
+  if (options.project !== void 0) headers["x-opencode-project"] = options.project;
+  try {
+    const response = await fetchImpl(url2.toString(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        audience,
+        account,
+        ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+        ...options.project === void 0 ? {} : { project: options.project }
+      }),
+      redirect: "error",
+      signal
+    });
+    const text3 = await response.text().catch(() => "");
+    const body = parseBrokerBody(text3, response.headers.get("content-type"));
+    if (response.status === 401) {
+      return fail("NEEDS_SIGN_IN", `the host could not authenticate the request for ${audience}`, "Sign in, then try again.");
+    }
+    if (response.status === 403 || response.status === 404) {
+      const scope2 = options.project === void 0 ? "" : ` in project ${options.project}`;
+      return fail(
+        "PERMISSION_DENIED",
+        `the host denied a resource token for ${audience}${scope2}`,
+        options.project === void 0 ? "Ask the host owner or operator to allow this audience." : "Ask the host owner or operator to allow this audience and project membership."
+      );
+    }
+    if (response.status === 400 || response.status === 422) {
+      const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "INPUT_INVALID",
+        detail2 === "" ? `the host rejected the resource token request for ${audience}` : `the host rejected the resource token request for ${audience}: ${detail2}`,
+        "Check the declared audience and project, then try again."
+      );
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "UNAVAILABLE",
+        detail2 === "" ? `the host resource token endpoint answered ${response.status}` : `the host resource token endpoint answered ${response.status}: ${detail2}`,
+        "Check the host resource token service and try again."
+      );
+    }
+    const parsed = parseTokenPayload(body, audience, "host", Date.now());
+    if (parsed === void 0) {
+      return fail("UNAVAILABLE", `the host resource token endpoint returned no access token for ${audience}`, "Check the host resource token response format and try again.");
+    }
+    return projectScopedResult(parsed, audience, options.project);
+  } catch (error2) {
+    if (options.signal?.aborted) {
+      return fail("UNAVAILABLE", `the resource token request for ${audience} was cancelled`, "Try again.");
+    }
+    const detail2 = safeDetail(error2);
+    return fail(
+      "UNAVAILABLE",
+      detail2 === "" ? `the host resource token endpoint could not be reached` : `the host resource token endpoint could not be reached: ${detail2}`,
+      "Check that the host resource token service is running, then try again."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function resolveFromBridge(bridge, audience, account, options, source2) {
+  try {
+    let raw;
+    if (typeof bridge.resourceToken === "function") {
+      raw = await bridge.resourceToken(audience, {
+        sessionID: options.sessionID,
+        account,
+        ...options.project === void 0 ? {} : { project: options.project },
+        traceparent: options.traceparent,
+        tracestate: options.tracestate
+      });
+    } else if (typeof bridge.token === "function") {
+      raw = await bridge.token(audience, {
+        session: options.sessionID,
+        sessionID: options.sessionID,
+        account,
+        ...options.project === void 0 ? {} : { project: options.project },
+        traceparent: options.traceparent,
+        tracestate: options.tracestate
+      });
+    }
+    if (plain5(raw) && raw["ok"] === false) {
+      const code = raw["code"];
+      const detail2 = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
+      const next = safeDetail(raw["next"]) || (options.project === void 0 ? "Sign in, or ask the host to grant this session access." : "Ask the host owner or operator to allow this audience and project membership.");
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+        return fail(code, detail2 === "" ? `the host could not issue a resource token for ${audience}` : detail2, next);
+      }
+    }
+    const parsed = parseTokenPayload(raw, audience, source2, Date.now());
+    if (parsed !== void 0) return projectScopedResult(parsed, audience, options.project);
+    return fail(
+      "NEEDS_SIGN_IN",
+      `the host could not issue a resource token for ${audience}`,
+      "Sign in, or ask the host to grant this session access."
+    );
+  } catch (error2) {
+    const status = plain5(error2) && typeof error2["status"] === "number" ? error2["status"] : void 0;
+    const rawCode = plain5(error2) && typeof error2["code"] === "string" ? error2["code"].trim() : "";
+    const upper = rawCode.toUpperCase();
+    if (status === 403 || status === 404 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed" || upper === "PROJECT_UNBOUND" || upper === "PROJECT_FORBIDDEN") {
+      return fail(
+        "PERMISSION_DENIED",
+        `the host denied a resource token for ${audience}${options.project === void 0 ? "" : ` in project ${options.project}`}`,
+        options.project === void 0 ? "Ask your workspace administrator to allow this resource." : "Ask your workspace administrator to allow this audience and project membership."
+      );
+    }
+    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
+      return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and project, then try again.");
+    }
+    if (status !== void 0 && status >= 500 || upper === "UNAVAILABLE" || rawCode === "unavailable") {
+      return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.");
+    }
+    return fail(
+      "NEEDS_SIGN_IN",
+      `the host could not issue a resource token for ${audience}`,
+      "Sign in, or ask the host to grant this session access."
+    );
+  }
+}
+function readTokenFile(filePath) {
+  const expanded = filePath.startsWith("~/") ? resolve2(homedir2(), filePath.slice(2)) : filePath;
+  try {
+    const raw = readFileSync2(expanded, "utf8").trim();
+    return raw === "" ? void 0 : raw;
+  } catch {
+    return void 0;
+  }
+}
+async function resolveFromIntegration(integration, pluginName, account, audience) {
+  const integrationID = accountName(pluginName, account);
+  let connection;
+  try {
+    connection = await integration.connection.active(integrationID);
+  } catch {
+    return void 0;
+  }
+  if (connection === void 0 || connection === null) return void 0;
+  let credential;
+  try {
+    credential = await integration.connection.resolve(connection);
+  } catch {
+    return void 0;
+  }
+  if (!plain5(credential)) return void 0;
+  if (credential["type"] === "oauth") {
+    const access = nonEmptyString(credential["access"]);
+    if (access === void 0) return void 0;
+    const expires = typeof credential["expires"] === "number" && Number.isFinite(credential["expires"]) ? credential["expires"] : void 0;
+    return {
+      ok: true,
+      value: {
+        accessToken: access,
+        tokenType: "Bearer",
+        audience,
+        source: "opencode",
+        ...expires === void 0 ? {} : { expiresAt: expires }
+      }
+    };
+  }
+  if (credential["type"] === "key") {
+    const key = nonEmptyString(credential["key"]);
+    if (key === void 0) return void 0;
+    return {
+      ok: true,
+      value: {
+        accessToken: key,
+        tokenType: "Bearer",
+        audience,
+        source: "opencode"
+      }
+    };
+  }
+  return void 0;
+}
+async function resourceToken(audience, options = {}) {
+  if (typeof audience !== "string" || !AUDIENCE_NAME.test(audience)) {
+    return fail(
+      "INPUT_INVALID",
+      `audience ${JSON.stringify(audience)} is not a valid service audience`,
+      "Pass a lowercase service audience such as artifacts or models."
+    );
+  }
+  if (options.manifest !== void 0) {
+    const declared = options.manifest.audiences ?? [];
+    if (!declared.includes(audience)) {
+      return fail(
+        "PERMISSION_DENIED",
+        `${options.manifest.plugin.name} does not declare audience "${audience}" in capabilities.audiences`,
+        `Add "${audience}" to capabilities.audiences in package.json.`
+      );
+    }
+  }
+  const project = nonEmptyString(options.project);
+  if (options.project !== void 0 && (project === void 0 || !PROJECT_ID.test(project))) {
+    return fail(
+      "INPUT_INVALID",
+      `project ${JSON.stringify(options.project)} is not a valid project id`,
+      "Pass a project id such as prj_0123456789abcdef, or omit project."
+    );
+  }
+  if (project !== void 0 && project !== options.project) options = { ...options, project };
+  const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
+  const env = options.env ?? process.env;
+  const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor");
+  const hasConfiguredNeutralBridge = configuredNeutralSymbol !== void 0 && readSymbolBridge(configuredNeutralSymbol) !== void 0;
+  const hasDefaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL) !== void 0;
+  const hasNeutralBridge = configuredNeutralSymbol !== void 0 ? hasConfiguredNeutralBridge : hasDefaultNeutralBridge;
+  const explicitEndpoint = nonEmptyString(options.endpoint) ?? optionValue(options.options, account, "resourceTokenEndpoint");
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
+  const brokerToken = nonEmptyString(options.brokerToken) ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]);
+  const endpoint = explicitEndpoint ?? (envEndpoint !== void 0 && (brokerToken !== void 0 || !hasNeutralBridge) ? envEndpoint : void 0);
+  if (endpoint !== void 0) {
+    return resolveFromEndpoint(endpoint, audience, account, options, explicitEndpoint !== void 0);
+  }
+  if (configuredNeutralSymbol !== void 0) {
+    const bridge = readSymbolBridge(configuredNeutralSymbol);
+    if (bridge === void 0) {
+      return fail(
+        "NEEDS_SIGN_IN",
+        `the configured host resource token accessor is unavailable for ${audience}`,
+        "Check that the host registered its resource token bridge, or sign in again."
+      );
+    }
+    return resolveFromBridge(bridge, audience, account, options, "host");
+  }
+  const defaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL);
+  if (defaultNeutralBridge !== void 0) {
+    return resolveFromBridge(defaultNeutralBridge, audience, account, options, "host");
+  }
+  if (project !== void 0) {
+    return fail(
+      "PERMISSION_DENIED",
+      `project-scoped resource tokens for ${audience} need a host credential broker, and standalone OpenCode cannot verify ${project}`,
+      "Configure a host resource token broker, or omit project."
+    );
+  }
+  const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? audience;
+  if (options.integration !== void 0) {
+    const fromIntegration = await resolveFromIntegration(options.integration, pluginName, account, audience);
+    if (fromIntegration !== void 0) return fromIntegration;
+  }
+  if (options.oidcToken !== void 0) {
+    try {
+      const resolved = await options.oidcToken(audience, { account, ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID } });
+      const parsed = parseTokenPayload(resolved, audience, "opencode", Date.now());
+      if (parsed !== void 0) return parsed;
+    } catch (error2) {
+      const detail2 = safeDetail(error2);
+      return fail(
+        "NEEDS_SIGN_IN",
+        detail2 === "" ? `sign-in for ${audience} failed` : `sign-in for ${audience} failed: ${detail2}`,
+        "Run /connect to sign in again."
+      );
+    }
+  }
+  const staticToken = nonEmptyString(options.staticToken) ?? optionValue(options.options, account, "token") ?? (() => {
+    const file2 = optionValue(options.options, account, "tokenFile");
+    return file2 === void 0 ? void 0 : readTokenFile(file2);
+  })();
+  if (staticToken !== void 0) {
+    return {
+      ok: true,
+      value: {
+        accessToken: staticToken,
+        tokenType: "Bearer",
+        audience,
+        source: "opencode"
+      }
+    };
+  }
+  return fail(
+    "NEEDS_SIGN_IN",
+    `${audience} is not signed in for account ${account}`,
+    "Run /connect to sign in, or configure a host resource token accessor."
+  );
+}
+function connectorScopeString(options) {
+  const explicit = nonEmptyString(options.scope);
+  if (explicit !== void 0) return explicit;
+  if (Array.isArray(options.scopes) && options.scopes.length > 0) {
+    const joined = options.scopes.map((item2) => item2.trim()).filter(Boolean).join(" ");
+    return joined === "" ? void 0 : joined;
+  }
+  return void 0;
+}
+function connectorBrokerEndpoint(options, account) {
+  if (options === void 0) return void 0;
+  const accounts = options["accounts"];
+  if (plain5(accounts) && plain5(accounts[account])) {
+    const broker = accounts[account]["broker"];
+    if (plain5(broker)) {
+      const endpoint = nonEmptyString(broker["endpoint"]);
+      if (endpoint !== void 0) return endpoint;
+    }
+  }
+  return nonEmptyString(options["connectorTokenEndpoint"]);
+}
+function parseConnectorPayload(payload, kind, source2, nowMs) {
+  if (typeof payload === "string") {
+    const token = payload.trim();
+    if (token === "") return void 0;
+    return { ok: true, value: { accessToken: token, tokenType: "Bearer", kind, source: source2 } };
+  }
+  if (!plain5(payload)) return void 0;
+  const rawToken = nonEmptyString(payload["accessToken"]) ?? nonEmptyString(payload["access_token"]) ?? nonEmptyString(payload["token"]);
+  if (rawToken === void 0) return void 0;
+  const nowSec = Math.floor(nowMs / 1e3);
+  let expiresAt;
+  let expiresIn;
+  if (typeof payload["expiresAt"] === "number" && Number.isFinite(payload["expiresAt"])) {
+    expiresAt = payload["expiresAt"] > 1e12 ? Math.floor(payload["expiresAt"] / 1e3) : payload["expiresAt"];
+  } else if (typeof payload["expires_at"] === "number" && Number.isFinite(payload["expires_at"])) {
+    expiresAt = payload["expires_at"] > 1e12 ? Math.floor(payload["expires_at"] / 1e3) : payload["expires_at"];
+  }
+  if (typeof payload["expiresIn"] === "number" && Number.isFinite(payload["expiresIn"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expiresIn"]));
+  } else if (typeof payload["expires_in"] === "number" && Number.isFinite(payload["expires_in"])) {
+    expiresIn = Math.max(0, Math.floor(payload["expires_in"]));
+  }
+  if (expiresAt === void 0 && expiresIn !== void 0) {
+    expiresAt = nowSec + expiresIn;
+  } else if (expiresAt !== void 0 && expiresIn === void 0) {
+    const expiresSec = expiresAt > 1e12 ? Math.floor(expiresAt / 1e3) : expiresAt;
+    expiresIn = Math.max(0, Math.floor(expiresSec - nowSec));
+  }
+  const orgId = nonEmptyString(payload["orgId"]) ?? nonEmptyString(payload["org_id"]);
+  const scope2 = nonEmptyString(payload["scope"]);
+  const rawScopes = Array.isArray(payload["grantedScopes"]) ? payload["grantedScopes"] : Array.isArray(payload["scopes"]) ? payload["scopes"] : void 0;
+  const grantedScopes = rawScopes !== void 0 ? rawScopes.filter((item2) => typeof item2 === "string" && item2.trim() !== "") : scope2 !== void 0 ? scope2.split(/[,\s]+/).map((item2) => item2.trim()).filter(Boolean) : void 0;
+  const email3 = nonEmptyString(payload["email"]);
+  const domain2 = nonEmptyString(payload["domain"]);
+  return {
+    ok: true,
+    value: {
+      accessToken: rawToken,
+      tokenType: "Bearer",
+      kind,
+      source: source2,
+      ...expiresAt === void 0 ? {} : { expiresAt },
+      ...expiresIn === void 0 ? {} : { expiresIn },
+      ...orgId === void 0 ? {} : { orgId },
+      ...scope2 === void 0 ? {} : { scope: scope2 },
+      ...grantedScopes === void 0 ? {} : { grantedScopes },
+      ...email3 === void 0 ? {} : { email: email3 },
+      ...domain2 === void 0 ? {} : { domain: domain2 }
+    }
+  };
+}
+function readConnectorBridge(name) {
+  try {
+    const found = globalThis[Symbol.for(name)];
+    if (typeof found === "function") return found;
+    if (!plain5(found)) return void 0;
+    if (typeof found["connectorToken"] !== "function" && typeof found["token"] !== "function") return void 0;
+    return found;
+  } catch {
+    return void 0;
+  }
+}
+function classifyConnectorError(error2, kind) {
+  const codeField = plain5(error2) && typeof error2["code"] === "string" ? error2["code"] : void 0;
+  const detail2 = safeDetail(error2);
+  const lower = detail2.toLowerCase();
+  const prefix = codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN" ? codeField : detail2.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403") ? "PERMISSION_DENIED" : detail2.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400") ? "INPUT_INVALID" : detail2.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503") ? "UNAVAILABLE" : "NEEDS_SIGN_IN";
+  switch (prefix) {
+    case "PERMISSION_DENIED":
+      return fail("PERMISSION_DENIED", detail2 === "" ? `the host denied a connector token for ${kind}` : detail2, "Ask your workspace administrator to allow this connector.");
+    case "INPUT_INVALID":
+      return fail("INPUT_INVALID", detail2 === "" ? `the connector token request for ${kind} was invalid` : detail2, "Check the connector kind and requested scopes.");
+    case "UNAVAILABLE":
+      return fail("UNAVAILABLE", detail2 === "" ? `the host connector token service is unavailable for ${kind}` : detail2, "Try again; if it keeps failing, check the host connector broker.");
+    case "NEEDS_SIGN_IN":
+      return fail(
+        "NEEDS_SIGN_IN",
+        detail2 === "" ? `the host could not issue a connector token for ${kind}` : detail2,
+        `Authorize ${kind} in your workspace connector settings, then try again.`
+      );
+  }
+}
+async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
+  let url2;
+  try {
+    url2 = new URL(endpoint);
+  } catch {
+    return fail("UNAVAILABLE", `the host connector token endpoint is not a valid URL`, "Configure a valid http:// or https:// connector token URL.");
+  }
+  if (url2.protocol !== "http:" && url2.protocol !== "https:") {
+    return fail("UNAVAILABLE", `the host connector token endpoint uses unsupported scheme ${url2.protocol}`, "Use http:// or https:// for the connector token endpoint.");
+  }
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(new Error("timeout")), timeoutMs);
+  const signal = options.signal === void 0 ? timeoutController.signal : AbortSignal.any([options.signal, timeoutController.signal]);
+  const env = options.env ?? process.env;
+  const brokerToken = options.brokerToken ?? nonEmptyString(env[CONNECTOR_TOKEN_AUTH_ENV]);
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json",
+    ...traceHeaders(options)
+  };
+  if (brokerToken !== void 0) headers["authorization"] = `Bearer ${brokerToken}`;
+  const scope2 = connectorScopeString(options);
+  try {
+    const response = await fetchImpl(url2.toString(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        kind,
+        ...options.orgId === void 0 ? {} : { orgId: options.orgId },
+        ...scope2 === void 0 ? {} : { scope: scope2 },
+        ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+        ...options.forceRefresh === true ? { forceRefresh: true } : {}
+      }),
+      redirect: "error",
+      signal
+    });
+    const text3 = await response.text().catch(() => "");
+    let body = void 0;
+    if (text3.trim() !== "") {
+      try {
+        body = JSON.parse(text3);
+      } catch {
+        body = text3;
+      }
+    }
+    if (response.status === 401) {
+      return fail("NEEDS_SIGN_IN", `the host could not authenticate the connector request for ${kind}`, `Authorize ${kind} in your workspace connector settings, then try again.`);
+    }
+    if (response.status === 403) {
+      const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "PERMISSION_DENIED",
+        detail2 === "" ? `the host denied a connector token for ${kind}` : `the host denied a connector token for ${kind}: ${detail2}`,
+        "Ask your workspace administrator to allow this connector."
+      );
+    }
+    if (response.status === 400 || response.status === 422) {
+      const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
+      return fail("INPUT_INVALID", detail2 === "" ? `the host rejected the connector token request for ${kind}` : detail2, "Check the connector kind and requested scopes.");
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "UNAVAILABLE",
+        detail2 === "" ? `the host connector token endpoint answered ${response.status}` : `the host connector token endpoint answered ${response.status}: ${detail2}`,
+        "Check the host connector token service and try again."
+      );
+    }
+    const parsed = parseConnectorPayload(body, kind, "host", Date.now());
+    if (parsed === void 0) {
+      return fail("UNAVAILABLE", `the host connector token endpoint returned no access token for ${kind}`, "Check the host connector token response format and try again.");
+    }
+    return parsed;
+  } catch (error2) {
+    if (options.signal?.aborted) {
+      return fail("UNAVAILABLE", `the connector token request for ${kind} was cancelled`, "Try again.");
+    }
+    const detail2 = safeDetail(error2);
+    return fail(
+      "UNAVAILABLE",
+      detail2 === "" ? `the host connector token endpoint could not be reached` : `the host connector token endpoint could not be reached: ${detail2}`,
+      "Check that the host connector token service is running, then try again."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function resolveConnectorFromBridge(bridge, kind, account, options) {
+  const scope2 = connectorScopeString(options);
+  const callInput = {
+    ...options.orgId === void 0 ? {} : { orgId: options.orgId },
+    ...scope2 === void 0 ? {} : { scope: scope2 },
+    ...options.scopes === void 0 ? {} : { scopes: options.scopes },
+    account,
+    ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+    ...options.forceRefresh === true ? { forceRefresh: true } : {},
+    traceparent: options.traceparent,
+    tracestate: options.tracestate
+  };
+  try {
+    let raw;
+    if (typeof bridge === "function") {
+      raw = await bridge(kind, callInput);
+    } else if (typeof bridge.connectorToken === "function") {
+      raw = await bridge.connectorToken(kind, callInput);
+    } else if (typeof bridge.token === "function") {
+      raw = await bridge.token(kind, { ...callInput, session: options.sessionID });
+    }
+    if (plain5(raw) && raw["ok"] === false) {
+      const code = raw["code"];
+      const detail2 = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
+      const next = safeDetail(raw["next"]) || `Authorize ${kind} in your workspace connector settings, then try again.`;
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+        return fail(code, detail2 === "" ? `the host could not issue a connector token for ${kind}` : detail2, next);
+      }
+      return classifyConnectorError({ code, message: detail2 }, kind);
+    }
+    const parsed = parseConnectorPayload(raw, kind, "host", Date.now());
+    if (parsed !== void 0) return parsed;
+    return fail(
+      "NEEDS_SIGN_IN",
+      `the host could not issue a connector token for ${kind}`,
+      `Authorize ${kind} in your workspace connector settings, then try again.`
+    );
+  } catch (error2) {
+    return classifyConnectorError(error2, kind);
+  }
+}
+async function connectorToken(kind, options = {}) {
+  if (typeof kind !== "string" || !CONNECTOR_KIND.test(kind)) {
+    return fail(
+      "INPUT_INVALID",
+      `connector kind ${JSON.stringify(kind)} is not valid`,
+      "Pass a lowercase connector kind such as slack or gws."
+    );
+  }
+  const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
+  if (!isAlias(account)) {
+    return fail(
+      "INPUT_INVALID",
+      `account ${JSON.stringify(account)} is not valid`,
+      "Pass a lowercase account alias such as default or work."
+    );
+  }
+  const env = options.env ?? process.env;
+  const endpoint = nonEmptyString(options.endpoint) ?? connectorBrokerEndpoint(options.options, account) ?? nonEmptyString(env[CONNECTOR_TOKEN_URL_ENV]);
+  if (endpoint !== void 0) {
+    return resolveConnectorFromEndpoint(endpoint, kind, account, options);
+  }
+  const configuredSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "connectorTokenAccessor");
+  if (configuredSymbol !== void 0) {
+    const bridge = readConnectorBridge(configuredSymbol);
+    if (bridge === void 0) {
+      return fail(
+        "NEEDS_SIGN_IN",
+        `the configured host connector token accessor is unavailable for ${kind}`,
+        `Check that the host registered its connector token bridge, or authorize ${kind} in your workspace settings.`
+      );
+    }
+    return resolveConnectorFromBridge(bridge, kind, account, options);
+  }
+  const defaultBridge = readConnectorBridge(DEFAULT_CONNECTOR_TOKEN_SYMBOL);
+  if (defaultBridge !== void 0) {
+    return resolveConnectorFromBridge(defaultBridge, kind, account, options);
+  }
+  const sharedBridge = readConnectorBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL);
+  if (sharedBridge !== void 0 && !isFunctionOnly(sharedBridge) && typeof sharedBridge.connectorToken === "function") {
+    return resolveConnectorFromBridge(sharedBridge, kind, account, options);
+  }
+  const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? kind;
+  if (options.integration !== void 0) {
+    const fromIntegration = await resolveFromIntegration(options.integration, pluginName, account, kind);
+    if (fromIntegration !== void 0 && fromIntegration.ok) {
+      return {
+        ok: true,
+        value: {
+          accessToken: fromIntegration.value.accessToken,
+          tokenType: "Bearer",
+          kind,
+          source: "opencode",
+          ...fromIntegration.value.expiresAt === void 0 ? {} : { expiresAt: fromIntegration.value.expiresAt }
+        }
+      };
+    }
+  }
+  return fail(
+    "NEEDS_SIGN_IN",
+    `${kind} connector is not authorized for account ${account}`,
+    `Authorize ${kind} in your workspace connector settings, or configure a host connector token bridge.`
+  );
+}
+function isFunctionOnly(value) {
+  return typeof value === "function";
+}
+function resolveCredential(profile, env = process.env) {
+  const rawProfile = profile.profile;
+  if (!plain5(rawProfile)) return { ok: true, value: void 0 };
+  const entry = rawProfile["credential"];
+  if (entry === void 0) return { ok: true, value: void 0 };
+  if (!plain5(entry)) {
+    return { ok: false, problems: [`options.accounts.${profile.alias}.credential: must be a credential descriptor`] };
+  }
+  if (entry["kind"] === "env") {
+    const name = entry["name"];
+    if (typeof name !== "string" || !ENV_NAME_RE.test(name)) {
+      return { ok: false, problems: [`options.accounts.${profile.alias}.credential.name: must be an environment variable name such as ASHBY_API_KEY`] };
+    }
+    const secret = nonEmptyString(env[name]);
+    if (secret === void 0) {
+      return { ok: false, problems: [`NEEDS_SIGN_IN: ${profile.alias} requires environment variable ${name}. Next step: set ${name} and retry.`] };
+    }
+    return { ok: true, value: { alias: profile.alias, secret, source: { kind: "env", name } } };
+  }
+  if (entry["kind"] === "pasted") {
+    const secret = nonEmptyString(entry["value"]) ?? nonEmptyString(rawProfile["apiKey"]);
+    if (secret === void 0) {
+      return { ok: false, problems: [`NEEDS_SIGN_IN: ${profile.alias} has no pasted credential value. Next step: supply the credential and retry.`] };
+    }
+    return { ok: true, value: { alias: profile.alias, secret, source: { kind: "pasted" } } };
+  }
+  return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] };
+}
+var DEFAULT_RESOURCE_TOKEN_SYMBOL, RESOURCE_TOKEN_URL_ENV, RESOURCE_TOKEN_AUTH_ENV, DEFAULT_CONNECTOR_TOKEN_SYMBOL, CONNECTOR_TOKEN_URL_ENV, CONNECTOR_TOKEN_AUTH_ENV, DEFAULT_TIMEOUT_MS, MAX_ERROR_TEXT, CONNECTOR_KIND, PROJECT_ID, plain5, PROJECT_ROLES, ENV_NAME_RE;
+var init_credentials = __esm({
+  "src/credentials.ts"() {
+    "use strict";
+    init_alias();
+    init_names();
+    init_secrets();
+    init_types();
+    init_subject();
+    DEFAULT_RESOURCE_TOKEN_SYMBOL = "opencode.plugin.resourceToken";
+    RESOURCE_TOKEN_URL_ENV = "OPENCODE_RESOURCE_TOKEN_URL";
+    RESOURCE_TOKEN_AUTH_ENV = "OPENCODE_RESOURCE_TOKEN_AUTH";
+    DEFAULT_CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken";
+    CONNECTOR_TOKEN_URL_ENV = "OPENCODE_CONNECTOR_TOKEN_URL";
+    CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH";
+    DEFAULT_TIMEOUT_MS = 1e4;
+    MAX_ERROR_TEXT = 200;
+    CONNECTOR_KIND = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+    PROJECT_ID = /^prj_[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+    plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    PROJECT_ROLES = ["owner", "manage", "edit", "view"];
+    ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
+  }
+});
+
+// src/accounts.ts
+var init_accounts = __esm({
+  "src/accounts.ts"() {
+    "use strict";
+    init_sign_in_page();
+    init_alias();
+    init_names();
+    init_profiles();
+    init_register();
+    init_resolve();
+    init_status();
+    init_telemetry2();
+    init_credentials();
+  }
+});
+
+// src/access/fences.ts
+function accountProblem2(account) {
+  if (typeof account !== "string" || !ACCOUNT_PATTERN.test(account)) {
+    return "the account must be 1 to 320 characters with no wildcard (* or ?), no colon and no whitespace";
+  }
+  return void 0;
+}
+function namespaceOf(source2) {
+  return source2.id.split(".")[0] ?? source2.id;
+}
+function operationRule(source2, operation, account, aliases = [], kind = operation.includes(".") ? "operation" : "tool") {
+  if (!aliases.includes(account)) return { ok: false, problems: [`the account alias "${account}" is not one this plugin declares`] };
+  const namespace = namespaceOf(source2);
+  if (kind === "operation") return { ok: true, value: allow(`${namespace}.read`, `${account}:${operation}`) };
+  const server = serverOf(namespace, account, aliases);
+  if (!server.ok) return { ok: false, problems: server.problems };
+  return { ok: true, value: allow(toolAction(server.value, operation), "*") };
+}
+function fenced(rules) {
+  const loose = rules.find((rule) => WILDCARD.test(rule.action) || rule.resource !== "*" && WILDCARD.test(rule.resource));
+  if (loose) return { ok: false, problems: [`the rule for ${loose.action} on ${loose.resource} has a wildcard, which would widen the grant`] };
+  const seen = /* @__PURE__ */ new Set();
+  const unique = rules.filter((rule) => {
+    const key = `${rule.action}\0${rule.resource}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { ok: true, value: [DENY_ALL, ...unique] };
+}
+function actSessionRules(manifest, act2, grant, phase, aliases = []) {
+  if (grant.action !== act2.id) return { ok: false, problems: [`the grant is for ${grant.action}, not ${act2.id}`] };
+  const problem = accountProblem2(grant.account);
+  if (problem) return { ok: false, problems: [problem] };
+  if (!aliases.includes(grant.account)) return { ok: false, problems: [`the account alias "${grant.account}" is not one this plugin declares`] };
+  const method = phase === "preview" ? act2.preview : act2.commit;
+  const declared = findMethod(manifest, method);
+  if (declared === void 0) return { ok: false, problems: [`${act2.id} names no declared method ${method}`] };
+  const action2 = `${namespaceOf(act2)}.${method}`;
+  const operations = declared.operations ?? [];
+  const checked = operations.map((operation) => operationRule(act2, operation, grant.account, aliases));
+  const failed = checked.find((rule) => !rule.ok);
+  if (failed && !failed.ok) return { ok: false, problems: failed.problems };
+  return fenced([allow(action2, "*"), ...checked.flatMap((rule) => rule.ok ? [rule.value] : [])]);
+}
+function evaluate(rules, action2, resource = "*") {
+  return rules.findLast((rule) => wildcard(rule.action, action2) && wildcard(rule.resource, resource))?.effect ?? "ask";
+}
+function matches(pattern, value) {
+  return wildcard(pattern, value);
+}
+var DENY_ALL, ACCOUNT_PATTERN, WILDCARD, allow, wildcard;
+var init_fences = __esm({
+  "src/access/fences.ts"() {
+    "use strict";
+    init_manifest();
+    init_rules();
+    DENY_ALL = { action: "*", resource: "*", effect: "deny" };
+    ACCOUNT_PATTERN = /^[^\s*?:\u0000-\u001f\u007f]{1,320}$/;
+    WILDCARD = /[*?]/;
+    allow = (action2, resource) => ({ action: action2, resource, effect: "allow" });
+    wildcard = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`).test(value);
+  }
+});
+
+// src/access/agents.ts
+function sameRule(held, rule) {
+  return held.action === rule.action && held.resource === rule.resource && held.effect === rule.effect;
+}
+function withRules(permissions, additions) {
+  const missing = additions.filter((addition) => !permissions.some((held) => sameRule(held, addition)));
+  if (missing.length === 0) return [...permissions];
+  const base = permissions.findIndex((rule) => rule.action === "*" && rule.resource === "*" && rule.effect === "allow");
+  const at = base + 1;
+  return [...permissions.slice(0, at), ...missing, ...permissions.slice(at)];
+}
+function overridden(agent, rule) {
+  const index = agent.permissions.findIndex((held) => sameRule(held, rule));
+  const action2 = concrete(rule.action);
+  if (rank(evaluate(agent.permissions, action2, rule.resource)) > rank(rule.effect)) return true;
+  const own2 = index === -1 ? agent.permissions : agent.permissions.slice(index + 1);
+  for (const later of own2) {
+    if (rank(later.effect) <= rank(rule.effect)) continue;
+    if (later.resource === "*") continue;
+    if (matches(later.action, action2) || matches(rule.action, concrete(later.action))) return true;
+  }
+  return false;
+}
+function unguardedAgents(agents, rules) {
+  return agents.filter((agent) => rules.some((rule) => overridden(agent, rule))).map((agent) => agent.id).sort();
+}
+function aliasesOf(manifest, options) {
+  if (manifest.accounts === void 0) return { ok: true, value: ["default"] };
+  const plan = accountsOf(manifest, options);
+  if (!plan.ok) return plan;
+  const aliases = plan.value.accounts.map((account) => account.alias);
+  return { ok: true, value: aliases.length === 0 ? aliasesFrom(options) : aliases };
+}
+async function applyAccess(context, request) {
+  const options = request.options ?? {};
+  const level = accessLevel(options);
+  const aliases = aliasesOf(request.manifest, options);
+  const problems = [];
+  if (!level.ok) problems.push(...level.problems.map((problem) => `OPTIONS_INVALID: ${problem}. Next step: set access to all, ask-changes or read-only.`));
+  if (!aliases.ok) problems.push(...aliases.problems.map((problem) => `OPTIONS_INVALID: ${problem}. Next step: fix the accounts option.`));
+  if (!level.ok || !aliases.ok) {
+    return { level: "all", aliases: ["default"], rules: [], problems, dispose: async () => {
+    } };
+  }
+  const rules = rulesFor(request.manifest, level.value, aliases.value, request.localMachineMcp);
+  let registration;
+  try {
+    registration = await context.agent.transform((editor) => {
+      for (const agent of editor.list()) {
+        const updated = withRules(agent.permissions, rules);
+        if (updated.length !== agent.permissions.length) editor.update(agent.id, (target) => void (target.permissions = updated));
+      }
+    });
+  } catch (error2) {
+    problems.push(`UNAVAILABLE: the access rules could not be added to the agents: ${error2 instanceof Error ? error2.message : String(error2)}. Next step: check the agent configuration and reload the plugin.`);
+  }
+  return {
+    level: level.value,
+    aliases: aliases.value,
+    rules,
+    problems,
+    async dispose() {
+      await registration?.dispose().catch(() => void 0);
+    }
+  };
+}
+var rank, concrete;
+var init_agents = __esm({
+  "src/access/agents.ts"() {
+    "use strict";
+    init_accounts();
+    init_fences();
+    init_rules();
+    rank = (effect) => effect === "allow" ? 2 : effect === "ask" ? 1 : 0;
+    concrete = (action2) => action2.replaceAll("*", "x").replaceAll("?", "x");
+  }
+});
+
+// src/access.ts
+var init_access = __esm({
+  "src/access.ts"() {
+    "use strict";
+    init_rules();
+    init_agents();
+    init_fences();
+  }
+});
+
+// src/internal/execution/cost.ts
+function reject(code, what, next) {
+  return { ok: false, code, what, next };
+}
+function usdMicrosOf2(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return void 0;
+  if (value === 0) return 0;
+  const text3 = String(value);
+  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text3);
+  if (match === null) return void 0;
+  const whole = match[1];
+  const fraction = match[2] ?? "";
+  const exponent = match[3] === void 0 ? 0 : Number(match[3]);
+  if (!Number.isSafeInteger(exponent)) return void 0;
+  const digits = BigInt(`${whole}${fraction}`);
+  const scale = exponent - fraction.length + 6;
+  let micros;
+  if (scale >= 0) {
+    if (scale > 400) return void 0;
+    micros = digits * 10n ** BigInt(scale);
+  } else {
+    if (-scale > 400) return void 0;
+    const divisor = 10n ** BigInt(-scale);
+    if (digits % divisor !== 0n) return void 0;
+    micros = digits / divisor;
+  }
+  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return void 0;
+  return Number(micros);
+}
+function parseAmount(value, role) {
+  if (!plain6(value)) {
+    return reject("SCHEMA_VIOLATION", "the cost must be an object with usd_micros or usd", "Pass a monetary USD amount as { usd_micros: <non-negative integer> }.");
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== "usd_micros" && key !== "usd" && key !== "currency" && key !== "kind") {
+      return reject("SCHEMA_VIOLATION", "the cost carries an unknown field", "Pass only usd_micros or usd, optional currency and optional kind.");
+    }
+  }
+  if (value["kind"] !== void 0) {
+    if (typeof value["kind"] !== "string") return reject("SCHEMA_VIOLATION", "cost.kind must be a string", "Use a cost kind for the required bound or measured role.");
+    const kind = value["kind"];
+    const valid = role === "bound" ? kind === "bound" || kind === "estimate" || kind === "estimated" : kind === "measured" || kind === "actual" || kind === "usage";
+    if (!valid) {
+      return reject("SCHEMA_VIOLATION", "cost.kind does not match the required cost semantics", role === "bound" ? "Mark a preview cost as bound, estimate or estimated." : "Mark measured usage as measured, actual or usage.");
+    }
+  }
+  if (value["currency"] !== void 0) {
+    if (typeof value["currency"] !== "string") return reject("SCHEMA_VIOLATION", "cost.currency must be a string", "Use currency USD or omit it.");
+    if (value["currency"] !== "USD") return reject("UNAVAILABLE", "the cost currency is not supported", "Use an explicit USD cost in whole USD micros.");
+  }
+  const hasMicros = Object.hasOwn(value, "usd_micros") && value["usd_micros"] !== void 0;
+  const hasUsd = Object.hasOwn(value, "usd") && value["usd"] !== void 0;
+  if (hasMicros && hasUsd) return reject("SCHEMA_VIOLATION", "the cost must not carry both usd_micros and usd", "State the amount once, in usd_micros or exact usd.");
+  if (!hasMicros && !hasUsd) return reject("UNAVAILABLE", "the cost shape is unknown; refusing to continue", "Supply usd_micros or an exact usd amount.");
+  if (hasMicros) {
+    const micros2 = value["usd_micros"];
+    if (typeof micros2 !== "number" || !Number.isSafeInteger(micros2) || micros2 < 0) {
+      return reject("SCHEMA_VIOLATION", "cost.usd_micros must be a non-negative whole number of USD micros", "Pass a non-negative safe integer in usd_micros.");
+    }
+    return { ok: true, micros: micros2 };
+  }
+  const micros = usdMicrosOf2(value["usd"]);
+  if (micros === void 0) {
+    return reject("SCHEMA_VIOLATION", "cost.usd must convert to a whole number of USD micros without rounding", "Pass a finite non-negative USD amount whose decimal value is exact in USD micros.");
+  }
+  return { ok: true, micros };
+}
+function parseUnknownUnitCost(value) {
+  if (!plain6(value)) {
+    return reject("SCHEMA_VIOLATION", "an unknown-price cost must be an object with kind unknown and unit", 'Pass { kind: "unknown", unit: "<unit>" } with optional limit, estimate and note.');
+  }
+  for (const key of Object.keys(value)) {
+    if (key === "usd" || key === "usd_micros") {
+      return reject("SCHEMA_VIOLATION", `an unknown-price cost must not carry ${key}`, "Use kind unknown with its unit; never state a USD amount for an unknown price.");
+    }
+    if (key === "currency") {
+      return reject("SCHEMA_VIOLATION", "an unknown-price cost must not carry currency", "Use kind unknown with its unit and omit currency.");
+    }
+    if (!UNKNOWN_COST_KEYS.has(key)) {
+      return reject("SCHEMA_VIOLATION", "the unknown-price cost carries an unknown field", "Pass only kind, unit, optional limit, optional estimate and optional note.");
+    }
+  }
+  if (value["kind"] !== "unknown") {
+    return reject("SCHEMA_VIOLATION", 'the unknown-price cost kind must be "unknown"', 'Set kind to "unknown" with a non-empty unit.');
+  }
+  const unit = value["unit"];
+  if (typeof unit !== "string" || unit.length < 1 || unit.length > UNKNOWN_COST_UNIT_MAX || unit.trim() === "" || /[\u0000-\u001f\u007f]/.test(unit)) {
+    return reject("SCHEMA_VIOLATION", `cost.unit must be a non-empty string of at most ${UNKNOWN_COST_UNIT_MAX} characters`, "Name the vendor unit such as credits, bytes or minutes.");
+  }
+  const checked = { kind: "unknown", unit };
+  for (const field of ["limit", "estimate"]) {
+    const held = value[field];
+    if (held === void 0) continue;
+    if (typeof held !== "number" || !Number.isFinite(held) || held < 0) {
+      return reject("SCHEMA_VIOLATION", `cost.${field} must be a finite non-negative number`, `Pass cost.${field} as a finite non-negative number in the vendor unit.`);
+    }
+    checked[field] = held;
+  }
+  const note2 = value["note"];
+  if (note2 !== void 0) {
+    if (typeof note2 !== "string" || note2.length > UNKNOWN_COST_NOTE_MAX) {
+      return reject("SCHEMA_VIOLATION", `cost.note must be a string of at most ${UNKNOWN_COST_NOTE_MAX} characters`, "Keep the unknown-price note short.");
+    }
+    checked.note = note2;
+  }
+  return { ok: true, value: checked };
+}
+function parseCostBoundMicros(value) {
+  if (value === void 0 || value === null) {
+    return reject("UNAVAILABLE", "the cost bound is unknown; refusing to continue", "Supply an explicit USD micros upper bound before retrying.");
+  }
+  if (plain6(value) && value["kind"] === "unknown") {
+    const unknown2 = parseUnknownUnitCost(value);
+    if (!unknown2.ok) return unknown2;
+    return reject("UNAVAILABLE", "an unknown-price cost is not an exact USD bound; refusing to continue", "Supply an explicit USD micros upper bound before retrying.");
+  }
+  return parseAmount(value, "bound");
+}
+function parseSpendCostBound(value, options = {}) {
+  if (value === void 0 || value === null) {
+    return reject("UNAVAILABLE", "the cost bound is unknown; refusing to continue", "Supply an explicit USD micros upper bound before retrying.");
+  }
+  if (plain6(value) && value["kind"] === "unknown") {
+    const unknown2 = parseUnknownUnitCost(value);
+    if (!unknown2.ok) return unknown2;
+    if (options.allowUnknown !== true) {
+      return reject("UNAVAILABLE", "an unknown-price cost is not accepted with a host execution authority", "Supply an explicit USD micros upper bound before retrying.");
+    }
+    return { ok: true, kind: "unknown", cost: unknown2.value };
+  }
+  const exact = parseAmount(value, "bound");
+  return exact.ok ? { ok: true, kind: "usd", micros: exact.micros } : exact;
+}
+function spendCostSummary(value) {
+  const unknown2 = parseUnknownUnitCost(value);
+  if (unknown2.ok) {
+    const parts = [`unit ${unknown2.value.unit}`];
+    if (unknown2.value.limit !== void 0) parts.push(`limit ${unknown2.value.limit}`);
+    if (unknown2.value.estimate !== void 0) parts.push(`estimate ${unknown2.value.estimate}`);
+    return `price unknown: ${parts.join(", ")}`;
+  }
+  const exact = parseCostBoundMicros(value);
+  if (exact.ok) return `exact USD ${exact.micros} micros`;
+  return void 0;
+}
+function parseMeasuredAmountMicros(value) {
+  return parseAmount(value, "measured");
+}
+function parseHostCostCeiling(value) {
+  if (value === void 0 || value === null) {
+    return reject("UNAVAILABLE", "the host cost ceiling is unknown; refusing to dispatch", "Authenticate an exact USD micros cost ceiling before this spending action.");
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isSafeInteger(value) || value < 0) {
+    return reject("SCHEMA_VIOLATION", "the host cost ceiling must be a non-negative whole number of USD micros", "Authenticate maxCostUsdMicros as a non-negative safe integer.");
+  }
+  return { ok: true, micros: value };
+}
+var plain6, UNKNOWN_COST_KEYS, UNKNOWN_COST_UNIT_MAX, UNKNOWN_COST_NOTE_MAX;
+var init_cost2 = __esm({
+  "src/internal/execution/cost.ts"() {
+    "use strict";
+    plain6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    UNKNOWN_COST_KEYS = /* @__PURE__ */ new Set(["kind", "unit", "limit", "estimate", "note"]);
+    UNKNOWN_COST_UNIT_MAX = 40;
+    UNKNOWN_COST_NOTE_MAX = 160;
+  }
+});
+
+// src/grant/constants.ts
+var GRANT_TYP, GRANT_ALG, GRANT_INVALID, MAX_GRANT_LENGTH, MAX_INPUT_BYTES, MAX_INPUT_DEPTH, DEFAULT_CLOCK_SKEW_SEC, DEFAULT_MAX_LIFETIME_SEC, MAX_CLOCK_SKEW_SEC, MAX_LIFETIME_SEC;
+var init_constants = __esm({
+  "src/grant/constants.ts"() {
+    "use strict";
+    GRANT_TYP = "plugin-contract-act+jwt";
+    GRANT_ALG = "Ed25519";
+    GRANT_INVALID = "GRANT_INVALID";
+    MAX_GRANT_LENGTH = 8192;
+    MAX_INPUT_BYTES = 65536;
+    MAX_INPUT_DEPTH = 16;
+    DEFAULT_CLOCK_SKEW_SEC = 5;
+    DEFAULT_MAX_LIFETIME_SEC = 60;
+    MAX_CLOCK_SKEW_SEC = 30;
+    MAX_LIFETIME_SEC = 300;
+  }
+});
+
+// src/grant/input.ts
+import { createHash as createHash3 } from "node:crypto";
+function emit(sink, text3) {
+  sink.bytes += Buffer.byteLength(text3, "utf8");
+  if (sink.bytes > MAX_INPUT_BYTES) throw new GrantInputError(`the canonical JSON is over ${MAX_INPUT_BYTES} bytes`);
+  sink.parts.push(text3);
+}
+function emitString(sink, text3) {
+  const surrogate = surrogateProblem(text3);
+  if (surrogate !== void 0) throw new GrantInputError(`a string ${surrogate}`);
+  emit(sink, JSON.stringify(text3));
+}
+function dataProperty(value, key, what) {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (descriptor === void 0 || !("value" in descriptor)) throw new GrantInputError(`${what} holds an accessor`);
+}
+function writeArray(value, depth, sink) {
+  if (depth > MAX_INPUT_DEPTH) throw new GrantInputError(`the input nests more than ${MAX_INPUT_DEPTH} objects or arrays deep`);
+  if (Object.getOwnPropertySymbols(value).length > 0) throw new GrantInputError("an array holds a symbol key");
+  const keys = Object.keys(value);
+  if (keys.length !== value.length) throw new GrantInputError("an array is sparse");
+  if (Object.getOwnPropertyNames(value).length !== keys.length + 1) throw new GrantInputError("an array holds a property that is not an index");
+  for (const key of keys) {
+    if (!INDEX.test(key)) throw new GrantInputError("an array holds a property that is not an index");
+    dataProperty(value, key, "an array");
+  }
+  emit(sink, "[");
+  for (let index = 0; index < value.length; index++) {
+    if (index > 0) emit(sink, ",");
+    write3(value[index], depth + 1, sink);
+  }
+  emit(sink, "]");
+}
+function writeObject(value, depth, sink) {
+  if (depth > MAX_INPUT_DEPTH) throw new GrantInputError(`the input nests more than ${MAX_INPUT_DEPTH} objects or arrays deep`);
+  if (Object.getOwnPropertySymbols(value).length > 0) throw new GrantInputError("an object holds a symbol key");
+  const keys = Object.keys(value);
+  if (Object.getOwnPropertyNames(value).length !== keys.length) throw new GrantInputError("an object holds a non-enumerable property");
+  keys.sort();
+  emit(sink, "{");
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index];
+    if (index > 0) emit(sink, ",");
+    emitString(sink, key);
+    emit(sink, ":");
+    dataProperty(value, key, "an object");
+    write3(value[key], depth + 1, sink);
+  }
+  emit(sink, "}");
+}
+function write3(value, depth, sink) {
+  if (value === null) {
+    emit(sink, "null");
+    return;
+  }
+  switch (typeof value) {
+    case "boolean":
+      emit(sink, value ? "true" : "false");
+      return;
+    case "number":
+      if (!Number.isSafeInteger(value)) throw new GrantInputError("a number is not a safe integer");
+      emit(sink, String(value));
+      return;
+    case "string":
+      emitString(sink, value);
+      return;
+    case "object":
+      break;
+    default:
+      throw new GrantInputError(`a ${typeof value} is not a JSON value`);
+  }
+  if (Array.isArray(value)) {
+    writeArray(value, depth, sink);
+    return;
+  }
+  if (isPlainObject2(value)) {
+    writeObject(value, depth, sink);
+    return;
+  }
+  throw new GrantInputError("a value is not a plain object or an array");
+}
+function canonicalJson3(value) {
+  const sink = { parts: [], bytes: 0 };
+  write3(value, 1, sink);
+  return sink.parts.join("");
+}
+function digestInput(input) {
+  const digest = createHash3("sha256").update(canonicalJson3(input), "utf8").digest("hex");
+  return `sha256:${digest}`;
+}
+function scopeText(value) {
+  if (value.length === 0) throw new GrantInputError("a scope key or value is empty");
+  if (value.length > MAX_SCOPE_TEXT) throw new GrantInputError(`a scope key or value is over ${MAX_SCOPE_TEXT} characters`);
+  if (CONTROL2.test(value)) throw new GrantInputError("a scope key or value holds a control character");
+  const surrogate = surrogateProblem(value);
+  if (surrogate !== void 0) throw new GrantInputError(`a scope key or value ${surrogate}`);
+  return value;
+}
+function canonicalScope2(scope2) {
+  if (scope2 === void 0) return {};
+  if (!isPlainObject2(scope2)) throw new GrantInputError("a scope must be a plain object");
+  const out = {};
+  for (const key of Object.keys(scope2).sort()) {
+    const value = scope2[key];
+    const canonicalKey2 = scopeText(key);
+    if (canonicalKey2 === "__proto__") throw new GrantInputError("a scope key is reserved");
+    if (typeof value === "string") {
+      out[canonicalKey2] = scopeText(value);
+      continue;
+    }
+    if (!Array.isArray(value)) throw new GrantInputError("a scope value is neither a string nor a list of strings");
+    if (value.length === 0) throw new GrantInputError("a scope list is empty");
+    const items = [];
+    for (const item2 of value) {
+      if (typeof item2 !== "string") throw new GrantInputError("a scope list holds a value that is not a string");
+      items.push(scopeText(item2));
+    }
+    out[canonicalKey2] = [...new Set(items)].sort();
+  }
+  return out;
+}
+var GrantInputError, INDEX, MAX_SCOPE_TEXT, CONTROL2;
+var init_input = __esm({
+  "src/grant/input.ts"() {
+    "use strict";
+    init_constants();
+    init_text();
+    GrantInputError = class extends Error {
+      constructor(message) {
+        super(message);
+        this.name = "GrantInputError";
+      }
+    };
+    INDEX = /^(?:0|[1-9]\d*)$/;
+    MAX_SCOPE_TEXT = 200;
+    CONTROL2 = /[\u0000-\u001f\u007f-\u009f]/;
+  }
+});
+
+// src/internal/shortfall.ts
+function shortfallOf(value) {
+  if (!plain7(value)) return void 0;
+  const what = value["what"];
+  const fix = value["fix"];
+  if (typeof what !== "string" || what.trim() === "" || !SHORTFALL_FIXES.includes(fix)) return void 0;
+  const signIn = value["signIn"];
+  if (signIn !== void 0 && !plain7(signIn)) return void 0;
+  return { what: redactReason(what), fix, ...signIn === void 0 ? {} : { signIn } };
+}
+var plain7;
+var init_shortfall = __esm({
+  "src/internal/shortfall.ts"() {
+    "use strict";
+    init_accounts();
+    plain7 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+});
+
+// src/internal/failure.ts
+function failure2(code, what, next, retryAfterSec) {
+  return {
+    code,
+    message: `${code}: ${what.replace(/[.\s]+$/, "")}. Next step: ${next}`,
+    next,
+    ...retryAfterSec === void 0 ? {} : { retryAfterSec }
+  };
+}
+function failureFromError(error2) {
+  const record3 = typeof error2 === "object" && error2 !== null ? error2 : {};
+  const data = typeof record3["data"] === "object" && record3["data"] !== null ? record3["data"] : {};
+  const message = typeof record3["message"] === "string" ? record3["message"] : String(error2);
+  const raw = [record3["code"], data["code"], /^([A-Z][A-Z_]+):/.exec(message)?.[1]].find((code2) => typeof code2 === "string");
+  const canonical = raw === void 0 ? void 0 : errorCodeOf(raw);
+  const refusedInput = canonical === "INPUT_INVALID" || canonical === "SOURCE_UNKNOWN";
+  const code = canonical !== void 0 && FAILURE_CODES.includes(canonical) ? canonical : void 0;
+  const first = message.split(/\r?\n/, 1)[0].slice(0, 300);
+  const fallback = refusedInput ? "Check the installed plugin against its manifest; if they match, report it to the plugin's maintainers." : "Try again later; if it keeps failing, check the plugin's status.";
+  const next = typeof data["next"] === "string" ? data["next"] : /Next step: (.*)$/.exec(first)?.[1] ?? fallback;
+  const what = first.replace(/^[A-Z][A-Z_]+:\s*/, "").replace(/\s*Next step:.*$/, "");
+  const retry = typeof record3["retryAfterSec"] === "number" ? record3["retryAfterSec"] : typeof data["retryAfterSec"] === "number" ? data["retryAfterSec"] : void 0;
+  const built = failure2(code ?? "UNAVAILABLE", what || "the read failed", next, retry);
+  if (built.code !== "SCOPE_MISSING") return built;
+  const account = typeof data["account"] === "string" && data["account"] !== "" ? data["account"] : typeof record3["account"] === "string" && record3["account"] !== "" ? record3["account"] : void 0;
+  const shortfall = shortfallOf(data["shortfall"] ?? record3["shortfall"]);
+  return { ...built, ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+}
+var FAILURE_CODES, RECONCILIATION_NEXT;
+var init_failure = __esm({
+  "src/internal/failure.ts"() {
+    "use strict";
+    init_events();
+    init_shortfall();
+    FAILURE_CODES = ERROR_CODES;
+    RECONCILIATION_NEXT = "Do not retry automatically. Reconcile the outcome from the provider, then use an authorised status lookup before deciding.";
+  }
+});
+
+// src/internal/execution/measurement.ts
+function reject2(code, what, next) {
+  return { ok: false, code, what, next };
+}
+function executionFieldMismatch(actual, expected) {
+  const fields = [
+    "executionId",
+    "planId",
+    "bindingDigest",
+    "planDigest",
+    "previewDigest",
+    "approvedCostMicros",
+    "maxCostUsdMicros",
+    "attempt",
+    "epoch",
+    "package",
+    "manifest",
+    "capability",
+    "consumer",
+    "account"
+  ];
+  for (const field of fields) {
+    if (actual[field] !== expected[field]) return field;
+  }
+  if ((actual["action"] ?? void 0) !== (expected.action ?? void 0)) return "action";
+  return void 0;
+}
+function validateHostMeasurement(value, expected) {
+  if (!plain8(value)) {
+    return reject2("UNAVAILABLE", "authoritative host measurement is unavailable", "Have the trusted host measure every provider call for this exact execution.");
+  }
+  for (const key of Object.keys(value)) {
+    if (!MEASUREMENT_KEYS.has(key)) {
+      return reject2("SCHEMA_VIOLATION", `the host measurement carries an ambiguous field ${JSON.stringify(key)}`, "Supply only the exact execution binding fields, complete calls and one exact usage total.");
+    }
+  }
+  if (value["phase"] !== void 0 && value["phase"] !== "result") {
+    return reject2("SCHEMA_VIOLATION", "the host measurement phase is not a result measurement", "Respond to a preflight request only with availability; return a result measurement for the final request.");
+  }
+  const mismatch = executionFieldMismatch(value, expected);
+  if (mismatch !== void 0) {
+    return reject2("UNAVAILABLE", `the host measurement does not match this exact execution (${mismatch})`, "Measure only this exact authenticated execution, plan, binding and approved bound; discard stale or mismatched measurements.");
+  }
+  if (value["complete"] !== true) {
+    return reject2("UNAVAILABLE", "the host measurement is incomplete or ambiguous", "Supply one complete measurement for every provider call before marking the execution successful.");
+  }
+  const rawCalls = value["calls"];
+  if (!Array.isArray(rawCalls) || rawCalls.length === 0 || rawCalls.length > MAX_MEASUREMENT_CALLS) {
+    return reject2("UNAVAILABLE", "the host measurement has no complete call list", "Supply the complete list of provider call measurements, including every call in a batch.");
+  }
+  const ids = /* @__PURE__ */ new Set();
+  let total = 0;
+  for (const [index, raw] of rawCalls.entries()) {
+    if (!plain8(raw)) return reject2("SCHEMA_VIOLATION", `the host measurement call ${index} is not an object`, "Supply each call as { id, complete: true, usage }.");
+    for (const key of Object.keys(raw)) {
+      if (key !== "id" && key !== "complete" && key !== "usage") {
+        return reject2("SCHEMA_VIOLATION", `the host measurement call ${index} carries an ambiguous field`, "Supply only id, complete and usage for each call.");
+      }
+    }
+    if (raw["complete"] !== true) {
+      return reject2("UNAVAILABLE", `the host measurement call ${index} is incomplete`, "Supply a complete measurement for every provider call, or record the outcome uncertain.");
+    }
+    const id = raw["id"];
+    if (typeof id !== "string" || id.length === 0 || id.length > MAX_CALL_ID || /[\u0000-\u001f\u007f]/.test(id)) {
+      return reject2("SCHEMA_VIOLATION", `the host measurement call ${index} has an invalid id`, "Give every measured provider call a unique non-empty id.");
+    }
+    if (ids.has(id)) {
+      return reject2("SCHEMA_VIOLATION", `the host measurement repeats call id ${JSON.stringify(id)}`, "Supply each provider call measurement once; do not aggregate ambiguous duplicates.");
+    }
+    ids.add(id);
+    const parsed = parseMeasuredAmountMicros(raw["usage"]);
+    if (!parsed.ok) {
+      return reject2(parsed.code, `host measurement call ${index}: ${parsed.what}`, parsed.next);
+    }
+    if (!Number.isSafeInteger(total + parsed.micros)) {
+      return reject2("SCHEMA_VIOLATION", "the host measurement call amounts overflow whole USD micros", "Report complete exact call amounts within the safe integer range.");
+    }
+    total += parsed.micros;
+  }
+  const parsedTotal = parseMeasuredAmountMicros(value["usage"]);
+  if (!parsedTotal.ok) {
+    return reject2(parsedTotal.code, `host measurement total: ${parsedTotal.what}`, parsedTotal.next);
+  }
+  if (parsedTotal.micros !== total) {
+    return reject2("SCHEMA_VIOLATION", "the host measurement total does not equal the exact sum of its calls", "Supply complete call amounts whose USD micros sum exactly to the total.");
+  }
+  return { ok: true, micros: total, calls: rawCalls.length };
+}
+async function checkHostMeasurementAvailable(capability, request) {
+  if (capability === void 0 || typeof capability.measure !== "function") {
+    return { ok: false, what: "the trusted host measurement capability is unavailable for this spending action", next: "Install a host measurement capability that independently measures every provider call for the exact execution before dispatching spending actions." };
+  }
+  if (typeof capability.measurementAvailable === "function") {
+    try {
+      const available = await capability.measurementAvailable({ ...request, phase: "preflight" });
+      if (available !== true) {
+        return { ok: false, what: "the trusted host measurement is unavailable before dispatch", next: "Configure the host measurement capability for this exact execution, then preview again." };
+      }
+    } catch {
+      return { ok: false, what: "the trusted host measurement availability check failed before dispatch", next: "Fix or configure the host measurement capability, then preview again." };
+    }
+  }
+  return { ok: true };
+}
+async function measureHostExecution(capability, request) {
+  if (capability === void 0 || typeof capability.measure !== "function") return { ok: false };
+  try {
+    const measurement = await capability.measure({ ...request, phase: "result" });
+    if (measurement === void 0 || measurement === null) return { ok: false };
+    return { ok: true, measurement };
+  } catch {
+    return { ok: false };
+  }
+}
+var plain8, MAX_MEASUREMENT_CALLS, MAX_CALL_ID, MEASUREMENT_KEYS;
+var init_measurement = __esm({
+  "src/internal/execution/measurement.ts"() {
+    "use strict";
+    init_cost2();
+    plain8 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    MAX_MEASUREMENT_CALLS = 4096;
+    MAX_CALL_ID = 256;
+    MEASUREMENT_KEYS = /* @__PURE__ */ new Set([
+      "phase",
+      "executionId",
+      "planId",
+      "bindingDigest",
+      "planDigest",
+      "previewDigest",
+      "approvedCostMicros",
+      "maxCostUsdMicros",
+      "attempt",
+      "epoch",
+      "package",
+      "manifest",
+      "action",
+      "capability",
+      "consumer",
+      "account",
+      "complete",
+      "calls",
+      "usage"
+    ]);
+  }
+});
+
+// src/internal/execution/journal.ts
+import { createHash as createHash4, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
+import { dirname as dirname2 } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+function processStartIdentity(pid) {
+  try {
+    const stat = readFileSync3(`/proc/${pid}/stat`, "utf8");
+    const close = stat.lastIndexOf(")");
+    if (close === -1) return void 0;
+    const fields = stat.slice(close + 1).trim().split(/\s+/);
+    const starttime = fields[19];
+    if (starttime === void 0 || starttime === "") return void 0;
+    const boot = readFileSync3("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return `${boot}:${starttime}`;
+  } catch {
+    return void 0;
+  }
+}
+function processIsAlive(pid, start) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) {
+    if (start !== null && start !== "" && CURRENT_PROCESS_START !== "" && start !== CURRENT_PROCESS_START) return false;
+    return true;
+  }
+  const actual = processStartIdentity(pid);
+  if (actual !== void 0) {
+    if (start !== null && start !== "" && actual !== start) return false;
+    return true;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error2) {
+    return typeof error2 === "object" && error2 !== null && error2.code === "EPERM";
+  }
+}
+function digestValue(value) {
+  return `sha256:${createHash4("sha256").update(canonicalJson(value)).digest("hex")}`;
+}
+function refuse(code, what, next) {
+  const built = failure2(code, what, next);
+  return { ok: false, code: built.code, what: what.replace(/[.\s]+$/, ""), next: built.next, message: built.message };
+}
+function previewDigestOf(answer) {
+  const publicView = { method: answer["method"] };
+  for (const key of ["output", "reaches", "changes", "cost", "trust"]) if (Object.hasOwn(answer, key)) publicView[key] = answer[key];
+  return digestValue(publicView);
+}
+function mintPlanId() {
+  return randomBytes2(PLAN_ID_BYTES).toString("base64url");
+}
+function inputDigestOf(value) {
+  try {
+    const text3 = canonicalJson(value ?? {});
+    return { ok: true, digest: `sha256:${createHash4("sha256").update(text3).digest("hex")}`, text: text3 };
+  } catch {
+    return refuse("INPUT_INVALID", "the execution input is not JSON", "Pass a JSON input to the plan.");
+  }
+}
+function jsonText(value, what) {
+  try {
+    return { ok: true, text: canonicalJson(value ?? null) };
+  } catch {
+    return refuse("SCHEMA_VIOLATION", `${what} is not JSON`, "Use a plain JSON value for the execution record.");
+  }
+}
+function parseJson2(text3) {
+  if (text3 === null) return void 0;
+  return JSON.parse(text3);
+}
+function stripTopLevelUsage(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  if (!Object.hasOwn(value, "usage")) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "usage") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function checkEffects(effects) {
+  if (!Array.isArray(effects) || effects.length === 0) return refuse("OPTIONS_INVALID", "an execution needs a non-empty effects list", "Declare effects as local, notify, spend or irreversible.");
+  const seen = /* @__PURE__ */ new Set();
+  for (const effect of effects) {
+    if (typeof effect !== "string" || !EXECUTION_EFFECTS.includes(effect)) {
+      return refuse("OPTIONS_INVALID", `the execution effect ${JSON.stringify(effect)} is not one the contract defines`, "Use local, notify, spend or irreversible.");
+    }
+    if (seen.has(effect)) return refuse("OPTIONS_INVALID", `the execution effect ${effect} is repeated`, "List each effect once.");
+    seen.add(effect);
+  }
+  if (seen.has("local") && seen.size > 1) return refuse("OPTIONS_INVALID", "local is exclusive and cannot accompany another effect", "Use local alone, or list the non-local effects.");
+  return { ok: true, value: effects };
+}
+function isDeniedMethod(manifest, method) {
+  return manifest.methods[method]?.effect === "deny";
+}
+function confirmationRule(manifest, method) {
+  const item2 = manifest.methods[method];
+  if (item2 === void 0) return "required";
+  if (item2.effect === "ask" || item2.effect === "deny") return "required";
+  const source2 = manifest.sources.find((entry) => entry.method === method);
+  if (source2 !== void 0 && (source2.cost.class === "metered" || source2.cost.class === "billed")) return "required";
+  if (item2.class !== "read") return "required";
+  if (item2.commits !== void 0) return "required";
+  if (manifest.actions.some((entry) => entry.commit === method)) return "required";
+  if (item2.plans === true) return "optional";
+  return "optional";
+}
+function effectsForMethod(manifest, method) {
+  const action2 = manifest.actions.find((entry) => entry.commit === method || entry.preview === method);
+  if (action2 !== void 0) return [...action2.effects];
+  const item2 = manifest.methods[method];
+  if (item2 === void 0) return ["irreversible"];
+  if (item2.class === "read" && item2.commits === void 0) return ["local"];
+  if (item2.class === "send") return ["notify"];
+  return ["irreversible"];
+}
+function textOrNull(value) {
+  return typeof value === "string" ? value : null;
+}
+function nonEmpty2(value) {
+  return typeof value === "string" && value.length > 0;
+}
+function sameJson(left, right) {
+  try {
+    return canonicalJson(left ?? null) === canonicalJson(right ?? null);
+  } catch {
+    return false;
+  }
+}
+function sameIdentity(row, context) {
+  if (context.package !== row.package) return false;
+  if ((context.plugin ?? void 0) !== (row.plugin ?? void 0)) return false;
+  if (context.manifest !== row.manifest) return false;
+  if ((context.action ?? void 0) !== (row.action ?? void 0)) return false;
+  if ((context.capability ?? void 0) !== (row.capability ?? void 0)) return false;
+  if (context.previewMethod !== row.preview_method) return false;
+  if (context.commitMethod !== row.commit_method) return false;
+  if (context.consumer !== row.consumer) return false;
+  if (context.account !== row.account) return false;
+  if (!sameJson(context.principal, parseJson2(row.principal_json))) return false;
+  if ((context.tenant ?? void 0) !== (row.tenant ?? void 0)) return false;
+  if ((context.credential ?? void 0) !== (row.credential ?? void 0)) return false;
+  return true;
+}
+function sameAuthority(row, context) {
+  if (context.revoked === true) return false;
+  if ((context.actorExpiresAt ?? void 0) !== (row.actor_expires_at ?? void 0)) return false;
+  if ((context.credentialExpiresAt ?? void 0) !== (row.credential_expires_at ?? void 0)) return false;
+  if ((context.authorityExpiresAt ?? void 0) !== (row.authority_expires_at ?? void 0)) return false;
+  if ((context.policyVersion ?? void 0) !== (row.policy_version ?? void 0)) return false;
+  if (!sameJson(context.authority ?? {}, parseJson2(row.authority_json))) return false;
+  if (!sameJson(context.targets ?? {}, parseJson2(row.targets_json))) return false;
+  if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
+  if (context.effects !== void 0 && !sameJson([...context.effects], JSON.parse(row.effects_json))) return false;
+  return true;
+}
+function bindingExpired(row, at) {
+  for (const value of [row.actor_expires_at, row.credential_expires_at, row.authority_expires_at]) {
+    if (value !== null && value <= at) return true;
+  }
+  return false;
+}
+function earliestBindingExpiry(binding) {
+  const values = [binding.actorExpiresAt, binding.credentialExpiresAt, binding.authorityExpiresAt].filter((value) => value !== void 0 && value !== null);
+  return values.length === 0 ? void 0 : Math.min(...values);
+}
+function failureOfRow(row) {
+  const raw = parseJson2(row.failure_json);
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const record3 = raw;
+  const bounded = (value, max) => {
+    if (typeof value !== "string") return void 0;
+    const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+    return clean === "" ? void 0 : clean;
+  };
+  const code = bounded(record3["code"], 64);
+  const reason = bounded(record3["reason"], 160);
+  const next = bounded(record3["next"], 160);
+  return {
+    ...code === void 0 ? {} : { code },
+    reason: reason ?? "the execution did not complete",
+    ...next === void 0 ? {} : { next },
+    at: typeof record3["at"] === "number" && Number.isFinite(record3["at"]) ? record3["at"] : row.updated_at
+  };
+}
+function failureJson(error2, at) {
+  const clean = (value, max) => value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+  const reason = clean(error2.what ?? "the execution failed", 160) || "the execution failed";
+  const code = typeof error2.code === "string" && error2.code !== "" ? clean(error2.code, 64) : void 0;
+  const next = typeof error2.next === "string" && error2.next !== "" ? clean(error2.next, 160) : void 0;
+  return canonicalJson({
+    ...code === void 0 ? {} : { code },
+    reason,
+    ...next === void 0 ? {} : { next },
+    at
+  });
+}
+function rowToBinding(row, context) {
+  return sameIdentity(row, context) && sameAuthority(row, context);
+}
+function normalizeBinding(binding) {
+  if (binding.authoritySource !== void 0 && !EXECUTION_AUTHORITY_SOURCES.includes(binding.authoritySource)) {
+    return refuse("OPTIONS_INVALID", "the execution authority source is not host or plugin-local", "Mark a host grant as host and a stock-OpenCode check as plugin-local.");
+  }
+  const authoritySource = binding.authoritySource ?? null;
+  if (binding.operationId !== void 0 && !nonEmptyText(binding.operationId)) {
+    return refuse("OPTIONS_INVALID", "the operation id is not a usable stable identifier", "Use the host-authenticated stable operation id, distinct from the grant and session.");
+  }
+  if (!nonEmpty2(binding.package)) return refuse("OPTIONS_INVALID", "an execution needs its package name", "Bind the installed package in the execution record.");
+  if (!nonEmpty2(binding.manifest)) return refuse("OPTIONS_INVALID", "an execution needs its manifest hash", "Bind the full manifest hash in the execution record.");
+  if (!nonEmpty2(binding.previewMethod) || !nonEmpty2(binding.commitMethod)) return refuse("OPTIONS_INVALID", "an execution needs its preview and commit methods", "Bind both methods in the execution record.");
+  if (!nonEmpty2(binding.consumer)) return refuse("OPTIONS_INVALID", "an execution needs its consumer", "Bind the authenticated consumer in the execution record.");
+  if (!nonEmpty2(binding.account)) return refuse("PERMISSION_DENIED", "an execution needs its account", "Bind the account the person confirmed.");
+  const effects = checkEffects(binding.effects);
+  if (!effects.ok) return effects;
+  const spend = effects.value.includes("spend");
+  let maxCostUsdMicros = null;
+  if (spend || binding.maxCostUsdMicros !== void 0) {
+    if (authoritySource === "plugin-local" && binding.maxCostUsdMicros === void 0) {
+      maxCostUsdMicros = null;
+    } else {
+      const ceiling = parseHostCostCeiling(binding.maxCostUsdMicros);
+      if (!ceiling.ok) return refuse(ceiling.code, ceiling.what, ceiling.next);
+      maxCostUsdMicros = ceiling.micros;
+    }
+  }
+  const principal = jsonText(binding.principal, "the principal binding");
+  if (!principal.ok) return principal;
+  const authority = jsonText(binding.authority ?? {}, "the authority binding");
+  if (!authority.ok) return authority;
+  const targets = jsonText(binding.targets ?? {}, "the target binding");
+  if (!targets.ok) return targets;
+  for (const [field, value] of [
+    ["actor expiry", binding.actorExpiresAt],
+    ["credential expiry", binding.credentialExpiresAt],
+    ["authority expiry", binding.authorityExpiresAt]
+  ]) {
+    if (value !== void 0 && (!Number.isFinite(value) || value < 0)) {
+      return refuse("OPTIONS_INVALID", `the ${field} is not a time in milliseconds`, "Pass each expiry in epoch milliseconds.");
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      authoritySource,
+      operationId: textOrNull(binding.operationId),
+      revoked: binding.revoked === true,
+      package: binding.package,
+      plugin: textOrNull(binding.plugin),
+      manifest: binding.manifest,
+      action: textOrNull(binding.action),
+      capability: textOrNull(binding.capability),
+      previewMethod: binding.previewMethod,
+      commitMethod: binding.commitMethod,
+      consumer: binding.consumer,
+      account: binding.account,
+      principalText: principal.text,
+      tenant: textOrNull(binding.tenant),
+      credential: textOrNull(binding.credential),
+      policyVersion: textOrNull(binding.policyVersion),
+      authorityText: authority.text,
+      targetsText: targets.text,
+      effects: effects.value,
+      maxCostUsdMicros,
+      actorExpiresAt: binding.actorExpiresAt ?? null,
+      credentialExpiresAt: binding.credentialExpiresAt ?? null,
+      authorityExpiresAt: binding.authorityExpiresAt ?? null
+    }
+  };
+}
+function planCostBoundMicros(binding, plan) {
+  if (!binding.effects.includes("spend")) return { ok: true, costBoundMicros: null };
+  const parsed = parseSpendCostBound(plan["cost"], { allowUnknown: binding.authoritySource === "plugin-local" });
+  if (!parsed.ok) return refuse(parsed.code, parsed.what, parsed.next);
+  if (parsed.kind === "unknown") {
+    if (binding.authoritySource !== "plugin-local") {
+      return refuse("UNAVAILABLE", "an unknown-price cost is not accepted with a host execution authority", "Supply an explicit USD micros upper bound before retrying.");
+    }
+    return { ok: true, costBoundMicros: null };
+  }
+  if (binding.maxCostUsdMicros === null) {
+    if (binding.authoritySource === "plugin-local") return { ok: true, costBoundMicros: parsed.micros };
+    return refuse("UNAVAILABLE", "the host cost ceiling is unknown; refusing a spending action", "Authenticate an exact USD micros cost ceiling before previewing this action.");
+  }
+  if (parsed.micros > binding.maxCostUsdMicros) {
+    return refuse("BUDGET_EXCEEDED", "the preview cost bound exceeds the host cost ceiling", "Choose a cheaper action or ask the host for a new ceiling; do not retry the same bound.");
+  }
+  return { ok: true, costBoundMicros: parsed.micros };
+}
+function bindingOfRow(row) {
+  return {
+    ...row.authority_source === null ? {} : { authoritySource: row.authority_source },
+    ...row.operation_id === null ? {} : { operationId: row.operation_id },
+    package: row.package,
+    ...row.plugin === null ? {} : { plugin: row.plugin },
+    manifest: row.manifest,
+    ...row.action === null ? {} : { action: row.action },
+    ...row.capability === null ? {} : { capability: row.capability },
+    previewMethod: row.preview_method,
+    commitMethod: row.commit_method,
+    consumer: row.consumer,
+    account: row.account,
+    principal: parseJson2(row.principal_json),
+    ...row.tenant === null ? {} : { tenant: row.tenant },
+    ...row.credential === null ? {} : { credential: row.credential },
+    ...row.policy_version === null ? {} : { policyVersion: row.policy_version },
+    authority: parseJson2(row.authority_json),
+    targets: parseJson2(row.targets_json),
+    effects: JSON.parse(row.effects_json),
+    ...row.max_cost_usd_micros === null ? {} : { maxCostUsdMicros: row.max_cost_usd_micros },
+    ...row.actor_expires_at === null ? {} : { actorExpiresAt: row.actor_expires_at },
+    ...row.credential_expires_at === null ? {} : { credentialExpiresAt: row.credential_expires_at },
+    ...row.authority_expires_at === null ? {} : { authorityExpiresAt: row.authority_expires_at }
+  };
+}
+function measurementRequestOfRow(row, claim2, phase) {
+  if (row.state !== "executing" || row.claimant !== claim2.claimant || row.claim_epoch !== claim2.epoch) {
+    return refuse("PLAN_USED", `the claim for '${claim2.planId}' is stale or fenced`, "Do not measure or dispatch; use an authorised status lookup.");
+  }
+  const bounds = spendBoundsOfRow(row);
+  if (!bounds.ok) return bounds;
+  if (!bounds.spend) return refuse("UNAVAILABLE", "only spending actions have trusted host measurements", "Measure trusted costs only for a spending execution.");
+  if (!bounds.known) {
+    return refuse("UNAVAILABLE", "the plan has no exact USD cost bound for trusted host measurement", "Preview the spending action again with an exact USD micros bound before host measurement.");
+  }
+  if (row.plan_json === null) return refuse("UNAVAILABLE", "the plan is missing for trusted host measurement", "Preview the spending action again and commit its plan.");
+  let plan;
+  try {
+    plan = parseJson2(row.plan_json);
+  } catch {
+    return refuse("UNAVAILABLE", "the stored plan is malformed for trusted host measurement", "Reconcile the journal and preview the action again.");
+  }
+  const capability = row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`;
+  return {
+    ok: true,
+    request: {
+      phase,
+      executionId: row.plan_id,
+      planId: row.plan_id,
+      bindingDigest: digestValue(bindingOfRow(row)),
+      planDigest: digestValue(plan),
+      previewDigest: row.preview_digest,
+      approvedCostMicros: bounds.bound,
+      maxCostUsdMicros: bounds.ceiling,
+      attempt: claim2.claimant,
+      epoch: claim2.epoch,
+      package: row.package,
+      manifest: row.manifest,
+      ...row.action === null ? {} : { action: row.action },
+      capability,
+      consumer: row.consumer,
+      account: row.account
+    }
+  };
+}
+function spendBoundsOfRow(row, options = {}) {
+  let effects;
+  try {
+    effects = JSON.parse(row.effects_json);
+  } catch {
+    return refuse("UNAVAILABLE", "the execution effects are malformed; refusing dispatch", "Reconcile the journal and preview a new plan.");
+  }
+  if (!Array.isArray(effects) || !effects.includes("spend")) {
+    return { ok: true, spend: false };
+  }
+  const unknownAllowed = row.authority_source === "plugin-local" && row.grant_jti === null && options.signedGrant !== true;
+  if (row.cost_bound_micros === null) {
+    if (unknownAllowed) {
+      let plan;
+      try {
+        plan = parseJson2(row.plan_json);
+      } catch {
+        return refuse("UNAVAILABLE", "the stored plan is malformed; refusing to continue", "Preview the action again with an exact USD micros bound.");
+      }
+      if (plan !== null && typeof plan === "object" && !Array.isArray(plan)) {
+        const parsed = parseSpendCostBound(plan["cost"], { allowUnknown: true });
+        if (parsed.ok && parsed.kind === "unknown") return { ok: true, spend: true, known: false, cost: parsed.cost };
+        if (!parsed.ok) return refuse(parsed.code, parsed.what, parsed.next);
+      }
+    }
+    return refuse("UNAVAILABLE", "the plan cost bound is unknown; refusing to continue", "Preview the action again with an exact USD micros bound.");
+  }
+  if (row.authority_source === "plugin-local") {
+    return { ok: true, spend: true, known: true, bound: row.cost_bound_micros, ceiling: row.cost_bound_micros };
+  }
+  if (row.max_cost_usd_micros === null) {
+    return refuse("UNAVAILABLE", "the plan cost bound or host ceiling is unknown; refusing to continue", "Preview the action again with an exact USD micros bound and authenticated host ceiling.");
+  }
+  if (row.cost_bound_micros > row.max_cost_usd_micros) {
+    return refuse("BUDGET_EXCEEDED", "the plan cost bound exceeds the host cost ceiling", "Preview the action again with a bound within the current host ceiling.");
+  }
+  return { ok: true, spend: true, known: true, bound: row.cost_bound_micros, ceiling: row.max_cost_usd_micros };
+}
+function contextOfNormalized(binding) {
+  return {
+    ...binding.authoritySource === null ? {} : { authoritySource: binding.authoritySource },
+    ...binding.operationId === null ? {} : { operationId: binding.operationId },
+    ...binding.revoked ? { revoked: true } : {},
+    package: binding.package,
+    ...binding.plugin === null ? {} : { plugin: binding.plugin },
+    manifest: binding.manifest,
+    ...binding.action === null ? {} : { action: binding.action },
+    ...binding.capability === null ? {} : { capability: binding.capability },
+    previewMethod: binding.previewMethod,
+    commitMethod: binding.commitMethod,
+    consumer: binding.consumer,
+    account: binding.account,
+    principal: parseJson2(binding.principalText),
+    ...binding.tenant === null ? {} : { tenant: binding.tenant },
+    ...binding.credential === null ? {} : { credential: binding.credential },
+    ...binding.policyVersion === null ? {} : { policyVersion: binding.policyVersion },
+    authority: parseJson2(binding.authorityText),
+    targets: parseJson2(binding.targetsText),
+    effects: binding.effects,
+    ...binding.maxCostUsdMicros === null ? {} : { maxCostUsdMicros: binding.maxCostUsdMicros },
+    ...binding.actorExpiresAt === null ? {} : { actorExpiresAt: binding.actorExpiresAt },
+    ...binding.credentialExpiresAt === null ? {} : { credentialExpiresAt: binding.credentialExpiresAt },
+    ...binding.authorityExpiresAt === null ? {} : { authorityExpiresAt: binding.authorityExpiresAt }
+  };
+}
+function directPlanIdOf(binding) {
+  const key = canonicalJson({
+    operation_id: binding.operationId,
+    package: binding.package,
+    plugin: binding.plugin,
+    manifest: binding.manifest,
+    action: binding.action,
+    capability: binding.capability,
+    previewMethod: binding.previewMethod,
+    commitMethod: binding.commitMethod,
+    consumer: binding.consumer,
+    account: binding.account,
+    principal: binding.principalText,
+    tenant: binding.tenant
+  });
+  return `direct:${createHash4("sha256").update(key).digest("base64url")}`;
+}
+function nonEmptyText(value) {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 320 && ![...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+function renewalCompatible(old, current) {
+  if (old === null) return true;
+  return current !== null && current >= old;
+}
+function revokedRefusal() {
+  return refuse("PERMISSION_DENIED", "the authority for this execution has been revoked", "Ask the host for fresh authority and a new review.");
+}
+function matchesLegacyDirectRequest(row, binding, inputDigest) {
+  if (row.input_digest !== inputDigest) return false;
+  const context = contextOfNormalized(binding);
+  if (!sameIdentity(row, context)) return false;
+  if ((context.policyVersion ?? void 0) !== (row.policy_version ?? void 0)) return false;
+  if (!sameJson(context.authority ?? {}, parseJson2(row.authority_json))) return false;
+  if (!sameJson(context.targets ?? {}, parseJson2(row.targets_json))) return false;
+  if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
+  return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
+}
+function openExecutionJournal(options) {
+  const path = options.path;
+  if (typeof path !== "string" || path.trim() === "") {
+    throw new Error("OPTIONS_INVALID: the execution journal needs a file path. Next step: pass a durable SQLite path; there is no in-memory fallback.");
+  }
+  if (path === ":memory:" || path.startsWith("file::memory:")) {
+    throw new Error("OPTIONS_INVALID: the execution journal cannot be an in-memory database. Next step: pass a durable file path so grants and plans survive a restart.");
+  }
+  mkdirSync2(dirname2(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA synchronous = FULL");
+  db.exec(SCHEMA);
+  const columns = new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
+  for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
+    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`);
+  }
+  if (!columns.has("owner")) db.exec("ALTER TABLE executions ADD COLUMN owner TEXT NOT NULL DEFAULT 'door'");
+  for (const column of ["owner_pid", "owner_start", "owner_instance"]) {
+    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} ${column === "owner_pid" ? "INTEGER" : "TEXT"}`);
+  }
+  if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT");
+  if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
+  const now = options.now ?? Date.now;
+  const workerId = options.workerId ?? randomUUID3();
+  const journalInstance = randomUUID3();
+  const planTtlMs = Math.min(options.planTtlMs ?? PLAN_TTL_MS, PLAN_TTL_MS);
+  const resultMaxBytes = Math.min(options.resultMaxBytes ?? RESULT_MAX_BYTES, 1048576);
+  const tombstoneMs = Math.max(options.tombstoneMs ?? DEFAULT_TOMBSTONE_MS, 0);
+  const transaction = (action2) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = action2();
+      db.exec("COMMIT");
+      return result;
+    } catch (error2) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+      }
+      throw error2;
+    }
+  };
+  const rowOf = (planId) => db.prepare("SELECT * FROM executions WHERE plan_id = ?").get(planId);
+  const update = (sql, ...params) => Number(db.prepare(sql).run(...params).changes);
+  const insertPlanRow = (planId, owner, binding, costBoundMicros, inputDigest, previewDigest, planText, at, expiresAt) => {
+    db.prepare(
+      `INSERT INTO executions (plan_id, owner, owner_pid, owner_start, owner_instance, authority_source, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claim_epoch, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', 0, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      planId,
+      owner,
+      process.pid,
+      CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+      journalInstance,
+      binding.authoritySource,
+      binding.package,
+      binding.plugin,
+      binding.manifest,
+      binding.action,
+      binding.capability,
+      binding.previewMethod,
+      binding.commitMethod,
+      binding.consumer,
+      binding.account,
+      binding.principalText,
+      binding.tenant,
+      binding.credential,
+      binding.policyVersion,
+      binding.authorityText,
+      binding.targetsText,
+      JSON.stringify(binding.effects),
+      binding.maxCostUsdMicros,
+      costBoundMicros,
+      inputDigest,
+      previewDigest,
+      planText,
+      Buffer.byteLength(planText),
+      at,
+      at,
+      expiresAt,
+      binding.actorExpiresAt,
+      binding.credentialExpiresAt,
+      binding.authorityExpiresAt
+    );
+  };
+  const insertGrant = (claims, planId, kind, at) => {
+    const receipt = {
+      aud: claims.aud,
+      consumer: claims.consumer,
+      capability: claims.capability,
+      account: claims.account,
+      act: claims.act,
+      digest: claims.digest,
+      manifest: claims.manifest,
+      iat: claims.iat,
+      exp: claims.exp,
+      jti: claims.jti,
+      ...claims.cfm === true ? { cfm: true } : {}
+    };
+    const changed = Number(db.prepare("INSERT OR IGNORE INTO grant_uses (jti, plan_id, kind, claims_json, first_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(claims.jti, planId, kind, canonicalJson(receipt), at, claims.exp * 1e3).changes);
+    return changed === 1;
+  };
+  const checkGrantForRow = (row, claims, at) => {
+    if (claims.aud !== row.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
+    if (claims.consumer !== row.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
+    if (claims.account !== row.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account than the plan", "Issue the grant for the account the plan was made for.");
+    if (claims.manifest !== row.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Ask the host to issue a fresh grant for the installed manifest.");
+    const capability = row.capability ?? row.commit_method;
+    if (claims.capability !== capability && claims.capability !== `${row.plugin ?? ""}.${row.commit_method}`) {
+      return refuse("GRANT_INVALID", "the grant is for another capability", "Ask the host to issue a fresh grant for this method.");
+    }
+    const expectedAct = row.action ?? capability;
+    if (claims.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Ask the host to issue a fresh grant for this action.");
+    let expectedDigest;
+    try {
+      expectedDigest = digestInput({ planId: row.plan_id });
+    } catch {
+      return refuse("GRANT_INVALID", "the plan input cannot be canonicalised", "Ask the host to issue a fresh grant for this plan.");
+    }
+    if (claims.digest !== expectedDigest) return refuse("GRANT_INVALID", "the grant is not for this plan", "Ask the host to issue a fresh grant for this plan.");
+    if (claims.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh grant for this action.");
+    const effects = JSON.parse(row.effects_json);
+    if (!(effects.length === 1 && effects[0] === "local") && claims.cfm !== true) {
+      return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+    }
+    return void 0;
+  };
+  const markFailed = (row, at, error2) => {
+    db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
+  };
+  const markUncertain = (row, at, error2) => {
+    db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
+  };
+  const storedResultOf = (row) => stripTopLevelUsage(parseJson2(row.result_json));
+  const claimOfRow = (row, consumedGrantJti) => ({
+    planId: row.plan_id,
+    claimant: row.claimant ?? "",
+    epoch: row.claim_epoch,
+    account: row.account,
+    ...row.plan_json === null ? {} : { plan: parseJson2(row.plan_json) },
+    effects: JSON.parse(row.effects_json),
+    ...row.action === null ? {} : { action: row.action },
+    ...row.capability === null ? {} : { capability: row.capability },
+    ...consumedGrantJti === void 0 ? {} : { consumedGrantJti }
+  });
+  const journal = {
+    path,
+    workerId,
+    grantStore: {
+      async consume(claims) {
+        return journal.consumeGrant(claims);
+      }
+    },
+    recordPlan(record3) {
+      const normalized = normalizeBinding(record3);
+      if (!normalized.ok) return normalized;
+      const binding = normalized.value;
+      if (binding.revoked) return revokedRefusal();
+      const planId = record3.planId ?? mintPlanId();
+      if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.");
+      const input = inputDigestOf(record3.input);
+      if (!input.ok) return input;
+      const planInfo = jsonText(record3.plan, "the plan answer");
+      if (!planInfo.ok) return planInfo;
+      if (Buffer.byteLength(planInfo.text) > PLAN_MAX_BYTES) return refuse("PLAN_INVALID", `the stored plan is over the ${PLAN_MAX_BYTES}-byte limit`, "Keep the plan answer at most 64 KB of JSON.");
+      const planObject = JSON.parse(planInfo.text);
+      if (planObject === null || typeof planObject !== "object" || Array.isArray(planObject)) return refuse("PLAN_INVALID", "the plan answer must be a JSON object", "Answer the preview as an object.");
+      const previewDigest = previewDigestOf(planObject);
+      const costBound = planCostBoundMicros(binding, planObject);
+      if (!costBound.ok) return costBound;
+      return transaction(() => {
+        const at = now();
+        const ttl = Math.min(Math.max(record3.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS);
+        const requestedExpiry = record3.expiresAt ?? at + ttl;
+        if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.");
+        const boundExpiry = earliestBindingExpiry(binding);
+        const expiresAt = boundExpiry === void 0 ? Math.min(requestedExpiry, at + PLAN_TTL_MS) : Math.min(requestedExpiry, boundExpiry, at + PLAN_TTL_MS);
+        if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the plan expires before it can be committed", "Ask the host for fresh authority and preview again.");
+        if (rowOf(planId) !== void 0) return refuse("PLAN_INVALID", `a plan with id '${planId}' already exists`, "Use a fresh planId; never reuse a live or tombstoned id.");
+        insertPlanRow(planId, "door", binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt);
+        return { ok: true, planId, expiresAt };
+      });
+    },
+    joinPlan(record3, joinOptions = {}) {
+      const normalized = normalizeBinding(record3);
+      if (!normalized.ok) return normalized;
+      const binding = normalized.value;
+      if (binding.revoked) return revokedRefusal();
+      const planId = record3.planId ?? mintPlanId();
+      if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.");
+      const input = inputDigestOf(record3.input);
+      if (!input.ok) return input;
+      const planInfo = jsonText(record3.plan, "the plan answer");
+      if (!planInfo.ok) return planInfo;
+      if (Buffer.byteLength(planInfo.text) > PLAN_MAX_BYTES) return refuse("PLAN_INVALID", `the stored plan is over the ${PLAN_MAX_BYTES}-byte limit`, "Keep the plan answer at most 64 KB of JSON.");
+      const planObject = JSON.parse(planInfo.text);
+      if (planObject === null || typeof planObject !== "object" || Array.isArray(planObject)) return refuse("PLAN_INVALID", "the plan answer must be a JSON object", "Answer the preview as an object.");
+      const previewDigest = previewDigestOf(planObject);
+      const costBound = planCostBoundMicros(binding, planObject);
+      if (!costBound.ok) return costBound;
+      const owner = joinOptions.owner ?? "host";
+      return transaction(() => {
+        const at = now();
+        const ttl = Math.min(Math.max(record3.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS);
+        const requestedExpiry = record3.expiresAt ?? at + ttl;
+        if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.");
+        const boundExpiry = earliestBindingExpiry(binding);
+        const expiresAt = boundExpiry === void 0 ? Math.min(requestedExpiry, at + PLAN_TTL_MS) : Math.min(requestedExpiry, boundExpiry, at + PLAN_TTL_MS);
+        if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the plan expires before it can be committed", "Ask the host for fresh authority and preview again.");
+        const existing = rowOf(planId);
+        if (existing !== void 0) {
+          const context = contextOfNormalized(binding);
+          if (!rowToBinding(existing, context) || existing.input_digest !== input.digest || existing.preview_digest !== previewDigest || existing.cost_bound_micros !== costBound.costBoundMicros) {
+            return refuse("PLAN_INVALID", `the existing plan '${planId}' does not match this execution binding`, "Use one host execution authority for preview and commit, or preview again.");
+          }
+          return { ok: true, planId, owner: existing.owner, joined: true };
+        }
+        insertPlanRow(planId, owner, binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt);
+        return { ok: true, planId, owner, joined: false };
+      });
+    },
+    planOwner(planId) {
+      const row = rowOf(planId);
+      return row?.owner;
+    },
+    reserve(planId, context) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${planId}'`, "Plan again and commit with the planId it answers.");
+        if (context.commitMethod !== void 0 && context.commitMethod !== row.commit_method) {
+          return refuse("PLAN_INVALID", `the plan '${planId}' commits ${row.commit_method}, not ${context.commitMethod}`, "Commit the plan through the method its preview named.");
+        }
+        if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this caller, consumer or account does not match the plan", "Ask the same person and consumer to continue this plan.");
+        if (context.revoked === true || !sameAuthority(row, context)) return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.");
+        if (bindingExpired(row, at)) {
+          if (row.state === "planned" || row.state === "reserved") markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority" });
+          if (row.state === "planned" || row.state === "reserved" || row.state === "succeeded") {
+            return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
+          }
+        }
+        const storedBounds = spendBoundsOfRow(row);
+        if (!storedBounds.ok) return storedBounds;
+        if (row.state === "planned") {
+          if (row.expires_at <= at) {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+            return refuse("PLAN_INVALID", `the plan '${planId}' expired before it was committed`, "Plan again and commit with the new planId.");
+          }
+          const token = randomUUID3();
+          const epoch = row.claim_epoch + 1;
+          update("UPDATE executions SET state = 'reserved', claimant = ?, claim_epoch = ?, updated_at = ? WHERE plan_id = ? AND state = 'planned'", token, epoch, at, planId);
+          return {
+            ok: true,
+            reservation: { planId, claimant: token, epoch, account: row.account, plan: parseJson2(row.plan_json), replay: false }
+          };
+        }
+        if (row.state === "reserved") {
+          if (row.expires_at <= at) {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" });
+            return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.");
+          }
+          return refuse("PLAN_USED", `the plan '${planId}' is already reserved by another call`, "Wait for the call, or plan again to make a new one.");
+        }
+        if (row.state === "executing") return refuse("PLAN_USED", `the plan '${planId}' is already executing; do not retry or replace it automatically`, RECONCILIATION_NEXT);
+        if (row.state === "uncertain") return refuse("PLAN_USED", `the plan '${planId}' has an uncertain outcome; do not retry or replace it automatically`, RECONCILIATION_NEXT);
+        if (row.state === "failed") {
+          const failureInfo = failureOfRow(row);
+          if (failureInfo?.code === "PLAN_INVALID" && /expired/i.test(failureInfo.reason)) return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.");
+          return refuse("PLAN_USED", `the plan '${planId}' failed before completion`, "Plan again to make a new one; this plan never executes.");
+        }
+        if (row.state === "succeeded") {
+          if (row.updated_at + tombstoneMs <= at) return refuse("PLAN_INVALID", `the plan '${planId}' is no longer retained`, "Plan again; a tombstone that was evicted is never executable.");
+          const token = randomUUID3();
+          return {
+            ok: true,
+            reservation: {
+              planId,
+              claimant: token,
+              epoch: row.claim_epoch,
+              account: row.account,
+              plan: parseJson2(row.plan_json),
+              replay: true,
+              replayedResult: storedResultOf(row)
+            }
+          };
+        }
+        return refuse("PLAN_INVALID", `the plan '${planId}' cannot be committed`, "Plan again.");
+      });
+    },
+    accountOf(planId) {
+      return rowOf(planId)?.account;
+    },
+    measurementRequest(claim2, phase = "result") {
+      const row = rowOf(claim2.planId);
+      if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim2.planId}'`, "Use an authorised status lookup.");
+      return measurementRequestOfRow(row, claim2, phase);
+    },
+    check(planId, context) {
+      const row = rowOf(planId);
+      if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${planId}'`, "Plan again and commit with the planId it answers.");
+      if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this caller, consumer, account or credential does not match the plan", "Ask the same person, consumer and authority to continue this plan.");
+      if (context.revoked === true || !sameAuthority(row, context)) {
+        return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.");
+      }
+      if (bindingExpired(row, now())) return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
+      const storedBounds = spendBoundsOfRow(row);
+      if (!storedBounds.ok) return storedBounds;
+      return { ok: true };
+    },
+    release(reservation) {
+      if (reservation.replay) return;
+      transaction(() => {
+        const at = now();
+        const row = rowOf(reservation.planId);
+        if (row === void 0) return;
+        if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) return;
+        update("UPDATE executions SET state = 'planned', claimant = NULL, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ? AND state = 'reserved' AND claimant = ? AND claim_epoch = ?", at, reservation.planId, reservation.claimant, reservation.epoch);
+      });
+    },
+    claim(reservation, claimOptions = {}) {
+      const grant = claimOptions.grant;
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(reservation.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${reservation.planId}'`, "Plan again and commit with the planId it answers.");
+        const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== void 0 });
+        if (!storedBounds.ok) return storedBounds;
+        if (reservation.replay) {
+          if (row.state !== "succeeded") return refuse("PLAN_USED", `the plan '${reservation.planId}' is no longer completed`, "Use an authorised status lookup.");
+          if (bindingExpired(row, at)) {
+            return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
+          }
+          if (grant !== void 0) {
+            const problem = checkGrantForRow(row, grant, at);
+            if (problem !== void 0) return problem;
+            if (!insertGrant(grant, row.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+          }
+          return { ok: true, kind: "replayed", planId: row.plan_id, result: storedResultOf(row) };
+        }
+        if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
+          return refuse("PLAN_USED", `the reservation for '${reservation.planId}' is stale or fenced`, "Plan again; an abandoned reservation never dispatches.");
+        }
+        if (bindingExpired(row, at) || row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority before execution intent" });
+          return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired before execution intent`, "Plan again and ask the person to confirm the new plan.");
+        }
+        if (grant !== void 0) {
+          const problem = checkGrantForRow(row, grant, at);
+          if (problem !== void 0) return problem;
+          if (!insertGrant(grant, row.plan_id, "plan", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        }
+        const epoch = row.claim_epoch + 1;
+        const intent = canonicalJson({
+          at,
+          method: row.commit_method,
+          capability: row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`,
+          action: row.action,
+          input_digest: row.input_digest,
+          preview_digest: row.preview_digest,
+          grant_jti: grant?.jti ?? null,
+          effects: JSON.parse(row.effects_json),
+          cost_bound_micros: row.cost_bound_micros,
+          max_cost_usd_micros: row.max_cost_usd_micros
+        });
+        db.prepare("UPDATE executions SET state = 'executing', claim_epoch = ?, dispatched = 0, intent_json = ?, grant_jti = ?, failure_json = NULL, updated_at = ? WHERE plan_id = ?").run(epoch, intent, grant?.jti ?? null, at, row.plan_id);
+        const claimed = rowOf(row.plan_id);
+        return { ok: true, kind: "executing", claim: claimOfRow(claimed, grant?.jti) };
+      });
+    },
+    beginDispatch(claim2, options2 = {}) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(claim2.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim2.planId}'`, "Use an authorised status lookup.");
+        if (row.state !== "executing" || row.claimant !== claim2.claimant || row.claim_epoch !== claim2.epoch || row.dispatched !== 0) {
+          return refuse("PLAN_USED", `the claim for '${claim2.planId}' is stale or already fenced`, "Do not dispatch; use an authorised status lookup.");
+        }
+        if (bindingExpired(row, at)) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the bound actor, credential or authority expired before dispatch" });
+          return refuse("PLAN_INVALID", `the plan '${claim2.planId}' expired with its bound actor, credential or authority before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.");
+        }
+        const storedBounds = spendBoundsOfRow(row);
+        if (!storedBounds.ok) {
+          markFailed(row, at, { code: storedBounds.code, what: storedBounds.what });
+          return refuse(storedBounds.code, `${storedBounds.what}; nothing ran`, storedBounds.next);
+        }
+        if (storedBounds.spend && row.authority_source !== "plugin-local" && options2.measurementAvailable !== true) {
+          markFailed(row, at, { code: "UNAVAILABLE", what: "trusted host measurement is unavailable before dispatch" });
+          return refuse("UNAVAILABLE", `the trusted host measurement for '${claim2.planId}' is unavailable before dispatch; nothing ran`, "Configure the host measurement capability for this exact execution, then preview again.");
+        }
+        if (row.grant_jti !== null) {
+          const grantUse = db.prepare("SELECT expires_at FROM grant_uses WHERE jti = ?").get(row.grant_jti);
+          if (grantUse === void 0) {
+            markFailed(row, at, { code: "GRANT_INVALID", what: "the required grant receipt is missing before dispatch" });
+            return refuse("GRANT_INVALID", `the required grant receipt for '${claim2.planId}' is missing before dispatch; nothing ran`, "Reconcile the journal and ask the host for a fresh grant before a new plan.");
+          }
+          if (row.expires_at <= at || grantUse.expires_at <= at) {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the plan or its grant expired before dispatch" });
+            return refuse("PLAN_INVALID", `the plan '${claim2.planId}' or its grant expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan and grant.");
+          }
+        } else if (row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before dispatch" });
+          return refuse("PLAN_INVALID", `the plan '${claim2.planId}' expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.");
+        }
+        update("UPDATE executions SET dispatched = 1, updated_at = ? WHERE plan_id = ? AND state = 'executing' AND claimant = ? AND claim_epoch = ?", at, claim2.planId, claim2.claimant, claim2.epoch);
+        return { ok: true };
+      });
+    },
+    complete(claim2, result, options2 = {}) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(claim2.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim2.planId}'`, "Use an authorised status lookup.");
+        if (row.state !== "executing" || row.claimant !== claim2.claimant || row.claim_epoch !== claim2.epoch || row.dispatched !== 1) {
+          return refuse("PLAN_USED", `the claim for '${claim2.planId}' was fenced before completion`, "The stored outcome is authoritative; use an authorised status lookup.");
+        }
+        const storedBounds = spendBoundsOfRow(row);
+        if (!storedBounds.ok) {
+          markUncertain(row, at, { code: storedBounds.code, what: storedBounds.what, next: storedBounds.next });
+          return refuse(storedBounds.code, `${storedBounds.what}; outcome uncertain`, storedBounds.next);
+        }
+        let text3 = "";
+        let bytes2 = 0;
+        try {
+          const raw = result === void 0 ? null : result;
+          const serialized = JSON.stringify(raw);
+          if (serialized === void 0) throw new Error("undefined");
+          const normalized = JSON.parse(serialized);
+          const visible = stripTopLevelUsage(normalized);
+          const stored = JSON.stringify(visible);
+          if (stored === void 0) throw new Error("undefined");
+          text3 = stored;
+          bytes2 = Buffer.byteLength(text3);
+        } catch {
+          markUncertain(row, at, { code: "SCHEMA_VIOLATION", what: "the execution result is not JSON" });
+          return refuse("SCHEMA_VIOLATION", "the execution result is not JSON; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
+        }
+        if (bytes2 > resultMaxBytes) {
+          markUncertain(row, at, { code: "TOO_LARGE", what: `the result is ${bytes2} bytes, over the ${resultMaxBytes}-byte execution bound` });
+          return refuse("TOO_LARGE", `the result is ${bytes2} bytes, over the ${resultMaxBytes}-byte execution bound`, "Reconcile the outcome from the provider; do not retry automatically.");
+        }
+        if (storedBounds.spend && storedBounds.known && row.authority_source !== "plugin-local") {
+          let request;
+          try {
+            request = measurementRequestOfRow(row, claim2, "result");
+          } catch {
+            markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement request could not be built; outcome uncertain" });
+            return refuse("UNAVAILABLE", "the trusted host measurement request could not be built; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
+          }
+          if (!request.ok) {
+            markUncertain(row, at, { code: request.code, what: request.what, next: request.next });
+            return refuse(request.code, `${request.what}; outcome uncertain`, request.next);
+          }
+          let measured;
+          try {
+            measured = validateHostMeasurement(options2.measurement, request.request);
+          } catch {
+            markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement could not be validated; outcome uncertain" });
+            return refuse("UNAVAILABLE", "the trusted host measurement could not be validated; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
+          }
+          if (!measured.ok) {
+            markUncertain(row, at, { code: measured.code, what: measured.what, next: measured.next });
+            return refuse(measured.code, `${measured.what}; outcome uncertain`, measured.next);
+          }
+          if (measured.micros > storedBounds.bound) {
+            markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the approved cost bound; outcome uncertain" });
+            return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the approved cost bound; outcome uncertain", "Review a new bound before any new attempt; do not retry this plan.");
+          }
+          if (measured.micros > storedBounds.ceiling) {
+            markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain" });
+            return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain", "Review a new ceiling before any new attempt; do not retry this plan.");
+          }
+        }
+        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", text3, bytes2, at, claim2.planId);
+        return { ok: true };
+      });
+    },
+    fail(claim2, error2, options2) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(claim2.planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim2.planId}'`, "Use an authorised status lookup.");
+        if (row.state !== "executing" || row.claimant !== claim2.claimant || row.claim_epoch !== claim2.epoch) {
+          return refuse("PLAN_USED", `the claim for '${claim2.planId}' was already fenced`, "The stored outcome is authoritative; use an authorised status lookup.");
+        }
+        if (row.dispatched === 1 || options2.dispatched) markUncertain(row, at, error2);
+        else markFailed(row, at, error2);
+        return { ok: true };
+      });
+    },
+    beginDirect(record3) {
+      const normalized = normalizeBinding(record3);
+      if (!normalized.ok) return normalized;
+      const binding = normalized.value;
+      if (binding.revoked) return revokedRefusal();
+      if (binding.effects.includes("spend")) {
+        return refuse("PERMISSION_DENIED", "a spending action cannot be dispatched directly; preview and confirm the plan", "Preview the action, show its bounded cost and commit the planId the preview answers.");
+      }
+      const input = inputDigestOf(record3.input);
+      if (!input.ok) return input;
+      const grant = record3.grant;
+      const grantless = grant === void 0;
+      if (grantless && binding.authoritySource === null) {
+        return refuse("OPTIONS_INVALID", "a direct execution needs a single-use grant", "Use a host-signed action grant or planned commit, or run on stock OpenCode where ctx.permission.assert confirms the change.");
+      }
+      if (!grantless && binding.operationId === null) {
+        return refuse("OPTIONS_INVALID", "a direct execution needs a host-authenticated stable operation id", "Have the trusted host return a stable operation id distinct from the grant and session.");
+      }
+      if (!grantless && binding.operationId === grant.jti) {
+        return refuse("GRANT_INVALID", "the operation id must be distinct from the grant", "Have the host issue a stable operation id that is not the grant jti.");
+      }
+      const operationId = grantless ? null : binding.operationId;
+      const planId = grantless ? `direct:${randomUUID3()}` : directPlanIdOf(binding);
+      const existingOfOperation = (operationId2) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(operationId2);
+      return transaction(() => {
+        const at = now();
+        if (grantless) {
+          const boundExpiry2 = earliestBindingExpiry(binding);
+          const expiresAt2 = boundExpiry2 === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry2, at + PLAN_TTL_MS);
+          if (expiresAt2 <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
+          const claimant2 = randomUUID3();
+          const intent2 = canonicalJson({
+            at,
+            operation_id: operationId,
+            method: binding.commitMethod,
+            capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
+            action: binding.action ?? null,
+            input_digest: input.digest,
+            grant_jti: null,
+            authority_source: binding.authoritySource,
+            effects: binding.effects
+          });
+          db.prepare(
+            `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, NULL, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            planId,
+            process.pid,
+            CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+            journalInstance,
+            binding.authoritySource,
+            binding.package,
+            binding.plugin,
+            binding.manifest,
+            binding.action,
+            binding.capability,
+            binding.previewMethod,
+            binding.commitMethod,
+            binding.consumer,
+            binding.account,
+            binding.principalText,
+            binding.tenant,
+            binding.credential,
+            binding.policyVersion,
+            binding.authorityText,
+            binding.targetsText,
+            JSON.stringify(binding.effects),
+            binding.maxCostUsdMicros,
+            null,
+            input.digest,
+            input.digest,
+            claimant2,
+            intent2,
+            at,
+            at,
+            expiresAt2,
+            binding.actorExpiresAt,
+            binding.credentialExpiresAt,
+            binding.authorityExpiresAt
+          );
+          return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId)) };
+        }
+        const boundExpiry = earliestBindingExpiry(binding);
+        const expiresAt = boundExpiry === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry, at + PLAN_TTL_MS);
+        if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
+        if (grant.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh single-use grant.");
+        if (grant.aud !== binding.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
+        if (grant.consumer !== binding.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
+        if (grant.account !== binding.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account", "Issue the grant for the confirmed account.");
+        if (grant.manifest !== binding.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Issue a fresh grant for the installed manifest.");
+        const capability = binding.capability ?? binding.commitMethod;
+        if (grant.capability !== capability) return refuse("GRANT_INVALID", "the grant is for another capability", "Issue a fresh grant for this method.");
+        const expectedAct = binding.action ?? capability;
+        if (grant.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Issue a fresh grant for this action.");
+        let digest;
+        try {
+          digest = digestInput(record3.input);
+        } catch {
+          return refuse("GRANT_INVALID", "the input cannot be canonicalised", "Use a JSON input this grant can cover.");
+        }
+        if (grant.digest !== digest) return refuse("GRANT_INVALID", "the grant is not for this input", "Issue a fresh grant for the exact input.");
+        if (!(binding.effects.length === 1 && binding.effects[0] === "local") && grant.cfm !== true) {
+          return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+        }
+        const legacyCandidates = db.prepare("SELECT * FROM executions WHERE operation_id IS NULL AND authority_source IS NULL AND plan_id LIKE 'direct:%' AND state IN ('executing','uncertain','succeeded') AND input_digest = ?").all(input.digest);
+        if (legacyCandidates.some((row) => matchesLegacyDirectRequest(row, binding, input.digest))) {
+          return refuse(
+            "PLAN_USED",
+            "an earlier direct execution for this caller and request predates stable operation ids and cannot be matched safely to this operation",
+            "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id."
+          );
+        }
+        const existing = existingOfOperation(operationId);
+        if (existing !== void 0) {
+          const context = contextOfNormalized(binding);
+          if (existing.plan_id !== planId || !sameIdentity(existing, context)) {
+            return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
+          }
+          if ((context.policyVersion ?? void 0) !== (existing.policy_version ?? void 0) || (context.maxCostUsdMicros ?? void 0) !== (existing.max_cost_usd_micros ?? void 0) || !sameJson(context.authority ?? {}, parseJson2(existing.authority_json)) || !sameJson(context.targets ?? {}, parseJson2(existing.targets_json)) || context.effects !== void 0 && !sameJson([...context.effects], JSON.parse(existing.effects_json)) || existing.input_digest !== input.digest) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to a different input, target, policy or authority", "Use the original approved input and immutable targets, or obtain a distinct operation id for a new operation.");
+          }
+          if (!renewalCompatible(existing.actor_expires_at, binding.actorExpiresAt) || !renewalCompatible(existing.credential_expires_at, binding.credentialExpiresAt) || !renewalCompatible(existing.authority_expires_at, binding.authorityExpiresAt)) {
+            return refuse("PLAN_INVALID", "this operation id's bound expiry was removed or shortened instead of renewed", "Renew each bound expiry or obtain a distinct operation id for a new operation.");
+          }
+          if (existing.state === "succeeded") {
+            if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            if (!insertGrant(grant, existing.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            return { ok: true, kind: "replayed", planId: existing.plan_id, result: storedResultOf(existing) };
+          }
+          if (existing.state === "uncertain") {
+            return refuse("PLAN_USED", `the direct operation '${binding.operationId}' has an uncertain outcome; do not retry or replace it automatically`, RECONCILIATION_NEXT);
+          }
+          if (existing.state === "failed") {
+            return refuse("PLAN_USED", `the direct operation '${binding.operationId}' already failed`, "Use a distinct authenticated operation id for a new approved operation.");
+          }
+          if (existing.state === "executing") {
+            const what = existing.dispatched === 1 ? `the direct operation '${binding.operationId}' was dispatched and its outcome is not yet confirmed; do not retry or replace it automatically` : `the direct operation '${binding.operationId}' is already executing; do not retry or replace it automatically`;
+            return refuse("PLAN_USED", what, RECONCILIATION_NEXT);
+          }
+          return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}; do not retry it automatically`, RECONCILIATION_NEXT);
+        }
+        if (!insertGrant(grant, planId, "direct", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        const claimant = randomUUID3();
+        const intent = canonicalJson({
+          at,
+          operation_id: binding.operationId,
+          method: binding.commitMethod,
+          capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
+          action: binding.action ?? null,
+          input_digest: input.digest,
+          grant_jti: grant.jti,
+          effects: binding.effects
+        });
+        db.prepare(
+          `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          planId,
+          process.pid,
+          CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+          journalInstance,
+          binding.authoritySource,
+          binding.operationId,
+          binding.package,
+          binding.plugin,
+          binding.manifest,
+          binding.action,
+          binding.capability,
+          binding.previewMethod,
+          binding.commitMethod,
+          binding.consumer,
+          binding.account,
+          binding.principalText,
+          binding.tenant,
+          binding.credential,
+          binding.policyVersion,
+          binding.authorityText,
+          binding.targetsText,
+          JSON.stringify(binding.effects),
+          binding.maxCostUsdMicros,
+          null,
+          input.digest,
+          input.digest,
+          claimant,
+          intent,
+          grant.jti,
+          at,
+          at,
+          expiresAt,
+          binding.actorExpiresAt,
+          binding.credentialExpiresAt,
+          binding.authorityExpiresAt
+        );
+        return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId), grant.jti) };
+      });
+    },
+    consumeGrant(claims) {
+      return transaction(() => {
+        const at = now();
+        if (!Number.isFinite(claims.exp) || claims.exp * 1e3 <= at) return false;
+        return insertGrant(claims, null, "grant", at);
+      });
+    },
+    recover(recoveryOptions = {}) {
+      const only = recoveryOptions.planId;
+      return transaction(() => {
+        const at = recoveryOptions.now ?? now();
+        const rows = only === void 0 ? db.prepare("SELECT * FROM executions WHERE state IN ('planned','reserved','executing')").all() : db.prepare("SELECT * FROM executions WHERE plan_id = ?").all(only);
+        let expired = 0;
+        let reservationsFenced = 0;
+        let nonDispatchFailed = 0;
+        let uncertain = 0;
+        for (const row of rows) {
+          if (row.owner_pid !== null && processIsAlive(row.owner_pid, row.owner_start)) continue;
+          if (row.state === "planned") {
+            if (row.expires_at <= at) {
+              markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+              expired += 1;
+            }
+          } else if (row.state === "reserved") {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "a stale reservation was fenced before dispatch" });
+            reservationsFenced += 1;
+          } else if (row.state === "executing") {
+            if (row.dispatched === 0) {
+              markFailed(row, at, { code: "PLAN_INVALID", what: "a consumed approval was fenced with proven non-dispatch" });
+              nonDispatchFailed += 1;
+            } else {
+              markUncertain(row, at, { code: "PLAN_INVALID", what: "the dispatch outcome is unknown after restart" });
+              uncertain += 1;
+            }
+          }
+        }
+        return { expired, reservationsFenced, nonDispatchFailed, uncertain };
+      });
+    },
+    status(planId, context) {
+      return transaction(() => {
+        const at = now();
+        const row = rowOf(planId);
+        if (row === void 0) return refuse("PLAN_INVALID", `there is no execution '${planId}'`, "Check the planId; an unknown or evicted plan is never executable.");
+        if (typeof context.consumer !== "string" || context.consumer !== row.consumer || typeof context.account !== "string" || context.account !== row.account || (context.credential ?? void 0) !== (row.credential ?? void 0)) {
+          return refuse("PERMISSION_DENIED", "this principal, consumer or account may not read this execution", "Use the principal that started the execution.");
+        }
+        if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this principal, consumer or account may not read this execution", "Use the principal that started the execution.");
+        if (row.state === "planned" && row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+        } else if (row.state === "reserved" && row.expires_at <= at) {
+          markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" });
+        }
+        const current = rowOf(planId);
+        const restricted = context.revoked === true || !sameAuthority(current, context) || bindingExpired(current, at);
+        const failureInfo = failureOfRow(current);
+        return {
+          ok: true,
+          status: {
+            planId: current.plan_id,
+            state: current.state,
+            account: current.account,
+            ...current.action === null ? {} : { action: current.action },
+            ...current.capability === null ? {} : { capability: current.capability },
+            consumer: current.consumer,
+            effects: JSON.parse(current.effects_json),
+            ...current.authority_source === null ? {} : { authoritySource: current.authority_source },
+            ...restricted || current.result_json === null ? {} : { result: storedResultOf(current) },
+            ...failureInfo === void 0 ? {} : { failure: failureInfo },
+            restricted,
+            expiresAt: current.expires_at,
+            ...current.actor_expires_at === null ? {} : { actorExpiresAt: current.actor_expires_at },
+            ...current.credential_expires_at === null ? {} : { credentialExpiresAt: current.credential_expires_at },
+            ...current.authority_expires_at === null ? {} : { authorityExpiresAt: current.authority_expires_at },
+            createdAt: current.created_at,
+            updatedAt: current.updated_at
+          }
+        };
+      });
+    },
+    prune(pruneOptions = {}) {
+      return transaction(() => {
+        const at = pruneOptions.now ?? now();
+        const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at);
+        const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at);
+        return { records, grants };
+      });
+    },
+    close() {
+      try {
+        db.close();
+      } catch {
+      }
+    }
+  };
+  return journal;
+}
+var PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA;
+var init_journal = __esm({
+  "src/internal/execution/journal.ts"() {
+    "use strict";
+    init_input();
+    init_manifest();
+    init_failure();
+    init_cost2();
+    init_measurement();
+    PLAN_TTL_MS = 15 * 6e4;
+    PLAN_ID_BYTES = 16;
+    PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
+    RESULT_MAX_BYTES = MAX_BYTES_DEFAULT;
+    CURRENT_PROCESS_START = processStartIdentity(process.pid) ?? "";
+    DEFAULT_TOMBSTONE_MS = 7 * 24 * 60 * 6e4;
+    EXECUTION_STATES = ["planned", "reserved", "executing", "succeeded", "failed", "uncertain"];
+    EXECUTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
+    EXECUTION_AUTHORITY_SOURCES = ["host", "plugin-local"];
+    SCHEMA = `
+CREATE TABLE IF NOT EXISTS executions (
+  plan_id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL DEFAULT 'door',
+  owner_pid INTEGER,
+  owner_start TEXT,
+  owner_instance TEXT,
+  authority_source TEXT,
+  operation_id TEXT,
+  package TEXT NOT NULL,
+  plugin TEXT,
+  manifest TEXT NOT NULL,
+  action TEXT,
+  capability TEXT,
+  preview_method TEXT NOT NULL,
+  commit_method TEXT NOT NULL,
+  consumer TEXT NOT NULL,
+  account TEXT NOT NULL,
+  principal_json TEXT NOT NULL,
+  tenant TEXT,
+  credential TEXT,
+  policy_version TEXT,
+  authority_json TEXT NOT NULL,
+  targets_json TEXT NOT NULL,
+  effects_json TEXT NOT NULL,
+  max_cost_usd_micros INTEGER,
+  cost_bound_micros INTEGER,
+  input_digest TEXT NOT NULL,
+  preview_digest TEXT NOT NULL,
+  plan_json TEXT,
+  plan_bytes INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK (state IN ('planned','reserved','executing','succeeded','failed','uncertain')),
+  claimant TEXT,
+  claim_epoch INTEGER NOT NULL DEFAULT 0,
+  dispatched INTEGER NOT NULL DEFAULT 0,
+  intent_json TEXT,
+  result_json TEXT,
+  result_bytes INTEGER,
+  failure_json TEXT,
+  grant_jti TEXT,
+  actor_expires_at INTEGER,
+  credential_expires_at INTEGER,
+  authority_expires_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS executions_state ON executions(state);
+CREATE TABLE IF NOT EXISTS grant_uses (
+  jti TEXT PRIMARY KEY,
+  plan_id TEXT,
+  kind TEXT NOT NULL,
+  claims_json TEXT NOT NULL,
+  first_used_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+`;
+  }
+});
+
+// src/internal/account-input.ts
+function accountInput(installed, account) {
+  return installed.manifest.accounts === void 0 ? {} : { account };
+}
+var init_account_input = __esm({
+  "src/internal/account-input.ts"() {
+    "use strict";
+  }
+});
+
+// src/pick.ts
+var SEGMENT, PICK_PATH;
+var init_pick = __esm({
+  "src/pick.ts"() {
+    "use strict";
+    init_outputs();
+    SEGMENT = "[A-Za-z0-9_$-]+(?:\\[\\])?";
+    PICK_PATH = new RegExp(`^${SEGMENT}(?:\\.${SEGMENT})*$`);
+  }
+});
+
+// src/internal/read-usage.ts
+var init_read_usage = __esm({
+  "src/internal/read-usage.ts"() {
+    "use strict";
+    init_cost();
+    init_failure();
+  }
+});
+
+// src/internal/read-policy-input.ts
+var init_read_policy_input = __esm({
+  "src/internal/read-policy-input.ts"() {
+    "use strict";
+    init_text();
+  }
+});
+
+// src/params.ts
+var DAY_MINUTES;
+var init_params = __esm({
+  "src/params.ts"() {
+    "use strict";
+    init_param_schema();
+    DAY_MINUTES = 24 * 60;
+  }
+});
+
+// src/read-policy.ts
+var init_read_policy = __esm({
+  "src/read-policy.ts"() {
+    "use strict";
+    init_canonical();
+    init_types();
+    init_cursor();
+    init_text();
+    init_cost();
+    init_events();
+    init_failure();
+    init_read_policy_input();
+    init_read_usage();
+    init_params();
+  }
+});
+
+// src/internal/read-policy-request.ts
+var init_read_policy_request = __esm({
+  "src/internal/read-policy-request.ts"() {
+    "use strict";
+    init_manifest();
+    init_account_input();
+    init_failure();
+    init_read_usage();
+    init_outputs();
+    init_pick();
+    init_read_policy_input();
+    init_params();
+    init_read_policy();
+  }
+});
+
+// src/read.ts
+async function statusAliases(host2, installed) {
+  if (host2.status === void 0) {
+    return { ok: false, failure: failure2("UNAVAILABLE", `${installed.package} does not expose its status`, "The host must read the plugin's status before it can fence an account.") };
+  }
+  let answer;
+  try {
+    answer = await host2.status({ package: installed.package });
+  } catch (error2) {
+    return { ok: false, failure: failureFromError(error2) };
+  }
+  if (!plain9(answer) || !Array.isArray(answer["accounts"])) {
+    return { ok: false, failure: failure2("UNAVAILABLE", `${installed.package}'s status does not list its accounts`, "The host must read the plugin's status before it can fence an account.") };
+  }
+  const aliases = [];
+  for (const account of answer["accounts"]) {
+    if (!plain9(account) || typeof account["alias"] !== "string" || account["alias"] === "") {
+      return { ok: false, failure: failure2("UNAVAILABLE", `${installed.package}'s status has an account without an alias`, "The host must read the plugin's status before it can fence an account.") };
+    }
+    aliases.push(account["alias"]);
+  }
+  const unique = [...new Set(aliases)];
+  if (unique.length === 0 && installed.manifest.accounts !== void 0) {
+    return { ok: false, failure: failure2("UNAVAILABLE", `${installed.package}'s status lists no accounts`, "The host must read a status with the plugin's declared accounts before it can fence one.") };
+  }
+  return { ok: true, value: unique.length === 0 ? [DEFAULT_ALIAS] : unique };
+}
+var plain9;
+var init_read = __esm({
+  "src/read.ts"() {
+    "use strict";
+    init_manifest();
+    init_alias();
+    init_cursor();
+    init_account_input();
+    init_events();
+    init_failure();
+    init_access();
+    init_pick();
+    init_outputs();
+    init_read_policy_request();
+    init_read_usage();
+    plain9 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+});
+
+// src/act.ts
+function schemaProblems(schema, data) {
+  let checked;
+  try {
+    checked = fromJSONSchema(schema).safeParse(data);
+  } catch {
+    return ["the act's schema is not a JSON Schema this package can check"];
+  }
+  return checked.success ? [] : problemsOf(checked.error).slice(0, 3);
+}
+function confirmProblems(answer) {
+  const problems = [];
+  const reaches = answer["reaches"];
+  if (reaches !== void 0) {
+    if (!Array.isArray(reaches) || reaches.length > CONFIRM_LIMIT) {
+      problems.push(`reaches must be a list of at most ${CONFIRM_LIMIT}`);
+    } else {
+      for (const [index, party] of reaches.entries()) {
+        if (!plain10(party) || typeof party["id"] !== "string" || party["id"].length === 0 || party["id"].length > 320) {
+          problems.push(`reaches[${index}].id must be 1 to 320 characters`);
+        } else if (party["label"] !== void 0 && (typeof party["label"] !== "string" || party["label"].length > 200)) {
+          problems.push(`reaches[${index}].label must be at most 200 characters`);
+        }
+      }
+    }
+  }
+  const changes = answer["changes"];
+  if (changes !== void 0) {
+    if (!Array.isArray(changes) || changes.length > CONFIRM_LIMIT || changes.some((change) => typeof change !== "string" || change.length === 0 || change.length > 500)) {
+      problems.push(`changes must be a list of at most ${CONFIRM_LIMIT} sentences, each 1 to 500 characters`);
+    }
+  }
+  return problems;
+}
+function checkAnswer(act2, account, answer, phase, allowUnknownCost) {
+  let size;
+  try {
+    size = bytes(answer);
+  } catch {
+    return failure2("SCHEMA_VIOLATION", `${act2.id} answered a value that is not JSON`, "Report it to the plugin's maintainers.");
+  }
+  const limit = MAX_BYTES_DEFAULT;
+  if (size > limit) return failure2("TOO_LARGE", `${act2.id} answered ${size} bytes, over its ${limit}`, "Ask the plugin to answer a smaller preview.");
+  if (!plain10(answer)) return failure2("SCHEMA_VIOLATION", `${act2.id} answered something that is not an object`, "Report it to the plugin's maintainers.");
+  if (answer["trust"] !== "untrusted") return failure2("SCHEMA_VIOLATION", `${act2.id}'s answer is not marked trust: "untrusted"`, "Report it to the plugin's maintainers.");
+  if (answer["account"] !== void 0 && answer["account"] !== account) {
+    return failure2("ACCOUNT_MISMATCH", `${act2.id} answered for another account than the one granted`, "Sign the plugin in to the granted account, or ask the person to grant this one.");
+  }
+  if (!Object.hasOwn(answer, "output")) return failure2("SCHEMA_VIOLATION", `${act2.id}'s answer has no output`, "Report it to the plugin's maintainers.");
+  const output = schemaProblems(act2.output, answer["output"]);
+  if (output.length > 0) return failure2("SCHEMA_VIOLATION", `${act2.id}'s output breaks its schema: ${output.join("; ")}`, "Report it to the plugin's maintainers.");
+  const confirm = confirmProblems(answer);
+  if (confirm.length > 0) return failure2("SCHEMA_VIOLATION", `${act2.id}'s answer cannot be shown: ${confirm.join("; ")}`, "Report it to the plugin's maintainers.");
+  if (act2.effects.includes("spend") && (phase === "preview" || answer["cost"] !== void 0)) {
+    const bound = parseSpendCostBound(answer["cost"], { allowUnknown: allowUnknownCost });
+    if (!bound.ok) return failure2(bound.code, bound.what, bound.next);
+  }
+  return void 0;
+}
+function planProblems(act2, answer) {
+  const planId = answer["planId"];
+  if (typeof planId !== "string" || planId.length === 0) {
+    return failure2("SCHEMA_VIOLATION", `${act2.id}'s preview answered no planId`, "Report it to the plugin's maintainers.");
+  }
+  const method = answer["method"];
+  if (method !== act2.commit) {
+    return failure2(
+      "SCHEMA_VIOLATION",
+      `${act2.id}'s preview names ${typeof method === "string" ? `"${method}"` : "no method"} as the method that commits it, and ${act2.commit} does`,
+      "Report it to the plugin's maintainers."
+    );
+  }
+  return void 0;
+}
+function answerOf(value) {
+  return {
+    trust: "untrusted",
+    output: value["output"],
+    ...value["reaches"] === void 0 ? {} : { reaches: value["reaches"] },
+    ...value["changes"] === void 0 ? {} : { changes: value["changes"] },
+    ...value["cost"] === void 0 ? {} : { cost: value["cost"] },
+    ...value["account"] === void 0 ? {} : { account: value["account"] }
+  };
+}
+async function fencedCall(host2, rules, call, title) {
+  if (!rules.ok) return { ok: false, failure: failure2("PERMISSION_DENIED", rules.problems.join("; "), "Fix the act's declaration or the grant.") };
+  let session;
+  try {
+    session = await host2.openSession({ rules: rules.value, title });
+    return { ok: true, answer: await host2.call({ ...call, sessionID: session.sessionID }) };
+  } catch (error2) {
+    return { ok: false, failure: failureFromError(error2) };
+  } finally {
+    await session?.close().catch(() => void 0);
+  }
+}
+function commitValues(act2, request) {
+  if (request.input !== void 0) {
+    return { failure: failure2("SCHEMA_VIOLATION", `a commit of ${act2.id} takes only { planId }, and this request carries input`, "Pass the planId the preview answered; the grant names the input when one is supplied.") };
+  }
+  const { planId, grantToken } = request;
+  if (typeof planId !== "string" || planId.length === 0) {
+    return {
+      failure: failure2(
+        "PERMISSION_DENIED",
+        `committing ${act2.id} needs the planId its preview answered`,
+        "Preview the act, ask the person, then commit with the planId the preview answered."
+      )
+    };
+  }
+  if (grantToken !== void 0 && (typeof grantToken !== "string" || grantToken.length === 0)) {
+    return {
+      failure: failure2(
+        "GRANT_INVALID",
+        `a supplied grant for ${act2.id} must be a non-empty host-signed action grant`,
+        "Pass the grant the host signed, or omit grantToken so the plugin's own permission question asks the person."
+      )
+    };
+  }
+  return { planId, ...grantToken === void 0 ? {} : { grantToken } };
+}
+function actSessionTitle(act2, verb, changes) {
+  const summary = changes !== void 0 && changes.length > 0 ? changes.join("; ") : act2.description;
+  const text3 = `${verb} ${act2.id}: ${act2.title}. ${summary}`.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return text3.length <= 240 ? text3 : `${text3.slice(0, 239)}\u2026`;
+}
+async function act(host2, request) {
+  const { installed, grant } = request;
+  const declared = findAction(installed.manifest, request.action);
+  if (!declared) return refused("UNAVAILABLE", `${installed.package} ${installed.version} declares no act ${request.action}`, "Check the act id against the installed plugin's manifest.");
+  if (request.phase !== "preview" && request.phase !== "commit") {
+    return refused("SCHEMA_VIOLATION", "an act is previewed or committed", "Pass phase preview or commit.");
+  }
+  if (grant.disabled) return refused("SOURCE_DISABLED", `${declared.id} is turned off for ${grant.consumer}`, "Turn the act on again to preview or commit it.");
+  if (grant.consumer !== request.consumer) return refused("PERMISSION_DENIED", `the grant is ${grant.consumer}'s, not ${request.consumer}'s`, "Ask the person to grant this consumer the act.");
+  if (grant.action !== declared.id) return refused("PERMISSION_DENIED", `the grant is for ${grant.action}, not ${declared.id}`, "Use the grant for this act.");
+  if (grant.manifestHash !== installed.hash) {
+    return refused("PERMISSION_DENIED", `${declared.id}'s manifest changed since the person consented`, "Ask the person to review the action and consent again.");
+  }
+  const preview = findMethod(installed.manifest, declared.preview);
+  const commit2 = findMethod(installed.manifest, declared.commit);
+  if (preview === void 0 || commit2 === void 0) {
+    const missing = preview === void 0 ? declared.preview : declared.commit;
+    return refused("UNAVAILABLE", `${installed.package} ${installed.version} declares no method ${missing} for ${declared.id}`, "Check the act's declaration against the installed plugin's manifest.");
+  }
+  if (request.phase === "preview" && preview.plans !== true) {
+    return refused("PLAN_INVALID", `${declared.id}'s preview method ${declared.preview} is not declared plans: true`, `Declare ${declared.preview} with plans: true so it answers the planId that commits the act.`);
+  }
+  if (request.phase === "commit") {
+    const values = commitValues(declared, request);
+    if ("failure" in values) return { ok: false, failure: values.failure };
+    const accounts2 = await statusAliases(host2, installed);
+    if (!accounts2.ok) return { ok: false, failure: accounts2.failure };
+    const called2 = await fencedCall(
+      host2,
+      actSessionRules(installed.manifest, declared, grant, "commit", accounts2.value),
+      {
+        package: installed.package,
+        method: declared.commit,
+        input: { planId: values.planId },
+        ...values.grantToken === void 0 ? {} : { grant: values.grantToken },
+        consumer: request.consumer,
+        ...request.traceparent === void 0 ? {} : { traceparent: request.traceparent },
+        ...request.tracestate === void 0 ? {} : { tracestate: request.tracestate },
+        ...request.signal ? { signal: request.signal } : {}
+      },
+      actSessionTitle(declared, "Commits", request.changes)
+    );
+    if (!called2.ok) return { ok: false, failure: called2.failure };
+    const problem2 = checkAnswer(declared, grant.account, called2.answer, "commit", request.grantToken === void 0);
+    if (problem2) return { ok: false, failure: problem2 };
+    return { ok: true, phase: "commit", result: answerOf(called2.answer) };
+  }
+  if (request.input !== void 0 && !plain10(request.input)) {
+    return refused("SCHEMA_VIOLATION", "an act's input must be an object", "Pass the input the act's schema describes.");
+  }
+  const inputProblems2 = schemaProblems(declared.input, request.input ?? {});
+  if (inputProblems2.length > 0) return refused("SCHEMA_VIOLATION", inputProblems2.join("; "), "Pass only the input the act's schema describes.");
+  const accounts = await statusAliases(host2, installed);
+  if (!accounts.ok) return { ok: false, failure: accounts.failure };
+  const called = await fencedCall(
+    host2,
+    actSessionRules(installed.manifest, declared, grant, "preview", accounts.value),
+    {
+      package: installed.package,
+      method: declared.preview,
+      // The logical consumer is bound across the preview and commit sessions; the door binds it to the plan.
+      consumer: request.consumer,
+      // A plugin that declares no accounts is sent no `account` (#154); one that takes an account gets the granted one.
+      input: { ...request.input ?? {}, ...preview.accounts === "optional" ? accountInput(installed, grant.account) : {} },
+      ...request.traceparent === void 0 ? {} : { traceparent: request.traceparent },
+      ...request.tracestate === void 0 ? {} : { tracestate: request.tracestate },
+      ...request.signal ? { signal: request.signal } : {}
+    },
+    actSessionTitle(declared, "Previews")
+  );
+  if (!called.ok) return { ok: false, failure: called.failure };
+  const problem = checkAnswer(declared, grant.account, called.answer, "preview", request.grantToken === void 0);
+  if (problem) return { ok: false, failure: problem };
+  const answer = called.answer;
+  const plan = planProblems(declared, answer);
+  if (plan) return { ok: false, failure: plan };
+  return { ok: true, phase: "preview", preview: { ...answerOf(answer), planId: answer["planId"], method: answer["method"] } };
+}
+var plain10, refused, bytes, CONFIRM_LIMIT;
+var init_act = __esm({
+  "src/act.ts"() {
+    "use strict";
+    init_zod();
+    init_manifest();
+    init_failure();
+    init_validator();
+    init_account_input();
+    init_cost2();
+    init_access();
+    init_read();
+    plain10 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    refused = (code, what, next) => ({ ok: false, failure: failure2(code, what, next) });
+    bytes = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+    CONFIRM_LIMIT = 20;
+  }
+});
+
+// src/grant/json.ts
+function strictJson(text3, what) {
+  let index = 0;
+  const fail2 = (detail2) => {
+    throw new StrictJsonError(`${what} ${detail2}`);
+  };
+  const duplicate = () => {
+    throw new StrictJsonError(`${what} holds a duplicate key`);
+  };
+  const skip = () => {
+    while (index < text3.length) {
+      const character = text3[index];
+      if (character === " " || character === "	" || character === "\n" || character === "\r") index++;
+      else break;
+    }
+  };
+  const parseString = () => {
+    if (text3[index] !== '"') fail2("is not JSON");
+    const start = index;
+    index++;
+    while (index < text3.length) {
+      const code = text3.charCodeAt(index);
+      if (code === 34) {
+        index++;
+        try {
+          return JSON.parse(text3.slice(start, index));
+        } catch {
+          return fail2("is not JSON");
+        }
+      }
+      if (code === 92) {
+        index += 2;
+        continue;
+      }
+      if (code < 32) fail2("is not JSON");
+      index++;
+    }
+    return fail2("is not JSON");
+  };
+  const parseNumber = () => {
+    const match = NUMBER.exec(text3.slice(index));
+    if (match === null) return fail2("is not JSON");
+    index += match[0].length;
+    return Number(match[0]);
+  };
+  const literal2 = (word, value) => {
+    if (!text3.startsWith(word, index)) fail2("is not JSON");
+    index += word.length;
+    return value;
+  };
+  const parseArray = (depth) => {
+    if (depth > MAX_JSON_DEPTH) fail2("nests too deep");
+    index++;
+    const out = [];
+    skip();
+    if (text3[index] === "]") {
+      index++;
+      return out;
+    }
+    while (true) {
+      out.push(parseValue(depth + 1));
+      skip();
+      if (text3[index] === ",") {
+        index++;
+        continue;
+      }
+      if (text3[index] === "]") {
+        index++;
+        return out;
+      }
+      fail2("is not JSON");
+    }
+  };
+  const parseObject = (depth) => {
+    if (depth > MAX_JSON_DEPTH) fail2("nests too deep");
+    index++;
+    const out = /* @__PURE__ */ Object.create(null);
+    const keys = /* @__PURE__ */ new Set();
+    skip();
+    if (text3[index] === "}") {
+      index++;
+      return out;
+    }
+    while (true) {
+      skip();
+      const key = parseString();
+      if (keys.has(key)) duplicate();
+      keys.add(key);
+      skip();
+      if (text3[index] !== ":") fail2("is not JSON");
+      index++;
+      out[key] = parseValue(depth + 1);
+      skip();
+      if (text3[index] === ",") {
+        index++;
+        continue;
+      }
+      if (text3[index] === "}") {
+        index++;
+        return out;
+      }
+      fail2("is not JSON");
+    }
+  };
+  const parseValue = (depth) => {
+    skip();
+    const character = text3[index];
+    if (character === "{") return parseObject(depth + 1);
+    if (character === "[") return parseArray(depth + 1);
+    if (character === '"') return parseString();
+    if (character === "t") return literal2("true", true);
+    if (character === "f") return literal2("false", false);
+    if (character === "n") return literal2("null", null);
+    if (character !== void 0 && (character === "-" || character >= "0" && character <= "9")) return parseNumber();
+    return fail2("is not JSON");
+  };
+  try {
+    skip();
+    const value = parseValue(1);
+    skip();
+    if (index !== text3.length) fail2("is not JSON");
+    return { ok: true, value };
+  } catch (error2) {
+    if (error2 instanceof StrictJsonError) return { ok: false, reason: error2.message };
+    throw error2;
+  }
+}
+var MAX_JSON_DEPTH, StrictJsonError, NUMBER;
+var init_json = __esm({
+  "src/grant/json.ts"() {
+    "use strict";
+    MAX_JSON_DEPTH = 64;
+    StrictJsonError = class extends Error {
+      constructor(message) {
+        super(message);
+        this.name = "StrictJsonError";
+      }
+    };
+    NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
+  }
+});
+
+// src/grant/token.ts
+import { createPrivateKey, createPublicKey, sign } from "node:crypto";
+import { TextDecoder } from "node:util";
+function decodeSegment(segment) {
+  if (segment.length === 0 || !BASE64URL.test(segment)) return void 0;
+  const bytes2 = Buffer.from(segment, "base64url");
+  return bytes2.toString("base64url") === segment ? bytes2 : void 0;
+}
+function decodeText(bytes2) {
+  try {
+    return decoder.decode(bytes2);
+  } catch {
+    return void 0;
+  }
+}
+function malformed(reason) {
+  return { ok: false, code: "GRANT_MALFORMED", reason };
+}
+function parseToken(token) {
+  if (typeof token !== "string") return malformed("the grant is not a string");
+  if (token.length === 0) return malformed("the grant is empty");
+  if (token.length > MAX_GRANT_LENGTH) return malformed(`the grant is over ${MAX_GRANT_LENGTH} characters`);
+  const parts = token.split(".");
+  if (parts.length !== 3) return malformed("the grant is not header.payload.signature");
+  const [headerSegment, payloadSegment, signatureSegment] = parts;
+  const headerBytes = decodeSegment(headerSegment);
+  const payloadBytes = decodeSegment(payloadSegment);
+  const signature = decodeSegment(signatureSegment);
+  if (headerBytes === void 0) return malformed("the grant's header is not canonical base64url");
+  if (payloadBytes === void 0) return malformed("the grant's claims are not canonical base64url");
+  if (signature === void 0) return malformed("the grant's signature is not canonical base64url");
+  const headerText = decodeText(headerBytes);
+  if (headerText === void 0) return malformed("the grant's header is not UTF-8");
+  const headerJson = strictJson(headerText, "the grant's header");
+  if (!headerJson.ok) return malformed(headerJson.reason);
+  const headerValue = headerJson.value;
+  if (!isPlainObject2(headerValue)) return malformed("the grant's header is not an object");
+  const keys = Object.keys(headerValue);
+  if (keys.length !== HEADER_KEYS.length || !HEADER_KEYS.every((key) => keys.includes(key))) {
+    return malformed("the grant's header is not exactly alg, kid and typ");
+  }
+  const { alg, kid, typ } = headerValue;
+  if (typeof typ !== "string" || typ !== GRANT_TYP) return malformed(`the grant's typ is not ${GRANT_TYP}`);
+  if (typeof alg !== "string") return malformed("the grant's alg is not a string");
+  if (alg !== GRANT_ALG) return { ok: false, code: "GRANT_UNSUPPORTED_ALGORITHM", reason: `the grant's alg is not ${GRANT_ALG}` };
+  const kidText = kidProblem(kid);
+  if (kidText !== void 0) return malformed(kidText);
+  const payload = decodeText(payloadBytes);
+  if (payload === void 0) return malformed("the grant's claims are not UTF-8");
+  return {
+    ok: true,
+    header: { alg: GRANT_ALG, kid, typ: GRANT_TYP },
+    signingInput: Buffer.from(`${headerSegment}.${payloadSegment}`, "ascii"),
+    payload,
+    signature
+  };
+}
+function claimsFailure(reason) {
+  return { ok: false, code: "GRANT_CLAIMS_INVALID", reason };
+}
+function wholeSeconds(value, what) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? void 0 : `${what} is not a whole number of seconds`;
+}
+function readClaims(payload) {
+  const parsed = strictJson(payload, "the grant's claims");
+  if (!parsed.ok) return claimsFailure(parsed.reason);
+  const value = parsed.value;
+  if (!isPlainObject2(value)) return claimsFailure("the grant's claims are not an object");
+  const allowed = /* @__PURE__ */ new Set([...CLAIM_KEYS, "cfm"]);
+  if (Object.keys(value).some((key) => !allowed.has(key))) return claimsFailure("the grant holds a claim this verifier does not know");
+  for (const key of CLAIM_KEYS) {
+    if (!Object.hasOwn(value, key)) return claimsFailure(`the grant has no ${key} claim`);
+  }
+  const problems = [
+    [value["aud"], "the audience"],
+    [value["consumer"], "the consumer"],
+    [value["capability"], "the capability"],
+    [value["act"], "the action"]
+  ];
+  for (const [claim2, what] of problems) {
+    const problem = textProblem(claim2, what);
+    if (problem !== void 0) return claimsFailure(problem);
+  }
+  const account = accountProblem(value["account"]);
+  if (account !== void 0) return claimsFailure(account);
+  const digest = hashProblem(value["digest"], "the input digest");
+  if (digest !== void 0) return claimsFailure(digest);
+  const manifest = hashProblem(value["manifest"], "the manifest hash");
+  if (manifest !== void 0) return claimsFailure(manifest);
+  const iat = wholeSeconds(value["iat"], "the iat");
+  if (iat !== void 0) return claimsFailure(iat);
+  const exp = wholeSeconds(value["exp"], "the exp");
+  if (exp !== void 0) return claimsFailure(exp);
+  const jti = jtiProblem(value["jti"]);
+  if (jti !== void 0) return claimsFailure(jti);
+  let scope2;
+  try {
+    scope2 = canonicalScope2(value["scope"]);
+  } catch (error2) {
+    return claimsFailure(error2 instanceof Error ? error2.message : "the scope cannot be read");
+  }
+  const confirmation = !Object.hasOwn(value, "cfm") ? "absent" : value["cfm"] === true ? "confirmed" : "invalid";
+  return {
+    ok: true,
+    claims: {
+      aud: value["aud"],
+      consumer: value["consumer"],
+      capability: value["capability"],
+      account: value["account"],
+      scope: scope2,
+      act: value["act"],
+      digest: value["digest"],
+      manifest: value["manifest"],
+      iat: value["iat"],
+      exp: value["exp"],
+      jti: value["jti"]
+    },
+    confirmation
+  };
+}
+function isKeyObject(value) {
+  return typeof value === "object" && value !== null && !(value instanceof Uint8Array) && typeof value.type === "string" && typeof value.asymmetricKeyType === "string" && typeof value.export === "function";
+}
+function toPublicKey(material) {
+  let key;
+  if (isKeyObject(material)) {
+    key = material;
+  } else if (typeof material === "string") {
+    if (PRIVATE_PEM.test(material)) return void 0;
+    try {
+      key = createPublicKey(material);
+    } catch {
+      return void 0;
+    }
+  } else if (material instanceof Uint8Array) {
+    try {
+      key = createPublicKey({ key: Buffer.from(material), format: "der", type: "spki" });
+    } catch {
+      return void 0;
+    }
+  } else {
+    return void 0;
+  }
+  return key.type === "public" && key.asymmetricKeyType === "ed25519" ? key : void 0;
+}
+var BASE64URL, PRIVATE_PEM, HEADER_KEYS, CLAIM_KEYS, decoder;
+var init_token = __esm({
+  "src/grant/token.ts"() {
+    "use strict";
+    init_constants();
+    init_input();
+    init_json();
+    init_text();
+    BASE64URL = /^[A-Za-z0-9_-]+$/;
+    PRIVATE_PEM = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
+    HEADER_KEYS = ["alg", "kid", "typ"];
+    CLAIM_KEYS = ["account", "act", "aud", "capability", "consumer", "digest", "exp", "iat", "jti", "manifest", "scope"];
+    decoder = new TextDecoder("utf-8", { fatal: true });
+  }
+});
+
+// src/grant/verify.ts
+import { verify as verifySignature } from "node:crypto";
+function failure3(code, reason) {
+  return {
+    ok: false,
+    code,
+    contractCode: GRANT_INVALID,
+    reason: reason.replace(/\s+/g, " ").trim().slice(0, 160)
+  };
+}
+function requestInvalid(reason) {
+  return { ok: false, code: "GRANT_REQUEST_INVALID", reason };
+}
+function normalizeRequest(request, requireStore) {
+  if (!isPlainObject2(request)) return requestInvalid("the request is not an object");
+  const record3 = request;
+  const actProblem = textProblem(record3["act"], "the requested action");
+  if (actProblem !== void 0) return requestInvalid(actProblem);
+  const act2 = record3["act"];
+  const actions = record3["actions"];
+  if (!isPlainObject2(actions)) return requestInvalid("the request has no actions map");
+  if (!Object.hasOwn(actions, act2)) return { ok: false, code: "GRANT_ACTION_DISALLOWED", reason: "the requested action is not one this verifier accepts" };
+  const rule = actions[act2];
+  if (rule !== "required" && rule !== "optional") return requestInvalid("an action's confirmation rule is neither required nor optional");
+  const keysValue = record3["keys"];
+  if (!isPlainObject2(keysValue)) return requestInvalid("the request has no trusted keys");
+  if (!isPlainObject2(keysValue["keys"])) return requestInvalid("the trusted keys are not a map of key id to key");
+  const revoked = keysValue["revoked"];
+  if (revoked !== void 0 && (!Array.isArray(revoked) || revoked.some((kid) => typeof kid !== "string"))) {
+    return requestInvalid("the revoked key ids are not a list of strings");
+  }
+  const audience = textProblem(record3["audience"], "the expected audience");
+  if (audience !== void 0) return requestInvalid(audience);
+  const consumer = textProblem(record3["consumer"], "the expected consumer");
+  if (consumer !== void 0) return requestInvalid(consumer);
+  const capability = textProblem(record3["capability"], "the expected capability");
+  if (capability !== void 0) return requestInvalid(capability);
+  const account = accountProblem(record3["account"]);
+  if (account !== void 0) return requestInvalid(account);
+  const manifest = hashProblem(record3["manifest"], "the expected manifest hash");
+  if (manifest !== void 0) return requestInvalid(manifest);
+  let scope2;
+  try {
+    scope2 = canonicalScope2(record3["scope"]);
+  } catch (error2) {
+    return requestInvalid(error2 instanceof Error ? error2.message : "the expected scope cannot be read");
+  }
+  const now = record3["now"];
+  if (typeof now !== "number" || !Number.isFinite(now) || now < 0) return requestInvalid("the current time is not a number of seconds");
+  const store = record3["store"];
+  if (requireStore && (typeof store !== "object" || store === null || typeof store.consume !== "function")) return requestInvalid("the request has no store");
+  if (!requireStore && store !== void 0 && (typeof store !== "object" || store === null || typeof store.consume !== "function")) return requestInvalid("the request has no store");
+  const skew = record3["clockSkewSec"];
+  const clockSkewSec = skew === void 0 ? DEFAULT_CLOCK_SKEW_SEC : skew;
+  if (typeof clockSkewSec !== "number" || !Number.isFinite(clockSkewSec) || clockSkewSec < 0 || clockSkewSec > MAX_CLOCK_SKEW_SEC) {
+    return requestInvalid(`the clock skew is not between 0 and ${MAX_CLOCK_SKEW_SEC} seconds`);
+  }
+  const lifetime = record3["maxLifetimeSec"];
+  const maxLifetimeSec = lifetime === void 0 ? DEFAULT_MAX_LIFETIME_SEC : lifetime;
+  if (typeof maxLifetimeSec !== "number" || !Number.isFinite(maxLifetimeSec) || maxLifetimeSec < 1 || maxLifetimeSec > MAX_LIFETIME_SEC) {
+    return requestInvalid(`the maximum lifetime is not between 1 and ${MAX_LIFETIME_SEC} seconds`);
+  }
+  return {
+    ok: true,
+    value: {
+      grant: record3["grant"],
+      input: record3["input"],
+      act: act2,
+      rule,
+      keys: keysValue,
+      audience: record3["audience"],
+      consumer: record3["consumer"],
+      capability: record3["capability"],
+      account: record3["account"],
+      scope: scope2,
+      manifest: record3["manifest"],
+      now,
+      store,
+      clockSkewSec,
+      maxLifetimeSec
+    }
+  };
+}
+async function verifyGrantProof(request) {
+  return verify(request, false);
+}
+async function verify(request, requireStore) {
+  const checked = normalizeRequest(request, requireStore);
+  if (!checked.ok) return failure3(checked.code, checked.reason);
+  const value = checked.value;
+  const token = parseToken(value.grant);
+  if (!token.ok) return failure3(token.code, token.reason);
+  const kid = token.header.kid;
+  if (value.keys.revoked?.includes(kid) === true) return failure3("GRANT_KEY_UNKNOWN", "the grant's key has been revoked");
+  if (!Object.hasOwn(value.keys.keys, kid)) return failure3("GRANT_KEY_UNKNOWN", "no trusted key has the grant's key id");
+  const publicKey = toPublicKey(value.keys.keys[kid]);
+  if (publicKey === void 0) return failure3("GRANT_REQUEST_INVALID", "the trusted key for the grant's key id is not an Ed25519 public key");
+  let signed = false;
+  try {
+    signed = verifySignature(null, token.signingInput, publicKey, token.signature);
+  } catch {
+    signed = false;
+  }
+  if (!signed) return failure3("GRANT_SIGNATURE_INVALID", "the grant's signature does not verify with its key");
+  const read = readClaims(token.payload);
+  if (!read.ok) return failure3(read.code, read.reason);
+  const claims = read.claims;
+  if (claims.aud !== value.audience) return failure3("GRANT_AUDIENCE_MISMATCH", "the grant is for another audience");
+  if (claims.consumer !== value.consumer) return failure3("GRANT_CONSUMER_MISMATCH", "the grant is for another consumer");
+  if (claims.capability !== value.capability) return failure3("GRANT_CAPABILITY_MISMATCH", "the grant is for another capability");
+  if (claims.account !== value.account) return failure3("GRANT_ACCOUNT_MISMATCH", "the grant is for another account");
+  if (JSON.stringify(claims.scope) !== JSON.stringify(value.scope)) return failure3("GRANT_SCOPE_MISMATCH", "the grant is for another scope");
+  if (claims.manifest !== value.manifest) return failure3("GRANT_MANIFEST_MISMATCH", "the grant is for another manifest");
+  if (claims.act !== value.act) return failure3("GRANT_ACTION_MISMATCH", "the grant is for another action");
+  if (claims.exp <= claims.iat || claims.exp - claims.iat > value.maxLifetimeSec) {
+    return failure3("GRANT_LIFETIME_INVALID", "the grant's lifetime is not positive and within the accepted maximum");
+  }
+  if (claims.iat > value.now + value.clockSkewSec) return failure3("GRANT_NOT_YET_VALID", "the grant is not valid yet");
+  if (claims.exp <= value.now) return failure3("GRANT_EXPIRED", "the grant has expired");
+  let digest;
+  try {
+    digest = digestInput(value.input);
+  } catch (error2) {
+    return failure3("GRANT_INPUT_INVALID", error2 instanceof Error ? error2.message : "the input is not canonical JSON");
+  }
+  if (digest !== claims.digest) return failure3("GRANT_DIGEST_MISMATCH", "the input is not the input the grant was signed for");
+  if (value.rule === "required") {
+    if (read.confirmation === "absent") return failure3("GRANT_CONFIRMATION_REQUIRED", "the grant carries no confirmation, and the action requires one");
+    if (read.confirmation !== "confirmed") return failure3("GRANT_CONFIRMATION_INVALID", "the grant's confirmation is not true");
+  } else if (read.confirmation === "invalid") {
+    return failure3("GRANT_CONFIRMATION_INVALID", "the grant's confirmation is neither absent nor true");
+  }
+  const verified = { ...claims, ...read.confirmation === "confirmed" ? { cfm: true } : {} };
+  if (requireStore) {
+    const store = value.store;
+    if (store === void 0) return failure3("GRANT_REQUEST_INVALID", "the request has no store");
+    let firstUse;
+    try {
+      firstUse = await store.consume(verified);
+    } catch {
+      return failure3("GRANT_STORE_UNAVAILABLE", "the grant store could not record the grant");
+    }
+    if (firstUse === false) return failure3("GRANT_REPLAYED", "the grant has already been used");
+    if (firstUse !== true) return failure3("GRANT_STORE_UNAVAILABLE", "the grant store answered something other than true or false");
+  }
+  return { ok: true, kid, claims: verified };
+}
+var init_verify = __esm({
+  "src/grant/verify.ts"() {
+    "use strict";
+    init_constants();
+    init_input();
+    init_text();
+    init_token();
+  }
+});
+
+// src/grant.ts
+var init_grant = __esm({
+  "src/grant.ts"() {
+    "use strict";
+    init_constants();
+    init_input();
+    init_token();
+    init_verify();
+  }
+});
+
+// src/internal/execution/host.ts
+function nonEmptyText2(value) {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 320 && ![...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+function hostPrincipalBinding(principal) {
+  if (principal === null || principal === void 0) return null;
+  const keep = ["actor", "agent", "onBehalfOf", "owner", "project", "projectRole", "grantId", "grantRev", "grants", "claimsVersion", "org", "plan", "app", "host"];
+  const copy = {};
+  for (const key of keep) {
+    const value = principal[key];
+    if (value === void 0) continue;
+    copy[key] = Array.isArray(value) ? [...value].map((entry) => ({ ...entry })).sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b))) : value;
+  }
+  return copy;
+}
+function immutableJson(value, what) {
+  try {
+    const text3 = canonicalJson(value);
+    const parsed = JSON.parse(text3);
+    const freeze = (item2) => {
+      if (Array.isArray(item2)) return Object.freeze(item2.map(freeze));
+      if (item2 !== null && typeof item2 === "object") {
+        for (const [key, held] of Object.entries(item2)) item2[key] = freeze(held);
+        return Object.freeze(item2);
+      }
+      return item2;
+    };
+    return { ok: true, value: freeze(parsed) };
+  } catch {
+    return { ok: false, problem: `${what} is not JSON` };
+  }
+}
+function boundedExpiry(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+function validateHostExecutionGrant(input) {
+  if (!plain11(input)) return { ok: false, problem: "the host execution grant is not an object" };
+  if (!nonEmptyText2(input["operationId"])) return { ok: false, problem: "the host execution grant has no authenticated stable operation id" };
+  if (!nonEmptyText2(input["package"])) return { ok: false, problem: "the host execution grant names no package" };
+  const principal = input["principal"];
+  if (!plain11(principal)) return { ok: false, problem: "the host execution grant has no authenticated principal" };
+  const actor = principal["actor"];
+  if (!plain11(actor) || !nonEmptyText2(actor["id"]) || typeof actor["kind"] !== "string" || !ACTOR_KINDS2.has(actor["kind"])) {
+    return { ok: false, problem: "the host execution principal has no real actor id and kind" };
+  }
+  if (!nonEmptyText2(input["credential"])) return { ok: false, problem: "the host execution grant has no credential binding" };
+  const policyVersion = input["policyVersion"];
+  if (!nonEmptyText2(policyVersion)) return { ok: false, problem: "the host execution grant has no policy revision" };
+  if (policyVersion === "access" || policyVersion.startsWith("access:")) {
+    return { ok: false, problem: "the host execution policy cannot be the plugin's access level" };
+  }
+  const authority = input["authority"];
+  if (!plain11(authority)) return { ok: false, problem: "the host execution grant has no authority binding" };
+  const authorityKeys = Object.keys(authority);
+  if (authorityKeys.length === 0 || authorityKeys.length === 1 && authorityKeys[0] === "access") {
+    return { ok: false, problem: "the host execution authority cannot be empty or access-only" };
+  }
+  if (!boundedExpiry(input["authorityExpiresAt"])) return { ok: false, problem: "the host execution grant has no authority expiry" };
+  if (input["actorExpiresAt"] !== void 0 && !boundedExpiry(input["actorExpiresAt"])) return { ok: false, problem: "the host execution actor expiry is not a time in milliseconds" };
+  if (input["credentialExpiresAt"] !== void 0 && !boundedExpiry(input["credentialExpiresAt"])) return { ok: false, problem: "the host execution credential expiry is not a time in milliseconds" };
+  const targets = input["targets"];
+  if (!plain11(targets) || Object.keys(targets).length === 0) return { ok: false, problem: "the host execution grant has no immutable targets" };
+  if (input["tenant"] !== void 0 && !nonEmptyText2(input["tenant"])) return { ok: false, problem: "the host execution tenant is not a non-empty binding" };
+  const ceiling = input["maxCostUsdMicros"];
+  if (ceiling !== void 0 && !(typeof ceiling === "number" && Number.isFinite(ceiling) && Number.isSafeInteger(ceiling) && ceiling >= 0)) {
+    return { ok: false, problem: "the host execution cost ceiling must be a non-negative whole number of USD micros" };
+  }
+  if (input["revoked"] !== void 0 && typeof input["revoked"] !== "boolean") return { ok: false, problem: "the host execution revocation flag is not a boolean" };
+  const normalPrincipal = immutableJson(hostPrincipalBinding(principal), "the host execution principal");
+  if (!normalPrincipal.ok) return { ok: false, problem: normalPrincipal.problem };
+  const normalAuthority = immutableJson(authority, "the host execution authority");
+  if (!normalAuthority.ok) return { ok: false, problem: normalAuthority.problem };
+  const normalTargets = immutableJson(targets, "the host execution targets");
+  if (!normalTargets.ok) return { ok: false, problem: normalTargets.problem };
+  const value = {
+    operationId: input["operationId"],
+    package: input["package"],
+    principal: normalPrincipal.value,
+    credential: input["credential"],
+    policyVersion,
+    authority: normalAuthority.value,
+    authorityExpiresAt: input["authorityExpiresAt"],
+    ...input["actorExpiresAt"] === void 0 ? {} : { actorExpiresAt: input["actorExpiresAt"] },
+    ...input["credentialExpiresAt"] === void 0 ? {} : { credentialExpiresAt: input["credentialExpiresAt"] },
+    targets: normalTargets.value,
+    ...input["tenant"] === void 0 ? {} : { tenant: input["tenant"] },
+    ...ceiling === void 0 ? {} : { maxCostUsdMicros: ceiling },
+    ...input["revoked"] === void 0 ? {} : { revoked: input["revoked"] }
+  };
+  return { ok: true, value: Object.freeze(value) };
+}
+function createHostExecution(provider) {
+  if (!plain11(provider) || typeof provider.authorize !== "function" || provider.journal === void 0) {
+    throw new Error("OPTIONS_INVALID: a host execution provider needs a durable journal and an authorize function. Next step: create it with openExecutionJournal and the host authority resolver.");
+  }
+  if (provider.measure !== void 0 && typeof provider.measure !== "function") {
+    throw new Error("OPTIONS_INVALID: the host measurement capability measure must be a function. Next step: supply trusted independent measurement for spending actions.");
+  }
+  if (provider.measurementAvailable !== void 0 && typeof provider.measurementAvailable !== "function") {
+    throw new Error("OPTIONS_INVALID: the host measurement capability measurementAvailable must be a function. Next step: supply a boolean preflight availability check for spending actions.");
+  }
+  const journal = provider.journal;
+  const authorize = provider.authorize.bind(provider);
+  const measure = provider.measure?.bind(provider);
+  const measurementAvailable = provider.measurementAvailable?.bind(provider);
+  return Object.freeze({
+    journal,
+    authorize,
+    ...measure === void 0 ? {} : { measure },
+    ...measurementAvailable === void 0 ? {} : { measurementAvailable }
+  });
+}
+function immutableHostInput(value) {
+  if (!plain11(value)) return Object.freeze({});
+  const parsed = JSON.parse(canonicalJson(value));
+  const freeze = (item2) => {
+    if (Array.isArray(item2)) return Object.freeze(item2.map(freeze));
+    if (item2 !== null && typeof item2 === "object") {
+      for (const [key, held] of Object.entries(item2)) item2[key] = freeze(held);
+      return Object.freeze(item2);
+    }
+    return item2;
+  };
+  return freeze(parsed);
+}
+async function authorizeHostExecution(provider, request) {
+  let grant;
+  try {
+    grant = await provider.authorize(request);
+  } catch {
+    return { ok: false, problem: "the host execution authority failed to answer" };
+  }
+  if (grant === void 0) return { ok: false, problem: "the host execution authority refused this call" };
+  return validateHostExecutionGrant(grant);
+}
+var ACTOR_KINDS2, plain11;
+var init_host2 = __esm({
+  "src/internal/execution/host.ts"() {
+    "use strict";
+    init_canonical();
+    ACTOR_KINDS2 = /* @__PURE__ */ new Set(["person", "agent", "service", "operator"]);
+    plain11 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+});
+
+// src/internal/execution/adapter.ts
+function errorWith(failureValue) {
+  return Object.assign(new Error(failureValue.message), { code: failureValue.code, next: failureValue.next });
+}
+function refusalToFailure(refusal2) {
+  return { code: refusal2.code, message: refusal2.message, next: refusal2.next, ...refusal2.retryAfterSec === void 0 ? {} : { retryAfterSec: refusal2.retryAfterSec } };
+}
+function guardedFail(journal, claim2, error2, dispatched) {
+  try {
+    const outcome = journal.fail(claim2, error2, { dispatched });
+    if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
+    return failure2("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  } catch {
+    return failure2("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  }
+}
+function stripStoredUsage(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  if (!Object.hasOwn(value, "usage")) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "usage") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function failureWhat(failureValue) {
+  return failureValue.message.replace(/^[A-Z_]+:\s*/, "").replace(/\.\s*Next step:[\s\S]*$/, "");
+}
+function boundedText(value) {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160);
+}
+function safeRelease(journal, reservation) {
+  try {
+    journal.release(reservation);
+  } catch {
+  }
+}
+function safeMarkUncertain(journal, claim2, failureValue) {
+  return guardedFail(journal, claim2, { code: failureValue.code, what: failureWhat(failureValue), next: failureValue.next }, true);
+}
+function postDispatchFailure(declared) {
+  return failure2("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT);
+}
+function postDispatchCompletedFailure(declared, completed) {
+  if (completed.code === "TOO_LARGE") {
+    const what2 = boundedText(completed.what ?? `${declared.id} answered over the execution result bound`);
+    const safeWhat2 = what2 === "" || /try again|retry/i.test(what2) ? `${declared.id} answered over the execution result bound` : what2;
+    return failure2("TOO_LARGE", safeWhat2, RECONCILIATION_NEXT);
+  }
+  if (completed.code === "UNAVAILABLE") return postDispatchFailure(declared);
+  const what = boundedText(completed.what ?? "");
+  const fallback = `${declared.id} was dispatched, but its outcome could not be confirmed`;
+  const safeWhat = what === "" || /try again|retry/i.test(what) ? fallback : what;
+  return failure2(completed.code, safeWhat, RECONCILIATION_NEXT);
+}
+function contextOf(binding) {
+  return {
+    package: binding.package,
+    ...binding.plugin === void 0 ? {} : { plugin: binding.plugin },
+    manifest: binding.manifest,
+    ...binding.action === void 0 ? {} : { action: binding.action },
+    ...binding.capability === void 0 ? {} : { capability: binding.capability },
+    previewMethod: binding.previewMethod,
+    commitMethod: binding.commitMethod,
+    consumer: binding.consumer,
+    account: binding.account,
+    principal: binding.principal,
+    ...binding.tenant === void 0 ? {} : { tenant: binding.tenant },
+    ...binding.credential === void 0 ? {} : { credential: binding.credential },
+    ...binding.policyVersion === void 0 ? {} : { policyVersion: binding.policyVersion },
+    authority: binding.authority ?? {},
+    targets: binding.targets ?? {},
+    effects: binding.effects,
+    ...binding.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: binding.maxCostUsdMicros },
+    ...binding.actorExpiresAt === void 0 ? {} : { actorExpiresAt: binding.actorExpiresAt },
+    ...binding.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: binding.credentialExpiresAt },
+    ...binding.authorityExpiresAt === void 0 ? {} : { authorityExpiresAt: binding.authorityExpiresAt },
+    ...binding.revoked === void 0 ? {} : { revoked: binding.revoked }
+  };
+}
+function bindingFromAuth(auth, installed, actionId, phase) {
+  const declared = findAction(installed.manifest, actionId);
+  if (declared === void 0) {
+    return { ok: false, failure: failure2("UNAVAILABLE", `${installed.package} ${installed.version} declares no act ${actionId}`, "Check the act id against the installed plugin's manifest.") };
+  }
+  if (typeof auth.consumer !== "string" || auth.consumer === "" || typeof auth.account !== "string" || auth.account === "") {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authenticated context names no consumer or account", "Authenticate the consumer and account before this action.") };
+  }
+  const checkedGrant = validateHostExecutionGrant({
+    operationId: auth.operationId,
+    package: auth.package,
+    principal: auth.principal,
+    credential: auth.credential,
+    policyVersion: auth.policyVersion,
+    authority: auth.authority,
+    authorityExpiresAt: auth.authorityExpiresAt,
+    ...auth.actorExpiresAt === void 0 ? {} : { actorExpiresAt: auth.actorExpiresAt },
+    ...auth.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: auth.credentialExpiresAt },
+    targets: auth.targets,
+    ...auth.tenant === void 0 ? {} : { tenant: auth.tenant },
+    ...auth.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: auth.maxCostUsdMicros },
+    ...auth.revoked === void 0 ? {} : { revoked: auth.revoked }
+  });
+  if (!checkedGrant.ok) {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", `the authenticated context is incomplete: ${checkedGrant.problem}`, "Authenticate the principal, credential, policy, authority expiry and immutable targets before this action.") };
+  }
+  const grant = checkedGrant.value;
+  if (declared.effects.includes("spend") && auth.maxCostUsdMicros === void 0) {
+    return { ok: false, failure: failure2("UNAVAILABLE", "the host cost ceiling is unknown; refusing this spending action", "Authenticate an exact USD micros cost ceiling in the host execution context before previewing or committing a spending action.") };
+  }
+  if (auth.package !== installed.package) {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authenticated package does not match the installed package", "Authenticate the installed package's own host context.") };
+  }
+  if (auth.manifest !== installed.hash) {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authenticated manifest does not match the installed manifest", "Ask the person to review and consent to the installed manifest.") };
+  }
+  if (auth.action !== declared.id) {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authenticated context is for another action", "Authenticate the action being previewed or committed.") };
+  }
+  if (phase === "preview" && auth.previewMethod !== void 0 && auth.previewMethod !== declared.preview) {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authenticated context is for another preview method", "Authenticate the action's preview method.") };
+  }
+  if ((phase === "commit" || phase === "status") && auth.commitMethod !== void 0 && auth.commitMethod !== declared.commit) {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authenticated context is for another commit method", "Authenticate the action's commit method.") };
+  }
+  if (auth.revoked === true && phase !== "status") {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authority for this action has been revoked", "Ask the person to review and confirm the action again.") };
+  }
+  const effects = auth.effects ?? declared.effects;
+  if (!sameEffects(effects, declared.effects)) {
+    return { ok: false, failure: failure2("PERMISSION_DENIED", "the authenticated effects do not match the declared action", "Authenticate the action's declared effects.") };
+  }
+  const plugin2 = auth.plugin ?? installed.manifest.plugin.name;
+  const binding = {
+    operationId: grant.operationId,
+    package: grant.package,
+    plugin: plugin2,
+    manifest: auth.manifest,
+    action: declared.id,
+    capability: auth.capability ?? `${installed.manifest.plugin.name}.${declared.commit}`,
+    previewMethod: auth.previewMethod ?? declared.preview,
+    commitMethod: auth.commitMethod ?? declared.commit,
+    consumer: auth.consumer,
+    account: auth.account,
+    principal: hostPrincipalBinding(grant.principal),
+    ...grant.tenant === void 0 ? {} : { tenant: grant.tenant },
+    credential: grant.credential,
+    policyVersion: grant.policyVersion,
+    authority: grant.authority,
+    targets: grant.targets,
+    effects: [...effects],
+    ...grant.actorExpiresAt === void 0 ? {} : { actorExpiresAt: grant.actorExpiresAt },
+    ...grant.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: grant.credentialExpiresAt },
+    authorityExpiresAt: grant.authorityExpiresAt,
+    ...auth.revoked === void 0 ? {} : { revoked: auth.revoked }
+  };
+  return { ok: true, binding: { ...binding, ...grant.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: grant.maxCostUsdMicros } } };
+}
+function sameEffects(left, right) {
+  return left.length === right.length && [...left].sort().join("\0") === [...right].sort().join("\0");
+}
+function authenticatedFromHostExecution(input, request) {
+  const checked = validateHostExecutionGrant(input);
+  if (!checked.ok) return void 0;
+  const grant = checked.value;
+  const declared = findAction(request.installed.manifest, request.action);
+  if (declared === void 0) return void 0;
+  return {
+    operationId: grant.operationId,
+    package: grant.package,
+    plugin: request.installed.manifest.plugin.name,
+    manifest: request.installed.hash,
+    action: declared.id,
+    capability: `${request.installed.manifest.plugin.name}.${declared.commit}`,
+    previewMethod: declared.preview,
+    commitMethod: declared.commit,
+    consumer: request.consumer,
+    account: request.account,
+    principal: hostPrincipalBinding(grant.principal),
+    ...grant.tenant === void 0 ? {} : { tenant: grant.tenant },
+    credential: grant.credential,
+    policyVersion: grant.policyVersion,
+    authority: grant.authority,
+    targets: grant.targets,
+    effects: [...declared.effects],
+    ...grant.actorExpiresAt === void 0 ? {} : { actorExpiresAt: grant.actorExpiresAt },
+    ...grant.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: grant.credentialExpiresAt },
+    authorityExpiresAt: grant.authorityExpiresAt,
+    ...grant.maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros: grant.maxCostUsdMicros },
+    ...grant.revoked === void 0 ? {} : { revoked: grant.revoked }
+  };
+}
+function authMatchesRequest(auth, request) {
+  if (request.sessionID !== void 0 && auth.operationId === request.sessionID) {
+    return failure2("PERMISSION_DENIED", "the authenticated operation id must be distinct from the session id", "Authenticate a stable operation id independent of the transport session.");
+  }
+  if (request.consumer !== void 0 && auth.consumer !== request.consumer) {
+    return failure2("PERMISSION_DENIED", "the authenticated consumer does not match this call", "Use the consumer the host authenticated.");
+  }
+  if (request.account !== void 0 && auth.account !== request.account) {
+    return failure2("ACCOUNT_MISMATCH", "the authenticated account does not match this call", "Use the account the host authenticated.");
+  }
+  return void 0;
+}
+function publicPreviewOf(preview) {
+  return {
+    method: preview.method,
+    ...preview.output === void 0 ? {} : { output: preview.output },
+    ...preview.reaches === void 0 ? {} : { reaches: preview.reaches },
+    ...preview.changes === void 0 ? {} : { changes: preview.changes },
+    ...preview.cost === void 0 ? {} : { cost: preview.cost },
+    trust: preview.trust
+  };
+}
+function answerFromStored(result) {
+  if (result !== null && typeof result === "object" && !Array.isArray(result)) {
+    const record3 = result;
+    if (record3["trust"] === "untrusted" && Object.hasOwn(record3, "output")) return stripStoredUsage(structuredClone(record3));
+  }
+  return { trust: "untrusted", output: result };
+}
+async function verifyToken(request, installed, auth, planId) {
+  const declared = findAction(installed.manifest, request.action);
+  if (declared === void 0) return { ok: false, failure: failure2("UNAVAILABLE", `${installed.package} declares no act ${request.action}`, "Check the act id against the installed manifest.") };
+  const now = request.grants.now?.() ?? Date.now() / 1e3;
+  const outcome = await verifyGrantProof({
+    grant: request.grantToken ?? "",
+    input: { planId },
+    act: declared.id,
+    actions: { [declared.id]: confirmationRule(installed.manifest, declared.commit) },
+    keys: request.grants.keys,
+    audience: request.grants.audience ?? auth.package,
+    consumer: request.consumer,
+    capability: `${installed.manifest.plugin.name}.${declared.commit}`,
+    account: request.grant.account,
+    manifest: installed.hash,
+    now,
+    ...request.grants.clockSkewSec === void 0 ? {} : { clockSkewSec: request.grants.clockSkewSec },
+    ...request.grants.maxLifetimeSec === void 0 ? {} : { maxLifetimeSec: request.grants.maxLifetimeSec }
+  });
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      failure: failure2("GRANT_INVALID", outcome.reason, "Ask the host to issue a fresh single-use action grant for this plan.")
+    };
+  }
+  return { ok: true, claims: outcome.claims };
+}
+async function executeAct(host2, request) {
+  if (typeof host2.authenticate !== "function") {
+    return {
+      ok: false,
+      failure: failure2("PERMISSION_DENIED", "the host has no authenticated context source, so the action route is disabled", "Connect a verified server-side authority before running actions.")
+    };
+  }
+  const { installed, action: action2, grant, consumer, phase, journal } = request;
+  const declared = findAction(installed.manifest, action2);
+  if (declared === void 0) {
+    return { ok: false, failure: failure2("UNAVAILABLE", `${installed.package} ${installed.version} declares no act ${action2}`, "Check the act id against the installed plugin's manifest.") };
+  }
+  if (isDeniedMethod(installed.manifest, declared.preview) || isDeniedMethod(installed.manifest, declared.commit)) {
+    return {
+      ok: false,
+      failure: failure2("PERMISSION_DENIED", `${declared.id} is off under the plugin's access setting`, "Enable the action's methods under the plugin's access setting before approving it.")
+    };
+  }
+  if (declared.effects.includes("spend") && typeof host2.measure !== "function") {
+    return {
+      ok: false,
+      failure: failure2("UNAVAILABLE", "the trusted host measurement capability is unavailable for this spending action", "Install an independent authenticated host measurement capability before previewing or committing spending actions.")
+    };
+  }
+  if (phase === "preview") {
+    let authenticated;
+    let actualInput = immutableHostInput(request.input ?? {});
+    const wrapped2 = {
+      openSession: host2.openSession.bind(host2),
+      ...host2.status === void 0 ? {} : { status: host2.status.bind(host2) },
+      async call(call) {
+        const callInput = immutableHostInput(call.input);
+        actualInput = callInput;
+        const authRequest = {
+          phase: "preview",
+          package: call.package,
+          action: action2,
+          method: call.method,
+          sessionID: call.sessionID,
+          consumer,
+          account: grant.account,
+          input: callInput
+        };
+        const auth = await host2.authenticate(authRequest);
+        if (auth === void 0) {
+          throw errorWith(failure2("PERMISSION_DENIED", "the host could not authenticate this preview session", "Sign in with a verified principal before previewing."));
+        }
+        const mismatch = authMatchesRequest(auth, { consumer, account: grant.account, sessionID: call.sessionID });
+        if (mismatch !== void 0) throw errorWith(mismatch);
+        const checked = bindingFromAuth(auth, installed, action2, "preview");
+        if (!checked.ok) throw errorWith(checked.failure);
+        const delivered = await host2.call(call);
+        const freshAuth = await host2.authenticate(authRequest);
+        if (freshAuth === void 0) {
+          throw errorWith(failure2("PERMISSION_DENIED", "the host could not reauthenticate this preview after approval", "Sign in with a verified principal before previewing."));
+        }
+        const freshMismatch = authMatchesRequest(freshAuth, { consumer, account: grant.account, sessionID: call.sessionID });
+        if (freshMismatch !== void 0) throw errorWith(freshMismatch);
+        const rechecked = bindingFromAuth(freshAuth, installed, action2, "preview");
+        if (!rechecked.ok) throw errorWith(rechecked.failure);
+        if (canonicalJson(rechecked.binding) !== canonicalJson(checked.binding)) {
+          throw errorWith(failure2("PLAN_INVALID", "the host execution authority changed after preview approval; a new review is required", "Preview the action again and ask the person to confirm the new authority."));
+        }
+        authenticated = freshAuth;
+        return delivered;
+      }
+    };
+    const outcome2 = await act(wrapped2, request);
+    if (outcome2.ok && outcome2.phase === "preview") {
+      if (authenticated === void 0) {
+        return { ok: false, failure: failure2("PERMISSION_DENIED", "the preview did not carry a fresh authenticated context", "Authenticate the preview session.") };
+      }
+      const checked = bindingFromAuth(authenticated, installed, action2, "preview");
+      if (!checked.ok) return { ok: false, failure: checked.failure };
+      const plan = publicPreviewOf(outcome2.preview);
+      const recorded = journal.joinPlan({
+        ...checked.binding,
+        planId: outcome2.preview.planId,
+        input: actualInput,
+        plan
+      }, { owner: "host" });
+      if (!recorded.ok) return { ok: false, failure: refusalToFailure(recorded) };
+      return outcome2;
+    }
+    return outcome2;
+  }
+  const requestedPlanId = typeof request.planId === "string" && request.planId !== "" ? request.planId : void 0;
+  const planOwner = requestedPlanId === void 0 ? void 0 : journal.planOwner(requestedPlanId);
+  const delegated = planOwner === "door";
+  let reservation;
+  let claim2;
+  let replay = false;
+  let dispatched = false;
+  let storedReplay;
+  const wrapped = {
+    openSession: host2.openSession.bind(host2),
+    ...host2.status === void 0 ? {} : { status: host2.status.bind(host2) },
+    async call(call) {
+      const callInput = immutableHostInput(call.input);
+      const planId = typeof call.input["planId"] === "string" ? call.input["planId"] : "";
+      const authRequest = {
+        phase: "commit",
+        package: call.package,
+        action: action2,
+        method: call.method,
+        sessionID: call.sessionID,
+        consumer: call.consumer,
+        account: grant.account,
+        input: callInput,
+        ...planId === "" ? {} : { planId }
+      };
+      const auth = await host2.authenticate(authRequest);
+      if (auth === void 0) {
+        const denied = failure2("PERMISSION_DENIED", "the host could not authenticate this commit session", "Re-authenticate before committing; a preview session cannot authorise a commit.");
+        throw errorWith(denied);
+      }
+      const mismatch = authMatchesRequest(auth, { consumer: call.consumer, account: grant.account, sessionID: call.sessionID });
+      if (mismatch !== void 0) throw errorWith(mismatch);
+      const checked = bindingFromAuth(auth, installed, action2, "commit");
+      if (!checked.ok) throw errorWith(checked.failure);
+      if (planId === "") {
+        const invalid2 = failure2("PLAN_INVALID", "the commit carries no planId", "Pass the planId the preview answered.");
+        throw errorWith(invalid2);
+      }
+      const reauthenticate = async () => {
+        const freshAuth = await host2.authenticate(authRequest);
+        if (freshAuth === void 0) {
+          throw errorWith(failure2("PERMISSION_DENIED", "the host could not reauthenticate this commit after approval", "Re-authenticate before committing; a preview session cannot authorise a commit."));
+        }
+        const freshMismatch = authMatchesRequest(freshAuth, { consumer: call.consumer, account: grant.account, sessionID: call.sessionID });
+        if (freshMismatch !== void 0) throw errorWith(freshMismatch);
+        const rechecked = bindingFromAuth(freshAuth, installed, action2, "commit");
+        if (!rechecked.ok) throw errorWith(rechecked.failure);
+        if (canonicalJson(rechecked.binding) !== canonicalJson(checked.binding)) {
+          throw errorWith(failure2("PLAN_INVALID", "the host execution authority changed after approval; a new review is required", "Preview the action again and ask the person to confirm the new authority."));
+        }
+      };
+      const context = contextOf(checked.binding);
+      if (delegated) {
+        const checkedPlan = journal.check(planId, context);
+        if (!checkedPlan.ok) throw errorWith(refusalToFailure(checkedPlan));
+        const verified2 = await verifyToken(request, installed, auth, planId);
+        if (!verified2.ok) throw errorWith(verified2.failure);
+        await reauthenticate();
+        return host2.call(call);
+      }
+      const reserved = journal.reserve(planId, context);
+      if (!reserved.ok) {
+        throw errorWith(refusalToFailure(reserved));
+      }
+      reservation = reserved.reservation;
+      const verified = await verifyToken(request, installed, auth, planId);
+      if (!verified.ok) {
+        safeRelease(journal, reservation);
+        reservation = void 0;
+        throw errorWith(verified.failure);
+      }
+      try {
+        await reauthenticate();
+      } catch (error2) {
+        safeRelease(journal, reservation);
+        reservation = void 0;
+        throw error2;
+      }
+      const claimed = journal.claim(reservation, { grant: verified.claims });
+      if (!claimed.ok) {
+        safeRelease(journal, reservation);
+        reservation = void 0;
+        throw errorWith(refusalToFailure(claimed));
+      }
+      if (claimed.kind === "replayed") {
+        replay = true;
+        storedReplay = claimed.result;
+        return answerFromStored(claimed.result);
+      }
+      claim2 = claimed.claim;
+      let began;
+      try {
+        let measurementAvailable;
+        if (checked.binding.effects.includes("spend")) {
+          const request2 = journal.measurementRequest(claim2, "preflight");
+          measurementAvailable = request2.ok ? (await checkHostMeasurementAvailable(host2, request2.request)).ok : false;
+        }
+        began = journal.beginDispatch(claim2, measurementAvailable === void 0 ? {} : { measurementAvailable });
+      } catch {
+        const failedClaim = claim2;
+        claim2 = void 0;
+        const refused2 = guardedFail(journal, failedClaim, { code: "UNAVAILABLE", what: "the action dispatch could not begin; nothing ran", next: "Preview again and ask the person to confirm the new plan." }, false);
+        throw errorWith(refused2 ?? failure2("UNAVAILABLE", "the action dispatch could not begin; nothing ran", "Preview again and ask the person to confirm the new plan."));
+      }
+      if (!began.ok) {
+        const failedClaim = claim2;
+        claim2 = void 0;
+        const refused2 = guardedFail(journal, failedClaim, { code: began.code, what: began.what, next: began.next }, false);
+        throw errorWith(refused2 ?? refusalToFailure(began));
+      }
+      dispatched = true;
+      try {
+        return await host2.call(call);
+      } catch (error2) {
+        if (claim2 !== void 0) {
+          const failedClaim = claim2;
+          claim2 = void 0;
+          const uncertain = postDispatchFailure(declared);
+          const persisted = safeMarkUncertain(journal, failedClaim, uncertain);
+          throw errorWith(persisted ?? uncertain);
+        }
+        throw error2;
+      }
+    }
+  };
+  const outcome = await act(wrapped, request);
+  if (delegated) return outcome;
+  if (outcome.ok && outcome.phase === "commit") {
+    if (replay) return { ok: true, phase: "commit", result: answerOfActAnswer(answerFromStored(storedReplay)) };
+    if (claim2 !== void 0) {
+      const completedClaim = claim2;
+      let completed;
+      try {
+        let measurement;
+        if (declared.effects.includes("spend")) {
+          const request2 = journal.measurementRequest(completedClaim, "result");
+          if (request2.ok) {
+            const measured = await measureHostExecution(host2, request2.request);
+            if (measured.ok) measurement = measured.measurement;
+          }
+        }
+        completed = journal.complete(completedClaim, outcome.result, measurement === void 0 ? {} : { measurement });
+      } catch {
+        claim2 = void 0;
+        const uncertain = postDispatchFailure(declared);
+        const persisted = safeMarkUncertain(journal, completedClaim, uncertain);
+        return { ok: false, failure: persisted ?? uncertain };
+      }
+      claim2 = void 0;
+      if (!completed.ok) {
+        const uncertain = postDispatchCompletedFailure(declared, completed);
+        const persisted = safeMarkUncertain(journal, completedClaim, uncertain);
+        return { ok: false, failure: persisted ?? uncertain };
+      }
+    }
+    return outcome;
+  }
+  if (!outcome.ok) {
+    if (claim2 !== void 0) {
+      const failedClaim = claim2;
+      claim2 = void 0;
+      if (dispatched) {
+        const uncertain = postDispatchCompletedFailure(declared, outcome.failure);
+        const persisted = safeMarkUncertain(journal, failedClaim, uncertain);
+        return { ok: false, failure: persisted ?? uncertain };
+      }
+      const refused2 = guardedFail(journal, failedClaim, { code: outcome.failure.code, what: failureWhat(outcome.failure), next: outcome.failure.next }, false);
+      if (refused2 !== void 0) return { ok: false, failure: refused2 };
+      return outcome;
+    }
+    if (reservation !== void 0 && !replay) {
+      safeRelease(journal, reservation);
+    }
+  }
+  return outcome;
+}
+function answerOfActAnswer(answer) {
+  return {
+    trust: "untrusted",
+    output: answer["output"],
+    ...answer["reaches"] === void 0 ? {} : { reaches: answer["reaches"] },
+    ...answer["changes"] === void 0 ? {} : { changes: answer["changes"] },
+    ...answer["cost"] === void 0 ? {} : { cost: answer["cost"] },
+    ...answer["account"] === void 0 ? {} : { account: answer["account"] }
+  };
+}
+async function executionStatus(host2, request) {
+  if (typeof host2.authenticate !== "function") {
+    return {
+      ok: false,
+      code: "PERMISSION_DENIED",
+      what: "the host has no authenticated context source, so status lookup is disabled",
+      next: "Connect a verified server-side authority before looking up an execution.",
+      message: "PERMISSION_DENIED: the host has no authenticated context source, so status lookup is disabled. Next step: Connect a verified server-side authority before looking up an execution."
+    };
+  }
+  const declared = findAction(request.installed.manifest, request.action);
+  if (declared === void 0) {
+    return {
+      ok: false,
+      code: "UNAVAILABLE",
+      what: `${request.installed.package} declares no act ${request.action}`,
+      next: "Check the act id against the installed manifest.",
+      message: `UNAVAILABLE: ${request.installed.package} declares no act ${request.action}. Next step: Check the act id against the installed manifest.`
+    };
+  }
+  const auth = await host2.authenticate({
+    phase: "status",
+    package: request.installed.package,
+    action: request.action,
+    method: declared.commit,
+    ...request.consumer === void 0 ? {} : { consumer: request.consumer },
+    input: immutableHostInput({ planId: request.planId }),
+    planId: request.planId
+  });
+  const refused2 = (code, what, next) => {
+    const built = failure2(code, what, next);
+    return { ok: false, code: built.code, what, next: built.next, message: built.message };
+  };
+  if (auth === void 0) return refused2("PERMISSION_DENIED", "the host could not authenticate this status lookup", "Sign in with the principal that started the execution.");
+  const mismatch = authMatchesRequest(auth, { consumer: request.consumer });
+  if (mismatch !== void 0) return refused2("PERMISSION_DENIED", mismatch.message, mismatch.next);
+  const checked = bindingFromAuth(auth, request.installed, request.action, "status");
+  if (!checked.ok) return refused2(checked.failure.code === "PERMISSION_DENIED" ? "PERMISSION_DENIED" : "UNAVAILABLE", checked.failure.message, checked.failure.next);
+  return request.journal.status(request.planId, contextOf(checked.binding));
+}
+var init_adapter = __esm({
+  "src/internal/execution/adapter.ts"() {
+    "use strict";
+    init_act();
+    init_manifest();
+    init_grant();
+    init_failure();
+    init_host2();
+    init_measurement();
+    init_canonical();
+    init_journal();
+  }
+});
+
+// src/execution.ts
+var execution_exports = {};
+__export(execution_exports, {
+  DEFAULT_TOMBSTONE_MS: () => DEFAULT_TOMBSTONE_MS,
+  EXECUTION_AUTHORITY_SOURCES: () => EXECUTION_AUTHORITY_SOURCES,
+  EXECUTION_EFFECTS: () => EXECUTION_EFFECTS,
+  EXECUTION_STATES: () => EXECUTION_STATES,
+  PLAN_ID_BYTES: () => PLAN_ID_BYTES,
+  PLAN_MAX_BYTES: () => PLAN_MAX_BYTES,
+  PLAN_TTL_MS: () => PLAN_TTL_MS,
+  RESULT_MAX_BYTES: () => RESULT_MAX_BYTES,
+  authenticatedFromHostExecution: () => authenticatedFromHostExecution,
+  checkEffects: () => checkEffects,
+  confirmationRule: () => confirmationRule,
+  createHostExecution: () => createHostExecution,
+  defaultExecutionPath: () => defaultExecutionPath,
+  digestValue: () => digestValue,
+  effectsForMethod: () => effectsForMethod,
+  executeAct: () => executeAct,
+  executionStatus: () => executionStatus,
+  mintPlanId: () => mintPlanId,
+  openExecutionJournal: () => openExecutionJournal,
+  parseCostBoundMicros: () => parseCostBoundMicros,
+  parseHostCostCeiling: () => parseHostCostCeiling,
+  parseMeasuredAmountMicros: () => parseMeasuredAmountMicros,
+  parseSpendCostBound: () => parseSpendCostBound,
+  parseUnknownUnitCost: () => parseUnknownUnitCost,
+  previewDigestOf: () => previewDigestOf
+});
+var init_execution = __esm({
+  "src/execution.ts"() {
+    "use strict";
+    init_data_path();
+    init_cost2();
+    init_journal();
+    init_adapter();
+    init_host2();
+  }
+});
+
+// src/bus/definition.ts
+function isPluginName(value) {
+  return typeof value === "string" && PLUGIN_NAME2.test(value);
+}
+function assertPluginName(name) {
+  if (isPluginName(name)) return;
+  const shown = typeof name === "string" ? `"${name}"` : typeof name;
+  throw new Error(`bus: ${shown} is not a plugin name. Next step: use 1 to 31 lowercase letters or digits, with no hyphen (contract \xA73).`);
+}
+function capabilityPattern(name) {
+  return `^${name}\\.${CAPABILITY_SEGMENT}(?:\\.${CAPABILITY_SEGMENT})*$`;
+}
+var BUS_EVENTS2, BUS_STATES, REASON_MAX2, PLUGIN_NAME2, CAPABILITY_SEGMENT;
+var init_definition2 = __esm({
+  "src/bus/definition.ts"() {
+    "use strict";
+    BUS_EVENTS2 = ["changed", "status", "account"];
+    BUS_STATES = ["ready", "needs_sign_in", "error"];
+    REASON_MAX2 = 160;
+    PLUGIN_NAME2 = /^[a-z0-9]{1,31}$/;
+    CAPABILITY_SEGMENT = "[a-z][a-z0-9-]*";
+  }
+});
+
+// src/bus/data.ts
+function serialise(value) {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return void 0;
+  }
+}
+function holdsSecret(text3) {
+  return secretKinds(text3).length > 0;
+}
+var init_data = __esm({
+  "src/bus/data.ts"() {
+    "use strict";
+    init_secrets();
+  }
+});
+
+// src/bus/schema.ts
+function validatorsFor(name) {
+  const capability = new RegExp(capabilityPattern(name));
+  const changed = object({
+    capability: string2().refine((value) => capability.test(value), { error: `must be this plugin's capability id, ${name}.<capability>` }),
+    account: string2().min(1).max(32).refine((value) => ACCOUNT.test(value), { error: ACCOUNT_EXPECTATION }),
+    reason: string2().min(1, { error: "must not be empty" }).max(REASON_MAX2, { error: `must be at most ${REASON_MAX2} characters` }).refine((value) => ONE_LINE_RE.test(value), { error: `must be 1 to ${REASON_MAX2} characters on one line` })
+  }).strict();
+  const status = object({ state: _enum([...BUS_STATES]) }).strict();
+  const account = object({ account: string2().min(1).max(32).refine((value) => ACCOUNT.test(value), { error: ACCOUNT_EXPECTATION }), state: _enum([...BUS_STATES]) }).strict();
+  return {
+    changed: validator("bus.changed", changed),
+    status: validator("bus.status", status),
+    account: validator("bus.account", account)
+  };
+}
+function busValidators(name) {
+  assertPluginName(name);
+  const existing = cache.get(name);
+  if (existing !== void 0) return existing;
+  const built = validatorsFor(name);
+  cache.set(name, built);
+  return built;
+}
+function schemaOf(validator2) {
+  const schema = validator2.jsonSchema();
+  if (schema["type"] !== "object" || schema["additionalProperties"] !== false) {
+    throw new Error("bus: an event schema must be a closed object");
+  }
+  return schema;
+}
+function busEvents(name) {
+  const validators = busValidators(name);
+  return {
+    changed: { schema: schemaOf(validators.changed) },
+    status: { schema: schemaOf(validators.status) },
+    account: { schema: schemaOf(validators.account) }
+  };
+}
+function checkBusData(name, event, value) {
+  if (!BUS_EVENTS2.includes(event)) {
+    return { ok: false, problems: ["event: must be one of changed, status, account"] };
+  }
+  const checked = busValidators(name)[event].check(value);
+  return checked.ok ? { ok: true, value: checked.value } : checked;
+}
+var ACCOUNT, ONE_LINE_RE, ACCOUNT_EXPECTATION, cache;
+var init_schema3 = __esm({
+  "src/bus/schema.ts"() {
+    "use strict";
+    init_zod();
+    init_accounts();
+    init_validator();
+    init_definition2();
+    ACCOUNT = ALIAS_PATTERN;
+    ONE_LINE_RE = /^[^\r\n]+$/;
+    ACCOUNT_EXPECTATION = "must be an account alias: lowercase letters and digits, starting with a letter (contract \xA75)";
+    cache = /* @__PURE__ */ new Map();
+  }
+});
+
+// src/bus/reader.ts
+var init_reader = __esm({
+  "src/bus/reader.ts"() {
+    "use strict";
+    init_data();
+    init_definition2();
+    init_schema3();
+  }
+});
+
+// src/bus.ts
+var init_bus = __esm({
+  "src/bus.ts"() {
+    "use strict";
+    init_definition2();
+    init_reader();
+    init_schema3();
+  }
+});
+
+// src/register/errors.ts
+function carried(code, details) {
+  if (code !== "SCOPE_MISSING") return {};
+  const account = typeof details.account === "string" && details.account !== "" ? details.account : void 0;
+  const shortfall = shortfallOf(details.shortfall);
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+}
+function refusal(code, what, next, details = {}) {
+  const clean = what.replace(/[.\s]+$/, "");
+  return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) };
+}
+function declined(what) {
+  return refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP);
+}
+function refuse2(code, what, next, details = {}) {
+  throw new RegisterError(refusal(code, what, next, details));
+}
+function refusalOf(error2) {
+  if (error2 instanceof RegisterError) return error2.refusal;
+  if (!plain12(error2) && !(error2 instanceof Error)) return void 0;
+  const record3 = error2;
+  const data = plain12(record3["data"]) ? record3["data"] : {};
+  const message = typeof record3["message"] === "string" ? record3["message"] : String(error2);
+  const raw = [record3["code"], data["code"], /^([A-Z][A-Z0-9_]*):/.exec(message)?.[1]].find((code2) => typeof code2 === "string");
+  if (raw === void 0) return void 0;
+  const code = errorCodeOf(raw);
+  if (code === void 0) return void 0;
+  const next = typeof record3["next"] === "string" ? record3["next"] : typeof data["next"] === "string" ? data["next"] : void 0;
+  const fromMessage = /^[A-Z][A-Z0-9_]*:\s*([^]*?)(?:\.\s*Next step:\s*([^]*))?$/.exec(message.split(/\r?\n/, 1)[0] ?? "");
+  const what = typeof record3["what"] === "string" ? record3["what"] : fromMessage?.[1] ?? message.replace(/^[A-Z][A-Z0-9_]*:\s*/, "");
+  const step = next ?? fromMessage?.[2];
+  if (step === void 0 || step.trim() === "") return void 0;
+  const account = typeof data["account"] === "string" ? data["account"] : typeof record3["account"] === "string" ? record3["account"] : void 0;
+  const shortfall = shortfallOf(data["shortfall"] ?? record3["shortfall"]);
+  return refusal(code, redactReason(what), redactReason(step), { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } });
+}
+function permissionRefusal(error2, what) {
+  const own2 = refusalOf(error2);
+  if (own2) return own2;
+  const message = (error2 instanceof Error ? error2.message.split(/\r?\n/, 1)[0] : String(error2)) ?? String(error2);
+  return declined(`${what} was refused: ${redactReason(message)}`);
+}
+function attachInputProblem(target, problem) {
+  inputProblems.set(target, problem);
+  return target;
+}
+function inputProblemOf(target) {
+  return inputProblems.get(target);
+}
+function withFrictionNudge(target, options = {}) {
+  if (target.code !== "INPUT_INVALID") return target;
+  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
+  if (target.next.includes(nudge)) return target;
+  const trimmedNext = target.next.trimEnd();
+  const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
+  const next = `${trimmedNext}${separator}${nudge}`;
+  const updated = refusal(
+    target.code,
+    target.what,
+    next,
+    target.account === void 0 && target.shortfall === void 0 ? {} : { account: target.account, shortfall: target.shortfall }
+  );
+  const problem = inputProblems.get(target);
+  if (problem !== void 0) inputProblems.set(updated, problem);
+  return updated;
+}
+function reasonOf(error2) {
+  return redactReason(error2 instanceof Error ? error2.message : String(error2));
+}
+var RegisterError, DECLINED_NEXT_STEP, plain12, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
+var init_errors3 = __esm({
+  "src/register/errors.ts"() {
+    "use strict";
+    init_accounts();
+    init_events();
+    init_shortfall();
+    RegisterError = class extends Error {
+      refusal;
+      constructor(refusal2) {
+        super(refusal2.message);
+        this.name = "RegisterError";
+        this.refusal = refusal2;
+      }
+    };
+    DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
+    plain12 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    inputProblems = /* @__PURE__ */ new WeakMap();
+    FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
+    FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
+  }
+});
+
+// src/register/assertions.ts
+async function rejectPendingAsk(context, call) {
+  const list2 = context.permission.list;
+  const reply = context.permission.reply;
+  if (list2 === void 0 || reply === void 0) return;
+  try {
+    const pending = await list2({ sessionID: call.sessionID });
+    const ask = pending.find((request) => request.source?.id === call.id);
+    if (ask !== void 0) await reply({ sessionID: call.sessionID, requestID: ask.id, decision: "reject", message: "The call was cancelled." });
+  } catch {
+  }
+}
+function resourcesFor(entry, account) {
+  const operations = entry.item.operations ?? [];
+  return operations.length === 0 ? [`${account}:*`] : operations.map((operation) => `${account}:${operation}`);
+}
+function callEffect(name, entry, account, rules) {
+  const action2 = methodAction(name, entry.name);
+  let effect = evaluate(rules, action2, "*");
+  for (const resource of resourcesFor(entry, account)) {
+    const found = evaluate(rules, action2, resource);
+    if (found === "deny") return "deny";
+    if (found === "ask") effect = "ask";
+  }
+  return effect;
+}
+function summaryText(value) {
+  const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (secretKinds(clean).length > 0) return "[redacted]";
+  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+}
+function safeKey(key) {
+  return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
+}
+function sanitizeNested(value, depth) {
+  if (typeof value === "string") return summaryText(value);
+  if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]";
+  if (typeof value === "boolean" || value === null) return value;
+  if (depth >= 3) return "[bounded]";
+  if (Array.isArray(value)) return value.slice(0, 4).map((item2) => sanitizeNested(item2, depth + 1));
+  if (typeof value === "object" && value !== null) {
+    const out = {};
+    let count = 0;
+    for (const [key, held] of Object.entries(value)) {
+      if (count >= 6) break;
+      if (key === "__proto__" || key === "constructor" || key === "prototype" || held === void 0) continue;
+      const clean = safeKey(key);
+      if (clean === "") continue;
+      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1);
+      count += 1;
+    }
+    return out;
+  }
+  return "[unbounded]";
+}
+function summaryValue(value) {
+  const safe = sanitizeNested(value, 0);
+  if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
+  try {
+    const text3 = JSON.stringify(safe);
+    if (text3 === void 0) return "[unbounded]";
+    if (secretKinds(text3).length > 0) return "[redacted]";
+    return text3.length <= SUMMARY_TEXT ? text3 : `${text3.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+  } catch {
+    return "[unbounded]";
+  }
+}
+function permissionInputSummary(input, options = {}) {
+  const summary = {};
+  const add = (key, value) => {
+    if (Object.keys(summary).length >= SUMMARY_KEYS) return;
+    if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+    const cleanKey = safeKey(key);
+    if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
+      summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]";
+      return;
+    }
+    summary[cleanKey] = summaryValue(value);
+  };
+  if (options.account !== void 0) add("account", options.account);
+  for (const [key, value] of Object.entries(input)) {
+    if (key === "account" || key === "intent" || value === void 0) continue;
+    add(key, value);
+  }
+  if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
+    const plan = options.plan;
+    const cost2 = plan["cost"];
+    if (cost2 !== void 0) add("cost", spendCostSummary(cost2) ?? cost2);
+    const changes = plan["changes"];
+    if (Array.isArray(changes) && changes.length > 0) add("changes", changes.slice(0, 3));
+  }
+  return summary;
+}
+function safeMetadata(metadata) {
+  if (metadata === void 0) return {};
+  const copy = {};
+  for (const [key, value] of Object.entries(metadata)) {
+    if (value === void 0 || key === "required" || key === "input" || key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    copy[key] = value;
+  }
+  return copy;
+}
+async function gate(context, name, entry, call, account, options) {
+  const cancelled = () => new RegisterError(refusal("UNAVAILABLE", "the call was cancelled while its permission ask was pending", "Retry the call."));
+  const signal = call.signal;
+  if (signal?.aborted) throw cancelled();
+  const forced = options.forced === true;
+  const metadata = forced ? { ...safeMetadata(options.metadata), required: true, input: options.input ?? {} } : options.metadata === void 0 ? void 0 : safeMetadata(options.metadata);
+  const pending = context.permission.assert({
+    sessionID: call.sessionID,
+    ...call.agent === void 0 ? {} : { agent: call.agent },
+    action: methodAction(name, entry.name),
+    resources: resourcesFor(entry, account),
+    // A forced question never offers a saved answer; a normal tool-door ask saves only this method's account pattern.
+    ...options.save && !forced ? { save: [`${account}:*`] } : {},
+    ...metadata === void 0 ? {} : { metadata },
+    ...options.source === void 0 ? {} : { source: options.source }
+  });
+  pending.catch(() => void 0);
+  if (signal === void 0) {
+    await pending;
+    return;
+  }
+  let onAbort;
+  try {
+    await Promise.race([
+      pending,
+      new Promise((_, reject3) => {
+        onAbort = () => reject3(cancelled());
+        signal.addEventListener("abort", onAbort, { once: true });
+      })
+    ]);
+  } catch (error2) {
+    if (signal.aborted) await rejectPendingAsk(context, call);
+    throw error2;
+  } finally {
+    if (onAbort !== void 0) signal.removeEventListener("abort", onAbort);
+  }
+}
+var SUMMARY_KEYS, SUMMARY_TEXT, SENSITIVE_KEY;
+var init_assertions = __esm({
+  "src/register/assertions.ts"() {
+    "use strict";
+    init_access();
+    init_errors3();
+    init_secrets();
+    init_cost2();
+    SUMMARY_KEYS = 8;
+    SUMMARY_TEXT = 160;
+    SENSITIVE_KEY = /secret|token|password|credential/i;
+  }
+});
+
+// src/register/validate.ts
+function codecOf(schema) {
+  try {
+    return { ok: true, codec: fromJSONSchema(schema) };
+  } catch (error2) {
+    return { ok: false, problem: error2 instanceof Error ? error2.message : String(error2) };
+  }
+}
+function inputSchemaProblems(schema) {
+  if (!plain13(schema)) return ["the input schema must be an object"];
+  if (schema["type"] !== "object") return ['the input schema must have type: "object"'];
+  const support = jsonSchemaSupportProblems(schema);
+  if (support.length > 0) return support.map((problem) => `the input schema is not a JSON Schema this package can check: ${problem}`);
+  const codec2 = codecOf(schema);
+  return codec2.ok ? [] : [`the input schema is not a JSON Schema this package can check: ${codec2.problem}`];
+}
+function outputSchemaProblems(schema) {
+  if (!plain13(schema)) return ["the output schema must be an object"];
+  const support = jsonSchemaSupportProblems(schema);
+  if (support.length > 0) return support.map((problem) => `the output schema is not a JSON Schema this package can check: ${problem}`);
+  const codec2 = codecOf(schema);
+  return codec2.ok ? [] : [`the output schema is not a JSON Schema this package can check: ${codec2.problem}`];
+}
+function exactIssueList(issues) {
+  return issues.length > 0 ? issues : [INVALID_VALUE_ISSUE];
+}
+function exactProblem(issues) {
+  const list2 = exactIssueList(issues);
+  const first = list2[0];
+  const pointer = first.path.length === 0 ? "/" : `/${first.path.map((segment) => escapePathSegment(String(segment))).join("/")}`;
+  const redacted = Math.max(...list2.map((issue2) => issue2.redactedKeys ?? 0));
+  return {
+    ok: false,
+    problems: list2.map((issue2) => issue2.problem),
+    problem: {
+      code: first.code,
+      path: pointer,
+      count: list2.length,
+      ...redacted > 0 ? { unknownKeyCount: Math.min(UNKNOWN_KEYS_LIMIT, redacted) } : {}
+    }
+  };
+}
+function validate2(schema, value) {
+  const exact = jsonSchemaNumberEvaluation(schema, value);
+  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) {
+    return { ok: false, problems: exactIssueList(exact.issues).map((issue2) => issue2.problem) };
+  }
+  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value };
+  const codec2 = codecOf(schema);
+  if (!codec2.ok) return { ok: false, problems: [`the schema is not a JSON Schema this package can check: ${codec2.problem}`] };
+  const result = codec2.codec.safeParse(value);
+  if (result.success) return { ok: true, value: result.data };
+  return { ok: false, problems: problemsOf(result.error) };
+}
+function escapePathSegment(segment) {
+  return segment.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+function resolvePointer(root, pointer) {
+  if (!pointer.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of pointer.slice(2).split("/")) {
+    if (!plain13(current)) return void 0;
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return plain13(current) ? current : void 0;
+}
+function expandSchemas(root, schemas, seen = /* @__PURE__ */ new Set()) {
+  const out = [];
+  for (const schema of schemas) {
+    if (seen.has(schema)) continue;
+    seen.add(schema);
+    if (typeof schema["$ref"] === "string") {
+      const target = resolvePointer(root, schema["$ref"]);
+      if (target !== void 0) out.push(...expandSchemas(root, [target], seen));
+    }
+    let hasComposite = false;
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = schema[key];
+      if (!Array.isArray(branches)) continue;
+      hasComposite = true;
+      const subSchemas = branches.filter(plain13);
+      out.push(...expandSchemas(root, subSchemas, seen));
+    }
+    if (!hasComposite || plain13(schema["properties"]) || plain13(schema["items"]) || Array.isArray(schema["prefixItems"])) {
+      out.push(schema);
+    }
+  }
+  return out;
+}
+function stepDeclaredProperty(root, current, key) {
+  const next = [];
+  for (const schema of expandSchemas(root, current)) {
+    const props = schema["properties"];
+    if (plain13(props) && Object.hasOwn(props, key)) {
+      const child = props[key];
+      if (plain13(child)) next.push(child);
+    }
+  }
+  return next;
+}
+function stepArrayIndex(root, current, index) {
+  let matched = false;
+  const next = [];
+  for (const schema of expandSchemas(root, current)) {
+    const isArray = schema["type"] === "array" || Array.isArray(schema["type"]) && schema["type"].includes("array") || plain13(schema["items"]) || Array.isArray(schema["prefixItems"]);
+    if (!isArray) continue;
+    matched = true;
+    const prefix = schema["prefixItems"];
+    if (Array.isArray(prefix) && index >= 0 && index < prefix.length && plain13(prefix[index])) {
+      next.push(prefix[index]);
+    } else if (plain13(schema["items"])) {
+      next.push(schema["items"]);
+    }
+  }
+  return { matched, next };
+}
+function extractInputProblem(schema, issues) {
+  let unknownKeyCount = 0;
+  const addUnknown = (_raw) => {
+    if (unknownKeyCount < UNKNOWN_KEYS_LIMIT) unknownKeyCount += 1;
+  };
+  let firstPath = "/";
+  for (let i = 0; i < issues.length; i += 1) {
+    const issue2 = issues[i];
+    const safeSegments = [];
+    let current = [schema];
+    let stopped = false;
+    for (const segment of issue2.path) {
+      if (typeof segment === "number") {
+        const stepped = stepArrayIndex(schema, current, segment);
+        if (!stepped.matched) {
+          stopped = true;
+          break;
+        }
+        safeSegments.push(String(segment));
+        current = stepped.next;
+        continue;
+      }
+      if (typeof segment === "string") {
+        const next = stepDeclaredProperty(schema, current, segment);
+        if (next.length === 0) {
+          addUnknown(segment);
+          stopped = true;
+          break;
+        }
+        safeSegments.push(escapePathSegment(segment));
+        current = next;
+        continue;
+      }
+      stopped = true;
+      break;
+    }
+    if (!stopped && issue2.code === "unrecognized_keys" && "keys" in issue2 && Array.isArray(issue2.keys)) {
+      for (const key of issue2.keys) {
+        if (typeof key === "string") addUnknown(key);
+      }
+    }
+    if (i === 0) {
+      firstPath = safeSegments.length === 0 ? "/" : `/${safeSegments.join("/")}`;
+    }
+  }
+  const rawCode = issues[0]?.code ?? "invalid_value";
+  const code = KNOWN_PROBLEM_CODES.has(rawCode) ? rawCode : "invalid_value";
+  return {
+    code,
+    path: firstPath,
+    count: Math.max(1, issues.length),
+    ...unknownKeyCount === 0 ? {} : { unknownKeyCount }
+  };
+}
+function validateWithDetails(schema, value) {
+  const exact = jsonSchemaNumberEvaluation(schema, value);
+  if (exact.checked && (exact.issues.length > 0 || !exact.valid)) return exactProblem(exact.issues);
+  if (exact.checked && exactSchemaEvaluatorSupported(schema)) return { ok: true, value };
+  const codec2 = codecOf(schema);
+  if (!codec2.ok) {
+    return {
+      ok: false,
+      problems: [`the schema is not a JSON Schema this package can check: ${codec2.problem}`],
+      problem: { code: "invalid_value", path: "/", count: 1 }
+    };
+  }
+  const result = codec2.codec.safeParse(value);
+  if (result.success) return { ok: true, value: result.data };
+  return {
+    ok: false,
+    problems: problemsOf(result.error),
+    problem: extractInputProblem(schema, result.error.issues)
+  };
+}
+function validatePlanAnswer(value) {
+  if (plain13(value) && Object.hasOwn(value, "planId")) {
+    return { ok: false, problems: ["a plan handler must not answer a planId; the register mints it and adds it to the plan"] };
+  }
+  const result = planAnswer.safeParse(value);
+  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error) };
+}
+function validateCommitInput(value) {
+  const result = commit.safeParse(value);
+  return result.success ? { ok: true, value: result.data } : { ok: false, problems: problemsOf(result.error), problem: extractInputProblem(COMMIT_INPUT, result.error.issues) };
+}
+function toolInputSchema(item2, handlerInput) {
+  if (item2.commits !== void 0) return COMMIT_INPUT;
+  const base = handlerInput;
+  const properties = plain13(base["properties"]) ? { ...base["properties"] } : {};
+  const required2 = Array.isArray(base["required"]) ? [...base["required"]] : [];
+  const declaresAccount = Object.hasOwn(properties, "account") || required2.includes("account");
+  if (item2.accounts === "optional") {
+    if (declaresAccount) throw new Error("register: a method with accounts: optional gets account from the register; remove it from the handler's input schema");
+    properties["account"] = { type: "string", description: "The account alias, such as work; omit it when the plugin has one account." };
+  } else if (declaresAccount) {
+    throw new Error("register: a method with accounts: none cannot take an account; remove account from the handler's input schema");
+  }
+  const declaresIntent = Object.hasOwn(properties, "intent") || required2.includes("intent");
+  if (item2.intent === true) {
+    if (declaresIntent) throw new Error("register: a method with intent: true gets intent from the register; remove it from the handler's input schema");
+    properties["intent"] = { type: "string", minLength: 1, maxLength: 200, description: "Short statement of the goal for this escape-hatch call." };
+  }
+  return { ...base, type: "object", properties, ...required2.length === 0 ? {} : { required: required2 } };
+}
+var PLAN_OUTPUT, COMMIT_INPUT, reach, planAnswer, commit, plain13, INVALID_VALUE_ISSUE, KNOWN_PROBLEM_CODES, UNKNOWN_KEYS_LIMIT;
+var init_validate2 = __esm({
+  "src/register/validate.ts"() {
+    "use strict";
+    init_zod();
+    init_validator();
+    PLAN_OUTPUT = {
+      type: "object",
+      properties: {
+        planId: { type: "string", minLength: 1 },
+        method: { type: "string", minLength: 1 },
+        output: {},
+        reaches: {
+          type: "array",
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: { id: { type: "string", minLength: 1, maxLength: 320 }, label: { type: "string", maxLength: 200 } },
+            required: ["id"],
+            additionalProperties: false
+          }
+        },
+        changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
+        cost: {},
+        trust: { type: "string", enum: ["untrusted"] }
+      },
+      required: ["planId", "method"],
+      additionalProperties: false
+    };
+    COMMIT_INPUT = {
+      type: "object",
+      properties: { planId: { type: "string", minLength: 1 } },
+      required: ["planId"],
+      additionalProperties: false
+    };
+    reach = strictObject({ id: string2().min(1).max(320), label: string2().max(200).optional() });
+    planAnswer = looseObject({
+      method: string2().min(1),
+      output: unknown().optional(),
+      reaches: array(reach).max(20).optional(),
+      changes: array(string2().min(1).max(500)).max(20).optional(),
+      cost: unknown().optional(),
+      trust: literal("untrusted").optional()
+    });
+    commit = strictObject({ planId: string2().min(1) });
+    plain13 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    INVALID_VALUE_ISSUE = {
+      code: "invalid_value",
+      path: [],
+      message: "does not satisfy the schema",
+      problem: "the value: does not satisfy the schema"
+    };
+    KNOWN_PROBLEM_CODES = /* @__PURE__ */ new Set([
+      "invalid_type",
+      "too_big",
+      "too_small",
+      "invalid_format",
+      "not_multiple_of",
+      "unrecognized_keys",
+      "invalid_union",
+      "invalid_key",
+      "invalid_element",
+      "invalid_value",
+      "custom"
+    ]);
+    UNKNOWN_KEYS_LIMIT = 20;
+  }
+});
+
+// src/register/handlers.ts
+function methodEntries(manifest, handlers) {
+  const entries = [];
+  for (const [name, item2] of Object.entries(manifest.methods)) {
+    if (name.startsWith("mcp:")) {
+      if (Object.hasOwn(handlers, name)) {
+        refuse2("OPTIONS_INVALID", `${manifest.plugin.name} declares ${name} as a pass-through MCP method but gives it a handler`, "Leave pass-through MCP tools to the MCP server; register only the plugin's own methods.");
+      }
+      continue;
+    }
+    const handler = Object.hasOwn(handlers, name) ? handlers[name] : void 0;
+    if (handler === void 0) {
+      refuse2("UNAVAILABLE", `${manifest.plugin.name}.${name} is declared but has no handler`, `Add the ${name} handler to register's handler table, or remove ${name} from the manifest's methods.`);
+    }
+    const commit2 = item2.plans === true ? Object.entries(manifest.methods).filter(([heldName, held]) => !heldName.startsWith("mcp:") && held.commits === name).map(([heldName]) => heldName) : [];
+    if (item2.plans === true && commit2.length !== 1) {
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${name} is a plan but ${commit2.length === 0 ? "no method commits it" : "more than one method commits it"}`, "Declare exactly one method with commits naming this plan.");
+    }
+    entries.push({ name, item: item2, handler, ...shapes(manifest.plugin.name, name, item2, handler), ...commit2.length === 1 ? { commit: commit2[0] } : {} });
+  }
+  for (const name of Object.keys(handlers)) {
+    if (!Object.hasOwn(manifest.methods, name)) {
+      refuse2("UNAVAILABLE", `${manifest.plugin.name} has a handler for ${name}, which the manifest does not declare`, `Declare ${name} in the manifest's methods, or remove its handler.`);
+    }
+  }
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  const previewOwners = /* @__PURE__ */ new Map();
+  const commitOwners = /* @__PURE__ */ new Map();
+  for (const action2 of manifest.actions) {
+    const preview = byName.get(action2.preview);
+    const commit2 = byName.get(action2.commit);
+    if (preview === void 0 || commit2 === void 0) {
+      const missing = preview === void 0 ? action2.preview : action2.commit;
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${action2.id} references ${missing}, which is not a callable plugin method with a handler`, "Declare the preview and commit methods and give each a handler.");
+    }
+    if (preview.item.class !== "read" || preview.item.plans !== true) {
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${action2.id}'s preview ${action2.preview} must be a read method with plans: true`, `Declare ${action2.preview} as class read with plans: true.`);
+    }
+    if (commit2.item.commits !== action2.preview) {
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${action2.id}'s commit ${action2.commit} must declare commits: "${action2.preview}"`, `Declare ${action2.commit} with commits naming the action's preview.`);
+    }
+    if (commit2.item.class === "read") {
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${action2.id}'s commit ${action2.commit} must not be class read`, `Class ${action2.commit} by what it does.`);
+    }
+    if (preview.commit !== action2.commit) {
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${action2.id}'s preview ${action2.preview} is committed by ${preview.commit ?? "no method"}, not ${action2.commit}`, `Give the preview one commit method, ${action2.commit}.`);
+    }
+    const previewOwner = previewOwners.get(action2.preview);
+    if (previewOwner !== void 0) {
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${action2.preview} is the preview of both ${previewOwner} and ${action2.id}`, "Give each action its own preview method.");
+    }
+    previewOwners.set(action2.preview, action2.id);
+    const commitOwner = commitOwners.get(action2.commit);
+    if (commitOwner !== void 0) {
+      refuse2("OPTIONS_INVALID", `${manifest.plugin.name}.${action2.commit} is the commit of both ${commitOwner} and ${action2.id}`, "Give each action its own commit method.");
+    }
+    commitOwners.set(action2.commit, action2.id);
+  }
+  return entries;
+}
+function shapes(name, method, item2, handler) {
+  const inputProblems2 = item2.commits === void 0 ? inputSchemaProblems(handler.input) : [];
+  if (inputProblems2.length > 0) {
+    refuse2("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems2.join("; ")}`, "Give the handler a JSON Schema object for its input.");
+  }
+  const outputProblems = outputSchemaProblems(handler.output);
+  if (outputProblems.length > 0) {
+    refuse2("OPTIONS_INVALID", `${name}.${method}'s output schema is not usable: ${outputProblems.join("; ")}`, "Give the handler a JSON Schema object for its answer.");
+  }
+  try {
+    return { input: toolInputSchema(item2, handler.input), output: item2.plans === true ? PLAN_OUTPUT : handler.output };
+  } catch (error2) {
+    refuse2("OPTIONS_INVALID", `${name}.${method}: ${error2 instanceof Error ? error2.message : String(error2)}`, "Fix the handler's schema.");
+  }
+}
+var init_handlers = __esm({
+  "src/register/handlers.ts"() {
+    "use strict";
+    init_errors3();
+    init_validate2();
+  }
+});
+
+// src/register/method-allowance.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+function runWithMethodAllowance(scope2, run2) {
+  return scopeStorage.run(scope2, run2);
+}
+function currentMethodAllowance() {
+  return scopeStorage.getStore();
+}
+function methodAllowanceCovers(scope2, call) {
+  if (scope2 === void 0) return false;
+  if (typeof call.sessionID === "string" && call.sessionID !== scope2.sessionID) return false;
+  if (typeof call.agent === "string" && call.agent !== scope2.agent) return false;
+  return true;
+}
+var scopeStorage;
+var init_method_allowance = __esm({
+  "src/register/method-allowance.ts"() {
+    "use strict";
+    scopeStorage = new AsyncLocalStorage();
+  }
+});
+
+// src/register/invoke.ts
+function stripReportedUsage(value) {
+  if (!plain14(value) || !Object.hasOwn(value, "usage")) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "usage") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function guardedExecutionFail(execution, claim2, error2, dispatched) {
+  try {
+    const outcome = execution.fail(claim2, error2, { dispatched });
+    if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
+    return refusal("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  } catch {
+    return refusal("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  }
+}
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false) {
+  return {
+    name: manifest.plugin.name,
+    manifest,
+    hash: manifestHash(manifest),
+    entries: methodEntries(manifest, handlers),
+    accounts,
+    execution,
+    executionPackage,
+    hostExecution,
+    authenticateInvocation,
+    access,
+    agents,
+    telemetry,
+    telemetryWiring,
+    options,
+    localMachine,
+    integration,
+    principal,
+    hostTools,
+    consecutiveInputInvalid: /* @__PURE__ */ new Map(),
+    freshAsks: /* @__PURE__ */ new Set(),
+    freshAskScopes: /* @__PURE__ */ new Map(),
+    grantedCalls: /* @__PURE__ */ new Set()
+  };
+}
+function freshAskScopeKey(sessionID, action2, resources) {
+  return `${sessionID}\0${action2}\0${[...resources].sort().join("\0")}`;
+}
+function holdFreshAskScope(environment, key) {
+  environment.freshAskScopes.set(key, (environment.freshAskScopes.get(key) ?? 0) + 1);
+}
+function releaseFreshAskScope(environment, key) {
+  const count = environment.freshAskScopes.get(key);
+  if (count === void 0) return;
+  if (count <= 1) environment.freshAskScopes.delete(key);
+  else environment.freshAskScopes.set(key, count - 1);
+}
+async function hostOffersTool(environment, tool) {
+  if (environment.hostTools === void 0) return false;
+  try {
+    const entries = await environment.hostTools();
+    return entries.some((entry) => {
+      const id = typeof entry.id === "string" ? entry.id : void 0;
+      const name = typeof entry.name === "string" ? entry.name : void 0;
+      return [id, name].some((value) => value === tool || value === `tools.${tool}` || value !== void 0 && value.endsWith(`_${tool}`));
+    });
+  } catch {
+    return false;
+  }
+}
+async function recordCallOutcome(environment, sessionID, method, failure4) {
+  if (sessionID === "" || sessionID === "unknown") return failure4;
+  const key = `${sessionID}\0${method}`;
+  if (failure4 === void 0 || failure4.code !== "INPUT_INVALID") {
+    environment.consecutiveInputInvalid.delete(key);
+    return failure4;
+  }
+  const next = (environment.consecutiveInputInvalid.get(key) ?? 0) + 1;
+  if (!environment.consecutiveInputInvalid.has(key) && environment.consecutiveInputInvalid.size >= INPUT_INVALID_TRACK_LIMIT) {
+    const oldest = environment.consecutiveInputInvalid.keys().next().value;
+    if (oldest !== void 0) environment.consecutiveInputInvalid.delete(oldest);
+  }
+  environment.consecutiveInputInvalid.set(key, next);
+  if (next < 2) return failure4;
+  return withFrictionNudge(failure4, { hostOffersReportFriction: await hostOffersTool(environment, "report_friction") });
+}
+async function resolveHostPrincipal(environment, input) {
+  if (environment.principal === void 0) return void 0;
+  return typeof environment.principal === "function" ? await environment.principal(input) : environment.principal;
+}
+function checkedInput(entry, raw) {
+  if (!plain14(raw)) {
+    throw new RegisterError(
+      attachInputProblem(refusal("INPUT_INVALID", `${entry.name} takes an object as its input`, "Pass the input its schema describes."), {
+        code: "invalid_type",
+        path: "/",
+        count: 1
+      })
+    );
+  }
+  const input = { ...raw };
+  const account = input["account"];
+  if (entry.item.commits !== void 0) {
+    if (Object.hasOwn(input, "account")) {
+      throw new RegisterError(
+        attachInputProblem(refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }; the grant names the account`, "Remove account from the commit input."), {
+          code: "unrecognized_keys",
+          path: "/",
+          count: 1,
+          unknownKeyCount: 1
+        })
+      );
+    }
+    const checked2 = validateCommitInput(input);
+    if (!checked2.ok) {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("PLAN_INVALID", `${entry.name} commits a plan and takes only { planId }: ${checked2.problems.join("; ")}`, "Call the planning method, then pass the planId it answers."),
+          checked2.problem
+        )
+      );
+    }
+    return { input: checked2.value, account: void 0 };
+  }
+  if (Object.hasOwn(input, "account")) {
+    if (entry.item.accounts !== "optional") {
+      throw new RegisterError(
+        attachInputProblem(
+          refusal("INPUT_INVALID", `${entry.name} takes no account`, "Remove account from the input; only a method declared accounts: optional takes one."),
+          { code: "unrecognized_keys", path: "/", count: 1, unknownKeyCount: 1 }
+        )
+      );
+    }
+    delete input["account"];
+  }
+  const checked = validateWithDetails(entry.input, input);
+  if (!checked.ok) {
+    throw new RegisterError(
+      attachInputProblem(
+        refusal("INPUT_INVALID", `${entry.name}'s input breaks its schema: ${checked.problems.join("; ")}`, "Pass only the input the method's schema describes."),
+        checked.problem
+      )
+    );
+  }
+  const parsed = { ...checked.value };
+  let intent;
+  if (entry.item.intent === true && typeof parsed["intent"] === "string") {
+    intent = parsed["intent"];
+    delete parsed["intent"];
+  }
+  return { input: parsed, account, ...intent === void 0 ? {} : { intent } };
+}
+function refusedFromExecution(execution) {
+  return refusal(execution.code, execution.what, execution.next, {
+    ...execution.account === void 0 ? {} : { account: execution.account },
+    ...execution.shortfall === void 0 ? {} : { shortfall: execution.shortfall }
+  });
+}
+function actionForEntry(manifest, entry) {
+  if (entry.item.commits !== void 0) {
+    const byCommit = manifest.actions.find((action2) => action2.commit === entry.name && action2.preview === entry.item.commits);
+    if (byCommit !== void 0) return byCommit;
+  }
+  if (entry.item.plans === true && entry.commit !== void 0) {
+    return manifest.actions.find((action2) => action2.preview === entry.name && action2.commit === entry.commit);
+  }
+  return manifest.actions.find((action2) => action2.commit === entry.name);
+}
+function bindingFor(environment, entry, account, authorization, authority) {
+  const action2 = actionForEntry(environment.manifest, entry);
+  const commitMethod = entry.item.plans === true ? entry.commit ?? entry.name : entry.name;
+  const previewMethod = entry.item.commits !== void 0 ? entry.item.commits : entry.name;
+  const effects = action2 !== void 0 ? [...action2.effects] : [...effectsForMethod(environment.manifest, commitMethod)];
+  if ("authoritySource" in authority && authority.authoritySource === "plugin-local") {
+    return {
+      authoritySource: "plugin-local",
+      package: environment.executionPackage,
+      plugin: environment.name,
+      manifest: environment.hash,
+      ...action2 === void 0 ? {} : { action: action2.id },
+      capability: `${environment.name}.${commitMethod}`,
+      previewMethod,
+      commitMethod,
+      consumer: authorization.consumer,
+      account,
+      // Without a host execution authority, the plugin names no verified principal or grant.
+      principal: null,
+      effects
+    };
+  }
+  const host2 = authority;
+  let maxCostUsdMicros;
+  if (effects.includes("spend") || host2.maxCostUsdMicros !== void 0) {
+    const ceiling = parseHostCostCeiling(host2.maxCostUsdMicros);
+    if (!ceiling.ok) {
+      throw new RegisterError(refusal(ceiling.code, `${environment.name}.${entry.name} cannot run because ${ceiling.what}`, ceiling.next));
+    }
+    maxCostUsdMicros = ceiling.micros;
+  }
+  if (effects.includes("spend") && typeof environment.hostExecution?.measure !== "function") {
+    throw new RegisterError(
+      refusal(
+        "UNAVAILABLE",
+        `${environment.name}.${entry.name} has no trusted host measurement capability for this spending action`,
+        "Install a host execution provider with independent trusted measurement before previewing or committing spending actions."
+      )
+    );
+  }
+  return {
+    authoritySource: "host",
+    operationId: host2.operationId,
+    package: host2.package,
+    plugin: environment.name,
+    manifest: environment.hash,
+    ...action2 === void 0 ? {} : { action: action2.id },
+    capability: `${environment.name}.${commitMethod}`,
+    previewMethod,
+    commitMethod,
+    consumer: authorization.consumer,
+    account,
+    principal: hostPrincipalBinding(host2.principal),
+    ...host2.tenant === void 0 ? {} : { tenant: host2.tenant },
+    credential: host2.credential,
+    policyVersion: host2.policyVersion,
+    authority: host2.authority,
+    targets: host2.targets,
+    effects,
+    ...maxCostUsdMicros === void 0 ? {} : { maxCostUsdMicros },
+    ...host2.actorExpiresAt === void 0 ? {} : { actorExpiresAt: host2.actorExpiresAt },
+    ...host2.credentialExpiresAt === void 0 ? {} : { credentialExpiresAt: host2.credentialExpiresAt },
+    authorityExpiresAt: host2.authorityExpiresAt,
+    ...host2.revoked === true ? { revoked: true } : {}
+  };
+}
+async function resolveHostExecutionGrant(environment, entry, account, authorization, execution) {
+  if (environment.hostExecution === void 0) {
+    return { authoritySource: "plugin-local", package: environment.executionPackage, plugin: environment.name, manifest: environment.hash };
+  }
+  const action2 = actionForEntry(environment.manifest, entry)?.id;
+  const phase = entry.item.plans === true ? "preview" : entry.item.commits !== void 0 ? "commit" : "direct";
+  const request = {
+    phase,
+    package: environment.executionPackage,
+    plugin: environment.name,
+    manifest: environment.hash,
+    method: entry.name,
+    ...action2 === void 0 ? {} : { action: action2 },
+    account,
+    consumer: authorization.consumer,
+    sessionID: authorization.sessionID,
+    agent: authorization.agent,
+    messageID: authorization.messageID,
+    door: authorization.door,
+    input: execution.input,
+    ...execution.planId === void 0 ? {} : { planId: execution.planId }
+  };
+  const checked = await authorizeHostExecution(environment.hostExecution, request);
+  if (!checked.ok) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} has no usable host execution authority: ${checked.problem}`,
+        "Authenticate a real principal, credential, policy, authority expiry and immutable targets through the host execution provider."
+      )
+    );
+  }
+  if (checked.value.revoked === true) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} host execution authority has been revoked`,
+        "Ask the host for fresh authority and ask the person to confirm a new plan or operation."
+      )
+    );
+  }
+  if (checked.value.package !== environment.executionPackage) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} host execution authority names another package`,
+        "Install the provider with this plugin's registered execution package."
+      )
+    );
+  }
+  if (checked.value.operationId === authorization.sessionID || checked.value.operationId === authorization.messageID) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} host execution operation id must be distinct from the session and message ids`,
+        "Have the trusted host authenticate a stable operation id independent of the transport session."
+      )
+    );
+  }
+  if (authorization.principal !== void 0) {
+    if (canonicalJson(hostPrincipalBinding(authorization.principal)) !== canonicalJson(hostPrincipalBinding(checked.value.principal))) {
+      throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} host execution principal does not match the host-asserted principal`, "Use one authoritative host principal for the call and its execution grant."));
+    }
+  }
+  return checked.value;
+}
+async function prepareCall(environment, entry, raw, authorization, forceExecutionBinding = false) {
+  let executionInput;
+  try {
+    executionInput = immutableHostInput(raw);
+  } catch {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name} takes a JSON object as its input`, "Pass the input its schema describes."));
+  }
+  const { input, account, intent } = checkedInput(entry, raw);
+  if (entry.item.commits !== void 0) {
+    const planId = typeof input["planId"] === "string" ? input["planId"] : "";
+    const storedAccount = environment.execution.accountOf(planId);
+    if (storedAccount === void 0) {
+      throw new RegisterError(refusal("PLAN_INVALID", `there is no plan '${planId}'; plan again and commit with the planId it answers`, "Plan again, then commit with the planId it answers."));
+    }
+    if (environment.execution.planOwner(planId) !== "door") {
+      throw new RegisterError(refusal("PLAN_INVALID", `the plan '${planId}' is owned by another execution route`, "Preview through this registered plugin so its door owns the plan and commit."));
+    }
+    const resolved2 = environment.accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(environment.accounts, { account: storedAccount });
+    if (!resolved2.ok) throw new RegisterError(refusal(resolved2.code, resolved2.what, resolved2.next));
+    const host2 = await resolveHostExecutionGrant(environment, entry, resolved2.alias, authorization, { input: executionInput, planId });
+    const binding = bindingFor(environment, entry, resolved2.alias, authorization, host2);
+    const plan = environment.execution.reserve(planId, binding);
+    if (!plan.ok) throw new RegisterError(refusedFromExecution(plan));
+    return {
+      input,
+      executionInput,
+      account: resolved2.alias,
+      reservation: plan.reservation,
+      plan: plan.reservation.plan,
+      planId,
+      executionBinding: binding,
+      ...plan.reservation.replay ? { replay: true } : {}
+    };
+  }
+  const resolved = entry.item.accounts === "optional" ? resolveAccount(environment.accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
+  if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
+  let executionBinding;
+  if (forceExecutionBinding || entry.item.plans === true || entry.item.class !== "read") {
+    const host2 = await resolveHostExecutionGrant(environment, entry, resolved.alias, authorization, { input: executionInput });
+    executionBinding = bindingFor(environment, entry, resolved.alias, authorization, host2);
+  }
+  return { input, executionInput, account: resolved.alias, ...intent === void 0 ? {} : { intent }, ...executionBinding === void 0 ? {} : { executionBinding } };
+}
+function normalizeOutput(entry, value) {
+  if (value === void 0) return null;
+  try {
+    const text3 = JSON.stringify(value);
+    if (text3 === void 0) throw new Error("not JSON");
+    return JSON.parse(text3);
+  } catch {
+    throw schemaViolationRefusal(`${entry.name} answered a value JSON cannot carry`);
+  }
+}
+function schemaViolationRefusal(what) {
+  const error2 = new RegisterError(refusal("SCHEMA_VIOLATION", what, "Report it to the plugin's maintainers."));
+  validationRefusals.add(error2);
+  return error2;
+}
+function checkedOutput(entry, value) {
+  const normalized = normalizeOutput(entry, value);
+  if (entry.item.plans === true) {
+    const plan = validatePlanAnswer(normalized);
+    if (!plan.ok) {
+      throw new RegisterError(
+        refusal("PLAN_INVALID", `${entry.name} must answer { method, output?, \u2026 } without a planId: ${plan.problems.join("; ")}`, "Answer the method that commits the plan and \xA78's preview fields; the register mints the planId.")
+      );
+    }
+    const method = plan.value["method"];
+    if (entry.commit !== void 0 && method !== entry.commit) {
+      throw new RegisterError(refusal("PLAN_INVALID", `${entry.name} answers ${method} as the method that commits it, but ${entry.commit} does`, `Answer method: "${entry.commit}".`));
+    }
+    return plan.value;
+  }
+  const checked = validate2(entry.output, normalized);
+  if (!checked.ok) throw schemaViolationRefusal(`${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`);
+  return checked.value;
+}
+function publicPlan(planId, answer) {
+  const value = { planId, method: answer["method"] };
+  for (const field of PLAN_FIELDS) if (Object.hasOwn(answer, field)) value[field] = answer[field];
+  return value;
+}
+function failureOf(entry, error2, secret) {
+  const own2 = refusalOf(error2);
+  if (own2 !== void 0) {
+    if (secret !== void 0 && secret !== "" && (own2.message.includes(secret) || own2.what.includes(secret) || own2.next.includes(secret))) {
+      const safeWhat = own2.what.split(secret).join("redacted");
+      const safeNext = own2.next.split(secret).join("redacted");
+      return refusal(own2.code, safeWhat, safeNext, own2.account === void 0 && own2.shortfall === void 0 ? void 0 : { account: own2.account, shortfall: own2.shortfall });
+    }
+    return own2;
+  }
+  let reason = reasonOf(error2);
+  if (secret !== void 0 && secret !== "" && reason.includes(secret)) reason = reason.split(secret).join("redacted");
+  return refusal("UNAVAILABLE", `${entry.name} failed: ${reason}`, "Try again; if it keeps failing, check the plugin's status.");
+}
+function boundedPostDispatchText(value, secret) {
+  let what = value;
+  if (secret !== void 0 && secret !== "") what = what.split(secret).join("redacted");
+  return what.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160);
+}
+function postDispatchFailure2(entry, error2, secret, completed) {
+  if (completed !== void 0) {
+    if (completed.code === "TOO_LARGE") {
+      const what = boundedPostDispatchText(completed.what, secret);
+      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} answered over the execution result bound` : what;
+      return refusal("TOO_LARGE", safeWhat, RECONCILIATION_NEXT);
+    }
+    if (completed.code !== "UNAVAILABLE") {
+      const what = boundedPostDispatchText(completed.what, secret);
+      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} was dispatched, but its outcome could not be confirmed` : what;
+      return refusal(completed.code, safeWhat, RECONCILIATION_NEXT);
+    }
+  }
+  if (completed === void 0 && error2 instanceof RegisterError && validationRefusals.has(error2)) {
+    const what = boundedPostDispatchText(error2.refusal.what, secret);
+    return refusal(error2.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT);
+  }
+  return refusal(
+    "UNAVAILABLE",
+    `${entry.name} was dispatched, but its outcome could not be confirmed`,
+    RECONCILIATION_NEXT
+  );
+}
+function containsSecretValue(value, secret) {
+  if (secret === "") return false;
+  try {
+    return JSON.stringify(value)?.includes(secret) ?? false;
+  } catch {
+    return false;
+  }
+}
+function attributionSatisfied(principal) {
+  if (principal === void 0) return false;
+  if (principal.onBehalfOf !== void 0 && principal.onBehalfOf !== null && principal.onBehalfOf.id.trim() !== "") return true;
+  return principal.actor?.kind === "person" && typeof principal.actor.id === "string" && principal.actor.id.trim() !== "";
+}
+function credentialRefusal(problem) {
+  const stripped = problem.replace(/^NEEDS_SIGN_IN:\s*/, "");
+  const nextMatch = /\.\s*Next step:\s*(.+)$/s.exec(stripped);
+  const what = (nextMatch ? stripped.slice(0, nextMatch.index) : stripped).replace(/\.$/, "");
+  const next = nextMatch?.[1] ?? "Supply the account credential and try again.";
+  return refusal("NEEDS_SIGN_IN", what, next);
+}
+async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims) {
+  if (prepared.executionBinding !== void 0 && prepared.executionBinding.authoritySource !== "plugin-local") {
+    try {
+      const freshHost = await resolveHostExecutionGrant(environment, entry, prepared.account, authorization, {
+        input: prepared.executionInput ?? immutableHostInput(prepared.input),
+        ...prepared.planId === void 0 ? {} : { planId: prepared.planId }
+      });
+      const freshBinding = bindingFor(environment, entry, prepared.account, authorization, freshHost);
+      if (canonicalJson(freshBinding) !== canonicalJson(prepared.executionBinding)) {
+        throw new RegisterError(
+          refusal(
+            "PLAN_INVALID",
+            `${environment.name}.${entry.name}'s host execution authority changed after approval; a new review is required`,
+            "Preview the action again and ask the person to confirm the new authority."
+          )
+        );
+      }
+    } catch (error2) {
+      if (prepared.reservation !== void 0) {
+        try {
+          environment.execution.release(prepared.reservation);
+        } catch {
+        }
+      }
+      throw error2;
+    }
+  }
+  if (prepared.reservation === void 0 && grantClaims !== void 0 && prepared.executionBinding?.effects.includes("spend")) {
+    throw new RegisterError(
+      refusal(
+        "PERMISSION_DENIED",
+        `${environment.name}.${entry.name} is linked to a spending action and cannot be dispatched directly`,
+        "Preview the action, show its bounded cost and commit the planId the preview answers."
+      )
+    );
+  }
+  let resolvedCredential;
+  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account);
+  if (accountProfile !== void 0) {
+    const cred = resolveCredential(accountProfile);
+    if (!cred.ok) {
+      throw new RegisterError(credentialRefusal(cred.problems[0] ?? `${prepared.account} credential is missing`));
+    }
+    resolvedCredential = cred.value;
+  }
+  if (environment.manifest.accounts?.attribution?.kind === "on_behalf_of" && isMutatingMethod(entry.item) && !attributionSatisfied(hostPrincipal)) {
+    throw new RegisterError(
+      refusal("NEEDS_SIGN_IN", `${environment.name}.${entry.name} requires a host-asserted on_behalf_of principal`, "Sign in through the host so the call carries an attributed principal.")
+    );
+  }
+  let claim2;
+  let statusHandle = prepared.planId;
+  const publicResult = (candidate) => entry.item.plans === true ? candidate : stripReportedUsage(candidate);
+  if (prepared.reservation !== void 0) {
+    const taken = environment.execution.claim(prepared.reservation, grantClaims === void 0 ? {} : { grant: grantClaims });
+    if (!taken.ok) throw new RegisterError(refusedFromExecution(taken));
+    if (taken.kind === "replayed") {
+      return { value: publicResult(normalizeOutput(entry, structuredClone(taken.result))), replayed: true, statusHandle: taken.planId };
+    }
+    claim2 = taken.claim;
+  } else if (grantClaims !== void 0) {
+    const binding = prepared.executionBinding;
+    if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."));
+    if (binding.operationId === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
+    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, grant: grantClaims });
+    if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
+    if (begun.kind === "replayed") {
+      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+    }
+    claim2 = begun.claim;
+    statusHandle = begun.claim.planId;
+  } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
+    const binding = prepared.executionBinding;
+    if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
+    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input });
+    if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
+    if (begun.kind === "replayed") {
+      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
+    }
+    claim2 = begun.claim;
+    statusHandle = begun.claim.planId;
+  }
+  if (claim2 !== void 0) {
+    let began;
+    try {
+      let measurementAvailable;
+      if (prepared.executionBinding?.effects.includes("spend") && prepared.executionBinding.authoritySource !== "plugin-local") {
+        const request = environment.execution.measurementRequest(claim2, "preflight");
+        measurementAvailable = request.ok ? (await checkHostMeasurementAvailable(environment.hostExecution, request.request)).ok : false;
+      }
+      began = environment.execution.beginDispatch(claim2, measurementAvailable === void 0 ? {} : { measurementAvailable });
+    } catch {
+      const failedClaim = claim2;
+      claim2 = void 0;
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: "UNAVAILABLE", what: "the action dispatch could not begin; nothing ran", next: "Preview again and ask the person to confirm the new plan." }, false);
+      throw new RegisterError(persistence ?? refusal("UNAVAILABLE", "the action dispatch could not begin; nothing ran", "Preview again and ask the person to confirm the new plan."));
+    }
+    if (!began.ok) {
+      const failedClaim = claim2;
+      claim2 = void 0;
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: began.code, what: began.what, next: began.next }, false);
+      throw new RegisterError(persistence ?? refusedFromExecution(began));
+    }
+  }
+  const completeWithTrustedMeasurement = async (completedClaim, value) => {
+    if (!prepared.executionBinding?.effects.includes("spend") || prepared.executionBinding.authoritySource === "plugin-local") return environment.execution.complete(completedClaim, value);
+    const request = environment.execution.measurementRequest(completedClaim, "result");
+    let measurement;
+    if (request.ok) {
+      const measured = await measureHostExecution(environment.hostExecution, request.request);
+      if (measured.ok) measurement = measured.measurement;
+    }
+    return environment.execution.complete(completedClaim, value, { measurement });
+  };
+  try {
+    const handlerCall = {
+      ...call,
+      account: prepared.account,
+      ...prepared.plan === void 0 ? {} : { plan: prepared.plan },
+      ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+      ...resolvedCredential === void 0 ? {} : { credential: resolvedCredential },
+      bus: bus(),
+      unguardedAgents: async () => {
+        try {
+          return { ok: true, agents: unguardedAgents(await environment.agents(), environment.access.rules) };
+        } catch (error2) {
+          return { ok: false, error: reasonOf(error2) };
+        }
+      },
+      resourceToken: (audience, tokenOptions) => resourceToken(audience, {
+        manifest: environment.manifest,
+        options: environment.options,
+        integration: environment.integration,
+        sessionID: tokenOptions?.sessionID ?? call.sessionID,
+        account: tokenOptions?.account ?? prepared.account,
+        ...tokenOptions?.project === void 0 ? {} : { project: tokenOptions.project },
+        traceparent: tokenOptions?.traceparent ?? call.traceparent,
+        ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+        ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
+      }),
+      connectorToken: (kind, tokenOptions) => connectorToken(kind, {
+        manifest: environment.manifest,
+        options: environment.options,
+        integration: environment.integration,
+        sessionID: tokenOptions?.sessionID ?? call.sessionID,
+        account: tokenOptions?.account ?? prepared.account,
+        ...tokenOptions?.orgId === void 0 ? {} : { orgId: tokenOptions.orgId },
+        ...tokenOptions?.scope === void 0 ? {} : { scope: tokenOptions.scope },
+        ...tokenOptions?.scopes === void 0 ? {} : { scopes: tokenOptions.scopes },
+        ...tokenOptions?.forceRefresh === void 0 ? {} : { forceRefresh: tokenOptions.forceRefresh },
+        traceparent: tokenOptions?.traceparent ?? call.traceparent,
+        ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
+        ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
+      })
+    };
+    const checkedValue = checkedOutput(
+      entry,
+      await runWithMethodAllowance(
+        { plugin: environment.name, method: entry.name, sessionID: call.sessionID, agent: call.agent, messageID: call.messageID },
+        () => entry.handler.run(prepared.input, handlerCall)
+      )
+    );
+    const value = publicResult(checkedValue);
+    if (resolvedCredential !== void 0 && containsSecretValue(value, resolvedCredential.secret)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);
+    }
+    if (entry.item.plans === true) {
+      const answer = value;
+      const binding = prepared.executionBinding;
+      if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running previews."));
+      const recorded = environment.execution.recordPlan({ ...binding, input: prepared.input, plan: answer });
+      if (!recorded.ok) {
+        throw new RegisterError(refusedFromExecution(recorded));
+      }
+      if (claim2 !== void 0) {
+        const completedClaim = claim2;
+        let completed;
+        try {
+          completed = await completeWithTrustedMeasurement(completedClaim, value);
+        } catch {
+          claim2 = void 0;
+          const uncertain = postDispatchFailure2(entry);
+          const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+          throw new RegisterError(persistence ?? uncertain);
+        }
+        claim2 = void 0;
+        if (!completed.ok) {
+          const uncertain = postDispatchFailure2(entry, void 0, resolvedCredential?.secret, completed);
+          const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+          throw new RegisterError(persistence ?? uncertain);
+        }
+      }
+      return { value: publicPlan(recorded.planId, answer), replayed: false, statusHandle: recorded.planId };
+    }
+    if (claim2 !== void 0) {
+      const completedClaim = claim2;
+      let completed;
+      try {
+        completed = await completeWithTrustedMeasurement(completedClaim, value);
+      } catch {
+        claim2 = void 0;
+        const uncertain = postDispatchFailure2(entry);
+        const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+        throw new RegisterError(persistence ?? uncertain);
+      }
+      claim2 = void 0;
+      if (!completed.ok) {
+        const uncertain = postDispatchFailure2(entry, void 0, resolvedCredential?.secret, completed);
+        const persistence = guardedExecutionFail(environment.execution, completedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+        throw new RegisterError(persistence ?? uncertain);
+      }
+    }
+    return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
+  } catch (error2) {
+    if (claim2 !== void 0) {
+      const failedClaim = claim2;
+      claim2 = void 0;
+      const uncertain = postDispatchFailure2(entry, error2, resolvedCredential?.secret);
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
+      throw new RegisterError(persistence ?? uncertain);
+    }
+    const safeFailure = failureOf(entry, error2, resolvedCredential?.secret);
+    if (error2 instanceof RegisterError && resolvedCredential === void 0) throw error2;
+    throw new RegisterError(safeFailure);
+  }
+}
+function toolCall(context, door, trace) {
+  return {
+    sessionID: context.sessionID,
+    agent: context.agent,
+    messageID: context.messageID,
+    id: context.id,
+    signal: context.signal,
+    progress: context.progress,
+    door,
+    traceparent: trace.traceparent,
+    ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
+  };
+}
+var plain14, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS;
+var init_invoke = __esm({
+  "src/register/invoke.ts"() {
+    "use strict";
+    init_alias();
+    init_accounts();
+    init_access();
+    init_agents();
+    init_credentials();
+    init_manifest();
+    init_execution();
+    init_host2();
+    init_cost2();
+    init_measurement();
+    init_failure();
+    init_errors3();
+    init_handlers();
+    init_validate2();
+    init_method_allowance();
+    plain14 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    INPUT_INVALID_TRACK_LIMIT = 1e3;
+    validationRefusals = /* @__PURE__ */ new WeakSet();
+    PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"];
+  }
+});
+
+// src/register/telemetry.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+function safeText(value, fallback) {
+  const text3 = value.trim() === "" ? fallback : value;
+  if (secretKinds(text3).length > 0) return "redacted";
+  const plainText = text3.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (plainText === "") return fallback;
+  return plainText.length > SAFE_TEXT_MAX ? plainText.slice(0, SAFE_TEXT_MAX) : plainText;
+}
+function safeIntent(value) {
+  if (value === void 0) return void 0;
+  if (secretKinds(value).length > 0) return "redacted";
+  const plainText = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (plainText === "") return void 0;
+  return plainText.length > INTENT_MAX ? plainText.slice(0, INTENT_MAX) : plainText;
+}
+function nonEmpty3(value) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.trim();
+  return trimmed === "" ? void 0 : trimmed;
+}
+function nonUnknown(value) {
+  const text3 = nonEmpty3(value);
+  return text3 === void 0 || text3 === "unknown" ? void 0 : text3;
+}
+function finiteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+}
+function nonNegFinite(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : void 0;
+}
+function readHeader(container, name) {
+  if (container === void 0 || container === null) return void 0;
+  if (typeof container.get === "function") {
+    const val = container.get(name);
+    return nonEmpty3(val);
+  }
+  if (plain15(container)) {
+    for (const [key, val] of Object.entries(container)) {
+      if (key.toLowerCase() === name.toLowerCase()) return nonEmpty3(val);
+    }
+  }
+  return void 0;
+}
+function extractTraceFields(carriers) {
+  for (const carrier of carriers) {
+    if (!plain15(carrier)) continue;
+    const pairs = [
+      [carrier["traceparent"], carrier["tracestate"]],
+      [readHeader(carrier["headers"], "traceparent"), readHeader(carrier["headers"], "tracestate")]
+    ];
+    if (plain15(carrier["_meta"])) pairs.push([carrier["_meta"]["traceparent"], carrier["_meta"]["tracestate"]]);
+    if (plain15(carrier["metadata"])) pairs.push([carrier["metadata"]["traceparent"], carrier["metadata"]["tracestate"]]);
+    for (const [tpRaw, tsRaw] of pairs) {
+      const rawTraceparent = nonEmpty3(tpRaw);
+      if (rawTraceparent === void 0 || !isTraceparent(rawTraceparent)) continue;
+      const rawTracestate = nonEmpty3(tsRaw);
+      return {
+        traceparent: continueTraceparent(rawTraceparent),
+        ...rawTracestate !== void 0 && isTracestate(rawTracestate) ? { tracestate: rawTracestate } : {}
+      };
+    }
+  }
+  return { traceparent: startTraceparent() };
+}
+function requestIdFrom(carriers, fallbackId) {
+  for (const carrier of carriers) {
+    if (!plain15(carrier)) continue;
+    const candidate = nonEmpty3(carrier["requestId"]) ?? nonEmpty3(carrier["request_id"]) ?? readHeader(carrier["headers"], "x-request-id");
+    if (candidate !== void 0 && REQUEST_ID_RE.test(candidate) && secretKinds(candidate).length === 0) return candidate;
+  }
+  if (fallbackId !== void 0) {
+    const normalized = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_");
+    if (REQUEST_ID_RE.test(normalized) && secretKinds(normalized).length === 0) return normalized;
+  }
+  return `req_${randomUUID4().replaceAll("-", "")}`;
+}
+function resolveCallTrace(defaults, _wiring, carriers, fallbackCallId) {
+  const { traceparent, tracestate } = extractTraceFields(carriers);
+  const requestId = requestIdFrom(carriers, fallbackCallId);
+  return {
+    sessionID: defaults.sessionID,
+    agent: defaults.agent,
+    account: "unknown",
+    consumer: defaults.consumer,
+    allowedBy: "none",
+    traceparent: traceparent ?? startTraceparent(),
+    ...tracestate === void 0 ? {} : { tracestate },
+    requestId
+  };
+}
+function malformedPrincipal(problem) {
+  throw new RegisterError(
+    refusal("OPTIONS_INVALID", `the host-asserted principal is malformed: ${problem}`, "Fix the host principal assertion; a plugin cannot set or widen it.")
+  );
+}
+function hostGrantBindings(principal) {
+  const hasGrants = principal.grants !== void 0 && principal.grants !== null;
+  const hasSingular = principal.grantId !== void 0 && principal.grantId !== null || principal.grantRev !== void 0 && principal.grantRev !== null;
+  if (hasGrants && hasSingular) malformedPrincipal("grants and grantId/grantRev are mutually exclusive");
+  if (hasGrants) {
+    if (!Array.isArray(principal.grants) || principal.grants.length === 0) malformedPrincipal("grants must be a non-empty list of { grantId, grantRev }");
+    return principal.grants.map((grant, index) => {
+      const raw = grant;
+      if (!plain15(raw) || typeof raw["grantId"] !== "string" || raw["grantId"].trim() === "" || typeof raw["grantRev"] !== "number" || !Number.isInteger(raw["grantRev"]) || raw["grantRev"] < 0) {
+        malformedPrincipal(`grants[${index}] must be { grantId, grantRev } with a non-negative integer revision`);
+      }
+      return { grantId: raw["grantId"].trim(), grantRev: raw["grantRev"] };
+    });
+  }
+  if (hasSingular) {
+    const id = nonEmpty3(principal.grantId);
+    const rev = principal.grantRev;
+    if (id === void 0 || typeof rev !== "number" || !Number.isInteger(rev) || rev < 0) {
+      malformedPrincipal("grantId and grantRev must be supplied together, with a non-negative integer revision");
+    }
+    return [{ grantId: id, grantRev: rev }];
+  }
+  return void 0;
+}
+function validateHostPrincipal(principal) {
+  if (!plain15(principal.actor) || typeof principal.actor.kind !== "string" || !ACTOR_KINDS3.has(principal.actor.kind)) {
+    malformedPrincipal("actor must have kind person, agent, service or operator");
+  }
+  if (principal.agent !== void 0 && principal.agent !== null) {
+    if (!plain15(principal.agent) || principal.agent.kind !== "agent" || nonEmpty3(principal.agent.id) === void 0) {
+      malformedPrincipal('agent must be { kind: "agent", id }');
+    }
+    if (principal.actor.kind === "agent" && nonEmpty3(principal.actor.id) !== principal.agent.id.trim()) {
+      malformedPrincipal("agent.id does not match the acting agent actor");
+    }
+  }
+  if (principal.onBehalfOf !== void 0 && principal.onBehalfOf !== null) {
+    if (!plain15(principal.onBehalfOf) || principal.onBehalfOf.kind !== "person") {
+      malformedPrincipal('onBehalfOf must be { kind: "person", id } or null');
+    }
+    if (principal.actor.kind === "person" && nonEmpty3(principal.onBehalfOf.id) !== void 0) {
+      malformedPrincipal("a person principal cannot carry onBehalfOf");
+    }
+  }
+  if (principal.owner !== void 0 && principal.owner !== null) {
+    if (!plain15(principal.owner) || principal.owner.kind !== "account" && principal.owner.kind !== "org" || nonEmpty3(principal.owner.id) === void 0) {
+      malformedPrincipal('owner must be { kind: "account" | "org", id }');
+    }
+  }
+  const hasProject = principal.project !== void 0 && principal.project !== null;
+  const hasProjectRole = principal.projectRole !== void 0 && principal.projectRole !== null;
+  if (hasProject !== hasProjectRole) malformedPrincipal("project and projectRole must be supplied together");
+  if (hasProject) {
+    if (nonEmpty3(principal.project) === void 0) malformedPrincipal("project must be a non-empty project id");
+    if (!PROJECT_ROLES.includes(principal.projectRole)) malformedPrincipal(`projectRole must be one of ${PROJECT_ROLES.join(", ")}`);
+  }
+  if (principal.claimsVersion !== void 0 && principal.claimsVersion !== null) {
+    if (!Number.isInteger(principal.claimsVersion) || principal.claimsVersion < 1) malformedPrincipal("claimsVersion must be a positive integer");
+  }
+  hostGrantBindings(principal);
+}
+function applyHostPrincipal(trace, principal) {
+  if (principal === void 0) return;
+  validateHostPrincipal(principal);
+  if (nonEmpty3(principal.actor?.id) !== void 0) {
+    trace.actor = { kind: principal.actor.kind, id: safeText(principal.actor.id, "unknown") };
+  }
+  const agentId = nonEmpty3(principal.agent?.id) ?? (principal.actor.kind === "agent" ? nonEmpty3(principal.actor.id) : void 0);
+  if (agentId !== void 0) trace.agentPrincipal = safeText(agentId, "unknown");
+  if (principal.onBehalfOf !== void 0) {
+    trace.onBehalfOf = principal.onBehalfOf !== null && nonEmpty3(principal.onBehalfOf.id) !== void 0 ? { kind: "person", id: principal.onBehalfOf.id.trim() } : null;
+  }
+  const owner = principal.owner !== void 0 && principal.owner !== null && nonEmpty3(principal.owner.id) !== void 0 ? { kind: principal.owner.kind, id: principal.owner.id.trim() } : void 0;
+  if (owner !== void 0) trace.owner = owner;
+  const payer = trace.onBehalfOf !== null && trace.onBehalfOf !== void 0 && nonEmpty3(trace.onBehalfOf.id) !== void 0 ? trace.onBehalfOf.id.trim() : principal.actor?.kind === "person" && nonEmpty3(principal.actor.id) !== void 0 ? principal.actor.id.trim() : owner?.id;
+  if (payer !== void 0) trace.payer = payer;
+  if (principal.project !== void 0 && principal.project !== null) {
+    trace.project = principal.project.trim();
+    trace.projectRole = principal.projectRole;
+  }
+  const grants = hostGrantBindings(principal);
+  if (grants !== void 0) trace.grants = grants;
+  if (principal.claimsVersion !== void 0 && principal.claimsVersion !== null) trace.claimsVersion = principal.claimsVersion;
+  if (principal.session !== void 0 && principal.session !== null && nonEmpty3(principal.session) !== void 0) {
+    trace.sessionID = safeText(principal.session, trace.sessionID);
+  }
+  if (principal.turn !== void 0 && principal.turn !== null && nonEmpty3(principal.turn) !== void 0) trace.turn = safeText(principal.turn, "unknown");
+  if (principal.ask !== void 0 && principal.ask !== null && nonEmpty3(principal.ask) !== void 0) trace.ask = safeText(principal.ask, "unknown");
+  const org = nonEmpty3(principal.org) ?? (owner?.kind === "org" ? owner.id : void 0);
+  if (org !== void 0) trace.org = org;
+  const plan = nonEmpty3(principal.plan);
+  if (plan !== void 0) trace.plan = plan;
+  const app = nonEmpty3(principal.app);
+  if (app !== void 0) trace.app = app;
+  const host2 = nonEmpty3(principal.host);
+  if (host2 !== void 0) trace.host = host2;
+}
+function countOf(value) {
+  return plain15(value) && Array.isArray(value["events"]) ? value["events"].length : 0;
+}
+function successType(entry) {
+  if (entry.item.plans === true) return "plugin.plan";
+  return isMutatingMethod(entry.item) ? "plugin.commit" : "plugin.read";
+}
+function extractCostLines(value, pluginName, vendorId, defaultPriceVersion, trace) {
+  if (!plain15(value) || !plain15(value["cost"])) return [];
+  const rawCost = value["cost"];
+  const baseContext = {
+    payer: nonEmpty3(trace.payer) ?? null,
+    org: nonEmpty3(trace.org) ?? null,
+    plan: nonEmpty3(trace.plan) ?? null,
+    app: nonEmpty3(trace.app) ?? null,
+    host: nonEmpty3(trace.host) ?? null,
+    agent: nonUnknown(trace.agentPrincipal) ?? nonUnknown(trace.agent) ?? null,
+    session: nonUnknown(trace.sessionID) ?? null,
+    request_id: nonEmpty3(rawCost["request_id"]) ?? nonEmpty3(trace.requestId) ?? null
+  };
+  const defaultProvider = nonEmpty3(rawCost["provider"]) ?? (nonEmpty3(vendorId) ?? null);
+  const defaultCurrency = typeof rawCost["currency"] === "string" && CURRENCY_RE.test(rawCost["currency"]) ? rawCost["currency"] : "usd";
+  const defaultVersion = nonEmpty3(rawCost["price_version"]) ?? defaultPriceVersion;
+  if (Array.isArray(rawCost["lines"]) && rawCost["lines"].length > 0) {
+    const out = [];
+    for (const item2 of rawCost["lines"]) {
+      if (!plain15(item2)) continue;
+      const amount = nonNegFinite(item2["cost"]) ?? nonNegFinite(item2["usd"]);
+      const quantity2 = finiteNumber(item2["quantity"]);
+      const meter2 = nonEmpty3(item2["meter"]);
+      if (amount === void 0 || quantity2 === void 0 || meter2 === void 0) continue;
+      const unitPrice2 = item2["unit_price"] === null ? null : finiteNumber(item2["unit_price"]) ?? (quantity2 > 0 ? amount / quantity2 : null);
+      out.push({
+        payer: baseContext.payer,
+        org: baseContext.org,
+        plan: baseContext.plan,
+        app: baseContext.app,
+        service: nonEmpty3(item2["service"]) ?? pluginName,
+        meter: meter2,
+        quantity: quantity2,
+        unit_price: unitPrice2,
+        cost: amount,
+        currency: typeof item2["currency"] === "string" && CURRENCY_RE.test(item2["currency"]) ? item2["currency"] : defaultCurrency,
+        provider: nonEmpty3(item2["provider"]) ?? defaultProvider,
+        sub_provider: nonEmpty3(item2["sub_provider"]) ?? nonEmpty3(rawCost["sub_provider"]) ?? null,
+        model: nonEmpty3(item2["model"]) ?? nonEmpty3(rawCost["model"]) ?? null,
+        price_version: nonEmpty3(item2["price_version"]) ?? defaultVersion,
+        request_id: nonEmpty3(item2["request_id"]) ?? baseContext.request_id,
+        host: baseContext.host,
+        agent: baseContext.agent,
+        session: baseContext.session
+      });
+    }
+    return out;
+  }
+  const units = Array.isArray(rawCost["units"]) ? rawCost["units"].filter(plain15) : [];
+  if (units.length > 0 && units.every((unit) => nonNegFinite(unit["usd"]) !== void 0 || nonNegFinite(unit["cost"]) !== void 0)) {
+    return units.map((unit) => {
+      const amount = nonNegFinite(unit["cost"]) ?? nonNegFinite(unit["usd"]);
+      const quantity2 = finiteNumber(unit["quantity"]) ?? finiteNumber(unit["count"]) ?? 1;
+      const per = nonEmpty3(unit["meter"]) ?? nonEmpty3(unit["per"]) ?? "provider.charge";
+      const unitPrice2 = unit["unit_price"] === null ? null : finiteNumber(unit["unit_price"]) ?? (quantity2 > 0 ? amount / quantity2 : null);
+      return {
+        ...baseContext,
+        service: nonEmpty3(rawCost["service"]) ?? pluginName,
+        meter: per.includes(".") ? per : `api.${per}`,
+        quantity: quantity2,
+        unit_price: unitPrice2,
+        cost: amount,
+        currency: defaultCurrency,
+        provider: defaultProvider,
+        sub_provider: nonEmpty3(rawCost["sub_provider"]) ?? null,
+        model: nonEmpty3(rawCost["model"]) ?? null,
+        price_version: defaultVersion
+      };
+    });
+  }
+  const usd = nonNegFinite(rawCost["usd"]) ?? nonNegFinite(rawCost["cost"]);
+  if (usd === void 0) return [];
+  const quantity = finiteNumber(rawCost["quantity"]) ?? (units.length > 0 ? units.reduce((sum, unit) => sum + (finiteNumber(unit["count"]) ?? finiteNumber(unit["quantity"]) ?? 0), 0) : 1);
+  const firstPer = units.length === 1 ? nonEmpty3(units[0]["per"]) : void 0;
+  const meter = nonEmpty3(rawCost["meter"]) ?? (firstPer !== void 0 ? `api.${firstPer}` : "provider.charge");
+  const unitPrice = rawCost["unit_price"] === null ? null : finiteNumber(rawCost["unit_price"]) ?? (quantity > 0 ? usd / quantity : null);
+  return [
+    {
+      ...baseContext,
+      service: nonEmpty3(rawCost["service"]) ?? pluginName,
+      meter,
+      quantity,
+      unit_price: unitPrice,
+      cost: usd,
+      currency: defaultCurrency,
+      provider: defaultProvider,
+      sub_provider: nonEmpty3(rawCost["sub_provider"]) ?? null,
+      model: nonEmpty3(rawCost["model"]) ?? null,
+      price_version: defaultVersion
+    }
+  ];
+}
+function subjectsOf(trace) {
+  const out = {};
+  if (nonUnknown(trace.agent) !== void 0) out["agent"] = safeText(trace.agent, "agent");
+  if (nonUnknown(trace.sessionID) !== void 0) out["session"] = safeText(trace.sessionID, "session");
+  if (nonEmpty3(trace.payer) !== void 0) out["acct"] = trace.payer.trim();
+  if (nonEmpty3(trace.org) !== void 0) out["org"] = trace.org.trim();
+  if (nonEmpty3(trace.host) !== void 0) out["host"] = trace.host.trim();
+  if (nonUnknown(trace.turn) !== void 0) out["turn"] = safeText(trace.turn, "turn");
+  return Object.keys(out).length === 0 ? void 0 : out;
+}
+function createRegisterTelemetry(manifest, wiring) {
+  const name = manifest.plugin.name;
+  const version2 = safeText(wiring?.version ?? "", "unknown");
+  const deployment = wiring?.deployment !== void 0 && wiring.deployment.trim() !== "" ? safeText(wiring.deployment, "") : void 0;
+  const failClosed = wiring?.failClosed === "all" ? "all" : "acts";
+  const source2 = {
+    component: name,
+    version: version2,
+    ...deployment === void 0 || deployment === "" ? {} : { deployment }
+  };
+  const defaultPriceVersion = version2 !== "unknown" ? version2 : "provider-reported";
+  let log;
+  try {
+    log = createEventLog({ path: wiring?.path ?? defaultEventLogPath(name) });
+  } catch {
+    log = void 0;
+  }
+  return {
+    requireWritable(entry) {
+      const mustWrite = isMutatingMethod(entry.item) || failClosed === "all";
+      if (!mustWrite) return;
+      if (log === void 0 || !log.checkWritable()) {
+        throw new RegisterError(
+          refusal("UNAVAILABLE", `${name}.${entry.name} cannot run because the telemetry spool cannot be written`, "Make the plugin's telemetry spool writable, then try again.")
+        );
+      }
+    },
+    record(call) {
+      const isAct = isMutatingMethod(call.entry.item);
+      const isRefusal = call.outcome !== "ok";
+      const mustPersist = isAct && !isRefusal || failClosed === "all";
+      if (log === void 0) {
+        if (mustPersist) {
+          throw new RegisterError(
+            refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
+          );
+        }
+        return;
+      }
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      const subjects = subjectsOf(call.trace);
+      const traceparent = isTraceparent(call.trace.traceparent) ? call.trace.traceparent : startTraceparent();
+      const tracestate = call.trace.tracestate !== void 0 && isTracestate(call.trace.tracestate) ? call.trace.tracestate : void 0;
+      let eventWriteOk = true;
+      try {
+        const type = isRefusal ? "plugin.refused" : successType(call.entry);
+        const fields = {
+          method: call.entry.name,
+          method_class: call.entry.item.class,
+          effect: call.entry.item.effect ?? "none",
+          account: safeText(call.trace.account, "default"),
+          consumer: safeText(call.trace.consumer, "unknown"),
+          allowed_by: call.trace.allowedBy,
+          outcome: call.outcome,
+          duration_ms: Math.max(0, Math.round(call.durationMs))
+        };
+        const intent = safeIntent(call.trace.intent);
+        if (intent !== void 0) fields["intent"] = intent;
+        if (nonUnknown(call.trace.agentPrincipal) !== void 0) fields["agent_id"] = safeText(call.trace.agentPrincipal, "unknown");
+        if (nonEmpty3(call.trace.project) !== void 0) fields["project_id"] = safeText(call.trace.project, "project");
+        if (call.trace.projectRole !== void 0) fields["project_role"] = call.trace.projectRole;
+        if (type === "plugin.read") fields["count"] = countOf(call.value);
+        if (isRefusal && call.problem !== void 0) {
+          fields["problem_code"] = call.problem.code;
+          fields["problem_path"] = call.problem.path;
+          fields["problem_count"] = call.problem.count;
+          if (call.problem.unknownKeyCount !== void 0 && call.problem.unknownKeyCount > 0) {
+            fields["unknown_key_count"] = call.problem.unknownKeyCount;
+          }
+        }
+        const event = createEvent({
+          type,
+          version: 1,
+          source: source2,
+          ...subjects === void 0 ? {} : { subjects },
+          traceparent,
+          ...tracestate === void 0 ? {} : { tracestate },
+          time: now,
+          fields
+        });
+        eventWriteOk = log.append(event).ok;
+      } catch {
+        eventWriteOk = false;
+      }
+      if (!isRefusal && call.replayed !== true && call.entry.item.plans !== true) {
+        for (const line of extractCostLines(call.value, name, manifest.plugin.vendor.id, defaultPriceVersion, call.trace)) {
+          try {
+            const costEvent = createEvent({
+              type: "cost.line@2",
+              source: source2,
+              ...subjects === void 0 ? {} : { subjects },
+              traceparent,
+              ...tracestate === void 0 ? {} : { tracestate },
+              time: now,
+              fields: line
+            });
+            const res = log.append(costEvent);
+            if (!res.ok) eventWriteOk = false;
+          } catch {
+            eventWriteOk = false;
+          }
+        }
+      }
+      let auditWriteOk = true;
+      if (isAct || isRefusal) {
+        const auditOutcome = call.outcome === "ok" ? "allowed" : call.outcome === "PERMISSION_DENIED" || call.outcome === "GRANT_INVALID" ? "denied" : "failed";
+        const auditRes = log.appendAudit({
+          source: source2,
+          ...subjects === void 0 ? {} : { subjects },
+          traceparent,
+          ...tracestate === void 0 ? {} : { tracestate },
+          record: {
+            chain: `plugin:${name}`,
+            at: now,
+            actor: call.trace.actor ?? { kind: "agent", id: safeText(call.trace.agent, "unknown") },
+            on_behalf_of: call.trace.onBehalfOf ?? null,
+            agent_id: nonUnknown(call.trace.agentPrincipal) ?? null,
+            project_id: nonEmpty3(call.trace.project) ?? null,
+            project_role: call.trace.projectRole ?? null,
+            session_id: nonUnknown(call.trace.sessionID) ?? null,
+            turn_id: nonUnknown(call.trace.turn) ?? null,
+            ask_id: nonEmpty3(call.trace.ask) ?? null,
+            grants: call.trace.grants === void 0 || call.trace.grants.length === 0 ? null : call.trace.grants.map((grant) => ({ grant_id: grant.grantId, grant_rev: grant.grantRev })),
+            claims_version: call.trace.claimsVersion ?? null,
+            action: `plugin.${name}.${call.entry.name}`,
+            resource: { type: "plugin_method", id: `${name}.${call.entry.name}:${safeText(call.trace.account, "default")}` },
+            outcome: auditOutcome,
+            reason: call.outcome === "ok" ? null : call.outcome,
+            request_id: call.trace.requestId ?? null
+          }
+        });
+        auditWriteOk = auditRes.ok;
+      }
+      if (mustPersist && (!eventWriteOk || !auditWriteOk)) {
+        throw new RegisterError(
+          refusal("UNAVAILABLE", `${name}.${call.entry.name} could not write its audit record`, "Make the plugin's telemetry spool writable, then try again.")
+        );
+      }
+    }
+  };
+}
+var plain15, SAFE_TEXT_MAX, INTENT_MAX, REQUEST_ID_RE, CURRENCY_RE, ACTOR_KINDS3;
+var init_telemetry3 = __esm({
+  "src/register/telemetry.ts"() {
+    "use strict";
+    init_access();
+    init_credentials();
+    init_data_path();
+    init_secrets();
+    init_telemetry();
+    init_errors3();
+    plain15 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    SAFE_TEXT_MAX = 128;
+    INTENT_MAX = 200;
+    REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+    CURRENCY_RE = /^[a-z]{3}$/;
+    ACTOR_KINDS3 = /* @__PURE__ */ new Set(["person", "agent", "service", "operator"]);
+  }
+});
+
+// src/register/rpc.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
+function trustedSchema(source2) {
+  const schema = { ...source2 };
+  Object.defineProperty(schema, "~standard", {
+    enumerable: false,
+    value: {
+      version: 1,
+      vendor: "plugin-contract",
+      validate(value) {
+        const checked = validate2(source2, value);
+        return checked.ok ? { value: checked.value } : { issues: checked.problems.map((message) => ({ message })) };
+      }
+    }
+  });
+  return schema;
+}
+function strictEnvelope(input) {
+  return trustedSchema({
+    type: "object",
+    properties: {
+      sessionID: { type: "string", minLength: 1 },
+      input,
+      grant: { type: "string", minLength: 1 },
+      consumer: { type: "string", minLength: 1 },
+      traceparent: { type: "string", minLength: 1 },
+      tracestate: { type: "string", minLength: 1 }
+    },
+    required: ["sessionID", "input"],
+    additionalProperties: false
+  });
+}
+function grantAct(environment, entry) {
+  const owners = environment.manifest.actions.filter((action2) => action2.commit === entry.name);
+  if (owners.length > 1) {
+    throw new RegisterError(
+      refusal("OPTIONS_INVALID", `${environment.name} declares more than one action for the commit ${entry.name}`, "Give each action one unambiguous commit method.")
+    );
+  }
+  return owners[0]?.id ?? methodAction(environment.name, entry.name);
+}
+function requiresExplicitConfirmation(environment, entry) {
+  if (entry.item.effect === "ask" || entry.item.effect === "deny") return true;
+  const source2 = environment.manifest.sources.find((candidate) => candidate.method === entry.name);
+  return source2 !== void 0 && (source2.cost.class === "metered" || source2.cost.class === "billed");
+}
+function grantActions(environment) {
+  const actions = {};
+  for (const entry of environment.entries) {
+    const rule = requiresExplicitConfirmation(environment, entry) ? "required" : confirmationRule(environment.manifest, entry.name);
+    actions[grantAct(environment, entry)] = rule;
+  }
+  return actions;
+}
+async function rulesOf(context, sessionID) {
+  let info;
+  try {
+    info = await context.session.get({ sessionID });
+  } catch {
+    throw new RegisterError(refusal("UNAVAILABLE", `there is no session '${sessionID}' in this location`, "Pass a session that exists, or create one first."));
+  }
+  if (info.agent === void 0 || info.agent === "") {
+    throw new RegisterError(refusal("PERMISSION_DENIED", `session '${sessionID}' names no agent`, "Use a session with an agent, so its rules can decide the call."));
+  }
+  let agent;
+  try {
+    agent = await context.agent.get({ agentID: info.agent });
+  } catch {
+    throw new RegisterError(refusal("PERMISSION_DENIED", `session '${sessionID}' names the agent '${info.agent}', which does not exist in this location`, "Use a session whose agent exists."));
+  }
+  return { agent: info.agent, rules: [...agent.data.permissions, ...info.permissions ?? []] };
+}
+async function verify2(environment, wiring, request, entry, account, consumer) {
+  const token = request["grant"];
+  if (typeof token !== "string" || token === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant is not a token", "Pass the grant the host signed, or use a permission ask."), code: "GRANT_MALFORMED" };
+  if (consumer.trim() === "") return { ok: false, refusal: refusal("GRANT_INVALID", "the grant names no consumer", "Pass the consumer the grant was issued to."), code: "GRANT_CLAIMS_INVALID" };
+  const checked = await verifyGrantProof({
+    grant: token,
+    input: request["input"],
+    act: grantAct(environment, entry),
+    actions: grantActions(environment),
+    keys: wiring.keys,
+    audience: wiring.audience,
+    consumer,
+    capability: methodAction(environment.name, entry.name),
+    account,
+    ...wiring.scope === void 0 ? {} : { scope: wiring.scope },
+    manifest: environment.hash,
+    now: wiring.now?.() ?? Math.floor(Date.now() / 1e3)
+  });
+  return checked.ok ? { ok: true, account: checked.claims.account, claims: checked.claims } : { ok: false, refusal: refusal("GRANT_INVALID", checked.reason, "Ask the host to issue a fresh grant for this action and input."), code: checked.code };
+}
+async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, grantedCalls, bus) {
+  let prepared;
+  const callUUID = randomUUID5();
+  const callID = `rpc:${callUUID}`;
+  const trace = resolveCallTrace(
+    { sessionID: "unknown", agent: "unknown", consumer: "unknown" },
+    environment.telemetryWiring,
+    [
+      rpc,
+      plain16(raw) ? { traceparent: raw["traceparent"], tracestate: raw["tracestate"] } : void 0
+    ],
+    `rpc_${callUUID}`
+  );
+  const started = performance.now();
+  let recorded = false;
+  try {
+    if (!plain16(raw)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope must be an object", `Pass {"sessionID":"<session>","input":<the method's input>}.`), {
+          code: "invalid_type",
+          path: "/",
+          count: 1
+        })
+      );
+    }
+    const claimedSessionID = raw["sessionID"];
+    if (typeof claimedSessionID !== "string" || claimedSessionID === "") {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs a sessionID", "Pass the session the call runs as."), {
+          code: typeof claimedSessionID !== "string" ? "invalid_type" : "too_small",
+          path: "/sessionID",
+          count: 1
+        })
+      );
+    }
+    const input = raw["input"];
+    if (!plain16(input)) {
+      throw new RegisterError(
+        attachInputProblem(refusal("INPUT_INVALID", "the RPC envelope needs an input object", "Pass the method's input as the envelope's input."), {
+          code: "invalid_type",
+          path: "/input",
+          count: 1
+        })
+      );
+    }
+    const authenticateInvocation = environment.authenticateInvocation;
+    const claimedConsumer = typeof raw["consumer"] === "string" && raw["consumer"] !== "" ? raw["consumer"] : void 0;
+    let sessionID;
+    let resolved;
+    let consumer;
+    let messageID;
+    if (authenticateInvocation !== void 0) {
+      let authenticated;
+      try {
+        authenticated = await authenticateInvocation({
+          package: environment.executionPackage,
+          plugin: environment.name,
+          manifest: environment.hash,
+          method: entry.name,
+          door: "rpc",
+          claimedSessionID,
+          ...claimedConsumer === void 0 ? {} : { claimedConsumer }
+        });
+      } catch {
+        authenticated = void 0;
+      }
+      if (authenticated === void 0 || typeof authenticated !== "object" || authenticated === null || typeof authenticated.sessionID !== "string" || authenticated.sessionID.trim() === "" || typeof authenticated.agent !== "string" || authenticated.agent.trim() === "" || typeof authenticated.consumer !== "string" || authenticated.consumer.trim() === "") {
+        throw new RegisterError(
+          refusal(
+            "PERMISSION_DENIED",
+            `${environment.name}.${entry.name} has no authenticated RPC invocation`,
+            "Authenticate the session, agent and consumer in the trusted host loader before the call."
+          )
+        );
+      }
+      if (claimedConsumer !== void 0 && claimedConsumer !== authenticated.consumer) {
+        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} RPC consumer does not match the authenticated invocation`, "Use the consumer the host authenticated."));
+      }
+      sessionID = authenticated.sessionID;
+      resolved = await rulesOf(context, sessionID);
+      if (resolved.agent !== authenticated.agent) {
+        throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} authenticated agent does not match the session agent`, "Authenticate the session and agent together in the host loader."));
+      }
+      consumer = authenticated.consumer;
+      messageID = typeof authenticated.messageID === "string" && authenticated.messageID.trim() !== "" ? authenticated.messageID : "msg_rpc";
+    } else {
+      sessionID = claimedSessionID;
+      resolved = await rulesOf(context, sessionID);
+      consumer = claimedConsumer ?? resolved.agent;
+      messageID = "msg_rpc";
+    }
+    trace.sessionID = sessionID;
+    trace.agent = resolved.agent;
+    trace.consumer = consumer;
+    const hostPrincipal = await resolveHostPrincipal(environment, { sessionID, agent: resolved.agent, messageID });
+    applyHostPrincipal(trace, hostPrincipal);
+    if (entry.item.effect === "deny") {
+      throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`));
+    }
+    const authorization = {
+      consumer,
+      ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+      sessionID,
+      agent: resolved.agent,
+      messageID,
+      door: "rpc"
+    };
+    const mutating = isMutatingMethod(entry.item);
+    const effectAsk = entry.item.effect === "ask";
+    const kind = entry.item.commits !== void 0 ? "a commit" : `a ${entry.item.class}`;
+    const actionCommit = environment.manifest.actions.some((action2) => action2.commit === entry.name);
+    const rule = confirmationRule(environment.manifest, entry.name);
+    const sensitiveRead = !mutating && (actionCommit || rule === "required" || requiresExplicitConfirmation(environment, entry));
+    const needsConfirmation = mutating || sensitiveRead || raw["grant"] !== void 0 || actionCommit;
+    let gated = false;
+    let fresh = false;
+    let granted = false;
+    let grantClaims;
+    let readAllowedBy = "rule";
+    if (needsConfirmation) {
+      if (mutating && level === "read-only") {
+        throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`));
+      }
+      if (raw["grant"] !== void 0) {
+        if (wiring === void 0) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."));
+        prepared = await prepareCall(environment, entry, input, authorization, true);
+        trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
+        const checked = await verify2(environment, wiring, raw, entry, prepared.account, authorization.consumer);
+        if (!checked.ok) {
+          const failure4 = entry.item.commits !== void 0 && checked.code === "GRANT_ACCOUNT_MISMATCH" ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.") : checked.refusal;
+          throw new RegisterError(failure4);
+        }
+        grantClaims = checked.claims;
+        if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
+        }
+        trace.allowedBy = "grant";
+        granted = true;
+      } else {
+        prepared = await prepareCall(environment, entry, input, authorization);
+        trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
+        const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
+        if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
+        fresh = mutating || sensitiveRead || effect === "ask" || effectAsk;
+      }
+    } else {
+      prepared = await prepareCall(environment, entry, input, authorization);
+      trace.account = prepared.account;
+      if (prepared.intent !== void 0) trace.intent = prepared.intent;
+      const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
+      readAllowedBy = effect === "ask" || effectAsk ? "ask" : "rule";
+      fresh = effectAsk;
+    }
+    if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
+    if (!gated) {
+      const source2 = { type: "tool", messageID, id: callID };
+      const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
+      if (fresh) {
+        freshAsks.add(callID);
+        holdFreshAskScope(environment, freshKey);
+      }
+      if (granted) grantedCalls.add(callID);
+      try {
+        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID, id: callID, signal: rpc.signal }, prepared.account, {
+          save: false,
+          forced: fresh,
+          input: permissionInputSummary(prepared.input, {
+            ...prepared.account === "" ? {} : { account: prepared.account },
+            ...prepared.plan === void 0 ? {} : { plan: prepared.plan }
+          }),
+          source: source2
+        });
+        if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
+      } catch (error2) {
+        throw new RegisterError(permissionRefusal(error2, `${environment.name}.${entry.name}`));
+      } finally {
+        if (fresh) {
+          freshAsks.delete(callID);
+          releaseFreshAskScope(environment, freshKey);
+        }
+        if (granted) grantedCalls.delete(callID);
+      }
+    }
+    environment.telemetry.requireWritable(entry);
+    const id = `rpc:${randomUUID5()}`;
+    const { value, replayed } = await execute(
+      environment,
+      entry,
+      prepared,
+      {
+        sessionID,
+        agent: resolved.agent,
+        messageID,
+        id,
+        signal: rpc.signal,
+        progress: async () => {
+        },
+        door: "rpc",
+        traceparent: trace.traceparent,
+        ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
+      },
+      bus,
+      hostPrincipal,
+      authorization,
+      grantClaims
+    );
+    const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
+    recorded = true;
+    await recordCallOutcome(environment, trace.sessionID, entry.name, void 0);
+    environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
+    return answer;
+  } catch (error2) {
+    if (prepared?.reservation !== void 0) {
+      try {
+        environment.execution.release(prepared.reservation);
+      } catch {
+      }
+    }
+    const own2 = refusalOf(error2);
+    const rawFailure = own2 ?? refusal("UNAVAILABLE", "the RPC call failed", RECONCILIATION_NEXT);
+    const problem = inputProblemOf(rawFailure);
+    const failure4 = await recordCallOutcome(environment, trace.sessionID, entry.name, rawFailure);
+    if (!recorded) {
+      try {
+        environment.telemetry.record({
+          entry,
+          door: "rpc",
+          trace,
+          outcome: failure4.code,
+          durationMs: performance.now() - started,
+          ...problem === void 0 ? {} : { problem }
+        });
+      } catch {
+      }
+    }
+    return rpc.error("failed", failure4.message, {
+      code: failure4.code,
+      next: failure4.next,
+      ...failure4.account === void 0 ? {} : { account: failure4.account },
+      ...failure4.shortfall === void 0 ? {} : { shortfall: failure4.shortfall }
+    });
+  }
+}
+async function installRpc(context, environment, level, wiring, bus) {
+  const methods = {};
+  const handlers = {};
+  const freshAsks = environment.freshAsks;
+  const freshAskScopes = environment.freshAskScopes;
+  const grantedCalls = environment.grantedCalls;
+  for (const entry of environment.entries) {
+    methods[entry.name] = { input: strictEnvelope(entry.input), output: trustedSchema(entry.output), errors: { failed: FAILED } };
+    handlers[entry.name] = (raw, call) => invoke(context, environment, level, entry, wiring, raw, call, freshAsks, grantedCalls, bus);
+  }
+  const events2 = Object.fromEntries(Object.entries(busEvents(environment.name)).filter(([event]) => Object.hasOwn(environment.manifest.events, event)));
+  const definition = { id: environment.name, methods, events: events2 };
+  const hook = await context.permission.hook("evaluate", (event) => {
+    if (event.effect === "deny") return;
+    const scopeKey2 = typeof event.sessionID === "string" && typeof event.action === "string" && event.resources !== void 0 ? freshAskScopeKey(event.sessionID, event.action, event.resources) : void 0;
+    const fresh = event.source !== void 0 && freshAsks.has(event.source.id) || (scopeKey2 !== void 0 ? freshAskScopes.has(scopeKey2) : freshAskScopes.size > 0);
+    if (fresh) {
+      event.effect = "ask";
+    } else if (event.source !== void 0 && grantedCalls.has(event.source.id)) {
+      event.effect = "allow";
+    }
+  });
+  let registration;
+  try {
+    registration = await context.rpc.register(definition, handlers);
+  } catch (error2) {
+    await hook.dispose().catch(() => void 0);
+    throw error2;
+  }
+  return {
+    events: registration.events,
+    async dispose() {
+      await hook.dispose().catch(() => void 0);
+      await registration.dispose();
+    }
+  };
+}
+var FAILED, plain16;
+var init_rpc = __esm({
+  "src/register/rpc.ts"() {
+    "use strict";
+    init_access();
+    init_accounts();
+    init_bus();
+    init_grant();
+    init_execution();
+    init_assertions();
+    init_errors3();
+    init_failure();
+    init_invoke();
+    init_telemetry3();
+    init_validate2();
+    FAILED = {
+      type: "object",
+      properties: {
+        code: { type: "string" },
+        next: { type: "string" },
+        account: { type: "string", minLength: 1 },
+        shortfall: {
+          type: "object",
+          properties: {
+            what: { type: "string", minLength: 1 },
+            fix: { type: "string", enum: [...SHORTFALL_FIXES] },
+            signIn: { type: "object", additionalProperties: true }
+          },
+          required: ["what", "fix"],
+          additionalProperties: false
+        }
+      },
+      required: ["code", "next"],
+      additionalProperties: false
+    };
+    plain16 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+});
+
+// src/register/tools.ts
+function textOf2(value) {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+function textAnswerOf(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
+  const answer = value;
+  const keys = Object.keys(answer);
+  if (!keys.includes("content") || typeof answer["content"] !== "string") return void 0;
+  const content = answer["content"];
+  if (keys.length === 1) return { content };
+  if (keys.length !== 2 || !keys.includes("metadata")) return void 0;
+  const metadata = answer["metadata"];
+  if (metadata === void 0) return { content };
+  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return void 0;
+  return { content, metadata };
+}
+function codemodeFor(entry) {
+  return entry.item.pinned === true ? { pinned: true } : true;
+}
+function toolRegistrations(environment, context, bus) {
+  return environment.entries.map((entry) => ({
+    name: entry.name,
+    description: entry.handler.description,
+    input: entry.input,
+    output: entry.output,
+    options: { namespace: environment.name, permission: `${environment.name}.${entry.name}`, codemode: codemodeFor(entry) },
+    async execute(raw, callContext) {
+      let prepared;
+      const door = callContext.codemode === true ? "codemode" : "tool";
+      const trace = resolveCallTrace(
+        {
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          consumer: callContext.agent.trim() === "" ? "unknown" : callContext.agent
+        },
+        environment.telemetryWiring,
+        [callContext],
+        callContext.id
+      );
+      const started = performance.now();
+      let effect = "allow";
+      let recorded = false;
+      try {
+        const hostPrincipal = await resolveHostPrincipal(environment, {
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          messageID: callContext.messageID
+        });
+        applyHostPrincipal(trace, hostPrincipal);
+        if (entry.item.effect === "deny") {
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is off under the plugin's access setting`));
+        }
+        const mutatingEntry = isMutatingMethod(entry.item);
+        if (environment.access.level === "read-only" && mutatingEntry) {
+          const kind = entry.item.commits !== void 0 ? "a commit" : `a ${entry.item.class}`;
+          throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`));
+        }
+        const authorization = {
+          consumer: trace.consumer,
+          ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+          sessionID: callContext.sessionID,
+          agent: callContext.agent,
+          messageID: callContext.messageID,
+          door
+        };
+        prepared = await prepareCall(environment, entry, raw, authorization);
+        trace.account = prepared.account;
+        if (prepared.intent !== void 0) trace.intent = prepared.intent;
+        try {
+          const resolved = await rulesOf(context, callContext.sessionID);
+          effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
+        } catch {
+        }
+        const sourceIsMetered = environment.manifest.sources.some((source2) => source2.method === entry.name && (source2.cost.class === "metered" || source2.cost.class === "billed"));
+        const spending = methodSpends(environment.manifest, entry.name, entry.item) || entry.item.class === "read" && entry.item.commits === void 0 && sourceIsMetered;
+        const isMcp = entry.name.startsWith("mcp:");
+        const strictForced = environment.localMachine ? entry.item.class === "send" || entry.item.class === "share" : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export";
+        const explicitAskForced = !environment.localMachine && entry.item.effect === "ask" && (entry.item.class !== "write" || !isMcp);
+        const declaredAskForced = !environment.localMachine && !isMcp && methodRequiresAsk(environment.manifest, entry.name, entry.item);
+        const accessForced = environment.access.level === "ask-changes" && mutatingEntry;
+        const forceFreshAsk = accessForced || strictForced || spending || explicitAskForced || declaredAskForced;
+        const freshKey = freshAskScopeKey(callContext.sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
+        if (forceFreshAsk) {
+          environment.freshAsks.add(callContext.id);
+          holdFreshAskScope(environment, freshKey);
+        }
+        try {
+          await gate(context, environment.name, entry, callContext, prepared.account, {
+            save: !forceFreshAsk,
+            forced: forceFreshAsk,
+            input: permissionInputSummary(prepared.input, {
+              ...prepared.account === "" ? {} : { account: prepared.account },
+              ...prepared.plan === void 0 ? {} : { plan: prepared.plan }
+            }),
+            source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
+          });
+        } finally {
+          if (forceFreshAsk) {
+            environment.freshAsks.delete(callContext.id);
+            releaseFreshAskScope(environment, freshKey);
+          }
+        }
+        trace.allowedBy = effect === "ask" || forceFreshAsk ? "ask" : "rule";
+        environment.telemetry.requireWritable(entry);
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization);
+        recorded = true;
+        await recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
+        environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
+        const text3 = textAnswerOf(value);
+        return text3 === void 0 ? { output: value, content: textOf2(value) } : { output: value, content: text3.content, ...text3.metadata === void 0 ? {} : { metadata: text3.metadata } };
+      } catch (error2) {
+        if (prepared?.reservation !== void 0) {
+          try {
+            environment.execution.release(prepared.reservation);
+          } catch {
+          }
+        }
+        const rawFailure = error2 instanceof RegisterError ? error2.refusal : permissionRefusal(error2, `${environment.name}.${entry.name}`);
+        const problem = inputProblemOf(rawFailure);
+        const failure4 = await recordCallOutcome(environment, callContext.sessionID, entry.name, rawFailure);
+        if (!recorded) {
+          try {
+            environment.telemetry.record({
+              entry,
+              door,
+              trace,
+              outcome: failure4.code,
+              durationMs: performance.now() - started,
+              ...problem === void 0 ? {} : { problem }
+            });
+          } catch {
+          }
+        }
+        throw new Error(failure4.message);
+      }
+    }
+  }));
+}
+async function installTools(context, environment, bus) {
+  const tools = toolRegistrations(environment, context, bus);
+  return await context.tool.transform((raw) => {
+    const editor = raw;
+    editor.namespace({ name: environment.name, description: environment.manifest.plugin.summary });
+    for (const tool of tools) editor.add(tool);
+  });
+}
+var init_tools = __esm({
+  "src/register/tools.ts"() {
+    "use strict";
+    init_assertions();
+    init_errors3();
+    init_invoke();
+    init_rpc();
+    init_access();
+    init_rules();
+    init_telemetry3();
+  }
+});
+
+// src/register/mcp-guard.ts
+import { randomUUID as randomUUID6 } from "node:crypto";
+function forcedScopeOf(sessionID, action2, resources = RESOURCES) {
+  return `${sessionID ?? ""}\0${action2}\0${[...resources].sort().join("\0")}`;
+}
+function resolveRoute(value, manifest) {
+  if (typeof value !== "string") return value;
+  if (manifest !== void 0) {
+    const action2 = manifest.actions.find((candidate) => candidate.id === value);
+    if (action2 !== void 0) return { plan: action2.preview, commit: action2.commit };
+  }
+  return { guidance: cleanSentence(value) };
+}
+function sharedAllowanceRegistry() {
+  const host2 = globalThis;
+  const existing = host2[SHARED_ALLOWANCES];
+  if (existing !== void 0) return existing;
+  const created = { calls: /* @__PURE__ */ new Map() };
+  try {
+    Object.defineProperty(globalThis, SHARED_ALLOWANCES, { value: created, configurable: true });
+  } catch {
+    host2[SHARED_ALLOWANCES] = created;
+  }
+  return created;
+}
+function sharedAllow(callId, action2) {
+  const calls = sharedAllowanceRegistry().calls;
+  const held = calls.get(callId) ?? /* @__PURE__ */ new Map();
+  held.set(action2, (held.get(action2) ?? 0) + 1);
+  calls.set(callId, held);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const current = calls.get(callId);
+    const count = current?.get(action2);
+    if (current === void 0 || count === void 0) return;
+    if (count > 1) {
+      current.set(action2, count - 1);
+      return;
+    }
+    current.delete(action2);
+    if (current.size === 0) calls.delete(callId);
+  };
+}
+function sharedAllows(callId, action2) {
+  if (callId === void 0 || callId === "") return false;
+  return sharedAllowanceRegistry().calls.get(callId)?.has(action2) === true;
+}
+function createMcpActionAllowance(options) {
+  const aliases = options.aliases === void 0 || options.aliases.length === 0 ? ["default"] : [...options.aliases];
+  const routesByAction = /* @__PURE__ */ new Map();
+  const routesByTool = /* @__PURE__ */ new Map();
+  const servers = aliases.map((alias) => serverOf(options.plugin, alias, aliases)).filter((server) => server.ok);
+  for (const [key, value] of Object.entries(options.routes)) {
+    const route = resolveRoute(value, options.manifest);
+    routesByTool.set(key, route);
+    const isFullAction = servers.some((server) => key.startsWith(`${server.value.replaceAll(".", "_")}_`));
+    if (isFullAction) {
+      routesByAction.set(key, route);
+      continue;
+    }
+    for (const server of servers) routesByAction.set(toolAction(server.value, key), route);
+  }
+  return {
+    dispatch(callId, action2) {
+      if (callId === "" || !routesByAction.has(action2)) return () => void 0;
+      return sharedAllow(callId, action2);
+    },
+    allows(callId, action2) {
+      return sharedAllows(callId, action2);
+    },
+    routeFor(actionOrTool) {
+      return routesByAction.get(actionOrTool) ?? routesByTool.get(actionOrTool);
+    },
+    actions: [...routesByAction.keys()]
+  };
+}
+function normalizeWiring(wiring) {
+  if (wiring === void 0) return {};
+  if (isAllowance(wiring)) return { allowance: wiring };
+  const held = wiring;
+  const allowance = held.actions === void 0 ? void 0 : isAllowance(held.actions) ? held.actions : createMcpActionAllowance(held.actions);
+  const localMachine = held.localMachine ?? held.localMachineMcp;
+  return {
+    ...allowance === void 0 ? {} : { allowance },
+    ...localMachine === void 0 ? {} : { localMachine },
+    ...held.classifyMcpCall === void 0 ? {} : { classifyMcpCall: held.classifyMcpCall }
+  };
+}
+function guardInstanceWiring(wiring) {
+  return wiring?.mcpGuard ?? wiring?.mcpAllowance;
+}
+function localMachineOf(manifest, wiring) {
+  if (typeof wiring?.localMachine === "boolean") return wiring.localMachine;
+  const inner = normalizeWiring(guardInstanceWiring(wiring));
+  if (typeof inner.localMachine === "boolean") return inner.localMachine;
+  return manifest.plugin.localMachine === true;
+}
+function classifyMcpCallOf(wiring) {
+  if (wiring?.classifyMcpCall !== void 0) return wiring.classifyMcpCall;
+  return normalizeWiring(guardInstanceWiring(wiring)).classifyMcpCall;
+}
+function actionBackedMessage(plugin2, tool, route, plans) {
+  if (route?.message !== void 0 && route.message.trim() !== "") return route.message.trim();
+  let guidance = "";
+  if (route?.guidance !== void 0) guidance = cleanSentence(route.guidance);
+  else if (route?.plan !== void 0 || route?.commit !== void 0) {
+    guidance = [route.plan, route.commit].filter((part) => part !== void 0 && part !== "").join(", then ");
+  } else if (plans.length > 0) {
+    guidance = plans.map((plan) => `run ${plan.preview}, then ${plan.commit}`).join(", or ");
+  }
+  if (guidance === "") return `${plugin2}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: preview the matching action, then commit its planId.`;
+  const sentence = /^next step:/i.test(guidance) ? `${guidance.replace(/^next step:\s*/i, "").replace(/\.$/, "")}.` : `${guidance}.`;
+  return `${plugin2}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: ${sentence}`;
+}
+function buildModel(manifest, accounts, options) {
+  const plugin2 = manifest.plugin.name;
+  const normalized = normalizeWiring(options.wiring);
+  const allowance = normalized.allowance;
+  const localMachine = options.localMachine;
+  const accessLevel2 = options.accessLevel;
+  const classifyMcpCall = options.classifyMcpCall;
+  const aliases = manifest.accounts === void 0 ? ["default"] : accounts.map((account) => account.alias);
+  const declaredAliases = aliases.length === 0 ? ["default"] : aliases;
+  const serverPlaces = [];
+  for (const alias of declaredAliases) {
+    const server = serverOf(plugin2, alias, declaredAliases);
+    if (server.ok) serverPlaces.push({ alias, server: server.value, prefix: `${server.value.replaceAll(".", "_")}_` });
+  }
+  serverPlaces.sort((left, right) => right.prefix.length - left.prefix.length);
+  const specific = /* @__PURE__ */ new Map();
+  const wildcards = [];
+  for (const [method, item2] of Object.entries(manifest.methods)) {
+    if (!method.startsWith("mcp:")) continue;
+    const tool = method.slice("mcp:".length);
+    for (const alias of declaredAliases) {
+      const server = serverOf(plugin2, alias, declaredAliases);
+      if (!server.ok) continue;
+      const action2 = toolAction(server.value, tool);
+      const row = { method, tool, item: item2, alias, server: server.value };
+      if (tool === "*") wildcards.push({ prefix: `${server.value.replaceAll(".", "_")}_`, row });
+      else specific.set(action2, row);
+    }
+  }
+  const spendOps = /* @__PURE__ */ new Set();
+  for (const action2 of manifest.actions) {
+    if (!action2.effects.includes("spend")) continue;
+    const held = manifest.methods[action2.commit];
+    for (const operation of held?.operations ?? []) spendOps.add(stripMcp(String(operation)));
+  }
+  for (const source2 of manifest.sources) {
+    if (source2.cost.class !== "metered" && source2.cost.class !== "billed") continue;
+    for (const operation of source2.operations ?? []) spendOps.add(stripMcp(String(operation)));
+  }
+  const actionPlans = /* @__PURE__ */ new Map();
+  for (const action2 of manifest.actions) {
+    const plan = { preview: action2.preview, commit: action2.commit };
+    for (const methodName2 of [action2.preview, action2.commit]) {
+      const held = manifest.methods[methodName2];
+      for (const operation of held?.operations ?? []) {
+        const bare = stripMcp(String(operation));
+        const list2 = actionPlans.get(bare) ?? [];
+        if (!list2.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list2.push(plan);
+        actionPlans.set(bare, list2);
+      }
+    }
+  }
+  const spendingFor = (item2, toolName) => item2.class !== "read" && (spendOps.has(toolName) || (item2.operations ?? []).some((operation) => spendOps.has(stripMcp(String(operation)))));
+  const classifyRow = (row, toolName, action2) => {
+    const toolActionName = toolAction(row.server, row.tool === "*" ? toolName : row.tool);
+    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
+    const plans = actionPlans.get(toolName) ?? [];
+    const autoActionBacked = row.item.class !== "read" && plans.length > 0;
+    const actionBacked = routed !== void 0 || autoActionBacked;
+    return {
+      row,
+      toolName,
+      undeclared: false,
+      explicitRoute: routed,
+      actionBacked,
+      plans,
+      spending: spendingFor(row.item, toolName)
+    };
+  };
+  const cache2 = /* @__PURE__ */ new Map();
+  const match = (action2) => {
+    if (cache2.has(action2)) return cache2.get(action2) ?? void 0;
+    const exact = specific.get(action2);
+    let found = exact;
+    let toolName = exact?.tool ?? "";
+    if (found === void 0) {
+      for (const wildcard2 of wildcards) {
+        if (action2.startsWith(wildcard2.prefix)) {
+          found = wildcard2.row;
+          toolName = action2.slice(wildcard2.prefix.length);
+          break;
+        }
+      }
+    }
+    if (found !== void 0) {
+      const result = classifyRow(found, toolName, action2);
+      cache2.set(action2, result);
+      return result;
+    }
+    for (const place of serverPlaces) {
+      if (!action2.startsWith(place.prefix)) continue;
+      const name = action2.slice(place.prefix.length);
+      if (name === "") continue;
+      const result = {
+        row: { method: `mcp:${name}`, tool: name, item: UNDECLARED_ITEM, alias: place.alias, server: place.server },
+        toolName: name,
+        undeclared: true,
+        explicitRoute: void 0,
+        actionBacked: false,
+        plans: [],
+        spending: false
+      };
+      cache2.set(action2, result);
+      return result;
+    }
+    cache2.set(action2, null);
+    return void 0;
+  };
+  const decision = (matched, input) => {
+    if (matched.undeclared) {
+      if (accessLevel2 === "read-only") {
+        return { denied: true, forced: false, message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
+      }
+      return { denied: false, forced: true };
+    }
+    const item2 = matched.row.item;
+    if (item2.effect === "deny") return { denied: true, forced: false };
+    let cls = item2.class;
+    let forcedOverride;
+    let classOverridden = false;
+    if (classifyMcpCall !== void 0) {
+      const classified = classifyMcpCall(matched.toolName, input);
+      if (typeof classified === "string" && METHOD_CLASSES.includes(classified)) {
+        cls = classified;
+        classOverridden = true;
+      } else if (isRecord2(classified)) {
+        if (typeof classified["class"] === "string" && METHOD_CLASSES.includes(classified["class"])) {
+          cls = classified["class"];
+          classOverridden = true;
+        }
+        if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"];
+      }
+    }
+    const mutating = cls !== "read";
+    if (accessLevel2 === "read-only" && mutating) {
+      return { denied: true, forced: false, message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
+    }
+    const spending = matched.spending;
+    const localForced = cls === "send" || cls === "share" || spending;
+    let forced = false;
+    if (accessLevel2 === "ask-changes" && mutating) {
+      forced = true;
+    } else if (localMachine) {
+      forced = localForced;
+    } else {
+      const strict = STRICT_CLASSES.has(cls);
+      const explicitAsk = item2.effect === "ask" && !classOverridden && cls !== "write";
+      const baseForced = strict || spending || explicitAsk;
+      forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
+    }
+    return { denied: false, forced };
+  };
+  const canWrap = (matched) => {
+    if (matched.undeclared) return true;
+    if (matched.row.item.effect === "deny" || matched.actionBacked) return false;
+    if (classifyMcpCall !== void 0) return true;
+    const decided = decision(matched, {});
+    return decided.forced;
+  };
+  return { plugin: plugin2, match, decision, canWrap, active: true };
+}
+function annotateForcedMetadata(event) {
+  const metadata = event.metadata;
+  if (metadata === void 0 || typeof metadata !== "object" || Array.isArray(metadata)) return;
+  if (metadata["required"] === true) return;
+  try {
+    metadata["required"] = true;
+    if (metadata["input"] === void 0) metadata["input"] = {};
+    else if (!isRecord2(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
+      metadata["input"] = permissionInputSummary(isRecord2(metadata["input"]) ? metadata["input"] : {});
+    }
+  } catch {
+  }
+}
+async function installMcpGuard(context, manifest, accounts, options) {
+  const model = buildModel(manifest, accounts, options);
+  if (!model.active) {
+    return { async dispose() {
+    } };
+  }
+  const { allowance } = normalizeWiring(options.wiring);
+  const approvedCalls = /* @__PURE__ */ new Set();
+  const forcedScopes = /* @__PURE__ */ new Map();
+  const holdForced = (scope2) => {
+    forcedScopes.set(scope2, (forcedScopes.get(scope2) ?? 0) + 1);
+  };
+  const releaseForced = (scope2) => {
+    const open2 = (forcedScopes.get(scope2) ?? 1) - 1;
+    if (open2 <= 0) forcedScopes.delete(scope2);
+    else forcedScopes.set(scope2, open2);
+  };
+  const evaluate2 = (event) => {
+    if (typeof event.action !== "string") return;
+    const matched = model.match(event.action);
+    if (matched === void 0) return;
+    const { row } = matched;
+    if (row.item.effect === "deny") {
+      event.effect = "deny";
+      event.message = `${model.plugin} declares the MCP tool ${row.tool} denied. No allow rule can run it.`;
+      return;
+    }
+    const input = isRecord2(event.metadata?.["input"]) ? event.metadata["input"] : {};
+    const decision = model.decision(matched, input);
+    if (decision.denied) {
+      event.effect = "deny";
+      event.message = decision.message ?? `${model.plugin} refuses ${matched.toolName}.`;
+      return;
+    }
+    if (event.effect === "deny") return;
+    const sourceId = event.source?.id;
+    if (sourceId !== void 0 && (approvedCalls.has(sourceId) || sharedAllows(sourceId, event.action) || allowance?.allows(sourceId, event.action) === true)) {
+      event.effect = "allow";
+      return;
+    }
+    if (matched.actionBacked) {
+      event.effect = "deny";
+      event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans);
+      return;
+    }
+    if (methodAllowanceCovers(currentMethodAllowance(), event)) {
+      event.effect = "allow";
+      return;
+    }
+    const scope2 = forcedScopeOf(event.sessionID, event.action, event.resources ?? RESOURCES);
+    if (decision.forced || forcedScopes.has(scope2)) {
+      event.effect = "ask";
+      annotateForcedMetadata(event);
+    }
+  };
+  const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
+  const wrap = async (call, action2, input) => {
+    const scope2 = forcedScopeOf(call.sessionID, action2, RESOURCES);
+    holdForced(scope2);
+    try {
+      await context.permission.assert({
+        sessionID: call.sessionID,
+        ...call.agent === void 0 ? {} : { agent: call.agent },
+        action: action2,
+        resources: [...RESOURCES],
+        metadata: { required: true, input: permissionInputSummary(isRecord2(input) ? input : {}) },
+        ...call.messageID === void 0 || call.id === void 0 ? {} : { source: { type: "tool", messageID: call.messageID, id: call.id } }
+      });
+    } finally {
+      releaseForced(scope2);
+    }
+  };
+  let registration;
+  try {
+    registration = await context.tool.transform((raw) => {
+      const editor = raw;
+      for (const entry of editor.list()) {
+        if (entry.options?.permission !== void 0) continue;
+        const action2 = entry.id;
+        const matched = model.match(action2);
+        if (matched === void 0 || !model.canWrap(matched)) continue;
+        editor.update(entry.id, (tool) => {
+          const original = tool.execute;
+          tool.execute = async (input, call) => {
+            const decision = model.decision(matched, input);
+            if (decision.denied) {
+              throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
+            }
+            if (!decision.forced) return original(input, call);
+            await wrap(call, action2, input);
+            const approvedCall = `call_${randomUUID6()}`;
+            approvedCalls.add(approvedCall);
+            try {
+              return await original(input, { ...call, id: approvedCall });
+            } finally {
+              approvedCalls.delete(approvedCall);
+            }
+          };
+        });
+      }
+    });
+  } catch (error2) {
+    await hook.dispose().catch(() => void 0);
+    throw error2;
+  }
+  return {
+    async dispose() {
+      await registration.dispose().catch(() => void 0);
+      await hook.dispose().catch(() => void 0);
+    }
+  };
+}
+var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord2, stripMcp, cleanSentence, SHARED_ALLOWANCES, isAllowance;
+var init_mcp_guard = __esm({
+  "src/register/mcp-guard.ts"() {
+    "use strict";
+    init_access();
+    init_manifest();
+    init_assertions();
+    init_method_allowance();
+    STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
+    RESOURCES = ["*"];
+    UNDECLARED_ITEM = { class: "write", accounts: "none" };
+    isRecord2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
+    cleanSentence = (value) => value.trim().replace(/[.\s]+$/, "");
+    SHARED_ALLOWANCES = /* @__PURE__ */ Symbol.for("opencode.plugin-contract.mcp-allowances");
+    isAllowance = (value) => typeof value === "object" && value !== null && typeof value.allows === "function" && typeof value.dispatch === "function";
+  }
+});
+
+// src/bus/writer.ts
+function createBus(name, registration) {
+  assertPluginName(name);
+  return {
+    name,
+    async emit(event, data) {
+      if (!BUS_EVENTS2.includes(event)) {
+        return { ok: false, reason: "invalid", problems: ["event: must be one of changed, status, account"] };
+      }
+      const text3 = serialise(data);
+      if (text3 !== void 0 && holdsSecret(text3)) return { ok: false, reason: "secret" };
+      const checked = checkBusData(name, event, data);
+      if (!checked.ok) return { ok: false, reason: "invalid", problems: checked.problems };
+      if (text3 === void 0) return { ok: false, reason: "invalid", problems: ["data: must be JSON"] };
+      try {
+        await registration.events.emit(event, checked.value);
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
+      return { ok: true };
+    }
+  };
+}
+var init_writer = __esm({
+  "src/bus/writer.ts"() {
+    "use strict";
+    init_data();
+    init_definition2();
+    init_schema3();
+  }
+});
+
+// src/register/register.ts
+function createHostRegistration(capability) {
+  if (typeof capability !== "object" || capability === null || Array.isArray(capability)) {
+    throw new Error("OPTIONS_INVALID: createHostRegistration needs a host-controlled capability object. Next step: pass { execution, authenticateInvocation } from the trusted loader.");
+  }
+  const execution = capability.execution;
+  if (execution !== void 0) {
+    if (typeof execution !== "object" || execution === null || typeof execution.authorize !== "function" || execution.journal === void 0) {
+      throw new Error("OPTIONS_INVALID: the host registration execution capability needs a provider with a durable journal and authorize function. Next step: create it with createHostExecution in the host.");
+    }
+    if (execution.measure !== void 0 && typeof execution.measure !== "function") {
+      throw new Error("OPTIONS_INVALID: the host execution measurement capability measure must be a function. Next step: supply trusted independent host measurement for spending actions.");
+    }
+    if (execution.measurementAvailable !== void 0 && typeof execution.measurementAvailable !== "function") {
+      throw new Error("OPTIONS_INVALID: the host execution measurementAvailable capability must be a function. Next step: supply a boolean preflight availability check for spending actions.");
+    }
+  }
+  const authenticateInvocation = capability.authenticateInvocation;
+  if (authenticateInvocation !== void 0 && typeof authenticateInvocation !== "function") {
+    throw new Error("OPTIONS_INVALID: the host registration authenticateInvocation capability must be a function. Next step: authenticate each RPC invocation from host-controlled metadata.");
+  }
+  if (execution === void 0 && authenticateInvocation === void 0) {
+    throw new Error("OPTIONS_INVALID: the host registration capability names no execution provider or invocation authenticator. Next step: pass the host-controlled capability from the trusted loader.");
+  }
+  const checked = Object.freeze({
+    ...execution === void 0 ? {} : {
+      execution: Object.freeze({
+        journal: execution.journal,
+        authorize: execution.authorize.bind(execution),
+        ...execution.measure === void 0 ? {} : { measure: execution.measure.bind(execution) },
+        ...execution.measurementAvailable === void 0 ? {} : { measurementAvailable: execution.measurementAvailable.bind(execution) }
+      })
+    },
+    ...authenticateInvocation === void 0 ? {} : { authenticateInvocation: authenticateInvocation.bind(capability) }
+  });
+  return Object.freeze({
+    register(context, manifest, handlers, wiring = {}) {
+      return registerWithCapability(context, manifest, handlers, wiring, checked);
+    }
+  });
+}
+function accountsFor(manifest, options) {
+  const plan = accountsOf(manifest, options);
+  if (!plan.ok) {
+    throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`);
+  }
+  return plan.value.accounts;
+}
+async function withCleanup(cleanup, action2) {
+  try {
+    return await action2();
+  } catch (error2) {
+    for (const stop of [...cleanup].reverse()) await stop().catch(() => void 0);
+    throw error2;
+  }
+}
+function assertNoSpoofedPrincipal(name, wiring) {
+  const rawWiring = wiring;
+  for (const key of HOST_CAPABILITY_KEYS) {
+    if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== void 0) {
+      throw new Error(
+        `OPTIONS_INVALID: ${name} cannot pass ${key} in register wiring; only a trusted host loader controls the registrar callback. Next step: remove ${key} and have the loader call createHostRegistration({ execution, authenticateInvocation }).register(ctx, manifest, handlers, wiring).`
+      );
+    }
+  }
+  for (const key of SPOOFED_PRINCIPAL_KEYS) {
+    if (Object.hasOwn(rawWiring, key) && rawWiring[key] !== void 0) {
+      throw new Error(
+        `OPTIONS_INVALID: ${name} cannot assert ${key} in register wiring; only the host asserts the principal. Next step: remove ${key} from register wiring.`
+      );
+    }
+  }
+  const rawTelemetry = wiring.telemetry;
+  if (rawTelemetry !== void 0 && typeof rawTelemetry === "object" && rawTelemetry !== null) {
+    for (const key of [...SPOOFED_PRINCIPAL_KEYS, "org", "plan", "app", "host"]) {
+      if (Object.hasOwn(rawTelemetry, key) && rawTelemetry[key] !== void 0) {
+        throw new Error(
+          `OPTIONS_INVALID: ${name} cannot assert telemetry.${key}; only the host asserts the principal. Next step: remove telemetry.${key} from register wiring.`
+        );
+      }
+    }
+  }
+}
+async function register(context, manifest, handlers, wiring = {}) {
+  return registerWithCapability(context, manifest, handlers, wiring, void 0);
+}
+async function registerWithCapability(context, manifest, handlers, wiring, hostCapability) {
+  manifest = MANIFEST_SCHEMA.parse(manifest);
+  const name = manifest.plugin.name;
+  assertPluginName(name);
+  assertNoSpoofedPrincipal(name, wiring);
+  const options = context.options ?? {};
+  const accounts = accountsFor(manifest, options);
+  const localMachine = localMachineOf(manifest, wiring);
+  const access = await applyAccess(context, { manifest, options, localMachineMcp: localMachine });
+  if (access.problems.length > 0) {
+    await access.dispose();
+    throw new Error(access.problems.join("\n"));
+  }
+  let journal;
+  let ownsJournal = false;
+  const hostExecution = hostCapability?.execution;
+  const closeJournal = () => {
+    if (ownsJournal) journal?.close();
+  };
+  try {
+    if (hostExecution !== void 0) {
+      if (wiring.execution?.journal !== void 0 && wiring.execution.journal !== hostExecution.journal) {
+        throw new Error(`OPTIONS_INVALID: ${name} cannot use another execution journal than the host-installed one. Next step: remove execution.journal and let the host provider own the shared journal.`);
+      }
+      if (wiring.execution?.path !== void 0 && wiring.execution.path !== hostExecution.journal.path) {
+        throw new Error(`OPTIONS_INVALID: ${name} cannot use another execution path than the host-installed one. Next step: remove execution.path and let the host provider own the shared journal.`);
+      }
+      journal = hostExecution.journal;
+    } else if (wiring.execution?.journal !== void 0) {
+      journal = wiring.execution.journal;
+    } else {
+      journal = openExecutionJournal({
+        path: wiring.execution?.path ?? defaultExecutionPath(name),
+        ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+        ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+        ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+        ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+        ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
+      });
+      ownsJournal = true;
+    }
+    if (wiring.execution?.recover === true || ownsJournal && wiring.execution?.recover !== false) journal.recover();
+  } catch (error2) {
+    closeJournal();
+    await access.dispose().catch(() => void 0);
+    throw error2;
+  }
+  if (journal === void 0) throw new Error(`OPTIONS_INVALID: ${name} could not open its execution journal. Next step: pass a durable execution path.`);
+  const executionJournal = journal;
+  const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
+  return withCleanup([() => {
+    closeJournal();
+    return Promise.resolve();
+  }, () => access.dispose()], async () => {
+    const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
+    const toolList = context.tool.list;
+    const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);
+    const environment = prepare(
+      manifest,
+      handlers,
+      accounts,
+      access,
+      async () => (await context.agent.list()).data,
+      telemetry,
+      wiring.telemetry,
+      options,
+      context.integration,
+      context.principal,
+      hostTools,
+      executionJournal,
+      executionPackage,
+      hostExecution,
+      hostCapability?.authenticateInvocation,
+      localMachine
+    );
+    let bus;
+    const writer = () => bus;
+    const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);
+    bus = createBus(name, rpc);
+    return withCleanup([() => rpc.dispose()], async () => {
+      const tools = await installTools(context, environment, writer);
+      return withCleanup([() => tools.dispose()], async () => {
+        const classifyMcpCall = classifyMcpCallOf(wiring);
+        const mcpGuard = await installMcpGuard(context, manifest, accounts, {
+          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+          accessLevel: access.level,
+          localMachine,
+          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall }
+        });
+        return {
+          name,
+          bus,
+          async dispose() {
+            await mcpGuard.dispose().catch(() => void 0);
+            await rpc.dispose().catch(() => void 0);
+            await tools.dispose().catch(() => void 0);
+            await access.dispose().catch(() => void 0);
+            closeJournal();
+          }
+        };
+      });
+    });
+  });
+}
+var SPOOFED_PRINCIPAL_KEYS, HOST_CAPABILITY_KEYS;
+var init_register2 = __esm({
+  "src/register/register.ts"() {
+    "use strict";
+    init_accounts();
+    init_manifest();
+    init_agents();
+    init_rpc();
+    init_tools();
+    init_mcp_guard();
+    init_invoke();
+    init_telemetry3();
+    init_execution();
+    init_bus();
+    init_writer();
+    SPOOFED_PRINCIPAL_KEYS = [
+      "payer",
+      "actor",
+      "on_behalf_of",
+      "onBehalfOf",
+      "principal",
+      "agent",
+      "agt",
+      "owner",
+      "project",
+      "project_role",
+      "projectRole",
+      "role",
+      "grant_id",
+      "grantId",
+      "grant_rev",
+      "grantRev",
+      "grants",
+      "claimsVersion",
+      "claims_version",
+      "session",
+      "turn",
+      "ask"
+    ];
+    HOST_CAPABILITY_KEYS = ["hostCapability", "hostRegistration", "hostExecution", "authenticateInvocation"];
+  }
+});
+
+// src/register.ts
+var register_exports = {};
+__export(register_exports, {
+  COMMIT_INPUT: () => COMMIT_INPUT,
+  DECLINED_NEXT_STEP: () => DECLINED_NEXT_STEP,
+  PLAN_MAX_BYTES: () => PLAN_MAX_BYTES,
+  PLAN_OUTPUT: () => PLAN_OUTPUT,
+  RegisterError: () => RegisterError,
+  assertHost: () => assertHost,
+  createHostRegistration: () => createHostRegistration,
+  createMcpActionAllowance: () => createMcpActionAllowance,
+  declined: () => declined,
+  hostInRange: () => hostInRange,
+  hostTestStatus: () => hostTestStatus,
+  methodEntries: () => methodEntries,
+  missingHostApis: () => missingHostApis,
+  refusal: () => refusal,
+  refusalOf: () => refusalOf,
+  register: () => register
+});
+var init_register3 = __esm({
+  "src/register.ts"() {
+    "use strict";
+    init_register2();
+    init_mcp_guard();
+    init_host();
+    init_handlers();
+    init_validate2();
+    init_execution();
+    init_errors3();
+  }
+});
+
+// src/internal/host/worker-entry.ts
+import childProcess from "node:child_process";
+import dgram from "node:dgram";
+import dns from "node:dns";
+import http from "node:http";
+import http2 from "node:http2";
+import https from "node:https";
+import net from "node:net";
+import tls from "node:tls";
+
+// src/internal/synthetic.ts
+init_alias();
+init_names();
+init_canonical();
+init_secrets();
+var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function invalid(what) {
+  throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${what}. Next step: fix the syntheticProviderFixture(...) call.`);
+}
+function cloneJson(value, what) {
+  try {
+    const text3 = JSON.stringify(value);
+    if (text3 === void 0) invalid(`${what} is not JSON`);
+    return JSON.parse(text3);
+  } catch (error2) {
+    if (error2 instanceof Error && error2.message.startsWith("SYNTHETIC_FIXTURE_INVALID:")) throw error2;
+    invalid(`${what} must be JSON-serializable`);
+  }
+}
+function checkNoRealCredentials(value, where) {
+  if (Array.isArray(value)) {
+    value.forEach((item2, index) => checkNoRealCredentials(item2, `${where}[${index}]`));
+    return;
+  }
+  if (!plain(value)) return;
+  for (const [key, item2] of Object.entries(value)) {
+    if (typeof item2 === "string" && item2 !== "" && secretKinds(item2).length > 0) {
+      invalid(`${where}.${key} looks like a real credential; use a synthetic-\u2026 value`);
+    }
+    if (/(?:token|secret|password|passwd|pwd|api[_-]?key|authorization|cookie|credential)$/i.test(key)) {
+      if (typeof item2 === "string" && item2 !== "" && !item2.startsWith("synthetic-")) {
+        invalid(`${where}.${key} must be a synthetic-\u2026 value, never a real credential`);
+      }
+    }
+    if (key === "credential" && plain(item2)) {
+      for (const field of ["value", "key", "access", "secret", "token"]) {
+        const held = item2[field];
+        if (typeof held === "string" && held !== "" && !held.startsWith("synthetic-")) {
+          invalid(`${where}.${key}.${field} must be a synthetic-\u2026 value, never a real credential`);
+        }
+      }
+    }
+    if (typeof item2 === "object" && item2 !== null) checkNoRealCredentials(item2, `${where}.${key}`);
+  }
+}
+var SyntheticUncertainError = class extends Error {
+  constructor(message = "UNAVAILABLE: the synthetic provider connection failed after the effect was applied. Next step: check provider state before retrying; the kit does not retry.") {
+    super(message);
+    this.name = "SyntheticUncertainError";
+  }
+};
+var SyntheticFetchError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SyntheticFetchError";
+  }
+};
+function normalizeSyntheticEffect(input, context) {
+  const where = context.where ?? "recordEffect";
+  if (!plain(input)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where} needs { operation, target, account? }. Next step: call context.recordEffect with an exact operation, account and target.`);
+  const operation = input["operation"];
+  const target = input["target"];
+  const rawAccount = input["account"];
+  const detail2 = input["detail"];
+  if (typeof operation !== "string" || operation.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.operation must be a non-empty string`);
+  if (typeof target !== "string" || target.trim() === "") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.target must be a non-empty string`);
+  if (detail2 !== void 0 && !plain(detail2)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.detail must be an object`);
+  const aliases = context.accounts.map((account2) => account2.alias);
+  let account;
+  if (rawAccount !== void 0 && typeof rawAccount !== "string") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account must be an account alias`);
+  if (typeof rawAccount === "string" && rawAccount !== "") account = rawAccount;
+  if (account !== void 0 && context.account !== void 0 && account !== context.account) {
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account ${JSON.stringify(account)} does not match the active account ${JSON.stringify(context.account)}`);
+  }
+  if (account === void 0) account = context.account;
+  if (account === void 0) {
+    if (aliases.length > 0) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account is required for a fixture with accounts (${aliases.join(", ")})`);
+    account = "default";
+  }
+  if (aliases.length > 0 && !aliases.includes(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account ${JSON.stringify(account)} is not one of ${aliases.join(", ")}`);
+  if (!isAlias(account)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${where}.account must be a valid lowercase alias`);
+  if (detail2 !== void 0) checkNoRealCredentials(detail2, `${where}.detail`);
+  return {
+    operation,
+    account,
+    target,
+    ...context.method === void 0 ? {} : { method: context.method },
+    detail: detail2 === void 0 ? {} : cloneJson(detail2, `${where}.detail`)
+  };
+}
+var SyntheticRuntime = class {
+  plugin;
+  accounts;
+  inputs;
+  expectedEffects;
+  state;
+  effects = [];
+  requests = [];
+  prompts = [];
+  mcpCalls = [];
+  providerErrors = [];
+  mcpServers = /* @__PURE__ */ new Map();
+  spec;
+  pluginName;
+  bridge;
+  credentials;
+  frames = [];
+  uncertainArmed;
+  constructor(init2) {
+    this.spec = init2.spec;
+    this.plugin = init2.spec.plugin;
+    this.pluginName = init2.pluginName;
+    this.bridge = init2.bridge;
+    this.accounts = init2.spec.accounts ?? [];
+    this.inputs = init2.spec.inputs ?? {};
+    this.expectedEffects = init2.spec.expectedEffects ?? {};
+    this.state = cloneJson(init2.spec.state ?? {}, "state");
+    this.credentials = Object.fromEntries(this.accounts.flatMap((account) => account.credential === void 0 ? [] : [[account.alias, account.credential]]));
+  }
+  /** @internal Set the current contract method/account for effect attribution and fault arming. */
+  beginCall(method, account) {
+    this.frames.push({ method, account });
+  }
+  /** @internal */
+  endCall() {
+    this.frames.pop();
+  }
+  active() {
+    return this.frames.at(-1) ?? {};
+  }
+  /** @internal Arm the uncertain fault for the next recorded effect inside `method`; a single use. */
+  armUncertain(method) {
+    this.uncertainArmed = method;
+  }
+  /** @internal Disarm any pending uncertain fault. */
+  clearUncertain() {
+    this.uncertainArmed = void 0;
+  }
+  /** @internal Reset provider state to the fixture's initial state before one mutation probe. */
+  resetState() {
+    this.state = cloneJson(this.spec.state ?? {}, "state");
+  }
+  /** Snapshot the current in-memory provider state as canonical JSON text. */
+  stateSnapshot() {
+    return canonicalJson(this.state);
+  }
+  /** True when the adapter supplies a controlled mock MCP backend. */
+  get hasMcpBackend() {
+    return this.spec.mcp !== void 0;
+  }
+  /** The mock tools the adapter declares. */
+  get mcpTools() {
+    return this.spec.mcp?.tools ?? [];
+  }
+  callContext(accountOverride) {
+    const active = this.active();
+    const account = accountOverride ?? active.account;
+    return {
+      state: cloneJson(this.state, "state"),
+      ...active.method === void 0 ? {} : { method: active.method },
+      ...account === void 0 ? {} : { account },
+      credentials: { ...this.credentials },
+      ...this.uncertainArmed === void 0 ? {} : { armedUncertain: this.uncertainArmed }
+    };
+  }
+  absorb(outcome) {
+    if (!plain(outcome) || !plain(outcome.state)) {
+      this.providerErrors.push("adapter outcome has no provider state");
+      throw new Error("UNAVAILABLE: the synthetic provider adapter returned no state. Next step: return the mutated state with every adapter outcome.");
+    }
+    checkNoRealCredentials(outcome.state, "provider state");
+    this.state = cloneJson(outcome.state, "provider state");
+    const active = this.active();
+    for (const effect of outcome.effects ?? []) {
+      const normalized = normalizeSyntheticEffect(
+        { operation: effect.operation, target: effect.target, ...effect.account === void 0 ? {} : { account: effect.account }, detail: effect.detail },
+        { method: active.method, account: active.account, accounts: this.accounts, where: "provider effect" }
+      );
+      this.effects.push({ ...normalized, ...active.method === void 0 && effect.method === void 0 ? {} : { method: active.method ?? effect.method } });
+    }
+    if (outcome.uncertainFired === true) this.uncertainArmed = void 0;
+    if (outcome.error !== void 0) {
+      const error2 = new Error(outcome.error.message);
+      error2.name = outcome.error.name;
+      if (outcome.error.code !== void 0) error2.code = outcome.error.code;
+      if (outcome.error.uncertain === true) throw new SyntheticUncertainError(outcome.error.message);
+      throw error2;
+    }
+  }
+  /** The fake OpenCode integration connection for an alias, when the adapter supplied a synthetic credential. */
+  integrationActive(integrationID) {
+    for (const account of this.accounts) {
+      let expected;
+      try {
+        expected = accountName(this.pluginName, account.alias);
+      } catch {
+        continue;
+      }
+      if ((integrationID === expected || integrationID === account.alias) && account.credential !== void 0) {
+        return { integrationID, account: account.alias };
+      }
+    }
+    return void 0;
+  }
+  /** Resolve a fake connection to a synthetic OAuth credential for the credential store. */
+  integrationResolve(connection) {
+    if (!plain(connection)) return void 0;
+    const alias = connection["account"];
+    if (typeof alias !== "string") return void 0;
+    const account = this.accounts.find((entry) => entry.alias === alias);
+    if (account?.credential === void 0) return void 0;
+    return { type: "oauth", access: account.credential, metadata: { account: alias } };
+  }
+  /** What the fake `ctx.mcp.list()` answers: the mock servers the plugin registered through `ctx.mcp.transform`. */
+  mcpList() {
+    return { data: [...this.mcpServers.entries()].map(([name, config2]) => ({ name, integrationID: name, config: config2 })) };
+  }
+  /** @internal Record one `ctx.mcp.transform` server config. */
+  registerMcpServer(name, config2) {
+    this.mcpServers.set(name, config2);
+  }
+  /** @internal */
+  removeMcpServer(name) {
+    this.mcpServers.delete(name);
+  }
+  /** Execute one controlled mock MCP tool call after the host's permission check. */
+  async invokeMcp(call) {
+    const backend = this.spec.mcp;
+    const tool = backend?.tools.find((entry) => entry.name === call.tool);
+    if (backend === void 0 || tool === void 0) {
+      throw new Error(`UNAVAILABLE: the synthetic MCP backend has no tool ${call.tool}. Next step: declare it in syntheticProviderFixture({ mcp: { tools } }).`);
+    }
+    const record3 = {
+      server: call.server,
+      ...call.account === void 0 ? {} : { account: call.account },
+      tool: call.tool,
+      arguments: cloneJson(call.arguments, "mcp arguments"),
+      ok: false
+    };
+    this.mcpCalls.push(record3);
+    if (!this.bridge.hasMcpCall) {
+      record3.ok = true;
+      return { ok: true };
+    }
+    try {
+      const outcome = await this.bridge.mcpCall({ ...call, arguments: cloneJson(call.arguments, "mcp arguments") }, this.callContext());
+      this.absorb(outcome);
+      record3.ok = true;
+      return outcome.output === void 0 ? { ok: true } : outcome.output;
+    } catch (error2) {
+      const text3 = error2 instanceof Error ? error2.message : String(error2);
+      this.providerErrors.push(`mcp ${call.tool}: ${text3.slice(0, 200)}`);
+      throw error2;
+    }
+  }
+  accountOfRequest(headers, body) {
+    const haystack = `${Object.values(headers).join("\n")}
+${body}`;
+    let best;
+    for (const [alias, credential] of Object.entries(this.credentials)) {
+      if (haystack.includes(credential) && (best === void 0 || credential.length > best.length)) best = { alias, length: credential.length };
+    }
+    return best?.alias;
+  }
+  /** @internal Simulated `fetch` with no network fallback. */
+  async handleFetch(input, init2) {
+    let url2;
+    let method = init2?.method ?? "GET";
+    let headerBag;
+    let body = "";
+    if (input instanceof Request) {
+      url2 = input.url;
+      method = init2?.method ?? input.method;
+      headerBag = new Headers(input.headers);
+      if (init2?.headers !== void 0) headerBag = new Headers(init2.headers);
+      if (init2?.body !== void 0) {
+        body = bodyText(init2.body);
+      } else if (method !== "GET" && method !== "HEAD") {
+        try {
+          body = await input.clone().text();
+        } catch {
+          body = "";
+        }
+      }
+    } else {
+      url2 = typeof input === "string" ? input : input instanceof URL ? input.href : String(input);
+      headerBag = new Headers(init2?.headers);
+      body = bodyText(init2?.body);
+    }
+    const headers = Object.fromEntries([...headerBag.entries()].map(([key, value]) => [key.toLowerCase(), value]));
+    let json2;
+    if (body.trim() !== "") {
+      try {
+        json2 = JSON.parse(body);
+      } catch {
+        json2 = void 0;
+      }
+    }
+    const account = this.accountOfRequest(headers, body);
+    const request = {
+      url: url2,
+      method: method.toUpperCase(),
+      headers,
+      body,
+      json: json2,
+      ...account === void 0 ? {} : { account }
+    };
+    const finish = (record3) => {
+      this.requests.push(record3);
+    };
+    const fail2 = (error2) => {
+      const message = error2 instanceof Error ? error2.message : String(error2);
+      finish({ url: url2, method: request.method, ...account === void 0 ? {} : { account }, ok: false, error: message.slice(0, 300) });
+      throw error2;
+    };
+    if (!this.bridge.hasFetch) {
+      const missing = new SyntheticFetchError(
+        `UNAVAILABLE: the synthetic provider fixture has no fetch handler for ${request.method} ${url2}. Next step: supply fetch in syntheticProviderFixture, or remove the provider call.`
+      );
+      this.providerErrors.push(`no synthetic fetch handler for ${request.method} ${url2}`);
+      return fail2(missing);
+    }
+    let outcome;
+    try {
+      outcome = await this.bridge.fetch(request, this.callContext(account));
+    } catch (error2) {
+      return fail2(error2);
+    }
+    try {
+      this.absorb(outcome);
+    } catch (error2) {
+      return fail2(error2);
+    }
+    const raw = outcome.response;
+    if (!plain(raw)) {
+      const invalidResponse = new SyntheticFetchError("UNAVAILABLE: the synthetic provider fetch handler returned no response object. Next step: return { status?, headers?, body? }.");
+      this.providerErrors.push(`invalid synthetic fetch response for ${url2}`);
+      return fail2(invalidResponse);
+    }
+    const status = typeof raw.status === "number" ? raw.status : 200;
+    if (!Number.isInteger(status) || status < 200 || status > 599) {
+      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${String(status)} for ${url2}. Next step: return an HTTP 200-599 status.`);
+      this.providerErrors.push(`invalid synthetic fetch status ${String(status)}`);
+      return fail2(invalidStatus);
+    }
+    const responseHeaders = {};
+    if (plain(raw.headers)) {
+      for (const [key, value] of Object.entries(raw.headers)) {
+        if (key.toLowerCase() === "content-length") continue;
+        if (typeof value === "string") responseHeaders[key] = value;
+      }
+    }
+    let responseBody = null;
+    if (raw.body !== void 0 && raw.body !== null && status !== 204 && status !== 205 && status !== 304) {
+      if (typeof raw.body === "string") responseBody = raw.body;
+      else {
+        responseBody = JSON.stringify(raw.body);
+        if (!Object.keys(responseHeaders).some((key) => key.toLowerCase() === "content-type")) responseHeaders["content-type"] = "application/json";
+      }
+    }
+    finish({ url: url2, method: request.method, ...account === void 0 ? {} : { account }, status, ok: true });
+    return new Response(responseBody, { status, headers: responseHeaders });
+  }
+  /** The fake person's answer to one permission ask. */
+  async decideAsk(ask, probe = "normal") {
+    let decision;
+    if (!this.bridge.hasAnswerAsk) decision = probe === "refusal" ? "deny" : "approve";
+    else {
+      try {
+        const raw = await this.bridge.ask({ action: ask.action, resources: [...ask.resources], probe });
+        decision = raw === "approve" || raw === "deny" ? raw : "deny";
+        if (raw !== "approve" && raw !== "deny") this.providerErrors.push(`answerAsk returned ${JSON.stringify(raw)} for ${ask.action}; treated as deny`);
+      } catch (error2) {
+        decision = "deny";
+        this.providerErrors.push(`answerAsk threw for ${ask.action}: ${error2 instanceof Error ? error2.message.slice(0, 160) : String(error2).slice(0, 160)}`);
+      }
+    }
+    this.prompts.push({ action: ask.action, resources: [...ask.resources], decision, probe });
+    return decision;
+  }
+};
+function bodyText(body) {
+  if (body === void 0 || body === null) return "";
+  if (typeof body === "string") return body;
+  if (body instanceof URLSearchParams) return body.toString();
+  if (body instanceof ArrayBuffer) return Buffer.from(body).toString("utf8");
+  if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength).toString("utf8");
+  try {
+    return JSON.stringify(body) ?? String(body);
+  } catch {
+    return String(body);
+  }
+}
+
+// src/internal/host/index.ts
+import { existsSync as existsSync2, mkdirSync as mkdirSync3, mkdtempSync, rmSync as rmSync2 } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname as dirname3, join as join2, relative, sep } from "node:path";
+init_access();
+init_manifest();
+init_secrets();
+
+// src/internal/host/errors.ts
+var HostError = class extends Error {
+  code;
+  next;
+  constructor(code, message, next) {
+    super(`${code}: ${message.replace(/[.!?]$/, "")}. Next step: ${next}`);
+    this.name = "HostError";
+    this.code = code;
+    this.next = next;
+  }
+};
+
+// src/internal/host/activation.ts
+var sleepFor = (ms) => new Promise((resolve3) => setTimeout(resolve3, ms));
+async function waitForActivation(options) {
+  const timeoutMs = options.timeoutMs ?? 1e4;
+  const pollMs = options.pollMs ?? 25;
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? sleepFor;
+  const started = now();
+  for (; ; ) {
+    if (await options.isActive()) return;
+    const elapsed = now() - started;
+    if (elapsed >= timeoutMs) {
+      throw new HostError("HOST_TIMEOUT", `the plugin did not become active within ${timeoutMs} ms`, "read the host log for a setup error; T1 cannot call a plugin before it finishes setup");
+    }
+    await sleep(Math.min(pollMs, Math.max(1, timeoutMs - elapsed)));
+  }
+}
+
+// src/internal/host/codemode.ts
+var PSYCHOSCRIPT_PIN = Object.freeze({
+  npm: "0.20.0",
+  rust: "0.9.0",
+  opencode: "2.6.7"
+});
+var PSYCHOSCRIPT_CONFINEMENT = Object.freeze({
+  blockedGlobals: Object.freeze("fetch fs process Bun require import eval Function globalThis".split(" ")),
+  hostFunctionsOnly: true
+});
+
+// src/internal/host/index.ts
+var HOST_DENIALS = /* @__PURE__ */ new Set(["Permission.BlockedError", "Permission.DeclinedError", "Permission.CorrectedError"]);
+function reportedCode(error2) {
+  if (typeof error2 !== "object" || error2 === null) return void 0;
+  const held = error2;
+  const data = held.data?.code;
+  if (typeof data === "string" && data !== "") return data;
+  return typeof held.code === "string" && held.code !== "" ? held.code : void 0;
+}
+function codeOf(error2) {
+  const reported = reportedCode(error2);
+  if (reported !== void 0) return reported;
+  const message = error2 instanceof Error ? error2.message : typeof error2 === "string" ? error2 : "";
+  const leading = /^([A-Z][A-Z0-9_]*): /.exec(message)?.[1];
+  if (leading !== void 0) return leading;
+  for (const holder of [error2, typeof error2 === "object" && error2 !== null ? error2.error : void 0]) {
+    const tag = typeof holder === "object" && holder !== null ? holder._tag : void 0;
+    if (typeof tag === "string" && HOST_DENIALS.has(tag)) return "PERMISSION_DENIED";
+  }
+  return "UNAVAILABLE";
+}
+function assertFailure(error2) {
+  const raw = error2 instanceof Error ? error2.message : String(error2);
+  const secrets = secretKinds(raw);
+  const message = secrets.length === 0 ? raw.slice(0, 300) : `the host's error held a secret (${secrets.join(", ")}), which the kit did not print`;
+  return { ok: false, code: codeOf(error2), message };
+}
+var SDK = ["@opencode", "sdk"].join("/");
+var PLUGIN_HOST = ["@opencode", "plugin", "host"].join("/");
+async function load(specifier) {
+  try {
+    return await import(specifier);
+  } catch {
+    return void 0;
+  }
+}
+async function pluginEntry(directory) {
+  const host2 = await load(PLUGIN_HOST);
+  if (host2 === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.7 as a devDependency, and run T1 again");
+  const resolved = host2.resolve({ directory });
+  if (resolved.server === void 0) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, 'add an exports["./server"] entry or an index.js to the plugin');
+  return { entry: resolved.server, module: await host2.load(resolved.server) };
+}
+function definitionOf(module) {
+  if (module === null || typeof module !== "object") return void 0;
+  const record3 = module;
+  const candidate = record3["default"] ?? record3["plugin"];
+  if (candidate === null || typeof candidate !== "object") return void 0;
+  const definition = candidate;
+  if (typeof definition["id"] !== "string" || typeof definition["setup"] !== "function") return void 0;
+  return definition;
+}
+function isEmbeddedSdkFetch(url2) {
+  try {
+    const parsed = new URL(url2);
+    if (parsed.hostname === "opencode.ai" || parsed.hostname.endsWith(".opencode.ai")) return true;
+    if ((parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && (parsed.port === "1234" || parsed.port === "11434" || parsed.port === "8000")) return true;
+  } catch {
+  }
+  return false;
+}
+function toolOf(registration, namespace) {
+  const options = registration["options"] ?? {};
+  const codemode = options["codemode"];
+  return {
+    id: `${namespace}_${String(registration["name"] ?? "")}`,
+    name: String(registration["name"] ?? ""),
+    description: String(registration["description"] ?? ""),
+    namespace: typeof options["namespace"] === "string" ? options["namespace"] : namespace,
+    permission: typeof options["permission"] === "string" ? options["permission"] : "",
+    input: registration["input"],
+    output: registration["output"],
+    codemode: typeof codemode === "boolean" || codemode !== null && typeof codemode === "object" ? codemode : false
+  };
+}
+async function createHostCore(options, synthetic) {
+  const providerRefusals = [];
+  const restoredEnv = /* @__PURE__ */ new Map();
+  if (synthetic !== void 0) {
+    for (const account of synthetic.accounts) {
+      if (account.credential === void 0 || account.profile === void 0) continue;
+      const descriptor = account.profile["credential"];
+      if (typeof descriptor !== "object" || descriptor === null || Array.isArray(descriptor)) continue;
+      const kind = descriptor["kind"];
+      const name = descriptor["name"];
+      if (kind !== "env" || typeof name !== "string" || !/^[A-Z_][A-Z0-9_]*$/.test(name)) continue;
+      if (!restoredEnv.has(name)) restoredEnv.set(name, process.env[name]);
+      process.env[name] = account.credential;
+    }
+  }
+  const originalFetch = globalThis.fetch;
+  const fetchWrapper = ((input, init2) => {
+    const target = input instanceof Request ? input.url : input instanceof URL ? input.href : String(input);
+    if (isEmbeddedSdkFetch(target)) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: "models catalog and local model probes are unavailable under conformance" }), {
+          status: 404,
+          headers: { "content-type": "application/json" }
+        })
+      );
+    }
+    if (synthetic !== void 0) return synthetic.handleFetch(input, init2);
+    const method = (init2?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    providerRefusals.push(`${method} ${target}`);
+    return Promise.reject(
+      new Error(
+        `UNAVAILABLE: ${options.pluginId} attempted provider fetch ${method} ${target} during conformance without a trusted synthetic provider fixture. Next step: pass syntheticProviderFixture(...) to runConformance/t1 from the plugin's own test; plugin-kit never imports a fixture path.`
+      )
+    );
+  });
+  globalThis.fetch = fetchWrapper;
+  const restoreHostState = () => {
+    globalThis.fetch = originalFetch;
+    for (const [name, original] of restoredEnv) {
+      if (original === void 0) delete process.env[name];
+      else process.env[name] = original;
+    }
+    restoredEnv.clear();
+  };
+  const failRun = (entry, failure5) => {
+    restoreHostState();
+    return emptyRun(options, entry, failure5);
+  };
+  let loaded;
+  try {
+    loaded = await pluginEntry(options.directory);
+  } catch (cause) {
+    return failRun(void 0, cause instanceof Error ? cause.message : String(cause));
+  }
+  const definition = definitionOf(loaded.module);
+  if (definition === void 0) {
+    return failRun(loaded.entry, `the server entry exports no Plugin.define({ id, setup }) value`);
+  }
+  const sdk = await load(SDK);
+  if (sdk === void 0) {
+    return failRun(loaded.entry, "the conformance host cannot load @opencode/sdk 2.6.7");
+  }
+  const tools = [];
+  const toolExecutors = /* @__PURE__ */ new Map();
+  let namespace;
+  let rpc;
+  let assertAction;
+  const asks = [];
+  const promptedAsks = [];
+  const calls = [];
+  let setupError;
+  let setupDone = false;
+  let pluginOptions = options.options ?? {};
+  if (synthetic !== void 0 && synthetic.accounts.length > 0 && options.manifest?.accounts !== void 0) {
+    pluginOptions = {
+      ...pluginOptions,
+      accounts: Object.fromEntries(synthetic.accounts.map((account) => [account.alias, account.profile ?? {}]))
+    };
+  }
+  const hostPrincipal = options.principal === null ? void 0 : options.principal ?? {
+    actor: { kind: "agent", id: options.agent ?? "build" },
+    onBehalfOf: { kind: "person", id: "acc_conformance_host" }
+  };
+  const [{ createHostExecution: createHostExecution2, openExecutionJournal: openExecutionJournal2 }, { createHostRegistration: createHostRegistration2 }] = await Promise.all([
+    Promise.resolve().then(() => (init_execution(), execution_exports)),
+    Promise.resolve().then(() => (init_register3(), register_exports))
+  ]);
+  const executionDirectory = mkdtempSync(join2(tmpdir(), "plugin-contract-host-execution-"));
+  const executionJournal = openExecutionJournal2({ path: join2(executionDirectory, "execution.sqlite") });
+  const hostExecution = createHostExecution2({
+    journal: executionJournal,
+    authorize(request) {
+      if (hostPrincipal === void 0) return void 0;
+      return {
+        operationId: `op:conformance:${request.plugin}:${request.method}:${request.planId ?? request.account}`,
+        package: request.package,
+        principal: hostPrincipal,
+        credential: `credential:${request.account}`,
+        policyVersion: "policy:conformance:1",
+        authority: { grantRev: 1, scope: "conformance" },
+        authorityExpiresAt: 41024448e5,
+        targets: { package: request.package, plugin: request.plugin, account: request.account, resource: request.action ?? "plugin" }
+      };
+    }
+  });
+  const conformanceAgent = options.agent ?? "build";
+  const hostRegistration = createHostRegistration2({
+    execution: hostExecution,
+    authenticateInvocation(request) {
+      return {
+        sessionID: request.claimedSessionID,
+        agent: conformanceAgent,
+        consumer: conformanceAgent,
+        messageID: "msg_conformance_rpc"
+      };
+    }
+  });
+  let executionClosed = false;
+  const cleanupExecution = () => {
+    if (executionClosed) return;
+    executionClosed = true;
+    try {
+      executionJournal.close();
+    } catch {
+    }
+    try {
+      rmSync2(executionDirectory, { recursive: true, force: true });
+    } catch {
+    }
+  };
+  let host2;
+  const wrapper = {
+    id: definition.id,
+    async setup(context) {
+      const real = context;
+      const toolDomain = real["tool"];
+      const permission = real["permission"];
+      const rpcDomain = real["rpc"];
+      const toolProxy = new Proxy(toolDomain, {
+        get(toolTarget, field) {
+          if (field === "transform") {
+            return (callback) => toolTarget.transform((editor) => {
+              const proxied = new Proxy(editor, {
+                get(editorTarget, editorField) {
+                  if (editorField === "namespace") {
+                    return (value3) => {
+                      namespace = value3;
+                      return editorTarget["namespace"](value3);
+                    };
+                  }
+                  if (editorField === "add") {
+                    return (registration) => {
+                      const recorded = toolOf(registration, namespace?.name ?? definition.id);
+                      const at = tools.findIndex((tool) => tool.permission === recorded.permission);
+                      if (at === -1) tools.push(recorded);
+                      else tools[at] = recorded;
+                      if (typeof registration["execute"] === "function" && recorded.permission !== "") {
+                        toolExecutors.set(recorded.permission, registration["execute"]);
+                      }
+                      return editorTarget["add"](registration);
+                    };
+                  }
+                  const value2 = Reflect.get(editorTarget, editorField);
+                  return typeof value2 === "function" ? value2.bind(editorTarget) : value2;
+                }
+              });
+              return callback(proxied);
+            });
+          }
+          const value = Reflect.get(toolTarget, field);
+          return typeof value === "function" ? value.bind(toolTarget) : value;
+        }
+      });
+      const rpcProxy = new Proxy(rpcDomain, {
+        get(rpcTarget, field) {
+          if (field === "register") {
+            return (registration, handlers) => {
+              rpc = {
+                id: String(registration["id"] ?? ""),
+                methods: Object.keys(registration["methods"] ?? {}),
+                events: Object.keys(registration["events"] ?? {})
+              };
+              return rpcTarget.register(registration, handlers);
+            };
+          }
+          const value = Reflect.get(rpcTarget, field);
+          return typeof value === "function" ? value.bind(rpcTarget) : value;
+        }
+      });
+      const permissionProxy = new Proxy(permission, {
+        get(permissionTarget, field) {
+          if (field === "assert") {
+            return async (input) => {
+              asks.push({ action: input.action, resources: input.resources ?? [] });
+              return permissionTarget.assert(input);
+            };
+          }
+          const value = Reflect.get(permissionTarget, field);
+          return typeof value === "function" ? value.bind(permissionTarget) : value;
+        }
+      });
+      assertAction = (input) => permissionProxy.assert(input);
+      const realIntegration = real["integration"];
+      const connection = {
+        active: async (integrationID) => synthetic?.integrationActive(integrationID),
+        resolve: async (connectionValue) => synthetic?.integrationResolve(connectionValue),
+        status: async () => void 0
+      };
+      const integrationProxy = realIntegration === void 0 ? { connection } : new Proxy(realIntegration, {
+        get(target, field) {
+          if (field === "connection") return connection;
+          const value = Reflect.get(target, field);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+      });
+      const realMcp = real["mcp"];
+      const registeredMcpServers = synthetic?.mcpServers ?? /* @__PURE__ */ new Map();
+      const mcpList = () => ({
+        data: [...registeredMcpServers.entries()].map(([name, config2]) => ({ name, integrationID: name, config: config2 }))
+      });
+      const mcpProxy = realMcp !== void 0 ? new Proxy(realMcp, {
+        get(target, field) {
+          if (field === "transform") {
+            return async (callback) => {
+              const added = /* @__PURE__ */ new Set();
+              const editor = {
+                list: () => [...registeredMcpServers.entries()],
+                get: (name) => registeredMcpServers.get(name),
+                set: (name, config2) => {
+                  registeredMcpServers.set(name, config2);
+                  added.add(name);
+                },
+                update: (name, update) => {
+                  const existing = registeredMcpServers.get(name);
+                  if (existing === void 0) return;
+                  const copy = structuredClone(existing);
+                  update(copy);
+                  registeredMcpServers.set(name, copy);
+                },
+                remove: (name) => {
+                  registeredMcpServers.delete(name);
+                  added.delete(name);
+                }
+              };
+              await callback(editor);
+              return {
+                dispose: async () => {
+                  for (const name of added) registeredMcpServers.delete(name);
+                }
+              };
+            };
+          }
+          if (field === "list") return async () => mcpList();
+          if (field === "reload") return async () => void 0;
+          const value = Reflect.get(target, field);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+      }) : void 0;
+      const proxy = new Proxy(real, {
+        get(target, property) {
+          if (property === "options") return pluginOptions;
+          if (property === "principal" && hostPrincipal !== void 0) return hostPrincipal;
+          if (property === "tool") return toolProxy;
+          if (property === "rpc") return rpcProxy;
+          if (property === "permission") return permissionProxy;
+          if (property === "integration") return integrationProxy;
+          if (property === "mcp" && mcpProxy !== void 0) return mcpProxy;
+          return Reflect.get(target, property);
+        }
+      });
+      try {
+        const cleanup = await definition.setup(proxy, hostRegistration.register);
+        if (typeof cleanup === "function") return cleanup;
+        return void 0;
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        const secrets = secretKinds(message);
+        setupError = secrets.length === 0 ? message.slice(0, 300) : `the plugin's setup error held a secret (${secrets.join(", ")}), which the kit did not print`;
+        throw cause;
+      } finally {
+        setupDone = true;
+      }
+    }
+  };
+  try {
+    host2 = await sdk.OpenCode.create({
+      plugins: [wrapper],
+      config: {
+        directory: options.directory,
+        ...options.policies === void 0 ? {} : { content: JSON.stringify({ policies: options.policies }) }
+      },
+      app: { name: "opencode", version: options.version },
+      log: { level: "error", emit: () => void 0 }
+    });
+  } catch (cause) {
+    cleanupExecution();
+    return failRun(loaded.entry, `the embedded OpenCode host did not start: ${cause instanceof Error ? cause.message : String(cause)}`);
+  }
+  let sessionID;
+  try {
+    const session = await host2.sessions.create({
+      location: { directory: options.directory },
+      agent: options.agent ?? "build",
+      permissions: options.sessionRules ?? []
+    });
+    sessionID = session.id;
+    await host2.sessions.prompt({ sessionID: session.id, text: "activate the conformance plugin", delivery: "queue" }).catch(() => void 0);
+    await waitForActivation({
+      isActive: () => setupDone || setupError !== void 0,
+      ...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs }
+    });
+    await waitForActivation({
+      isActive: async () => {
+        const list2 = await host2.plugin.list({ location: { directory: options.directory } }).catch(() => void 0);
+        return list2?.data.some((entry) => entry.id === definition.id) ?? false;
+      },
+      ...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs }
+    }).catch(() => void 0);
+  } catch (cause) {
+    setupError ??= cause instanceof Error ? cause.message : String(cause);
+  }
+  const agents = sessionID === void 0 ? [] : (await host2.agent.list({ location: { directory: options.directory } }).catch(() => ({ data: [] }))).data.map((agent) => ({ id: agent.id, permissions: agent.permissions }));
+  const refusal2 = setupError !== void 0 && setupError.startsWith("HOST_UNTESTED:") ? setupError : void 0;
+  const failure4 = setupError !== void 0 && refusal2 === void 0 ? setupError : void 0;
+  const withRuntime = async (method, account, action2) => {
+    if (synthetic === void 0) return action2();
+    synthetic.beginCall(method, account);
+    try {
+      return await action2();
+    } finally {
+      synthetic.endCall();
+    }
+  };
+  const withAskResponses = async (askSessionID, probe, action2) => {
+    const permissions = host2.permission;
+    if (permissions === void 0 || askSessionID === void 0 || askSessionID === "") return action2();
+    let done = false;
+    const seen = /* @__PURE__ */ new Set();
+    const loop = (async () => {
+      while (!done) {
+        let listed;
+        try {
+          listed = await permissions.list({ sessionID: askSessionID });
+        } catch {
+          break;
+        }
+        const rows = Array.isArray(listed) ? listed : typeof listed === "object" && listed !== null && Array.isArray(listed.data) ? listed.data : [];
+        for (const raw of rows) {
+          if (typeof raw !== "object" || raw === null) continue;
+          const request = raw;
+          if (typeof request.id !== "string" || seen.has(request.id)) continue;
+          seen.add(request.id);
+          const actionName = typeof request.action === "string" ? request.action : "";
+          const resources = Array.isArray(request.resources) ? request.resources.filter((item2) => typeof item2 === "string") : [];
+          const effectiveProbe = probe ?? "normal";
+          let decision;
+          if (synthetic !== void 0) decision = await synthetic.decideAsk({ action: actionName, resources }, effectiveProbe);
+          else decision = effectiveProbe === "approval" || effectiveProbe === "repeat" || effectiveProbe === "uncertain" ? "approve" : "deny";
+          promptedAsks.push({ action: actionName, resources, decision, probe: effectiveProbe });
+          try {
+            await permissions.reply({
+              sessionID: askSessionID,
+              requestID: request.id,
+              decision: decision === "approve" ? "once" : "reject",
+              ...decision === "deny" ? { message: "The synthetic conformance fixture denied this ask." } : {}
+            });
+          } catch {
+          }
+        }
+        if (!done) await new Promise((resolve3) => setTimeout(resolve3, 2));
+      }
+    })();
+    try {
+      return await action2();
+    } finally {
+      done = true;
+      await loop.catch(() => void 0);
+    }
+  };
+  const accountOfInput = (input) => {
+    if (typeof input !== "object" || input === null || Array.isArray(input)) return void 0;
+    const account = input["account"];
+    return typeof account === "string" ? account : void 0;
+  };
+  let closed = false;
+  return {
+    host: "embedded-sdk",
+    version: options.version,
+    entry: loaded.entry,
+    definition,
+    ...namespace === void 0 ? {} : { namespace },
+    tools,
+    ...rpc === void 0 ? {} : { rpc },
+    agents,
+    asks,
+    promptedAsks,
+    providerRefusals,
+    calls,
+    ...synthetic === void 0 ? {} : { synthetic },
+    ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
+    ...refusal2 === void 0 ? {} : { refusal: refusal2 },
+    ...failure4 === void 0 ? {} : { failure: failure4 },
+    ...sessionID === void 0 ? {} : { sessionID },
+    async call(method, input, callOptions = {}) {
+      const id = callOptions.sessionID ?? (await host2.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: callOptions.rules ?? [] })).id;
+      try {
+        const answer = await withRuntime(
+          method,
+          accountOfInput(input),
+          () => withAskResponses(
+            id,
+            callOptions.askProbe,
+            () => host2.rpc.call({ rpcID: definition.id, method, input: { sessionID: id, input }, location: { directory: options.directory } })
+          )
+        );
+        calls.push({ method, ok: true });
+        return { ok: true, output: answer?.output };
+      } catch (cause) {
+        const error2 = cause;
+        const code = error2.data?.code ?? error2.type ?? "UNAVAILABLE";
+        calls.push({ method, ok: false });
+        return { ok: false, code, message: error2.message ?? String(cause) };
+      }
+    },
+    async invokeTool(permission, input, invokeOptions = {}) {
+      const executor = toolExecutors.get(permission);
+      if (executor === void 0) {
+        return { ok: false, code: "UNAVAILABLE", message: `no tool executor registered for ${permission}` };
+      }
+      const id = invokeOptions.sessionID ?? (await host2.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: invokeOptions.rules ?? [] })).id;
+      const method = permission.startsWith(`${definition.id}.`) ? permission.slice(definition.id.length + 1) : permission;
+      try {
+        const raw = await withRuntime(
+          method,
+          accountOfInput(input),
+          () => withAskResponses(
+            id,
+            invokeOptions.askProbe,
+            () => executor(input, {
+              sessionID: id,
+              agent: options.agent ?? "build",
+              messageID: "msg_conformance_tool",
+              id: `call_conformance_${Date.now()}`,
+              signal: new AbortController().signal,
+              codemode: invokeOptions.codemode ?? false,
+              progress: async () => void 0
+            })
+          )
+        );
+        const output = raw !== null && typeof raw === "object" && "output" in raw ? raw.output : raw;
+        calls.push({ method, ok: true });
+        return { ok: true, output };
+      } catch (cause) {
+        const failure5 = assertFailure(cause);
+        calls.push({ method, ok: false });
+        return { ok: false, code: failure5.ok ? "UNAVAILABLE" : failure5.code, message: failure5.ok ? "" : failure5.message };
+      }
+    },
+    async invokeMcp(input) {
+      if (synthetic === void 0 || !synthetic.hasMcpBackend) {
+        return { ok: false, code: "UNAVAILABLE", message: "no controlled mock MCP backend was supplied in the synthetic provider fixture" };
+      }
+      const id = input.sessionID ?? (await host2.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: input.rules ?? [] })).id;
+      const toolSpec = synthetic.mcpTools.find((tool) => tool.name === input.tool);
+      if (assertAction === void 0) {
+        return { ok: false, code: "UNAVAILABLE", message: "the plugin never reached setup, so the mock MCP path has no permission domain" };
+      }
+      const action2 = toolAction(input.server, input.tool);
+      try {
+        const assert2 = assertAction;
+        await withRuntime(
+          `mcp:${input.tool}`,
+          input.account,
+          () => withAskResponses(id, input.askProbe, () => assert2({ sessionID: id, action: action2, resources: ["*"] }))
+        );
+      } catch (error2) {
+        const failed = assertFailure(error2);
+        return { ok: false, code: failed.ok ? "UNAVAILABLE" : failed.code, message: failed.ok ? "" : failed.message };
+      }
+      try {
+        const args = input.arguments ?? toolSpec?.arguments ?? {};
+        const output = await withRuntime(
+          `mcp:${input.tool}`,
+          input.account,
+          () => synthetic.invokeMcp({
+            server: input.server,
+            ...input.account === void 0 ? {} : { account: input.account },
+            tool: input.tool,
+            arguments: args
+          })
+        );
+        return { ok: true, output };
+      } catch (error2) {
+        const failed = assertFailure(error2);
+        return { ok: false, code: failed.ok ? "UNAVAILABLE" : failed.code, message: failed.ok ? "" : failed.message };
+      }
+    },
+    async session(rules) {
+      const created = await host2.sessions.create({ location: { directory: options.directory }, agent: options.agent ?? "build", permissions: rules });
+      return created.id;
+    },
+    async assert(input) {
+      if (assertAction === void 0) return { ok: false, code: "UNAVAILABLE", message: "the plugin never reached setup, so this run has no permission domain" };
+      try {
+        const assert2 = assertAction;
+        await withRuntime(
+          input.action,
+          void 0,
+          () => withAskResponses(input.sessionID, input.askProbe, () => assert2({ sessionID: input.sessionID, action: input.action, resources: input.resources ?? ["*"] }))
+        );
+        return { ok: true };
+      } catch (error2) {
+        return assertFailure(error2);
+      }
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      restoreHostState();
+      try {
+        await host2.close().catch(() => void 0);
+      } finally {
+        cleanupExecution();
+      }
+    }
+  };
+}
+function emptyRun(options, entry, failure4) {
+  return {
+    host: "embedded-sdk",
+    version: options.version,
+    ...entry === void 0 ? {} : { entry },
+    tools: [],
+    agents: [],
+    asks: [],
+    promptedAsks: [],
+    providerRefusals: [],
+    calls: [],
+    failure: failure4,
+    async call() {
+      return { ok: false, code: "UNAVAILABLE", message: failure4 };
+    },
+    async invokeTool() {
+      return { ok: false, code: "UNAVAILABLE", message: failure4 };
+    },
+    async invokeMcp() {
+      return { ok: false, code: "UNAVAILABLE", message: failure4 };
+    },
+    async session() {
+      return "";
+    },
+    async assert() {
+      return { ok: false, code: "UNAVAILABLE", message: failure4 };
+    },
+    async close() {
+    }
+  };
+}
+
+// src/internal/host/worker-entry.ts
+if (typeof process.send !== "function") throw new Error("the conformance host worker must run as an IPC child process");
+function installNetworkIsolation() {
+  const denied = (what) => () => {
+    throw new Error(
+      `NETWORK_DISABLED: the conformance host worker blocks ${what} outside the trusted synthetic provider fetch. Next step: use the syntheticProviderFixture fetch adapter; other network clients cannot be qualified.`
+    );
+  };
+  const raw = (value) => value;
+  raw(net.Socket.prototype)["connect"] = denied("net.Socket.connect");
+  raw(net)["connect"] = denied("net.connect");
+  raw(net)["createConnection"] = denied("net.createConnection");
+  raw(tls)["connect"] = denied("tls.connect");
+  raw(http)["request"] = denied("http.request");
+  raw(http)["get"] = denied("http.get");
+  raw(https)["request"] = denied("https.request");
+  raw(https)["get"] = denied("https.get");
+  raw(http2)["connect"] = denied("http2.connect");
+  raw(dgram)["createSocket"] = denied("dgram.createSocket");
+  raw(dgram.Socket.prototype)["send"] = denied("dgram.Socket.send");
+  raw(dgram.Socket.prototype)["bind"] = denied("dgram.Socket.bind");
+  raw(dgram.Socket.prototype)["connect"] = denied("dgram.Socket.connect");
+  raw(dns)["lookup"] = denied("dns.lookup");
+  raw(dns)["resolve"] = denied("dns.resolve");
+  for (const key of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) raw(childProcess)[key] = denied(`child_process.${key}`);
+  const global = globalThis;
+  global["WebSocket"] = class BlockedWebSocket {
+    constructor() {
+      denied("WebSocket")();
+    }
+  };
+}
+installNetworkIsolation();
+function send(message, callback) {
+  try {
+    process.send(message, () => callback?.());
+  } catch {
+    callback?.();
+  }
+}
+var nextAdapterID = 0;
+var adapterPending = /* @__PURE__ */ new Map();
+function callParent(kind, payload) {
+  const id = ++nextAdapterID;
+  return new Promise((resolve3, reject3) => {
+    adapterPending.set(id, { resolve: resolve3, reject: reject3 });
+    send({ type: "adapter-request", id, kind, payload });
+  });
+}
+var runtime;
+var run;
+var startupFailure;
+var initialised = false;
+var initResolve;
+var initPromise = new Promise((resolve3) => {
+  initResolve = resolve3;
+});
+var queue = Promise.resolve();
+var enqueue = (task) => {
+  queue = queue.then(task).catch(() => void 0);
+};
+function snapshotOf() {
+  if (run === void 0) {
+    return {
+      host: "embedded-sdk",
+      version: "",
+      tools: [],
+      agents: [],
+      asks: [],
+      calls: [],
+      promptedAsks: [],
+      providerRefusals: [],
+      failure: startupFailure ?? "HOST_WORKER: the conformance host worker produced no host run"
+    };
+  }
+  const definitionId = run.definition?.id;
+  const synthetic = runtime === void 0 ? void 0 : {
+    plugin: runtime.plugin,
+    accounts: runtime.accounts,
+    inputs: runtime.inputs,
+    expectedEffects: runtime.expectedEffects,
+    state: runtime.state,
+    effects: runtime.effects,
+    requests: runtime.requests,
+    prompts: runtime.prompts,
+    mcpCalls: runtime.mcpCalls,
+    providerErrors: runtime.providerErrors,
+    mcpTools: runtime.mcpTools,
+    hasMcpBackend: runtime.hasMcpBackend
+  };
+  return {
+    host: run.host,
+    version: run.version,
+    ...run.entry === void 0 ? {} : { entry: run.entry },
+    ...definitionId === void 0 ? {} : { definitionId },
+    ...run.namespace === void 0 ? {} : { namespace: run.namespace },
+    tools: run.tools,
+    ...run.rpc === void 0 ? {} : { rpc: run.rpc },
+    agents: run.agents,
+    asks: run.asks,
+    calls: run.calls,
+    ...run.principal === void 0 ? {} : { principal: run.principal },
+    ...run.refusal === void 0 ? {} : { refusal: run.refusal },
+    ...run.failure === void 0 ? {} : { failure: run.failure },
+    ...run.sessionID === void 0 ? {} : { sessionID: run.sessionID },
+    promptedAsks: run.promptedAsks,
+    providerRefusals: run.providerRefusals,
+    ...synthetic === void 0 ? {} : { synthetic }
+  };
+}
+function serializeError(error2) {
+  const name = error2 instanceof Error ? error2.name : "Error";
+  const message = error2 instanceof Error ? error2.message : String(error2);
+  const code = typeof error2 === "object" && error2 !== null && typeof error2.code === "string" ? error2.code : void 0;
+  return { name, message: message.slice(0, 500), ...code === void 0 ? {} : { code } };
+}
+async function handleMessage(message) {
+  if (typeof message !== "object" || message === null) return;
+  const raw = message;
+  if (raw["type"] === "adapter-response") {
+    const id = typeof raw["id"] === "number" ? raw["id"] : void 0;
+    if (id === void 0) return;
+    const pending = adapterPending.get(id);
+    if (pending === void 0) return;
+    adapterPending.delete(id);
+    if (raw["ok"] === true) pending.resolve(raw["value"]);
+    else {
+      const error2 = typeof raw["error"] === "object" && raw["error"] !== null ? raw["error"] : {};
+      const failure4 = new Error(typeof error2["message"] === "string" ? error2["message"] : "adapter control failed");
+      if (typeof error2["name"] === "string") failure4.name = error2["name"];
+      if (typeof error2["code"] === "string") failure4.code = error2["code"];
+      pending.reject(failure4);
+    }
+    return;
+  }
+  if (raw["type"] === "init") {
+    initResolve?.(raw["init"]);
+    return;
+  }
+  if (raw["type"] === "command") {
+    const id = typeof raw["id"] === "number" ? raw["id"] : 0;
+    const name = typeof raw["name"] === "string" ? raw["name"] : "";
+    const args = Array.isArray(raw["args"]) ? raw["args"] : [];
+    enqueue(async () => {
+      try {
+        if (!initialised || run === void 0) throw new Error(startupFailure ?? "the conformance host worker is unavailable");
+        let value;
+        if (name === "call") value = await run.call(args[0], args[1], args[2]);
+        else if (name === "invokeTool") value = await run.invokeTool(args[0], args[1], args[2]);
+        else if (name === "invokeMcp") value = await run.invokeMcp(args[0]);
+        else if (name === "session") value = await run.session(args[0]);
+        else if (name === "assert") value = await run.assert(args[0]);
+        else if (name === "resetState") {
+          if (runtime !== void 0) runtime.resetState();
+          value = void 0;
+        } else if (name === "armUncertain") {
+          if (runtime !== void 0) runtime.armUncertain(args[0]);
+          value = void 0;
+        } else if (name === "clearUncertain") {
+          if (runtime !== void 0) runtime.clearUncertain();
+          value = void 0;
+        } else if (name === "close") {
+          await run.close();
+          send({ type: "command-result", id, ok: true, value: void 0 }, () => {
+            try {
+              process.disconnect();
+            } catch {
+            }
+            process.exit(0);
+          });
+          return;
+        } else throw new Error(`unknown worker command ${name}`);
+        send({ type: "command-result", id, ok: true, value, snapshot: snapshotOf() });
+      } catch (error2) {
+        send({ type: "command-result", id, ok: false, error: serializeError(error2), snapshot: snapshotOf() });
+      }
+    });
+  }
+}
+process.on("message", (message) => {
+  void handleMessage(message);
+});
+process.on("disconnect", () => {
+  process.exit(0);
+});
+var init = await initPromise;
+if (init.synthetic !== void 0) {
+  const serialized = init.synthetic;
+  const bridge = {
+    hasFetch: serialized.hasFetch,
+    hasAnswerAsk: serialized.hasAnswerAsk,
+    hasMcpCall: serialized.hasMcpCall,
+    fetch: (request, context) => callParent("fetch", { request, context }),
+    ask: (ask) => callParent("ask", { ask }),
+    mcpCall: (call, context) => callParent("mcp-call", { call, context })
+  };
+  const spec = {
+    plugin: serialized.plugin,
+    accounts: serialized.accounts,
+    state: serialized.state,
+    inputs: serialized.inputs,
+    expectedEffects: serialized.expectedEffects,
+    ...serialized.uncertain === void 0 ? {} : { uncertain: serialized.uncertain },
+    ...serialized.hasMcp ? { mcp: { tools: serialized.mcpTools } } : {}
+  };
+  runtime = new SyntheticRuntime({ spec, pluginName: init.options.pluginId, bridge });
+}
+try {
+  run = await createHostCore(init.options, runtime);
+} catch (error2) {
+  startupFailure = `HOST_WORKER: the conformance host worker failed during setup: ${error2 instanceof Error ? error2.message : String(error2)}`;
+}
+initialised = true;
+send({ type: "ready", snapshot: snapshotOf() });

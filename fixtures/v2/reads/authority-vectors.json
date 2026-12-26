@@ -1,0 +1,1225 @@
+{
+  "fixture": "plugin-contract/read-policy-authority",
+  "version": 2,
+  "note": "Synthetic host-evidence authority and cursor-binding vectors. Evidence is always returned by the host authority adapter, never taken from caller JSON. authorisedParams proves exact authority-bound param values by param name and is compared at every checkpoint. Patches mutate a fresh copy of the base object; delete removes the last path member, value sets it including null.",
+  "now": "2026-12-22T10:00:00Z",
+  "sources": {
+    "public": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": false,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list"
+    },
+    "private": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": true,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list"
+    },
+    "unclassified": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list"
+    }
+  },
+  "query": {
+    "check": "preflight",
+    "plugin": "acme",
+    "package": "@example/acme",
+    "version": "1.0.0",
+    "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "consumer": "reader.one",
+    "source": "acme.audit",
+    "account": "work",
+    "grantId": "grn_1",
+    "destinationId": "personal-1"
+  },
+  "evidence": {
+    "principal": "prn_1",
+    "consumer": "reader.one",
+    "tenant": "tenant-a",
+    "destination": {
+      "id": "personal-1",
+      "kind": "personal",
+      "authorized": true
+    },
+    "bindingId": "bnd_1",
+    "plugin": "acme",
+    "package": "@example/acme",
+    "version": "1.0.0",
+    "source": "acme.audit",
+    "account": "work",
+    "credentialId": "cred_1",
+    "identity": {
+      "issuer": "https://id.example/tenant-a",
+      "subject": "quill:Ab:C"
+    },
+    "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "grantId": "grn_1",
+    "grantRevision": 3,
+    "selection": {
+      "kind": "whole"
+    },
+    "expiresAt": "2026-12-22T11:00:00Z",
+    "feedParameters": {
+      "feed": "jobs"
+    },
+    "authorities": [
+      "query:read"
+    ],
+    "authorisedParams": {
+      "search": "acme"
+    }
+  },
+  "authorityCases": [
+    {
+      "name": "valid public personal destination",
+      "expect": {
+        "ok": true,
+        "tenant": "tenant-a",
+        "identity": {
+          "issuer": "https://id.example/tenant-a",
+          "subject": "quill:Ab:C"
+        }
+      }
+    },
+    {
+      "name": "revoked grant refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "revoked"
+          ],
+          "value": true
+        }
+      ]
+    },
+    {
+      "name": "disabled source refused",
+      "expect": {
+        "ok": false,
+        "code": "SOURCE_DISABLED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "disabled"
+          ],
+          "value": true
+        }
+      ]
+    },
+    {
+      "name": "expired grant refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "expiresAt"
+          ],
+          "value": "2026-12-22T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "name": "expiry equal to now refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "expiresAt"
+          ],
+          "value": "2026-12-22T10:00:00Z"
+        }
+      ]
+    },
+    {
+      "name": "missing tenant refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "tenant"
+          ],
+          "delete": true
+        }
+      ]
+    },
+    {
+      "name": "missing principal refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "principal"
+          ],
+          "delete": true
+        }
+      ]
+    },
+    {
+      "name": "account mismatch refused",
+      "expect": {
+        "ok": false,
+        "code": "ACCOUNT_MISMATCH"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "account"
+          ],
+          "value": "personal"
+        }
+      ]
+    },
+    {
+      "name": "consumer mismatch refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "consumer"
+          ],
+          "value": "reader.two"
+        }
+      ]
+    },
+    {
+      "name": "source mismatch refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "source"
+          ],
+          "value": "acme.other"
+        }
+      ]
+    },
+    {
+      "name": "manifest hash mismatch refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "manifestHash"
+          ],
+          "value": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "name": "consent hash mismatch refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "consentHash"
+          ],
+          "value": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      ]
+    },
+    {
+      "name": "grant id mismatch refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "grantId"
+          ],
+          "value": "grn_2"
+        }
+      ]
+    },
+    {
+      "name": "non-integer grant revision refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "grantRevision"
+          ],
+          "value": 1.5
+        }
+      ]
+    },
+    {
+      "name": "api-key path without identity allowed",
+      "expect": {
+        "ok": true,
+        "tenant": "tenant-a"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "identity"
+          ],
+          "delete": true
+        }
+      ]
+    },
+    {
+      "name": "partial identity refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "identity",
+            "subject"
+          ],
+          "delete": true
+        }
+      ]
+    },
+    {
+      "name": "same subject different tenant remains distinct",
+      "expect": {
+        "ok": true,
+        "tenant": "tenant-b",
+        "identity": {
+          "issuer": "https://id.example/tenant-a",
+          "subject": "quill:Ab:C"
+        }
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "tenant"
+          ],
+          "value": "tenant-b"
+        }
+      ]
+    },
+    {
+      "name": "shared public destination with audiences allowed",
+      "expect": {
+        "ok": true,
+        "destination": {
+          "id": "shared-1",
+          "kind": "shared",
+          "authorized": true,
+          "audiences": [
+            "team-a"
+          ]
+        }
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "destination"
+          ],
+          "value": {
+            "id": "shared-1",
+            "kind": "shared",
+            "authorized": true,
+            "audiences": [
+              "team-a"
+            ]
+          }
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "destinationId"
+          ],
+          "value": "shared-1"
+        }
+      ]
+    },
+    {
+      "name": "shared private destination refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "source": "private",
+      "evidencePatch": [
+        {
+          "path": [
+            "destination"
+          ],
+          "value": {
+            "id": "shared-1",
+            "kind": "shared",
+            "authorized": true,
+            "audiences": [
+              "team-a"
+            ]
+          }
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "destinationId"
+          ],
+          "value": "shared-1"
+        }
+      ]
+    },
+    {
+      "name": "shared unclassified destination refused",
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      },
+      "source": "unclassified",
+      "evidencePatch": [
+        {
+          "path": [
+            "destination"
+          ],
+          "value": {
+            "id": "shared-1",
+            "kind": "shared",
+            "authorized": true,
+            "audiences": [
+              "team-a"
+            ]
+          }
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "destinationId"
+          ],
+          "value": "shared-1"
+        }
+      ]
+    },
+    {
+      "name": "shared destination without audience refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "destination"
+          ],
+          "value": {
+            "id": "shared-1",
+            "kind": "shared",
+            "authorized": true
+          }
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "destinationId"
+          ],
+          "value": "shared-1"
+        }
+      ]
+    },
+    {
+      "name": "unknown destination kind refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "destination",
+            "kind"
+          ],
+          "value": "unknown"
+        }
+      ]
+    },
+    {
+      "name": "unauthorised destination refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "destination",
+            "authorized"
+          ],
+          "value": false
+        }
+      ]
+    },
+    {
+      "name": "destination id mismatch refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "queryPatch": [
+        {
+          "path": [
+            "destinationId"
+          ],
+          "value": "other-1"
+        }
+      ]
+    },
+    {
+      "name": "invalid selection shape refused",
+      "expect": {
+        "ok": false,
+        "code": "SCHEMA_VIOLATION"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "selection"
+          ],
+          "value": {}
+        }
+      ]
+    },
+    {
+      "name": "null evidence refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidenceReplace": null
+    },
+    {
+      "name": "matching expected checkpoint binding allowed",
+      "expect": {
+        "ok": true,
+        "tenant": "tenant-a"
+      },
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-a",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_1",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "whole"
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "acme"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected tenant change refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-b",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_1",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "whole"
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "acme"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected binding id change refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-a",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_2",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "whole"
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "acme"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected selection change refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-a",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_1",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "restricted",
+              "values": {
+                "x": [
+                  "1"
+                ]
+              }
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "acme"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected feed change refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "feedParameters"
+          ],
+          "value": {
+            "feed": "other"
+          }
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-a",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_1",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "whole"
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "acme"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected authority removal refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "authorities"
+          ],
+          "value": []
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-a",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_1",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "whole"
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "acme"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected credential change on alias reassignment refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "credentialId"
+          ],
+          "value": "cred_2"
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-a",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_1",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "whole"
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "acme"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "malformed authorised params proof refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "evidencePatch": [
+        {
+          "path": [
+            "authorisedParams"
+          ],
+          "value": []
+        }
+      ]
+    },
+    {
+      "name": "expected authorised params change refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "queryPatch": [
+        {
+          "path": [
+            "expected"
+          ],
+          "value": {
+            "principal": "prn_1",
+            "consumer": "reader.one",
+            "tenant": "tenant-a",
+            "destination": {
+              "id": "personal-1",
+              "kind": "personal",
+              "authorized": true
+            },
+            "bindingId": "bnd_1",
+            "plugin": "acme",
+            "package": "@example/acme",
+            "version": "1.0.0",
+            "source": "acme.audit",
+            "account": "work",
+            "credentialId": "cred_1",
+            "identity": {
+              "issuer": "https://id.example/tenant-a",
+              "subject": "quill:Ab:C"
+            },
+            "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "grantId": "grn_1",
+            "grantRevision": 3,
+            "selection": {
+              "kind": "whole"
+            },
+            "feedParameters": {
+              "feed": "jobs"
+            },
+            "authorities": [
+              "query:read"
+            ],
+            "authorisedParams": {
+              "search": "other"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "cursorBinding": {
+    "policyVersion": 2,
+    "cursorVersion": 1,
+    "bindingId": "bnd_1",
+    "grantId": "grn_1",
+    "grantRevision": 3,
+    "consentHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "manifestHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "packageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "plugin": "acme",
+    "package": "@example/acme",
+    "version": "1.0.0",
+    "source": "acme.audit",
+    "account": "work",
+    "credentialId": "cred_1",
+    "identity": {
+      "issuer": "https://id.example/tenant-a",
+      "subject": "quill:Ab:C"
+    },
+    "principal": "prn_1",
+    "consumer": "reader.one",
+    "tenant": "tenant-a",
+    "destinationId": "personal-1",
+    "selection": {
+      "kind": "whole"
+    },
+    "feedParameters": {
+      "feed": "jobs"
+    },
+    "sourceInput": {}
+  },
+  "cursorHash": "sha256:e9fcdde7ded9771f3562cc64c5bae893895b088b7479e1e6494c8403117460f2",
+  "cursorCases": [
+    {
+      "name": "base binding hash",
+      "patch": [],
+      "expectHash": "sha256:e9fcdde7ded9771f3562cc64c5bae893895b088b7479e1e6494c8403117460f2"
+    },
+    {
+      "name": "tenant participates",
+      "patch": [
+        {
+          "path": [
+            "tenant"
+          ],
+          "value": "tenant-b"
+        }
+      ],
+      "expectHash": "sha256:506340dcbad76684db4c7864b0c5b55083f454acfe910fdfe4860356e00a455e"
+    },
+    {
+      "name": "grant revision participates",
+      "patch": [
+        {
+          "path": [
+            "grantRevision"
+          ],
+          "value": 4
+        }
+      ],
+      "expectHash": "sha256:b6c9115c95cb3420fab5c1d6ebc90a0c0ea38a6ca4c66b70403b5797540824aa"
+    },
+    {
+      "name": "consent hash participates",
+      "patch": [
+        {
+          "path": [
+            "consentHash"
+          ],
+          "value": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      ],
+      "expectHash": "sha256:733eb37ee355e47966f330bf7e1d89a85ef3844bdec07b1e4c73e1d952352a0a"
+    },
+    {
+      "name": "manifest hash participates",
+      "patch": [
+        {
+          "path": [
+            "manifestHash"
+          ],
+          "value": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "expectHash": "sha256:d31849a97ab5e256edaa6ce4d63e858d60cc4680be986886a9373f345c4ed687"
+    },
+    {
+      "name": "package hash participates",
+      "patch": [
+        {
+          "path": [
+            "packageHash"
+          ],
+          "value": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "expectHash": "sha256:ba4c8dd2fa205fe115b4488f76522f55a01607d2cc519db0de6748cc2caed617"
+    },
+    {
+      "name": "selection participates",
+      "patch": [
+        {
+          "path": [
+            "selection"
+          ],
+          "value": {
+            "kind": "restricted",
+            "values": {
+              "x": [
+                "1"
+              ]
+            }
+          }
+        }
+      ],
+      "expectHash": "sha256:2671ebe8ef6c9a378467e86e765be314dd11a650adca81c790868712462a9084"
+    },
+    {
+      "name": "identity subject case participates",
+      "patch": [
+        {
+          "path": [
+            "identity",
+            "subject"
+          ],
+          "value": "quill:ab:C"
+        }
+      ],
+      "expectHash": "sha256:7aa19418991018e3ff1a1088cc5dc281d50331123be047cd7177d37702393cdb"
+    },
+    {
+      "name": "identity issuer participates",
+      "patch": [
+        {
+          "path": [
+            "identity",
+            "issuer"
+          ],
+          "value": "https://id.example/tenant-b"
+        }
+      ],
+      "expectHash": "sha256:6b7428ffffe9e10cf495a990090f222222a007a12d8f12b3b6790b2af65935b1"
+    },
+    {
+      "name": "feed parameters participate",
+      "patch": [
+        {
+          "path": [
+            "feedParameters"
+          ],
+          "value": {
+            "feed": "other"
+          }
+        }
+      ],
+      "expectHash": "sha256:f36ce9b8d88bb2e09ec9a168f950c861421215f8f13340d8c0daca87a1492c3c"
+    },
+    {
+      "name": "source input participates",
+      "patch": [
+        {
+          "path": [
+            "sourceInput"
+          ],
+          "value": {
+            "source": "messages"
+          }
+        }
+      ],
+      "expectHash": "sha256:0baa7615e38ea5df6d4ccecb8e844a2aa20280e6648ba3743d43df97397654bd"
+    },
+    {
+      "name": "account alias participates",
+      "patch": [
+        {
+          "path": [
+            "account"
+          ],
+          "value": "personal"
+        }
+      ],
+      "expectHash": "sha256:640a9fb1b76c2aabb3a8d0edb123cb5b2b1befa5611f9a0739c95893bc814a4b"
+    },
+    {
+      "name": "credential participates on alias reassignment",
+      "patch": [
+        {
+          "path": [
+            "credentialId"
+          ],
+          "value": "cred_2"
+        }
+      ],
+      "expectHash": "sha256:b4bd8a3683be80e4a5b9788c3a7695be634f2cbc7d2121f8086d366e4bd94fbd"
+    },
+    {
+      "name": "principal viewer participates",
+      "patch": [
+        {
+          "path": [
+            "principal"
+          ],
+          "value": "prn_2"
+        }
+      ],
+      "expectHash": "sha256:9ff92742aa59124393d24ed7b59316b376b10723dfcc12b817c247ed8d2a1bb6"
+    }
+  ]
+}

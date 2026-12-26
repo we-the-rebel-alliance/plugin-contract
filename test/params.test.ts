@@ -72,10 +72,11 @@ describe("resolveParams", () => {
     })
     assert.deepEqual(resolveParams(declared, { window: "2026-11-01" }, AMSTERDAM), { ok: true, value: { window: "2026-11-01" } })
     assert.deepEqual(resolveParams(declared, undefined, AMSTERDAM), { ok: true, value: {} })
+    assert.deepEqual(resolveParams(declared, { user: "slack:U123" }, { ...AMSTERDAM, me: "slack:U123" }), { ok: true, value: { user: "slack:U123" } })
   })
 
   test("refuses an undeclared param, $me where it is not declared or not known, and a bad window", () => {
-    const refused = (given: unknown, context = AMSTERDAM) => {
+    const refused = (given: unknown, context: { now: Date; timeZone: string; me?: string } = AMSTERDAM) => {
       const checked = resolveParams(declared, given, context)
       assert.equal(checked.ok, false)
       return checked.ok ? "" : checked.problems.join("\n")
@@ -83,6 +84,8 @@ describe("resolveParams", () => {
     assert.match(refused({ colour: "red" }), /params.colour is not a param this source declares/)
     assert.match(refused({ limit: "$me" }), /may not be \$me/)
     assert.match(refused({ user: "$me" }), /signed-in account is not known/)
+    assert.match(refused({ user: "slack:U999" }, { ...AMSTERDAM, me: "slack:U123" }), /must be \$me or the signed-in account owner/)
+    assert.match(refused({ user: "slack:U123" }), /signed-in account is not known/)
     assert.match(refused({ window: "fortnight" }), /params.window must be/)
     assert.match(refused({ window: { since: "now", until: "-1d" } }), /since is after/)
     assert.match(refused({ window: { from: "now" } }), /must be a window/)

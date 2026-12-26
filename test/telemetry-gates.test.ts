@@ -57,6 +57,7 @@ import {
 } from "../src/telemetry.ts"
 import { installed, manifest } from "./support/manifest.ts"
 import { makeHarness } from "./support/register-context.ts"
+import { policyAttachment, testPolicyHost } from "./support/read-policy.ts"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const CONTRACT = join(ROOT, "telemetry", "contract")
@@ -273,7 +274,7 @@ describe("Gate C1: golden wire parity and in-repo stub collector", () => {
       send_message: { description: "send", input: { type: "object", properties: {}, additionalProperties: false }, output: { type: "object", additionalProperties: true }, run: async () => ({ sent: true }) },
     }
 
-    await register(h.ctx, baseManifest as unknown as Manifest, handlers, {
+    await h.register( baseManifest as unknown as Manifest, handlers, {
       telemetry: { path: spoolPath, version: "1.0.0" },
     })
     const ctx = { sessionID: "s1", agent: "build", messageID: "m1", id: "c1", signal: new AbortController().signal, progress: async () => {} }
@@ -329,6 +330,7 @@ describe("Gate C2: trace propagation, stripping on external SaaS, and collector 
     const inst = installed(checked.value)
     const hostCalls: { method: string; traceparent?: string | undefined; tracestate?: string | undefined }[] = []
     const host: ReadHost & ActHost = {
+      policy: testPolicyHost({ now: new Date("2026-12-03T16:12:00Z") }).hostPolicy,
       async openSession() {
         return { sessionID: "s1", close: async () => {} }
       },
@@ -348,6 +350,7 @@ describe("Gate C2: trace propagation, stripping on external SaaS, and collector 
       installed: inst,
       source: "demo.channels",
       grant: { consumer: "notes", source: "demo.channels", account: "work", manifestHash: inst.hash },
+      policy: policyAttachment({ destinationId: "personal-test" }),
       consumer: "notes",
       context: { now: new Date("2026-12-03T16:12:00Z"), timeZone: "UTC" },
       traceparent,
@@ -389,8 +392,7 @@ describe("Gate C2: trace propagation, stripping on external SaaS, and collector 
     assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
     if (!checked.ok) return
 
-    await register(
-      h.ctx,
+    await h.register(
       checked.value,
       {
         status: {

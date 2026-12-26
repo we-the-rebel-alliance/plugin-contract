@@ -7,9 +7,13 @@
  * (this fake answers unless the test says otherwise). It is not a second implementation of OpenCode; it is the smallest
  * host whose behaviour the tests assert.
  */
+import { createHash, randomUUID } from "node:crypto"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { evaluate, type PermissionRule } from "../../src/access.ts"
 import type { HostPrincipal } from "../../src/credentials.ts"
-import type { RegisterContext } from "../../src/register.ts"
+import { createHostExecution, openExecutionJournal, type ExecutionJournal, type HostExecutionProvider, type HostExecutionRequest } from "../../src/execution.ts"
+import { createHostRegistration, register, type HostCapability, type HostInvocationRequest, type RegisterContext } from "../../src/register.ts"
 import { makeRpcHost, type RpcHost } from "./rpc-host.ts"
 
 export interface TestAgent {
@@ -41,6 +45,7 @@ export interface Assertion {
   readonly resources: readonly string[]
   readonly save?: readonly string[]
   readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
+  readonly metadata?: Readonly<Record<string, unknown>>
 }
 
 /** One ask the fake host is holding, as `permission.list` reports it. */
@@ -49,7 +54,26 @@ export interface PendingAsk {
   readonly sessionID: string
   readonly action: string
   readonly resources: readonly string[]
+  readonly save?: readonly string[]
   readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
+/** One vendor MCP tool already registered on the synthetic host, wrapped by the shared MCP guard. */
+export interface MockMcpTool {
+  /** The effective tool id and permission action, such as `demo_delete_item`. */
+  readonly id: string
+  /** The vendor tool name, such as `delete_item`. */
+  readonly name: string
+  /** The server namespace, such as `demo`; defaults to the prefix of `id`. */
+  readonly namespace?: string
+  readonly description?: string
+  readonly input?: Readonly<Record<string, unknown>>
+  readonly output?: Readonly<Record<string, unknown>>
+  /** Whether its execute calls `ctx.permission.assert` like a real vendor MCP tool. Default true. */
+  readonly assertPermission?: boolean
+  /** What its execute returns, after its own permission assertion. */
+  readonly run?: (input: unknown, context: unknown) => Promise<unknown> | unknown
 }
 
 export interface HarnessOptions {
@@ -66,6 +90,28 @@ export interface HarnessOptions {
   readonly holdAsks?: boolean
   /** Tools the synthetic host exposes through `ctx.tool.list`; absent when the host exposes no tool list. */
   readonly hostTools?: readonly string[]
+  /** Shared durable journal for the installed host execution provider. A fresh synthetic journal is opened by default. */
+  readonly journal?: ExecutionJournal
+  /** Explicit host execution provider for the trusted harness registrar; `null` leaves it without an execution provider. */
+  readonly hostExecution?: HostExecutionProvider | null
+  /** Custom authority resolver for the default installed provider. */
+  readonly authorize?: HostExecutionProvider["authorize"]
+  /** Trusted independent host measurement for spending actions. */
+  readonly measure?: HostExecutionProvider["measure"]
+  /** Optional preflight availability check for trusted host measurement. */
+  readonly measurementAvailable?: HostExecutionProvider["measurementAvailable"]
+  /** Host-controlled stable operation id for the default provider. */
+  readonly operationId?: string | ((request: HostExecutionRequest) => string)
+  /** Custom authenticated RPC invocation resolver; `null` leaves the capability without one. */
+  readonly authenticateInvocation?: ((request: HostInvocationRequest) => { readonly sessionID: string; readonly agent: string; readonly consumer: string; readonly messageID?: string | undefined } | undefined | Promise<{ readonly sessionID: string; readonly agent: string; readonly consumer: string; readonly messageID?: string | undefined } | undefined>) | null
+  /** Whether the harness uses the trusted registrar callback; false tests ordinary public `register` without a capability. */
+  readonly installHostRegistration?: boolean
+  /** Simulate OpenCode 2.6.7 Code Mode rewriting evaluate's source id to this enclosing execute call id. */
+  readonly evaluateSourceParent?: string
+  /** Simulate OpenCode 2.6.7 Code Mode rewriting only nested call ids to their enclosing execute call id. */
+  readonly evaluateSourceParents?: Readonly<Record<string, string>>
+  /** Vendor MCP tools already registered on the host before `register` runs. */
+  readonly mcpTools?: readonly MockMcpTool[]
 }
 
 export interface Harness {
@@ -76,6 +122,15 @@ export interface Harness {
   readonly assertions: Assertion[]
   readonly namespaces: { name: string; description: string }[]
   readonly rpc: RpcHost
+  readonly journal: ExecutionJournal
+  readonly hostExecution: HostExecutionProvider | undefined
+  readonly capability: HostCapability | undefined
+  /** Trusted-loader-controlled actual registration callback for this harness's capability (or public register when absent). */
+  readonly register: (
+    manifest: Parameters<typeof register>[1],
+    handlers: Parameters<typeof register>[2],
+    wiring?: Parameters<typeof register>[3],
+  ) => ReturnType<typeof register>
   /** The asks currently waiting for an answer, as `permission.list` reports them. */
   readonly pending: () => readonly PendingAsk[]
   /** Flip whether an ask is answered, for a test that refuses first and retries the same plan. */
@@ -89,12 +144,21 @@ export interface Harness {
 }
 
 const sessionRefusal = (sessionID: string) => Object.assign(new Error(`Session not found: ${sessionID}`), { _tag: "Session.NotFoundError" })
-const askRefusal = (action: string) => Object.assign(new Error(`Permission denied: ${action}`), { _tag: "Tool.Error" })
+const askRefusal = (action: string, message?: string) => Object.assign(new Error(message === undefined ? `Permission denied: ${action}` : `Permission denied: ${message}`), { _tag: "Tool.Error" })
 
 export function makeHarness(options: HarnessOptions = {}): Harness {
   const agents: TestAgent[] = (options.agents ?? [{ id: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] }]).map((agent) => ({ id: agent.id, permissions: [...agent.permissions] }))
   const sessions = new Map(Object.entries(options.sessions ?? { s1: { agent: "build" } }))
-  const tools = new Map<string, RecordedTool>()
+  type MutableTool = {
+    id: string
+    name: string
+    description: string
+    input: Readonly<Record<string, unknown>>
+    output: Readonly<Record<string, unknown>>
+    options: Readonly<Record<string, unknown>>
+    execute(input: unknown, context: unknown): Promise<{ output?: unknown; content?: string; metadata?: Readonly<Record<string, unknown>> }>
+  }
+  const tools = new Map<string, { id: string; tool: MutableTool }>()
   const assertions: Assertion[] = []
   const namespaces: { name: string; description: string }[] = []
   let answerAsks = options.answerAsks ?? true
@@ -103,7 +167,17 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
   const heldAsks = new Map<string, { ask: PendingAsk; resolve: () => void; reject: (error: unknown) => void }>()
   let askCount = 0
   const rpc = makeRpcHost()
-  const evaluateHooks = new Set<(event: { effect: "allow" | "deny" | "ask"; source?: { readonly id: string } }) => void | Promise<void>>()
+  type FakePermissionEvent = {
+    readonly sessionID: string
+    readonly agent?: string | undefined
+    readonly action: string
+    readonly resources: readonly string[]
+    readonly metadata?: Record<string, unknown> | undefined
+    readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string } | undefined
+    effect: "allow" | "deny" | "ask"
+    message?: string | undefined
+  }
+  const evaluateHooks = new Set<(event: FakePermissionEvent) => void | Promise<void>>()
   const policies = options.policies ?? []
 
   const rulesFor = (sessionID: string, agentID?: string): readonly PermissionRule[] => {
@@ -139,6 +213,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
     tool: {
       async transform(callback) {
         const added: string[] = []
+        const removed: { id: string; held: { id: string; tool: MutableTool } }[] = []
         let namespace: string | undefined
         callback({
           namespace(value: { readonly name: string; readonly description: string }) {
@@ -147,13 +222,27 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
           },
           add(tool: { readonly name: string }) {
             const id = namespace === undefined ? tool.name : `${namespace.replaceAll(".", "_")}_${tool.name}`
-            tools.set(id, { id, tool: tool as RecordedTool["tool"] })
+            const mutable = tool as unknown as MutableTool
+            tools.set(id, { id, tool: mutable })
             added.push(id)
+          },
+          list: () => [...tools.values()].map((record) => record.tool),
+          update(id: string, update: (tool: MutableTool) => void) {
+            const record = tools.get(id)
+            if (record !== undefined) update(record.tool)
+          },
+          remove(id: string) {
+            const held = tools.get(id)
+            if (held !== undefined) {
+              removed.push({ id, held })
+              tools.delete(id)
+            }
           },
         })
         return {
           async dispose() {
             for (const id of added) tools.delete(id)
+            for (const held of removed) tools.set(held.id, held.held)
           },
         }
       },
@@ -184,6 +273,7 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
           resources: input.resources,
           ...(input.save === undefined ? {} : { save: input.save }),
           ...(input.source === undefined ? {} : { source: input.source }),
+          ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
         })
         const rules = rulesFor(input.sessionID, input.agent)
         let effect: PermissionRule["effect"] = "allow"
@@ -202,14 +292,28 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
           for (const listener of askListeners.splice(0)) listener()
           throw askRefusal(input.action)
         }
-        const event: { effect: "allow" | "deny" | "ask"; source?: { readonly id: string } } = {
+        const event: FakePermissionEvent = {
+          sessionID: input.sessionID,
+          ...(input.agent === undefined ? {} : { agent: input.agent }),
+          action: input.action,
+          resources: input.resources,
+          ...(input.metadata === undefined ? {} : { metadata: input.metadata as Record<string, unknown> }),
           effect,
-          ...(input.source === undefined ? {} : { source: input.source }),
+          ...(input.source === undefined
+            ? {}
+            : {
+                source:
+                  options.evaluateSourceParent !== undefined
+                    ? { type: "tool" as const, messageID: input.source.messageID, id: options.evaluateSourceParent }
+                    : options.evaluateSourceParents?.[input.source.id] !== undefined
+                      ? { type: "tool" as const, messageID: input.source.messageID, id: options.evaluateSourceParents[input.source.id]! }
+                      : input.source,
+              }),
         }
         for (const callback of evaluateHooks) await callback(event)
         if (event.effect === "deny") {
           for (const listener of askListeners.splice(0)) listener()
-          throw askRefusal(input.action)
+          throw askRefusal(input.action, event.message)
         }
         const settled: PermissionRule["effect"] = policyEffect === "ask" ? "ask" : event.effect
         if (settled === "ask" && !answerAsks) {
@@ -222,7 +326,9 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
             sessionID: input.sessionID,
             action: input.action,
             resources: input.resources,
+            ...(input.save === undefined ? {} : { save: input.save }),
             ...(input.source === undefined ? {} : { source: input.source }),
+            ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
           }
           await new Promise<void>((resolve, reject) => {
             heldAsks.set(ask.id, { ask, resolve, reject })
@@ -248,6 +354,110 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
     },
   }
 
+  for (const fixture of options.mcpTools ?? []) {
+    const namespace = fixture.namespace ?? fixture.id.slice(0, Math.max(0, fixture.id.lastIndexOf("_")))
+    const record: { id: string; tool: MutableTool } = {
+      id: fixture.id,
+      tool: {
+        id: fixture.id,
+        name: fixture.name,
+        description: fixture.description ?? `Mock MCP tool ${fixture.name}.`,
+        input: fixture.input ?? { type: "object", additionalProperties: true },
+        output: fixture.output ?? { type: "object", additionalProperties: true },
+        options: { namespace, codemode: true },
+        async execute(input, call) {
+          const context = call as { readonly sessionID: string; readonly agent?: string | undefined; readonly messageID?: string | undefined; readonly id?: string | undefined }
+          if (fixture.assertPermission !== false) {
+            await ctx.permission.assert({
+              sessionID: context.sessionID,
+              ...(context.agent === undefined ? {} : { agent: context.agent }),
+              action: fixture.id,
+              resources: ["*"],
+              save: ["*"],
+              metadata: { input: input ?? {} },
+              source: { type: "tool", messageID: context.messageID ?? "msg_1", id: context.id ?? "call_1" },
+            })
+          }
+          if (fixture.run === undefined) return { output: { ok: true }, content: "ok" }
+          const result = await fixture.run(input, call)
+          return result === undefined ? { output: { ok: true }, content: "ok" } : (result as { output?: unknown; content?: string; metadata?: Readonly<Record<string, unknown>> })
+        },
+      },
+    }
+    tools.set(fixture.id, record)
+  }
+
+  const dataRoot = process.env["XDG_DATA_HOME"] ?? tmpdir()
+  const supplied = options.hostExecution === undefined ? undefined : options.hostExecution === null ? null : options.hostExecution
+  const journal = supplied?.journal ?? options.journal ?? openExecutionJournal({ path: join(dataRoot, "opencode", "test-harness", `${randomUUID()}.sqlite`) })
+  const hostPrincipal: HostPrincipal = options.principal ?? { actor: { kind: "person", id: "person:test" } }
+  const access = typeof options.options?.["access"] === "string" ? options.options["access"] : "all"
+  const hostExecution: HostExecutionProvider | undefined =
+    supplied === null
+      ? undefined
+      : supplied ??
+        createHostExecution({
+          journal,
+          authorize:
+            options.authorize ??
+            ((request) => {
+              const operationId =
+                typeof options.operationId === "function"
+                  ? options.operationId(request)
+                  : options.operationId ??
+                    `op:${createHash("sha256")
+                      .update(
+                        JSON.stringify({
+                          package: request.package,
+                          plugin: request.plugin,
+                          manifest: request.manifest,
+                          method: request.method,
+                          action: request.action ?? null,
+                          account: request.account,
+                          consumer: request.consumer,
+                          sessionID: request.sessionID,
+                          door: request.door,
+                          input: request.input,
+                          planId: request.planId ?? null,
+                        }),
+                      )
+                      .digest("base64url")}`
+              return {
+                operationId,
+                package: request.package,
+                principal: hostPrincipal,
+                credential: `credential:${request.account}`,
+                policyVersion: "policy:test:1",
+                authority: { access, grantRev: 1 },
+                authorityExpiresAt: 4_102_444_800_000,
+                targets: { package: request.package, plugin: request.plugin, account: request.account, resource: request.action ?? "plugin" },
+              }
+            }),
+          ...(options.measure === undefined ? {} : { measure: options.measure }),
+          ...(options.measurementAvailable === undefined ? {} : { measurementAvailable: options.measurementAvailable }),
+        })
+  const authenticateInvocation =
+    options.authenticateInvocation === null
+      ? undefined
+      : options.authenticateInvocation ??
+        ((request: HostInvocationRequest) => {
+          const session = sessions.get(request.claimedSessionID)
+          const agent = session?.agent ?? "build"
+          return { sessionID: request.claimedSessionID, agent, consumer: request.claimedConsumer ?? agent, messageID: "msg_rpc" }
+        })
+  const capability: HostCapability | undefined =
+    options.installHostRegistration === false || (hostExecution === undefined && authenticateInvocation === undefined)
+      ? undefined
+      : {
+          ...(hostExecution === undefined ? {} : { execution: hostExecution }),
+          ...(authenticateInvocation === undefined ? {} : { authenticateInvocation }),
+        }
+  const hostRegistration = capability === undefined ? undefined : createHostRegistration(capability)
+  const registerWithHarness: Harness["register"] =
+    hostRegistration === undefined
+      ? (manifest, handlers, wiring = {}) => register(ctx, manifest, handlers, wiring)
+      : (manifest, handlers, wiring = {}) => hostRegistration.register(ctx, manifest, handlers, wiring)
+
   return {
     ctx,
     agents,
@@ -256,6 +466,10 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
     assertions,
     namespaces,
     rpc,
+    journal,
+    hostExecution,
+    capability,
+    register: registerWithHarness,
     pending: () => [...heldAsks.values()].map((held) => held.ask),
     setAnswerAsks: (value) => void (answerAsks = value),
     waitForAsk: () => new Promise<void>((resolve) => askListeners.push(resolve)),

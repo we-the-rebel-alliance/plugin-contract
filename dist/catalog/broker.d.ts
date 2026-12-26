@@ -1,4 +1,5 @@
 import { type ReadHost, type ReadOutcome, type ReadRequest } from "../read.js";
+import type { ReadPolicyPlan, ReadPolicySelection } from "../read-policy.js";
 /** One read, as a consumer asks a host's broker for it. */
 export interface BrokerRequest {
     /** The installed package the consumer read its manifest from. */
@@ -10,15 +11,25 @@ export interface BrokerRequest {
     /** Who reads, such as `notes`: the broker's grant key and its audit line. */
     readonly consumer: string;
     readonly source: string;
-    readonly account?: string;
-    readonly scope?: Readonly<Record<string, readonly string[]>>;
-    /** An events read. `since` may be relative; the broker resolves it in the person's time zone. */
+    readonly account: string;
+    /** The fixed source input that selects the source, from the resolved policy plan. */
+    readonly sourceInput?: Readonly<Record<string, unknown>>;
+    /** The active grant id; the host broker resolves and rechecks its current revision itself. */
+    readonly grantId: string;
+    /** The canonical resolved grant/request selection. */
+    readonly selection: ReadPolicySelection;
+    /** The cache partition key; the broker must echo it on a cache hit. */
+    readonly cacheKey: string;
+    /** Exact paid invocation id so the broker can associate its dispatch and measured usage; absent on free reads. */
+    readonly invocationId?: string;
+    /** An events read. `since` is the resolved ISO time, never a raw relative input. */
     readonly cursor?: string;
     readonly since?: string;
     readonly limit?: number;
-    /** A snapshot read: the params the source declares, resolved and checked by the read that serves it. */
+    readonly thumbnails?: true;
+    /** A snapshot read: the resolved canonical params. */
     readonly params?: Readonly<Record<string, unknown>>;
-    /** A broker may apply it to send less; the client applies it again. */
+    /** The selected paths, included in the cache partition. */
     readonly pick?: readonly string[];
 }
 /** A broker's answer. */
@@ -30,6 +41,7 @@ export type BrokerAnswer = {
     readonly value: unknown;
     readonly asOf?: string;
     readonly cached?: boolean;
+    readonly cacheKey?: string;
 } | {
     readonly offered: true;
     readonly ok: false;
@@ -51,8 +63,14 @@ export type ReaderOutcome = ReadOutcome & {
 export interface SourceReader {
     read(request: ReadRequest): Promise<ReaderOutcome>;
 }
-/** The request a broker receives for a consumer's read: references to the installed package, never its manifest or the grant. */
-export declare function brokerRequest(request: ReadRequest): BrokerRequest;
+/**
+ * The request a broker receives for a consumer's read. Every resolved value comes from the policy plan: canonical
+ * selection, resolved params, resolved since time, thumbnails, pick and the cache partition key. It never carries the
+ * manifest, the grant or raw client values.
+ */
+export declare function brokerRequest(request: ReadRequest, context: {
+    readonly plan: ReadPolicyPlan;
+}): BrokerRequest;
 /** True when `answer` has a broker answer's shape. */
 export declare function isBrokerAnswer(answer: unknown): answer is BrokerAnswer;
 /**

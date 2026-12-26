@@ -26,16 +26,24 @@ rules or dispose them. Import `access` directly when a test wants the rules.
 | `ask-changes` | runs | asks first |
 | `read-only` | runs | off |
 
-A method's `effect` only narrows the table: `ask` asks where the level would allow, `deny` turns it off. There is no
-`allow`, so a method can never widen the person's level. An invalid `access` value is `OPTIONS_INVALID`; the module does
-not fall back to a wider level.
+A method's `effect` only narrows the table: `ask` asks where the level would allow, `deny` turns it off. `deny` is
+strictly stronger than `ask`. Decision 0088 item 6 methods (classes `send`, `share`, `delete`, `admin` and `export`, and action
+commits whose effects include `notify`, `spend` or `irreversible`) ask by default under `all` and `ask-changes`; `read`
+methods and `plans: true` previews stay read-only unless marked `effect: "ask"`. There is no `allow`, so a method can never widen the person's level. An invalid `access` value
+is `OPTIONS_INVALID`; the module does not fall back to a wider level.
 
 The rule for a plugin's own method is its permission action, `<name>.<method>`, on `*`. A pass-through MCP method
 (`mcp:<tool>` or `mcp:*`) is the MCP tool's action, `<server>_<tool>`, on `*`, one rule per alias: `<name>_<tool>` for
 `default` and `<name>-<alias>_<tool>` for any other. A rule for `work` can never reach another alias's tools. The tool
-name is rewritten exactly as OpenCode 2.6.6 rewrites it (`core/src/tool/runtime.ts:300`): `mcp:files.delete` on server
+name is rewritten exactly as OpenCode 2.6.7 rewrites it (`core/src/tool/runtime.ts:300`): `mcp:files.delete` on server
 `demo-work` is `demo-work_files_delete`, and `mcp:*` keeps its wildcard. Wildcard rules are emitted before specific
 ones, because OpenCode's last matching rule wins.
+
+For a plugin explicitly marked `plugin.localMachine: true` (or wired with `localMachine: true`), ordinary local work
+follows the person's rules: only `send`, `share` and spending tools narrow the generated rule to `ask` under `all`, while
+`read-only` and `ask-changes` keep their level rules. The opt-in is never inferred from a missing `accounts` block, so
+accountless plugins such as memory and browse still narrow their destructive tools. `effect: deny` always narrows, and
+the shared MCP guard applies the same local-machine set to its forced questions.
 
 ## Into the agents
 
@@ -64,7 +72,7 @@ grant:
 
 ```js
 const rules = sessionRules(source, grant) // [{ action: "*", resource: "*", effect: "deny" }, …]
-const outcome = await read(host, { installed, source: source.id, grant, consumer, context })
+const outcome = await read(host, { installed, source: source.id, grant, consumer, policy: { grantId, destinationId, selection: { kind: "whole" } }, context })
 ```
 
 Each takes the plugin's declared aliases as its last argument: the host reads them from the plugin's own
@@ -100,7 +108,7 @@ A refused read or act keeps its own codes (`PERMISSION_DENIED`, `SOURCE_DISABLED
 | Export | Does |
 |---|---|
 | `ACCESS_LEVELS`, `DEFAULT_ACCESS`, `AccessLevel` | the three levels, the default, and the level type |
-| `accessLevel`, `rulesFor`, `effectFor`, `methodAction`, `isMcpMethod`, `serverOf`, `toolAction`, `normalizeToolName`, `aliasesFrom` | derive the rules from `options.access` and `methods` |
+| `accessLevel`, `rulesFor`, `effectFor`, `effectForMethod`, `methodRequiresAsk`, `isMutatingMethod`, `methodAction`, `isMcpMethod`, `serverOf`, `toolAction`, `normalizeToolName`, `aliasesFrom` | derive the rules from `options.access` and `methods`; `isMutatingMethod` treats a `commits` method as a change even when its class is `read`; `methodRequiresAsk` names Decision 0088 item 6 methods |
 | `applyAccess`, `unguardedAgents`, `withRules`, `AccessContext`, `AccessRegistration`, `AccessRequest`, `AgentEditor`, `AgentLike`, `UnguardedAgentsResult` | install the rules into every agent, name the agents that lack them, and answer a handler's `unguardedAgents()` |
 | `sessionRules`, `detailRules`, `probeRules`, `actSessionRules`, `grantCovers`, `operationRule`, `evaluate`, `namespaceOf`, `accountProblem`, `ACCOUNT_PATTERN`, `DENY_ALL`, `Grant`, `ActGrant`, `ActPhase`, `PermissionRule` | the fenced session a grant compiles to, and its checks |
 

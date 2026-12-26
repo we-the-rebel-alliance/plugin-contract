@@ -12,5 +12,5 @@ export { canonicalJson, canonicalScope, digestInput, GrantInputError } from "./g
 export type { GrantScope } from "./grant/input.js";
 export { signGrant } from "./grant/token.js";
 export type { GrantClaims, GrantHeader, GrantKeyMaterial, SignGrantRequest } from "./grant/token.js";
-export { GRANT_CODES, verifyGrant } from "./grant/verify.js";
-export type { ConfirmationRule, GrantActions, GrantCode, GrantFailure, GrantKeys, GrantOutcome, GrantRequest, GrantStore, GrantSuccess, } from "./grant/verify.js";
+export { GRANT_CODES, verifyGrant, verifyGrantProof } from "./grant/verify.js";
+export type { ConfirmationRule, GrantActions, GrantCode, GrantFailure, GrantKeys, GrantOutcome, GrantProofRequest, GrantRequest, GrantStore, GrantSuccess, } from "./grant/verify.js";

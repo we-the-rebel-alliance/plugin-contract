@@ -17,9 +17,17 @@ export interface Finding {
     /** What to do about it, one sentence. */
     readonly fix?: string | undefined;
 }
+import type { SyntheticProviderFixture } from "../internal/synthetic.js";
 /** What the conformance module answers: whether the plugin conforms, every finding, and the T1 checks that ran. */
+/** One check that could not be proven because no programmatic synthetic provider fixture was supplied. */
+export interface UnprovenCheck {
+    readonly id: string;
+    readonly reason: string;
+    readonly path?: string;
+}
 export interface ConformanceReport {
     readonly ok: boolean;
+    readonly unproven?: readonly UnprovenCheck[] | undefined;
     readonly findings: Finding[];
     readonly checks?: readonly string[] | undefined;
 }
@@ -29,6 +37,8 @@ export interface ConformanceOptions {
     hosts?: string[] | undefined;
     /** Record the provider fixtures again, from the signed-in accounts this machine holds. */
     record?: boolean | undefined;
+    /** Programmatic trusted synthetic provider fixture; the CLI never accepts or imports a fixture path. */
+    fixture?: SyntheticProviderFixture | undefined;
 }
 /**
  * The conformance module's surface. The kit never re-implements a check: it calls these three functions and nothing
@@ -39,7 +49,9 @@ export interface ConformanceRunner {
     /** Static checks: no model, no network (contract §16, T0). */
     t0(pluginDir: string): Promise<Finding[]>;
     /** The plugin loaded on one real OpenCode host (contract §16, T1). */
-    t1(pluginDir: string, host: string): Promise<Finding[]>;
+    t1(pluginDir: string, host: string, options?: {
+        readonly fixture?: SyntheticProviderFixture | undefined;
+    }): Promise<Finding[]>;
 }
 /** Where a command writes. The tests capture both. */
 export interface Io {

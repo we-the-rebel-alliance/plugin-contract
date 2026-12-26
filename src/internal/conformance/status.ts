@@ -55,7 +55,7 @@ const ACCOUNT_KEYS: readonly string[] = ["alias", "state", "integrationID", "ser
 const ACCOUNT_IDENTITY_KEYS: readonly string[] = ["integrationID", "server"]
 const CREDENTIAL_KEYS: readonly string[] = ["credentialID", "active", "email", "workspace", "user"]
 const CREDENTIAL_STRING_KEYS: readonly string[] = ["credentialID", "email", "workspace", "user"]
-const HOST_KEYS: readonly string[] = ["version", "range", "tested"]
+const HOST_KEYS: readonly string[] = ["version", "range", "tested", "note"]
 
 /** The status answer: its shape, its host and aliases, and no secret. */
 export function statusFindings(manifest: Manifest, version: string, answer: unknown, aliases: readonly string[]): Finding[] {
@@ -82,6 +82,9 @@ export function statusFindings(manifest: Manifest, version: string, answer: unkn
     if (typeof host["version"] !== "string" || host["version"].length === 0) findings.push(error("status.host", "status.host.version must name the OpenCode release it ran on", { path: "fixtures/conformance.json" }))
     if (host["range"] !== OPENCODE_RANGE) findings.push(error("status.host", `status.host.range is ${JSON.stringify(host["range"])}, and the manifest's is ${OPENCODE_RANGE}`, { path: "fixtures/conformance.json" }))
     if (!Array.isArray(host["tested"]) || JSON.stringify(host["tested"]) !== JSON.stringify(manifest.plugin.host.tested)) findings.push(error("status.host", "status.host.tested must list the releases CI ran", { path: "fixtures/conformance.json" }))
+    if (host["note"] !== undefined && (typeof host["note"] !== "string" || host["note"].length === 0 || host["note"].length > 300)) {
+      findings.push(error("status.host", "status.host.note must be one non-empty line of at most 300 characters", { path: "fixtures/conformance.json" }))
+    }
   }
   const accounts = answer["accounts"]
   if (!Array.isArray(accounts)) findings.push(error("status.accounts", "status.accounts must be a list, one entry per alias", { path: "fixtures/conformance.json" }))

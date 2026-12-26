@@ -15,11 +15,14 @@
 import { type InstalledManifest, type OwnerOrg, type SourceItem } from "./manifest.js";
 import type { Checked } from "./internal/checked.js";
 import { type ReadFailure } from "./internal/failure.js";
-import { type ParamsContext } from "./params.js";
+import type { ParamsContext } from "./params.js";
 import { type Grant, type PermissionRule } from "./access.js";
+import type { ReadPolicyAttachment, ReadPolicyHost } from "./read-policy.js";
 export type { FailureCode, ReadFailure } from "./internal/failure.js";
 /** What a project's host does for `read`. */
 export interface ReadHost {
+    /** Trusted server-side read policy attachment: authority resolver and reviewed source metadata. */
+    readonly policy: ReadPolicyHost;
     /** Opens a session whose rules are exactly `rules`, for one read; `close` ends it. */
     openSession(request: {
         readonly rules: readonly PermissionRule[];
@@ -54,6 +57,8 @@ export interface ReadHost {
         readonly traceparent?: string;
         /** Optional W3C tracestate carried alongside `traceparent`. */
         readonly tracestate?: string;
+        /** Exact paid read invocation id for trusted transport and usage association; absent on free reads. */
+        readonly invocationId?: string;
         readonly signal?: AbortSignal;
     }): Promise<unknown>;
 }
@@ -64,8 +69,14 @@ export interface ReadRequest {
     readonly grant: Grant;
     /** The consumer reading; must be the grant's. */
     readonly consumer: string;
-    /** Narrower than the grant's scope, or the grant's when absent. */
+    /** Legacy scope is refused in v2; the discriminated selection travels in `policy.selection`. */
     readonly scope?: Readonly<Record<string, readonly string[]>>;
+    /**
+     * Required v2 policy attachment. Its request choices are checked against the trusted server-side `ReadHost.policy`
+     * authority before any transport or provider call. It carries no cost bound, ceiling or approval; those come only
+     * from authenticated host authority evidence.
+     */
+    readonly policy: ReadPolicyAttachment;
     /** An events read. */
     readonly cursor?: string;
     readonly since?: string;
@@ -101,6 +112,7 @@ export interface EventsPage {
         readonly reason: string;
         readonly since: string;
     };
+    /** Provider-reported measured usage; checked within the host bound and ceiling for a paid source before delivery. */
     readonly cost?: unknown;
     readonly [key: string]: unknown;
 }
@@ -108,6 +120,7 @@ export interface EventsPage {
 export interface Snapshot {
     readonly data: Readonly<Record<string, unknown>>;
     readonly asOf: string;
+    /** Provider-reported measured usage; checked within the host bound and ceiling for a paid source before delivery. */
     readonly cost?: unknown;
     readonly trust: "untrusted";
 }
@@ -124,20 +137,11 @@ export type ReadOutcome = {
     readonly failure: ReadFailure;
 };
 /**
- * The checks before any call, whoever makes it: the source is declared, the person has not turned it off, the grant is
- * this consumer's for the manifest as installed, the scope is within the grant, the inputs suit the source's kind,
- * and `pick` names paths of its output. The source and the scope to read when they pass.
- */
-export declare function checkReadRequest(request: ReadRequest): {
-    readonly source: SourceItem;
-    readonly scope?: Readonly<Record<string, readonly string[]>>;
-} | ReadOutcome;
-/**
  * The aliases a fence may name, from the installed plugin's own `status.accounts` (contract §11). The host reads the
  * status; a caller cannot invent the list. A host without a status reader, or a status without an accounts list, is
  * refused rather than defaulted. A plugin with no accounts has one implicit `default` account.
  */
-export declare function statusAliases(host: ReadHost, installed: InstalledManifest): Promise<{
+export declare function statusAliases(host: Pick<ReadHost, "status">, installed: InstalledManifest): Promise<{
     readonly ok: true;
     readonly value: readonly string[];
 } | {
@@ -145,7 +149,7 @@ export declare function statusAliases(host: ReadHost, installed: InstalledManife
     readonly failure: ReadFailure;
 }>;
 /** Reads a source under a grant, in a session fenced by the grant's rules. Never throws for a refused or failed read. */
-export declare function read(host: ReadHost, request: ReadRequest): Promise<ReadOutcome>;
+export declare function read(host: ReadHost, requestInput: ReadRequest): Promise<ReadOutcome>;
 /**
  * A source's answer, checked as the contract says and picked: the account, `trust: "untrusted"`, the size against
  * `maxBytes`, an events page's shape or a snapshot's output, then `pick`. The same checks whoever made the call: `read`

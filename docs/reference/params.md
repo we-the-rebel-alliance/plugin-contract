@@ -12,21 +12,36 @@ resolves them itself.
 - **`$me`**: the signed-in account, as `probe` names its owner (`owner.id`).
 
 Which params a snapshot source takes, its manifest says: each is a JSON Schema 2020-12 for the value the plugin
-receives, with `relative`, `me`, `required` and `describe` as annotations beside it.
+receives, with `binding`, `relative`, `me`, `required` and `describe` as annotations beside it. Every param publishes
+a `binding` (`scope`, `trusted` or `authority`), or implies `trusted` only through `relative: true` or `me: true`; a
+param with neither fails validation. The binding is part of `manifestHash` and `consentHash`.
 
 ```json
 "params": {
   "window": { "relative": true },
   "owner": { "type": "string", "me": true },
-  "sql": { "type": "string", "maxLength": 10000, "required": true, "describe": "The SELECT to run." },
-  "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+  "sql": {
+    "type": "string", "maxLength": 10000, "required": true, "describe": "The SELECT to run.",
+    "binding": { "kind": "scope", "key": "query" }
+  },
+  "project": {
+    "type": "string", "required": true, "describe": "The project to read.",
+    "binding": { "kind": "scope", "key": "project" }
+  },
+  "limit": {
+    "type": "integer", "minimum": 1, "maximum": 100, "describe": "The largest page to return.",
+    "binding": { "kind": "authority", "capability": "query:read" }
+  }
 }
 ```
 
-A relative time resolves to an ISO date-time and a named window to `{ since, until }`, so a schema for a resolved
-window describes that object. `$me` resolves to the account's owner id, a string. The schema checks the value after
-resolution; the params a read does not supply are left out. An events source declares no params: its `since` may
-always be relative.
+Here the source declares scalar scope keys `query` and `project`; `sql` and `project` must equal their granted
+values, while `limit` is separately authorised for its exact name and value. A relative time resolves to an ISO
+date-time and a named window to `{ since, until }`, so a schema for a resolved
+window describes that object. `$me` resolves to the account's owner id, a string; for a `me: true` param a literal
+value must equal that trusted signed-in owner, and a default must be `"$me"` rather than an arbitrary literal id. The
+schema checks the exact canonical value after resolution and normalization, including a published default; the
+params a read does not supply are left out. An events source declares no params: its `since` may always be relative.
 
 ## Exports
 
@@ -37,7 +52,7 @@ always be relative.
 | `resolveRelativeTime` | one relative time, as a UTC ISO date-time |
 | `resolveWindow` | a named window, midnight to midnight |
 | `ParamsContext` | `{ now, timeZone, me? }` |
-| `ParamSpec` | one manifest param: its JSON Schema, with `relative?`, `me?`, `required?` and `describe?` |
+| `ParamSpec` | one manifest param: its JSON Schema, with `binding?`, `relative?`, `me?`, `required?` and `describe?` |
 | `ME`, `WINDOWS`, `WindowName`, `ResolvedWindow` | the marker, the windows and their shapes |
 | `MAX_RELATIVE_DAYS`, `isTimeZone` | the bound, and whether the runtime knows a zone |
 
@@ -56,6 +71,9 @@ resolveParams({ owner: { me: true } }, { owner: "$me" }, context)
 resolveParams({ limit: { type: "integer", minimum: 1, maximum: 10 } }, { limit: 5 }, context)
 // { ok: true, value: { limit: 5 } }
 ```
+
+`resolveParams` itself accepts the legacy raw annotation shape for callers that already use it; the manifest check
+requires each snapshot param to publish a binding (or a truthful `trusted` default from `relative`/`me`).
 
 A param the source does not declare is refused, and so is `$me` where the param does not allow it, one that fails its
 JSON Schema, and a required one the read leaves out.

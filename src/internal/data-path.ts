@@ -12,3 +12,9 @@ export function defaultEventLogPath(name: string): string {
   const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share")
   return join(data, "opencode", "plugin-data", name, "events.jsonl")
 }
+
+/** The default durable execution journal for a plugin: `<data root>/opencode/plugin-data/<name>/execution.sqlite`. */
+export function defaultExecutionPath(name: string): string {
+  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share")
+  return join(data, "opencode", "plugin-data", name, "execution.sqlite")
+}

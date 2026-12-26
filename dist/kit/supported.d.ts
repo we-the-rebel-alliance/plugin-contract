@@ -12,7 +12,10 @@ import type { CommandContext } from "./types.js";
 export declare function writeClasses(manifest: Manifest): string[];
 /** The columns of the data-source table in SUPPORTED.md, in its order. */
 export declare const SUPPORTED_HEADERS: readonly string[];
-/** The released tag a row names: `v<version>` from the plugin's package.json. */
+/**
+ * The released tag a row names: `beta-v0.0.N` for an exact beta version, and `none` when it has no version. The frozen
+ * historical v1 matrix keeps `v<semver>` for its legacy rows; a v2 row never uses that spelling.
+ */
 export declare function tagCell(version: string | undefined): string;
 /** The row's cells, for a test and for the JSON answer. */
 export declare function supportedCells(manifest: Manifest, repository: string, version: string | undefined, options?: {

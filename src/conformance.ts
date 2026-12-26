@@ -6,7 +6,7 @@
  *
  *   const report = await runConformance("/path/to/plugin")       // T0, the declaration, recordings, T1
  *   const findings = await t0("/path/to/plugin")                 // static only: files, manifest, docs
- *   const findings = await t1("/path/to/plugin", "2.6.6")        // one host: load, doors, permissions, LD-5
+ *   const findings = await t1("/path/to/plugin", "2.6.7")        // one host: load, doors, permissions, LD-5
  *
  * A plugin is read from the installed package on disk: its `capabilities` manifest is validated and hashed by
  * `readInstalledManifest`, and its own tests record what it answers under `fixtures/conformance.json`. The report's
@@ -21,21 +21,47 @@
  */
 import { resolve } from "node:path"
 import { readInstalledManifest } from "./manifest.ts"
+import type { SyntheticProviderFixture } from "./internal/synthetic.ts"
 import { accountFindings } from "./internal/conformance/accounts.ts"
 import { actionFindings } from "./internal/conformance/actions.ts"
 import { declarationFindings, optionsFindings } from "./internal/conformance/declaration.ts"
 import { readFixture } from "./internal/conformance/fixture.ts"
 import { grantFindings, rpcConfirmationFindings } from "./internal/conformance/grants.ts"
 import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
-import { error, isOk, warning, type ConformanceReport, type Finding } from "./internal/conformance/report.ts"
+import { error, isOk, recordUnproven, warning, type ConformanceReport, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
 import { refusalFindings } from "./internal/conformance/shortfalls.ts"
 import { resourceTokenFindings, serviceDeclarationFindings } from "./internal/conformance/tokens.ts"
 import { detailFindings, eventsFindings, missingServiceFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
 
-export type { ConformanceReport, Finding } from "./internal/conformance/report.ts"
+export type { ConformanceReport, Finding, UnprovenCheck } from "./internal/conformance/report.ts"
 export { renderGeneratedDocs } from "./internal/conformance/docs.ts"
+export {
+  isTrustedSyntheticFixture,
+  syntheticProviderFixture,
+  type SyntheticAccountSpec,
+  type SyntheticAsk,
+  type SyntheticAskDecision,
+  type SyntheticAskHandler,
+  type SyntheticAskProbe,
+  type SyntheticEffect,
+  type SyntheticEffectInput,
+  type SyntheticExpectedEffect,
+  type SyntheticStateTransition,
+  type SyntheticFetchRequest,
+  type SyntheticFetchResponse,
+  type SyntheticMcpBackend,
+  type SyntheticMcpCall,
+  type SyntheticMcpCallRecord,
+  type SyntheticMcpTool,
+  type SyntheticPromptRecord,
+  type SyntheticProviderContext,
+  type SyntheticProviderFixture,
+  type SyntheticProviderFixtureSpec,
+  type SyntheticRequestRecord,
+  type SyntheticRuntimeView,
+} from "./internal/synthetic.ts"
 
 /** What `runConformance` checks that the caller chooses. */
 export interface ConformanceOptions {
@@ -43,6 +69,11 @@ export interface ConformanceOptions {
   readonly hosts?: readonly string[] | undefined
   /** While recording: a missing recording is a warning, not an error. */
   readonly record?: boolean | undefined
+  /**
+   * The trusted programmatic synthetic provider fixture created by `syntheticProviderFixture`. The CLI cannot supply
+   * this and never imports a fixture path; a provider-dependent plugin without it fails T1 clearly.
+   */
+  readonly fixture?: SyntheticProviderFixture | undefined
 }
 
 /**
@@ -63,7 +94,7 @@ export async function t0(pluginDir: string): Promise<Finding[]> {
  * events the run wrote pass the catalogue test. An unsupported `host` is expected to refuse cleanly with
  * `HOST_UNTESTED`.
  */
-export async function t1(pluginDir: string, host: string): Promise<Finding[]> {
+export async function t1(pluginDir: string, host: string, options: { readonly fixture?: SyntheticProviderFixture | undefined } = {}): Promise<Finding[]> {
   const directory = resolve(pluginDir)
   const installed = readInstalledManifest(directory)
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }))
@@ -76,6 +107,7 @@ export async function t1(pluginDir: string, host: string): Promise<Finding[]> {
       ...(read?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: read.accounts.cursors[0] }),
       ...(read?.rpc?.inputs === undefined ? {} : { inputs: read.rpc.inputs }),
       ...(read?.principals === undefined ? {} : { principals: read.principals }),
+      ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
     })),
     ...(await resourceTokenFindings(installed.value.manifest, read?.resourceToken, {})),
     ...(await serviceDeclarationFindings(installed.value.manifest, read?.service, {})),
@@ -95,6 +127,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   }
   const { manifest, package: packageName, version } = installed.value
   const findings: Finding[] = []
+  const unproven: UnprovenCheck[] = []
   const checks = new Set<string>()
   const record = options.record === true
 
@@ -182,7 +215,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
 
   const hosts = options.hosts ?? [SUPPORTED_HOST]
   if (hosts.length === 0) {
-    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.6.6\"], or run plugin-kit hosts." }))
+    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.6.7\"], or run plugin-kit hosts." }))
   }
   const identityRefused = findings.some((finding) => finding.level === "error" && finding.id === "sources.service")
   let namespace: string | undefined
@@ -195,15 +228,24 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
         ...(fixture?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: fixture.accounts.cursors[0] }),
         ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
         ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
+        ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
       })
       findings.push(...inspection.findings)
+      for (const entry of inspection.unproven ?? []) recordUnproven(unproven, entry)
       for (const check of inspection.checks ?? []) checks.add(check)
       if (namespace === undefined && inspection.run?.namespace !== undefined) namespace = inspection.run.namespace.description
     }
-    if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) findings.push(...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, aliases.length === 0 ? {} : { accounts: aliases })))
+    if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) {
+      findings.push(
+        ...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, {
+          ...(aliases.length === 0 ? {} : { accounts: aliases }),
+          ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+        })),
+      )
+    }
   }
   const recordedNamespace = namespace ?? fixture?.namespace
   findings.unshift(...staticFindings(directory, manifest, { ...(recordedNamespace === undefined ? {} : { namespace: recordedNamespace }), record }))
 
-  return { ok: isOk(findings), findings, ...(checks.size === 0 ? {} : { checks: [...checks] }) }
+  return { ok: isOk(findings), unproven, findings, ...(checks.size === 0 ? {} : { checks: [...checks] }) }
 }

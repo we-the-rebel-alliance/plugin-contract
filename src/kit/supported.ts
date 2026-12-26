@@ -22,9 +22,14 @@ export function writeClasses(manifest: Manifest): string[] {
 /** The columns of the data-source table in SUPPORTED.md, in its order. */
 export const SUPPORTED_HEADERS: readonly string[] = ["Plugin", "Repository", "Tag", "Accounts", "Sources (kind: reads/output)", "Write classes", "Signals", "Suggested cadence", "Wave", "Status"]
 
-/** The released tag a row names: `v<version>` from the plugin's package.json. */
+/**
+ * The released tag a row names: `beta-v0.0.N` for an exact beta version, and `none` when it has no version. The frozen
+ * historical v1 matrix keeps `v<semver>` for its legacy rows; a v2 row never uses that spelling.
+ */
 export function tagCell(version: string | undefined): string {
-  return version === undefined ? "none" : tagOf(version)
+  if (version === undefined) return "none"
+  if (/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) return `v${version}`
+  return tagOf(version)
 }
 
 /** The row's cells, for a test and for the JSON answer. */

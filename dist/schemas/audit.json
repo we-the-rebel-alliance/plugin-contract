@@ -61,43 +61,104 @@
                   "type": "boolean"
                 },
                 "cost": {
-                  "type": "object",
-                  "properties": {
-                    "class": {
-                      "type": "string",
-                      "enum": [
-                        "free",
-                        "metered",
-                        "billed"
-                      ]
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "class": {
+                          "type": "string",
+                          "const": "free"
+                        }
+                      },
+                      "required": [
+                        "class"
+                      ],
+                      "additionalProperties": false,
+                      "description": "A source with no provider charge. It states no price units."
                     },
-                    "units": {
-                      "minItems": 1,
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "per": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "usd": {
-                            "type": "number",
-                            "minimum": 0
-                          }
+                    {
+                      "type": "object",
+                      "properties": {
+                        "class": {
+                          "type": "string",
+                          "const": "billed"
                         },
-                        "required": [
-                          "per",
-                          "usd"
-                        ],
-                        "additionalProperties": false
-                      }
+                        "units": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "per": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                              },
+                              "usd": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254.74099,
+                                "multipleOf": 0.000001,
+                                "description": "Positive USD price per unit. JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values."
+                              }
+                            },
+                            "required": [
+                              "per",
+                              "usd"
+                            ],
+                            "additionalProperties": false,
+                            "description": "One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule."
+                          }
+                        }
+                      },
+                      "required": [
+                        "class",
+                        "units"
+                      ],
+                      "additionalProperties": false,
+                      "description": "A source with a known provider charge. It states exact nonempty price units."
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "class": {
+                          "type": "string",
+                          "const": "metered"
+                        },
+                        "units": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "per": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                              },
+                              "usd": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254.74099,
+                                "multipleOf": 0.000001,
+                                "description": "Positive USD price per unit. JSON numbers are IEEE-754 binary64 values checked through their canonical shortest roundtrip decimal string (String(value)), then exact decimal divisibility to a whole safe USD micro amount. At and above 2^33 binary64 ULP exceeds 1e-6, so multipleOf: 0.000001 is not portable across JSON Schema validators (standard Python jsonschema, zod floatSafeRemainder, exact-binary and exact-decimal token parsers disagree); usd_micros is the exact integer alternative for unambiguous values."
+                              }
+                            },
+                            "required": [
+                              "per",
+                              "usd"
+                            ],
+                            "additionalProperties": false,
+                            "description": "One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule."
+                          }
+                        }
+                      },
+                      "required": [
+                        "class"
+                      ],
+                      "additionalProperties": false,
+                      "description": "A metered source. Priced units are authoritative when present; omitted units mean the unit price is unknown, never free or zero."
                     }
-                  },
-                  "required": [
-                    "class"
                   ],
-                  "additionalProperties": false
+                  "description": "What one read costs. free states no units; billed states exact nonempty price units; metered without units means the unit price is unknown, never free."
                 },
                 "grants": {
                   "type": "array",

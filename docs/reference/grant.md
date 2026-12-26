@@ -210,6 +210,13 @@ const store: GrantStore = {
 
 `verifyGrant` returns `kid`, the key id that verified the signature, beside the claims, so a receipt can name the key.
 
+## Verification without spending
+
+`verifyGrantProof` takes the same request without `store` and runs every check through the confirmation rule without
+writing anything. A durable execution journal calls it, then inserts the verified `jti` into its single-use ledger in
+the same transaction as the plan's execution intent (see [execution](execution.md)). `verifyGrant` remains the proof
+plus `store.consume`, for callers whose store owns single use. Both return the same claims or refusal codes.
+
 ## Confirmation
 
 A non-`local` action needs a person's confirmation (contract §8). In an agent session that is a host permission ask,
@@ -341,5 +348,5 @@ it.
 | `GRANT_ALG`, `GRANT_TYP`, `GRANT_INVALID`, `MAX_GRANT_LENGTH`, `MAX_INPUT_BYTES`, `MAX_INPUT_DEPTH`, `DEFAULT_CLOCK_SKEW_SEC`, `MAX_CLOCK_SKEW_SEC`, `DEFAULT_MAX_LIFETIME_SEC`, `MAX_LIFETIME_SEC` | the published format and its limits |
 | `signGrant`, `SignGrantRequest`, `GrantHeader`, `GrantClaims`, `GrantKeyMaterial` | the host's signer and the claims it signs |
 | `canonicalJson`, `canonicalScope`, `digestInput`, `GrantInputError`, `GrantScope` | the canonical input and scope the digest covers |
-| `verifyGrant`, `GRANT_CODES`, `GrantCode`, `GrantFailure`, `GrantSuccess`, `GrantOutcome` | the verifier `register` calls, and every refusal |
-| `GrantRequest`, `GrantKeys`, `GrantStore`, `ConfirmationRule`, `GrantActions` | the request, the trusted keys, the durable store and the confirmation rules |
+| `verifyGrant`, `verifyGrantProof`, `GRANT_CODES`, `GrantCode`, `GrantFailure`, `GrantSuccess`, `GrantOutcome` | the verifier `verifyGrant` calls, the non-spending proof a durable execution claims atomically, and every refusal |
+| `GrantRequest`, `GrantProofRequest`, `GrantKeys`, `GrantStore`, `ConfirmationRule`, `GrantActions` | the request, the proof request without a store, the trusted keys, the durable store and the confirmation rules |

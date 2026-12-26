@@ -16,8 +16,11 @@ A conformance fixture, not a connector.
 | `list_channels` | read | optional | `fixture.channels.list` |
 | `plan_send` | read | optional | `fixture.messages.create` |
 | `send_message` | send | optional | `fixture.messages.create` |
+| `plan_write_note` | read | optional | `fixture.notes.create` |
 | `write_note` | write | optional | `fixture.notes.create` |
+| `plan_delete_note` | read | optional | `fixture.notes.delete` |
 | `delete_note` | delete | optional | `fixture.notes.delete` |
+| `plan_share_note` | read | optional | `fixture.notes.share` |
 | `share_note` | share | optional | `fixture.notes.share` |
 | `pinned_status` | read | none | none |
 | `mcp:list_files` | read | none | none |

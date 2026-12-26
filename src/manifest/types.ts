@@ -10,7 +10,7 @@
 export const MANIFEST_VERSION = 2 as const
 
 /** Exact host supported by this wire revision. */
-export const OPENCODE_RANGE = "2.6.6" as const
+export const OPENCODE_RANGE = "2.6.7" as const
 export const TESTED_OPENCODE = OPENCODE_RANGE
 
 export function hostInRange(version: string): boolean {
@@ -207,6 +207,8 @@ export interface PluginInfo {
   /** At least one icon; a consumer picks the size it needs. */
   readonly icons: readonly Icon[]
   readonly host: HostRange
+  /** Explicit local-machine opt-in: only send, share and spending tools force a fresh question. */
+  readonly localMachine?: true | undefined
 }
 
 /** Per-user write attribution declaration for an account-taking plugin (#172, #186). */
@@ -291,10 +293,44 @@ export interface Suggest {
   readonly operations?: readonly string[] | undefined
 }
 
+/** How a scope key's restriction is normalised. */
+export const SCOPE_KEY_KINDS = ["set", "scalar", "opaque"] as const
+export type ScopeKeyKind = (typeof SCOPE_KEY_KINDS)[number]
+
+/** Published cardinality bounds for a set or array scope restriction. */
+export interface ScopeCardinality {
+  readonly min?: number | undefined
+  readonly max?: number | undefined
+}
+
+/**
+ * One scope key a person confirms. A bare key name in `Scope.keys` is the shorthand for an exact, non-independent,
+ * non-dynamic set whose `describe` is the scope's own sentence; an object descriptor publishes its assertions.
+ */
+export interface ScopeKeyDescriptor {
+  /** The key name, such as `channels`. */
+  readonly key: string
+  /** `set`: a non-empty list of exact strings; `scalar`: one JSON scalar; `opaque`: any JSON value. */
+  readonly kind: ScopeKeyKind
+  /** Only on a set: true declares an independent dimension where a request may narrow within the grant. Default false. */
+  readonly independent?: boolean | undefined
+  /** True when set membership can change over time; dynamic dimensions require exact equality. Default false. */
+  readonly dynamic?: boolean | undefined
+  /** Published cardinality of a set or array. */
+  readonly cardinality?: ScopeCardinality | undefined
+  /** Published default value; omission of a request selection still inherits the grant. */
+  readonly default?: unknown
+  /** Human meaning shown at consent for this key. */
+  readonly describe: string
+}
+
+/** A scope key: a bare name for an exact non-independent set, or a strict descriptor. */
+export type ScopeKey = string | ScopeKeyDescriptor
+
 /** What a person confirms at consent. */
 export interface Scope {
   /** The keys a person confirms: labels, channels, repositories. */
-  readonly keys: readonly string[]
+  readonly keys: readonly ScopeKey[]
   /** The sentence shown at consent. */
   readonly describe: string
   /** The read that lists the values a person may pick for a key. */
@@ -305,16 +341,33 @@ export interface Scope {
 export interface Price {
   /** What one unit is, such as `post` or `call`. */
   readonly per: string
-  /** The price of one unit, in US dollars. */
+  /** The positive price of one unit, in US dollars. */
   readonly usd: number
 }
 
-/** What one read costs. */
-export interface Cost {
-  readonly class: CostClass
-  /** The price units. A billed source states them; a free source states none. */
+/** A source with no provider charge. It states no price units. */
+export interface FreeCost {
+  readonly class: "free"
+  readonly units?: undefined
+}
+
+/** A source with a known provider charge. It states exact nonempty priced units. */
+export interface BilledCost {
+  readonly class: "billed"
+  readonly units: readonly Price[]
+}
+
+/**
+ * A metered source. Priced units are authoritative when present; omitted `units` mean the unit price is unknown,
+ * never free and never zero.
+ */
+export interface MeteredCost {
+  readonly class: "metered"
   readonly units?: readonly Price[] | undefined
 }
+
+/** What one read costs, as the manifest declares it. */
+export type Cost = FreeCost | BilledCost | MeteredCost
 
 /** A provider's own floor and a suggested cadence, in minutes. */
 export interface Cadence {
@@ -326,6 +379,13 @@ export interface Cadence {
 export const DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"] as const
 export type DetailField = (typeof DETAIL_FIELDS)[number]
 
+/**
+ * The event fields an action's input mapping may read: the detail fields plus the event's own source identity and
+ * reply/audience metadata. Prose fields (`title` and `text`) stay outside every mapping.
+ */
+export const ACTION_EVENT_FIELDS = [...DETAIL_FIELDS, "source", "account", "reply_to", "audience", "domains"] as const
+export type ActionEventField = (typeof ACTION_EVENT_FIELDS)[number] | `ids.${string}`
+
 /** One follow-up read of an event's detail. */
 export interface Detail {
   /** The detail's id, such as `gws.gmail.message`. */
@@ -336,11 +396,36 @@ export interface Detail {
   readonly from: readonly DetailField[]
 }
 
+/** A scope-bound param: the value must stay within the named granted scope key. */
+export interface ScopeParamBinding {
+  readonly kind: "scope"
+  /** A scope key the source declares. */
+  readonly key: string
+}
+
+/** A trusted param: resolved by host context from `relative: true` or `me: true`. */
+export interface TrustedParamBinding {
+  readonly kind: "trusted"
+}
+
+/** An authority-bound param: requires a host-verified capability. */
+export interface AuthorityParamBinding {
+  readonly kind: "authority"
+  /** The capability the host must verify before accepting the param. */
+  readonly capability: string
+}
+
+/** How a read-time param is authorised. A param with `relative: true` or `me: true` and no explicit binding implies `trusted`. */
+export type ParamBinding = ScopeParamBinding | TrustedParamBinding | AuthorityParamBinding
+
 /**
  * One param a snapshot source accepts at read time (§7): its JSON Schema 2020-12, with the annotations this package
- * reads beside it. Every key outside `relative`, `me`, `required` and `describe` is part of the schema.
+ * reads beside it. Every key outside `binding`, `relative`, `me`, `required` and `describe` is part of the schema.
+ * A param must publish a binding, or a truthful `trusted` default from `relative: true`/`me: true`.
  */
 export interface ParamSpec {
+  /** How the param is authorised; `scope` names a declared scope key. */
+  readonly binding?: ParamBinding | undefined
   /** The param takes a relative time or a window, which the library resolves before the plugin sees it. */
   readonly relative?: boolean | undefined
   /** The param may be `$me`, the signed-in account. */
@@ -431,12 +516,21 @@ export interface SourceSnapshot extends SourceCommon {
 /** One source a plugin declares. */
 export type SourceItem = SourceEvents | SourceSnapshot
 
-/** How an event's field fills one field of an action's input. */
+/**
+ * How an event fills an action's input. `kind` names one event kind, such as `message` or `x-<plugin>/<kind>`; the
+ * additive `kinds` names one or more specific kinds instead (both may appear together when `kind` is the generic
+ * `event` wrapper). `promptField` names the action input property that carries the person's own words; it is not
+ * filled from the event.
+ */
 export interface ActionEventBinding {
-  /** An event kind, such as `message`, or `x-<plugin>/<kind>`. */
-  readonly kind: string
+  /** An event kind, such as `message` or `x-<plugin>/<kind>`, or a list of specific kinds. */
+  readonly kind?: string | readonly string[] | undefined
+  /** One or more specific event kinds the action applies to. */
+  readonly kinds?: readonly string[] | undefined
   /** The action input's field names, each mapped to the event field it comes from. */
-  readonly input: Readonly<Record<string, DetailField>>
+  readonly input: Readonly<Record<string, ActionEventField>>
+  /** The action input property the person fills with their own words. */
+  readonly promptField?: string | undefined
 }
 
 /**

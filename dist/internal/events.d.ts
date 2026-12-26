@@ -63,6 +63,10 @@ export declare const EVENT_LIMITS: {
     /** The identities one actor may carry, and the lengths of each part of one. */
     readonly identities: 10;
     readonly identityBasis: 64;
+    /** The identifier map one event may carry: at most 16 identifiers, keys up to 64 characters, string values up to 256. */
+    readonly idKeys: 16;
+    readonly idKey: 64;
+    readonly idValue: 256;
     /** The metadata one event may carry. */
     readonly replyTo: 512;
     readonly domains: 20;
@@ -322,6 +326,8 @@ export interface SourceEvent {
     readonly signal?: EventSignal;
     /** #42: the item's https thumbnail, present only when the read asked and the item has one. Outside `eventHash`. */
     readonly thumbnail?: string;
+    /** Identifiers its actions need, such as `owner`, `repo` and `number`, or `channel_id` and `ts`; bounded and hashed when present. */
+    readonly ids?: Readonly<Record<string, string | number>>;
 }
 /** The signed-in source account, with the organizations its provider reports (#44 item 2). */
 export type EventsOwner = Owner;
@@ -369,13 +375,17 @@ export interface EventsGap {
     readonly reason: GapReason;
     readonly since: string;
 }
-/** What the provider reported this call cost, for billed sources: counts per declared price unit, and US dollars. */
+/**
+ * Provider-reported measured usage for a completed read: counts per declared price unit, an authoritative USD amount,
+ * or both. A paid read policy converts it to exact USD micros against the source's declared price units and bound.
+ */
 export interface EventsCost {
-    readonly units: readonly {
+    readonly units?: readonly {
         readonly per: string;
         readonly count: number;
     }[];
     readonly usd?: number;
+    readonly usd_micros?: number;
 }
 export interface EventsListInput {
     readonly since?: string;
@@ -553,6 +563,8 @@ export interface EventDraft {
     readonly signal?: EventSignal | null;
     /** #42: present only when the read asked for thumbnails. The field is outside `eventHash`. */
     readonly thumbnail?: string | null;
+    /** Identifiers its actions need; omitted from the event and its hash when absent. */
+    readonly ids?: Readonly<Record<string, string | number>> | null;
 }
 /** The options `makeEvent` takes: the source's declared `urlSchemes`. */
 export interface MakeEventOptions {

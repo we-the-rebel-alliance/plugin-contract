@@ -244,14 +244,22 @@ export function resolveParams(declared: Readonly<Record<string, ParamSpec>> | un
       problems.push(`${where} is not a param this source declares`)
       continue
     }
-    if (value === ME) {
-      if (spec.me !== true) problems.push(`${where} may not be ${ME}: the source does not declare it`)
-      else if (typeof context.me !== "string" || context.me.length === 0) problems.push(`${where} is ${ME}, and the signed-in account is not known: probe the source first`)
-      else {
-        const found = schemaProblems(spec, context.me, where)
-        if (found.length > 0) problems.push(...found)
-        else resolved[key] = context.me
+    if (spec.me === true) {
+      if (typeof context.me !== "string" || context.me.length === 0) {
+        problems.push(value === ME ? `${where} is ${ME}, and the signed-in account is not known: probe the source first` : `${where} needs the trusted signed-in account owner, and the signed-in account is not known: probe the source first`)
+        continue
       }
+      if (value !== ME && value !== context.me) {
+        problems.push(`${where} must be ${ME} or the signed-in account owner from trusted host context`)
+        continue
+      }
+      const found = schemaProblems(spec, context.me, where)
+      if (found.length > 0) problems.push(...found)
+      else resolved[key] = context.me
+      continue
+    }
+    if (value === ME) {
+      problems.push(`${where} may not be ${ME}: the source does not declare it`)
       continue
     }
     if (spec.relative === true) {
