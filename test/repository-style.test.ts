@@ -170,9 +170,20 @@ describe("the repository style", () => {
     const check = job(workflow, "check")
     assert.ok(check, "the ci workflow has the gate job")
     assert.match(check, /^ {4}runs-on: boxd-public$/m)
-    for (const command of ["npm run check", "npm run test:bun", "node scripts/release.mjs --dry-run"]) {
+    for (const command of ["npm run check", "node scripts/release.mjs --dry-run"]) {
       assert.ok(check.includes(command), `the gate runs ${command}`)
     }
+
+    const checkBun = job(workflow, "check-bun")
+    assert.ok(checkBun, "the ci workflow has the Bun job")
+    assert.match(checkBun, /^ {4}runs-on: boxd-public$/m)
+    assert.ok(checkBun.includes("npm run test:bun"), "the Bun job runs npm run test:bun")
+
+    const checkNode22 = job(workflow, "check-node22")
+    assert.ok(checkNode22, "the ci workflow has the Node 22 job")
+    assert.match(checkNode22, /^ {4}runs-on: boxd-public$/m)
+    assert.ok(checkNode22.includes("node-version: 22"), "the Node 22 job uses Node 22")
+    assert.ok(checkNode22.includes("npm run test:node"), "the Node 22 job runs npm run test:node")
 
     const docs = job(workflow, "docs")
     assert.ok(docs, "the ci workflow has a docs job")
@@ -195,19 +206,21 @@ describe("the repository style", () => {
     const ci = job(workflow, "ci")
     assert.ok(ci, "the ci workflow has the required aggregate")
     assert.match(ci, /^ {4}if: always\(\)$/m)
-    assert.match(ci, /^ {4}needs: \[check, docs, supported, brand, repo-check, tear\]$/m)
+    assert.match(ci, /^ {4}needs: \[check, check-bun, check-node22, docs, supported, brand, repo-check, tear\]$/m)
     assert.match(ci, /needs\.check\.result/, "ci reads the gate's result")
+    assert.match(ci, /needs\.check-bun\.result/, "ci reads the Bun job's result")
+    assert.match(ci, /needs\.check-node22\.result/, "ci reads the Node 22 job's result")
     assert.match(ci, /needs\.docs\.result/, "ci reads the docs job's result")
     assert.match(ci, /needs\.supported\.result/, "ci reads the supported job's result")
     assert.match(ci, /needs\.brand\.result/, "ci reads the brand job's result")
     assert.match(ci, /needs\.repo-check\.result/, "ci reads the repo-check job's result")
     assert.match(ci, /needs\.tear\.result/, "ci reads the tear job's result")
-    assert.equal(ci.match(/= "success"/g)?.length, 6, "ci requires success from all six jobs")
+    assert.equal(ci.match(/= "success"/g)?.length, 8, "ci requires success from all eight jobs")
   })
 
   test("every workflow that runs the gate checks out full history for the pinned historical reader", () => {
     const ci = read(".github/workflows/ci.yml")
-    for (const name of ["check", "supported"]) {
+    for (const name of ["check", "check-bun", "check-node22", "supported"]) {
       const section = job(ci, name)
       assert.ok(section, `the ci workflow has a ${name} job`)
       assert.match(section, /^ {10}fetch-depth: 0$/m, `the ${name} job checks out full history`)
