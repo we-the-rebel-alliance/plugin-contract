@@ -1062,4 +1062,54 @@ describe("dynamic accounts hardening and live MCP guard", () => {
     assert.equal(handlerRan, false)
     assert.equal(released, 1)
   })
+
+  test("installMcpGuard asks on class: write, effect: ask for dynamically added accounts under access: all (while leaving static accounts to agent rules)", async () => {
+    const m = checkedManifest((value) => {
+      value.accounts.via = "mcp"
+      value.methods["mcp:write_note"] = { class: "write", accounts: "none", effect: "ask" }
+      value.methods["mcp:send_msg"] = { class: "send", accounts: "none", effect: "ask" }
+    })
+    let current: Array<{ alias: string }> = [{ alias: "default" }]
+    let evaluateFn: ((event: McpPermissionEvaluation) => void | Promise<void>) | undefined
+    const guard = await installMcpGuard(
+      {
+        permission: {
+          assert: async () => {},
+          hook: async (_name, cb) => {
+            evaluateFn = cb
+            return { async dispose() {} }
+          },
+        },
+        tool: {
+          transform: async () => ({ async dispose() {} }),
+        },
+      },
+      m,
+      [{ alias: "default" }],
+      {
+        accessLevel: "all",
+        localMachine: false,
+        getAccounts: () => current,
+      },
+    )
+    try {
+      assert.ok(evaluateFn)
+      current = [{ alias: "default" }, { alias: "work" }]
+      const dynWrite: McpPermissionEvaluation = { sessionID: "s1", action: `${m.plugin.name}-work_write_note`, resources: ["*"], effect: "allow", metadata: {} }
+      await evaluateFn(dynWrite)
+      assert.equal(dynWrite.effect, "ask", "dynamic account write_note with effect: ask must ask")
+      const dynSend: McpPermissionEvaluation = { sessionID: "s1", action: `${m.plugin.name}-work_send_msg`, resources: ["*"], effect: "allow", metadata: {} }
+      await evaluateFn(dynSend)
+      assert.equal(dynSend.effect, "ask", "dynamic account send_msg must ask")
+      assert.equal(dynSend.metadata?.["required"], true, "send_msg stays forced required: true")
+      const staticWrite: McpPermissionEvaluation = { sessionID: "s1", action: `${m.plugin.name}_write_note`, resources: ["*"], effect: "allow", metadata: {} }
+      await evaluateFn(staticWrite)
+      assert.equal(staticWrite.effect, "allow", "static account write_note continues to honor user allow rule")
+      const dynDeny: McpPermissionEvaluation = { sessionID: "s1", action: `${m.plugin.name}-work_write_note`, resources: ["*"], effect: "deny", metadata: {} }
+      await evaluateFn(dynDeny)
+      assert.equal(dynDeny.effect, "deny", "explicit user deny is never downgraded to ask")
+    } finally {
+      await guard.dispose()
+    }
+  })
 })

@@ -567,6 +567,11 @@ export async function installMcpGuard(
   options: McpGuardOptions,
 ): Promise<{ dispose(): Promise<void> }> {
   // Keep a monotonic union of seen aliases so a failing or racing removal never opens a fail-open guard window.
+  // Also track aliases known to applyAccess at setup so dynamically added accounts still enforce effect: "ask" on
+  // class: "write" rows even when applyAccess has not emitted agent permission rules for the new alias yet.
+  const initialAliases = new Set(
+    manifest.accounts === undefined || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias),
+  )
   const knownAliases = new Map<string, AccountProfile>()
   for (const account of accounts) knownAliases.set(account.alias, account)
   if (options.getAccounts !== undefined) {
@@ -650,6 +655,17 @@ export async function installMcpGuard(
     if (decision.forced || forcedScopes.has(scope)) {
       event.effect = "ask"
       annotateForcedMetadata(event, matched.spending)
+    } else if (
+      !options.localMachine &&
+      !matched.undeclared &&
+      !initialAliases.has(row.alias) &&
+      row.item.effect === "ask" &&
+      decision.effectiveClass === "write" &&
+      event.effect === "allow"
+    ) {
+      // Dynamic accounts added at runtime (or restored before register) have no applyAccess rule yet; ask normally
+      // so class: "write", effect: "ask" never runs unasked under OpenCode's default allow rules.
+      event.effect = "ask"
     }
   }
 

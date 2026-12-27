@@ -114,7 +114,7 @@ export interface DynamicAccountsManager {
   sync(): Promise<AccountsRegistration>
 }
 
-/** JSON Schema for `accounts.add` input. */
+/** JSON Schema for `accounts_add` input. */
 export const ACCOUNTS_ADD_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
@@ -144,7 +144,7 @@ export const ACCOUNTS_ADD_SCHEMA: JsonSchema = {
   additionalProperties: false,
 }
 
-/** JSON Schema for `accounts.remove` input. */
+/** JSON Schema for `accounts_remove` input. */
 export const ACCOUNTS_REMOVE_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
@@ -473,7 +473,7 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     }
     for (const field of Object.keys(raw)) {
       if (!ADD_KEYS.has(field)) {
-        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field}" in accounts.add input`, next: "Pass only alias, profile, label and ownerId." }
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field}" in accounts_add input`, next: "Pass only alias, profile, label and ownerId." }
       }
     }
     const staticAliases = new Set(staticAccounts.map((account) => account.alias))
@@ -622,7 +622,7 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     }
     for (const field of Object.keys(input)) {
       if (!REMOVE_KEYS.has(field)) {
-        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field}" in accounts.remove input`, next: "Pass only alias." }
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field}" in accounts_remove input`, next: "Pass only alias." }
       }
     }
     if (!Object.hasOwn(input, "alias")) {

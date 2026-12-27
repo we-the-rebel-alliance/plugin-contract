@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -15373,6 +15373,67 @@ var init_oauth = __esm({
 });
 
 // src/accounts/quiet.ts
+async function safeDispose(stop) {
+  if (stop === void 0) return;
+  try {
+    await stop();
+  } catch {
+  }
+}
+async function createQuietSurface(options) {
+  if (typeof options.register !== "function") {
+    throw new TypeError("createQuietSurface: register must be a function");
+  }
+  let active = false;
+  let disposed = false;
+  let teardown;
+  let queue2 = Promise.resolve();
+  const apply = async (connected) => {
+    if (disposed) return;
+    if (connected && !active) {
+      const result = await options.register();
+      if (disposed) {
+        if (typeof result === "function") await safeDispose(result);
+        return;
+      }
+      teardown = typeof result === "function" ? result : void 0;
+      active = true;
+      return;
+    }
+    if (!connected && active) {
+      const stop = teardown;
+      teardown = void 0;
+      active = false;
+      await safeDispose(stop);
+    }
+  };
+  const enqueue2 = (task) => {
+    const next = queue2.then(task, task);
+    queue2 = next.catch(() => void 0);
+    return next;
+  };
+  if (options.connected) {
+    await enqueue2(() => apply(true));
+  }
+  return {
+    get active() {
+      return active;
+    },
+    setConnected(connected) {
+      return enqueue2(() => apply(Boolean(connected)));
+    },
+    dispose() {
+      return enqueue2(async () => {
+        if (disposed) return;
+        disposed = true;
+        const stop = teardown;
+        teardown = void 0;
+        active = false;
+        await safeDispose(stop);
+      });
+    }
+  };
+}
 var init_quiet = __esm({
   "src/accounts/quiet.ts"() {
     "use strict";
@@ -22668,6 +22729,9 @@ function annotateForcedMetadata(event, spending) {
   }
 }
 async function installMcpGuard(context, manifest, accounts, options) {
+  const initialAliases = new Set(
+    manifest.accounts === void 0 || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias)
+  );
   const knownAliases = /* @__PURE__ */ new Map();
   for (const account of accounts) knownAliases.set(account.alias, account);
   if (options.getAccounts !== void 0) {
@@ -22747,6 +22811,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
     if (decision.forced || forcedScopes.has(scope2)) {
       event.effect = "ask";
       annotateForcedMetadata(event, matched.spending);
+    } else if (!options.localMachine && !matched.undeclared && !initialAliases.has(row.alias) && row.item.effect === "ask" && decision.effectiveClass === "write" && event.effect === "allow") {
+      event.effect = "ask";
     }
   };
   const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
@@ -22867,6 +22933,8 @@ var init_writer = __esm({
 });
 
 // src/register/register.ts
+import { randomUUID as randomUUID7 } from "node:crypto";
+import { existsSync as existsSync3 } from "node:fs";
 function createHostRegistration(capability) {
   if (typeof capability !== "object" || capability === null || Array.isArray(capability)) {
     throw new Error("OPTIONS_INVALID: createHostRegistration needs a host-controlled capability object. Next step: pass { execution, authenticateInvocation } from the trusted loader.");
@@ -22952,6 +23020,53 @@ function assertNoSpoofedPrincipal(name, wiring) {
 async function register(context, manifest, handlers, wiring = {}) {
   return registerWithCapability(context, manifest, handlers, wiring, void 0);
 }
+function createLazyExecutionJournal(open2, meta3) {
+  let inner;
+  const ensure = () => {
+    if (inner === void 0) inner = open2();
+    return inner;
+  };
+  return {
+    get path() {
+      return inner?.path ?? meta3.path;
+    },
+    get workerId() {
+      return inner?.workerId ?? meta3.workerId;
+    },
+    get now() {
+      return inner?.now ?? meta3.now;
+    },
+    grantStore: {
+      consume(claims) {
+        return ensure().grantStore.consume(claims);
+      }
+    },
+    recordPlan: (record3) => ensure().recordPlan(record3),
+    joinPlan: (record3, options) => ensure().joinPlan(record3, options),
+    planOwner: (planId) => ensure().planOwner(planId),
+    reserve: (planId, context) => ensure().reserve(planId, context),
+    accountOf: (planId) => ensure().accountOf(planId),
+    planHasSecret: (planId) => ensure().planHasSecret(planId),
+    check: (planId, context) => ensure().check(planId, context),
+    release: (reservation) => ensure().release(reservation),
+    claim: (reservation, options) => ensure().claim(reservation, options),
+    measurementRequest: (claim2, phase) => ensure().measurementRequest(claim2, phase),
+    beginDispatch: (claim2, options) => ensure().beginDispatch(claim2, options),
+    complete: (claim2, result, options) => ensure().complete(claim2, result, options),
+    fail: (claim2, error2, options) => ensure().fail(claim2, error2, options),
+    beginDirect: (record3) => ensure().beginDirect(record3),
+    consumeGrant: (claims) => ensure().consumeGrant(claims),
+    recover: (options) => ensure().recover(options),
+    status: (planId, context) => ensure().status(planId, context),
+    prune: (options) => ensure().prune(options),
+    close() {
+      if (inner !== void 0) {
+        inner.close();
+        inner = void 0;
+      }
+    }
+  };
+}
 async function registerWithCapability(context, manifest, handlers, wiring, hostCapability) {
   manifest = MANIFEST_SCHEMA.parse(manifest);
   const name = manifest.plugin.name;
@@ -22964,6 +23079,20 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   if (access.problems.length > 0) {
     await access.dispose();
     throw new Error(access.problems.join("\n"));
+  }
+  const classifyMcpCall = classifyMcpCallOf(wiring);
+  let mcpGuard;
+  try {
+    mcpGuard = await installMcpGuard(context, manifest, accounts, {
+      wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+      accessLevel: access.level,
+      localMachine,
+      ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
+      ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
+    });
+  } catch (error2) {
+    await access.dispose().catch(() => void 0);
+    throw error2;
   }
   let journal;
   let ownsJournal = false;
@@ -22984,34 +23113,49 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
       journal = wiring.execution.journal;
     } else {
       const executionPath = wiring.execution?.path ?? defaultExecutionPath(name);
-      try {
-        journal = openExecutionJournal({
-          path: executionPath,
-          ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
-          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
-          ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
-          ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
-          ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
-          ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
-        });
-        journal.prune();
-        if (wiring.execution?.recover !== false) journal.recover();
+      const workerId = wiring.execution?.workerId ?? randomUUID7();
+      const openDefaultJournal = () => {
+        let opened;
+        try {
+          opened = openExecutionJournal({
+            path: executionPath,
+            ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
+            ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+            ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+            ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+            ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+            workerId
+          });
+          opened.prune();
+          if (wiring.execution?.recover !== false) opened.recover();
+          return opened;
+        } catch (openError) {
+          opened?.close();
+          const message = openError instanceof Error ? openError.message : String(openError);
+          const locked = /database is locked|SQLITE_BUSY/i.test(message);
+          return openUnavailableExecutionJournal(
+            executionPath,
+            locked ? "another OpenCode window is using it, try again" : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+            locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
+          );
+        }
+      };
+      if (wiring.execution?.recover === true || existsSync3(executionPath)) {
+        journal = openDefaultJournal();
         ownsJournal = true;
-      } catch (openError) {
-        journal?.close();
-        journal = void 0;
-        const message = openError instanceof Error ? openError.message : String(openError);
-        const locked = /database is locked|SQLITE_BUSY/i.test(message);
-        journal = openUnavailableExecutionJournal(
-          executionPath,
-          locked ? "another OpenCode window is using it, try again" : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
-          locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
-        );
+      } else {
+        journal = createLazyExecutionJournal(openDefaultJournal, {
+          path: executionPath,
+          workerId,
+          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now }
+        });
+        ownsJournal = true;
       }
     }
     if (wiring.execution?.recover === true && !ownsJournal) journal.recover();
   } catch (error2) {
     closeJournal();
+    await mcpGuard.dispose().catch(() => void 0);
     await access.dispose().catch(() => void 0);
     throw error2;
   }
@@ -23023,7 +23167,7 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
     clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
-  }, () => access.dispose()], async () => {
+  }, () => mcpGuard.dispose(), () => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
     const toolList = context.tool.list;
     const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);
@@ -23052,28 +23196,34 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);
     bus = createBus(name, rpc);
     return withCleanup([() => rpc.dispose()], async () => {
-      const tools = await installTools(context, environment, writer);
-      return withCleanup([() => tools.dispose()], async () => {
-        const classifyMcpCall = classifyMcpCallOf(wiring);
-        const mcpGuard = await installMcpGuard(context, manifest, accounts, {
-          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
-          accessLevel: access.level,
-          localMachine,
-          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
-          ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
-        });
-        return {
+      const toolSurface = await createQuietSurface({
+        connected: wiring.connected !== false,
+        register: async () => {
+          const tools = await installTools(context, environment, writer);
+          return () => tools.dispose();
+        }
+      });
+      return withCleanup([() => toolSurface.dispose()], async () => {
+        const registration = {
           name,
           bus,
+          setConnected(connected) {
+            return toolSurface.setConnected(connected);
+          },
           async dispose() {
-            await mcpGuard.dispose().catch(() => void 0);
+            await toolSurface.dispose().catch(() => void 0);
             await rpc.dispose().catch(() => void 0);
-            await tools.dispose().catch(() => void 0);
+            await mcpGuard.dispose().catch(() => void 0);
             await access.dispose().catch(() => void 0);
             clearPlanSecrets(planSecrets);
             closeJournal();
           }
         };
+        Object.defineProperty(registration, "setConnected", {
+          value: (connected) => toolSurface.setConnected(connected),
+          enumerable: false
+        });
+        return registration;
       });
     });
   });
@@ -23083,6 +23233,7 @@ var init_register2 = __esm({
   "src/register/register.ts"() {
     "use strict";
     init_accounts();
+    init_quiet();
     init_manifest();
     init_agents();
     init_rpc();
@@ -23560,7 +23711,7 @@ function bodyText(body) {
 }
 
 // src/internal/host/index.ts
-import { existsSync as existsSync3, mkdirSync as mkdirSync3, mkdtempSync, rmSync as rmSync2 } from "node:fs";
+import { existsSync as existsSync4, mkdirSync as mkdirSync3, mkdtempSync, rmSync as rmSync2 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname as dirname3, join as join2, relative, sep } from "node:path";
 init_access();

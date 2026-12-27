@@ -29,6 +29,11 @@ export interface MCPServerConfig {
     readonly [key: string]: unknown;
 }
 /**
+ * Mark an MCP server config as dormant so OpenCode registers its `/api/integration` OAuth Connect entry with zero
+ * startup HTTP probes. Removes `enabled: false`, which still triggers HTTP 401 probes in OpenCode 2.6.7.
+ */
+export declare function disableMcpConfig(config: MCPServerConfig): MCPServerConfig;
+/**
  * The part of a plugin context registration uses: the two transforms and optional reload hooks, and nothing else. The
  * editor is `unknown` here, because the host's types are wider than this module needs; `registerAccounts` narrows each
  * one.

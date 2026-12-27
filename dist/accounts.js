@@ -1,9 +1,6 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 import {
-  ACCOUNTS_ADD_SCHEMA,
-  ACCOUNTS_REMOVE_SCHEMA,
   ACCOUNT_STATES,
-  DYNAMIC_ACCOUNTS_STORAGE_KEY,
   IDENTITY_MAX,
   NO_ACCOUNTS,
   OAUTH_CLIENT_OPTIONS_SCHEMA,
@@ -12,27 +9,37 @@ import {
   STATUS_SCHEMA,
   accountStatus,
   accountStatuses,
-  accountsOf,
   aliasesSentence,
   createAccountTelemetry,
-  createDynamicAccountsManager,
   createQuietSurface,
-  hasAccount,
   hasConnectedAccount,
-  loadDynamicAccounts,
-  localIdentity,
   oauthClientOptions,
   openCodeOAuthConfig,
   redactReason,
-  registerAccounts,
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-MMAMJ6CG.js";
-import "./chunks/chunk-TONJ2WZD.js";
-import "./chunks/chunk-JCDYFWGY.js";
-import "./chunks/chunk-GDKL7YLL.js";
-import "./chunks/chunk-P5LNAT5C.js";
+} from "./chunks/chunk-SS4GNDBE.js";
+import "./chunks/chunk-VN2GTSED.js";
+import {
+  ACCOUNTS_ADD_SCHEMA,
+  ACCOUNTS_REMOVE_SCHEMA,
+  DYNAMIC_ACCOUNTS_STORAGE_KEY,
+  accountsOf,
+  createDynamicAccountsManager,
+  disableMcpConfig,
+  hasAccount,
+  loadDynamicAccounts,
+  localIdentity,
+  registerAccounts
+} from "./chunks/chunk-QMJGTXUG.js";
+import "./chunks/chunk-IY5Z5NIB.js";
+import "./chunks/chunk-5OYT5IZB.js";
+import "./chunks/chunk-ENQJDCAG.js";
+import {
+  resolveCredential
+} from "./chunks/chunk-GXCQACDN.js";
+import "./chunks/chunk-DFYMWDTB.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
@@ -40,19 +47,17 @@ import {
   accountName,
   aliasProblem,
   generateAccountAlias,
-  isAlias,
-  resolveCredential
-} from "./chunks/chunk-R66UZ7MP.js";
-import "./chunks/chunk-VVU2WZ4S.js";
-import "./chunks/chunk-CKZQ7I6F.js";
-import "./chunks/chunk-YLYWFJEX.js";
-import "./chunks/chunk-K7YLYWAI.js";
-import "./chunks/chunk-YXJ5LHIM.js";
-import "./chunks/chunk-JKL7W3AY.js";
-import "./chunks/chunk-D6JUMAGF.js";
-import "./chunks/chunk-VJGF2H4N.js";
-import "./chunks/chunk-NSEP3N44.js";
-import "./chunks/chunk-TQJJTWP3.js";
+  isAlias
+} from "./chunks/chunk-K73L7NWF.js";
+import "./chunks/chunk-KDSCXSZF.js";
+import "./chunks/chunk-KW6MTGPI.js";
+import "./chunks/chunk-TLI6LSYJ.js";
+import "./chunks/chunk-BVCL2PI2.js";
+import "./chunks/chunk-4I2DIFY7.js";
+import "./chunks/chunk-YSHLZHMF.js";
+import "./chunks/chunk-7VTTQ5UE.js";
+import "./chunks/chunk-AJP5IFD3.js";
+import "./chunks/chunk-IZKZASUD.js";
 export {
   ACCOUNTS_ADD_SCHEMA,
   ACCOUNTS_REMOVE_SCHEMA,
@@ -76,6 +81,7 @@ export {
   createAccountTelemetry,
   createDynamicAccountsManager,
   createQuietSurface,
+  disableMcpConfig,
   generateAccountAlias,
   hasAccount,
   hasConnectedAccount,

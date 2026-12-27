@@ -154,8 +154,8 @@ contract §8's two confirmations (LD-5):
   `<name>.<method>`, the action the method commits, account, manifest hash, exact input digest, time window and `cfm`.
   Single use and execution intent are then recorded atomically in the durable execution journal (see
   [execution](execution.md)); a verified token cannot dispatch twice, and a consumed token stays spent. A direct
-  non-read RPC method without a plan is refused with `PERMISSION_DENIED` in every case, including with a grant: it
-  needs a preview and planned commit so there is one durable owner, replay record and status handle. A direct read grant
+  non-read RPC method without a plan cannot run with a grant (it is refused with `PERMISSION_DENIED` when a grant is
+  supplied), and instead runs only after a fresh permission ask so an `allow` rule cannot skip it and a denial stops it. A direct read grant
   (optional or confirmation-sensitive read) hashes the actual input envelope, including optional `account` and
   `intent`, while the handler still receives its schema input without those selectors. Its durable key uses the
   host-authenticated stable operation id plus immutable caller/request identity, never mutable expiry or just the
