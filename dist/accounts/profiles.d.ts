@@ -21,6 +21,8 @@ export declare function localIdentity(identity?: {
     readonly user?: string;
     readonly host?: string;
 }): string;
+/** Validate one dynamic account profile against the manifest's profile schema. */
+export declare function validateAccountProfile(manifest: Manifest, profile: Readonly<Record<string, unknown>>, alias: string, prefix?: string): string[];
 /**
  * The accounts the plugin has under `options`. Never throws: a bad `accounts` option is a problem, one sentence each,
  * and the rest of the options are ignored.

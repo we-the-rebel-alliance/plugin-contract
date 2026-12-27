@@ -478,14 +478,16 @@ export declare class SourceError extends Error {
     });
 }
 /**
- * The code, its canonical code, what happened and the next step, read from a refusal: a `SourceError`, or any error
- * whose message is in the contract's form. Undefined for an error with no code.
+ * The code, its canonical code, what happened, the next step, and any valid `retryAfterSec`, read from a refusal: a
+ * `SourceError`, or any error carrying those fields or a message in the contract's form. Undefined for an error with
+ * no code.
  */
 export declare function parseSourceError(error: unknown): {
     code: string;
     canonical?: ErrorCode;
     what: string;
     next?: string;
+    retryAfterSec?: number;
 } | undefined;
 /** An ISO date (a UTC day), or an ISO date-time with seconds optional and `Z` or an offset. */
 export declare const SINCE_PATTERN: RegExp;

@@ -1,3 +1,4 @@
+import { type AccountProfile } from "../accounts.js";
 import { type Manifest } from "../manifest.js";
 import { type AccessContext, type AgentLike } from "../access/agents.js";
 import type { ResourceTokenIntegrationContext } from "../credentials.js";
@@ -74,6 +75,8 @@ export interface RegisterWiring {
     readonly localMachine?: boolean | undefined;
     /** Per-call vendor MCP tool classifier, also accepted inside `mcpGuard`. */
     readonly classifyMcpCall?: McpCallClassifier | undefined;
+    /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
+    readonly getAccounts?: (() => readonly AccountProfile[]) | undefined;
 }
 /** The live registration: the bus over it, and disposing it removes the tools, the RPC id and the rules. */
 export interface Registration {

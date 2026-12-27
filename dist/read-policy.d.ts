@@ -161,6 +161,7 @@ export interface ReadAuthorityBinding {
     readonly source: string;
     readonly account: string;
     readonly credentialId?: string;
+    readonly ownerId?: string | undefined;
     readonly identity?: ReadVerifiedIdentity;
     readonly manifestHash: string;
     readonly consentHash: string;
@@ -193,6 +194,7 @@ export interface ReadAuthorityExpectation {
     readonly source: string;
     readonly account: string;
     readonly credentialId?: string;
+    readonly ownerId?: string | undefined;
     readonly identity?: ReadVerifiedIdentity;
     readonly manifestHash: string;
     readonly consentHash: string;
@@ -354,6 +356,7 @@ export interface ReadCursorBinding {
     readonly source: string;
     readonly account: string;
     readonly credentialId?: string;
+    readonly ownerId?: string | undefined;
     readonly identity?: ReadVerifiedIdentity;
     readonly principal: string;
     readonly consumer: string;
@@ -369,6 +372,8 @@ export interface ReadCursorRecord {
     readonly cursor: string;
     /** The binding hash this cursor was issued under. */
     readonly bindingHash: string;
+    /** Optional owner identifier bound to this cursor. */
+    readonly ownerId?: string | undefined;
     /** Optional cursor expiry, ISO 8601. */
     readonly expiresAt?: string;
 }
@@ -390,6 +395,7 @@ export interface ReadPolicyPlan {
     readonly sourceId: string;
     readonly account: string;
     readonly credentialId?: string;
+    readonly ownerId?: string | undefined;
     readonly identity?: ReadVerifiedIdentity;
     readonly grantId: string;
     readonly grantRevision: number;

@@ -16,7 +16,30 @@
 export type { SignInBrand } from "./accounts/brand.ts"
 export { signInPage } from "./accounts/sign-in-page.ts"
 export type { SignInPageInput } from "./accounts/sign-in-page.ts"
-export { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, isAlias } from "./accounts/alias.ts"
+export { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, generateAccountAlias, isAlias } from "./accounts/alias.ts"
+export {
+  ACCOUNTS_ADD_SCHEMA,
+  ACCOUNTS_REMOVE_SCHEMA,
+  DYNAMIC_ACCOUNTS_STORAGE_KEY,
+  createDynamicAccountsManager,
+  loadDynamicAccounts,
+} from "./accounts/dynamic.ts"
+export type {
+  AccountStorage,
+  DynamicAccountAddInput,
+  DynamicAccountAddOutput,
+  DynamicAccountEntry,
+  DynamicAccountErrorCode,
+  DynamicAccountRecord,
+  DynamicAccountRemoveInput,
+  DynamicAccountRemoveOutput,
+  DynamicAccountResult,
+  DynamicAccountsContext,
+  DynamicAccountsManager,
+  DynamicAccountsRequest,
+  LoadDynamicAccountsOptions,
+  LoadedDynamicAccounts,
+} from "./accounts/dynamic.ts"
 export { accountLabel, accountName } from "./accounts/names.ts"
 export { accountsOf, hasAccount, localIdentity } from "./accounts/profiles.ts"
 export type { AccountProfile, AccountsPlan } from "./accounts/profiles.ts"
@@ -39,3 +62,7 @@ export { createAccountTelemetry } from "./accounts/telemetry.ts"
 export type { AccountEventType, AccountTelemetry, AccountTelemetryTrace, AccountTelemetryWiring } from "./accounts/telemetry.ts"
 export { resolveCredential } from "./credentials.ts"
 export type { AccountCredentialValue, CredentialSource } from "./credentials.ts"
+export { OAUTH_CLIENT_OPTIONS_SCHEMA, oauthClientOptions, openCodeOAuthConfig } from "./accounts/oauth.ts"
+export type { OAuthClientConfig, OAuthClientOptions } from "./accounts/oauth.ts"
+export { createQuietSurface, hasConnectedAccount } from "./accounts/quiet.ts"
+export type { QuietSurface, QuietSurfaceOptions } from "./accounts/quiet.ts"

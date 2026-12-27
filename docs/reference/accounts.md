@@ -22,7 +22,9 @@ import {
 - An alias is the last segment of an integration or MCP server name and the first half of a permission resource
   (`work:conversations.history`).
 
-`isAlias(value)`, `aliasProblem(value, where?)`, and the constants `ALIAS_PATTERN` and `DEFAULT_ALIAS` are exported.
+`isAlias(value)`, `aliasProblem(value, where?)`, `generateAccountAlias(existing?)`, and the constants `ALIAS_PATTERN`
+and `DEFAULT_ALIAS` are exported. `generateAccountAlias` draws six random bytes to return `"a"` followed by twelve
+lowercase hex characters, never `default`, retrying if the candidate is already in `existing`.
 
 ## Profiles
 
@@ -147,13 +149,37 @@ export async function register(ctx: Plugin.Context, manifest: Manifest, options:
 }
 ```
 
-- `registerAccounts(ctx, request)` takes any context with `integration.transform` and `mcp.transform` (the editors
-  from `@opencode/plugin` 2.6.7 are wider; the module's structural types are assignable to them).
+- `registerAccounts(ctx, request)` takes any context with `integration.transform` and `mcp.transform` (and optional
+  `reload` hooks on each; the editors from `@opencode/plugin` 2.6.7 are wider, and the module's structural types are
+  assignable to them).
 - It registers one integration or MCP server per alias, and the plugin's auth methods for integrations, with the
   integration id filled in.
+- Optional `dynamic` profiles are merged after `options.accounts`, with static `options.accounts` winning on duplicate
+  aliases. Optional `removed` aliases not in the active merged set are passed to `editor.remove?.(name)` inside the
+  transform, never removing active aliases.
 - It returns `{ mechanism, accounts: [{ alias, name }], problems }`. A transform that throws is recorded in `problems`
   and never takes the plugin down; a plugin's status shows it.
 - `accountsOf` decides the aliases first, so a bad `accounts` option is reported before anything is registered.
+
+## Dynamic accounts
+
+Plugins that support adding or removing accounts at runtime persist them under `DYNAMIC_ACCOUNTS_STORAGE_KEY`
+(`"accounts.dynamic.v1"`) in `ctx.storage` via `createDynamicAccountsManager(ctx, request)`:
+
+- `loadDynamicAccounts(storage, manifest, options?)` validates each stored record strictly against `ALIAS_PATTERN`
+  (rejecting `default`, prototype keys such as `__proto__`, `constructor` and `prototype`, invalid profiles and
+  malformed records) without throwing on corrupt entries, returning `{ records, problems }`.
+- `add({ alias?, profile?, label?, ownerId? })` generates an opaque alias when omitted, refuses `local` plugins,
+  refuses `default` and duplicates, validates `profile` against the manifest schema, persists to storage, re-registers
+  and calls `reload?.()`, and returns strict JSON with no `undefined` properties.
+- `remove({ alias })` refuses static `options.accounts` aliases and unknown aliases, deletes the record from storage,
+  tracks it in `removed`, and calls `reload?.()` so `editor.remove?.(name)` drops it while sibling accounts stay live.
+  Credentials are deleted separately via `DELETE /api/credential/<id>`.
+- `list()` returns the merged static and dynamic accounts (`source: "static" | "dynamic"`) with no `undefined` keys.
+- `profiles()` returns the live merged `AccountProfile[]` synchronously. Pass `{ getAccounts: () => manager.profiles() }`
+  to `register` so `resolveAccount` and credential lookup reflect additions and removals without restarting the plugin.
+- `sync()` re-reads storage and runs registration and `reload?.()` with removal tracking.
+- `ACCOUNTS_ADD_SCHEMA` and `ACCOUNTS_REMOVE_SCHEMA` describe the input shapes with `additionalProperties: false`.
 
 ## Account resolution
 
@@ -362,14 +388,55 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 // { ok: false, reason: "foreign" }
 ```
 
+## Common OAuth client options
+
+Plugins that authenticate through an external app redirect (`<app>/connected`) and, for public Client ID Metadata
+Document (CIMD) clients, a metadata URL (`<app>/oauth/client.json`) read those values from `options.oauth`:
+
+```ts
+import { oauthClientOptions, openCodeOAuthConfig } from "@we-the-rebel-alliance/plugin-contract/accounts"
+
+const checked = oauthClientOptions(ctx.options)
+if (checked.ok && checked.value) {
+  const oauth = openCodeOAuthConfig(checked.value) // { client_id?, redirect_uri }
+}
+```
+
+- `redirectUri` must use `https://` with no explicit port, userinfo, query string, or fragment.
+- `clientId` (optional; omit for dynamic client registration) must use `https://` with no userinfo, query string, or
+  fragment; explicit ports are allowed only on loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
+- Client secrets (`clientSecret`, `client_secret`) and fixed callback ports (`callbackPort`, `callback_port`, `port`)
+  are refused so public CIMD clients always omit `client_secret` completely (never an empty string).
+
+## Quiet until connected
+
+Plugins with no `ready` account should register no optional skills or prompt lines so cold start, memory, and
+per-question prompt overhead stay near zero when many plugins are installed:
+
+```ts
+import { createQuietSurface, hasConnectedAccount } from "@we-the-rebel-alliance/plugin-contract/accounts"
+
+const surface = await createQuietSurface({
+  connected: hasConnectedAccount(accounts),
+  register: async () => {
+    const skill = await registerSkill()
+    return () => skill.dispose()
+  },
+})
+```
+
+`setConnected(boolean)` transitions are serialised so concurrent updates never double-register or leak a disposer.
+
 ## Exports
 
 | Export | Does |
 |---|---|
-| `ALIAS_PATTERN`, `DEFAULT_ALIAS`, `isAlias`, `aliasProblem` | the alias rule and the `default` name |
+| `ALIAS_PATTERN`, `DEFAULT_ALIAS`, `isAlias`, `aliasProblem`, `generateAccountAlias` | the alias rule, the `default` name and opaque alias generation |
 | `accountName`, `accountLabel` | the integration or MCP server name and the label a person reads |
 | `accountsOf`, `hasAccount`, `localIdentity`, `AccountProfile`, `AccountsPlan` | read the profiles, build the plan, and name the machine's identity |
-| `registerAccounts`, `AccountsContext`, `AccountsRegistration`, `IntegrationEditor`, `IntegrationMethodRegistration`, `MCPEditor`, `MCPServerConfig`, `RegisterAccountsRequest`, `RegisteredAccount` | register one integration or MCP server per alias |
+| `registerAccounts`, `AccountsContext`, `AccountsRegistration`, `IntegrationEditor`, `IntegrationMethodRegistration`, `MCPEditor`, `MCPServerConfig`, `RegisterAccountsRequest`, `RegisteredAccount` | register one integration or MCP server per alias, with optional dynamic merging, removals and reload hooks |
+| `DYNAMIC_ACCOUNTS_STORAGE_KEY`, `loadDynamicAccounts`, `createDynamicAccountsManager`, `ACCOUNTS_ADD_SCHEMA`, `ACCOUNTS_REMOVE_SCHEMA` | persist, validate, add, remove, list and sync dynamic accounts at runtime |
+| `AccountStorage`, `DynamicAccountRecord`, `LoadedDynamicAccounts`, `LoadDynamicAccountsOptions`, `DynamicAccountsContext`, `DynamicAccountsRequest`, `DynamicAccountAddInput`, `DynamicAccountRemoveInput`, `DynamicAccountEntry`, `DynamicAccountAddOutput`, `DynamicAccountRemoveOutput`, `DynamicAccountErrorCode`, `DynamicAccountResult`, `DynamicAccountsManager` | types for runtime-managed dynamic accounts |
 | `resolveAccount`, `aliasesSentence`, `AccountCode`, `ResolvedAccount` | resolve the `account` of a call, and write its next step |
 | `ACCOUNT_STATES`, `accountStatus`, `accountStatuses`, `IDENTITY_MAX`, `NO_ACCOUNTS`, `REASON_MAX`, `redactReason`, `STATUS_SCHEMA`, `AccountCredential`, `AccountIdentity`, `AccountSignal`, `AccountState`, `AccountStatus` | status per alias, with every credential it names, a redacted reason and its owner, and the JSON Schema of the `status` answer |
 | `SHORTFALL_FIXES`, `Shortfall`, `ShortfallFix` | what an account cannot do yet, what would allow it, and the four `fix` values (`sign_in`, `settings`, `provider_admin`, `none`) |
@@ -377,3 +444,5 @@ decodeBoundCursor({ plugin: "example", source: "messages", account: "personal" }
 | `signInPage`, `SignInPageInput`, `SignInBrand` | one self-contained callback page (neutral by default, or in the deployment's brand), its input, and its brand shape |
 | `createAccountTelemetry`, `AccountTelemetry`, `AccountTelemetryTrace`, `AccountTelemetryWiring`, `AccountEventType` | capture sign-in, sign-out and needs-sign-in in the event envelope, with one event per changed alias |
 | `resolveCredential`, `AccountCredentialValue`, `CredentialSource` | resolve an alias's hosted workspace credential (`env` or `pasted`) cleanly without storing secrets in manifests |
+| `OAUTH_CLIENT_OPTIONS_SCHEMA`, `oauthClientOptions`, `openCodeOAuthConfig`, `OAuthClientOptions`, `OAuthClientConfig` | validate `options.oauth` (`redirectUri` without a port, optional CIMD `clientId`) and emit OpenCode's MCP `oauth` config with no secret or callback port |
+| `hasConnectedAccount`, `createQuietSurface`, `QuietSurfaceOptions`, `QuietSurface` | gate optional skill and prompt registrations so disconnected plugins stay quiet until an account is `ready` |

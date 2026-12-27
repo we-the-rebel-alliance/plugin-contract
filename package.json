@@ -1,6 +1,6 @@
 {
   "name": "@we-the-rebel-alliance/plugin-contract",
-  "version": "0.0.0-beta.3",
+  "version": "0.0.0-beta.4",
   "description": "The contract between OpenCode plugins and the apps that use them: one manifest, one data model, one error table, and the library that reads all three.",
   "license": "MIT",
   "bin": {
@@ -82,6 +82,10 @@
     "./hints": {
       "types": "./dist/hints.d.ts",
       "default": "./dist/hints.js"
+    },
+    "./host-work": {
+      "types": "./dist/host-work.d.ts",
+      "default": "./dist/host-work.js"
     },
     "./kit": {
       "types": "./dist/kit.d.ts",

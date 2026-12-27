@@ -4,6 +4,24 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.4] - 2026-12-27
+
+- **Preserve `retryAfterSec` (`events`, `register`):** `parseSourceError`, `refusal`, `refusalOf`, and the RPC `failed`
+  error schema/payload now preserve valid finite non-negative `retryAfterSec` values (such as from `SourceError` on
+  `RATE_LIMITED`) instead of dropping them.
+- **Common OAuth client options (`accounts`):** added `oauthClientOptions`, `openCodeOAuthConfig`, and
+  `OAUTH_CLIENT_OPTIONS_SCHEMA` for HTTPS `<app>/connected` redirect URIs (no explicit port) and optional CIMD
+  `clientId` URLs (`<app>/oauth/client.json`). Rejects `client_secret` (including empty strings) and fixed callback
+  ports so public CIMD clients always omit secrets completely.
+- **Quiet-until-connected helpers (`accounts`):** added `hasConnectedAccount` and `createQuietSurface` so plugins with
+  no `ready` account defer registering optional skills and prompt lines until connected, with serialised toggling and
+  disposal.
+- **Shared host-work pull wire (`host-work`, `schemas`):** added the `./host-work` entry point and JSON Schemas
+  (`host-work.envelope`, `host-work.waiting`, `host-work.result`) shared by Decisions and Artifacts, covering lease
+  fencing (`workerId`, `attemptCount`, `lockedUntil`), waiting heartbeats, the four distinct result outcomes
+  (`confirmed`, `failed`, `declined`, `uncertain`), press-proof and trust-root types, compatibility route constants
+  keeping Decisions `beta.6` endpoints intact, and RFC 8785 JCS `pressChoiceCanonicalJson` / `pressChoiceDigest`.
+
 ## [0.0.0-beta.3] - 2026-12-27
 
 - **Account sign-in guidance:** `statusAnswer` now sets `nextStep` to the first waiting alias's sign-in step (`/mcps` /

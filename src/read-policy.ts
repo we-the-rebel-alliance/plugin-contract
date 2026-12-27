@@ -194,6 +194,7 @@ export interface ReadAuthorityBinding {
   readonly source: string
   readonly account: string
   readonly credentialId?: string
+  readonly ownerId?: string | undefined
   readonly identity?: ReadVerifiedIdentity
   readonly manifestHash: string
   readonly consentHash: string
@@ -227,6 +228,7 @@ export interface ReadAuthorityExpectation {
   readonly source: string
   readonly account: string
   readonly credentialId?: string
+  readonly ownerId?: string | undefined
   readonly identity?: ReadVerifiedIdentity
   readonly manifestHash: string
   readonly consentHash: string
@@ -391,6 +393,7 @@ export interface ReadCursorBinding {
   readonly source: string
   readonly account: string
   readonly credentialId?: string
+  readonly ownerId?: string | undefined
   readonly identity?: ReadVerifiedIdentity
   readonly principal: string
   readonly consumer: string
@@ -407,6 +410,8 @@ export interface ReadCursorRecord {
   readonly cursor: string
   /** The binding hash this cursor was issued under. */
   readonly bindingHash: string
+  /** Optional owner identifier bound to this cursor. */
+  readonly ownerId?: string | undefined
   /** Optional cursor expiry, ISO 8601. */
   readonly expiresAt?: string
 }
@@ -429,6 +434,7 @@ export interface ReadPolicyPlan {
   readonly sourceId: string
   readonly account: string
   readonly credentialId?: string
+  readonly ownerId?: string | undefined
   readonly identity?: ReadVerifiedIdentity
   readonly grantId: string
   readonly grantRevision: number
@@ -1500,6 +1506,10 @@ export function checkAuthorityEvidence(
     const problem = textProblem(evidence["credentialId"], "authority.credentialId", 320)
     if (problem !== undefined) return reject("PERMISSION_DENIED", problem, "Resolve current host credential binding.")
   }
+  if (evidence["ownerId"] !== undefined) {
+    const problem = textProblem(evidence["ownerId"], "authority.ownerId", 320)
+    if (problem !== undefined) return reject("PERMISSION_DENIED", problem, "Resolve current host owner binding.")
+  }
   let identity: ReadVerifiedIdentity | undefined
   if (evidence["identity"] !== undefined) {
     if (!isPlainObject(evidence["identity"])) return reject("PERMISSION_DENIED", "authority.identity must be an issuer and subject pair", "Resolve current host identity evidence.")
@@ -1584,6 +1594,7 @@ export function checkAuthorityEvidence(
     source: evidence["source"] as string,
     account: evidence["account"] as string,
     ...(evidence["credentialId"] === undefined ? {} : { credentialId: evidence["credentialId"] as string }),
+    ...(evidence["ownerId"] === undefined ? {} : { ownerId: evidence["ownerId"] as string }),
     ...(identity === undefined ? {} : { identity }),
     manifestHash: evidence["manifestHash"] as string,
     consentHash: evidence["consentHash"] as string,
@@ -1614,6 +1625,7 @@ export function checkAuthorityEvidence(
       ["source", normalized.source !== expected.source],
       ["account", normalized.account !== expected.account],
       ["credentialId", (normalized.credentialId ?? null) !== (expected.credentialId ?? null)],
+      ["ownerId", (normalized.ownerId ?? null) !== (expected.ownerId ?? null)],
       ["identity", !sameJson(normalized.identity ?? null, expected.identity ?? null)],
       ["manifestHash", normalized.manifestHash !== expected.manifestHash],
       ["consentHash", normalized.consentHash !== expected.consentHash],
@@ -1629,6 +1641,7 @@ export function checkAuthorityEvidence(
     const changed = mismatches.find(([, bad]) => bad)
     if (changed !== undefined) {
       if (changed[0] === "account") return reject("ACCOUNT_MISMATCH", "the active account binding changed during the read", "Restart the read under the current account and grant.")
+      if (changed[0] === "ownerId") return reject("ACCOUNT_MISMATCH", "the account owner changed during the read", "Restart the read under the current account and grant.")
       if (changed[0] === "cost") return reject("BUDGET_EXCEEDED", "the current cost bound or ceiling changed since preflight", "Re-read the source under the current authorised cost bound and ceiling.")
       return reject("PERMISSION_DENIED", `the current authority changed (${changed[0]}) since preflight`, "Re-read the source under the current grant.")
     }
@@ -1681,6 +1694,7 @@ function expectationOf(plan: ReadPolicyPlan): ReadAuthorityExpectation {
     source: plan.sourceId,
     account: plan.account,
     ...(plan.credentialId === undefined ? {} : { credentialId: plan.credentialId }),
+    ...(plan.ownerId === undefined ? {} : { ownerId: plan.ownerId }),
     ...(plan.identity === undefined ? {} : { identity: plan.identity }),
     manifestHash: plan.manifestHash,
     consentHash: plan.consentHash,
@@ -1715,6 +1729,7 @@ function cursorBindingFrom(
     source: plan.sourceId,
     account: plan.account,
     ...(plan.credentialId === undefined ? {} : { credentialId: plan.credentialId }),
+    ...(plan.ownerId === undefined ? {} : { ownerId: plan.ownerId }),
     ...(plan.identity === undefined ? {} : { identity: plan.identity }),
     principal: plan.principal,
     consumer: plan.consumer,
@@ -1762,6 +1777,7 @@ function assemblePlan(input: {
     sourceId: source.id,
     account: evidence.account,
     ...(evidence.credentialId === undefined ? {} : { credentialId: evidence.credentialId }),
+    ...(evidence.ownerId === undefined ? {} : { ownerId: evidence.ownerId }),
     ...(evidence.identity === undefined ? {} : { identity: evidence.identity }),
     grantId: evidence.grantId,
     grantRevision: evidence.grantRevision,
@@ -2027,6 +2043,7 @@ export function createCursorRecord(plan: ReadPolicyPlan, cursor: unknown, expire
   return ok({
     cursor,
     bindingHash: cursorBindingHash(cursorBindingOf(plan)),
+    ...(plan.ownerId === undefined ? {} : { ownerId: plan.ownerId }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
   })
 }
@@ -2040,6 +2057,13 @@ export function checkCursorRecord(
   if (!isPlainObject(record)) return refuse("CURSOR_INVALID", "the cursor record is missing", "Restart the source from the beginning; do not reuse an unbound cursor.")
   if (typeof record["cursor"] !== "string" || record["cursor"].length === 0 || record["cursor"].length > MAX_CURSOR_LENGTH) {
     return refuse("CURSOR_INVALID", "the opaque cursor is malformed", "Restart the source from the beginning.")
+  }
+  if (record["ownerId"] !== undefined) {
+    const problem = textProblem(record["ownerId"], "cursor.ownerId", 320)
+    if (problem !== undefined) return refuse("CURSOR_INVALID", problem, "Restart the source from the beginning.")
+  }
+  if ((binding.ownerId ?? null) !== ((record["ownerId"] as string | undefined) ?? null)) {
+    return refuse("CURSOR_INVALID", "the cursor belongs to another account owner", "Restart the source from the beginning; never reuse a cursor across owners.")
   }
   if (record["bindingHash"] !== cursorBindingHash(binding)) {
     return refuse("CURSOR_INVALID", "the cursor belongs to another binding, account, tenant, selection or feed", "Restart the source from the beginning; never reuse a foreign cursor.")
@@ -2055,6 +2079,7 @@ export function checkCursorRecord(
   return ok({
     cursor: record["cursor"],
     bindingHash: record["bindingHash"],
+    ...(record["ownerId"] === undefined ? {} : { ownerId: record["ownerId"] as string }),
     ...(record["expiresAt"] === undefined ? {} : { expiresAt: record["expiresAt"] }),
   })
 }

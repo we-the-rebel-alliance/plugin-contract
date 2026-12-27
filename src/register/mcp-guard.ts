@@ -117,6 +117,8 @@ export interface McpGuardOptions {
   readonly accessLevel: AccessLevel
   readonly localMachine: boolean
   readonly classifyMcpCall?: McpCallClassifier | undefined
+  /** Optional live account list reader so dynamically added MCP accounts are guarded without a plugin restart. */
+  readonly getAccounts?: (() => readonly AccountProfile[]) | undefined
 }
 
 /** What one model row resolves to for an evaluated action. */
@@ -564,14 +566,37 @@ export async function installMcpGuard(
   accounts: readonly AccountProfile[],
   options: McpGuardOptions,
 ): Promise<{ dispose(): Promise<void> }> {
-  const model = buildModel(manifest, accounts, options)
-  if (!model.active) {
+  // Keep a monotonic union of seen aliases so a failing or racing removal never opens a fail-open guard window.
+  const knownAliases = new Map<string, AccountProfile>()
+  for (const account of accounts) knownAliases.set(account.alias, account)
+  if (options.getAccounts !== undefined) {
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account)
+    }
+  }
+  const snapshotKey = (): string => JSON.stringify([...knownAliases.keys()].sort())
+  let cachedAliases = snapshotKey()
+  let cachedModel = buildModel(manifest, [...knownAliases.values()], options)
+  const currentModel = (): GuardModel => {
+    if (options.getAccounts === undefined) return cachedModel
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account)
+    }
+    const nextAliases = snapshotKey()
+    if (nextAliases !== cachedAliases) {
+      cachedAliases = nextAliases
+      cachedModel = buildModel(manifest, [...knownAliases.values()], options)
+    }
+    return cachedModel
+  }
+  if (!cachedModel.active && options.getAccounts === undefined) {
     return { async dispose() {} }
   }
   const { allowance } = normalizeWiring(options.wiring)
   const approvedCalls = new Set<string>()
   const forcedScopes = new Map<string, number>()
   const wrapped = new AsyncLocalStorage<CallDecision>()
+  const wrappedTools = new WeakSet<Function>()
 
   const holdForced = (scope: string): void => {
     forcedScopes.set(scope, (forcedScopes.get(scope) ?? 0) + 1)
@@ -584,6 +609,8 @@ export async function installMcpGuard(
 
   const evaluate = (event: McpPermissionEvaluation): void => {
     if (typeof event.action !== "string") return
+    const model = currentModel()
+    if (!model.active) return
     const matched = model.match(event.action)
     if (matched === undefined) return
     const { row } = matched
@@ -657,6 +684,8 @@ export async function installMcpGuard(
   let registration: { dispose(): Promise<void> }
   try {
     registration = await context.tool.transform((raw) => {
+      const model = currentModel()
+      if (!model.active) return
       const editor = raw as ToolEditorView
       for (const entry of editor.list()) {
         if (entry.options?.permission !== undefined) continue
@@ -665,7 +694,8 @@ export async function installMcpGuard(
         if (matched === undefined || !model.canWrap(matched)) continue
         editor.update(entry.id, (tool) => {
           const original = tool.execute
-          tool.execute = async (input, call) => {
+          if (wrappedTools.has(original)) return
+          const guarded: typeof tool.execute = async (input, call) => {
             const decision = model.decision(matched, input)
             if (decision.denied) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`)
@@ -680,6 +710,8 @@ export async function installMcpGuard(
               approvedCalls.delete(approvedCall)
             }
           }
+          wrappedTools.add(guarded)
+          tool.execute = guarded
         })
       }
     })

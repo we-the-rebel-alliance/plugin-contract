@@ -19,10 +19,37 @@ export interface RecordedAccounts {
   readonly required?: { readonly method?: unknown; readonly code?: unknown } | undefined
   readonly unknown?: { readonly method?: unknown; readonly account?: unknown; readonly code?: unknown } | undefined
   readonly cursors?: readonly { readonly method?: unknown; readonly account?: unknown; readonly other?: unknown; readonly code?: unknown }[] | undefined
+  /** An account whose signed-in owner changed mid-stream refuses instead of mixing owners. */
+  readonly ownerSwap?:
+    | {
+        readonly method?: unknown
+        readonly account?: unknown
+        readonly previousOwner?: unknown
+        readonly nextOwner?: unknown
+        readonly code?: unknown
+      }
+    | undefined
+  /** Two aliases kept isolated from each other during a call. */
+  readonly isolation?:
+    | {
+        readonly method?: unknown
+        readonly first?: unknown
+        readonly second?: unknown
+        readonly isolated?: unknown
+      }
+    | undefined
 }
 
 /** The codes a cursor crossing accounts or scopes may answer. */
 const CURSOR_CODES = ["CURSOR_INVALID", "ACCOUNT_MISMATCH"] as const
+
+/** The codes an owner swap refusal may answer. */
+const OWNER_SWAP_CODES = ["ACCOUNT_MISMATCH", "CURSOR_INVALID"] as const
+
+const hasDeclaredMethod = (manifest: Manifest, method: unknown): method is string =>
+  typeof method === "string" && method !== "" && Object.hasOwn(manifest.methods, method)
+
+const nonEmptyOwner = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0
 
 /** Every account finding: the aliases, the two refusals, and a cursor that another account may not use. */
 export function accountFindings(manifest: Manifest, recorded: RecordedAccounts | undefined, options: { readonly record?: boolean | undefined } = {}): Finding[] {
@@ -109,8 +136,72 @@ export function accountFindings(manifest: Manifest, recorded: RecordedAccounts |
     if (typeof cursor.other !== "string" || !aliases.includes(cursor.other)) findings.push(error("accounts.cursors", `${at} reads under ${String(cursor.other)}, which is not a recorded alias`, { path: "fixtures/conformance.json" }))
     if (cursor.account === cursor.other) findings.push(error("accounts.cursors", `${at} reads under the same account that issued the cursor`, { path: "fixtures/conformance.json" }))
     if (!(CURSOR_CODES as readonly unknown[]).includes(cursor.code)) findings.push(error("accounts.cursors", `${at} answers ${String(cursor.code)}, not ${CURSOR_CODES.join(" or ")}`, { path: "fixtures/conformance.json" }))
-    const method = typeof cursor.method === "string" ? cursor.method : ""
-    if (method === "" || manifest.methods[method] === undefined) findings.push(error("accounts.cursors", `${at} names ${String(cursor.method)}, which is not a declared method`, { path: "fixtures/conformance.json" }))
+    if (!hasDeclaredMethod(manifest, cursor.method)) findings.push(error("accounts.cursors", `${at} names ${String(cursor.method)}, which is not a declared method`, { path: "fixtures/conformance.json" }))
+  }
+
+  if (manifest.accounts.via !== "local") {
+    const ownerSwap = recorded.ownerSwap
+    if (ownerSwap === undefined) {
+      findings.push(
+        warning("accounts.ownerSwap", `${name} records no owner-swap refusal case yet`, {
+          path: "fixtures/conformance.json",
+          fix: `Record ownerSwap with method, account, previousOwner, nextOwner and code (${OWNER_SWAP_CODES.join(" or ")}).`,
+        }),
+      )
+    } else if (typeof ownerSwap !== "object" || ownerSwap === null || Array.isArray(ownerSwap)) {
+      findings.push(error("accounts.ownerSwap", "ownerSwap must be an object describing the owner-swap refusal", { path: "fixtures/conformance.json" }))
+    } else {
+      if (!hasDeclaredMethod(manifest, ownerSwap.method)) {
+        findings.push(error("accounts.ownerSwap", `ownerSwap names ${String(ownerSwap.method)}, which is not a declared method`, { path: "fixtures/conformance.json" }))
+      }
+      if (typeof ownerSwap.account !== "string" || !isAlias(ownerSwap.account)) {
+        findings.push(error("accounts.ownerSwap", `ownerSwap names ${String(ownerSwap.account)}, which is not an alias`, { path: "fixtures/conformance.json" }))
+      } else if (!aliases.includes(ownerSwap.account)) {
+        findings.push(error("accounts.ownerSwap", `ownerSwap names ${ownerSwap.account}, which is not a recorded alias`, { path: "fixtures/conformance.json" }))
+      }
+      const hasPrev = nonEmptyOwner(ownerSwap.previousOwner)
+      const hasNext = nonEmptyOwner(ownerSwap.nextOwner)
+      if (!hasPrev) findings.push(error("accounts.ownerSwap", "ownerSwap.previousOwner must be a non-empty string", { path: "fixtures/conformance.json" }))
+      if (!hasNext) findings.push(error("accounts.ownerSwap", "ownerSwap.nextOwner must be a non-empty string", { path: "fixtures/conformance.json" }))
+      if (hasPrev && hasNext && ownerSwap.previousOwner === ownerSwap.nextOwner) {
+        findings.push(error("accounts.ownerSwap", "ownerSwap names the same previousOwner and nextOwner", { path: "fixtures/conformance.json" }))
+      }
+      if (!(OWNER_SWAP_CODES as readonly unknown[]).includes(ownerSwap.code)) {
+        findings.push(error("accounts.ownerSwap", `ownerSwap answers ${String(ownerSwap.code)}, not ${OWNER_SWAP_CODES.join(" or ")}`, { path: "fixtures/conformance.json" }))
+      }
+    }
+
+    const isolation = recorded.isolation
+    if (isolation === undefined) {
+      findings.push(
+        warning("accounts.isolation", `${name} records no cross-account isolation case yet`, {
+          path: "fixtures/conformance.json",
+          fix: "Record isolation with method, two distinct recorded aliases (first, second) and isolated: true.",
+        }),
+      )
+    } else if (typeof isolation !== "object" || isolation === null || Array.isArray(isolation)) {
+      findings.push(error("accounts.isolation", "isolation must be an object describing the cross-account isolation check", { path: "fixtures/conformance.json" }))
+    } else {
+      if (!hasDeclaredMethod(manifest, isolation.method)) {
+        findings.push(error("accounts.isolation", `isolation names ${String(isolation.method)}, which is not a declared method`, { path: "fixtures/conformance.json" }))
+      }
+      if (typeof isolation.first !== "string" || !isAlias(isolation.first)) {
+        findings.push(error("accounts.isolation", `isolation.first names ${String(isolation.first)}, which is not an alias`, { path: "fixtures/conformance.json" }))
+      } else if (!aliases.includes(isolation.first)) {
+        findings.push(error("accounts.isolation", `isolation.first names ${isolation.first}, which is not a recorded alias`, { path: "fixtures/conformance.json" }))
+      }
+      if (typeof isolation.second !== "string" || !isAlias(isolation.second)) {
+        findings.push(error("accounts.isolation", `isolation.second names ${String(isolation.second)}, which is not an alias`, { path: "fixtures/conformance.json" }))
+      } else if (!aliases.includes(isolation.second)) {
+        findings.push(error("accounts.isolation", `isolation.second names ${isolation.second}, which is not a recorded alias`, { path: "fixtures/conformance.json" }))
+      }
+      if (typeof isolation.first === "string" && isolation.first === isolation.second) {
+        findings.push(error("accounts.isolation", "isolation names the same alias for first and second", { path: "fixtures/conformance.json" }))
+      }
+      if (isolation.isolated !== true) {
+        findings.push(error("accounts.isolation", "isolation.isolated must be true to prove both accounts stayed isolated", { path: "fixtures/conformance.json" }))
+      }
+    }
   }
   return findings
 }

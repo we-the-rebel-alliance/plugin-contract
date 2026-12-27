@@ -46,6 +46,7 @@ installed plugins, read a source and commit an action under a person's grant. Pe
 - [service](reference/service.md): host-neutral service-embedding declarations and stable-identity service tickets for embedded service plugins.
 - [grant](reference/grant.md): the host-signed, single-use action grant, its signer, verifier and codes.
 - [execution](reference/execution.md): the durable execution record, single-use grant ledger, status lookup and authenticated host adapter.
+- [host-work](reference/host-work.md): the shared Computer-fetches-work pull wire, four-outcome result schemas and RFC 8785 JCS choice digest.
 - [hints](reference/hints.md): the generic hint file a source may ship for a model-based consumer.
 - [schemas](reference/schemas.md): every JSON Schema the package publishes, by name.
 - [release](reference/release.md): the beta tag grammar, staged dependency pins, release manifests, sums and publication receipts.

@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
 import {
   DEFAULT_TOMBSTONE_MS,
   EXECUTION_AUTHORITY_SOURCES,
@@ -19,39 +19,39 @@ import {
   mintPlanId,
   openExecutionJournal,
   previewDigestOf
-} from "./chunks/chunk-KK3IGSV2.js";
+} from "./chunks/chunk-BQB2HXSX.js";
 import {
   parseCostBoundMicros,
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound,
   parseUnknownUnitCost
-} from "./chunks/chunk-US2W54CZ.js";
-import "./chunks/chunk-HNHKGJFX.js";
-import "./chunks/chunk-BO5IJ6DY.js";
-import "./chunks/chunk-PPTFF7FJ.js";
-import "./chunks/chunk-PQIOWKCY.js";
-import "./chunks/chunk-4HVQOCX6.js";
-import "./chunks/chunk-2ZPHTZPO.js";
-import "./chunks/chunk-IFBY2TBY.js";
+} from "./chunks/chunk-JNRBDXZN.js";
+import "./chunks/chunk-7PWPESDA.js";
+import "./chunks/chunk-N7ZC43DH.js";
+import "./chunks/chunk-PCRJFMNJ.js";
+import "./chunks/chunk-6K6SAL2H.js";
+import "./chunks/chunk-YKCWHMAO.js";
+import "./chunks/chunk-T5YSUEKI.js";
+import "./chunks/chunk-UJSFHF5V.js";
 import {
   defaultExecutionPath
-} from "./chunks/chunk-MEXJPRED.js";
-import "./chunks/chunk-J3HS4SWA.js";
-import "./chunks/chunk-647MOLW4.js";
-import "./chunks/chunk-EOWEDH3E.js";
-import "./chunks/chunk-OOE5BMZ2.js";
-import "./chunks/chunk-KFRO6QMO.js";
-import "./chunks/chunk-UEUGWN5L.js";
-import "./chunks/chunk-EEMZU3TA.js";
-import "./chunks/chunk-KRVQZ75B.js";
-import "./chunks/chunk-465AIM7J.js";
-import "./chunks/chunk-PIETNHOO.js";
-import "./chunks/chunk-BN5BMOGI.js";
-import "./chunks/chunk-3R2R42SD.js";
-import "./chunks/chunk-ETEMOAFC.js";
-import "./chunks/chunk-GQ4E253R.js";
-import "./chunks/chunk-RDVGWKTA.js";
+} from "./chunks/chunk-MMAMJ6CG.js";
+import "./chunks/chunk-TONJ2WZD.js";
+import "./chunks/chunk-JCDYFWGY.js";
+import "./chunks/chunk-GDKL7YLL.js";
+import "./chunks/chunk-P5LNAT5C.js";
+import "./chunks/chunk-R66UZ7MP.js";
+import "./chunks/chunk-VVU2WZ4S.js";
+import "./chunks/chunk-CKZQ7I6F.js";
+import "./chunks/chunk-YLYWFJEX.js";
+import "./chunks/chunk-K7YLYWAI.js";
+import "./chunks/chunk-YXJ5LHIM.js";
+import "./chunks/chunk-JKL7W3AY.js";
+import "./chunks/chunk-D6JUMAGF.js";
+import "./chunks/chunk-VJGF2H4N.js";
+import "./chunks/chunk-NSEP3N44.js";
+import "./chunks/chunk-TQJJTWP3.js";
 export {
   DEFAULT_TOMBSTONE_MS,
   EXECUTION_AUTHORITY_SOURCES,

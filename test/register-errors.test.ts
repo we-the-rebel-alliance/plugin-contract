@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { declined, DECLINED_NEXT_STEP, refusal, refusalOf, RegisterError } from "../src/register.ts"
-import { isNothingWritten, refuse, refuseDeclined } from "../src/register/errors.ts"
+import { isNothingWritten, refuse, refuseDeclined, withFrictionNudge } from "../src/register/errors.ts"
 
 const shortfall = { what: "Google Calendar: change your events", fix: "sign_in" as const, signIn: { access: "write" } }
 
@@ -148,5 +148,62 @@ describe("nothingWritten mark", () => {
       data: { code: "UNAVAILABLE", next: "Wait.", nothingWritten: "yes" },
     })
     assert.equal(isNothingWritten(refusalOf(plainString)!), false)
+  })
+
+  test("refusal and refusalOf preserve valid retryAfterSec and ignore invalid values", () => {
+    const built = refusal("RATE_LIMITED", "too many requests", "Wait and try again.", { retryAfterSec: 45 })
+    assert.equal(built.retryAfterSec, 45)
+    assert.equal(refusalOf(new RegisterError(built))?.retryAfterSec, 45)
+
+    const onError = Object.assign(new RegisterError(refusal("RATE_LIMITED", "too many requests", "Wait.")), { retryAfterSec: 15 })
+    assert.equal(refusalOf(onError)?.retryAfterSec, 15)
+
+    const plainData = Object.assign(new Error("RATE_LIMITED: too many requests. Next step: Wait."), {
+      data: { retryAfterSec: 0 },
+    })
+    assert.equal(refusalOf(plainData)?.retryAfterSec, 0)
+
+    const sourceLike = Object.assign(new Error("RATE_LIMITED: slow down. Next step: Wait."), {
+      code: "RATE_LIMITED",
+      what: "slow down",
+      next: "Wait.",
+      retryAfterSec: 30,
+    })
+    assert.equal(refusalOf(sourceLike)?.retryAfterSec, 30)
+
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, "30"]) {
+      const err = Object.assign(new Error("RATE_LIMITED: slow. Next step: Wait."), { data: { retryAfterSec: bad } })
+      assert.equal(refusalOf(err)?.retryAfterSec, undefined)
+    }
+
+    // Preserves NOTHING_WRITTEN when retryAfterSec is attached onto a RegisterError instance.
+    const markedWithRetry = Object.assign(
+      new RegisterError(refusal("RATE_LIMITED", "slow", "Wait.", { nothingWritten: true })),
+      { retryAfterSec: 20 },
+    )
+    const preserved = refusalOf(markedWithRetry)!
+    assert.equal(isNothingWritten(preserved), true)
+    assert.equal(preserved.retryAfterSec, 20)
+
+    // Sanitises direct RegisterError instances constructed without refusal().
+    const rawDirect = new RegisterError({
+      code: "RATE_LIMITED",
+      what: "slow",
+      next: "Wait.",
+      message: "RATE_LIMITED: slow. Next step: Wait.",
+      retryAfterSec: -5,
+    })
+    assert.equal(refusalOf(rawDirect)?.retryAfterSec, undefined)
+
+    // Normalises -0 to 0.
+    const negZero = refusal("RATE_LIMITED", "slow", "Wait.", { retryAfterSec: -0 })
+    assert.equal(Object.is(negZero.retryAfterSec, 0), true)
+
+    // withFrictionNudge preserves retryAfterSec and nothingWritten on INPUT_INVALID.
+    const nudged = withFrictionNudge(
+      refusal("INPUT_INVALID", "bad input", "Fix input.", { retryAfterSec: 12, nothingWritten: true }),
+    )
+    assert.equal(nudged.retryAfterSec, 12)
+    assert.equal(isNothingWritten(nudged), true)
   })
 })

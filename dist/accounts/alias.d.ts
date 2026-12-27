@@ -13,3 +13,8 @@ export declare const ALIAS_PATTERN: RegExp;
 export declare function isAlias(value: unknown): value is string;
 /** Why `value` is not an alias, or undefined when it is. `where` names it in the sentence. */
 export declare function aliasProblem(value: unknown, where?: string): string | undefined;
+/**
+ * Generate an opaque account alias of the form `"a" + 12 lowercase hex characters`, matching `ALIAS_PATTERN` and never
+ * equal to `default`. Retries when the candidate is already present in `existing`.
+ */
+export declare function generateAccountAlias(existing?: ReadonlySet<string> | readonly string[]): string;

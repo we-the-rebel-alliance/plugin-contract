@@ -9,6 +9,7 @@ export interface IntegrationEditor {
         id: string;
         name: string;
     }) => void): void;
+    remove?(id: string): void;
     readonly method: {
         update(input: IntegrationMethodRegistration): void;
     };
@@ -21,21 +22,25 @@ export interface IntegrationMethodRegistration {
 /** The editor inside `ctx.mcp.transform`, as this module uses it. */
 export interface MCPEditor {
     set(name: string, config: MCPServerConfig): void;
+    remove?(name: string): void;
 }
 /** One MCP server config, passed through to the host. */
 export interface MCPServerConfig {
     readonly [key: string]: unknown;
 }
 /**
- * The part of a plugin context registration uses: the two transforms, and nothing else. The editor is `unknown` here,
- * because the host's types are wider than this module needs; `registerAccounts` narrows each one.
+ * The part of a plugin context registration uses: the two transforms and optional reload hooks, and nothing else. The
+ * editor is `unknown` here, because the host's types are wider than this module needs; `registerAccounts` narrows each
+ * one.
  */
 export interface AccountsContext {
     readonly integration: {
         readonly transform: (callback: (editor: unknown) => void) => Promise<unknown>;
+        readonly reload?: (() => Promise<unknown>) | undefined;
     };
     readonly mcp: {
         readonly transform: (callback: (editor: unknown) => void) => Promise<unknown>;
+        readonly reload?: (() => Promise<unknown>) | undefined;
     };
 }
 /** What to register: the manifest, the plugin's options, and its own sign-in wiring. */
@@ -43,6 +48,10 @@ export interface RegisterAccountsRequest {
     readonly manifest: Manifest;
     /** The plugin's options, including `accounts`. */
     readonly options?: Readonly<Record<string, unknown>> | undefined;
+    /** Dynamically added account profiles, merged after `options.accounts`; static `options.accounts` wins on duplicates. */
+    readonly dynamic?: readonly AccountProfile[] | undefined;
+    /** Aliases removed from dynamic storage; each alias not in the active set is passed to `editor.remove?.(name)`. */
+    readonly removed?: readonly string[] | undefined;
     /** The auth methods for one integration, named by the id the account gets. */
     readonly auth?: ((account: AccountProfile, integrationID: string) => readonly IntegrationMethodRegistration[]) | undefined;
     /** The MCP server config for one alias, named by the server the account gets. */
@@ -61,6 +70,7 @@ export interface AccountsRegistration {
 }
 /**
  * Registers every account through `ctx.integration.transform` or `ctx.mcp.transform`. A local plugin registers
- * nothing: its one account is the machine's identity.
+ * nothing: its one account is the machine's identity. Dynamic accounts are merged after `options.accounts` (static
+ * wins on duplicate alias), and `removed` aliases not in the active set are passed to `editor.remove?.(name)`.
  */
 export declare function registerAccounts(context: AccountsContext, request: RegisterAccountsRequest): Promise<AccountsRegistration>;

@@ -1006,20 +1006,41 @@ export class SourceError extends Error {
 
 const SOURCE_ERROR_MESSAGE = /^([A-Z][A-Z0-9_]*): ([^]*?)(?:\. Next step: ([^]*))?$/
 
+function validRetryAfterSec(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? (value === 0 ? 0 : value) : undefined
+}
+
 /**
- * The code, its canonical code, what happened and the next step, read from a refusal: a `SourceError`, or any error
- * whose message is in the contract's form. Undefined for an error with no code.
+ * The code, its canonical code, what happened, the next step, and any valid `retryAfterSec`, read from a refusal: a
+ * `SourceError`, or any error carrying those fields or a message in the contract's form. Undefined for an error with
+ * no code.
  */
-export function parseSourceError(error: unknown): { code: string; canonical?: ErrorCode; what: string; next?: string } | undefined {
+export function parseSourceError(error: unknown): { code: string; canonical?: ErrorCode; what: string; next?: string; retryAfterSec?: number } | undefined {
   if (error instanceof SourceError) {
     const canonical = errorCodeOf(error.code)
-    return { code: error.code, ...(canonical ? { canonical } : {}), what: error.what, next: error.next }
+    const retryAfterSec = validRetryAfterSec(error.retryAfterSec)
+    return {
+      code: error.code,
+      ...(canonical ? { canonical } : {}),
+      what: error.what,
+      next: error.next,
+      ...(retryAfterSec === undefined ? {} : { retryAfterSec }),
+    }
   }
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined
   const match = message === undefined ? null : SOURCE_ERROR_MESSAGE.exec(message.split("\n", 1)[0] ?? "")
   if (!match) return undefined
   const canonical = errorCodeOf(match[1]!)
-  return { code: match[1]!, ...(canonical ? { canonical } : {}), what: match[2]!, ...(match[3] === undefined ? {} : { next: match[3] }) }
+  const record = typeof error === "object" && error !== null ? (error as Record<string, unknown>) : undefined
+  const data = record !== undefined && typeof record["data"] === "object" && record["data"] !== null ? (record["data"] as Record<string, unknown>) : undefined
+  const retryAfterSec = validRetryAfterSec(record?.["retryAfterSec"]) ?? validRetryAfterSec(data?.["retryAfterSec"])
+  return {
+    code: match[1]!,
+    ...(canonical ? { canonical } : {}),
+    what: match[2]!,
+    ...(match[3] === undefined ? {} : { next: match[3] }),
+    ...(retryAfterSec === undefined ? {} : { retryAfterSec }),
+  }
 }
 
 // ── Input ─────────────────────────────────────────────────────────────────

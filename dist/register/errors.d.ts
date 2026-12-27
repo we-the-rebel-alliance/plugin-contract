@@ -22,6 +22,8 @@ export interface Refusal {
     readonly account?: string | undefined;
     /** On `SCOPE_MISSING`: what the account lacks, and what allows it. */
     readonly shortfall?: Shortfall | undefined;
+    /** When to try again, in seconds (e.g. on `RATE_LIMITED`). */
+    readonly retryAfterSec?: number | undefined;
 }
 /** A refusal a handler may throw; the register reads its `refusal`. */
 export declare class RegisterError extends Error {
@@ -37,7 +39,7 @@ export declare class RegisterError extends Error {
  * person.
  */
 export declare const DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
-type RefusalDetails = Pick<Refusal, "account" | "shortfall"> & {
+type RefusalDetails = Pick<Refusal, "account" | "shortfall" | "retryAfterSec"> & {
     /** Mark a refusal from a handler that confirms nothing was written at the service. */
     readonly nothingWritten?: boolean | undefined;
 };

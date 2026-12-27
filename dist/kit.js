@@ -1,12 +1,12 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
+import {
+  parsePresentation
+} from "./chunks/chunk-LVTW4CSK.js";
 import {
   betaTagOf,
   isBetaVersion
-} from "./chunks/chunk-FVOBVWYV.js";
-import {
-  parsePresentation
-} from "./chunks/chunk-OX4J4YMU.js";
-import "./chunks/chunk-B53YATKG.js";
+} from "./chunks/chunk-IJKJ2MYV.js";
+import "./chunks/chunk-LYNHL4SE.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -22,45 +22,45 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-RDWSG6UJ.js";
-import "./chunks/chunk-PIQL32E6.js";
-import "./chunks/chunk-HNHKGJFX.js";
-import "./chunks/chunk-BO5IJ6DY.js";
-import "./chunks/chunk-PPTFF7FJ.js";
-import "./chunks/chunk-PQIOWKCY.js";
-import "./chunks/chunk-4HVQOCX6.js";
-import "./chunks/chunk-2ZPHTZPO.js";
-import "./chunks/chunk-IFBY2TBY.js";
-import "./chunks/chunk-MEXJPRED.js";
+} from "./chunks/chunk-7U7QKAD6.js";
+import "./chunks/chunk-2AXUYRNA.js";
+import "./chunks/chunk-7PWPESDA.js";
+import "./chunks/chunk-N7ZC43DH.js";
+import "./chunks/chunk-PCRJFMNJ.js";
+import "./chunks/chunk-6K6SAL2H.js";
+import "./chunks/chunk-YKCWHMAO.js";
+import "./chunks/chunk-T5YSUEKI.js";
+import "./chunks/chunk-UJSFHF5V.js";
+import "./chunks/chunk-MMAMJ6CG.js";
 import {
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-J3HS4SWA.js";
+} from "./chunks/chunk-TONJ2WZD.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-647MOLW4.js";
-import "./chunks/chunk-EOWEDH3E.js";
-import "./chunks/chunk-OOE5BMZ2.js";
-import "./chunks/chunk-KFRO6QMO.js";
-import "./chunks/chunk-UEUGWN5L.js";
-import "./chunks/chunk-EEMZU3TA.js";
-import {
-  manifestHash
-} from "./chunks/chunk-KRVQZ75B.js";
-import "./chunks/chunk-465AIM7J.js";
+} from "./chunks/chunk-JCDYFWGY.js";
+import "./chunks/chunk-GDKL7YLL.js";
+import "./chunks/chunk-P5LNAT5C.js";
+import "./chunks/chunk-R66UZ7MP.js";
+import "./chunks/chunk-VVU2WZ4S.js";
+import "./chunks/chunk-CKZQ7I6F.js";
 import {
   eventHash
-} from "./chunks/chunk-PIETNHOO.js";
-import "./chunks/chunk-BN5BMOGI.js";
+} from "./chunks/chunk-YLYWFJEX.js";
 import {
   TESTED_OPENCODE
-} from "./chunks/chunk-3R2R42SD.js";
+} from "./chunks/chunk-K7YLYWAI.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-ETEMOAFC.js";
-import "./chunks/chunk-GQ4E253R.js";
-import "./chunks/chunk-RDVGWKTA.js";
+} from "./chunks/chunk-YXJ5LHIM.js";
+import "./chunks/chunk-JKL7W3AY.js";
+import {
+  manifestHash
+} from "./chunks/chunk-D6JUMAGF.js";
+import "./chunks/chunk-VJGF2H4N.js";
+import "./chunks/chunk-NSEP3N44.js";
+import "./chunks/chunk-TQJJTWP3.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
