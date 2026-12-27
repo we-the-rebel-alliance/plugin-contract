@@ -23,6 +23,7 @@ import { authorizeHostExecution, hostPrincipalBinding, immutableHostInput, type 
 import { parseHostCostCeiling, type UsdMicros } from "../internal/execution/cost.ts"
 import { checkHostMeasurementAvailable, measureHostExecution } from "../internal/execution/measurement.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
+import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
 import { attachInputProblem, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
 import { methodEntries, type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.ts"
@@ -118,6 +119,137 @@ export interface CallEnvironment {
   readonly freshAskScopes: Map<string, number>
   /** Call ids carrying a verified action grant, whose verified session ask becomes allow for OpenCode policies. */
   readonly grantedCalls: Set<string>
+  /** One-time in-process plan secrets (never written to disk); keyed by planId. */
+  readonly planSecrets: Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }>
+}
+
+const PLAN_SECRET_MAX = 1_000
+const MIN_SECRET_SEARCH_LENGTH = 8
+
+function deletePlanSecret(environment: CallEnvironment, planId: string): void {
+  const held = environment.planSecrets.get(planId)
+  if (held?.timer !== undefined) clearTimeout(held.timer)
+  environment.planSecrets.delete(planId)
+}
+
+export function clearPlanSecrets(planSecrets: Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }>): void {
+  for (const held of planSecrets.values()) {
+    if (held.timer !== undefined) clearTimeout(held.timer)
+  }
+  planSecrets.clear()
+}
+
+function sweepExpiredPlanSecrets(environment: CallEnvironment, at: number): void {
+  for (const [key, held] of environment.planSecrets) {
+    if (held.expiresAt <= at) deletePlanSecret(environment, key)
+  }
+}
+
+function storePlanSecret(environment: CallEnvironment, planId: string, value: unknown, expiresAt: number): void {
+  const nowMs = Date.now()
+  sweepExpiredPlanSecrets(environment, nowMs)
+  while (environment.planSecrets.size >= PLAN_SECRET_MAX) {
+    const oldest = environment.planSecrets.keys().next().value
+    if (oldest === undefined) break
+    deletePlanSecret(environment, oldest)
+  }
+  const delayMs = Math.max(0, expiresAt - nowMs)
+  const timer = setTimeout(() => {
+    deletePlanSecret(environment, planId)
+  }, delayMs)
+  timer.unref?.()
+  environment.planSecrets.set(planId, { value, expiresAt, timer })
+}
+
+function extractPlanSecret(answer: Record<string, unknown>): {
+  readonly answer: Record<string, unknown>
+  readonly hasSecret: boolean
+  readonly secret: unknown
+} {
+  if (answer["secret"] === undefined || !Object.hasOwn(answer, "secret")) return { answer, hasSecret: false, secret: undefined }
+  const secret = answer["secret"]
+  const copy: Record<string, unknown> = {}
+  for (const [key, held] of Object.entries(answer)) {
+    if (key === "secret") continue
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true })
+  }
+  return { answer: copy, hasSecret: true, secret }
+}
+
+/** Every text to search for, longest first: the whole string, and each trimmed line of one with several lines. */
+function collectSecretStrings(value: unknown, out: string[]): void {
+  collectStrings(value, out)
+  out.sort((left, right) => right.length - left.length)
+}
+
+function collectStrings(value: unknown, out: string[]): void {
+  if (typeof value === "string") {
+    for (const text of new Set([value, ...value.split(/[\r\n]+/).map((line) => line.trim())])) {
+      if (text.length >= MIN_SECRET_SEARCH_LENGTH) out.push(text)
+    }
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out)
+    return
+  }
+  if (plain(value)) {
+    for (const held of Object.values(value)) collectStrings(held, out)
+  }
+}
+
+function longestFirst(secrets: readonly string[]): string[] {
+  return [...secrets].sort((left, right) => right.length - left.length)
+}
+
+function secretsContainMatch(value: unknown, secrets: readonly string[]): boolean {
+  if (secrets.length === 0 || value === null || value === undefined) return false
+  if (Array.isArray(value)) return value.some((item) => secretsContainMatch(item, secrets))
+  if (plain(value)) return Object.entries(value).some(([key, held]) => secretsContainMatch(key, secrets) || secretsContainMatch(held, secrets))
+  const text = String(value)
+  return secrets.some((secret) => secret !== "" && text.includes(secret))
+}
+
+function previewFieldsWithoutContractWords(value: unknown): unknown {
+  if (!plain(value)) return value
+  const copy: Record<string, unknown> = {}
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "method" || key === "trust") continue
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true })
+  }
+  return copy
+}
+
+function replaceSecretsInValue(value: unknown, secrets: readonly string[], mark = "[redacted]"): unknown {
+  if (secrets.length === 0) return value
+  if (typeof value === "string") {
+    let out = value
+    for (const secret of longestFirst(secrets)) {
+      if (secret !== "" && out.includes(secret)) out = out.split(secret).join(mark)
+    }
+    return out
+  }
+  if (Array.isArray(value)) {
+    let changed = false
+    const next = value.map((item) => {
+      const cleaned = replaceSecretsInValue(item, secrets, mark)
+      if (cleaned !== item) changed = true
+      return cleaned
+    })
+    return changed ? next : value
+  }
+  if (!plain(value)) return value
+  let changed = false
+  const copy: Record<string, unknown> = {}
+  for (const [key, held] of Object.entries(value)) {
+    const cleaned = replaceSecretsInValue(held, secrets, mark)
+    const base = replaceSecretsInValue(key, secrets, mark) as string
+    if (cleaned !== held || base !== key) changed = true
+    let name = base
+    for (let index = 2; name !== key && (Object.hasOwn(copy, name) || Object.hasOwn(value, name)); index += 1) name = `${base} ${index}`
+    Object.defineProperty(copy, name, { value: cleaned, enumerable: true, configurable: true, writable: true })
+  }
+  return changed ? copy : value
 }
 
 export type BusReader = () => Bus
@@ -140,6 +272,7 @@ export function prepare(
   hostExecution?: HostExecutionProvider | undefined,
   authenticateInvocation?: CallEnvironment["authenticateInvocation"],
   localMachine = false,
+  planSecrets: Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }> = new Map(),
 ): CallEnvironment {
   return {
     name: manifest.plugin.name,
@@ -164,6 +297,7 @@ export function prepare(
     freshAsks: new Set(),
     freshAskScopes: new Map(),
     grantedCalls: new Set(),
+    planSecrets,
   }
 }
 
@@ -531,6 +665,20 @@ export async function prepareCall(environment: CallEnvironment, entry: MethodEnt
     const binding = bindingFor(environment, entry, resolved.alias, authorization, host)
     const plan = environment.execution.reserve(planId, binding)
     if (!plan.ok) throw new RegisterError(refusedFromExecution(plan))
+    const hasSecret = typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(planId)
+    if (!plan.reservation.replay && hasSecret) {
+      sweepExpiredPlanSecrets(environment, Date.now())
+      if (!environment.planSecrets.has(planId)) {
+        try {
+          environment.execution.release(plan.reservation)
+        } catch {
+          // Keep the PLAN_INVALID refusal when releasing also fails.
+        }
+        throw new RegisterError(
+          refusal("PLAN_INVALID", `the plan '${planId}' carries an in-process secret that is no longer available`, "Preview again."),
+        )
+      }
+    }
     return {
       input,
       executionInput,
@@ -569,6 +717,53 @@ function normalizeOutput(entry: MethodEntry, value: unknown): unknown {
 }
 
 const validationRefusals = new WeakSet<object>()
+
+/** The error without the call's secrets, taken out of the whole text before anything cuts or reformats it. */
+function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
+  if (secrets.length === 0) return error
+  const clean = <T>(value: T): T => replaceSecretsInValue(value, secrets, "redacted") as T
+  if (error instanceof RegisterError) {
+    const own = error.refusal
+    const cleaned = clean({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall })
+    if (!secretsContainMatch({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall }, secrets)) return error
+    const copy = new RegisterError(
+      refusal(
+        own.code,
+        cleaned.what,
+        cleaned.next,
+        cleaned.account === undefined && cleaned.shortfall === undefined
+          ? undefined
+          : {
+              ...(cleaned.account === undefined ? {} : { account: cleaned.account }),
+              ...(cleaned.shortfall === undefined ? {} : { shortfall: cleaned.shortfall }),
+            },
+      ),
+    )
+    if (validationRefusals.has(error)) validationRefusals.add(copy)
+    return copy
+  }
+  if (typeof error === "string") return clean(error)
+  if (typeof error !== "object" || error === null) return error
+  try {
+    const record = error as Record<string, unknown>
+    // Only the fields a refusal is made from: whatever else a service's error carries may be large or circular.
+    const fieldsOf = (held: Record<string, unknown>): Record<string, unknown> => {
+      const kept: Record<string, unknown> = {}
+      for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean(held[key])
+      const rawShortfall = held["shortfall"]
+      if (plain(rawShortfall) && typeof rawShortfall["what"] === "string") {
+        const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) })
+        if (shortfall !== undefined) kept["shortfall"] = clean(shortfall)
+      }
+      return kept
+    }
+    const message = typeof record["message"] === "string" ? record["message"] : String(error)
+    const data = record["data"]
+    return Object.assign(new Error(clean(message)), fieldsOf(record), plain(data) ? { data: fieldsOf(data) } : {})
+  } catch {
+    return new Error("the handler failed with an error that cannot be read")
+  }
+}
 
 function schemaViolationRefusal(what: string): RegisterError {
   const error = new RegisterError(refusal("SCHEMA_VIOLATION", what, "Report it to the plugin's maintainers."))
@@ -670,15 +865,6 @@ export function postDispatchFailure(
     `${entry.name} was dispatched, but its outcome could not be confirmed`,
     RECONCILIATION_NEXT,
   )
-}
-
-function containsSecretValue(value: unknown, secret: string): boolean {
-  if (secret === "") return false
-  try {
-    return JSON.stringify(value)?.includes(secret) ?? false
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -789,7 +975,7 @@ export async function execute(
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."))
     if (binding.operationId === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
-    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, grant: grantClaims })
+    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input, grant: grantClaims })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
@@ -799,13 +985,31 @@ export async function execute(
   } else if (entry.item.commits === undefined && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."))
-    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input })
+    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
     }
     claim = begun.claim
     statusHandle = begun.claim.planId
+  }
+  let planSecretForCommit: { readonly value: unknown } | undefined
+  const secretStrings: string[] = []
+  const planSecretStrings: string[] = []
+  if (resolvedCredential !== undefined && resolvedCredential.secret !== "") secretStrings.push(resolvedCredential.secret)
+  if (entry.item.commits !== undefined && prepared.planId !== undefined && claim !== undefined && typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(prepared.planId)) {
+    sweepExpiredPlanSecrets(environment, Date.now())
+    const held = environment.planSecrets.get(prepared.planId)
+    deletePlanSecret(environment, prepared.planId)
+    if (held === undefined) {
+      const failedClaim = claim
+      claim = undefined
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: "PLAN_INVALID", what: "the plan's in-process secret is no longer available", next: "Preview again." }, false)
+      throw new RegisterError(persistence ?? refusal("PLAN_INVALID", `the plan '${prepared.planId}' carries an in-process secret that is no longer available`, "Preview again."))
+    }
+    planSecretForCommit = { value: structuredClone(held.value) }
+    collectSecretStrings(held.value, planSecretStrings)
+    collectSecretStrings(held.value, secretStrings)
   }
   if (claim !== undefined) {
     let began: ReturnType<ExecutionJournal["beginDispatch"]>
@@ -846,6 +1050,7 @@ export async function execute(
       ...call,
         account: prepared.account,
         ...(prepared.plan === undefined ? {} : { plan: prepared.plan }),
+        ...(planSecretForCommit === undefined ? {} : { secret: planSecretForCommit.value }),
         ...(hostPrincipal === undefined ? {} : { principal: hostPrincipal }),
         ...(resolvedCredential === undefined ? {} : { credential: resolvedCredential }),
         bus: bus(),
@@ -885,32 +1090,69 @@ export async function execute(
           }),
     }
     // The handler's approved method scope covers the vendor calls it makes, so they run without a second question.
-    const checkedValue = checkedOutput(
-      entry,
-      await runWithMethodAllowance(
-        {
-          plugin: environment.name,
-          method: entry.name,
-          methodClass: entry.item.class,
-          asked: options?.asked === true,
-          sessionID: call.sessionID,
-          agent: call.agent,
-          messageID: call.messageID,
-        },
-        () => entry.handler.run(prepared.input, handlerCall),
-      ),
+    const rawResult = await runWithMethodAllowance(
+      {
+        plugin: environment.name,
+        method: entry.name,
+        methodClass: entry.item.class,
+        asked: options?.asked === true,
+        sessionID: call.sessionID,
+        agent: call.agent,
+        messageID: call.messageID,
+      },
+      () => entry.handler.run(prepared.input, handlerCall),
     )
-    const value = publicResult(checkedValue)
-    if (resolvedCredential !== undefined && containsSecretValue(value, resolvedCredential.secret)) {
+    // Take the secret out before validation, so that no validation error names it, and copy it before recordPlan.
+    let previewSecret: { readonly hasSecret: boolean; readonly value: unknown } = { hasSecret: false, value: undefined }
+    let resultToValidate: unknown = rawResult
+    if (entry.item.plans === true && plain(rawResult)) {
+      const extracted = extractPlanSecret(rawResult)
+      resultToValidate = extracted.answer
+      if (extracted.hasSecret) {
+        collectSecretStrings(extracted.secret, planSecretStrings)
+        collectSecretStrings(extracted.secret, secretStrings)
+        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) }
+      }
+    }
+    const checkedValue = checkedOutput(entry, resultToValidate)
+    const rawPublic = publicResult(checkedValue)
+    if (resolvedCredential !== undefined && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`)
     }
+    if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`)
+    }
+    const redacted = replaceSecretsInValue(rawPublic, planSecretStrings)
+    // The commit method and the trust of a preview are the contract's own words, never a secret.
+    const value =
+      entry.item.plans === true && plain(rawPublic) && plain(redacted)
+        ? { ...redacted, method: rawPublic["method"], ...(rawPublic["trust"] === undefined ? {} : { trust: rawPublic["trust"] }) }
+        : redacted
     if (entry.item.plans === true) {
       const answer = value as Record<string, unknown>
       const binding = prepared.executionBinding
       if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running previews."))
-      const recorded = environment.execution.recordPlan({ ...binding, input: prepared.input, plan: answer })
+      if (previewSecret.hasSecret && typeof environment.execution.planHasSecret !== "function") {
+        throw new RegisterError(
+          refusal(
+            "UNAVAILABLE",
+            `${environment.name}.${entry.name} returned a preview secret, but the installed execution journal does not support in-memory preview secrets`,
+            "Upgrade the host's plugin-contract to v0.0.0-beta.2 or remove secret from the preview answer.",
+          ),
+        )
+      }
+      const recorded = environment.execution.recordPlan({
+        ...binding,
+        input: prepared.executionInput ?? prepared.input,
+        inputSchema: entry.input,
+        plan: answer,
+        ...(previewSecret.hasSecret ? { hasSecret: true } : {}),
+      })
       if (!recorded.ok) {
         throw new RegisterError(refusedFromExecution(recorded))
+      }
+      if (previewSecret.hasSecret) {
+        storePlanSecret(environment, recorded.planId, previewSecret.value, recorded.expiresAt)
       }
       if (claim !== undefined) {
         const completedClaim = claim
@@ -951,7 +1193,8 @@ export async function execute(
       }
     }
     return { value, replayed: false, ...(statusHandle === undefined ? {} : { statusHandle }) }
-  } catch (error) {
+  } catch (thrown) {
+    const error = withoutSecrets(thrown, secretStrings)
     if (claim !== undefined) {
       const failedClaim = claim
       claim = undefined
@@ -960,7 +1203,7 @@ export async function execute(
       throw new RegisterError(persistence ?? uncertain)
     }
     const safeFailure = failureOf(entry, error, resolvedCredential?.secret)
-    if (error instanceof RegisterError && resolvedCredential === undefined) throw error
+    if (error instanceof RegisterError && secretStrings.length === 0) throw error
     throw new RegisterError(safeFailure)
   }
 }

@@ -47,11 +47,85 @@ never a reused PID): stale reservations and consumed approvals with no dispatch 
 effect, while started dispatches become `uncertain`. Opening another project folder or a second journal in the same
 live process leaves an in-flight plan or dispatch untouched. Old claim tokens cannot complete
 or overwrite the recovered record. A consumed grant stays spent. A grant-backed claim binds its required receipt;
-dispatch fails closed if that receipt is missing or expired. `prune()` removes only aged `succeeded` and `failed`
-tombstones: an unresolved `uncertain` record is never pruned by age, and any receipt it references is retained as
+dispatch fails closed if that receipt is missing or expired. `prune()` removes expired unused previews and aged
+`succeeded` and `failed` records: an unresolved `uncertain` record is never pruned by age, and any receipt it references is retained as
 evidence. A failed receipt check terminates without dispatch while preserving an existing `uncertain` outcome.
 Resolved tombstones remain durable for the retention window (seven days by default); unknown or pruned plans are never
 executable, and an uncertain plan is never retried or replaced automatically.
+
+## Retention and deletion
+
+What the file `execution.sqlite` holds, and for how long:
+
+| What | How long |
+|---|---|
+| The content of a preview that nobody has committed | It can be committed for 15 minutes at most. After that it is deleted at the next preview, the next start or a late commit |
+| The content of a preview whose commit has ended | Until the commit ends, whether it succeeded, failed or has an unknown outcome |
+| Ids, digests, state and times, and the answer of a successful commit | At least seven days. A repeated commit in that time gets the same answer, and nothing runs twice. An answer over the size limit is not kept: the repeated commit is then refused |
+| A commit with an unknown outcome, without the preview's content | It stays, and is never deleted by age |
+
+Deleted content is overwritten in the file. SQLite also keeps a second file, `execution.sqlite-wal`, and the kit empties it
+after each deletion. If another OpenCode window is reading at that moment, the commit does not wait: the second file is
+then emptied at a later deletion, or when the last window closes.
+
+### Hand a secret from the preview to the commit
+
+A preview handler may answer a field `secret`, with any JSON value. The kit takes it out of the answer and gives it to the
+commit handler as `call.secret`. It is kept in memory only, for as long as the plan is valid.
+
+- **Commit in the same OpenCode window.** After a restart, or in another window, the commit is refused with `PLAN_INVALID`
+  and the next step `Preview again.`
+- **Do not send it back.** The kit looks for each text of eight characters or more from `secret`, and in a text with
+  several lines for each line of eight characters or more. A preview that repeats one in another field is refused with
+  `SCHEMA_VIOLATION`. In the commit's answer it becomes `[redacted]`, and in errors `redacted`. The kit does not look for
+  shorter texts, a part of a line, numbers, or a secret that your code has changed, such as an encoded one.
+- **Put only secret values in it.** The kit cannot tell an ordinary word from a secret: each line of a secret counts,
+  so user names, paths and other plain words do not belong in it. A preview that uses such a word elsewhere is refused.
+
+### Mark a secret input
+
+Set JSON Schema's `writeOnly: true` on an input field that holds a secret. The kit stores a digest of each input. If the
+schema has such a mark anywhere, the digest of the whole input is made with a random key, and the key is never stored. The
+same holds for the receipt of a direct grant. A mark inside `default`, `examples`, `enum` or `const` counts too.
+
+- Set it in the method's `input` and in the `input` of the action that uses the method. If only one of them has it, a host
+  that runs the action refuses the preview. For host-signed previews, update the host first, then the plugin.
+- It covers the digest only. What the preview handler answers is stored, so do not repeat the value there: use `secret`.
+- The key is new after each restart. A host that then repeats a direct call with the same operation id gets `PLAN_USED`
+  and the advice to look up the outcome at the provider, and nothing runs again. The same happens in another window.
+
+```ts
+const handlers: HandlerTable = {
+  plan_connect: {
+    description: "Preview connecting an account.",
+    input: {
+      type: "object",
+      properties: { apiKey: { type: "string", writeOnly: true } },
+      required: ["apiKey"],
+      additionalProperties: false,
+    },
+    output: { type: "object" },
+    async run(input) {
+      return { method: "commit_connect", output: { label: "API key" }, secret: { apiKey: input.apiKey } }
+    },
+  },
+  commit_connect: {
+    description: "Connect the account.",
+    input: {
+      type: "object",
+      properties: { planId: { type: "string" } },
+      required: ["planId"],
+      additionalProperties: false,
+    },
+    output: { type: "object" },
+    async run(_input, call) {
+      const { apiKey } = call.secret as { apiKey: string }
+      await connect(apiKey) // your own call to the service
+      return { connected: true }
+    },
+  },
+}
+```
 
 Every plan has one authoritative durable owner: `"door"` when the registered plugin creates it, or `"host"` when the
 standalone host adapter creates it. `recordPlan` creates a door-owned plan and refuses a duplicate id. `joinPlan`

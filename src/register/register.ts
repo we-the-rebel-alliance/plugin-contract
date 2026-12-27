@@ -25,7 +25,7 @@ import type { ResourceTokenIntegrationContext } from "../credentials.ts"
 import { installRpc, type GrantWiring, type RpcContext } from "./rpc.ts"
 import { installTools, type ToolContext } from "./tools.ts"
 import { classifyMcpCallOf, installMcpGuard, localMachineOf, type McpActionAllowance, type McpCallClassifier, type McpGuardWiring } from "./mcp-guard.ts"
-import { prepare, type BusReader, type CallEnvironment, type HostPrincipalSource } from "./invoke.ts"
+import { clearPlanSecrets, prepare, type BusReader, type CallEnvironment, type HostPrincipalSource } from "./invoke.ts"
 import type { HandlerTable } from "./handlers.ts"
 import { createRegisterTelemetry, type TelemetryWiring } from "./telemetry.ts"
 import { defaultExecutionPath, openExecutionJournal, type ExecutionJournal } from "../execution.ts"
@@ -290,8 +290,8 @@ async function registerWithCapability(
           ...(wiring.execution?.tombstoneMs === undefined ? {} : { tombstoneMs: wiring.execution.tombstoneMs }),
           ...(wiring.execution?.workerId === undefined ? {} : { workerId: wiring.execution.workerId }),
         })
-        if (wiring.execution?.recover !== false) journal.recover()
         journal.prune()
+        if (wiring.execution?.recover !== false) journal.recover()
         ownsJournal = true
       } catch (openError) {
         journal?.close()
@@ -318,7 +318,8 @@ async function registerWithCapability(
   if (journal === undefined) throw new Error(`OPTIONS_INVALID: ${name} could not open its execution journal. Next step: pass a durable execution path.`)
   const executionJournal = journal
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name
-  return withCleanup([() => { closeJournal(); return Promise.resolve() }, () => access.dispose()], async () => {
+  const planSecrets = new Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }>()
+  return withCleanup([() => { clearPlanSecrets(planSecrets); closeJournal(); return Promise.resolve() }, () => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry)
     const toolList = context.tool.list
     const hostTools = toolList === undefined ? undefined : () => toolList.call(context.tool)
@@ -339,6 +340,7 @@ async function registerWithCapability(
       hostExecution,
       hostCapability?.authenticateInvocation,
       localMachine,
+      planSecrets,
     )
     // The RPC registration comes first: the bus wraps its events emitter, and every door reads the one writer. The
     // reader is filled before `register` returns, and no door can run before `setup` returns.
@@ -364,6 +366,7 @@ async function registerWithCapability(
             await rpc.dispose().catch(() => undefined)
             await tools.dispose().catch(() => undefined)
             await access.dispose().catch(() => undefined)
+            clearPlanSecrets(planSecrets)
             closeJournal()
           },
         }

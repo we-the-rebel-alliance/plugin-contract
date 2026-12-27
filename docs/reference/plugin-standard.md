@@ -45,20 +45,21 @@ One owner per job. A neighbour points to the owner and never claims the job.
    it claims a job another owner has, or asks the agent to act unprompted, the connector counters it in its own
    namespace line. Nothing is filed upstream (OD-15).
 6. **Nothing outside a plugin names its tools.** No `AGENTS.md` line, config instruction file or skill outside the plugin
-   points at its tools, so nothing is left behind when the plugin is off or refuses the host.
+   points at its tools, so nothing is left behind when the plugin is off or cannot start.
 7. **Supported OpenCode versions are tested.** T1 passes on every supported host, including the one in use, before a
-   release, and an unsupported host gets a clean refusal.
+   release; an untested host starts and reports untested status, refusing only a missing required API by name.
 8. **Gates.** These are hard gates in `plugin-kit conformance`, on every pull request:
    - **T0 (static):** namespace line ≤400 characters; each skill is valid UTF-8 at top-level
      `skills/<id>/SKILL.md`, with front matter `name` equal to the directory id and a non-empty one-line description
      ≤300 characters, and every supporting resource is scanned; no text names a tool, action, source or operation that
      does not exist, except a name in `guestTools`; no pinned tool without evidence.
-   - **T1 (host):** the plugin loads on every supported host; its permissions hold; an unsupported host gets a clean
-     refusal; and its events pass the catalogue test (`T1.telemetry`). Confirmation is independent of method class
+   - **T1 (host):** the plugin loads on every supported host; its permissions hold; an untested host starts and reports
+     untested status, refusing only a missing required API by name; and its events pass the catalogue test
+     (`T1.telemetry`). Confirmation is independent of method class
      (`effect: ask` reads ask, read-class commits are commits, `effect: deny` refuses on every door), and a
      provider-dependent plugin proves measured effects and refusals through the trusted programmatic
      `syntheticProviderFixture` adapter; the CLI never imports a fixture path, so its absence records a `T1.synthetic-fixture` warning in `unproven` (issue `#236` tracks restoring hard errors once all 39 plugins supply fixtures).
-     The `2.7.0` refusal run by conformance is a simulated `app.version` inside the embedded 2.6.7 SDK, not a real 2.7.0
+     The `2.7.0` check run by conformance uses a simulated `app.version` inside the embedded 2.6.7 SDK, not a real 2.7.0
      host, and embedded checks (including the controlled mock MCP backend) do not replace a cold stock-binary proof.
 
    The live cross-plugin routing pack is **not a gate yet**. `opencode-evals` is out of scope for this programme, and
@@ -114,7 +115,7 @@ fetch, and the kit checks that none of it duplicates the kit.
   "capabilities": { "version": 2, "plugin": {}, "accounts": {}, "options": {}, "methods": {}, "sources": [], "actions": [], "events": {} },
   "devDependencies": {
     "@opencode/plugin": "2.6.7", "@opencode/sdk": "2.6.7", "@opencode/client": "2.6.7",
-    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.1",
+    "@we-the-rebel-alliance/plugin-contract": "github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.2",
     "typescript": "…", "vitest": "…", "esbuild": "…", "@biomejs/biome": "…"
   }
 }

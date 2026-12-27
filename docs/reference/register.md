@@ -55,8 +55,14 @@ const handlers = {
 |---|---|
 | `description` | The agent tool's description. |
 | `input` | The method's own JSON Schema object, without `account`. The register adds the account selector. |
-| `output` | The answer's JSON Schema. A `plans` method answers `{ method, … }`; the register mints the `planId` and the door publishes `PLAN_OUTPUT`. |
-| `run(input, call)` | The work. `call` carries the session, agent, message id, call id, signal, progress, resolved `account`, `principal`, `bus`, `unguardedAgents()` and door. |
+| `output` | The answer's JSON Schema. A `plans` method answers `{ method, … }`; the register mints the `planId` and the door publishes `PLAN_OUTPUT`. It may also answer `secret`, which is kept in memory only and reaches the commit as `call.secret` ([how](execution.md#hand-a-secret-from-the-preview-to-the-commit)). |
+| `run(input, call)` | The work. `call` carries the session, agent, message id, call id, signal, progress, resolved `account`, `principal`, `bus`, `unguardedAgents()`, door, and (once, on a commit whose preview returned `secret`) `secret`. |
+
+## Where plans are stored
+
+`register` keeps plans in `opencode/plugin-data/<name>/execution.sqlite` inside the data folder (`$XDG_DATA_HOME`,
+otherwise `~/.local/share`). [Retention and deletion](execution.md#retention-and-deletion) says what the file holds and
+for how long, how a preview hands a secret to its commit, and how to mark a secret input with `writeOnly: true`.
 
 ## Host-asserted principal
 

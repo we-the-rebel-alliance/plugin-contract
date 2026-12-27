@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.2. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -15981,6 +15981,46 @@ var init_measurement = __esm({
   }
 });
 
+// src/internal/execution/write-only.ts
+import { createHmac } from "node:crypto";
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function canonicalForHmac(value) {
+  if (value === null || value === void 0) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item2) => canonicalForHmac(item2)).join(",")}]`;
+  if (typeof value === "object") {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalForHmac(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(String(value));
+}
+function hmacMarker(value, key) {
+  const tag = createHmac("sha256", key).update(canonicalForHmac(value), "utf8").digest("hex");
+  return `${WRITE_ONLY_MARKER_PREFIX}${tag}]`;
+}
+function marksWriteOnly(node2, seen) {
+  if (typeof node2 !== "object" || node2 === null || seen.has(node2)) return false;
+  seen.add(node2);
+  if (Array.isArray(node2)) return node2.some((item2) => marksWriteOnly(item2, seen));
+  const record3 = node2;
+  return record3["writeOnly"] === true || Object.values(record3).some((held) => marksWriteOnly(held, seen));
+}
+function redactWriteOnly(value, schema, key) {
+  if (value === void 0 || !isRecord2(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return value;
+  return hmacMarker(value, key);
+}
+var WRITE_ONLY_MARKER_PREFIX;
+var init_write_only = __esm({
+  "src/internal/execution/write-only.ts"() {
+    "use strict";
+    WRITE_ONLY_MARKER_PREFIX = "[writeOnly:hmac:";
+  }
+});
+
 // src/internal/execution/journal.ts
 import { createHash as createHash4, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
@@ -16475,6 +16515,7 @@ function openUnavailableExecutionJournal(path, reason, next = "Fix or remove the
     planOwner: () => void 0,
     reserve: unavailable,
     accountOf: () => void 0,
+    planHasSecret: () => false,
     check: unavailable,
     release: () => {
     },
@@ -16519,6 +16560,7 @@ function openExecutionJournal(options) {
       db.exec("PRAGMA busy_timeout = 5000");
       db.exec("PRAGMA journal_mode = WAL");
       db.exec("PRAGMA synchronous = FULL");
+      db.exec("PRAGMA secure_delete = ON");
       db.exec(SCHEMA);
       break;
     } catch (error2) {
@@ -16535,20 +16577,79 @@ function openExecutionJournal(options) {
     }
   }
   hardenJournalPermissions(path, hardenDir);
-  const columns = new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
-  for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
-    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`);
+  const requiredColumns = [
+    "actor_expires_at",
+    "credential_expires_at",
+    "authority_expires_at",
+    "max_cost_usd_micros",
+    "cost_bound_micros",
+    "owner",
+    "owner_pid",
+    "owner_start",
+    "owner_instance",
+    "authority_source",
+    "operation_id",
+    "has_secret"
+  ];
+  const columnsOf = () => new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
+  const initialColumns = columnsOf();
+  if (requiredColumns.some((column) => !initialColumns.has(column))) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const columns = columnsOf();
+      for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
+        if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`);
+      }
+      if (!columns.has("owner")) db.exec("ALTER TABLE executions ADD COLUMN owner TEXT NOT NULL DEFAULT 'door'");
+      for (const column of ["owner_pid", "owner_start", "owner_instance"]) {
+        if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} ${column === "owner_pid" ? "INTEGER" : "TEXT"}`);
+      }
+      if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT");
+      if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT");
+      if (!columns.has("has_secret")) db.exec("ALTER TABLE executions ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0");
+      db.exec("COMMIT");
+    } catch (error2) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+      }
+      db.close();
+      throw error2;
+    }
   }
-  if (!columns.has("owner")) db.exec("ALTER TABLE executions ADD COLUMN owner TEXT NOT NULL DEFAULT 'door'");
-  for (const column of ["owner_pid", "owner_start", "owner_instance"]) {
-    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} ${column === "owner_pid" ? "INTEGER" : "TEXT"}`);
-  }
-  if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT");
-  if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
+  const checkpointTruncate = () => {
+    try {
+      db.exec("PRAGMA busy_timeout = 0");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch {
+    } finally {
+      try {
+        db.exec("PRAGMA busy_timeout = 5000");
+      } catch {
+      }
+    }
+  };
+  const userVersionRow = db.prepare("PRAGMA user_version").get();
+  if ((userVersionRow?.user_version ?? 0) < 1) {
+    try {
+      db.exec("PRAGMA busy_timeout = 0");
+      db.exec("UPDATE executions SET plan_json = NULL, plan_bytes = 0 WHERE state IN ('succeeded','failed','uncertain') AND (plan_json IS NOT NULL OR plan_bytes != 0)");
+      db.exec("VACUUM");
+      db.exec("PRAGMA user_version = 1");
+    } catch {
+    } finally {
+      try {
+        db.exec("PRAGMA busy_timeout = 5000");
+      } catch {
+      }
+    }
+  }
+  checkpointTruncate();
   const now = options.now ?? Date.now;
   const workerId = options.workerId ?? randomUUID3();
   const journalInstance = randomUUID3();
+  const writeOnlyKey = randomBytes2(32);
   const planTtlMs = Math.min(options.planTtlMs ?? PLAN_TTL_MS, PLAN_TTL_MS);
   const resultMaxBytes = Math.min(options.resultMaxBytes ?? RESULT_MAX_BYTES, 1048576);
   const tombstoneMs = Math.max(options.tombstoneMs ?? DEFAULT_TOMBSTONE_MS, 0);
@@ -16568,10 +16669,10 @@ function openExecutionJournal(options) {
   };
   const rowOf = (planId) => db.prepare("SELECT * FROM executions WHERE plan_id = ?").get(planId);
   const update = (sql, ...params) => Number(db.prepare(sql).run(...params).changes);
-  const insertPlanRow = (planId, owner, binding, costBoundMicros, inputDigest, previewDigest, planText, at, expiresAt) => {
+  const insertPlanRow = (planId, owner, binding, costBoundMicros, inputDigest, previewDigest, planText, hasSecret, at, expiresAt) => {
     db.prepare(
-      `INSERT INTO executions (plan_id, owner, owner_pid, owner_start, owner_instance, authority_source, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claim_epoch, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', 0, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO executions (plan_id, owner, owner_pid, owner_start, owner_instance, authority_source, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, has_secret, state, claim_epoch, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', 0, ?, ?, ?, ?, ?, ?)`
     ).run(
       planId,
       owner,
@@ -16601,6 +16702,7 @@ function openExecutionJournal(options) {
       previewDigest,
       planText,
       Buffer.byteLength(planText),
+      hasSecret ? 1 : 0,
       at,
       at,
       expiresAt,
@@ -16609,14 +16711,14 @@ function openExecutionJournal(options) {
       binding.authorityExpiresAt
     );
   };
-  const insertGrant = (claims, planId, kind, at) => {
+  const insertGrant = (claims, planId, kind, at, digest = claims.digest) => {
     const receipt = {
       aud: claims.aud,
       consumer: claims.consumer,
       capability: claims.capability,
       account: claims.account,
       act: claims.act,
-      digest: claims.digest,
+      digest,
       manifest: claims.manifest,
       iat: claims.iat,
       exp: claims.exp,
@@ -16652,16 +16754,17 @@ function openExecutionJournal(options) {
     return void 0;
   };
   const markFailed = (row, at, error2) => {
-    db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
+    db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
   };
   const markUncertain = (row, at, error2) => {
-    db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
+    db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
   };
   const pruneAt = (at) => {
     const expiredPlans = update("DELETE FROM executions WHERE state IN ('planned','reserved') AND expires_at <= ? AND grant_jti IS NULL", at);
     const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at);
+    const cleared = update("UPDATE executions SET plan_json = NULL, plan_bytes = 0 WHERE state IN ('succeeded','failed','uncertain') AND (plan_json IS NOT NULL OR plan_bytes != 0)");
     const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at);
-    return { records: records + expiredPlans, grants };
+    return { records: records + expiredPlans, grants, cleared };
   };
   const storedResultOf = (row) => stripTopLevelUsage(parseJson2(row.result_json));
   const claimOfRow = (row, consumedGrantJti) => ({
@@ -16690,7 +16793,7 @@ function openExecutionJournal(options) {
       if (binding.revoked) return revokedRefusal();
       const planId = record3.planId ?? mintPlanId();
       if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.");
-      const input = inputDigestOf(record3.input);
+      const input = inputDigestOf(record3.inputSchema !== void 0 ? redactWriteOnly(record3.input, record3.inputSchema, writeOnlyKey) : record3.input);
       if (!input.ok) return input;
       const planInfo = jsonText(record3.plan, "the plan answer");
       if (!planInfo.ok) return planInfo;
@@ -16700,9 +16803,11 @@ function openExecutionJournal(options) {
       const previewDigest = previewDigestOf(planObject);
       const costBound = planCostBoundMicros(binding, planObject);
       if (!costBound.ok) return costBound;
-      return transaction(() => {
+      let prunedAny = false;
+      const outcome = transaction(() => {
         const at = now();
-        pruneAt(at);
+        const pruned = pruneAt(at);
+        prunedAny = pruned.records > 0 || pruned.grants > 0 || pruned.cleared > 0;
         const ttl = Math.min(Math.max(record3.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS);
         const requestedExpiry = record3.expiresAt ?? at + ttl;
         if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.");
@@ -16710,9 +16815,11 @@ function openExecutionJournal(options) {
         const expiresAt = boundExpiry === void 0 ? Math.min(requestedExpiry, at + PLAN_TTL_MS) : Math.min(requestedExpiry, boundExpiry, at + PLAN_TTL_MS);
         if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the plan expires before it can be committed", "Ask the host for fresh authority and preview again.");
         if (rowOf(planId) !== void 0) return refuse("PLAN_INVALID", `a plan with id '${planId}' already exists`, "Use a fresh planId; never reuse a live or tombstoned id.");
-        insertPlanRow(planId, "door", binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt);
+        insertPlanRow(planId, "door", binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, record3.hasSecret === true, at, expiresAt);
         return { ok: true, planId, expiresAt };
       });
+      if (prunedAny) checkpointTruncate();
+      return outcome;
     },
     joinPlan(record3, joinOptions = {}) {
       const normalized = normalizeBinding(record3);
@@ -16721,7 +16828,7 @@ function openExecutionJournal(options) {
       if (binding.revoked) return revokedRefusal();
       const planId = record3.planId ?? mintPlanId();
       if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.");
-      const input = inputDigestOf(record3.input);
+      const input = inputDigestOf(record3.inputSchema !== void 0 ? redactWriteOnly(record3.input, record3.inputSchema, writeOnlyKey) : record3.input);
       if (!input.ok) return input;
       const planInfo = jsonText(record3.plan, "the plan answer");
       if (!planInfo.ok) return planInfo;
@@ -16748,7 +16855,7 @@ function openExecutionJournal(options) {
           }
           return { ok: true, planId, owner: existing.owner, joined: true };
         }
-        insertPlanRow(planId, owner, binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt);
+        insertPlanRow(planId, owner, binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, record3.hasSecret === true, at, expiresAt);
         return { ok: true, planId, owner, joined: false };
       });
     },
@@ -16757,7 +16864,8 @@ function openExecutionJournal(options) {
       return row?.owner;
     },
     reserve(planId, context) {
-      return transaction(() => {
+      let removedContent = false;
+      const outcome = transaction(() => {
         const at = now();
         const row = rowOf(planId);
         if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${planId}'`, "Plan again and commit with the planId it answers.");
@@ -16767,16 +16875,22 @@ function openExecutionJournal(options) {
         if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this caller, consumer or account does not match the plan", "Ask the same person and consumer to continue this plan.");
         if (context.revoked === true || !sameAuthority(row, context)) return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.");
         if (bindingExpired(row, at)) {
-          if (row.state === "planned" || row.state === "reserved") markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority" });
+          if (row.state === "planned" || row.state === "reserved") {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority" });
+            removedContent = true;
+          }
           if (row.state === "planned" || row.state === "reserved" || row.state === "succeeded") {
             return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
           }
         }
-        const storedBounds = spendBoundsOfRow(row);
-        if (!storedBounds.ok) return storedBounds;
+        if (row.state === "planned" || row.state === "reserved" || row.state === "executing") {
+          const storedBounds = spendBoundsOfRow(row);
+          if (!storedBounds.ok) return storedBounds;
+        }
         if (row.state === "planned") {
           if (row.expires_at <= at) {
             markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+            removedContent = true;
             return refuse("PLAN_INVALID", `the plan '${planId}' expired before it was committed`, "Plan again and commit with the new planId.");
           }
           const token = randomUUID3();
@@ -16790,6 +16904,7 @@ function openExecutionJournal(options) {
         if (row.state === "reserved") {
           if (row.expires_at <= at) {
             markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" });
+            removedContent = true;
             return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.");
           }
           return refuse("PLAN_USED", `the plan '${planId}' is already reserved by another call`, "Wait for the call, or plan again to make a new one.");
@@ -16819,9 +16934,14 @@ function openExecutionJournal(options) {
         }
         return refuse("PLAN_INVALID", `the plan '${planId}' cannot be committed`, "Plan again.");
       });
+      if (removedContent) checkpointTruncate();
+      return outcome;
     },
     accountOf(planId) {
       return rowOf(planId)?.account;
+    },
+    planHasSecret(planId) {
+      return rowOf(planId)?.has_secret === 1;
     },
     measurementRequest(claim2, phase = "result") {
       const row = rowOf(claim2.planId);
@@ -16836,8 +16956,10 @@ function openExecutionJournal(options) {
         return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.");
       }
       if (bindingExpired(row, now())) return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.");
-      const storedBounds = spendBoundsOfRow(row);
-      if (!storedBounds.ok) return storedBounds;
+      if (row.state === "planned" || row.state === "reserved" || row.state === "executing") {
+        const storedBounds = spendBoundsOfRow(row);
+        if (!storedBounds.ok) return storedBounds;
+      }
       return { ok: true };
     },
     release(reservation) {
@@ -16852,12 +16974,11 @@ function openExecutionJournal(options) {
     },
     claim(reservation, claimOptions = {}) {
       const grant = claimOptions.grant;
-      return transaction(() => {
+      let removedContent = false;
+      const outcome = transaction(() => {
         const at = now();
         const row = rowOf(reservation.planId);
         if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${reservation.planId}'`, "Plan again and commit with the planId it answers.");
-        const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== void 0 });
-        if (!storedBounds.ok) return storedBounds;
         if (reservation.replay) {
           if (row.state !== "succeeded") return refuse("PLAN_USED", `the plan '${reservation.planId}' is no longer completed`, "Use an authorised status lookup.");
           if (bindingExpired(row, at)) {
@@ -16873,11 +16994,14 @@ function openExecutionJournal(options) {
           }
           return { ok: true, kind: "replayed", planId: row.plan_id, result: storedResultOf(row) };
         }
+        const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== void 0 });
+        if (!storedBounds.ok) return storedBounds;
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
           return refuse("PLAN_USED", `the reservation for '${reservation.planId}' is stale or fenced`, "Plan again; an abandoned reservation never dispatches.");
         }
         if (bindingExpired(row, at) || row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority before execution intent" });
+          removedContent = true;
           return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired before execution intent`, "Plan again and ask the person to confirm the new plan.");
         }
         if (grant !== void 0) {
@@ -16902,9 +17026,12 @@ function openExecutionJournal(options) {
         const claimed = rowOf(row.plan_id);
         return { ok: true, kind: "executing", claim: claimOfRow(claimed, grant?.jti) };
       });
+      if (removedContent) checkpointTruncate();
+      return outcome;
     },
     beginDispatch(claim2, options2 = {}) {
-      return transaction(() => {
+      let removedContent = false;
+      const outcome = transaction(() => {
         const at = now();
         const row = rowOf(claim2.planId);
         if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim2.planId}'`, "Use an authorised status lookup.");
@@ -16913,37 +17040,46 @@ function openExecutionJournal(options) {
         }
         if (bindingExpired(row, at)) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the bound actor, credential or authority expired before dispatch" });
+          removedContent = true;
           return refuse("PLAN_INVALID", `the plan '${claim2.planId}' expired with its bound actor, credential or authority before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.");
         }
         const storedBounds = spendBoundsOfRow(row);
         if (!storedBounds.ok) {
           markFailed(row, at, { code: storedBounds.code, what: storedBounds.what });
+          removedContent = true;
           return refuse(storedBounds.code, `${storedBounds.what}; nothing ran`, storedBounds.next);
         }
         if (storedBounds.spend && row.authority_source !== "plugin-local" && options2.measurementAvailable !== true) {
           markFailed(row, at, { code: "UNAVAILABLE", what: "trusted host measurement is unavailable before dispatch" });
+          removedContent = true;
           return refuse("UNAVAILABLE", `the trusted host measurement for '${claim2.planId}' is unavailable before dispatch; nothing ran`, "Configure the host measurement capability for this exact execution, then preview again.");
         }
         if (row.grant_jti !== null) {
           const grantUse = db.prepare("SELECT expires_at FROM grant_uses WHERE jti = ?").get(row.grant_jti);
           if (grantUse === void 0) {
             markFailed(row, at, { code: "GRANT_INVALID", what: "the required grant receipt is missing before dispatch" });
+            removedContent = true;
             return refuse("GRANT_INVALID", `the required grant receipt for '${claim2.planId}' is missing before dispatch; nothing ran`, "Reconcile the journal and ask the host for a fresh grant before a new plan.");
           }
           if (row.expires_at <= at || grantUse.expires_at <= at) {
             markFailed(row, at, { code: "PLAN_INVALID", what: "the plan or its grant expired before dispatch" });
+            removedContent = true;
             return refuse("PLAN_INVALID", `the plan '${claim2.planId}' or its grant expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan and grant.");
           }
         } else if (row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before dispatch" });
+          removedContent = true;
           return refuse("PLAN_INVALID", `the plan '${claim2.planId}' expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.");
         }
         update("UPDATE executions SET dispatched = 1, updated_at = ? WHERE plan_id = ? AND state = 'executing' AND claimant = ? AND claim_epoch = ?", at, claim2.planId, claim2.claimant, claim2.epoch);
         return { ok: true };
       });
+      if (removedContent) checkpointTruncate();
+      return outcome;
     },
     complete(claim2, result, options2 = {}) {
-      return transaction(() => {
+      let removedContent = false;
+      const outcome = transaction(() => {
         const at = now();
         const row = rowOf(claim2.planId);
         if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim2.planId}'`, "Use an authorised status lookup.");
@@ -16953,6 +17089,7 @@ function openExecutionJournal(options) {
         const storedBounds = spendBoundsOfRow(row);
         if (!storedBounds.ok) {
           markUncertain(row, at, { code: storedBounds.code, what: storedBounds.what, next: storedBounds.next });
+          removedContent = true;
           return refuse(storedBounds.code, `${storedBounds.what}; outcome uncertain`, storedBounds.next);
         }
         let text3 = "";
@@ -16969,6 +17106,7 @@ function openExecutionJournal(options) {
           bytes2 = Buffer.byteLength(text3);
         } catch {
           markUncertain(row, at, { code: "SCHEMA_VIOLATION", what: "the execution result is not JSON" });
+          removedContent = true;
           return refuse("SCHEMA_VIOLATION", "the execution result is not JSON; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
         }
         const oversized = bytes2 > resultMaxBytes;
@@ -16978,10 +17116,12 @@ function openExecutionJournal(options) {
             request = measurementRequestOfRow(row, claim2, "result");
           } catch {
             markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement request could not be built; outcome uncertain" });
+            removedContent = true;
             return refuse("UNAVAILABLE", "the trusted host measurement request could not be built; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
           }
           if (!request.ok) {
             markUncertain(row, at, { code: request.code, what: request.what, next: request.next });
+            removedContent = true;
             return refuse(request.code, `${request.what}; outcome uncertain`, request.next);
           }
           let measured;
@@ -16989,27 +17129,35 @@ function openExecutionJournal(options) {
             measured = validateHostMeasurement(options2.measurement, request.request);
           } catch {
             markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement could not be validated; outcome uncertain" });
+            removedContent = true;
             return refuse("UNAVAILABLE", "the trusted host measurement could not be validated; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
           }
           if (!measured.ok) {
             markUncertain(row, at, { code: measured.code, what: measured.what, next: measured.next });
+            removedContent = true;
             return refuse(measured.code, `${measured.what}; outcome uncertain`, measured.next);
           }
           if (measured.micros > storedBounds.bound) {
             markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the approved cost bound; outcome uncertain" });
+            removedContent = true;
             return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the approved cost bound; outcome uncertain", "Review a new bound before any new attempt; do not retry this plan.");
           }
           if (measured.micros > storedBounds.ceiling) {
             markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain" });
+            removedContent = true;
             return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain", "Review a new ceiling before any new attempt; do not retry this plan.");
           }
         }
-        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", oversized ? null : text3, bytes2, at, claim2.planId);
+        update("UPDATE executions SET state = 'succeeded', plan_json = NULL, plan_bytes = 0, result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", oversized ? null : text3, bytes2, at, claim2.planId);
+        removedContent = true;
         return { ok: true };
       });
+      if (removedContent) checkpointTruncate();
+      return outcome;
     },
     fail(claim2, error2, options2) {
-      return transaction(() => {
+      let removedContent = false;
+      const outcome = transaction(() => {
         const at = now();
         const row = rowOf(claim2.planId);
         if (row === void 0) return refuse("PLAN_INVALID", `there is no plan '${claim2.planId}'`, "Use an authorised status lookup.");
@@ -17018,8 +17166,11 @@ function openExecutionJournal(options) {
         }
         if (row.dispatched === 1 || options2.dispatched) markUncertain(row, at, error2);
         else markFailed(row, at, error2);
+        removedContent = true;
         return { ok: true };
       });
+      if (removedContent) checkpointTruncate();
+      return outcome;
     },
     beginDirect(record3) {
       const normalized = normalizeBinding(record3);
@@ -17029,7 +17180,8 @@ function openExecutionJournal(options) {
       if (binding.effects.includes("spend")) {
         return refuse("PERMISSION_DENIED", "a spending action cannot be dispatched directly; preview and confirm the plan", "Preview the action, show its bounded cost and commit the planId the preview answers.");
       }
-      const input = inputDigestOf(record3.input);
+      const digestableInput = record3.inputSchema !== void 0 ? redactWriteOnly(record3.input, record3.inputSchema, writeOnlyKey) : record3.input;
+      const input = inputDigestOf(digestableInput);
       if (!input.ok) return input;
       const grant = record3.grant;
       const grantless = grant === void 0;
@@ -17139,6 +17291,12 @@ function openExecutionJournal(options) {
           if (existing.plan_id !== planId || !sameIdentity(existing, context)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
+          if (digestableInput !== record3.input && existing.input_digest !== input.digest && existing.owner_instance !== journalInstance) {
+            if (existing.state === "failed") {
+              return refuse("PLAN_USED", `the direct operation '${binding.operationId}' already failed before anything was sent, and its writeOnly input cannot be compared in this process`, "Use a distinct authenticated operation id for a new approved operation.");
+            }
+            return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}, and its writeOnly input cannot be compared in this process; nothing ran again`, RECONCILIATION_NEXT);
+          }
           if ((context.policyVersion ?? void 0) !== (existing.policy_version ?? void 0) || (context.maxCostUsdMicros ?? void 0) !== (existing.max_cost_usd_micros ?? void 0) || !sameJson(context.authority ?? {}, parseJson2(existing.authority_json)) || !sameJson(context.targets ?? {}, parseJson2(existing.targets_json)) || context.effects !== void 0 && !sameJson([...context.effects], JSON.parse(existing.effects_json)) || existing.input_digest !== input.digest) {
             return refuse("PLAN_INVALID", "this operation id is already bound to a different input, target, policy or authority", "Use the original approved input and immutable targets, or obtain a distinct operation id for a new operation.");
           }
@@ -17147,7 +17305,7 @@ function openExecutionJournal(options) {
           }
           if (existing.state === "succeeded") {
             if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
-            if (!insertGrant(grant, existing.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            if (!insertGrant(grant, existing.plan_id, "replay", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
             if (existing.result_json === null) {
               return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.");
             }
@@ -17165,7 +17323,7 @@ function openExecutionJournal(options) {
           }
           return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}; do not retry it automatically`, RECONCILIATION_NEXT);
         }
-        if (!insertGrant(grant, planId, "direct", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        if (!insertGrant(grant, planId, "direct", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
         const claimant = randomUUID3();
         const intent = canonicalJson({
           at,
@@ -17229,7 +17387,7 @@ function openExecutionJournal(options) {
     },
     recover(recoveryOptions = {}) {
       const only = recoveryOptions.planId;
-      return transaction(() => {
+      const outcome = transaction(() => {
         const at = recoveryOptions.now ?? now();
         const rows = only === void 0 ? db.prepare("SELECT * FROM executions WHERE state IN ('planned','reserved','executing')").all() : db.prepare("SELECT * FROM executions WHERE plan_id = ?").all(only);
         let expired = 0;
@@ -17258,9 +17416,12 @@ function openExecutionJournal(options) {
         }
         return { expired, reservationsFenced, nonDispatchFailed, uncertain };
       });
+      if (outcome.expired + outcome.reservationsFenced + outcome.nonDispatchFailed + outcome.uncertain > 0) checkpointTruncate();
+      return outcome;
     },
     status(planId, context) {
-      return transaction(() => {
+      let removedContent = false;
+      const outcome = transaction(() => {
         const at = now();
         const row = rowOf(planId);
         if (row === void 0) return refuse("PLAN_INVALID", `there is no execution '${planId}'`, "Check the planId; an unknown or evicted plan is never executable.");
@@ -17270,8 +17431,10 @@ function openExecutionJournal(options) {
         if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this principal, consumer or account may not read this execution", "Use the principal that started the execution.");
         if (row.state === "planned" && row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" });
+          removedContent = true;
         } else if (row.state === "reserved" && row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" });
+          removedContent = true;
         }
         const current = rowOf(planId);
         const restricted = context.revoked === true || !sameAuthority(current, context) || bindingExpired(current, at);
@@ -17299,11 +17462,16 @@ function openExecutionJournal(options) {
           }
         };
       });
+      if (removedContent) checkpointTruncate();
+      return outcome;
     },
     prune(pruneOptions = {}) {
-      return transaction(() => pruneAt(pruneOptions.now ?? now()));
+      const pruned = transaction(() => pruneAt(pruneOptions.now ?? now()));
+      if (pruned.records > 0 || pruned.grants > 0 || pruned.cleared > 0) checkpointTruncate();
+      return { records: pruned.records, grants: pruned.grants };
     },
     close() {
+      checkpointTruncate();
       try {
         db.close();
       } catch {
@@ -17321,6 +17489,7 @@ var init_journal = __esm({
     init_failure();
     init_cost2();
     init_measurement();
+    init_write_only();
     PLAN_TTL_MS = 15 * 6e4;
     PLAN_ID_BYTES = 16;
     PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
@@ -17361,6 +17530,7 @@ CREATE TABLE IF NOT EXISTS executions (
   preview_digest TEXT NOT NULL,
   plan_json TEXT,
   plan_bytes INTEGER NOT NULL DEFAULT 0,
+  has_secret INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL CHECK (state IN ('planned','reserved','executing','succeeded','failed','uncertain')),
   claimant TEXT,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
@@ -18681,10 +18851,12 @@ async function executeAct(host2, request) {
       const checked = bindingFromAuth(authenticated, installed, action2, "preview");
       if (!checked.ok) return { ok: false, failure: checked.failure };
       const plan = publicPreviewOf(outcome2.preview);
+      const actionInputSchema = installed.manifest.actions.find((entry) => entry.id === action2)?.input;
       const recorded = journal.joinPlan({
         ...checked.binding,
         planId: outcome2.preview.planId,
         input: actualInput,
+        ...actionInputSchema === void 0 ? {} : { inputSchema: actionInputSchema },
         plan
       }, { owner: "host" });
       if (!recorded.ok) return { ok: false, failure: refusalToFailure(recorded) };
@@ -19840,7 +20012,117 @@ function guardedExecutionFail(execution, claim2, error2, dispatched) {
     return refusal("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
   }
 }
-function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false) {
+function deletePlanSecret(environment, planId) {
+  const held = environment.planSecrets.get(planId);
+  if (held?.timer !== void 0) clearTimeout(held.timer);
+  environment.planSecrets.delete(planId);
+}
+function clearPlanSecrets(planSecrets) {
+  for (const held of planSecrets.values()) {
+    if (held.timer !== void 0) clearTimeout(held.timer);
+  }
+  planSecrets.clear();
+}
+function sweepExpiredPlanSecrets(environment, at) {
+  for (const [key, held] of environment.planSecrets) {
+    if (held.expiresAt <= at) deletePlanSecret(environment, key);
+  }
+}
+function storePlanSecret(environment, planId, value, expiresAt) {
+  const nowMs = Date.now();
+  sweepExpiredPlanSecrets(environment, nowMs);
+  while (environment.planSecrets.size >= PLAN_SECRET_MAX) {
+    const oldest = environment.planSecrets.keys().next().value;
+    if (oldest === void 0) break;
+    deletePlanSecret(environment, oldest);
+  }
+  const delayMs = Math.max(0, expiresAt - nowMs);
+  const timer = setTimeout(() => {
+    deletePlanSecret(environment, planId);
+  }, delayMs);
+  timer.unref?.();
+  environment.planSecrets.set(planId, { value, expiresAt, timer });
+}
+function extractPlanSecret(answer) {
+  if (answer["secret"] === void 0 || !Object.hasOwn(answer, "secret")) return { answer, hasSecret: false, secret: void 0 };
+  const secret = answer["secret"];
+  const copy = {};
+  for (const [key, held] of Object.entries(answer)) {
+    if (key === "secret") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return { answer: copy, hasSecret: true, secret };
+}
+function collectSecretStrings(value, out) {
+  collectStrings(value, out);
+  out.sort((left, right) => right.length - left.length);
+}
+function collectStrings(value, out) {
+  if (typeof value === "string") {
+    for (const text3 of /* @__PURE__ */ new Set([value, ...value.split(/[\r\n]+/).map((line) => line.trim())])) {
+      if (text3.length >= MIN_SECRET_SEARCH_LENGTH) out.push(text3);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item2 of value) collectStrings(item2, out);
+    return;
+  }
+  if (plain14(value)) {
+    for (const held of Object.values(value)) collectStrings(held, out);
+  }
+}
+function longestFirst(secrets) {
+  return [...secrets].sort((left, right) => right.length - left.length);
+}
+function secretsContainMatch(value, secrets) {
+  if (secrets.length === 0 || value === null || value === void 0) return false;
+  if (Array.isArray(value)) return value.some((item2) => secretsContainMatch(item2, secrets));
+  if (plain14(value)) return Object.entries(value).some(([key, held]) => secretsContainMatch(key, secrets) || secretsContainMatch(held, secrets));
+  const text3 = String(value);
+  return secrets.some((secret) => secret !== "" && text3.includes(secret));
+}
+function previewFieldsWithoutContractWords(value) {
+  if (!plain14(value)) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "method" || key === "trust") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function replaceSecretsInValue(value, secrets, mark = "[redacted]") {
+  if (secrets.length === 0) return value;
+  if (typeof value === "string") {
+    let out = value;
+    for (const secret of longestFirst(secrets)) {
+      if (secret !== "" && out.includes(secret)) out = out.split(secret).join(mark);
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    let changed2 = false;
+    const next = value.map((item2) => {
+      const cleaned = replaceSecretsInValue(item2, secrets, mark);
+      if (cleaned !== item2) changed2 = true;
+      return cleaned;
+    });
+    return changed2 ? next : value;
+  }
+  if (!plain14(value)) return value;
+  let changed = false;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    const cleaned = replaceSecretsInValue(held, secrets, mark);
+    const base = replaceSecretsInValue(key, secrets, mark);
+    if (cleaned !== held || base !== key) changed = true;
+    let name = base;
+    for (let index = 2; name !== key && (Object.hasOwn(copy, name) || Object.hasOwn(value, name)); index += 1) name = `${base} ${index}`;
+    Object.defineProperty(copy, name, { value: cleaned, enumerable: true, configurable: true, writable: true });
+  }
+  return changed ? copy : value;
+}
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map()) {
   return {
     name: manifest.plugin.name,
     manifest,
@@ -19863,7 +20145,8 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     consecutiveInputInvalid: /* @__PURE__ */ new Map(),
     freshAsks: /* @__PURE__ */ new Set(),
     freshAskScopes: /* @__PURE__ */ new Map(),
-    grantedCalls: /* @__PURE__ */ new Set()
+    grantedCalls: /* @__PURE__ */ new Set(),
+    planSecrets
   };
 }
 function freshAskScopeKey(sessionID, action2, resources) {
@@ -20144,6 +20427,19 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     const binding = bindingFor(environment, entry, resolved2.alias, authorization, host2);
     const plan = environment.execution.reserve(planId, binding);
     if (!plan.ok) throw new RegisterError(refusedFromExecution(plan));
+    const hasSecret = typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(planId);
+    if (!plan.reservation.replay && hasSecret) {
+      sweepExpiredPlanSecrets(environment, Date.now());
+      if (!environment.planSecrets.has(planId)) {
+        try {
+          environment.execution.release(plan.reservation);
+        } catch {
+        }
+        throw new RegisterError(
+          refusal("PLAN_INVALID", `the plan '${planId}' carries an in-process secret that is no longer available`, "Preview again.")
+        );
+      }
+    }
     return {
       input,
       executionInput,
@@ -20172,6 +20468,48 @@ function normalizeOutput(entry, value) {
     return JSON.parse(text3);
   } catch {
     throw schemaViolationRefusal(`${entry.name} answered a value JSON cannot carry`);
+  }
+}
+function withoutSecrets(error2, secrets) {
+  if (secrets.length === 0) return error2;
+  const clean = (value) => replaceSecretsInValue(value, secrets, "redacted");
+  if (error2 instanceof RegisterError) {
+    const own2 = error2.refusal;
+    const cleaned = clean({ what: own2.what, next: own2.next, account: own2.account, shortfall: own2.shortfall });
+    if (!secretsContainMatch({ what: own2.what, next: own2.next, account: own2.account, shortfall: own2.shortfall }, secrets)) return error2;
+    const copy = new RegisterError(
+      refusal(
+        own2.code,
+        cleaned.what,
+        cleaned.next,
+        cleaned.account === void 0 && cleaned.shortfall === void 0 ? void 0 : {
+          ...cleaned.account === void 0 ? {} : { account: cleaned.account },
+          ...cleaned.shortfall === void 0 ? {} : { shortfall: cleaned.shortfall }
+        }
+      )
+    );
+    if (validationRefusals.has(error2)) validationRefusals.add(copy);
+    return copy;
+  }
+  if (typeof error2 === "string") return clean(error2);
+  if (typeof error2 !== "object" || error2 === null) return error2;
+  try {
+    const record3 = error2;
+    const fieldsOf = (held) => {
+      const kept = {};
+      for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean(held[key]);
+      const rawShortfall = held["shortfall"];
+      if (plain14(rawShortfall) && typeof rawShortfall["what"] === "string") {
+        const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) });
+        if (shortfall !== void 0) kept["shortfall"] = clean(shortfall);
+      }
+      return kept;
+    };
+    const message = typeof record3["message"] === "string" ? record3["message"] : String(error2);
+    const data = record3["data"];
+    return Object.assign(new Error(clean(message)), fieldsOf(record3), plain14(data) ? { data: fieldsOf(data) } : {});
+  } catch {
+    return new Error("the handler failed with an error that cannot be read");
   }
 }
 function schemaViolationRefusal(what) {
@@ -20263,14 +20601,6 @@ function postDispatchFailure2(entry, error2, secret, completed) {
     RECONCILIATION_NEXT
   );
 }
-function containsSecretValue(value, secret) {
-  if (secret === "") return false;
-  try {
-    return JSON.stringify(value)?.includes(secret) ?? false;
-  } catch {
-    return false;
-  }
-}
 function attributionSatisfied(principal) {
   if (principal === void 0) return false;
   if (principal.onBehalfOf !== void 0 && principal.onBehalfOf !== null && principal.onBehalfOf.id.trim() !== "") return true;
@@ -20347,7 +20677,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."));
     if (binding.operationId === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
-    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, grant: grantClaims });
+    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input, grant: grantClaims });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
@@ -20357,13 +20687,31 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
   } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
-    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input });
+    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
     }
     claim2 = begun.claim;
     statusHandle = begun.claim.planId;
+  }
+  let planSecretForCommit;
+  const secretStrings = [];
+  const planSecretStrings = [];
+  if (resolvedCredential !== void 0 && resolvedCredential.secret !== "") secretStrings.push(resolvedCredential.secret);
+  if (entry.item.commits !== void 0 && prepared.planId !== void 0 && claim2 !== void 0 && typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(prepared.planId)) {
+    sweepExpiredPlanSecrets(environment, Date.now());
+    const held = environment.planSecrets.get(prepared.planId);
+    deletePlanSecret(environment, prepared.planId);
+    if (held === void 0) {
+      const failedClaim = claim2;
+      claim2 = void 0;
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: "PLAN_INVALID", what: "the plan's in-process secret is no longer available", next: "Preview again." }, false);
+      throw new RegisterError(persistence ?? refusal("PLAN_INVALID", `the plan '${prepared.planId}' carries an in-process secret that is no longer available`, "Preview again."));
+    }
+    planSecretForCommit = { value: structuredClone(held.value) };
+    collectSecretStrings(held.value, planSecretStrings);
+    collectSecretStrings(held.value, secretStrings);
   }
   if (claim2 !== void 0) {
     let began;
@@ -20402,6 +20750,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       ...call,
       account: prepared.account,
       ...prepared.plan === void 0 ? {} : { plan: prepared.plan },
+      ...planSecretForCommit === void 0 ? {} : { secret: planSecretForCommit.value },
       ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
       ...resolvedCredential === void 0 ? {} : { credential: resolvedCredential },
       bus: bus(),
@@ -20438,32 +20787,64 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
-    const checkedValue = checkedOutput(
-      entry,
-      await runWithMethodAllowance(
-        {
-          plugin: environment.name,
-          method: entry.name,
-          methodClass: entry.item.class,
-          asked: options?.asked === true,
-          sessionID: call.sessionID,
-          agent: call.agent,
-          messageID: call.messageID
-        },
-        () => entry.handler.run(prepared.input, handlerCall)
-      )
+    const rawResult = await runWithMethodAllowance(
+      {
+        plugin: environment.name,
+        method: entry.name,
+        methodClass: entry.item.class,
+        asked: options?.asked === true,
+        sessionID: call.sessionID,
+        agent: call.agent,
+        messageID: call.messageID
+      },
+      () => entry.handler.run(prepared.input, handlerCall)
     );
-    const value = publicResult(checkedValue);
-    if (resolvedCredential !== void 0 && containsSecretValue(value, resolvedCredential.secret)) {
+    let previewSecret = { hasSecret: false, value: void 0 };
+    let resultToValidate = rawResult;
+    if (entry.item.plans === true && plain14(rawResult)) {
+      const extracted = extractPlanSecret(rawResult);
+      resultToValidate = extracted.answer;
+      if (extracted.hasSecret) {
+        collectSecretStrings(extracted.secret, planSecretStrings);
+        collectSecretStrings(extracted.secret, secretStrings);
+        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
+      }
+    }
+    const checkedValue = checkedOutput(entry, resultToValidate);
+    const rawPublic = publicResult(checkedValue);
+    if (resolvedCredential !== void 0 && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);
     }
+    if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
+    }
+    const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
+    const value = entry.item.plans === true && plain14(rawPublic) && plain14(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;
     if (entry.item.plans === true) {
       const answer = value;
       const binding = prepared.executionBinding;
       if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running previews."));
-      const recorded = environment.execution.recordPlan({ ...binding, input: prepared.input, plan: answer });
+      if (previewSecret.hasSecret && typeof environment.execution.planHasSecret !== "function") {
+        throw new RegisterError(
+          refusal(
+            "UNAVAILABLE",
+            `${environment.name}.${entry.name} returned a preview secret, but the installed execution journal does not support in-memory preview secrets`,
+            "Upgrade the host's plugin-contract to v0.0.0-beta.2 or remove secret from the preview answer."
+          )
+        );
+      }
+      const recorded = environment.execution.recordPlan({
+        ...binding,
+        input: prepared.executionInput ?? prepared.input,
+        inputSchema: entry.input,
+        plan: answer,
+        ...previewSecret.hasSecret ? { hasSecret: true } : {}
+      });
       if (!recorded.ok) {
         throw new RegisterError(refusedFromExecution(recorded));
+      }
+      if (previewSecret.hasSecret) {
+        storePlanSecret(environment, recorded.planId, previewSecret.value, recorded.expiresAt);
       }
       if (claim2 !== void 0) {
         const completedClaim = claim2;
@@ -20504,7 +20885,8 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       }
     }
     return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
-  } catch (error2) {
+  } catch (thrown) {
+    const error2 = withoutSecrets(thrown, secretStrings);
     if (claim2 !== void 0) {
       const failedClaim = claim2;
       claim2 = void 0;
@@ -20513,7 +20895,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       throw new RegisterError(persistence ?? uncertain);
     }
     const safeFailure = failureOf(entry, error2, resolvedCredential?.secret);
-    if (error2 instanceof RegisterError && resolvedCredential === void 0) throw error2;
+    if (error2 instanceof RegisterError && secretStrings.length === 0) throw error2;
     throw new RegisterError(safeFailure);
   }
 }
@@ -20530,7 +20912,7 @@ function toolCall(context, door, trace) {
     ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
   };
 }
-var plain14, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS;
+var plain14, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS;
 var init_invoke = __esm({
   "src/register/invoke.ts"() {
     "use strict";
@@ -20545,11 +20927,14 @@ var init_invoke = __esm({
     init_cost2();
     init_measurement();
     init_failure();
+    init_shortfall();
     init_errors3();
     init_handlers();
     init_validate2();
     init_method_allowance();
     plain14 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    PLAN_SECRET_MAX = 1e3;
+    MIN_SECRET_SEARCH_LENGTH = 8;
     INPUT_INVALID_TRACK_LIMIT = 1e3;
     validationRefusals = /* @__PURE__ */ new WeakSet();
     PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"];
@@ -21830,7 +22215,7 @@ function buildModel(manifest, accounts, options) {
       if (typeof classified === "string" && METHOD_CLASSES.includes(classified)) {
         cls = classified;
         classOverridden = true;
-      } else if (isRecord2(classified)) {
+      } else if (isRecord3(classified)) {
         if (typeof classified["class"] === "string" && METHOD_CLASSES.includes(classified["class"])) {
           cls = classified["class"];
           classOverridden = true;
@@ -21882,8 +22267,8 @@ function annotateForcedMetadata(event, spending) {
     metadata["required"] = true;
     if (spending) metadata["cost"] = "price unknown";
     if (metadata["input"] === void 0) metadata["input"] = {};
-    else if (!isRecord2(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
-      metadata["input"] = permissionInputSummary(isRecord2(metadata["input"]) ? metadata["input"] : {});
+    else if (!isRecord3(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
+      metadata["input"] = permissionInputSummary(isRecord3(metadata["input"]) ? metadata["input"] : {});
     }
   } catch {
   }
@@ -21916,7 +22301,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.message = `${model.plugin} declares the MCP tool ${row.tool} denied. No allow rule can run it.`;
       return;
     }
-    const input = isRecord2(event.metadata?.["input"]) ? event.metadata["input"] : {};
+    const input = isRecord3(event.metadata?.["input"]) ? event.metadata["input"] : {};
     const decision = wrapped.getStore() ?? model.decision(matched, input);
     if (decision.denied) {
       event.effect = "deny";
@@ -21959,7 +22344,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
         metadata: {
           required: true,
           ...spending ? { cost: "price unknown" } : {},
-          input: permissionInputSummary(isRecord2(input) ? input : {})
+          input: permissionInputSummary(isRecord3(input) ? input : {})
         },
         ...call.messageID === void 0 || call.id === void 0 ? {} : { source: { type: "tool", messageID: call.messageID, id: call.id } }
       });
@@ -22007,7 +22392,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
     }
   };
 }
-var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord2, stripMcp, cleanSentence, SHARED_ALLOWANCES, isAllowance;
+var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord3, stripMcp, cleanSentence, SHARED_ALLOWANCES, isAllowance;
 var init_mcp_guard = __esm({
   "src/register/mcp-guard.ts"() {
     "use strict";
@@ -22018,7 +22403,7 @@ var init_mcp_guard = __esm({
     STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
     RESOURCES = ["*"];
     UNDECLARED_ITEM = { class: "write", accounts: "none" };
-    isRecord2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
     cleanSentence = (value) => value.trim().replace(/[.\s]+$/, "");
     SHARED_ALLOWANCES = /* @__PURE__ */ Symbol.for("opencode.plugin-contract.mcp-allowances");
@@ -22186,8 +22571,8 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
           ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
           ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
         });
-        if (wiring.execution?.recover !== false) journal.recover();
         journal.prune();
+        if (wiring.execution?.recover !== false) journal.recover();
         ownsJournal = true;
       } catch (openError) {
         journal?.close();
@@ -22210,7 +22595,9 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   if (journal === void 0) throw new Error(`OPTIONS_INVALID: ${name} could not open its execution journal. Next step: pass a durable execution path.`);
   const executionJournal = journal;
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
+  const planSecrets = /* @__PURE__ */ new Map();
   return withCleanup([() => {
+    clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
   }, () => access.dispose()], async () => {
@@ -22233,7 +22620,8 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
       executionPackage,
       hostExecution,
       hostCapability?.authenticateInvocation,
-      localMachine
+      localMachine,
+      planSecrets
     );
     let bus;
     const writer = () => bus;
@@ -22257,6 +22645,7 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
             await rpc.dispose().catch(() => void 0);
             await tools.dispose().catch(() => void 0);
             await access.dispose().catch(() => void 0);
+            clearPlanSecrets(planSecrets);
             closeJournal();
           }
         };

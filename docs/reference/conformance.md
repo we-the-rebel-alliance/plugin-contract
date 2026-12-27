@@ -240,7 +240,7 @@ const report = await runConformance(pluginDir, {
   programmatic adapter fails with `T1.synthetic-fixture` and a next step; an accounts plugin with empty aliases/options
   fails `T1.accounts` instead of silently probing a default.
 
-The synthetic fixture's `2.7.0` refusal and mock MCP results still run inside the embedded 2.6.7 SDK host. Raw MCP
+The synthetic fixture's `2.7.0` check (starting with untested status) and mock MCP results still run inside the embedded 2.6.7 SDK host. Raw MCP
 mutation checks use the actual host permission rule evaluation (`ctx.permission.assert` against agent/session rules),
 never a manifest lookup that manufactures a denial, and no declared raw tool or backend tool is skipped. They do not
 prove a stock OpenCode binary, a vendor MCP server, a real provider or a cold installed package; keep those proofs
@@ -457,9 +457,9 @@ and fails when a block is missing or differs from the manifest.
 
 | Export | Does |
 |---|---|
-| `runConformance` | everything `plugin-kit conformance` runs: T0, the declaration and options, every recording, T1, and the unsupported host |
+| `runConformance` | everything `plugin-kit conformance` runs: T0, the declaration and options, every recording, T1, and the untested host |
 | `t0` | the static gate over the installed package on disk |
-| `t1` | one host: load, doors, permissions, Code Mode, events, the RPC confirmation, effects/asks/denied/MCP checks with a trusted fixture, the catalogue test and the simulated unsupported-host refusal |
+| `t1` | one host: load, doors, permissions, Code Mode, events, the RPC confirmation, effects/asks/denied/MCP checks with a trusted fixture, the catalogue test and the simulated untested-host check |
 | `renderGeneratedDocs` | the generated sections `plugin-kit docs` writes and T0 compares |
 | `syntheticProviderFixture`, `isTrustedSyntheticFixture` | create and identify the trusted, typed programmatic synthetic provider fixture |
 | `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition` | the synthetic provider fixture's spec and measurement types |
