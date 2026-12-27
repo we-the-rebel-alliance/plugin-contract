@@ -488,7 +488,7 @@ function reasonOf(status) {
   if (status.state === "ready") return void 0;
   const reason = redactReason(status.reason);
   if (reason === "No reason was given.") return void 0;
-  return secretKinds(reason).length > 0 ? "redacted" : reason;
+  return reason.includes("[redacted]") || secretKinds(reason).length > 0 ? "redacted" : reason;
 }
 function eventNameOf(previous, state) {
   if (state === "ready") return previous === "ready" ? void 0 : "account.signed_in";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { redactReason } from "../src/accounts/status.ts"
@@ -262,9 +262,11 @@ describe("bounded scans, validator limits and redaction", () => {
     const root = mkdtempSync(join(tmpdir(), "plugin-contract-journal-bounds-"))
     try {
       const dir = join(root, "data")
-      mkdirSync(dir, { recursive: true, mode: 0o755 })
+      mkdirSync(dir, { recursive: true })
+      if (process.platform !== "win32") chmodSync(dir, 0o755)
       const dbPath = join(dir, "execution.sqlite")
-      writeFileSync(dbPath, "", { mode: 0o644 })
+      writeFileSync(dbPath, "")
+      if (process.platform !== "win32") chmodSync(dbPath, 0o644)
       let clock = 1_800_000_000_000
       const journal = openExecutionJournal({ path: dbPath, now: () => clock, resultMaxBytes: 512 })
       try {

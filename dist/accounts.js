@@ -18,7 +18,7 @@ import {
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-TWMVGE43.js";
+} from "./chunks/chunk-5VALBRFD.js";
 import "./chunks/chunk-2M7XDFII.js";
 import "./chunks/chunk-G6DFIJBS.js";
 import "./chunks/chunk-PO4DLAJG.js";
