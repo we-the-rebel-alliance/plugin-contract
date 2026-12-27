@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-3YFYAOMJ.js";
+} from "./chunks/chunk-XKTWQVCJ.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-WFMEV7WC.js";
+} from "./chunks/chunk-SLDBQ4WQ.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,25 +34,26 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-3Z4ZRPOH.js";
+} from "./chunks/chunk-XO2Y56Z2.js";
 import {
   verifyGrantProof
 } from "./chunks/chunk-PITCKJUR.js";
 import "./chunks/chunk-AS3TAH7Y.js";
-import "./chunks/chunk-KYG4TSYY.js";
+import "./chunks/chunk-VMQKQNL6.js";
 import "./chunks/chunk-HAX3YB7T.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-N6PWLDER.js";
+} from "./chunks/chunk-KEC3T2QB.js";
 import "./chunks/chunk-EYCYVCME.js";
 import {
   applyAccess,
   evaluate,
   unguardedAgents
-} from "./chunks/chunk-F7EV5MQK.js";
+} from "./chunks/chunk-747MDYGM.js";
 import {
   SHORTFALL_FIXES,
+  accountsOf,
   assertHost,
   createQuietSurface,
   defaultEventLogPath,
@@ -68,34 +69,29 @@ import {
   resolveAccount,
   serverOf,
   toolAction
-} from "./chunks/chunk-SS4GNDBE.js";
+} from "./chunks/chunk-KS4AETGX.js";
 import {
   createEvent,
   createEventLog
 } from "./chunks/chunk-VN2GTSED.js";
-import {
-  accountsOf
-} from "./chunks/chunk-QMJGTXUG.js";
 import {
   MANIFEST_SCHEMA
 } from "./chunks/chunk-IY5Z5NIB.js";
 import "./chunks/chunk-5OYT5IZB.js";
 import "./chunks/chunk-ENQJDCAG.js";
 import {
+  DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-GXCQACDN.js";
+} from "./chunks/chunk-OSPN7BJT.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
 } from "./chunks/chunk-DFYMWDTB.js";
-import {
-  DEFAULT_ALIAS
-} from "./chunks/chunk-K73L7NWF.js";
 import "./chunks/chunk-KDSCXSZF.js";
 import "./chunks/chunk-KW6MTGPI.js";
 import {
@@ -3472,7 +3468,11 @@ async function register(context, manifest, handlers, wiring = {}) {
 }
 function createLazyExecutionJournal(open, meta) {
   let inner;
+  let closed = false;
   const ensure = () => {
+    if (closed) {
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.");
+    }
     if (inner === void 0) inner = open();
     return inner;
   };
@@ -3510,6 +3510,7 @@ function createLazyExecutionJournal(open, meta) {
     status: (planId, context) => ensure().status(planId, context),
     prune: (options) => ensure().prune(options),
     close() {
+      closed = true;
       if (inner !== void 0) {
         inner.close();
         inner = void 0;
@@ -3613,11 +3614,11 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   const executionJournal = journal;
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
   const planSecrets = /* @__PURE__ */ new Map();
-  return withCleanup([() => {
+  return withCleanup([() => access.dispose(), () => mcpGuard.dispose(), () => {
     clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
-  }, () => mcpGuard.dispose(), () => access.dispose()], async () => {
+  }], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
     const toolList = context.tool.list;
     const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);

@@ -1,6 +1,9 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 import {
+  ACCOUNTS_ADD_SCHEMA,
+  ACCOUNTS_REMOVE_SCHEMA,
   ACCOUNT_STATES,
+  DYNAMIC_ACCOUNTS_STORAGE_KEY,
   IDENTITY_MAX,
   NO_ACCOUNTS,
   OAUTH_CLIENT_OPTIONS_SCHEMA,
@@ -9,37 +12,28 @@ import {
   STATUS_SCHEMA,
   accountStatus,
   accountStatuses,
+  accountsOf,
   aliasesSentence,
   createAccountTelemetry,
+  createDynamicAccountsManager,
   createQuietSurface,
+  disableMcpConfig,
+  hasAccount,
   hasConnectedAccount,
+  loadDynamicAccounts,
+  localIdentity,
   oauthClientOptions,
   openCodeOAuthConfig,
   redactReason,
+  registerAccounts,
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-SS4GNDBE.js";
+} from "./chunks/chunk-KS4AETGX.js";
 import "./chunks/chunk-VN2GTSED.js";
-import {
-  ACCOUNTS_ADD_SCHEMA,
-  ACCOUNTS_REMOVE_SCHEMA,
-  DYNAMIC_ACCOUNTS_STORAGE_KEY,
-  accountsOf,
-  createDynamicAccountsManager,
-  disableMcpConfig,
-  hasAccount,
-  loadDynamicAccounts,
-  localIdentity,
-  registerAccounts
-} from "./chunks/chunk-QMJGTXUG.js";
 import "./chunks/chunk-IY5Z5NIB.js";
 import "./chunks/chunk-5OYT5IZB.js";
 import "./chunks/chunk-ENQJDCAG.js";
-import {
-  resolveCredential
-} from "./chunks/chunk-GXCQACDN.js";
-import "./chunks/chunk-DFYMWDTB.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
@@ -47,8 +41,10 @@ import {
   accountName,
   aliasProblem,
   generateAccountAlias,
-  isAlias
-} from "./chunks/chunk-K73L7NWF.js";
+  isAlias,
+  resolveCredential
+} from "./chunks/chunk-OSPN7BJT.js";
+import "./chunks/chunk-DFYMWDTB.js";
 import "./chunks/chunk-KDSCXSZF.js";
 import "./chunks/chunk-KW6MTGPI.js";
 import "./chunks/chunk-TLI6LSYJ.js";

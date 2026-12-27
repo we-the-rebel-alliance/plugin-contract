@@ -259,7 +259,11 @@ function createLazyExecutionJournal(
   meta: { readonly path: string; readonly workerId: string; readonly now?: (() => number) | undefined },
 ): ExecutionJournal {
   let inner: ExecutionJournal | undefined
+  let closed = false
   const ensure = (): ExecutionJournal => {
+    if (closed) {
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.")
+    }
     if (inner === undefined) inner = open()
     return inner
   }
@@ -297,6 +301,7 @@ function createLazyExecutionJournal(
     status: (planId, context) => ensure().status(planId, context),
     prune: (options) => ensure().prune(options),
     close() {
+      closed = true
       if (inner !== undefined) {
         inner.close()
         inner = undefined
@@ -413,7 +418,7 @@ async function registerWithCapability(
   const executionJournal = journal
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name
   const planSecrets = new Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }>()
-  return withCleanup([() => { clearPlanSecrets(planSecrets); closeJournal(); return Promise.resolve() }, () => mcpGuard.dispose(), () => access.dispose()], async () => {
+  return withCleanup([() => access.dispose(), () => mcpGuard.dispose(), () => { clearPlanSecrets(planSecrets); closeJournal(); return Promise.resolve() }], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry)
     const toolList = context.tool.list
     const hostTools = toolList === undefined ? undefined : () => toolList.call(context.tool)

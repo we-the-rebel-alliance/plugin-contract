@@ -1,14 +1,12 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 import {
   accessLevel,
+  accountsOf,
   aliasesFrom,
   rulesFor,
   serverOf,
   toolAction
-} from "./chunk-SS4GNDBE.js";
-import {
-  accountsOf
-} from "./chunk-QMJGTXUG.js";
+} from "./chunk-KS4AETGX.js";
 import {
   findMethod
 } from "./chunk-IY5Z5NIB.js";

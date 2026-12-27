@@ -436,28 +436,34 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
     let reloads = 0
     let attempts = 0
     const activeHandles = new Set<string>()
+    const mcpTransforms = new Map<string, (ed: unknown) => void>()
+    const runMcpEditor = (cb: (ed: unknown) => void) => {
+      cb({
+        set(name: string, cfg: Record<string, unknown>) {
+          mcpConfigs.push({ name, disabled: cfg["disabled"] === true })
+          timeline.push(`mcp.set:${name}:disabled=${cfg["disabled"] === true}`)
+        },
+        remove(name: string) {
+          timeline.push(`mcp.remove:${name}`)
+        },
+      })
+    }
     const fakeCtx: LazyEntryContext = {
       app: { version: "2.6.7" },
       options: {},
       storage: { async get() { return undefined } },
       mcp: {
         async transform(cb) {
-          cb({
-            set(name: string, cfg: Record<string, unknown>) {
-              mcpConfigs.push({ name, disabled: cfg["disabled"] === true })
-              timeline.push(`mcp.set:${name}:disabled=${cfg["disabled"] === true}`)
-            },
-            remove(name: string) {
-              timeline.push(`mcp.remove:${name}`)
-            },
-          })
           const id = `mcp-${Math.random()}`
+          mcpTransforms.set(id, cb)
+          runMcpEditor(cb)
           activeHandles.add(id)
-          return { dispose() { activeHandles.delete(id); timeline.push("dispose:mcp") } }
+          return { dispose() { mcpTransforms.delete(id); activeHandles.delete(id); timeline.push("dispose:mcp") } }
         },
         async reload() {
           reloads += 1
           timeline.push("mcp.reload")
+          for (const cb of mcpTransforms.values()) runMcpEditor(cb)
         },
       },
       agent: {
@@ -577,16 +583,20 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
       const mod = await import(pathToFileURL(join(dir, "index.js")).href)
       const log: string[] = []
       let reloads = 0
+      const stubMcpTransforms = new Map<string, (ed: unknown) => void>()
+      const runStubMcp = (cb: (ed: unknown) => void) => cb({ set(n: string, cfg: Record<string, unknown>) { log.push(`mcp:${n}:${cfg["disabled"] === true}`) } })
       const fakeCtx: LazyEntryContext = {
         app: { version: "2.6.7" },
         options: {},
         storage: { async get() { return undefined } },
         mcp: {
           async transform(cb) {
-            cb({ set(n: string, cfg: Record<string, unknown>) { log.push(`mcp:${n}:${cfg["disabled"] === true}`) } })
-            return { dispose() { log.push("dispose:mcp") } }
+            const id = `m-${Math.random()}`
+            stubMcpTransforms.set(id, cb)
+            runStubMcp(cb)
+            return { dispose() { stubMcpTransforms.delete(id); log.push("dispose:mcp") } }
           },
-          async reload() { reloads += 1; log.push("reload") },
+          async reload() { reloads += 1; log.push("reload"); for (const cb of stubMcpTransforms.values()) runStubMcp(cb) },
         },
         agent: { async transform() { log.push("agent"); return { dispose() { log.push("dispose:agent") } } } },
         permission: { async hook() { log.push("perm"); return { dispose() { log.push("dispose:perm") } } } },
@@ -689,5 +699,260 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  test("review fixes: enabled:false not replayed, no stale snapshot, disposed mid-finalizeMcp rolls back, stub rejects bad envelopes and pluginEntry", async () => {
+    // 1. pluginEntry rejects traversal and URL schemes.
+    assert.throws(
+      () =>
+        buildLazyStubSource({
+          name: "x",
+          title: "X",
+          version: "0.0.0-beta.5",
+          hostRange: ">=2.5.1 <3.0.0",
+          testedHosts: ["2.6.7"],
+          via: "mcp",
+          pluginEntry: "../escape.js",
+        }),
+      /OPTIONS_INVALID/,
+    )
+    assert.throws(
+      () =>
+        buildLazyStubSource({
+          name: "x",
+          title: "X",
+          version: "0.0.0-beta.5",
+          hostRange: ">=2.5.1 <3.0.0",
+          testedHosts: ["2.6.7"],
+          via: "mcp",
+          pluginEntry: "https://evil.example/p.js",
+        }),
+      /OPTIONS_INVALID/,
+    )
+
+    // 2. accountsRpc: false omits accounts_add and accounts_remove.
+    const fakeNoAcct = fakeLazyContext()
+    const noAcctEntry = createLazyEntry(
+      {
+        name: "staticonly",
+        title: "StaticOnly",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        accountsRpc: false,
+        mcpUrl: "https://mcp.static.invalid/mcp",
+      },
+      async () => ({ id: "staticonly", setup() {} }),
+    )
+    await noAcctEntry.setup(fakeNoAcct.ctx)
+    assert.equal(fakeNoAcct.getRpc()["accounts_add"], undefined)
+    assert.equal(fakeNoAcct.getRpc()["accounts_remove"], undefined)
+
+    // 3. enabled:false never triggers pending live reload, and dynamic removal on later reload sticks (no stale snapshot).
+    let dynamicOn = true
+    let reloads = 0
+    const transforms = new Map<string, (ed: unknown) => void>()
+    const seen = new Map<string, Record<string, unknown>>()
+    const runTransforms = () => {
+      seen.clear()
+      const ed = {
+        set(n: string, c: Record<string, unknown>) { seen.set(n, c) },
+        remove(n: string) { seen.delete(n) },
+      }
+      for (const cb of transforms.values()) cb(ed)
+    }
+    let mcpReloadGate: (() => void) | undefined
+    const ctx: LazyEntryContext = {
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: {
+        async transform(cb) {
+          const id = `t-${Math.random()}`
+          transforms.set(id, cb)
+          runTransforms()
+          return { dispose() { transforms.delete(id) } }
+        },
+        async reload() {
+          reloads += 1
+          runTransforms()
+          if (mcpReloadGate) await new Promise<void>((r) => { mcpReloadGate = r })
+        },
+      },
+      integration: {
+        async transform() { return { dispose() {} } },
+        async list() { return { data: [{ id: "mcp_demo", name: "demo" }] } },
+        connection: { async active() { return { id: "mcp_demo" } } },
+      },
+      rpc: { async register() { return { dispose() {} } } },
+    }
+
+    const entry = createLazyEntry(
+      {
+        name: "demo",
+        title: "Demo",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.demo.invalid/mcp",
+      },
+      async () => ({
+        id: "demo",
+        async setup(raw) {
+          const c = raw as LazyEntryContext
+          await c.mcp!.transform((ed) => {
+            const e = ed as { set(n: string, cfg: Record<string, unknown>): void; remove(n: string): void }
+            e.set("demo-off", { type: "remote", url: "https://mcp.off.invalid/mcp", enabled: false })
+            if (dynamicOn) e.set("demo", { type: "remote", url: "https://mcp.demo.invalid/mcp" })
+            else e.remove("demo")
+          })
+          return () => {}
+        },
+      }),
+    )
+    const stop = await entry.setup(ctx)
+    assert.equal(reloads, 1)
+    assert.equal(seen.get("demo")?.["disabled"], undefined, "live demo enabled after setup returns")
+    assert.equal(transforms.size, 1, "no extra persistent wake-time snapshot transform left registered")
+    dynamicOn = false
+    await ctx.mcp!.reload!()
+    assert.equal(seen.has("demo"), false, "later removal must stick without being resurrected by stale snapshot")
+    if (typeof stop === "function") await stop()
+
+    // 4. Malformed envelope rejected without waking plugin.
+    let loads = 0
+    const fakeBad = fakeLazyContext()
+    const badEntry = createLazyEntry(
+      {
+        name: "guard",
+        title: "Guard",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.guard.invalid/mcp",
+      },
+      async () => {
+        loads += 1
+        return { id: "guard", setup() {} }
+      },
+    )
+    await badEntry.setup(fakeBad.ctx)
+    const badAdd = fakeBad.getRpc()["accounts_add"] as (input: unknown) => Promise<unknown>
+    await assert.rejects(() => badAdd({ sessionID: "", input: {} }), /INPUT_INVALID/)
+    await assert.rejects(() => badAdd({ sessionID: "s1", input: "nope" }), /INPUT_INVALID/)
+    assert.equal(loads, 0, "malformed envelope must never wake sleeping plugin")
+
+    // 5. enabled:false alone causes zero live reloads.
+    let offReloads = 0
+    const offTransforms = new Map<string, (ed: unknown) => void>()
+    const offSeen: Record<string, unknown>[] = []
+    const offCtx: LazyEntryContext = {
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: {
+        async transform(cb) {
+          const id = `o-${Math.random()}`
+          offTransforms.set(id, cb)
+          cb({ set(_n: string, c: Record<string, unknown>) { offSeen.push(c) } })
+          return { dispose() { offTransforms.delete(id) } }
+        },
+        async reload() { offReloads += 1 },
+      },
+      integration: {
+        async transform() { return { dispose() {} } },
+        async list() { return { data: [{ id: "mcp_off", name: "off" }] } },
+        connection: { async active() { return { id: "mcp_off" } } },
+      },
+      rpc: { async register() { return { dispose() {} } } },
+    }
+    const offEntry = createLazyEntry(
+      { name: "off", title: "Off", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "mcp" },
+      async () => ({
+        id: "off",
+        async setup(raw) {
+          await (raw as LazyEntryContext).mcp!.transform((ed) => {
+            ;(ed as { set(n: string, c: Record<string, unknown>): void }).set("off", { type: "remote", url: "https://x", enabled: false })
+          })
+        },
+      }),
+    )
+    await offEntry.setup(offCtx)
+    assert.equal(offReloads, 0, "enabled:false config must not trigger live mcp.reload")
+    assert.equal(offSeen[0]?.["disabled"], true, "enabled:false config rewritten to disabled:true")
+    assert.equal(offSeen[0]?.["enabled"], undefined, "enabled:false stripped")
+
+    // 6. dispose() called while finalizeMcp() is awaiting mcp.reload() rolls back registered handles.
+    let finishReload!: () => void
+    let wakeRollbackDisposed = 0
+    const midCtx: LazyEntryContext = {
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: {
+        async transform(cb) {
+          cb({ set() {} })
+          return { dispose() { wakeRollbackDisposed += 1 } }
+        },
+        async reload() {
+          await new Promise<void>((r) => { finishReload = r })
+        },
+      },
+      integration: {
+        async transform() { return { dispose() {} } },
+        async list() { return { data: [] } },
+        connection: { async active() { return undefined } },
+      },
+      rpc: {
+        async register(def, handlers) {
+          const id = (def as { id?: string }).id
+          if (id === "mid" && "accounts_add" in handlers) {
+            midAdd = handlers["accounts_add"] as (i: unknown) => Promise<unknown>
+          }
+          return { dispose() { wakeRollbackDisposed += 1 } }
+        },
+      },
+    }
+    let midAdd: ((i: unknown) => Promise<unknown>) | undefined
+    const midEntry = createLazyEntry(
+      { name: "mid", title: "Mid", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "mcp" },
+      async () => ({
+        id: "mid",
+        async setup(raw) {
+          const c = raw as LazyEntryContext
+          await c.mcp!.transform((ed) => { ;(ed as { set(n: string, v: Record<string, unknown>): void }).set("mid", { type: "remote", url: "https://x" }) })
+          await c.rpc!.register({ id: "mid", methods: {}, events: {} }, { accounts_add: async () => ({ ok: true }) })
+        },
+      }),
+    )
+    const midStop = (await midEntry.setup(midCtx)) as () => Promise<void>
+    const wakeCall = midAdd!({ sessionID: "s1", input: {} })
+    while (!finishReload) await new Promise((r) => setTimeout(r, 5))
+    await midStop()
+    finishReload()
+    await assert.rejects(() => wakeCall, /UNAVAILABLE: mid is disposed/)
+    assert.equal(wakeRollbackDisposed >= 3, true, `expected stub + wake handles rolled back, got ${wakeRollbackDisposed}`)
+
+    // Ensure a late wake() via authorize after dispose does not call real.setup.
+    let lateSetup = 0
+    let releaseLoad!: () => void
+    const lateCtx = fakeLazyContext()
+    const lateEntry = createLazyEntry(
+      { name: "late", title: "Late", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "integration" },
+      async () => {
+        await new Promise<void>((r) => { releaseLoad = r })
+        return { id: "late", setup() { lateSetup += 1 } }
+      },
+    )
+    const lateStop = (await lateEntry.setup(lateCtx.ctx)) as () => Promise<void>
+    const authP = (lateCtx.integMethods[0] as { authorize(): Promise<unknown> }).authorize()
+    while (!releaseLoad) await new Promise((r) => setTimeout(r, 5))
+    await lateStop()
+    releaseLoad()
+    await authP
+    assert.equal(lateSetup, 0, "disposed during wake must not call real.setup")
   })
 })

@@ -16,8 +16,11 @@
  *   its own internal assertion resolves through `evaluate` without a second question.
  *
  * `send`, `share`, `delete`, `admin`, `export` and spending tools force a fresh question under `all`. An ordinary
- * `class: write` tool without a spending operation follows the person's OpenCode rules; its generated `effect: ask`
- * rule keeps OpenCode's normal question with `always`, and a user `allow *` lets it run. A plugin explicitly marked
+ * `class: write` tool without a spending operation follows the person's OpenCode rules on static accounts; its
+ * generated `effect: ask` rule keeps OpenCode's normal question with `always`, and a user `allow *` lets it run. On a
+ * dynamically added account (not yet in `applyAccess`'s static rules), `effect: "ask"` on `class: "write"` asks
+ * normally instead of running unasked under default allow rules. (OpenCode's `evaluate` hook does not distinguish an
+ * explicit user `allow` from default `allow`, so dynamic accounts ask until restart.) A plugin explicitly marked
  * `plugin.localMachine: true` (or wired with `localMachine`) follows the person's rules for ordinary local work and
  * `export`, while `send`, `share`, `delete`, `admin` and spending tools force a fresh question. A per-call `classifyMcpCall` callback may classify a
  * tool call as `read`, another class, or explicitly forced or not forced.

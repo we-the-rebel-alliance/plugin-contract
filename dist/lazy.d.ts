@@ -7,12 +7,16 @@
  * - `via: "mcp"` servers registered with `disabled: true` (zero HTTP probes; `/api/integration` OAuth Connect works).
  * - `via: "integration"` entries registered with static OAuth methods whose `authorize()` wakes `./plugin.js`.
  * - Static `options.accounts` and dynamic `accounts.dynamic.v1` storage records both reload across restarts.
- * - First connected account, credential event, or `authorize()` wakes `./plugin.js` once:
+ * - Non-local plugins (unless `accountsRpc: false`) register `accounts_add` / `accounts_remove` with stub-level
+ *   envelope validation, waking `./plugin.js` once and forwarding `(input, rpcContext)` on the same call.
+ * - First connected account, credential event, `authorize()`, or account RPC wakes `./plugin.js` once:
  *   - While `real.setup()` runs, live MCP enables (`mcp.transform` / `mcp.reload`) are deferred behind `disabled: true`
  *     until `real.setup()` returns cleanly, so agent rules and the MCP guard are always installed before any MCP tool
  *     can run (even if a plugin calls `manager.sync()` before `register()`).
+ *   - After `real.setup()` finishes, `ctx.mcp.reload()` re-runs the plugin's own transforms live with no stale
+ *     wake-time snapshot transform left registered.
  *   - If `real.setup()` fails halfway, all partial registrations created during the failed wake are disposed in reverse
- *     order, the sleeping stubs are restored, and the next attempt starts cleanly from the sleeping state.
+ *     order, the sleeping stubs are restored before `wakePromise` clears, and the next attempt starts cleanly.
  */
 /** How a lazy plugin stores its credentials. */
 export type LazyAccountVia = "mcp" | "integration" | "local";
@@ -40,6 +44,8 @@ export interface LazyPluginSpec {
     readonly pluginEntry?: string | undefined;
     /** Storage key for dynamic accounts (default `"accounts.dynamic.v1"`). */
     readonly dynamicStorageKey?: string | undefined;
+    /** Set `false` to omit `accounts_add` / `accounts_remove` from the sleeping stub (defaults to `via !== "local"`). */
+    readonly accountsRpc?: boolean | undefined;
 }
 /** Minimal plugin module shape loaded when a lazy entry wakes. */
 export interface LazyPluginModule {

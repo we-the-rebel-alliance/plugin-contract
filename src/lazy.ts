@@ -7,15 +7,20 @@
  * - `via: "mcp"` servers registered with `disabled: true` (zero HTTP probes; `/api/integration` OAuth Connect works).
  * - `via: "integration"` entries registered with static OAuth methods whose `authorize()` wakes `./plugin.js`.
  * - Static `options.accounts` and dynamic `accounts.dynamic.v1` storage records both reload across restarts.
- * - First connected account, credential event, or `authorize()` wakes `./plugin.js` once:
+ * - Non-local plugins (unless `accountsRpc: false`) register `accounts_add` / `accounts_remove` with stub-level
+ *   envelope validation, waking `./plugin.js` once and forwarding `(input, rpcContext)` on the same call.
+ * - First connected account, credential event, `authorize()`, or account RPC wakes `./plugin.js` once:
  *   - While `real.setup()` runs, live MCP enables (`mcp.transform` / `mcp.reload`) are deferred behind `disabled: true`
  *     until `real.setup()` returns cleanly, so agent rules and the MCP guard are always installed before any MCP tool
  *     can run (even if a plugin calls `manager.sync()` before `register()`).
+ *   - After `real.setup()` finishes, `ctx.mcp.reload()` re-runs the plugin's own transforms live with no stale
+ *     wake-time snapshot transform left registered.
  *   - If `real.setup()` fails halfway, all partial registrations created during the failed wake are disposed in reverse
- *     order, the sleeping stubs are restored, and the next attempt starts cleanly from the sleeping state.
+ *     order, the sleeping stubs are restored before `wakePromise` clears, and the next attempt starts cleanly.
  */
 
-import { DYNAMIC_ACCOUNTS_STORAGE_KEY } from "./accounts/dynamic.ts"
+// Kept inline (matching src/accounts/dynamic.ts) so dist/lazy.js stays strictly zero-import.
+const DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY = "accounts.dynamic.v1"
 
 /** How a lazy plugin stores its credentials. */
 export type LazyAccountVia = "mcp" | "integration" | "local"
@@ -45,6 +50,8 @@ export interface LazyPluginSpec {
   readonly pluginEntry?: string | undefined
   /** Storage key for dynamic accounts (default `"accounts.dynamic.v1"`). */
   readonly dynamicStorageKey?: string | undefined
+  /** Set `false` to omit `accounts_add` / `accounts_remove` from the sleeping stub (defaults to `via !== "local"`). */
+  readonly accountsRpc?: boolean | undefined
 }
 
 /** Minimal plugin module shape loaded when a lazy entry wakes. */
@@ -93,55 +100,120 @@ export interface LazyEntryContext {
 }
 
 const ALIAS_RE = /^[a-z][a-z0-9]*$/
+const ENVELOPE_OPT_KEYS = ["grant", "consumer", "traceparent", "tracestate"] as const
+const ALLOWED_ENVELOPE_KEYS = new Set<string>(["sessionID", "input", ...ENVELOPE_OPT_KEYS])
+
+const SHORTFALL_FIX_ENUM = Object.freeze(["sign_in", "add_scope", "upgrade_plan", "enable_feature"])
 
 const FAILED_ERROR_SCHEMA = Object.freeze({
   type: "object",
-  properties: { code: { type: "string" }, next: { type: "string" } },
+  properties: {
+    code: { type: "string" },
+    next: { type: "string" },
+    retryAfterSec: { type: "number", minimum: 0 },
+    account: { type: "string", minLength: 1 },
+    shortfall: {
+      type: "object",
+      properties: {
+        what: { type: "string", minLength: 1 },
+        fix: { type: "string", enum: SHORTFALL_FIX_ENUM },
+        signIn: { type: "object", additionalProperties: true },
+      },
+      required: ["what", "fix"],
+      additionalProperties: false,
+    },
+  },
   required: ["code", "next"],
   additionalProperties: false,
 })
 
-function passSchema(schema: Readonly<Record<string, unknown>>): Record<string, unknown> {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function withStandardValidator(
+  schema: Readonly<Record<string, unknown>>,
+  validate: (value: unknown) => { readonly value: unknown } | { readonly issues: readonly { readonly message: string }[] },
+): Record<string, unknown> {
   const out: Record<string, unknown> = { ...schema }
   Object.defineProperty(out, "~standard", {
     enumerable: false,
-    value: {
-      version: 1,
-      vendor: "plugin-contract",
-      validate(value: unknown) {
-        return { value }
-      },
-    },
+    value: { version: 1, vendor: "plugin-contract", validate },
   })
   return out
 }
 
+function validateEnvelope(value: unknown, emptyInput: boolean): { readonly value: unknown } | { readonly issues: readonly { readonly message: string }[] } {
+  if (!isPlainRecord(value)) return { issues: [{ message: "expected RPC envelope object" }] }
+  const sessionID = value["sessionID"]
+  if (typeof sessionID !== "string" || sessionID.length === 0) {
+    return { issues: [{ message: "sessionID must be a non-empty string" }] }
+  }
+  const input = value["input"]
+  if (!isPlainRecord(input)) {
+    return { issues: [{ message: "input must be an object" }] }
+  }
+  if (emptyInput) {
+    if (Object.keys(value).some((k) => k !== "sessionID" && k !== "input")) {
+      return { issues: [{ message: "unexpected field in status envelope" }] }
+    }
+    if (Object.keys(input).length > 0) {
+      return { issues: [{ message: "status input must be empty" }] }
+    }
+    return { value }
+  }
+  for (const key of Object.keys(value)) {
+    if (!ALLOWED_ENVELOPE_KEYS.has(key)) {
+      return { issues: [{ message: `unexpected field "${key}" in RPC envelope` }] }
+    }
+  }
+  for (const key of ENVELOPE_OPT_KEYS) {
+    const v = value[key]
+    if (v !== undefined && (typeof v !== "string" || v.length === 0)) {
+      return { issues: [{ message: `${key} must be a non-empty string` }] }
+    }
+  }
+  return { value }
+}
+
 function statusEnvelopeSchema(): Record<string, unknown> {
-  return passSchema({
-    type: "object",
-    properties: {
-      sessionID: { type: "string", minLength: 1 },
-      input: { type: "object", properties: {}, additionalProperties: false },
+  return withStandardValidator(
+    {
+      type: "object",
+      properties: {
+        sessionID: { type: "string", minLength: 1 },
+        input: { type: "object", properties: {}, additionalProperties: false },
+      },
+      required: ["sessionID", "input"],
+      additionalProperties: false,
     },
-    required: ["sessionID", "input"],
-    additionalProperties: false,
-  })
+    (value) => validateEnvelope(value, true),
+  )
 }
 
 function accountRpcEnvelopeSchema(): Record<string, unknown> {
-  return passSchema({
-    type: "object",
-    properties: {
-      sessionID: { type: "string", minLength: 1 },
-      input: { type: "object", additionalProperties: true },
-      grant: { type: "string", minLength: 1 },
-      consumer: { type: "string", minLength: 1 },
-      traceparent: { type: "string", minLength: 1 },
-      tracestate: { type: "string", minLength: 1 },
+  return withStandardValidator(
+    {
+      type: "object",
+      properties: {
+        sessionID: { type: "string", minLength: 1 },
+        input: { type: "object", additionalProperties: true },
+        grant: { type: "string", minLength: 1 },
+        consumer: { type: "string", minLength: 1 },
+        traceparent: { type: "string", minLength: 1 },
+        tracestate: { type: "string", minLength: 1 },
+      },
+      required: ["sessionID", "input"],
+      additionalProperties: false,
     },
-    required: ["sessionID", "input"],
-    additionalProperties: false,
-  })
+    (value) => validateEnvelope(value, false),
+  )
+}
+
+function objectOutputSchema(): Record<string, unknown> {
+  return withStandardValidator({ type: "object" }, (value) =>
+    isPlainRecord(value) ? { value } : { issues: [{ message: "expected object output" }] },
+  )
 }
 
 function serverOrIntegrationName(pluginName: string, alias: string): string {
@@ -154,28 +226,25 @@ function labelFor(title: string, alias: string): string {
 
 function oauthFromOptions(options: Readonly<Record<string, unknown>> | undefined): Record<string, string> {
   const raw = options?.["oauth"]
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {}
-  const rec = raw as Record<string, unknown>
+  if (!isPlainRecord(raw)) return {}
   const out: Record<string, string> = {}
-  const redirectUri = rec["redirectUri"]
+  const redirectUri = raw["redirectUri"]
   if (typeof redirectUri === "string" && redirectUri.startsWith("https://")) out["redirect_uri"] = redirectUri
-  const clientId = rec["clientId"]
+  const clientId = raw["clientId"]
   if (typeof clientId === "string" && clientId.startsWith("https://")) out["client_id"] = clientId
   return out
 }
 
 function unwrapList(raw: unknown): readonly Record<string, unknown>[] {
   if (Array.isArray(raw)) return raw as readonly Record<string, unknown>[]
-  if (typeof raw === "object" && raw !== null && Array.isArray((raw as Record<string, unknown>)["data"])) {
-    return (raw as Record<string, unknown>)["data"] as readonly Record<string, unknown>[]
-  }
+  if (isPlainRecord(raw) && Array.isArray(raw["data"])) return raw["data"] as readonly Record<string, unknown>[]
   return []
 }
 
 async function activeAliases(ctx: LazyEntryContext, storageKey: string): Promise<readonly string[]> {
   const found = new Set<string>()
   const opts = ctx.options?.["accounts"]
-  if (typeof opts === "object" && opts !== null && !Array.isArray(opts)) {
+  if (isPlainRecord(opts)) {
     for (const key of Object.keys(opts)) {
       if (ALIAS_RE.test(key)) found.add(key)
     }
@@ -184,7 +253,7 @@ async function activeAliases(ctx: LazyEntryContext, storageKey: string): Promise
     const stored = await ctx.storage?.get(storageKey)
     if (Array.isArray(stored)) {
       for (const entry of stored) {
-        const alias = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>)["alias"] : undefined
+        const alias = isPlainRecord(entry) ? entry["alias"] : undefined
         if (typeof alias === "string" && ALIAS_RE.test(alias)) found.add(alias)
       }
     }
@@ -252,22 +321,40 @@ function defaultExportOf(mod: unknown): LazyPluginModule {
 }
 
 function dormantMcpConfig(config: unknown): Record<string, unknown> {
-  if (typeof config !== "object" || config === null || Array.isArray(config)) return { disabled: true }
-  const { enabled: _enabled, ...rest } = config as Record<string, unknown>
+  if (!isPlainRecord(config)) return { disabled: true }
+  const { enabled: _enabled, ...rest } = config
   return { ...rest, disabled: true }
+}
+
+function isLiveMcpConfig(config: unknown): config is Record<string, unknown> {
+  return isPlainRecord(config) && config["disabled"] !== true && config["enabled"] !== false
+}
+
+function validateRelativePluginEntry(entry: string): string {
+  if (
+    !entry.startsWith("./") ||
+    entry.includes("://") ||
+    entry.includes("\\") ||
+    entry.includes("\0") ||
+    entry.split("/").some((segment) => segment === "..")
+  ) {
+    throw new Error(`OPTIONS_INVALID: pluginEntry "${entry}" must be a relative "./" path without ".." segments or a URL scheme`)
+  }
+  return entry
 }
 
 function createWakeContext(
   ctx: LazyEntryContext,
+  pluginName: string,
   onRpcHandlers: (handlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>) => void,
 ): {
   readonly wakeCtx: LazyEntryContext
   readonly trackDispose: (handle: unknown) => void
   readonly rollback: () => Promise<void>
-  readonly finalizeMcp: () => Promise<unknown>
+  readonly finalizeMcp: () => Promise<void>
 } {
   const wakeHandles: unknown[] = []
-  const pendingMcpEnables = new Map<string, Record<string, unknown>>()
+  const pendingMcpEnables = new Set<string>()
   let pendingMcpReload = false
   let waking = true
 
@@ -281,9 +368,9 @@ function createWakeContext(
     if (obj === undefined || typeof (obj as Record<string, unknown>)[method] !== "function") return obj
     const orig = ((obj as Record<string, unknown>)[method] as Function).bind(obj)
     return new Proxy(obj, {
-      get(target, prop, receiver) {
+      get(target, prop) {
         if (prop === method) return custom ? custom(orig) : (...args: unknown[]) => track(orig(...args))
-        const value = Reflect.get(target, prop, receiver)
+        const value = Reflect.get(target, prop, target)
         return typeof value === "function" ? value.bind(target) : value
       },
     })
@@ -291,7 +378,7 @@ function createWakeContext(
 
   const wrappedMcp = ctx.mcp
     ? new Proxy(ctx.mcp, {
-        get(target, prop, receiver) {
+        get(target, prop) {
           if (prop === "transform") {
             return (callback: (editor: unknown) => void) =>
               track(
@@ -299,14 +386,11 @@ function createWakeContext(
                   if (!waking) return callback(rawEditor)
                   const editor = rawEditor as Record<string, unknown>
                   const proxyEditor = new Proxy(editor, {
-                    get(edTarget, edProp, edReceiver) {
+                    get(edTarget, edProp) {
                       if (edProp === "set") {
                         return (name: string, config: unknown) => {
-                          if (typeof config === "object" && config !== null && (config as Record<string, unknown>)["disabled"] !== true) {
-                            pendingMcpEnables.set(name, { ...(config as Record<string, unknown>) })
-                          } else {
-                            pendingMcpEnables.delete(name)
-                          }
+                          if (isLiveMcpConfig(config)) pendingMcpEnables.add(name)
+                          else pendingMcpEnables.delete(name)
                           return (edTarget["set"] as Function).call(edTarget, name, dormantMcpConfig(config))
                         }
                       }
@@ -316,7 +400,7 @@ function createWakeContext(
                           return (edTarget["remove"] as Function).call(edTarget, name)
                         }
                       }
-                      const v = Reflect.get(edTarget, edProp, edReceiver)
+                      const v = Reflect.get(edTarget, edProp, edTarget)
                       return typeof v === "function" ? v.bind(edTarget) : v
                     },
                   })
@@ -333,7 +417,7 @@ function createWakeContext(
               return typeof target.reload === "function" ? target.reload() : undefined
             }
           }
-          const value = Reflect.get(target, prop, receiver)
+          const value = Reflect.get(target, prop, target)
           return typeof value === "function" ? value.bind(target) : value
         },
       })
@@ -344,14 +428,22 @@ function createWakeContext(
   const wrappedTool = wrapMethod(ctx.tool, "transform")
   const wrappedSkill = wrapMethod(ctx.skill, "transform")
   const wrappedPermission = wrapMethod(ctx.permission, "hook")
-  const wrappedRpc = wrapMethod(ctx.rpc, "register", (orig) => (def: unknown, handlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>) => {
-    if (typeof handlers === "object" && handlers !== null) onRpcHandlers(handlers)
-    return track(orig(def, handlers))
-  })
+  const wrappedRpc = wrapMethod(
+    ctx.rpc,
+    "register",
+    (orig) => async (def: unknown, handlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>) => {
+      const handle = await track(orig(def, handlers))
+      const defId = isPlainRecord(def) ? def["id"] : undefined
+      if (defId === pluginName && isPlainRecord(handlers)) {
+        onRpcHandlers(handlers as Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>)
+      }
+      return handle
+    },
+  )
   const wrappedEvent = wrapMethod(ctx.event, "subscribe")
 
   const wakeCtx = new Proxy(ctx, {
-    get(target, prop, receiver) {
+    get(target, prop) {
       if (prop === "mcp") return wrappedMcp
       if (prop === "integration") return wrappedIntegration
       if (prop === "agent") return wrappedAgent
@@ -360,7 +452,7 @@ function createWakeContext(
       if (prop === "permission") return wrappedPermission
       if (prop === "rpc") return wrappedRpc
       if (prop === "event") return wrappedEvent
-      const value = Reflect.get(target, prop, receiver)
+      const value = Reflect.get(target, prop, target)
       return typeof value === "function" ? value.bind(target) : value
     },
   })
@@ -378,24 +470,27 @@ function createWakeContext(
     },
     async finalizeMcp() {
       waking = false
-      let deferredHandle: unknown
-      if (pendingMcpEnables.size > 0 && ctx.mcp) {
-        const snapshot = [...pendingMcpEnables.entries()]
-        pendingMcpEnables.clear()
-        deferredHandle = await ctx.mcp.transform((rawEditor) => {
-          const editor = rawEditor as { set(name: string, config: Record<string, unknown>): void }
-          for (const [name, cfg] of snapshot) editor.set(name, cfg)
-        })
-        wakeHandles.push(deferredHandle)
-        pendingMcpReload = true
-      }
-      if (pendingMcpReload && typeof ctx.mcp?.reload === "function") {
-        pendingMcpReload = false
+      const needsReload = pendingMcpReload || pendingMcpEnables.size > 0
+      pendingMcpEnables.clear()
+      pendingMcpReload = false
+      if (needsReload && typeof ctx.mcp?.reload === "function") {
         await ctx.mcp.reload()
       }
-      return deferredHandle
     },
   }
+}
+
+function unsupportedAccountError(
+  pluginName: string,
+  methodName: "accounts_add" | "accounts_remove",
+  rawContext: unknown,
+): never {
+  const errFn = isPlainRecord(rawContext) ? rawContext["error"] : undefined
+  const next = `Upgrade ${pluginName} or omit ${methodName} for plugins without dynamic account management.`
+  if (typeof errFn === "function") {
+    throw (errFn as Function)("failed", `${pluginName} does not declare ${methodName}.`, { code: "UNSUPPORTED", next })
+  }
+  throw new Error(`UNSUPPORTED: ${pluginName} does not declare ${methodName}. Next step: ${next}`)
 }
 
 /**
@@ -407,14 +502,14 @@ export function createLazyEntry(
   spec: LazyPluginSpec,
   load: () => Promise<LazyPluginModule | { readonly default: LazyPluginModule }>,
 ): LazyPluginModule {
-  const storageKey = spec.dynamicStorageKey ?? DYNAMIC_ACCOUNTS_STORAGE_KEY
+  const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY
+  const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local"
   return {
     id: spec.name,
     async setup(rawContext: unknown) {
       const ctx = rawContext as LazyEntryContext
       const aliases = await activeAliases(ctx, storageKey)
       let realDispose: (() => Promise<void> | void) | undefined
-      let deferredMcpHandle: unknown
       let realRpcHandlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>> | undefined
       let wakePromise: Promise<void> | undefined
       let disposed = false
@@ -477,17 +572,27 @@ export function createLazyEntry(
           const version = ctx.app?.version ?? "unknown"
           const tested = spec.testedHosts.includes(version) ? [version] : []
           const forwardAccountCall = (methodName: "accounts_add" | "accounts_remove") => async (rawInput: unknown, rawContext?: unknown) => {
+            if (disposed) {
+              throw new Error(`UNAVAILABLE: ${spec.name} is disposed.`)
+            }
+            const validated = validateEnvelope(rawInput, false)
+            if ("issues" in validated) {
+              throw new Error(`INPUT_INVALID: ${validated.issues[0]?.message ?? "invalid RPC envelope"}`)
+            }
             await wake()
+            if (disposed) {
+              throw new Error(`UNAVAILABLE: ${spec.name} is disposed.`)
+            }
             const target = realRpcHandlers?.[methodName]
             if (typeof target !== "function") {
-              throw new Error(`UNSUPPORTED: ${spec.name} does not declare ${methodName}.`)
+              unsupportedAccountError(spec.name, methodName, rawContext)
             }
             return target(rawInput, rawContext)
           }
           const methods: Record<string, unknown> = {
             status: {
               input: statusEnvelopeSchema(),
-              output: passSchema({ type: "object" }),
+              output: objectOutputSchema(),
               errors: { failed: FAILED_ERROR_SCHEMA },
             },
           }
@@ -511,10 +616,10 @@ export function createLazyEntry(
               nextStep: `Connect an account for ${spec.title} to enable it.`,
             }),
           }
-          if (spec.via !== "local") {
+          if (exposeAccountsRpc) {
             const acctMethod = {
               input: accountRpcEnvelopeSchema(),
-              output: passSchema({ type: "object" }),
+              output: objectOutputSchema(),
               errors: { failed: FAILED_ERROR_SCHEMA },
             }
             methods["accounts_add"] = acctMethod
@@ -552,11 +657,12 @@ export function createLazyEntry(
 
       const wake = (): Promise<void> => {
         if (wakePromise !== undefined) return wakePromise
-        wakePromise = (async () => {
+        const current = (async () => {
           const real = defaultExportOf(await load())
           if (disposed) return
           await disposeStubs()
-          const guard = createWakeContext(ctx, (handlers) => {
+          if (disposed) return
+          const guard = createWakeContext(ctx, spec.name, (handlers) => {
             realRpcHandlers = handlers
           })
           try {
@@ -567,22 +673,26 @@ export function createLazyEntry(
               realRpcHandlers = undefined
               return
             }
-            deferredMcpHandle = await guard.finalizeMcp()
+            await guard.finalizeMcp()
+            if (disposed) {
+              await guard.rollback()
+              realRpcHandlers = undefined
+              return
+            }
             if (typeof stop === "function") realDispose = stop
           } catch (error) {
             await guard.rollback()
             realRpcHandlers = undefined
-            deferredMcpHandle = undefined
             realDispose = undefined
-            wakePromise = undefined
             if (!disposed) await installStubs()
             throw error
           }
         })().catch((error) => {
-          wakePromise = undefined
+          if (wakePromise === current) wakePromise = undefined
           throw error
         })
-        return wakePromise
+        wakePromise = current
+        return current
       }
 
       if (await hasAnyConnectedAccount(ctx, spec, aliases)) {
@@ -593,8 +703,7 @@ export function createLazyEntry(
 
       return async () => {
         disposed = true
-        await disposeHandle(deferredMcpHandle)
-        deferredMcpHandle = undefined
+        realRpcHandlers = undefined
         await disposeStubs()
         await disposeHandle(realDispose)
         realDispose = undefined
@@ -608,8 +717,9 @@ export function createLazyEntry(
  * (with its original bundle moved to `dist/plugin.js`).
  */
 export function buildLazyStubSource(spec: LazyPluginSpec): string {
-  const entry = spec.pluginEntry ?? "./plugin.js"
-  const storageKey = spec.dynamicStorageKey ?? DYNAMIC_ACCOUNTS_STORAGE_KEY
+  const entry = validateRelativePluginEntry(spec.pluginEntry ?? "./plugin.js")
+  const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY
+  const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local"
   const embedded = {
     name: spec.name,
     title: spec.title,
@@ -617,6 +727,7 @@ export function buildLazyStubSource(spec: LazyPluginSpec): string {
     hostRange: spec.hostRange,
     testedHosts: [...spec.testedHosts],
     via: spec.via,
+    accountsRpc: exposeAccountsRpc,
     ...(spec.mcpUrl === undefined ? {} : { mcpUrl: spec.mcpUrl }),
     ...(spec.mcpHeaders === undefined ? {} : { mcpHeaders: spec.mcpHeaders }),
     ...(spec.integrationMethods === undefined ? {} : { integrationMethods: spec.integrationMethods }),
@@ -625,74 +736,71 @@ export function buildLazyStubSource(spec: LazyPluginSpec): string {
   return `// Zero-dependency lazy entry generated by @we-the-rebel-alliance/plugin-contract/lazy.
 const SPEC = ${JSON.stringify(embedded)};
 const ALIAS_RE = /^[a-z][a-z0-9]*$/;
+const ENV_OPT = ["grant", "consumer", "traceparent", "tracestate"];
+const ENV_KEYS = new Set(["sessionID", "input", ...ENV_OPT]);
 const FAILED = {
   type: "object",
-  properties: { code: { type: "string" }, next: { type: "string" } },
+  properties: {
+    code: { type: "string" },
+    next: { type: "string" },
+    retryAfterSec: { type: "number", minimum: 0 },
+    account: { type: "string", minLength: 1 },
+    shortfall: {
+      type: "object",
+      properties: {
+        what: { type: "string", minLength: 1 },
+        fix: { type: "string", enum: ["sign_in", "add_scope", "upgrade_plan", "enable_feature"] },
+        signIn: { type: "object", additionalProperties: true },
+      },
+      required: ["what", "fix"],
+      additionalProperties: false,
+    },
+  },
   required: ["code", "next"],
   additionalProperties: false,
 };
-function passSchema(schema) {
+const isRec = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function withStd(schema, validate) {
   const out = { ...schema };
-  Object.defineProperty(out, "~standard", {
-    enumerable: false,
-    value: { version: 1, vendor: "plugin-contract", validate(value) { return { value }; } },
-  });
+  Object.defineProperty(out, "~standard", { enumerable: false, value: { version: 1, vendor: "plugin-contract", validate } });
   return out;
 }
-function statusEnvelope() {
-  return passSchema({
-    type: "object",
-    properties: {
-      sessionID: { type: "string", minLength: 1 },
-      input: { type: "object", properties: {}, additionalProperties: false },
-    },
-    required: ["sessionID", "input"],
-    additionalProperties: false,
-  });
+function checkEnv(v, empty) {
+  if (!isRec(v)) return { issues: [{ message: "expected RPC envelope object" }] };
+  if (typeof v.sessionID !== "string" || !v.sessionID) return { issues: [{ message: "sessionID must be a non-empty string" }] };
+  if (!isRec(v.input)) return { issues: [{ message: "input must be an object" }] };
+  if (empty) {
+    if (Object.keys(v).some((k) => k !== "sessionID" && k !== "input")) return { issues: [{ message: "unexpected field in status envelope" }] };
+    if (Object.keys(v.input).length) return { issues: [{ message: "status input must be empty" }] };
+    return { value: v };
+  }
+  for (const k of Object.keys(v)) if (!ENV_KEYS.has(k)) return { issues: [{ message: 'unexpected field "' + k + '" in RPC envelope' }] };
+  for (const k of ENV_OPT) if (v[k] !== undefined && (typeof v[k] !== "string" || !v[k])) return { issues: [{ message: k + " must be a non-empty string" }] };
+  return { value: v };
 }
-function accountEnvelope() {
-  return passSchema({
-    type: "object",
-    properties: {
-      sessionID: { type: "string", minLength: 1 },
-      input: { type: "object", additionalProperties: true },
-      grant: { type: "string", minLength: 1 },
-      consumer: { type: "string", minLength: 1 },
-      traceparent: { type: "string", minLength: 1 },
-      tracestate: { type: "string", minLength: 1 },
-    },
-    required: ["sessionID", "input"],
-    additionalProperties: false,
-  });
-}
-function targetName(alias) { return alias === "default" ? SPEC.name : SPEC.name + "-" + alias; }
-function labelFor(alias) { return alias === "default" ? SPEC.title : SPEC.title + " (" + alias + ")"; }
+const statusEnvelope = () => withStd({ type: "object", properties: { sessionID: { type: "string", minLength: 1 }, input: { type: "object", properties: {}, additionalProperties: false } }, required: ["sessionID", "input"], additionalProperties: false }, (v) => checkEnv(v, true));
+const accountEnvelope = () => withStd({ type: "object", properties: { sessionID: { type: "string", minLength: 1 }, input: { type: "object", additionalProperties: true }, grant: { type: "string", minLength: 1 }, consumer: { type: "string", minLength: 1 }, traceparent: { type: "string", minLength: 1 }, tracestate: { type: "string", minLength: 1 } }, required: ["sessionID", "input"], additionalProperties: false }, (v) => checkEnv(v, false));
+const objectOut = () => withStd({ type: "object" }, (v) => isRec(v) ? { value: v } : { issues: [{ message: "expected object output" }] });
+const targetName = (alias) => alias === "default" ? SPEC.name : SPEC.name + "-" + alias;
+const labelFor = (alias) => alias === "default" ? SPEC.title : SPEC.title + " (" + alias + ")";
 function oauthFromOptions(options) {
   const raw = options && options.oauth;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  if (!isRec(raw)) return {};
   const out = {};
   if (typeof raw.redirectUri === "string" && raw.redirectUri.startsWith("https://")) out.redirect_uri = raw.redirectUri;
   if (typeof raw.clientId === "string" && raw.clientId.startsWith("https://")) out.client_id = raw.clientId;
   return out;
 }
-function unwrapList(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (raw && typeof raw === "object" && Array.isArray(raw.data)) return raw.data;
-  return [];
-}
+const unwrapList = (raw) => Array.isArray(raw) ? raw : isRec(raw) && Array.isArray(raw.data) ? raw.data : [];
 async function activeAliases(ctx) {
   const found = new Set();
   const opts = ctx.options && ctx.options.accounts;
-  if (opts && typeof opts === "object" && !Array.isArray(opts)) {
-    for (const k of Object.keys(opts)) if (ALIAS_RE.test(k)) found.add(k);
-  }
+  if (isRec(opts)) for (const k of Object.keys(opts)) if (ALIAS_RE.test(k)) found.add(k);
   try {
     const stored = await ctx.storage?.get(SPEC.storageKey);
-    if (Array.isArray(stored)) {
-      for (const r of stored) if (r && typeof r.alias === "string" && ALIAS_RE.test(r.alias)) found.add(r.alias);
-    }
+    if (Array.isArray(stored)) for (const r of stored) if (isRec(r) && typeof r.alias === "string" && ALIAS_RE.test(r.alias)) found.add(r.alias);
   } catch {}
-  if (found.size === 0) found.add("default");
+  if (!found.size) found.add("default");
   return [...found];
 }
 async function isActive(ctx, id) {
@@ -708,71 +816,59 @@ async function isActive(ctx, id) {
 async function anyConnected(ctx, aliases) {
   if (SPEC.via === "local") return false;
   const names = new Set(aliases.map(targetName));
-  if (SPEC.via === "integration") {
-    for (const id of names) if (await isActive(ctx, id)) return true;
-    return false;
-  }
+  if (SPEC.via === "integration") { for (const id of names) if (await isActive(ctx, id)) return true; return false; }
   try {
     for (const item of unwrapList(await ctx.integration?.list?.())) {
-      if (item && typeof item.id === "string" && typeof item.name === "string" && names.has(item.name)) {
-        if (await isActive(ctx, item.id)) return true;
-      }
+      if (isRec(item) && typeof item.id === "string" && typeof item.name === "string" && names.has(item.name) && await isActive(ctx, item.id)) return true;
     }
   } catch {}
   return false;
 }
 async function disposeOne(h) {
-  try {
-    if (typeof h === "function") await h();
-    else if (h && typeof h.dispose === "function") await h.dispose();
-  } catch {}
+  try { if (typeof h === "function") await h(); else if (h && typeof h.dispose === "function") await h.dispose(); } catch {}
 }
 function dormantMcp(cfg) {
-  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return { disabled: true };
+  if (!isRec(cfg)) return { disabled: true };
   const { enabled: _e, ...rest } = cfg;
   return { ...rest, disabled: true };
 }
+const isLiveMcp = (cfg) => isRec(cfg) && cfg.disabled !== true && cfg.enabled !== false;
 function createWakeCtx(ctx, onRpcHandlers) {
   const handles = [];
-  const pending = new Map();
+  const pending = new Set();
   let reload = false;
   let waking = true;
   const track = async (p) => { const h = await p; handles.push(h); return h; };
   const wrap = (obj, m) => obj && typeof obj[m] === "function"
-    ? new Proxy(obj, { get(t, k, r) { if (k === m) return (...a) => track(t[m](...a)); const v = Reflect.get(t, k, r); return typeof v === "function" ? v.bind(t) : v; } })
+    ? new Proxy(obj, { get(t, k) { if (k === m) return (...a) => track(t[m](...a)); const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v; } })
     : obj;
   const mcp = ctx.mcp ? new Proxy(ctx.mcp, {
-    get(t, k, r) {
+    get(t, k) {
       if (k === "transform") return (cb) => track(t.transform((ed) => {
         if (!waking) return cb(ed);
-        return cb(new Proxy(ed, { get(et, ek, er) {
-          if (ek === "set") return (n, c) => { if (c && typeof c === "object" && c.disabled !== true) pending.set(n, { ...c }); else pending.delete(n); return et.set(n, dormantMcp(c)); };
+        return cb(new Proxy(ed, { get(et, ek) {
+          if (ek === "set") return (n, c) => { if (isLiveMcp(c)) pending.add(n); else pending.delete(n); return et.set(n, dormantMcp(c)); };
           if (ek === "remove") return (n) => { pending.delete(n); return et.remove(n); };
-          const v = Reflect.get(et, ek, er); return typeof v === "function" ? v.bind(et) : v;
+          const v = Reflect.get(et, ek, et); return typeof v === "function" ? v.bind(et) : v;
         } }));
       }));
       if (k === "reload") return async () => { if (waking) { reload = true; return; } return t.reload && t.reload(); };
-      const v = Reflect.get(t, k, r); return typeof v === "function" ? v.bind(t) : v;
+      const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v;
     },
   }) : undefined;
   const rpc = ctx.rpc && typeof ctx.rpc.register === "function"
-    ? new Proxy(ctx.rpc, { get(t, k, r) { if (k === "register") return (d, h) => { if (h && typeof h === "object") onRpcHandlers(h); return track(t.register(d, h)); }; const v = Reflect.get(t, k, r); return typeof v === "function" ? v.bind(t) : v; } })
+    ? new Proxy(ctx.rpc, { get(t, k) { if (k === "register") return async (d, h) => { const out = await track(t.register(d, h)); if (isRec(d) && d.id === SPEC.name && isRec(h)) onRpcHandlers(h); return out; }; const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v; } })
     : ctx.rpc;
   const overrides = { mcp, integration: wrap(ctx.integration, "transform"), agent: wrap(ctx.agent, "transform"), tool: wrap(ctx.tool, "transform"), skill: wrap(ctx.skill, "transform"), permission: wrap(ctx.permission, "hook"), rpc, event: wrap(ctx.event, "subscribe") };
   return {
-    wakeCtx: new Proxy(ctx, { get(t, k, r) { if (k in overrides) return overrides[k]; const v = Reflect.get(t, k, r); return typeof v === "function" ? v.bind(t) : v; } }),
+    wakeCtx: new Proxy(ctx, { get(t, k) { if (k in overrides) return overrides[k]; const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v; } }),
     trackDispose: (h) => handles.push(h),
     async rollback() { waking = false; pending.clear(); reload = false; while (handles.length) await disposeOne(handles.pop()); },
     async finalize() {
       waking = false;
-      let dh;
-      if (pending.size && ctx.mcp) {
-        const snap = [...pending.entries()]; pending.clear();
-        dh = await ctx.mcp.transform((ed) => { for (const [n, c] of snap) ed.set(n, c); });
-        handles.push(dh); reload = true;
-      }
-      if (reload && ctx.mcp && typeof ctx.mcp.reload === "function") { reload = false; await ctx.mcp.reload(); }
-      return dh;
+      const needs = reload || pending.size > 0;
+      pending.clear(); reload = false;
+      if (needs && ctx.mcp && typeof ctx.mcp.reload === "function") await ctx.mcp.reload();
     },
   };
 }
@@ -782,7 +878,6 @@ export default {
     const aliases = await activeAliases(ctx);
     const stubs = [];
     let realDispose;
-    let deferredMcp;
     let realRpcHandlers;
     let wakePromise;
     let disposed = false;
@@ -817,12 +912,20 @@ export default {
         const version = (ctx.app && ctx.app.version) || "unknown";
         const tested = SPEC.testedHosts.includes(version) ? [version] : [];
         const forward = (m) => async (inp, rctx) => {
+          if (disposed) throw new Error("UNAVAILABLE: " + SPEC.name + " is disposed.");
+          const v = checkEnv(inp, false);
+          if (v.issues) throw new Error("INPUT_INVALID: " + v.issues[0].message);
           await wake();
+          if (disposed) throw new Error("UNAVAILABLE: " + SPEC.name + " is disposed.");
           const fn = realRpcHandlers && realRpcHandlers[m];
-          if (typeof fn !== "function") throw new Error("UNSUPPORTED: " + SPEC.name + " does not declare " + m + ".");
+          if (typeof fn !== "function") {
+            const next = "Upgrade " + SPEC.name + " or omit " + m + " for plugins without dynamic account management.";
+            if (rctx && typeof rctx.error === "function") throw rctx.error("failed", SPEC.name + " does not declare " + m + ".", { code: "UNSUPPORTED", next });
+            throw new Error("UNSUPPORTED: " + SPEC.name + " does not declare " + m + ". Next step: " + next);
+          }
           return fn(inp, rctx);
         };
-        const methods = { status: { input: statusEnvelope(), output: passSchema({ type: "object" }), errors: { failed: FAILED } } };
+        const methods = { status: { input: statusEnvelope(), output: objectOut(), errors: { failed: FAILED } } };
         const handlers = {
           status: async () => ({
             name: SPEC.name, version: SPEC.version, state: "needs_sign_in",
@@ -837,8 +940,8 @@ export default {
             nextStep: "Connect an account for " + SPEC.title + " to enable it.",
           }),
         };
-        if (SPEC.via !== "local") {
-          const def = { input: accountEnvelope(), output: passSchema({ type: "object" }), errors: { failed: FAILED } };
+        if (SPEC.accountsRpc) {
+          const def = { input: accountEnvelope(), output: objectOut(), errors: { failed: FAILED } };
           methods.accounts_add = def;
           methods.accounts_remove = def;
           handlers.accounts_add = forward("accounts_add");
@@ -861,36 +964,37 @@ export default {
     };
     const wake = () => {
       if (wakePromise) return wakePromise;
-      wakePromise = (async () => {
+      const current = (async () => {
         const mod = await import(${JSON.stringify(entry)});
-        const real = mod && mod.default ? mod.default : mod;
+        const real = mod && typeof mod === "object" && "default" in mod ? mod.default : mod;
+        if (!real || typeof real.setup !== "function") throw new Error("LAZY_ENTRY_INVALID: real plugin module has no setup(ctx) export");
         if (disposed) return;
         await disposeStubs();
+        if (disposed) return;
         const guard = createWakeCtx(ctx, (h) => { realRpcHandlers = h; });
         try {
           const stop = await real.setup(guard.wakeCtx);
           if (typeof stop === "function") guard.trackDispose(stop);
           if (disposed) { await guard.rollback(); realRpcHandlers = undefined; return; }
-          deferredMcp = await guard.finalize();
+          await guard.finalize();
+          if (disposed) { await guard.rollback(); realRpcHandlers = undefined; return; }
           if (typeof stop === "function") realDispose = stop;
         } catch (err) {
           await guard.rollback();
           realRpcHandlers = undefined;
-          deferredMcp = undefined;
           realDispose = undefined;
-          wakePromise = undefined;
           if (!disposed) await installStubs();
           throw err;
         }
-      })().catch((err) => { wakePromise = undefined; throw err; });
-      return wakePromise;
+      })().catch((err) => { if (wakePromise === current) wakePromise = undefined; throw err; });
+      wakePromise = current;
+      return current;
     };
     if (await anyConnected(ctx, aliases)) await wake();
     else await installStubs();
     return async () => {
       disposed = true;
-      await disposeOne(deferredMcp);
-      deferredMcp = undefined;
+      realRpcHandlers = undefined;
       await disposeStubs();
       await disposeOne(realDispose);
       realDispose = undefined;

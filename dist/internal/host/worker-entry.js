@@ -23022,7 +23022,11 @@ async function register(context, manifest, handlers, wiring = {}) {
 }
 function createLazyExecutionJournal(open2, meta3) {
   let inner;
+  let closed = false;
   const ensure = () => {
+    if (closed) {
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.");
+    }
     if (inner === void 0) inner = open2();
     return inner;
   };
@@ -23060,6 +23064,7 @@ function createLazyExecutionJournal(open2, meta3) {
     status: (planId, context) => ensure().status(planId, context),
     prune: (options) => ensure().prune(options),
     close() {
+      closed = true;
       if (inner !== void 0) {
         inner.close();
         inner = void 0;
@@ -23163,11 +23168,11 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   const executionJournal = journal;
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
   const planSecrets = /* @__PURE__ */ new Map();
-  return withCleanup([() => {
+  return withCleanup([() => access.dispose(), () => mcpGuard.dispose(), () => {
     clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
-  }, () => mcpGuard.dispose(), () => access.dispose()], async () => {
+  }], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
     const toolList = context.tool.list;
     const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);
