@@ -102,9 +102,9 @@ export interface DynamicAccountsManager {
     profiles(): readonly AccountProfile[];
     sync(): Promise<AccountsRegistration>;
 }
-/** JSON Schema for `accounts.add` input. */
+/** JSON Schema for `accounts_add` input. */
 export declare const ACCOUNTS_ADD_SCHEMA: JsonSchema;
-/** JSON Schema for `accounts.remove` input. */
+/** JSON Schema for `accounts_remove` input. */
 export declare const ACCOUNTS_REMOVE_SCHEMA: JsonSchema;
 /**
  * Load and validate dynamic account records from `storage`. Never throws on corrupt entries: invalid records are

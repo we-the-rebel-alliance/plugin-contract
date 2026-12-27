@@ -16,8 +16,11 @@
  *   its own internal assertion resolves through `evaluate` without a second question.
  *
  * `send`, `share`, `delete`, `admin`, `export` and spending tools force a fresh question under `all`. An ordinary
- * `class: write` tool without a spending operation follows the person's OpenCode rules; its generated `effect: ask`
- * rule keeps OpenCode's normal question with `always`, and a user `allow *` lets it run. A plugin explicitly marked
+ * `class: write` tool without a spending operation follows the person's OpenCode rules on static accounts; its
+ * generated `effect: ask` rule keeps OpenCode's normal question with `always`, and a user `allow *` lets it run. On a
+ * dynamically added account (not yet in `applyAccess`'s static rules), `effect: "ask"` on `class: "write"` asks
+ * normally instead of running unasked under default allow rules. (OpenCode's `evaluate` hook does not distinguish an
+ * explicit user `allow` from default `allow`, so dynamic accounts ask until restart.) A plugin explicitly marked
  * `plugin.localMachine: true` (or wired with `localMachine`) follows the person's rules for ordinary local work and
  * `export`, while `send`, `share`, `delete`, `admin` and spending tools force a fresh question. A per-call `classifyMcpCall` callback may classify a
  * tool call as `read`, another class, or explicitly forced or not forced.
@@ -567,6 +570,11 @@ export async function installMcpGuard(
   options: McpGuardOptions,
 ): Promise<{ dispose(): Promise<void> }> {
   // Keep a monotonic union of seen aliases so a failing or racing removal never opens a fail-open guard window.
+  // Also track aliases known to applyAccess at setup so dynamically added accounts still enforce effect: "ask" on
+  // class: "write" rows even when applyAccess has not emitted agent permission rules for the new alias yet.
+  const initialAliases = new Set(
+    manifest.accounts === undefined || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias),
+  )
   const knownAliases = new Map<string, AccountProfile>()
   for (const account of accounts) knownAliases.set(account.alias, account)
   if (options.getAccounts !== undefined) {
@@ -650,6 +658,17 @@ export async function installMcpGuard(
     if (decision.forced || forcedScopes.has(scope)) {
       event.effect = "ask"
       annotateForcedMetadata(event, matched.spending)
+    } else if (
+      !options.localMachine &&
+      !matched.undeclared &&
+      !initialAliases.has(row.alias) &&
+      row.item.effect === "ask" &&
+      decision.effectiveClass === "write" &&
+      event.effect === "allow"
+    ) {
+      // Dynamic accounts added at runtime (or restored before register) have no applyAccess rule yet; ask normally
+      // so class: "write", effect: "ask" never runs unasked under OpenCode's default allow rules.
+      event.effect = "ask"
     }
   }
 

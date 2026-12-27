@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 import {
   DECLINED_NEXT_STEP,
   PLAN_MAX_BYTES,
@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-BQB2HXSX.js";
+} from "./chunks/chunk-XKTWQVCJ.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-JNRBDXZN.js";
+} from "./chunks/chunk-SLDBQ4WQ.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,27 +34,28 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-FV4ULSRU.js";
+} from "./chunks/chunk-XO2Y56Z2.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-7PWPESDA.js";
-import "./chunks/chunk-N7ZC43DH.js";
-import "./chunks/chunk-PCRJFMNJ.js";
-import "./chunks/chunk-6K6SAL2H.js";
+} from "./chunks/chunk-PITCKJUR.js";
+import "./chunks/chunk-AS3TAH7Y.js";
+import "./chunks/chunk-VMQKQNL6.js";
+import "./chunks/chunk-HAX3YB7T.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-YKCWHMAO.js";
-import "./chunks/chunk-T5YSUEKI.js";
+} from "./chunks/chunk-KEC3T2QB.js";
+import "./chunks/chunk-EYCYVCME.js";
 import {
   applyAccess,
   evaluate,
   unguardedAgents
-} from "./chunks/chunk-UJSFHF5V.js";
+} from "./chunks/chunk-747MDYGM.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
   assertHost,
+  createQuietSurface,
   defaultEventLogPath,
   defaultExecutionPath,
   hostTestStatus,
@@ -68,41 +69,41 @@ import {
   resolveAccount,
   serverOf,
   toolAction
-} from "./chunks/chunk-MMAMJ6CG.js";
+} from "./chunks/chunk-KS4AETGX.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-TONJ2WZD.js";
+} from "./chunks/chunk-VN2GTSED.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-JCDYFWGY.js";
-import "./chunks/chunk-GDKL7YLL.js";
-import "./chunks/chunk-P5LNAT5C.js";
+} from "./chunks/chunk-IY5Z5NIB.js";
+import "./chunks/chunk-5OYT5IZB.js";
+import "./chunks/chunk-ENQJDCAG.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-R66UZ7MP.js";
+} from "./chunks/chunk-OSPN7BJT.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-VVU2WZ4S.js";
-import "./chunks/chunk-CKZQ7I6F.js";
-import "./chunks/chunk-YLYWFJEX.js";
+} from "./chunks/chunk-DFYMWDTB.js";
+import "./chunks/chunk-KDSCXSZF.js";
+import "./chunks/chunk-KW6MTGPI.js";
 import {
   METHOD_CLASSES,
   hostInRange
-} from "./chunks/chunk-K7YLYWAI.js";
+} from "./chunks/chunk-TLI6LSYJ.js";
 import {
   SECRET_SCAN_LIMIT,
   boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-YXJ5LHIM.js";
-import "./chunks/chunk-JKL7W3AY.js";
+} from "./chunks/chunk-BVCL2PI2.js";
+import "./chunks/chunk-4I2DIFY7.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -110,10 +111,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-D6JUMAGF.js";
+} from "./chunks/chunk-YSHLZHMF.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-VJGF2H4N.js";
+} from "./chunks/chunk-7VTTQ5UE.js";
 import {
   array,
   literal,
@@ -121,8 +122,12 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-NSEP3N44.js";
-import "./chunks/chunk-TQJJTWP3.js";
+} from "./chunks/chunk-AJP5IFD3.js";
+import "./chunks/chunk-IZKZASUD.js";
+
+// src/register/register.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { existsSync } from "node:fs";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -3173,6 +3178,9 @@ function annotateForcedMetadata(event, spending) {
   }
 }
 async function installMcpGuard(context, manifest, accounts, options) {
+  const initialAliases = new Set(
+    manifest.accounts === void 0 || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias)
+  );
   const knownAliases = /* @__PURE__ */ new Map();
   for (const account of accounts) knownAliases.set(account.alias, account);
   if (options.getAccounts !== void 0) {
@@ -3252,6 +3260,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
     if (decision.forced || forcedScopes.has(scope)) {
       event.effect = "ask";
       annotateForcedMetadata(event, matched.spending);
+    } else if (!options.localMachine && !matched.undeclared && !initialAliases.has(row.alias) && row.item.effect === "ask" && decision.effectiveClass === "write" && event.effect === "allow") {
+      event.effect = "ask";
     }
   };
   const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
@@ -3456,6 +3466,58 @@ function assertNoSpoofedPrincipal(name, wiring) {
 async function register(context, manifest, handlers, wiring = {}) {
   return registerWithCapability(context, manifest, handlers, wiring, void 0);
 }
+function createLazyExecutionJournal(open, meta) {
+  let inner;
+  let closed = false;
+  const ensure = () => {
+    if (closed) {
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.");
+    }
+    if (inner === void 0) inner = open();
+    return inner;
+  };
+  return {
+    get path() {
+      return inner?.path ?? meta.path;
+    },
+    get workerId() {
+      return inner?.workerId ?? meta.workerId;
+    },
+    get now() {
+      return inner?.now ?? meta.now;
+    },
+    grantStore: {
+      consume(claims) {
+        return ensure().grantStore.consume(claims);
+      }
+    },
+    recordPlan: (record) => ensure().recordPlan(record),
+    joinPlan: (record, options) => ensure().joinPlan(record, options),
+    planOwner: (planId) => ensure().planOwner(planId),
+    reserve: (planId, context) => ensure().reserve(planId, context),
+    accountOf: (planId) => ensure().accountOf(planId),
+    planHasSecret: (planId) => ensure().planHasSecret(planId),
+    check: (planId, context) => ensure().check(planId, context),
+    release: (reservation) => ensure().release(reservation),
+    claim: (reservation, options) => ensure().claim(reservation, options),
+    measurementRequest: (claim, phase) => ensure().measurementRequest(claim, phase),
+    beginDispatch: (claim, options) => ensure().beginDispatch(claim, options),
+    complete: (claim, result, options) => ensure().complete(claim, result, options),
+    fail: (claim, error, options) => ensure().fail(claim, error, options),
+    beginDirect: (record) => ensure().beginDirect(record),
+    consumeGrant: (claims) => ensure().consumeGrant(claims),
+    recover: (options) => ensure().recover(options),
+    status: (planId, context) => ensure().status(planId, context),
+    prune: (options) => ensure().prune(options),
+    close() {
+      closed = true;
+      if (inner !== void 0) {
+        inner.close();
+        inner = void 0;
+      }
+    }
+  };
+}
 async function registerWithCapability(context, manifest, handlers, wiring, hostCapability) {
   manifest = MANIFEST_SCHEMA.parse(manifest);
   const name = manifest.plugin.name;
@@ -3468,6 +3530,20 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   if (access.problems.length > 0) {
     await access.dispose();
     throw new Error(access.problems.join("\n"));
+  }
+  const classifyMcpCall = classifyMcpCallOf(wiring);
+  let mcpGuard;
+  try {
+    mcpGuard = await installMcpGuard(context, manifest, accounts, {
+      wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+      accessLevel: access.level,
+      localMachine,
+      ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
+      ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
+    });
+  } catch (error) {
+    await access.dispose().catch(() => void 0);
+    throw error;
   }
   let journal;
   let ownsJournal = false;
@@ -3488,34 +3564,49 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
       journal = wiring.execution.journal;
     } else {
       const executionPath = wiring.execution?.path ?? defaultExecutionPath(name);
-      try {
-        journal = openExecutionJournal({
-          path: executionPath,
-          ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
-          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
-          ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
-          ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
-          ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
-          ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
-        });
-        journal.prune();
-        if (wiring.execution?.recover !== false) journal.recover();
+      const workerId = wiring.execution?.workerId ?? randomUUID4();
+      const openDefaultJournal = () => {
+        let opened;
+        try {
+          opened = openExecutionJournal({
+            path: executionPath,
+            ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
+            ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+            ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+            ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+            ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+            workerId
+          });
+          opened.prune();
+          if (wiring.execution?.recover !== false) opened.recover();
+          return opened;
+        } catch (openError) {
+          opened?.close();
+          const message = openError instanceof Error ? openError.message : String(openError);
+          const locked = /database is locked|SQLITE_BUSY/i.test(message);
+          return openUnavailableExecutionJournal(
+            executionPath,
+            locked ? "another OpenCode window is using it, try again" : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+            locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
+          );
+        }
+      };
+      if (wiring.execution?.recover === true || existsSync(executionPath)) {
+        journal = openDefaultJournal();
         ownsJournal = true;
-      } catch (openError) {
-        journal?.close();
-        journal = void 0;
-        const message = openError instanceof Error ? openError.message : String(openError);
-        const locked = /database is locked|SQLITE_BUSY/i.test(message);
-        journal = openUnavailableExecutionJournal(
-          executionPath,
-          locked ? "another OpenCode window is using it, try again" : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
-          locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
-        );
+      } else {
+        journal = createLazyExecutionJournal(openDefaultJournal, {
+          path: executionPath,
+          workerId,
+          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now }
+        });
+        ownsJournal = true;
       }
     }
     if (wiring.execution?.recover === true && !ownsJournal) journal.recover();
   } catch (error) {
     closeJournal();
+    await mcpGuard.dispose().catch(() => void 0);
     await access.dispose().catch(() => void 0);
     throw error;
   }
@@ -3523,11 +3614,11 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   const executionJournal = journal;
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
   const planSecrets = /* @__PURE__ */ new Map();
-  return withCleanup([() => {
+  return withCleanup([() => access.dispose(), () => mcpGuard.dispose(), () => {
     clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
-  }, () => access.dispose()], async () => {
+  }], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry);
     const toolList = context.tool.list;
     const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);
@@ -3556,28 +3647,34 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);
     bus = createBus(name, rpc);
     return withCleanup([() => rpc.dispose()], async () => {
-      const tools = await installTools(context, environment, writer);
-      return withCleanup([() => tools.dispose()], async () => {
-        const classifyMcpCall = classifyMcpCallOf(wiring);
-        const mcpGuard = await installMcpGuard(context, manifest, accounts, {
-          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
-          accessLevel: access.level,
-          localMachine,
-          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
-          ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
-        });
-        return {
+      const toolSurface = await createQuietSurface({
+        connected: wiring.connected !== false,
+        register: async () => {
+          const tools = await installTools(context, environment, writer);
+          return () => tools.dispose();
+        }
+      });
+      return withCleanup([() => toolSurface.dispose()], async () => {
+        const registration = {
           name,
           bus,
+          setConnected(connected) {
+            return toolSurface.setConnected(connected);
+          },
           async dispose() {
-            await mcpGuard.dispose().catch(() => void 0);
+            await toolSurface.dispose().catch(() => void 0);
             await rpc.dispose().catch(() => void 0);
-            await tools.dispose().catch(() => void 0);
+            await mcpGuard.dispose().catch(() => void 0);
             await access.dispose().catch(() => void 0);
             clearPlanSecrets(planSecrets);
             closeJournal();
           }
         };
+        Object.defineProperty(registration, "setConnected", {
+          value: (connected) => toolSurface.setConnected(connected),
+          enumerable: false
+        });
+        return registration;
       });
     });
   });

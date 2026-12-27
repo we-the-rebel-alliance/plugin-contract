@@ -43,7 +43,7 @@ export type {
 export { accountLabel, accountName } from "./accounts/names.ts"
 export { accountsOf, hasAccount, localIdentity } from "./accounts/profiles.ts"
 export type { AccountProfile, AccountsPlan } from "./accounts/profiles.ts"
-export { registerAccounts } from "./accounts/register.ts"
+export { disableMcpConfig, registerAccounts } from "./accounts/register.ts"
 export type {
   AccountsContext,
   AccountsRegistration,

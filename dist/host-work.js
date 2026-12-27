@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 import {
   DECISIONS_PRESS_ROUTES,
   HOST_WORK_CONSUMERS,
@@ -15,11 +15,11 @@ import {
   isHostWorkWaiting,
   pressChoiceCanonicalJson,
   pressChoiceDigest
-} from "./chunks/chunk-N75C27W4.js";
-import "./chunks/chunk-D6JUMAGF.js";
-import "./chunks/chunk-VJGF2H4N.js";
-import "./chunks/chunk-NSEP3N44.js";
-import "./chunks/chunk-TQJJTWP3.js";
+} from "./chunks/chunk-IRSUL4MV.js";
+import "./chunks/chunk-YSHLZHMF.js";
+import "./chunks/chunk-7VTTQ5UE.js";
+import "./chunks/chunk-AJP5IFD3.js";
+import "./chunks/chunk-IZKZASUD.js";
 export {
   DECISIONS_PRESS_ROUTES,
   HOST_WORK_CONSUMERS,

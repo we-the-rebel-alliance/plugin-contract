@@ -22,7 +22,7 @@ export type { AccountStorage, DynamicAccountAddInput, DynamicAccountAddOutput, D
 export { accountLabel, accountName } from "./accounts/names.js";
 export { accountsOf, hasAccount, localIdentity } from "./accounts/profiles.js";
 export type { AccountProfile, AccountsPlan } from "./accounts/profiles.js";
-export { registerAccounts } from "./accounts/register.js";
+export { disableMcpConfig, registerAccounts } from "./accounts/register.js";
 export type { AccountsContext, AccountsRegistration, IntegrationEditor, IntegrationMethodRegistration, MCPEditor, MCPServerConfig, RegisterAccountsRequest, RegisteredAccount, } from "./accounts/register.js";
 export { aliasesSentence, resolveAccount } from "./accounts/resolve.js";
 export type { AccountCode, ResolvedAccount } from "./accounts/resolve.js";

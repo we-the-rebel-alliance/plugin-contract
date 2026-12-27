@@ -77,12 +77,19 @@ export interface RegisterWiring {
     readonly classifyMcpCall?: McpCallClassifier | undefined;
     /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
     readonly getAccounts?: (() => readonly AccountProfile[]) | undefined;
+    /**
+     * When false, `register` skips tool and Code Mode namespace registration until `registration.setConnected(true)`
+     * is called. Defaults to true for backwards compatibility.
+     */
+    readonly connected?: boolean | undefined;
 }
 /** The live registration: the bus over it, and disposing it removes the tools, the RPC id and the rules. */
 export interface Registration {
     readonly name: string;
     /** The typed bus writer, built from the one RPC registration; every handler call reads the same writer as `call.bus`. */
     readonly bus: Bus;
+    /** Activate or deactivate tool and Code Mode namespace registration as connection state changes. */
+    setConnected(connected: boolean): Promise<void>;
     dispose(): Promise<void>;
 }
 /**
