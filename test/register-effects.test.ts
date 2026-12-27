@@ -221,7 +221,7 @@ describe("forced questions carry required metadata and no saved answer", () => {
     assert.deepEqual(Object.keys(input).sort(), ["account", "note", "text"])
     assert.equal(input["text"], "[redacted]")
     assert.equal(typeof input["note"], "string")
-    assert.ok(String(input["note"]).length <= 161)
+    assert.ok(String(input["note"]).length <= 601)
     assert.equal(JSON.stringify(asserted.metadata).includes(secret), false, "the summary never carries a secret")
   })
 

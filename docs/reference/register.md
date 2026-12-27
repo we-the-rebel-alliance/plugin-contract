@@ -314,8 +314,10 @@ replaced automatically and stays `PLAN_USED` for further commits. A commit reser
 or grant check; a refusal before dispatch releases the reservation, and the handler's start consumes it. A stale
 reservation after restart fails without an effect; a started dispatch with no recorded completion becomes `uncertain`.
 Once dispatch started, a definitive failure option can never clear or downgrade the durable dispatched marker; the
-record is always `uncertain`. A post-dispatch exception returns bounded sanitised reconciliation guidance (no provider
-error text and no retry instruction), and the persisted failure is redacted and bounded. If journal persistence itself
+record is always `uncertain`. A post-dispatch contract refusal other than `UNAVAILABLE` returns its screened, bounded
+code, reason and next step; `UNAVAILABLE` and unknown post-dispatch errors return the reconciliation sentence followed by
+the screened, bounded reason and `RECONCILIATION_NEXT`. The persisted failure is redacted and bounded, and the plan is
+never retried automatically. If journal persistence itself
 throws while recording the result or failure, every door still returns that bounded reconciliation-only refusal without
 retry and leaves the durable dispatched marker for recovery; explicit revocation during the post-approval finalization
 recheck refuses before dispatch and releases the reservation. A grant for a commit must

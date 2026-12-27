@@ -85,7 +85,7 @@ describe("the shared MCP guard: forced questions on non-action tools", () => {
     assert.equal(forced.save, undefined, "a forced question offers no saved answer")
     const summary = forced.metadata?.["input"] as Record<string, unknown>
     assert.equal(JSON.stringify(summary).includes(secret), false, "the question redacts the secret")
-    assert.equal(String(summary["body"]).length <= 160, true, "the question bounds long input")
+    assert.equal(String(summary["body"]).length <= 600, true, "the question bounds long input")
 
     h.setAnswerAsks(true)
     const result = await tool.execute({ title: "delete one" }, context())

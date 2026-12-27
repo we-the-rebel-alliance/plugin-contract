@@ -369,7 +369,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
         assert.equal(pending.metadata?.required, true, `${label}: metadata.required is true`)
         const input = pending.metadata?.input as Record<string, unknown>
         assert.equal(JSON.stringify(input).includes("ghp_"), false, `${label}: input is redacted`)
-        assert.equal(String(input["body"]).length <= 160, true, `${label}: input is bounded`)
+        assert.equal(String(input["body"]).length <= 600, true, `${label}: input is bounded`)
         assert.equal(pending.save, undefined, `${label}: no saved answer is offered`)
         await booted.host.permission.reply({ sessionID: booted.sessionID, requestID: pending.id, decision })
         return pending
@@ -850,7 +850,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
           assert.equal(first.save, undefined, `${access}: direct question offers no saved answer`)
           const summary = first.metadata?.input as Record<string, unknown>
           assert.equal(JSON.stringify(summary).includes(secret), false, `${access}: direct question redacts secrets`)
-          assert.equal(String(summary["body"]).length <= 160, true, `${access}: direct question bounds long input`)
+          assert.equal(String(summary["body"]).length <= 600, true, `${access}: direct question bounds long input`)
           await booted.host.permission.reply({ sessionID: booted.sessionID, requestID: first.id, decision: "reject" })
           assert.equal(await directNo, "refused")
           assert.equal(runs.get("secret_tool") ?? 0, 0, `${access}: a rejected direct question runs nothing`)

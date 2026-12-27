@@ -10,11 +10,11 @@ import {
   measureHostExecution,
   openExecutionJournal,
   openUnavailableExecutionJournal
-} from "./chunks/chunk-2NYKXQBZ.js";
+} from "./chunks/chunk-KXJLADOC.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-PUBJGCJ3.js";
+} from "./chunks/chunk-MDPN767R.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -27,12 +27,12 @@ import {
   verifyGrantProof
 } from "./chunks/chunk-DYPB7UFQ.js";
 import "./chunks/chunk-2M55E3LV.js";
-import "./chunks/chunk-QUB2FCLB.js";
+import "./chunks/chunk-MMPMMYPO.js";
 import "./chunks/chunk-G5NFERE6.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-NZPVHN6Z.js";
+} from "./chunks/chunk-KABQGPWL.js";
 import "./chunks/chunk-Q2BNQAS2.js";
 import {
   applyAccess,
@@ -45,7 +45,7 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-DLZMLFWN.js";
+} from "./chunks/chunk-A2LP5JOE.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -56,7 +56,7 @@ import {
   missingHostApis,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-5VALBRFD.js";
+} from "./chunks/chunk-TWMVGE43.js";
 import {
   createEvent,
   createEventLog
@@ -227,7 +227,10 @@ function callEffect(name, entry, account, rules) {
   return effect;
 }
 var SUMMARY_KEYS = 8;
-var SUMMARY_TEXT = 160;
+var SUMMARY_TEXT = 600;
+var CHANGES_ITEMS_MAX = 10;
+var CHANGES_TOTAL_MAX = 2400;
+var REACHES_ITEMS_MAX = 20;
 var QUESTION_SCAN_BUDGET = 16384;
 function summaryText(value, budget) {
   if (budget.remaining <= 0) return "[not shown]";
@@ -271,7 +274,7 @@ function sanitizeNested(value, depth, budget) {
   }
   return "[unbounded]";
 }
-function summaryValue(value, budget) {
+function summaryValue(value, budget, maxText = SUMMARY_TEXT) {
   const safe = sanitizeNested(value, 0, budget);
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
   try {
@@ -282,10 +285,50 @@ function summaryValue(value, budget) {
     const slice = text.length <= take ? text : text.slice(0, take);
     budget.remaining = Math.max(0, budget.remaining - slice.length);
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
-    return text.length <= SUMMARY_TEXT ? text : `${text.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}\u2026`;
   } catch {
     return "[unbounded]";
   }
+}
+function finalizeArraySummary(kept, budget, maxText) {
+  try {
+    const text = JSON.stringify(kept);
+    if (text === void 0) return "[unbounded]";
+    if (budget.remaining <= 0) return "[not shown]";
+    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const slice = text.length <= take ? text : text.slice(0, take);
+    budget.remaining = Math.max(0, budget.remaining - slice.length);
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}\u2026`;
+  } catch {
+    return "[unbounded]";
+  }
+}
+function summarizeChanges(changes, budget) {
+  const kept = [];
+  let total = 0;
+  for (let index = 0; index < changes.length; index += 1) {
+    if (kept.length >= CHANGES_ITEMS_MAX) break;
+    const raw = typeof changes[index] === "string" ? changes[index] : JSON.stringify(changes[index]) ?? String(changes[index]);
+    const line = summaryText(raw, budget);
+    if (kept.length > 0 && total + line.length > CHANGES_TOTAL_MAX) break;
+    kept.push(line);
+    total += line.length;
+  }
+  const omitted = changes.length - kept.length;
+  if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX);
+}
+function summarizeReaches(reaches, budget) {
+  if (!Array.isArray(reaches)) return summaryValue(reaches, budget, CHANGES_TOTAL_MAX);
+  const kept = reaches.slice(0, REACHES_ITEMS_MAX).map((item) => {
+    if (typeof item === "string") return summaryText(item, budget);
+    const safe = sanitizeNested(item, 1, budget);
+    return typeof safe === "string" ? safe : JSON.stringify(safe);
+  });
+  const omitted = reaches.length - kept.length;
+  if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX);
 }
 function permissionInputSummary(input, options = {}) {
   const summary = {};
@@ -319,13 +362,9 @@ function permissionInputSummary(input, options = {}) {
     const cost = plan["cost"];
     if (cost !== void 0) addReserved("cost", spendCostSummary(cost) ?? cost);
     const reaches = plan["reaches"];
-    if (reaches !== void 0) addReserved("reaches", reaches);
+    if (reaches !== void 0) summary["reaches"] = summarizeReaches(reaches, budget);
     const changes = plan["changes"];
-    if (Array.isArray(changes) && changes.length > 0) {
-      const kept = changes.slice(0, 3);
-      if (changes.length > 3) kept.push(`\u2026 and ${changes.length - 3} more`);
-      addReserved("changes", kept);
-    }
+    if (Array.isArray(changes) && changes.length > 0) summary["changes"] = summarizeChanges(changes, budget);
   }
   if (omitted > 0) summary["more"] = `and ${omitted} more`;
   return summary;
@@ -1181,6 +1220,24 @@ function postDispatchFailure(entry, error, secret, completed) {
   if (completed === void 0 && error instanceof RegisterError && validationRefusals.has(error)) {
     const what = boundedPostDispatchText(error.refusal.what, secret);
     return refusal(error.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT);
+  }
+  if (completed === void 0 && error !== void 0) {
+    const own = refusalOf(error);
+    if (own !== void 0 && own.code !== "UNAVAILABLE") {
+      const safeWhat = redactReason(secret !== void 0 && secret !== "" ? own.what.split(secret).join("redacted") : own.what);
+      const safeNext = redactReason(secret !== void 0 && secret !== "" ? own.next.split(secret).join("redacted") : own.next);
+      return refusal(
+        own.code,
+        safeWhat,
+        safeNext,
+        own.account === void 0 && own.shortfall === void 0 ? void 0 : { account: own.account, shortfall: own.shortfall }
+      );
+    }
+    const rawReason = own !== void 0 ? own.what : reasonOf(error);
+    const scrubbed = secret !== void 0 && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason;
+    const safeReason = redactReason(scrubbed);
+    const suffix = safeReason === "" || safeReason === "No reason was given." ? "" : `: ${safeReason}`;
+    return refusal("UNAVAILABLE", `${entry.name} was dispatched, but its outcome could not be confirmed${suffix}`, RECONCILIATION_NEXT);
   }
   return refusal(
     "UNAVAILABLE",

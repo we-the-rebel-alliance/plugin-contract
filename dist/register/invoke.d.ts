@@ -134,6 +134,10 @@ export declare function resolveHostExecutionGrant(environment: CallEnvironment, 
 }): Promise<ResolvedExecutionAuthority>;
 export declare function prepareCall(environment: CallEnvironment, entry: MethodEntry, raw: unknown, authorization: CallAuthorization, forceExecutionBinding?: boolean): Promise<PreparedCall>;
 export declare function checkedOutput(entry: MethodEntry, value: unknown): unknown;
+export declare function postDispatchFailure(entry: MethodEntry, error?: unknown, secret?: string | undefined, completed?: {
+    readonly code: string;
+    readonly what: string;
+}): Refusal;
 export interface ExecuteResult {
     readonly value: unknown;
     readonly replayed: boolean;

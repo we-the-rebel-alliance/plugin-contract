@@ -239,23 +239,40 @@ describe("bounded scans, validator limits and redaction", () => {
     }
   })
 
-  test("permissionInputSummary marks every cut and always includes reaches", () => {
+  test("permissionInputSummary marks every cut, allows 600-char fields, 10 changes (2400 total), and 20 reaches", () => {
     const input: Record<string, unknown> = {
       list: [1, 2, 3, 4, 5, 6],
       nested: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 },
+      post: "p".repeat(700),
     }
     for (let i = 1; i <= 9; i += 1) input[`k${i}`] = i
+    const twelveChanges = Array.from({ length: 12 }, (_, i) => `c${i + 1}`)
+    const twentyTwoReaches = Array.from({ length: 22 }, (_, i) => `u${i + 1}@example.com`)
     const summary = permissionInputSummary(input, {
       plan: {
-        reaches: ["bob@example.com"],
-        changes: ["c1", "c2", "c3", "c4", "c5"],
+        reaches: twentyTwoReaches,
+        changes: twelveChanges,
       },
     })
-    assert.equal(summary["reaches"], '["bob@example.com"]')
-    assert.equal(summary["changes"], '["c1","c2","c3","… and 2 more"]')
-    assert.equal(summary["more"], "and 3 more")
+    assert.equal(String(summary["post"]).length, 600)
+    assert.ok(String(summary["post"]).endsWith("…"))
+    const parsedChanges = JSON.parse(String(summary["changes"])) as string[]
+    assert.equal(parsedChanges.length, 11)
+    assert.equal(parsedChanges[9], "c10")
+    assert.equal(parsedChanges[10], "… and 2 more")
+    const parsedReaches = JSON.parse(String(summary["reaches"])) as string[]
+    assert.equal(parsedReaches.length, 21)
+    assert.equal(parsedReaches[19], "u20@example.com")
+    assert.equal(parsedReaches[20], "… and 2 more")
+    assert.equal(summary["more"], "and 4 more")
     assert.match(String(summary["list"]), /… and 2 more/)
     assert.match(String(summary["nested"]), /and 2 more/)
+
+    const hugeChanges = Array.from({ length: 10 }, (_, i) => `${i}:${"d".repeat(550)}`)
+    const capped = permissionInputSummary({}, { plan: { changes: hugeChanges } })
+    const cappedText = String(capped["changes"])
+    assert.ok(cappedText.length <= 2_400, `changes exceeded 2400 chars: ${cappedText.length}`)
+    assert.match(cappedText, /and \d+ more/)
   })
 
   test("execution journal hardens modes, keeps oversized commit answers, prunes expired plans, and provides an unavailable stub", () => {
@@ -369,5 +386,29 @@ describe("bounded scans, validator limits and redaction", () => {
       assert.equal(isOk(await rpcFindings(checked.value, deadRun, {}, ["ana@example.com"], false, unp)), false)
       assert.deepEqual(unp, [])
     }
+  })
+
+  test("postDispatchFailure preserves non-UNAVAILABLE refusals and appends redacted reasons for UNAVAILABLE or unknown errors", async () => {
+    const { postDispatchFailure } = await import("../src/register/invoke.ts")
+    const { refusal, RegisterError } = await import("../src/register/errors.ts")
+    const entry = { name: "send_note" } as never
+    const googleKey = ["AIza", "0123456789abcdefghijklmnopqrstuvwx"].join("")
+
+    const denied = postDispatchFailure(entry, new RegisterError(refusal("PERMISSION_DENIED", `you have no access (${googleKey})`, "Open the approval link.")))
+    assert.equal(denied.code, "PERMISSION_DENIED")
+    assert.equal(denied.what, "you have no access ( [redacted]")
+    assert.equal(denied.what.includes("AIza"), false)
+    assert.equal(denied.next, "Open the approval link.")
+
+    const unavailable = postDispatchFailure(entry, new RegisterError(refusal("UNAVAILABLE", `gateway returned 503 with ${googleKey}`, "Try again.")))
+    assert.equal(unavailable.code, "UNAVAILABLE")
+    assert.equal(unavailable.what, "send_note was dispatched, but its outcome could not be confirmed: gateway returned 503 with [redacted]")
+    assert.equal(unavailable.what.includes("AIza"), false)
+    assert.match(unavailable.next, /Do not retry automatically/)
+
+    const unknown = postDispatchFailure(entry, new Error("socket closed mid-write"))
+    assert.equal(unknown.code, "UNAVAILABLE")
+    assert.equal(unknown.what, "send_note was dispatched, but its outcome could not be confirmed: socket closed mid-write")
+    assert.match(unknown.next, /Do not retry automatically/)
   })
 })

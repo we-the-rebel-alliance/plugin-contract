@@ -80,7 +80,10 @@ export function callEffect(name: string, entry: MethodEntry, account: string, ru
 }
 
 const SUMMARY_KEYS = 8
-const SUMMARY_TEXT = 160
+const SUMMARY_TEXT = 600
+const CHANGES_ITEMS_MAX = 10
+const CHANGES_TOTAL_MAX = 2_400
+const REACHES_ITEMS_MAX = 20
 const QUESTION_SCAN_BUDGET = 16_384
 
 interface ScanBudget {
@@ -133,7 +136,7 @@ function sanitizeNested(value: unknown, depth: number, budget: ScanBudget): unkn
   return "[unbounded]"
 }
 
-function summaryValue(value: unknown, budget: ScanBudget): unknown {
+function summaryValue(value: unknown, budget: ScanBudget, maxText = SUMMARY_TEXT): unknown {
   const safe = sanitizeNested(value, 0, budget)
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe
   try {
@@ -144,10 +147,53 @@ function summaryValue(value: unknown, budget: ScanBudget): unknown {
     const slice = text.length <= take ? text : text.slice(0, take)
     budget.remaining = Math.max(0, budget.remaining - slice.length)
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]"
-    return text.length <= SUMMARY_TEXT ? text : `${text.slice(0, SUMMARY_TEXT - 1)}…`
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}…`
   } catch {
     return "[unbounded]"
   }
+}
+
+function finalizeArraySummary(kept: readonly string[], budget: ScanBudget, maxText: number): unknown {
+  try {
+    const text = JSON.stringify(kept)
+    if (text === undefined) return "[unbounded]"
+    if (budget.remaining <= 0) return "[not shown]"
+    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining)
+    const slice = text.length <= take ? text : text.slice(0, take)
+    budget.remaining = Math.max(0, budget.remaining - slice.length)
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]"
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}…`
+  } catch {
+    return "[unbounded]"
+  }
+}
+
+function summarizeChanges(changes: readonly unknown[], budget: ScanBudget): unknown {
+  const kept: string[] = []
+  let total = 0
+  for (let index = 0; index < changes.length; index += 1) {
+    if (kept.length >= CHANGES_ITEMS_MAX) break
+    const raw = typeof changes[index] === "string" ? (changes[index] as string) : JSON.stringify(changes[index]) ?? String(changes[index])
+    const line = summaryText(raw, budget)
+    if (kept.length > 0 && total + line.length > CHANGES_TOTAL_MAX) break
+    kept.push(line)
+    total += line.length
+  }
+  const omitted = changes.length - kept.length
+  if (omitted > 0) kept.push(`… and ${omitted} more`)
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX)
+}
+
+function summarizeReaches(reaches: unknown, budget: ScanBudget): unknown {
+  if (!Array.isArray(reaches)) return summaryValue(reaches, budget, CHANGES_TOTAL_MAX)
+  const kept = reaches.slice(0, REACHES_ITEMS_MAX).map((item) => {
+    if (typeof item === "string") return summaryText(item, budget)
+    const safe = sanitizeNested(item, 1, budget)
+    return typeof safe === "string" ? safe : JSON.stringify(safe)
+  })
+  const omitted = reaches.length - kept.length
+  if (omitted > 0) kept.push(`… and ${omitted} more`)
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX)
 }
 
 /** A concise, redacted and bounded summary of the fields that say what will change in a forced question. */
@@ -186,13 +232,9 @@ export function permissionInputSummary(
     const cost = plan["cost"]
     if (cost !== undefined) addReserved("cost", spendCostSummary(cost) ?? cost)
     const reaches = plan["reaches"]
-    if (reaches !== undefined) addReserved("reaches", reaches)
+    if (reaches !== undefined) summary["reaches"] = summarizeReaches(reaches, budget)
     const changes = plan["changes"]
-    if (Array.isArray(changes) && changes.length > 0) {
-      const kept = changes.slice(0, 3)
-      if (changes.length > 3) kept.push(`… and ${changes.length - 3} more`)
-      addReserved("changes", kept)
-    }
+    if (Array.isArray(changes) && changes.length > 0) summary["changes"] = summarizeChanges(changes, budget)
   }
   if (omitted > 0) summary["more"] = `and ${omitted} more`
   return summary

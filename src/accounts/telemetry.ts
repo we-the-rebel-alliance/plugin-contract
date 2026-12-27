@@ -65,7 +65,7 @@ function reasonOf(status: AccountStatus): string | undefined {
   if (status.state === "ready") return undefined
   const reason = redactReason(status.reason)
   if (reason === "No reason was given.") return undefined
-  return reason.includes("[redacted]") || secretKinds(reason).length > 0 ? "redacted" : reason
+  return secretKinds(reason).length > 0 ? "redacted" : reason
 }
 
 function eventNameOf(previous: AccountState | undefined, state: AccountState): AccountEventType | undefined {

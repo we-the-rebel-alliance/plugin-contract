@@ -19228,7 +19228,7 @@ function sanitizeNested(value, depth, budget) {
   }
   return "[unbounded]";
 }
-function summaryValue(value, budget) {
+function summaryValue(value, budget, maxText = SUMMARY_TEXT) {
   const safe = sanitizeNested(value, 0, budget);
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
   try {
@@ -19239,10 +19239,50 @@ function summaryValue(value, budget) {
     const slice = text3.length <= take ? text3 : text3.slice(0, take);
     budget.remaining = Math.max(0, budget.remaining - slice.length);
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
-    return text3.length <= SUMMARY_TEXT ? text3 : `${text3.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+    return text3.length <= maxText ? text3 : `${text3.slice(0, maxText - 1)}\u2026`;
   } catch {
     return "[unbounded]";
   }
+}
+function finalizeArraySummary(kept, budget, maxText) {
+  try {
+    const text3 = JSON.stringify(kept);
+    if (text3 === void 0) return "[unbounded]";
+    if (budget.remaining <= 0) return "[not shown]";
+    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const slice = text3.length <= take ? text3 : text3.slice(0, take);
+    budget.remaining = Math.max(0, budget.remaining - slice.length);
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
+    return text3.length <= maxText ? text3 : `${text3.slice(0, maxText - 1)}\u2026`;
+  } catch {
+    return "[unbounded]";
+  }
+}
+function summarizeChanges(changes, budget) {
+  const kept = [];
+  let total = 0;
+  for (let index = 0; index < changes.length; index += 1) {
+    if (kept.length >= CHANGES_ITEMS_MAX) break;
+    const raw = typeof changes[index] === "string" ? changes[index] : JSON.stringify(changes[index]) ?? String(changes[index]);
+    const line = summaryText(raw, budget);
+    if (kept.length > 0 && total + line.length > CHANGES_TOTAL_MAX) break;
+    kept.push(line);
+    total += line.length;
+  }
+  const omitted = changes.length - kept.length;
+  if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX);
+}
+function summarizeReaches(reaches, budget) {
+  if (!Array.isArray(reaches)) return summaryValue(reaches, budget, CHANGES_TOTAL_MAX);
+  const kept = reaches.slice(0, REACHES_ITEMS_MAX).map((item2) => {
+    if (typeof item2 === "string") return summaryText(item2, budget);
+    const safe = sanitizeNested(item2, 1, budget);
+    return typeof safe === "string" ? safe : JSON.stringify(safe);
+  });
+  const omitted = reaches.length - kept.length;
+  if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX);
 }
 function permissionInputSummary(input, options = {}) {
   const summary = {};
@@ -19276,13 +19316,9 @@ function permissionInputSummary(input, options = {}) {
     const cost2 = plan["cost"];
     if (cost2 !== void 0) addReserved("cost", spendCostSummary(cost2) ?? cost2);
     const reaches = plan["reaches"];
-    if (reaches !== void 0) addReserved("reaches", reaches);
+    if (reaches !== void 0) summary["reaches"] = summarizeReaches(reaches, budget);
     const changes = plan["changes"];
-    if (Array.isArray(changes) && changes.length > 0) {
-      const kept = changes.slice(0, 3);
-      if (changes.length > 3) kept.push(`\u2026 and ${changes.length - 3} more`);
-      addReserved("changes", kept);
-    }
+    if (Array.isArray(changes) && changes.length > 0) summary["changes"] = summarizeChanges(changes, budget);
   }
   if (omitted > 0) summary["more"] = `and ${omitted} more`;
   return summary;
@@ -19333,7 +19369,7 @@ async function gate(context, name, entry, call, account, options) {
     if (onAbort !== void 0) signal.removeEventListener("abort", onAbort);
   }
 }
-var SUMMARY_KEYS, SUMMARY_TEXT, QUESTION_SCAN_BUDGET, SENSITIVE_KEY;
+var SUMMARY_KEYS, SUMMARY_TEXT, CHANGES_ITEMS_MAX, CHANGES_TOTAL_MAX, REACHES_ITEMS_MAX, QUESTION_SCAN_BUDGET, SENSITIVE_KEY;
 var init_assertions = __esm({
   "src/register/assertions.ts"() {
     "use strict";
@@ -19342,7 +19378,10 @@ var init_assertions = __esm({
     init_secrets();
     init_cost2();
     SUMMARY_KEYS = 8;
-    SUMMARY_TEXT = 160;
+    SUMMARY_TEXT = 600;
+    CHANGES_ITEMS_MAX = 10;
+    CHANGES_TOTAL_MAX = 2400;
+    REACHES_ITEMS_MAX = 20;
     QUESTION_SCAN_BUDGET = 16384;
     SENSITIVE_KEY = /secret|token|password|credential/i;
   }
@@ -20169,6 +20208,24 @@ function postDispatchFailure2(entry, error2, secret, completed) {
   if (completed === void 0 && error2 instanceof RegisterError && validationRefusals.has(error2)) {
     const what = boundedPostDispatchText(error2.refusal.what, secret);
     return refusal(error2.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT);
+  }
+  if (completed === void 0 && error2 !== void 0) {
+    const own2 = refusalOf(error2);
+    if (own2 !== void 0 && own2.code !== "UNAVAILABLE") {
+      const safeWhat = redactReason(secret !== void 0 && secret !== "" ? own2.what.split(secret).join("redacted") : own2.what);
+      const safeNext = redactReason(secret !== void 0 && secret !== "" ? own2.next.split(secret).join("redacted") : own2.next);
+      return refusal(
+        own2.code,
+        safeWhat,
+        safeNext,
+        own2.account === void 0 && own2.shortfall === void 0 ? void 0 : { account: own2.account, shortfall: own2.shortfall }
+      );
+    }
+    const rawReason = own2 !== void 0 ? own2.what : reasonOf(error2);
+    const scrubbed = secret !== void 0 && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason;
+    const safeReason = redactReason(scrubbed);
+    const suffix = safeReason === "" || safeReason === "No reason was given." ? "" : `: ${safeReason}`;
+    return refusal("UNAVAILABLE", `${entry.name} was dispatched, but its outcome could not be confirmed${suffix}`, RECONCILIATION_NEXT);
   }
   return refusal(
     "UNAVAILABLE",
