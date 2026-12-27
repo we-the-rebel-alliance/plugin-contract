@@ -324,6 +324,22 @@ async function registerWithCapability(
     await access.dispose()
     throw new Error(access.problems.join("\n"))
   }
+  // Install the vendor MCP guard immediately after the agent rules and before opening the journal, registering RPC,
+  // or exposing tools, so no tool can run between setup steps without its rules and guard in place.
+  const classifyMcpCall = classifyMcpCallOf(wiring)
+  let mcpGuard: { dispose(): Promise<void> }
+  try {
+    mcpGuard = await installMcpGuard(context, manifest, accounts, {
+      wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+      accessLevel: access.level,
+      localMachine,
+      ...(classifyMcpCall === undefined ? {} : { classifyMcpCall }),
+      ...(wiring.getAccounts === undefined ? {} : { getAccounts: wiring.getAccounts }),
+    })
+  } catch (error) {
+    await access.dispose().catch(() => undefined)
+    throw error
+  }
   let journal: ExecutionJournal | undefined
   let ownsJournal = false
   const hostExecution: HostExecutionProvider | undefined = hostCapability?.execution
@@ -389,6 +405,7 @@ async function registerWithCapability(
     if (wiring.execution?.recover === true && !ownsJournal) journal.recover()
   } catch (error) {
     closeJournal()
+    await mcpGuard.dispose().catch(() => undefined)
     await access.dispose().catch(() => undefined)
     throw error
   }
@@ -396,7 +413,7 @@ async function registerWithCapability(
   const executionJournal = journal
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name
   const planSecrets = new Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }>()
-  return withCleanup([() => { clearPlanSecrets(planSecrets); closeJournal(); return Promise.resolve() }, () => access.dispose()], async () => {
+  return withCleanup([() => { clearPlanSecrets(planSecrets); closeJournal(); return Promise.resolve() }, () => mcpGuard.dispose(), () => access.dispose()], async () => {
     const telemetry = createRegisterTelemetry(manifest, wiring.telemetry)
     const toolList = context.tool.list
     const hostTools = toolList === undefined ? undefined : () => toolList.call(context.tool)
@@ -435,14 +452,6 @@ async function registerWithCapability(
         },
       })
       return withCleanup([() => toolSurface.dispose()], async () => {
-        const classifyMcpCall = classifyMcpCallOf(wiring)
-        const mcpGuard = await installMcpGuard(context, manifest, accounts, {
-          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
-          accessLevel: access.level,
-          localMachine,
-          ...(classifyMcpCall === undefined ? {} : { classifyMcpCall }),
-          ...(wiring.getAccounts === undefined ? {} : { getAccounts: wiring.getAccounts }),
-        })
         const registration: Registration = {
           name,
           bus,
@@ -450,9 +459,10 @@ async function registerWithCapability(
             return toolSurface.setConnected(connected)
           },
           async dispose() {
-            await mcpGuard.dispose().catch(() => undefined)
-            await rpc.dispose().catch(() => undefined)
+            // Remove tools and RPC before the guard and rules so no call can run unguarded during shutdown.
             await toolSurface.dispose().catch(() => undefined)
+            await rpc.dispose().catch(() => undefined)
+            await mcpGuard.dispose().catch(() => undefined)
             await access.dispose().catch(() => undefined)
             clearPlanSecrets(planSecrets)
             closeJournal()

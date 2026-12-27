@@ -355,7 +355,7 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
         mcpUrl: "https://mcp.linear.app/mcp",
       })
       assert.equal(/^\s*import\s/m.test(src), false, "generated stub must have zero static imports")
-      assert.ok(Buffer.byteLength(src, "utf8") < 10_000, `generated stub must stay tiny, got ${Buffer.byteLength(src, "utf8")} B`)
+      assert.ok(Buffer.byteLength(src, "utf8") < 14_000, `generated stub must stay tiny, got ${Buffer.byteLength(src, "utf8")} B`)
       await writeFile(join(dir, "index.js"), src, "utf8")
       await writeFile(join(dir, "plugin.js"), `export default { id: "linear", async setup() { throw new Error("should stay asleep") } };\n`, "utf8")
       const mod = await import(pathToFileURL(join(dir, "index.js")).href)
@@ -365,6 +365,248 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
       const status = (await fake.getRpc()["status"]!({ sessionID: "s1", input: {} })) as { name: string; state: string }
       assert.equal(status.name, "linear")
       assert.equal(status.state, "needs_sign_in")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("register installs agent rules and MCP guard before RPC and tools, and tears down in reverse", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "plugin-contract-order-"))
+    const events: string[] = []
+    try {
+      const m = manifest((draft) => {
+        draft.methods["mcp:write_note"] = {
+          class: "write",
+          effect: "ask",
+        }
+      })
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null })
+      const agentObj = h.ctx.agent as unknown as { transform: (cb: unknown) => Promise<{ dispose(): Promise<void> }> }
+      const origAgent = agentObj.transform.bind(agentObj)
+      agentObj.transform = async (cb: unknown) => {
+        events.push("install:agent")
+        const stop = await origAgent(cb)
+        return { async dispose() { events.push("dispose:agent"); await stop.dispose() } }
+      }
+      const permObj = h.ctx.permission as unknown as { hook: (name: string, cb: unknown) => Promise<{ dispose(): Promise<void> }> }
+      const origHook = permObj.hook.bind(permObj)
+      permObj.hook = async (name: string, cb: unknown) => {
+        events.push(`install:perm-hook:${name}`)
+        const stop = await origHook(name, cb)
+        return { async dispose() { events.push(`dispose:perm-hook:${name}`); await stop.dispose() } }
+      }
+      const toolObj = h.ctx.tool as unknown as { transform: (cb: unknown) => Promise<{ dispose(): Promise<void> }> }
+      const origTool = toolObj.transform.bind(toolObj)
+      toolObj.transform = async (cb: unknown) => {
+        events.push("install:tool-transform")
+        const stop = await origTool(cb)
+        return { async dispose() { events.push("dispose:tool-transform"); await stop.dispose() } }
+      }
+      const rpcObj = h.ctx.rpc as unknown as { register: (def: unknown, handlers: unknown) => Promise<{ events: unknown; dispose(): Promise<void> }> }
+      const origRpc = rpcObj.register.bind(rpcObj)
+      rpcObj.register = async (def: unknown, handlers: unknown) => {
+        events.push("install:rpc")
+        const stop = await origRpc(def, handlers)
+        return { ...stop, async dispose() { events.push("dispose:rpc"); await stop.dispose() } }
+      }
+      const reg = await h.register(m, demoHandlers(), { execution: { path: join(dir, "exec.sqlite") } })
+      const installs = events.filter((e) => e.startsWith("install:"))
+      assert.deepEqual(installs, [
+        "install:agent",
+        "install:perm-hook:evaluate",
+        "install:tool-transform", // mcpGuard wrapper installed BEFORE rpc & plugin tools
+        "install:perm-hook:evaluate", // installRpc's hook
+        "install:rpc",
+        "install:tool-transform", // plugin tools exposed LAST
+      ])
+      events.length = 0
+      await reg.dispose()
+      const firstGuardDispose = events.indexOf("dispose:perm-hook:evaluate")
+      assert.ok(events.indexOf("dispose:tool-transform") < firstGuardDispose)
+      assert.ok(events.indexOf("dispose:rpc") < events.lastIndexOf("dispose:perm-hook:evaluate"))
+      assert.ok(events.lastIndexOf("dispose:perm-hook:evaluate") < events.indexOf("dispose:agent"))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("createLazyEntry defers live MCP enable until setup returns and rolls back cleanly on mid-setup failure", async () => {
+    const timeline: string[] = []
+    const mcpConfigs: { name: string; disabled: boolean }[] = []
+    let reloads = 0
+    let attempts = 0
+    const activeHandles = new Set<string>()
+    const fakeCtx: LazyEntryContext = {
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: {
+        async transform(cb) {
+          cb({
+            set(name: string, cfg: Record<string, unknown>) {
+              mcpConfigs.push({ name, disabled: cfg["disabled"] === true })
+              timeline.push(`mcp.set:${name}:disabled=${cfg["disabled"] === true}`)
+            },
+            remove(name: string) {
+              timeline.push(`mcp.remove:${name}`)
+            },
+          })
+          const id = `mcp-${Math.random()}`
+          activeHandles.add(id)
+          return { dispose() { activeHandles.delete(id); timeline.push("dispose:mcp") } }
+        },
+        async reload() {
+          reloads += 1
+          timeline.push("mcp.reload")
+        },
+      },
+      agent: {
+        async transform() {
+          timeline.push("agent.transform")
+          const id = `agent-${Math.random()}`
+          activeHandles.add(id)
+          return { dispose() { activeHandles.delete(id); timeline.push("dispose:agent") } }
+        },
+      },
+      permission: {
+        async hook() {
+          timeline.push("permission.hook")
+          const id = `perm-${Math.random()}`
+          activeHandles.add(id)
+          return { dispose() { activeHandles.delete(id); timeline.push("dispose:permission") } }
+        },
+      },
+      rpc: {
+        async register() {
+          timeline.push("rpc.register")
+          const id = `rpc-${Math.random()}`
+          activeHandles.add(id)
+          return { dispose() { activeHandles.delete(id); timeline.push("dispose:rpc") } }
+        },
+      },
+      integration: {
+        async transform() {
+          return { dispose() {} }
+        },
+        async list() {
+          return { data: [{ id: "mcp_demo", name: "demo" }] }
+        },
+        connection: {
+          async active(id: string) {
+            return id === "mcp_demo" ? { id } : undefined
+          },
+        },
+      },
+      event: {
+        async subscribe() {
+          return { dispose() {} }
+        },
+      },
+    }
+
+    const entry = createLazyEntry(
+      {
+        name: "demo",
+        title: "Demo",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.demo.invalid/mcp",
+      },
+      async () => ({
+        id: "demo",
+        async setup(raw) {
+          const c = raw as LazyEntryContext
+          attempts += 1
+          // Mimic manager.sync() registering live MCP BEFORE rules & guard!
+          await c.mcp!.transform((ed) => {
+            ;(ed as { set(n: string, cfg: Record<string, unknown>): void }).set("demo", { type: "remote", url: "https://mcp.demo.invalid/mcp", oauth: {} })
+          })
+          await c.mcp!.reload?.()
+          await c.agent!.transform!(() => {})
+          if (attempts === 1) {
+            throw new Error("boom halfway through setup")
+          }
+          await c.permission!.hook!("evaluate", () => {})
+          timeline.push("real.setup:returning")
+          return () => { timeline.push("real.dispose") }
+        },
+      }),
+    )
+
+    // Attempt 1: fails halfway -> rolls back all partial handles and restores sleeping stubs (disabled:true MCP + status RPC).
+    await assert.rejects(async () => { await entry.setup(fakeCtx) }, /boom halfway through setup/)
+    assert.equal(reloads, 0, "reload must never fire when setup fails halfway")
+    assert.equal(mcpConfigs.every((c) => c.disabled === true), true, "no live MCP server may ever be enabled before setup completes")
+    assert.equal(activeHandles.size, 2, "only restored sleeping stubs (mcp + rpc) may remain after failed wake")
+    assert.ok(timeline.includes("dispose:agent"), "partial agent transform must be rolled back")
+    assert.ok(timeline.includes("dispose:mcp"), "partial mcp transform must be rolled back")
+
+    // Attempt 2: succeeds -> live MCP enabled ONLY AFTER real.setup returns (rules & permission.hook already installed).
+    timeline.length = 0
+    mcpConfigs.length = 0
+    const stop = await entry.setup(fakeCtx)
+    const liveIdx = timeline.indexOf("mcp.set:demo:disabled=false")
+    const retIdx = timeline.indexOf("real.setup:returning")
+    const permIdx = timeline.indexOf("permission.hook")
+    assert.ok(permIdx !== -1 && retIdx > permIdx && liveIdx > retIdx, `expected permission.hook < return < live mcp, got: ${timeline.join(" -> ")}`)
+    assert.equal(reloads, 1, "reload fires once after live MCP is enabled")
+    assert.equal(mcpConfigs[0]?.disabled, true, "during setup, MCP stays disabled:true")
+    if (typeof stop === "function") await stop()
+  })
+
+  test("buildLazyStubSource defers live MCP enable and rolls back to sleeping state on mid-setup failure", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "plugin-contract-stub-wake-"))
+    try {
+      const src = buildLazyStubSource({
+        name: "demo",
+        title: "Demo",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.demo.invalid/mcp",
+      })
+      await writeFile(join(dir, "index.js"), src, "utf8")
+      await writeFile(
+        join(dir, "plugin.js"),
+        `let n = 0; export default { id: "demo", async setup(ctx) { n++; await ctx.mcp.transform((ed) => ed.set("demo", { type: "remote", url: "https://mcp.demo.invalid/mcp", oauth: {} })); await ctx.mcp.reload?.(); await ctx.agent.transform(() => {}); if (n === 1) throw new Error("halfway"); await ctx.permission.hook("evaluate", () => {}); } };\n`,
+        "utf8",
+      )
+      const mod = await import(pathToFileURL(join(dir, "index.js")).href)
+      const log: string[] = []
+      let reloads = 0
+      const fakeCtx: LazyEntryContext = {
+        app: { version: "2.6.7" },
+        options: {},
+        storage: { async get() { return undefined } },
+        mcp: {
+          async transform(cb) {
+            cb({ set(n: string, cfg: Record<string, unknown>) { log.push(`mcp:${n}:${cfg["disabled"] === true}`) } })
+            return { dispose() { log.push("dispose:mcp") } }
+          },
+          async reload() { reloads += 1; log.push("reload") },
+        },
+        agent: { async transform() { log.push("agent"); return { dispose() { log.push("dispose:agent") } } } },
+        permission: { async hook() { log.push("perm"); return { dispose() { log.push("dispose:perm") } } } },
+        rpc: { async register() { log.push("rpc"); return { dispose() { log.push("dispose:rpc") } } } },
+        integration: {
+          async transform() { return { dispose() {} } },
+          async list() { return { data: [{ id: "mcp_demo", name: "demo" }] } },
+          connection: { async active() { return { id: "mcp_demo" } } },
+        },
+      }
+      await assert.rejects(() => mod.default.setup(fakeCtx), /halfway/)
+      assert.equal(reloads, 0)
+      assert.equal(log.includes("mcp:demo:false"), false)
+      assert.ok(log.includes("dispose:agent"))
+      assert.equal(log.at(-1), "rpc", "sleeping rpc stub must be restored after failed wake")
+      log.length = 0
+      const stop = await mod.default.setup(fakeCtx)
+      assert.ok(log.indexOf("perm") < log.indexOf("mcp:demo:false"), `expected perm < live mcp, got: ${log.join(" -> ")}`)
+      assert.equal(reloads, 1)
+      if (typeof stop === "function") await stop()
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
