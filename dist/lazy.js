@@ -513,7 +513,7 @@ function createLazyEntry(spec, load) {
           throw error;
         }
       };
-      const wake = () => {
+      const wake = (restoreStubs = true) => {
         if (disposed) return Promise.resolve();
         if (wakePromise !== void 0) return wakePromise;
         const current = (async () => {
@@ -543,7 +543,7 @@ function createLazyEntry(spec, load) {
             await guard.rollback();
             realRpcHandlers = void 0;
             realDispose = void 0;
-            if (!disposed) await installStubs();
+            if (restoreStubs && !disposed) await installStubs();
             throw error;
           }
         })().catch((error) => {
@@ -554,7 +554,7 @@ function createLazyEntry(spec, load) {
         return current;
       };
       if (await hasAnyConnectedAccount(ctx, spec, aliases)) {
-        await wake();
+        await wake(false);
       } else {
         await installStubs();
       }
@@ -827,7 +827,7 @@ export default {
         throw err;
       }
     };
-    const wake = () => {
+    const wake = (restoreStubs = true) => {
       if (disposed) return Promise.resolve();
       if (wakePromise) return wakePromise;
       const current = (async () => {
@@ -849,14 +849,14 @@ export default {
           await guard.rollback();
           realRpcHandlers = undefined;
           realDispose = undefined;
-          if (!disposed) await installStubs();
+          if (restoreStubs && !disposed) await installStubs();
           throw err;
         }
       })().catch((err) => { if (wakePromise === current) wakePromise = undefined; throw err; });
       wakePromise = current;
       return current;
     };
-    if (await anyConnected(ctx, aliases)) await wake();
+    if (await anyConnected(ctx, aliases)) await wake(false);
     else await installStubs();
     return async () => {
       disposed = true;

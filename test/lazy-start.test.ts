@@ -541,11 +541,11 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
       }),
     )
 
-    // Attempt 1: fails halfway -> rolls back all partial handles and restores sleeping stubs (disabled:true MCP + status RPC).
+    // Attempt 1: fails halfway during initial startup -> rolls back all partial handles and leaves zero stubs registered (since setup() rejects with no dispose handle).
     await assert.rejects(async () => { await entry.setup(fakeCtx) }, /boom halfway through setup/)
     assert.equal(reloads, 0, "reload must never fire when setup fails halfway")
     assert.equal(mcpConfigs.every((c) => c.disabled === true), true, "no live MCP server may ever be enabled before setup completes")
-    assert.equal(activeHandles.size, 2, "only restored sleeping stubs (mcp + rpc) may remain after failed wake")
+    assert.equal(activeHandles.size, 0, "no handles or stubs may leak when initial startup setup() rejects")
     assert.ok(timeline.includes("dispose:agent"), "partial agent transform must be rolled back")
     assert.ok(timeline.includes("dispose:mcp"), "partial mcp transform must be rolled back")
 
@@ -611,7 +611,8 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
       assert.equal(reloads, 0)
       assert.equal(log.includes("mcp:demo:false"), false)
       assert.ok(log.includes("dispose:agent"))
-      assert.equal(log.at(-1), "rpc", "sleeping rpc stub must be restored after failed wake")
+      assert.ok(log.includes("dispose:mcp"), "partial mcp transform must be rolled back")
+      assert.equal(log.filter((x) => x === "rpc").length, 0, "no sleeping rpc stub may leak when initial startup setup() rejects")
       log.length = 0
       const stop = await mod.default.setup(fakeCtx)
       assert.ok(log.indexOf("perm") < log.indexOf("mcp:demo:false"), `expected perm < live mcp, got: ${log.join(" -> ")}`)
@@ -1246,5 +1247,74 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
     )
     await limEntry.setup(aliasListCtx)
     assert.equal(wokePastNull, true, "33-char alias ignored (falls back to default) and null list items skipped")
+
+    // 8. Failed initial startup wake() leaves zero stubs registered (both createLazyEntry and buildLazyStubSource).
+    const registeredOnFail: string[] = []
+    const failStartupCtx: LazyEntryContext = {
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: {
+        async transform() {
+          registeredOnFail.push("mcp")
+          return { dispose() {} }
+        },
+      },
+      integration: {
+        async transform() {
+          registeredOnFail.push("integration")
+          return { dispose() {} }
+        },
+        async list() { return { data: [{ id: "mcp_boot", name: "boot" }] } },
+        connection: { async active(id) { return id === "mcp_boot" ? { id } : undefined } },
+      },
+      rpc: {
+        async register() {
+          registeredOnFail.push("rpc")
+          return { dispose() {} }
+        },
+      },
+      event: {
+        async subscribe() {
+          registeredOnFail.push("event")
+          return { dispose() {} }
+        },
+      },
+    }
+    const failStartupEntry = createLazyEntry(
+      { name: "boot", title: "Boot", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "mcp", mcpUrl: "https://mcp.boot.invalid/mcp" },
+      async () => ({
+        id: "boot",
+        async setup() {
+          throw new Error("startup boom")
+        },
+      }),
+    )
+    await assert.rejects(async () => failStartupEntry.setup(failStartupCtx), /startup boom/)
+    assert.deepEqual(registeredOnFail, [], "failed initial startup wake() must not leave sleeping stubs registered")
+
+    const bootDir = await mkdtemp(join(tmpdir(), "pc-lazy-bootfail-"))
+    try {
+      const bootStubSrc = buildLazyStubSource({
+        name: "boot",
+        title: "Boot",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.boot.invalid/mcp",
+      })
+      await writeFile(join(bootDir, "index.js"), bootStubSrc, "utf8")
+      await writeFile(
+        join(bootDir, "plugin.js"),
+        `export default { id: "boot", async setup() { throw new Error("stub startup boom"); } };\n`,
+        "utf8",
+      )
+      const bootMod = await import(pathToFileURL(join(bootDir, "index.js")).href)
+      await assert.rejects(() => bootMod.default.setup(failStartupCtx), /stub startup boom/)
+      assert.deepEqual(registeredOnFail, [], "stub failed initial startup wake() must not leave sleeping stubs registered")
+    } finally {
+      await rm(bootDir, { recursive: true, force: true })
+    }
   })
 })

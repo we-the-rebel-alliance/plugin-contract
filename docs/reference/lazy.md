@@ -28,8 +28,10 @@ import {
     until `real.setup()` returns cleanly, so agent rules and the MCP guard are installed before any MCP tool runs.
     Once `real.setup()` finishes, `ctx.mcp.reload()` re-runs the plugin's own transforms live with no stale snapshot
     transform left behind.
-  - If `real.setup()` fails halfway, partial registrations are rolled back in reverse order, the sleeping stubs are
-    restored before `wakePromise` clears, and the next attempt starts cleanly from the sleeping state.
+  - If `real.setup()` fails halfway during a post-setup wake, partial registrations are rolled back in reverse order,
+    the sleeping stubs are restored before `wakePromise` clears, and the next attempt starts cleanly from the sleeping
+    state. If an already-connected initial `setup()` fails, partial registrations are rolled back and no stubs are left
+    registered because `setup()` rejects without returning a disposer.
 
 ## Exports
 
