@@ -1,11 +1,11 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 import {
+  parsePresentation
+} from "./chunks/chunk-AWWGKBCA.js";
+import {
   betaTagOf,
   isBetaVersion
 } from "./chunks/chunk-2LH3Q7TT.js";
-import {
-  parsePresentation
-} from "./chunks/chunk-AWWGKBCA.js";
 import "./chunks/chunk-T6E66GAF.js";
 import {
   DOC_FILES,

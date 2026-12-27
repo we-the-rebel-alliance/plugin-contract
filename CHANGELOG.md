@@ -4,6 +4,14 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.5] - 2026-12-27
+
+- **Security fix for everyone on `0.0.0-beta.4` (`mcp-guard`):** writing tools of an account added dynamically while OpenCode runs were not asked about under `access: "all"`; repaired here by tracking `initialAliases` at setup so dynamic non-local accounts ask normally for `class: "write", effect: "ask"` while preserving static rules and explicit `deny`.
+- **Guard setup and teardown order (`register`):** install `applyAccess` and `installMcpGuard` before opening the execution journal, registering RPC, or exposing tools, and tear them down in reverse order via `withCleanup`.
+- **Lazy execution journal (`register`):** open `execution.sqlite` on first execution call (eager when `recover: true` or the file already exists) with a closed-after-dispose guard that returns `UNAVAILABLE`.
+- **Quiet tool registration (`register`):** when `connected: false`, defer `installTools` until non-enumerable `setConnected(true)` is called.
+- **Account helpers (`accounts`):** added `disableMcpConfig` (removes `enabled` and sets `disabled: true`) and aligned dynamic-account RPC docs/errors to `accounts_add` / `accounts_remove`.
+
 ## [0.0.0-beta.4] - 2026-12-27
 
 - **Preserve `retryAfterSec` (`events`, `register`):** `parseSourceError`, `refusal`, `refusalOf`, and the RPC `failed`
