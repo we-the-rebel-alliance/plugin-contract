@@ -91,6 +91,10 @@
       "types": "./dist/kit.d.ts",
       "default": "./dist/kit.js"
     },
+    "./lazy": {
+      "types": "./dist/lazy.d.ts",
+      "default": "./dist/lazy.js"
+    },
     "./outputs": {
       "types": "./dist/outputs.d.ts",
       "default": "./dist/outputs.js"

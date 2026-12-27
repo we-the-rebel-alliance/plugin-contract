@@ -17,8 +17,11 @@
  * operations are asserted on `<alias>:<operation>`, and a failure is mapped to contract §12. A non-read method over
  * RPC additionally needs a permission ask or a valid action grant (LD-5); see `./rpc.ts`.
  */
+import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 import type { Plugin } from "@opencode/plugin"
 import { accountsOf, type AccountProfile } from "../accounts.ts"
+import { createQuietSurface } from "../accounts/quiet.ts"
 import { MANIFEST_SCHEMA, type Manifest } from "../manifest.ts"
 import { applyAccess, type AccessContext, type AgentLike } from "../access/agents.ts"
 import type { ResourceTokenIntegrationContext } from "../credentials.ts"
@@ -142,6 +145,11 @@ export interface RegisterWiring {
   readonly classifyMcpCall?: McpCallClassifier | undefined
   /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
   readonly getAccounts?: (() => readonly AccountProfile[]) | undefined
+  /**
+   * When false, `register` skips tool and Code Mode namespace registration until `registration.setConnected(true)`
+   * is called. Defaults to true for backwards compatibility.
+   */
+  readonly connected?: boolean | undefined
 }
 
 /** The live registration: the bus over it, and disposing it removes the tools, the RPC id and the rules. */
@@ -149,6 +157,8 @@ export interface Registration {
   readonly name: string
   /** The typed bus writer, built from the one RPC registration; every handler call reads the same writer as `call.bus`. */
   readonly bus: Bus
+  /** Activate or deactivate tool and Code Mode namespace registration as connection state changes. */
+  setConnected(connected: boolean): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -244,6 +254,57 @@ export async function register(context: RegisterContext, manifest: Manifest, han
   return registerWithCapability(context, manifest, handlers, wiring, undefined)
 }
 
+function createLazyExecutionJournal(
+  open: () => ExecutionJournal,
+  meta: { readonly path: string; readonly workerId: string; readonly now?: (() => number) | undefined },
+): ExecutionJournal {
+  let inner: ExecutionJournal | undefined
+  const ensure = (): ExecutionJournal => {
+    if (inner === undefined) inner = open()
+    return inner
+  }
+  return {
+    get path() {
+      return inner?.path ?? meta.path
+    },
+    get workerId() {
+      return inner?.workerId ?? meta.workerId
+    },
+    get now() {
+      return inner?.now ?? meta.now
+    },
+    grantStore: {
+      consume(claims) {
+        return ensure().grantStore.consume(claims)
+      },
+    },
+    recordPlan: (record) => ensure().recordPlan(record),
+    joinPlan: (record, options) => ensure().joinPlan(record, options),
+    planOwner: (planId) => ensure().planOwner(planId),
+    reserve: (planId, context) => ensure().reserve(planId, context),
+    accountOf: (planId) => ensure().accountOf(planId),
+    planHasSecret: (planId) => ensure().planHasSecret(planId),
+    check: (planId, context) => ensure().check(planId, context),
+    release: (reservation) => ensure().release(reservation),
+    claim: (reservation, options) => ensure().claim(reservation, options),
+    measurementRequest: (claim, phase) => ensure().measurementRequest(claim, phase),
+    beginDispatch: (claim, options) => ensure().beginDispatch(claim, options),
+    complete: (claim, result, options) => ensure().complete(claim, result, options),
+    fail: (claim, error, options) => ensure().fail(claim, error, options),
+    beginDirect: (record) => ensure().beginDirect(record),
+    consumeGrant: (claims) => ensure().consumeGrant(claims),
+    recover: (options) => ensure().recover(options),
+    status: (planId, context) => ensure().status(planId, context),
+    prune: (options) => ensure().prune(options),
+    close() {
+      if (inner !== undefined) {
+        inner.close()
+        inner = undefined
+      }
+    },
+  }
+}
+
 async function registerWithCapability(
   context: RegisterContext,
   manifest: Manifest,
@@ -282,33 +343,47 @@ async function registerWithCapability(
       journal = wiring.execution.journal
     } else {
       const executionPath = wiring.execution?.path ?? defaultExecutionPath(name)
-      try {
-        journal = openExecutionJournal({
-          path: executionPath,
-          ...(wiring.execution?.path === undefined ? { hardenDir: true } : {}),
-          ...(wiring.execution?.now === undefined ? {} : { now: wiring.execution.now }),
-          ...(wiring.execution?.planTtlMs === undefined ? {} : { planTtlMs: wiring.execution.planTtlMs }),
-          ...(wiring.execution?.resultMaxBytes === undefined ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes }),
-          ...(wiring.execution?.tombstoneMs === undefined ? {} : { tombstoneMs: wiring.execution.tombstoneMs }),
-          ...(wiring.execution?.workerId === undefined ? {} : { workerId: wiring.execution.workerId }),
-        })
-        journal.prune()
-        if (wiring.execution?.recover !== false) journal.recover()
+      const workerId = wiring.execution?.workerId ?? randomUUID()
+      const openDefaultJournal = (): ExecutionJournal => {
+        let opened: ExecutionJournal | undefined
+        try {
+          opened = openExecutionJournal({
+            path: executionPath,
+            ...(wiring.execution?.path === undefined ? { hardenDir: true } : {}),
+            ...(wiring.execution?.now === undefined ? {} : { now: wiring.execution.now }),
+            ...(wiring.execution?.planTtlMs === undefined ? {} : { planTtlMs: wiring.execution.planTtlMs }),
+            ...(wiring.execution?.resultMaxBytes === undefined ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes }),
+            ...(wiring.execution?.tombstoneMs === undefined ? {} : { tombstoneMs: wiring.execution.tombstoneMs }),
+            workerId,
+          })
+          opened.prune()
+          if (wiring.execution?.recover !== false) opened.recover()
+          return opened
+        } catch (openError) {
+          opened?.close()
+          const message = openError instanceof Error ? openError.message : String(openError)
+          const locked = /database is locked|SQLITE_BUSY/i.test(message)
+          return openUnavailableExecutionJournal(
+            executionPath,
+            locked
+              ? "another OpenCode window is using it, try again"
+              : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+            locked
+              ? "Close or wait for the other OpenCode window and try again."
+              : "Fix or remove the damaged journal path and restart OpenCode.",
+          )
+        }
+      }
+      if (wiring.execution?.recover === true || existsSync(executionPath)) {
+        journal = openDefaultJournal()
         ownsJournal = true
-      } catch (openError) {
-        journal?.close()
-        journal = undefined
-        const message = openError instanceof Error ? openError.message : String(openError)
-        const locked = /database is locked|SQLITE_BUSY/i.test(message)
-        journal = openUnavailableExecutionJournal(
-          executionPath,
-          locked
-            ? "another OpenCode window is using it, try again"
-            : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
-          locked
-            ? "Close or wait for the other OpenCode window and try again."
-            : "Fix or remove the damaged journal path and restart OpenCode.",
-        )
+      } else {
+        journal = createLazyExecutionJournal(openDefaultJournal, {
+          path: executionPath,
+          workerId,
+          ...(wiring.execution?.now === undefined ? {} : { now: wiring.execution.now }),
+        })
+        ownsJournal = true
       }
     }
     if (wiring.execution?.recover === true && !ownsJournal) journal.recover()
@@ -352,8 +427,14 @@ async function registerWithCapability(
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer)
     bus = createBus(name, rpc)
     return withCleanup([() => rpc.dispose()], async () => {
-      const tools = await installTools(context, environment, writer)
-      return withCleanup([() => tools.dispose()], async () => {
+      const toolSurface = await createQuietSurface({
+        connected: wiring.connected !== false,
+        register: async () => {
+          const tools = await installTools(context, environment, writer)
+          return () => tools.dispose()
+        },
+      })
+      return withCleanup([() => toolSurface.dispose()], async () => {
         const classifyMcpCall = classifyMcpCallOf(wiring)
         const mcpGuard = await installMcpGuard(context, manifest, accounts, {
           wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
@@ -362,18 +443,27 @@ async function registerWithCapability(
           ...(classifyMcpCall === undefined ? {} : { classifyMcpCall }),
           ...(wiring.getAccounts === undefined ? {} : { getAccounts: wiring.getAccounts }),
         })
-        return {
+        const registration: Registration = {
           name,
           bus,
+          setConnected(connected: boolean) {
+            return toolSurface.setConnected(connected)
+          },
           async dispose() {
             await mcpGuard.dispose().catch(() => undefined)
             await rpc.dispose().catch(() => undefined)
-            await tools.dispose().catch(() => undefined)
+            await toolSurface.dispose().catch(() => undefined)
             await access.dispose().catch(() => undefined)
             clearPlanSecrets(planSecrets)
             closeJournal()
           },
         }
+        // Preserve the existing enumerable shape (`bus`, `dispose`, `name`) for callers inspecting registration keys.
+        Object.defineProperty(registration, "setConnected", {
+          value: (connected: boolean) => toolSurface.setConnected(connected),
+          enumerable: false,
+        })
+        return registration
       })
     })
   })
