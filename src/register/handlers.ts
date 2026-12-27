@@ -36,6 +36,11 @@ export interface MethodCall {
    * never part of it; the register mints the id the commit was called with.
    */
   readonly plan?: unknown
+  /**
+   * One-time in-process secret handed from a preview handler's `secret` field to its commit.
+   * Never written to disk, digests, answers, logs, errors or events. Absent on every other call.
+   */
+  readonly secret?: unknown
   /** The typed bus writer, always present: `register` builds it from its one RPC registration (contract §10). */
   readonly bus: Bus
   /** The agents whose own rules are wider than a generated rule, asked when the call needs them. */

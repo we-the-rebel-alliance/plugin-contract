@@ -45,7 +45,8 @@ method, the plugin's package as `audience`, the granted account and the exact `{
 `cfm: true` for a non-`local` effect. `act` does not verify a supplied grant and does not read `cfm`: the plugin's
 `register` does both, and a bad, revoked or mismatched grant still refuses. Without a grant, the plugin's forced question
 in the commit session is the confirmation. It also
-does not touch the plan store; the register spends the plan once, and a `planId` from before a reload is `PLAN_INVALID`.
+does not touch the plan store; the register spends the plan once, and a `planId` from before a
+restart stays valid until it expires, unless its preview answered a `secret`.
 
 A plugin that declares no accounts is sent no `account` on a preview either, even when its preview method says
 `accounts: "optional"`: its register refuses an `account` key, and the fence, the grant and the answer still name the

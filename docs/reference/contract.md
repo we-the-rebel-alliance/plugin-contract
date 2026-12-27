@@ -26,7 +26,7 @@ publishes.
   - `release.json`, the pre-tag manifest of payload names, lengths and SHA-256 digests;
   - `SHA256SUMS`, the SHA-256 digest of each payload and `release.json`.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.1` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.2` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
@@ -468,7 +468,11 @@ revisions, policy and actor, credential and authority expiry. Preview and commit
 sessions, and each reauthenticates. A plan lasts at most 15 minutes, capped by its bound authority and credential
 expiry; a grant's 60-second lifetime is capped by the plan. A changed caller, consumer, account, credential, target,
 cost bound, host ceiling, policy, input, expiry or revoked authority requires a new review. States are
-`planned → reserved → executing → succeeded | failed | uncertain`. Each plan has one authoritative durable owner: the
+`planned → reserved → executing → succeeded | failed | uncertain`. The
+content of a preview is deleted when its commit ends, or after it has expired unused. A preview may hand its commit a
+`secret` that is kept in memory only, and an input whose schema marks any field `writeOnly: true` enters the stored
+digest and direct grant receipt only as one marker under a random key. [Retention and deletion](execution.md#retention-and-deletion) has the times, the limits and an example.
+Each plan has one authoritative durable owner: the
 registered plugin door creates and owns its plan; when the host adapter shares that journal it joins only the identical
 matching plan idempotently and never performs a second insert, reserve, claim, dispatch or completion. Standalone host
 adapter plans are host-owned. Only the owner reserves and claims; approvals and execution intent are validated and
@@ -686,8 +690,9 @@ Remote apps cannot read the disk, and RPC is untrusted for manifests. The **cata
   HOME/TMP/XDG directories, and synthetic credentials plus fetch/network guards isolated there; captured fetch and other
   clients are contained, IPC sends have a bounded deadline with unknown delivery uncertain and never re-dispatched, and
   the parent process is never mutated. Raw MCP checks use the actual host permission rule evaluation and require the
-  mock backend and every declared tool (no silent skips). The `2.7.0` refusal is a simulated `app.version` inside the
-  embedded 2.6.7 SDK, not a real 2.7.0 host; cold stock-binary proof remains separate.
+  mock backend and every declared tool (no silent skips). The `2.7.0` check uses a simulated `app.version` inside the
+  embedded 2.6.7 SDK, not a real 2.7.0 host: the plugin starts and reports untested status, refusing only a missing
+  required API by name. Cold stock-binary proof remains separate.
 - A recorded `SCOPE_MISSING` refusal carries its account and shortfall, and every shortfall's `fix` is one of the four
   values in §12.
 - Every emitted bus event is declared; status and probe shapes validate.

@@ -19,6 +19,7 @@ import { canonicalJson, MAX_BYTES_DEFAULT, type Manifest } from "../../manifest.
 import { failure, RECONCILIATION_NEXT, type ReadFailure } from "../failure.ts"
 import { parseHostCostCeiling, parseSpendCostBound, type UnknownCost, type UsdMicros } from "./cost.ts"
 import { validateHostMeasurement, type HostMeasurementRequest } from "./measurement.ts"
+import { redactWriteOnly } from "./write-only.ts"
 
 /** The plan limit: fifteen minutes, the longest an unanswered preview stays committable. */
 export const PLAN_TTL_MS = 15 * 60_000
@@ -260,7 +261,11 @@ export type ExecutionClaimContext = Partial<Omit<ExecutionBinding, "effects" | "
 export interface NewExecutionPlan extends ExecutionBinding {
   readonly planId?: string | undefined
   readonly input: unknown
+  /** Optional JSON Schema for `input`; if it marks any field `writeOnly: true`, the whole input enters `input_digest` only under the journal's key. */
+  readonly inputSchema?: unknown
   readonly plan: unknown
+  /** True when the register holds an in-process `secret` for this plan (the value itself is never stored). */
+  readonly hasSecret?: boolean | undefined
   readonly ttlMs?: number | undefined
   readonly expiresAt?: number | undefined
 }
@@ -362,6 +367,8 @@ export interface ExecutionJournalOptions {
 export type NewDirectExecution = Omit<ExecutionBinding, "operationId"> & {
   readonly operationId?: string | undefined
   readonly input: unknown
+  /** Optional JSON Schema for `input`; if it marks any field `writeOnly: true`, the whole input enters `input_digest` only under the journal's key. */
+  readonly inputSchema?: unknown
   readonly grant?: GrantClaims | undefined
 }
 
@@ -379,6 +386,8 @@ export interface ExecutionJournal {
   reserve(planId: string, context: ExecutionClaimContext): ExecutionReserveOutcome
   /** The stored account alias for a plan, or undefined when the plan is unknown. */
   accountOf(planId: string): string | undefined
+  /** True when the plan was recorded with an in-process `secret` (which is never persisted). */
+  planHasSecret(planId: string): boolean
   /** Recheck the full fresh binding against a stored plan without changing its state. */
   check(planId: string, context: ExecutionClaimContext): ExecutionOk
   release(reservation: ExecutionReservation): void
@@ -433,6 +442,7 @@ interface Row {
   readonly input_digest: string
   readonly preview_digest: string
   readonly plan_json: string | null
+  readonly has_secret: number
   readonly state: ExecutionState
   readonly claimant: string | null
   readonly claim_epoch: number
@@ -578,6 +588,7 @@ CREATE TABLE IF NOT EXISTS executions (
   preview_digest TEXT NOT NULL,
   plan_json TEXT,
   plan_bytes INTEGER NOT NULL DEFAULT 0,
+  has_secret INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL CHECK (state IN ('planned','reserved','executing','succeeded','failed','uncertain')),
   claimant TEXT,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
@@ -961,6 +972,7 @@ export function openUnavailableExecutionJournal(
     planOwner: () => undefined,
     reserve: unavailable,
     accountOf: () => undefined,
+    planHasSecret: () => false,
     check: unavailable,
     release: () => {},
     claim: unavailable,
@@ -1008,6 +1020,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       db.exec("PRAGMA busy_timeout = 5000")
       db.exec("PRAGMA journal_mode = WAL")
       db.exec("PRAGMA synchronous = FULL")
+      db.exec("PRAGMA secure_delete = ON")
       db.exec(SCHEMA)
       break
     } catch (error) {
@@ -1025,20 +1038,88 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
     }
   }
   hardenJournalPermissions(path, hardenDir)
-  const columns = new Set((db.prepare("PRAGMA table_info(executions)").all() as unknown as { readonly name: string }[]).map((column) => column.name))
-  for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
-    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`)
+  const requiredColumns = [
+    "actor_expires_at",
+    "credential_expires_at",
+    "authority_expires_at",
+    "max_cost_usd_micros",
+    "cost_bound_micros",
+    "owner",
+    "owner_pid",
+    "owner_start",
+    "owner_instance",
+    "authority_source",
+    "operation_id",
+    "has_secret",
+  ]
+  const columnsOf = (): Set<string> => new Set((db.prepare("PRAGMA table_info(executions)").all() as unknown as { readonly name: string }[]).map((column) => column.name))
+  const initialColumns = columnsOf()
+  if (requiredColumns.some((column) => !initialColumns.has(column))) {
+    // Two windows may open a file without these columns at the same moment: only the one that holds the write lock adds the columns.
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      const columns = columnsOf()
+      for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
+        if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`)
+      }
+      if (!columns.has("owner")) db.exec("ALTER TABLE executions ADD COLUMN owner TEXT NOT NULL DEFAULT 'door'")
+      for (const column of ["owner_pid", "owner_start", "owner_instance"]) {
+        if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} ${column === "owner_pid" ? "INTEGER" : "TEXT"}`)
+      }
+      if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT")
+      if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT")
+      if (!columns.has("has_secret")) db.exec("ALTER TABLE executions ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0")
+      db.exec("COMMIT")
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK")
+      } catch {
+        // The original error is the answer.
+      }
+      db.close()
+      throw error
+    }
   }
-  if (!columns.has("owner")) db.exec("ALTER TABLE executions ADD COLUMN owner TEXT NOT NULL DEFAULT 'door'")
-  for (const column of ["owner_pid", "owner_start", "owner_instance"]) {
-    if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} ${column === "owner_pid" ? "INTEGER" : "TEXT"}`)
-  }
-  if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT")
-  if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT")
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL")
+  const checkpointTruncate = (): void => {
+    try {
+      db.exec("PRAGMA busy_timeout = 0")
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    } catch {
+      // Another OpenCode window may hold a lock; never wait or fail the operation.
+    } finally {
+      try {
+        db.exec("PRAGMA busy_timeout = 5000")
+      } catch {
+        // Closing or already closed.
+      }
+    }
+  }
+  const userVersionRow = db.prepare("PRAGMA user_version").get() as { readonly user_version?: number } | undefined
+  if ((userVersionRow?.user_version ?? 0) < 1) {
+    // Bring the file to layout version 1: finished plans hold no content, and the file has no unused pages.
+    // Another window may hold a lock. The version then stays 0, and the next start tries again.
+    try {
+      db.exec("PRAGMA busy_timeout = 0")
+      db.exec("UPDATE executions SET plan_json = NULL, plan_bytes = 0 WHERE state IN ('succeeded','failed','uncertain') AND (plan_json IS NOT NULL OR plan_bytes != 0)")
+      db.exec("VACUUM")
+      db.exec("PRAGMA user_version = 1")
+    } catch {
+      // Another OpenCode window is using the file; retry VACUUM on the next startup.
+    } finally {
+      try {
+        db.exec("PRAGMA busy_timeout = 5000")
+      } catch {
+        // Closing or already closed.
+      }
+    }
+  }
+  checkpointTruncate()
   const now = options.now ?? Date.now
   const workerId = options.workerId ?? randomUUID()
   const journalInstance = randomUUID()
+  // One random HMAC key per opened journal object, so bundled kit copies sharing this journal agree on writeOnly digests.
+  const writeOnlyKey = randomBytes(32)
   const planTtlMs = Math.min(options.planTtlMs ?? PLAN_TTL_MS, PLAN_TTL_MS)
   const resultMaxBytes = Math.min(options.resultMaxBytes ?? RESULT_MAX_BYTES, 1_048_576)
   const tombstoneMs = Math.max(options.tombstoneMs ?? DEFAULT_TOMBSTONE_MS, 0)
@@ -1061,10 +1142,10 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
 
   const rowOf = (planId: string): Row | undefined => db.prepare("SELECT * FROM executions WHERE plan_id = ?").get(planId) as unknown as Row | undefined
   const update = (sql: string, ...params: (string | number | null)[]): number => Number(db.prepare(sql).run(...params).changes)
-  const insertPlanRow = (planId: string, owner: ExecutionOwner, binding: NormalizedBinding, costBoundMicros: number | null, inputDigest: string, previewDigest: string, planText: string, at: number, expiresAt: number): void => {
+  const insertPlanRow = (planId: string, owner: ExecutionOwner, binding: NormalizedBinding, costBoundMicros: number | null, inputDigest: string, previewDigest: string, planText: string, hasSecret: boolean, at: number, expiresAt: number): void => {
     db.prepare(
-      `INSERT INTO executions (plan_id, owner, owner_pid, owner_start, owner_instance, authority_source, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claim_epoch, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', 0, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO executions (plan_id, owner, owner_pid, owner_start, owner_instance, authority_source, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, has_secret, state, claim_epoch, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', 0, ?, ?, ?, ?, ?, ?)`,
     ).run(
       planId,
       owner,
@@ -1094,6 +1175,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       previewDigest,
       planText,
       Buffer.byteLength(planText),
+      hasSecret ? 1 : 0,
       at,
       at,
       expiresAt,
@@ -1102,14 +1184,14 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       binding.authorityExpiresAt,
     )
   }
-  const insertGrant = (claims: GrantClaims, planId: string | null, kind: string, at: number): boolean => {
+  const insertGrant = (claims: GrantClaims, planId: string | null, kind: string, at: number, digest = claims.digest): boolean => {
     const receipt = {
       aud: claims.aud,
       consumer: claims.consumer,
       capability: claims.capability,
       account: claims.account,
       act: claims.act,
-      digest: claims.digest,
+      digest,
       manifest: claims.manifest,
       iat: claims.iat,
       exp: claims.exp,
@@ -1147,18 +1229,19 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
     return undefined
   }
   const markFailed = (row: Row, at: number, error: { readonly code?: string | undefined; readonly what?: string | undefined; readonly next?: string | undefined }): void => {
-    db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?")
+    db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?")
       .run(failureJson(error, at), at, row.plan_id)
   }
   const markUncertain = (row: Row, at: number, error: { readonly code?: string | undefined; readonly what?: string | undefined; readonly next?: string | undefined }): void => {
-    db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?")
+    db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?")
       .run(failureJson(error, at), at, row.plan_id)
   }
-  const pruneAt = (at: number): { readonly records: number; readonly grants: number } => {
+  const pruneAt = (at: number): { readonly records: number; readonly grants: number; readonly cleared: number } => {
     const expiredPlans = update("DELETE FROM executions WHERE state IN ('planned','reserved') AND expires_at <= ? AND grant_jti IS NULL", at)
     const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at)
+    const cleared = update("UPDATE executions SET plan_json = NULL, plan_bytes = 0 WHERE state IN ('succeeded','failed','uncertain') AND (plan_json IS NOT NULL OR plan_bytes != 0)")
     const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at)
-    return { records: records + expiredPlans, grants }
+    return { records: records + expiredPlans, grants, cleared }
   }
   const storedResultOf = (row: Row): unknown => stripTopLevelUsage(parseJson(row.result_json))
   const claimOfRow = (row: Row, consumedGrantJti?: string): ExecutionClaim => ({
@@ -1188,7 +1271,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       if (binding.revoked) return revokedRefusal()
       const planId = record.planId ?? mintPlanId()
       if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.")
-      const input = inputDigestOf(record.input)
+      const input = inputDigestOf(record.inputSchema !== undefined ? redactWriteOnly(record.input, record.inputSchema, writeOnlyKey) : record.input)
       if (!input.ok) return input
       const planInfo = jsonText(record.plan, "the plan answer")
       if (!planInfo.ok) return planInfo
@@ -1198,9 +1281,11 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       const previewDigest = previewDigestOf(planObject as Record<string, unknown>)
       const costBound = planCostBoundMicros(binding, planObject as Record<string, unknown>)
       if (!costBound.ok) return costBound
-      return transaction(() => {
+      let prunedAny = false
+      const outcome = transaction(() => {
         const at = now()
-        pruneAt(at)
+        const pruned = pruneAt(at)
+        prunedAny = pruned.records > 0 || pruned.grants > 0 || pruned.cleared > 0
         const ttl = Math.min(Math.max(record.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS)
         const requestedExpiry = record.expiresAt ?? at + ttl
         if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.")
@@ -1208,9 +1293,11 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         const expiresAt = boundExpiry === undefined ? Math.min(requestedExpiry, at + PLAN_TTL_MS) : Math.min(requestedExpiry, boundExpiry, at + PLAN_TTL_MS)
         if (expiresAt <= at || (boundExpiry !== undefined && boundExpiry <= at)) return refuse("PLAN_INVALID", "the plan expires before it can be committed", "Ask the host for fresh authority and preview again.")
         if (rowOf(planId) !== undefined) return refuse("PLAN_INVALID", `a plan with id '${planId}' already exists`, "Use a fresh planId; never reuse a live or tombstoned id.")
-        insertPlanRow(planId, "door", binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt)
+        insertPlanRow(planId, "door", binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, record.hasSecret === true, at, expiresAt)
         return { ok: true as const, planId, expiresAt }
       })
+      if (prunedAny) checkpointTruncate()
+      return outcome
     },
     joinPlan(record: NewExecutionPlan, joinOptions: { readonly owner?: ExecutionOwner | undefined } = {}): ExecutionJoinOutcome {
       const normalized = normalizeBinding(record)
@@ -1219,7 +1306,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       if (binding.revoked) return revokedRefusal()
       const planId = record.planId ?? mintPlanId()
       if (typeof planId !== "string" || planId.length === 0 || planId.length > 256) return refuse("PLAN_INVALID", "the plan id is not usable", "Use a minted plan id.")
-      const input = inputDigestOf(record.input)
+      const input = inputDigestOf(record.inputSchema !== undefined ? redactWriteOnly(record.input, record.inputSchema, writeOnlyKey) : record.input)
       if (!input.ok) return input
       const planInfo = jsonText(record.plan, "the plan answer")
       if (!planInfo.ok) return planInfo
@@ -1246,7 +1333,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           }
           return { ok: true as const, planId, owner: existing.owner, joined: true }
         }
-        insertPlanRow(planId, owner, binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, at, expiresAt)
+        insertPlanRow(planId, owner, binding, costBound.costBoundMicros, input.digest, previewDigest, planInfo.text, record.hasSecret === true, at, expiresAt)
         return { ok: true as const, planId, owner, joined: false }
       })
     },
@@ -1255,7 +1342,8 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       return row?.owner
     },
     reserve(planId: string, context: ExecutionClaimContext): ExecutionReserveOutcome {
-      return transaction(() => {
+      let removedContent = false
+      const outcome = transaction((): ExecutionReserveOutcome => {
         const at = now()
         const row = rowOf(planId)
         if (row === undefined) return refuse("PLAN_INVALID", `there is no plan '${planId}'`, "Plan again and commit with the planId it answers.")
@@ -1265,16 +1353,22 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this caller, consumer or account does not match the plan", "Ask the same person and consumer to continue this plan.")
         if (context.revoked === true || !sameAuthority(row, context)) return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.")
         if (bindingExpired(row, at)) {
-          if (row.state === "planned" || row.state === "reserved") markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority" })
+          if (row.state === "planned" || row.state === "reserved") {
+            markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority" })
+            removedContent = true
+          }
           if (row.state === "planned" || row.state === "reserved" || row.state === "succeeded") {
             return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.")
           }
         }
-        const storedBounds = spendBoundsOfRow(row)
-        if (!storedBounds.ok) return storedBounds
+        if (row.state === "planned" || row.state === "reserved" || row.state === "executing") {
+          const storedBounds = spendBoundsOfRow(row)
+          if (!storedBounds.ok) return storedBounds
+        }
         if (row.state === "planned") {
           if (row.expires_at <= at) {
             markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" })
+            removedContent = true
             return refuse("PLAN_INVALID", `the plan '${planId}' expired before it was committed`, "Plan again and commit with the new planId.")
           }
           const token = randomUUID()
@@ -1288,6 +1382,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         if (row.state === "reserved") {
           if (row.expires_at <= at) {
             markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" })
+            removedContent = true
             return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.")
           }
           return refuse("PLAN_USED", `the plan '${planId}' is already reserved by another call`, "Wait for the call, or plan again to make a new one.")
@@ -1317,9 +1412,14 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         }
         return refuse("PLAN_INVALID", `the plan '${planId}' cannot be committed`, "Plan again.")
       })
+      if (removedContent) checkpointTruncate()
+      return outcome
     },
     accountOf(planId: string): string | undefined {
       return rowOf(planId)?.account
+    },
+    planHasSecret(planId: string): boolean {
+      return rowOf(planId)?.has_secret === 1
     },
     measurementRequest(claim: ExecutionClaim, phase: "preflight" | "result" = "result") {
       const row = rowOf(claim.planId)
@@ -1334,8 +1434,10 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         return refuse("PLAN_INVALID", "the plan's authority, expiry, policy, cost ceiling or target changed; a new review is required", "Preview the action again and ask the person to confirm the new plan.")
       }
       if (bindingExpired(row, now())) return refuse("PLAN_INVALID", `the plan '${planId}' expired with its bound actor, credential or authority`, "Preview the action again and ask the person to confirm the new plan.")
-      const storedBounds = spendBoundsOfRow(row)
-      if (!storedBounds.ok) return storedBounds
+      if (row.state === "planned" || row.state === "reserved" || row.state === "executing") {
+        const storedBounds = spendBoundsOfRow(row)
+        if (!storedBounds.ok) return storedBounds
+      }
       return { ok: true as const }
     },
     release(reservation: ExecutionReservation): void {
@@ -1350,12 +1452,11 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
     },
     claim(reservation: ExecutionReservation, claimOptions: { readonly grant?: GrantClaims | undefined } = {}): ExecutionClaimOutcome {
       const grant = claimOptions.grant
-      return transaction(() => {
+      let removedContent = false
+      const outcome = transaction((): ExecutionClaimOutcome => {
         const at = now()
         const row = rowOf(reservation.planId)
         if (row === undefined) return refuse("PLAN_INVALID", `there is no plan '${reservation.planId}'`, "Plan again and commit with the planId it answers.")
-        const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== undefined })
-        if (!storedBounds.ok) return storedBounds
         if (reservation.replay) {
           if (row.state !== "succeeded") return refuse("PLAN_USED", `the plan '${reservation.planId}' is no longer completed`, "Use an authorised status lookup.")
           if (bindingExpired(row, at)) {
@@ -1371,11 +1472,14 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           }
           return { ok: true, kind: "replayed", planId: row.plan_id, result: storedResultOf(row) }
         }
+        const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== undefined })
+        if (!storedBounds.ok) return storedBounds
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
           return refuse("PLAN_USED", `the reservation for '${reservation.planId}' is stale or fenced`, "Plan again; an abandoned reservation never dispatches.")
         }
         if (bindingExpired(row, at) || row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired with its bound actor, credential or authority before execution intent" })
+          removedContent = true
           return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired before execution intent`, "Plan again and ask the person to confirm the new plan.")
         }
         if (grant !== undefined) {
@@ -1401,9 +1505,12 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         const claimed = rowOf(row.plan_id)!
         return { ok: true, kind: "executing", claim: claimOfRow(claimed, grant?.jti) }
       })
+      if (removedContent) checkpointTruncate()
+      return outcome
     },
     beginDispatch(claim: ExecutionClaim, options: { readonly measurementAvailable?: boolean | undefined } = {}): ExecutionOk {
-      return transaction(() => {
+      let removedContent = false
+      const outcome = transaction((): ExecutionOk => {
         const at = now()
         const row = rowOf(claim.planId)
         if (row === undefined) return refuse("PLAN_INVALID", `there is no plan '${claim.planId}'`, "Use an authorised status lookup.")
@@ -1412,37 +1519,46 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         }
         if (bindingExpired(row, at)) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the bound actor, credential or authority expired before dispatch" })
+          removedContent = true
           return refuse("PLAN_INVALID", `the plan '${claim.planId}' expired with its bound actor, credential or authority before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.")
         }
         const storedBounds = spendBoundsOfRow(row)
         if (!storedBounds.ok) {
           markFailed(row, at, { code: storedBounds.code, what: storedBounds.what })
+          removedContent = true
           return refuse(storedBounds.code, `${storedBounds.what}; nothing ran`, storedBounds.next)
         }
         if (storedBounds.spend && row.authority_source !== "plugin-local" && options.measurementAvailable !== true) {
           markFailed(row, at, { code: "UNAVAILABLE", what: "trusted host measurement is unavailable before dispatch" })
+          removedContent = true
           return refuse("UNAVAILABLE", `the trusted host measurement for '${claim.planId}' is unavailable before dispatch; nothing ran`, "Configure the host measurement capability for this exact execution, then preview again.")
         }
         if (row.grant_jti !== null) {
           const grantUse = db.prepare("SELECT expires_at FROM grant_uses WHERE jti = ?").get(row.grant_jti) as unknown as { readonly expires_at: number } | undefined
           if (grantUse === undefined) {
             markFailed(row, at, { code: "GRANT_INVALID", what: "the required grant receipt is missing before dispatch" })
+            removedContent = true
             return refuse("GRANT_INVALID", `the required grant receipt for '${claim.planId}' is missing before dispatch; nothing ran`, "Reconcile the journal and ask the host for a fresh grant before a new plan.")
           }
           if (row.expires_at <= at || grantUse.expires_at <= at) {
             markFailed(row, at, { code: "PLAN_INVALID", what: "the plan or its grant expired before dispatch" })
+            removedContent = true
             return refuse("PLAN_INVALID", `the plan '${claim.planId}' or its grant expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan and grant.")
           }
         } else if (row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before dispatch" })
+          removedContent = true
           return refuse("PLAN_INVALID", `the plan '${claim.planId}' expired before dispatch; nothing ran`, "Preview again and ask the person to confirm the new plan.")
         }
         update("UPDATE executions SET dispatched = 1, updated_at = ? WHERE plan_id = ? AND state = 'executing' AND claimant = ? AND claim_epoch = ?", at, claim.planId, claim.claimant, claim.epoch)
         return { ok: true as const }
       })
+      if (removedContent) checkpointTruncate()
+      return outcome
     },
     complete(claim: ExecutionClaim, result: unknown, options: { readonly measurement?: unknown } = {}): ExecutionOk {
-      return transaction(() => {
+      let removedContent = false
+      const outcome = transaction((): ExecutionOk => {
         const at = now()
         const row = rowOf(claim.planId)
         if (row === undefined) return refuse("PLAN_INVALID", `there is no plan '${claim.planId}'`, "Use an authorised status lookup.")
@@ -1452,6 +1568,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         const storedBounds = spendBoundsOfRow(row)
         if (!storedBounds.ok) {
           markUncertain(row, at, { code: storedBounds.code, what: storedBounds.what, next: storedBounds.next })
+          removedContent = true
           return refuse(storedBounds.code, `${storedBounds.what}; outcome uncertain`, storedBounds.next)
         }
         let text = ""
@@ -1468,6 +1585,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           bytes = Buffer.byteLength(text)
         } catch {
           markUncertain(row, at, { code: "SCHEMA_VIOLATION", what: "the execution result is not JSON" })
+          removedContent = true
           return refuse("SCHEMA_VIOLATION", "the execution result is not JSON; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.")
         }
         const oversized = bytes > resultMaxBytes
@@ -1477,10 +1595,12 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             request = measurementRequestOfRow(row, claim, "result")
           } catch {
             markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement request could not be built; outcome uncertain" })
+            removedContent = true
             return refuse("UNAVAILABLE", "the trusted host measurement request could not be built; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.")
           }
           if (!request.ok) {
             markUncertain(row, at, { code: request.code, what: request.what, next: request.next })
+            removedContent = true
             return refuse(request.code, `${request.what}; outcome uncertain`, request.next)
           }
           let measured: ReturnType<typeof validateHostMeasurement>
@@ -1488,27 +1608,35 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             measured = validateHostMeasurement(options.measurement, request.request)
           } catch {
             markUncertain(row, at, { code: "UNAVAILABLE", what: "the trusted host measurement could not be validated; outcome uncertain" })
+            removedContent = true
             return refuse("UNAVAILABLE", "the trusted host measurement could not be validated; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.")
           }
           if (!measured.ok) {
             markUncertain(row, at, { code: measured.code, what: measured.what, next: measured.next })
+            removedContent = true
             return refuse(measured.code, `${measured.what}; outcome uncertain`, measured.next)
           }
           if (measured.micros > storedBounds.bound) {
             markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the approved cost bound; outcome uncertain" })
+            removedContent = true
             return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the approved cost bound; outcome uncertain", "Review a new bound before any new attempt; do not retry this plan.")
           }
           if (measured.micros > storedBounds.ceiling) {
             markUncertain(row, at, { code: "BUDGET_EXCEEDED", what: "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain" })
+            removedContent = true
             return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain", "Review a new ceiling before any new attempt; do not retry this plan.")
           }
         }
-        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", oversized ? null : text, bytes, at, claim.planId)
+        update("UPDATE executions SET state = 'succeeded', plan_json = NULL, plan_bytes = 0, result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", oversized ? null : text, bytes, at, claim.planId)
+        removedContent = true
         return { ok: true as const }
       })
+      if (removedContent) checkpointTruncate()
+      return outcome
     },
     fail(claim: ExecutionClaim, error, options): ExecutionOk {
-      return transaction(() => {
+      let removedContent = false
+      const outcome = transaction((): ExecutionOk => {
         const at = now()
         const row = rowOf(claim.planId)
         if (row === undefined) return refuse("PLAN_INVALID", `there is no plan '${claim.planId}'`, "Use an authorised status lookup.")
@@ -1519,8 +1647,11 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         // cannot be recorded as a definitive failure or cleared.
         if (row.dispatched === 1 || options.dispatched) markUncertain(row, at, error)
         else markFailed(row, at, error)
+        removedContent = true
         return { ok: true as const }
       })
+      if (removedContent) checkpointTruncate()
+      return outcome
     },
     beginDirect(record: NewDirectExecution): ExecutionClaimOutcome {
       const normalized = normalizeBinding(record)
@@ -1531,7 +1662,8 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       if (binding.effects.includes("spend")) {
         return refuse("PERMISSION_DENIED", "a spending action cannot be dispatched directly; preview and confirm the plan", "Preview the action, show its bounded cost and commit the planId the preview answers.")
       }
-      const input = inputDigestOf(record.input)
+      const digestableInput = record.inputSchema !== undefined ? redactWriteOnly(record.input, record.inputSchema, writeOnlyKey) : record.input
+      const input = inputDigestOf(digestableInput)
       if (!input.ok) return input
       const grant = record.grant
       const grantless = grant === undefined
@@ -1643,6 +1775,13 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           if (existing.plan_id !== planId || !sameIdentity(existing, context)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.")
           }
+          if (digestableInput !== record.input && existing.input_digest !== input.digest && existing.owner_instance !== journalInstance) {
+            // The digest key lives as long as the journal object, so an input recorded by another one cannot be compared.
+            if (existing.state === "failed") {
+              return refuse("PLAN_USED", `the direct operation '${binding.operationId}' already failed before anything was sent, and its writeOnly input cannot be compared in this process`, "Use a distinct authenticated operation id for a new approved operation.")
+            }
+            return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}, and its writeOnly input cannot be compared in this process; nothing ran again`, RECONCILIATION_NEXT)
+          }
           if (
             (context.policyVersion ?? undefined) !== (existing.policy_version ?? undefined) ||
             (context.maxCostUsdMicros ?? undefined) !== (existing.max_cost_usd_micros ?? undefined) ||
@@ -1662,7 +1801,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           }
           if (existing.state === "succeeded") {
             if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
-            if (!insertGrant(grant, existing.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
+            if (!insertGrant(grant, existing.plan_id, "replay", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
             if (existing.result_json === null) {
               return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.")
             }
@@ -1683,7 +1822,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           }
           return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}; do not retry it automatically`, RECONCILIATION_NEXT)
         }
-        if (!insertGrant(grant, planId, "direct", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
+        if (!insertGrant(grant, planId, "direct", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
         const claimant = randomUUID()
         const intent = canonicalJson({
           at,
@@ -1747,7 +1886,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
     },
     recover(recoveryOptions = {}) {
       const only = recoveryOptions.planId
-      return transaction(() => {
+      const outcome = transaction(() => {
         const at = recoveryOptions.now ?? now()
         const rows = (only === undefined ? db.prepare("SELECT * FROM executions WHERE state IN ('planned','reserved','executing')").all() : db.prepare("SELECT * FROM executions WHERE plan_id = ?").all(only)) as unknown as Row[]
         let expired = 0
@@ -1778,9 +1917,12 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         }
         return { expired, reservationsFenced, nonDispatchFailed, uncertain }
       })
+      if (outcome.expired + outcome.reservationsFenced + outcome.nonDispatchFailed + outcome.uncertain > 0) checkpointTruncate()
+      return outcome
     },
     status(planId: string, context: ExecutionClaimContext): ExecutionStatusOutcome {
-      return transaction(() => {
+      let removedContent = false
+      const outcome = transaction((): ExecutionStatusOutcome => {
         const at = now()
         const row = rowOf(planId)
         if (row === undefined) return refuse("PLAN_INVALID", `there is no execution '${planId}'`, "Check the planId; an unknown or evicted plan is never executable.")
@@ -1790,8 +1932,10 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         if (!sameIdentity(row, context)) return refuse("PERMISSION_DENIED", "this principal, consumer or account may not read this execution", "Use the principal that started the execution.")
         if (row.state === "planned" && row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the plan expired before it was committed" })
+          removedContent = true
         } else if (row.state === "reserved" && row.expires_at <= at) {
           markFailed(row, at, { code: "PLAN_INVALID", what: "the stale reservation expired before dispatch" })
+          removedContent = true
         }
         const current = rowOf(planId)!
         const restricted = context.revoked === true || !sameAuthority(current, context) || bindingExpired(current, at)
@@ -1819,11 +1963,16 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           },
         }
       })
+      if (removedContent) checkpointTruncate()
+      return outcome
     },
     prune(pruneOptions = {}) {
-      return transaction(() => pruneAt(pruneOptions.now ?? now()))
+      const pruned = transaction(() => pruneAt(pruneOptions.now ?? now()))
+      if (pruned.records > 0 || pruned.grants > 0 || pruned.cleared > 0) checkpointTruncate()
+      return { records: pruned.records, grants: pruned.grants }
     },
     close(): void {
+      checkpointTruncate()
       try {
         db.close()
       } catch {

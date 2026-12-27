@@ -64,10 +64,25 @@ export interface CallEnvironment {
     readonly freshAskScopes: Map<string, number>;
     /** Call ids carrying a verified action grant, whose verified session ask becomes allow for OpenCode policies. */
     readonly grantedCalls: Set<string>;
+    /** One-time in-process plan secrets (never written to disk); keyed by planId. */
+    readonly planSecrets: Map<string, {
+        readonly value: unknown;
+        readonly expiresAt: number;
+        readonly timer?: ReturnType<typeof setTimeout> | undefined;
+    }>;
 }
+export declare function clearPlanSecrets(planSecrets: Map<string, {
+    readonly value: unknown;
+    readonly expiresAt: number;
+    readonly timer?: ReturnType<typeof setTimeout> | undefined;
+}>): void;
 export type BusReader = () => Bus;
 /** The handler table and account set, validated once at setup. */
-export declare function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry, telemetryWiring: import("./telemetry.js").TelemetryWiring | undefined, options: Readonly<Record<string, unknown>> | undefined, integration: ResourceTokenIntegrationContext | undefined, principal: HostPrincipalSource | undefined, hostTools: HostToolList | undefined, execution: ExecutionJournal, executionPackage: string, hostExecution?: HostExecutionProvider | undefined, authenticateInvocation?: CallEnvironment["authenticateInvocation"], localMachine?: boolean): CallEnvironment;
+export declare function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry, telemetryWiring: import("./telemetry.js").TelemetryWiring | undefined, options: Readonly<Record<string, unknown>> | undefined, integration: ResourceTokenIntegrationContext | undefined, principal: HostPrincipalSource | undefined, hostTools: HostToolList | undefined, execution: ExecutionJournal, executionPackage: string, hostExecution?: HostExecutionProvider | undefined, authenticateInvocation?: CallEnvironment["authenticateInvocation"], localMachine?: boolean, planSecrets?: Map<string, {
+    readonly value: unknown;
+    readonly expiresAt: number;
+    readonly timer?: ReturnType<typeof setTimeout> | undefined;
+}>): CallEnvironment;
 /** The scope key a fresh ask shares with the permission evaluate hook, independent of Code Mode's rewritten source id. */
 export declare function freshAskScopeKey(sessionID: string, action: string, resources: readonly string[]): string;
 /** Hold one fresh-ask scope; concurrent calls sharing the key keep it active until every holder releases it. */

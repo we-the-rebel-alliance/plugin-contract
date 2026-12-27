@@ -465,10 +465,12 @@ export async function executeAct(host: AuthenticatedActHost, request: ExecuteAct
       const checked = bindingFromAuth(authenticated, installed, action, "preview")
       if (!checked.ok) return { ok: false, failure: checked.failure }
       const plan = publicPreviewOf(outcome.preview)
+      const actionInputSchema = installed.manifest.actions.find((entry) => entry.id === action)?.input
       const recorded = journal.joinPlan({
         ...checked.binding,
         planId: outcome.preview.planId,
         input: actualInput,
+        ...(actionInputSchema === undefined ? {} : { inputSchema: actionInputSchema }),
         plan,
       }, { owner: "host" })
       if (!recorded.ok) return { ok: false, failure: refusalToFailure(recorded) }

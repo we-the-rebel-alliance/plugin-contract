@@ -51,9 +51,8 @@ this file is silent, they decide.
 
 ## Contract wiring
 
-- **Gate the host first.** Call `assertHost(ctx, manifest)` at the top of `setup`. It reads `ctx.app.version` against
-  `capabilities.plugin.host.opencode` and refuses an untested release with `HOST_UNTESTED`, unless
-  `options.allowUntestedHost` is true.
+- **Gate the host first.** Call `assertHost(ctx, manifest)` at the top of `setup`. The plugin starts on any OpenCode
+  release and reports whether it was tested there. Only a missing required API is refused, by name.
 - **Emit through `call.bus`.** `register` builds the typed writer from its one RPC registration, returns it as
   `registration.bus` and gives every handler call `call.bus`. Do not keep a mutable placeholder, call `ctx.rpc.register`
   a second time, or wrap a registration yourself. Only the manifest's declared events are registered.

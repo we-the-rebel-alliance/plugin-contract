@@ -4,7 +4,19 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
-## [Unreleased]
+## [0.0.0-beta.2] - 2026-12-27
+
+- **Storage of previews:** the content of a preview is deleted when its commit ends. An unused preview expires after
+  15 minutes at most and is deleted at the next preview or start.
+  Ids, digests, state, times and the answer of a successful commit stay for at least seven days, so a repeated commit gets the same
+  answer and nothing runs twice. Deleted content is overwritten in the file.
+- **`secret` from preview to commit:** a preview handler may answer a field `secret`. It is kept in memory only and reaches
+  the commit handler as `call.secret`. After a restart the commit is refused with `PLAN_INVALID`: preview again.
+- **`writeOnly: true` on an input field:** when a schema marks any field `writeOnly: true` (including inside `default`,
+  `examples`, `enum` or `const`), the whole input enters the stored digest and direct grant receipt only under a random
+  key. Set it in the method's input schema and in the action's. After a restart, a repeated direct call with such an
+  input refuses with `PLAN_USED`.
+- [Retention and deletion](docs/reference/execution.md#retention-and-deletion) describes all three, with an example.
 
 ## [0.0.0-beta.1] - 2026-12-26
 

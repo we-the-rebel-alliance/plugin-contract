@@ -1,19 +1,19 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.2. Built by scripts/build.mjs; do not edit.
 import {
   connectionCard,
   connectionPage,
   connectionView,
   defineConnectionElement
-} from "./chunks/chunk-SEUFHJR4.js";
+} from "./chunks/chunk-UQC36SY2.js";
 import {
   PRESENTATION_SCHEMA,
   parsePresentation
-} from "./chunks/chunk-DSGH3RBA.js";
-import "./chunks/chunk-5RTOD32Q.js";
-import "./chunks/chunk-OM63PN5R.js";
-import "./chunks/chunk-P7A5IKOO.js";
-import "./chunks/chunk-SMQB65C4.js";
-import "./chunks/chunk-TYAMFMND.js";
+} from "./chunks/chunk-QI24ZO2O.js";
+import "./chunks/chunk-Z445PD3O.js";
+import "./chunks/chunk-KC2I77QS.js";
+import "./chunks/chunk-YUHYMZKW.js";
+import "./chunks/chunk-C6J7LBZ3.js";
+import "./chunks/chunk-JVI4A6SX.js";
 export {
   PRESENTATION_SCHEMA,
   connectionCard,

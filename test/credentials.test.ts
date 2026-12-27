@@ -839,14 +839,17 @@ describe("resourceToken(audience)", () => {
       principal: { actor: { kind: "agent", id: "build" }, onBehalfOf: { kind: "person", id: "ashby:user_7" } },
     })
     let throwSecret = false
+    let asKey = false
     const regWithPrincipal = await withPrincipalHarness.register(
       attributed.value,
       {
         ...handlers,
         send_message: {
           ...handlers.send_message!,
+          output: { type: "object" },
           run: async (_input, call) => {
             if (throwSecret) throw new Error(`upstream failed with ${call.credential?.secret}`)
+            if (asKey) return { [call.credential!.secret]: true }
             return { ok: true, leaked: call.credential?.secret ?? "none" }
           },
         },
@@ -866,6 +869,21 @@ describe("resourceToken(audience)", () => {
         ),
         /SCHEMA_VIOLATION:.*account credential/,
       )
+
+      // The same credential as a key of the answer is refused as well.
+      asKey = true
+      const keyPlan = await withPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(
+        { account: "work" },
+        { sessionID: "s1", agent: "build", messageID: "m1", id: "c2k", signal: new AbortController().signal, progress: async () => {} },
+      )
+      await assert.rejects(
+        withPrincipalHarness.tools.get("demo_send_message")!.tool.execute(
+          { planId: (keyPlan.output as { planId: string }).planId },
+          { sessionID: "s1", agent: "build", messageID: "m1", id: "c3k", signal: new AbortController().signal, progress: async () => {} },
+        ),
+        /SCHEMA_VIOLATION:.*account credential/,
+      )
+      asKey = false
 
       // Throwing an error containing call.credential.secret redacts the secret.
       const plan2 = await withPrincipalHarness.tools.get("demo_plan_send")!.tool.execute(

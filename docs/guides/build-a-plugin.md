@@ -10,7 +10,7 @@ handlers, the tests and the CI the [plugin standard](../reference/plugin-standar
 `devDependency` and pin the release tag you test:
 
 ```sh
-npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.1
+npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.2
 ```
 
 ## 2. Declare the manifest
@@ -24,8 +24,8 @@ with `plans: true` and a commit method with `commits: "<preview>"`. The plugin k
 
 ## 3. Wire the doors
 
-One `register` call wires the agent tools, Code Mode and RPC from one handler table. The host gate runs first, so an
-untested OpenCode release leaves no half-wired plugin behind:
+One `register` call wires the agent tools, Code Mode and RPC from one handler table. The host check runs first, so an
+OpenCode release without a required API leaves no half-wired plugin behind:
 
 ```ts
 import { Plugin } from "@opencode/plugin"

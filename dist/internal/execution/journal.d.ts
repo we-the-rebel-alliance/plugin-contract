@@ -100,7 +100,11 @@ export type ExecutionClaimContext = Partial<Omit<ExecutionBinding, "effects" | "
 export interface NewExecutionPlan extends ExecutionBinding {
     readonly planId?: string | undefined;
     readonly input: unknown;
+    /** Optional JSON Schema for `input`; if it marks any field `writeOnly: true`, the whole input enters `input_digest` only under the journal's key. */
+    readonly inputSchema?: unknown;
     readonly plan: unknown;
+    /** True when the register holds an in-process `secret` for this plan (the value itself is never stored). */
+    readonly hasSecret?: boolean | undefined;
     readonly ttlMs?: number | undefined;
     readonly expiresAt?: number | undefined;
 }
@@ -205,6 +209,8 @@ export interface ExecutionJournalOptions {
 export type NewDirectExecution = Omit<ExecutionBinding, "operationId"> & {
     readonly operationId?: string | undefined;
     readonly input: unknown;
+    /** Optional JSON Schema for `input`; if it marks any field `writeOnly: true`, the whole input enters `input_digest` only under the journal's key. */
+    readonly inputSchema?: unknown;
     readonly grant?: GrantClaims | undefined;
 };
 /** The durable execution journal. All methods are synchronous transactions over SQLite. */
@@ -223,6 +229,8 @@ export interface ExecutionJournal {
     reserve(planId: string, context: ExecutionClaimContext): ExecutionReserveOutcome;
     /** The stored account alias for a plan, or undefined when the plan is unknown. */
     accountOf(planId: string): string | undefined;
+    /** True when the plan was recorded with an in-process `secret` (which is never persisted). */
+    planHasSecret(planId: string): boolean;
     /** Recheck the full fresh binding against a stored plan without changing its state. */
     check(planId: string, context: ExecutionClaimContext): ExecutionOk;
     release(reservation: ExecutionReservation): void;

@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.2. Built by scripts/build.mjs; do not edit.
 import {
   PLAN_MAX_BYTES,
   authorizeHostExecution,
@@ -10,11 +10,11 @@ import {
   measureHostExecution,
   openExecutionJournal,
   openUnavailableExecutionJournal
-} from "./chunks/chunk-HYQPT2ZO.js";
+} from "./chunks/chunk-KZWBU5EH.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-K3OCZ4OF.js";
+} from "./chunks/chunk-76CZTD2L.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -22,18 +22,18 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-FFAWENG2.js";
+} from "./chunks/chunk-LUXA2WGB.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-DYPB7UFQ.js";
-import "./chunks/chunk-2M55E3LV.js";
-import "./chunks/chunk-GOOLX3NI.js";
-import "./chunks/chunk-YQMWBMRH.js";
+} from "./chunks/chunk-PP7MV46M.js";
+import "./chunks/chunk-67KCGCJO.js";
+import "./chunks/chunk-FOWNO5NC.js";
+import "./chunks/chunk-4D7S2K5R.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-AQ6ODI5Y.js";
-import "./chunks/chunk-UN4X4ZN6.js";
+} from "./chunks/chunk-5LFDT4MC.js";
+import "./chunks/chunk-ELJ4ZUPH.js";
 import {
   applyAccess,
   evaluate,
@@ -45,7 +45,7 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-OGOIHS7L.js";
+} from "./chunks/chunk-GTNI2NZN.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -56,30 +56,30 @@ import {
   missingHostApis,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-WX6AOJA4.js";
+} from "./chunks/chunk-4HUJT3W6.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-Y7PNVUWT.js";
+} from "./chunks/chunk-2ZQIGAGC.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-RUDZEFQM.js";
-import "./chunks/chunk-MX5ICS2U.js";
+} from "./chunks/chunk-K2EKB2UF.js";
+import "./chunks/chunk-MPLSCPJA.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-SQ47OYQ3.js";
+} from "./chunks/chunk-S3WR6SAF.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-FNQBAVJJ.js";
-import "./chunks/chunk-LZWHDFBY.js";
-import "./chunks/chunk-GQAGAMHA.js";
+} from "./chunks/chunk-4VZBSUNF.js";
+import "./chunks/chunk-TO7OBW3B.js";
+import "./chunks/chunk-4U4OATFR.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -87,13 +87,13 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-5RTOD32Q.js";
+} from "./chunks/chunk-Z445PD3O.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-OM63PN5R.js";
+} from "./chunks/chunk-KC2I77QS.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-O4IZCV2A.js";
+} from "./chunks/chunk-FKXAHK5J.js";
 import {
   array,
   literal,
@@ -101,18 +101,18 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-P7A5IKOO.js";
+} from "./chunks/chunk-YUHYMZKW.js";
 import {
   METHOD_CLASSES,
   hostInRange
-} from "./chunks/chunk-SMQB65C4.js";
+} from "./chunks/chunk-C6J7LBZ3.js";
 import {
   SECRET_SCAN_LIMIT,
   boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-PHDEYVKM.js";
-import "./chunks/chunk-FQVOPKL7.js";
-import "./chunks/chunk-TYAMFMND.js";
+} from "./chunks/chunk-UZUEG4OI.js";
+import "./chunks/chunk-OINHUKXY.js";
+import "./chunks/chunk-JVI4A6SX.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -823,7 +823,119 @@ function guardedExecutionFail(execution, claim, error, dispatched) {
     return refusal("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
   }
 }
-function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false) {
+var PLAN_SECRET_MAX = 1e3;
+var MIN_SECRET_SEARCH_LENGTH = 8;
+function deletePlanSecret(environment, planId) {
+  const held = environment.planSecrets.get(planId);
+  if (held?.timer !== void 0) clearTimeout(held.timer);
+  environment.planSecrets.delete(planId);
+}
+function clearPlanSecrets(planSecrets) {
+  for (const held of planSecrets.values()) {
+    if (held.timer !== void 0) clearTimeout(held.timer);
+  }
+  planSecrets.clear();
+}
+function sweepExpiredPlanSecrets(environment, at) {
+  for (const [key, held] of environment.planSecrets) {
+    if (held.expiresAt <= at) deletePlanSecret(environment, key);
+  }
+}
+function storePlanSecret(environment, planId, value, expiresAt) {
+  const nowMs = Date.now();
+  sweepExpiredPlanSecrets(environment, nowMs);
+  while (environment.planSecrets.size >= PLAN_SECRET_MAX) {
+    const oldest = environment.planSecrets.keys().next().value;
+    if (oldest === void 0) break;
+    deletePlanSecret(environment, oldest);
+  }
+  const delayMs = Math.max(0, expiresAt - nowMs);
+  const timer = setTimeout(() => {
+    deletePlanSecret(environment, planId);
+  }, delayMs);
+  timer.unref?.();
+  environment.planSecrets.set(planId, { value, expiresAt, timer });
+}
+function extractPlanSecret(answer) {
+  if (answer["secret"] === void 0 || !Object.hasOwn(answer, "secret")) return { answer, hasSecret: false, secret: void 0 };
+  const secret = answer["secret"];
+  const copy = {};
+  for (const [key, held] of Object.entries(answer)) {
+    if (key === "secret") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return { answer: copy, hasSecret: true, secret };
+}
+function collectSecretStrings(value, out) {
+  collectStrings(value, out);
+  out.sort((left, right) => right.length - left.length);
+}
+function collectStrings(value, out) {
+  if (typeof value === "string") {
+    for (const text of /* @__PURE__ */ new Set([value, ...value.split(/[\r\n]+/).map((line) => line.trim())])) {
+      if (text.length >= MIN_SECRET_SEARCH_LENGTH) out.push(text);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out);
+    return;
+  }
+  if (plain3(value)) {
+    for (const held of Object.values(value)) collectStrings(held, out);
+  }
+}
+function longestFirst(secrets) {
+  return [...secrets].sort((left, right) => right.length - left.length);
+}
+function secretsContainMatch(value, secrets) {
+  if (secrets.length === 0 || value === null || value === void 0) return false;
+  if (Array.isArray(value)) return value.some((item) => secretsContainMatch(item, secrets));
+  if (plain3(value)) return Object.entries(value).some(([key, held]) => secretsContainMatch(key, secrets) || secretsContainMatch(held, secrets));
+  const text = String(value);
+  return secrets.some((secret) => secret !== "" && text.includes(secret));
+}
+function previewFieldsWithoutContractWords(value) {
+  if (!plain3(value)) return value;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    if (key === "method" || key === "trust") continue;
+    Object.defineProperty(copy, key, { value: held, enumerable: true, configurable: true, writable: true });
+  }
+  return copy;
+}
+function replaceSecretsInValue(value, secrets, mark = "[redacted]") {
+  if (secrets.length === 0) return value;
+  if (typeof value === "string") {
+    let out = value;
+    for (const secret of longestFirst(secrets)) {
+      if (secret !== "" && out.includes(secret)) out = out.split(secret).join(mark);
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    let changed2 = false;
+    const next = value.map((item) => {
+      const cleaned = replaceSecretsInValue(item, secrets, mark);
+      if (cleaned !== item) changed2 = true;
+      return cleaned;
+    });
+    return changed2 ? next : value;
+  }
+  if (!plain3(value)) return value;
+  let changed = false;
+  const copy = {};
+  for (const [key, held] of Object.entries(value)) {
+    const cleaned = replaceSecretsInValue(held, secrets, mark);
+    const base = replaceSecretsInValue(key, secrets, mark);
+    if (cleaned !== held || base !== key) changed = true;
+    let name = base;
+    for (let index = 2; name !== key && (Object.hasOwn(copy, name) || Object.hasOwn(value, name)); index += 1) name = `${base} ${index}`;
+    Object.defineProperty(copy, name, { value: cleaned, enumerable: true, configurable: true, writable: true });
+  }
+  return changed ? copy : value;
+}
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map()) {
   return {
     name: manifest.plugin.name,
     manifest,
@@ -846,7 +958,8 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     consecutiveInputInvalid: /* @__PURE__ */ new Map(),
     freshAsks: /* @__PURE__ */ new Set(),
     freshAskScopes: /* @__PURE__ */ new Map(),
-    grantedCalls: /* @__PURE__ */ new Set()
+    grantedCalls: /* @__PURE__ */ new Set(),
+    planSecrets
   };
 }
 function freshAskScopeKey(sessionID, action, resources) {
@@ -1128,6 +1241,19 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     const binding = bindingFor(environment, entry, resolved2.alias, authorization, host);
     const plan = environment.execution.reserve(planId, binding);
     if (!plan.ok) throw new RegisterError(refusedFromExecution(plan));
+    const hasSecret = typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(planId);
+    if (!plan.reservation.replay && hasSecret) {
+      sweepExpiredPlanSecrets(environment, Date.now());
+      if (!environment.planSecrets.has(planId)) {
+        try {
+          environment.execution.release(plan.reservation);
+        } catch {
+        }
+        throw new RegisterError(
+          refusal("PLAN_INVALID", `the plan '${planId}' carries an in-process secret that is no longer available`, "Preview again.")
+        );
+      }
+    }
     return {
       input,
       executionInput,
@@ -1159,6 +1285,48 @@ function normalizeOutput(entry, value) {
   }
 }
 var validationRefusals = /* @__PURE__ */ new WeakSet();
+function withoutSecrets(error, secrets) {
+  if (secrets.length === 0) return error;
+  const clean = (value) => replaceSecretsInValue(value, secrets, "redacted");
+  if (error instanceof RegisterError) {
+    const own = error.refusal;
+    const cleaned = clean({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall });
+    if (!secretsContainMatch({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall }, secrets)) return error;
+    const copy = new RegisterError(
+      refusal(
+        own.code,
+        cleaned.what,
+        cleaned.next,
+        cleaned.account === void 0 && cleaned.shortfall === void 0 ? void 0 : {
+          ...cleaned.account === void 0 ? {} : { account: cleaned.account },
+          ...cleaned.shortfall === void 0 ? {} : { shortfall: cleaned.shortfall }
+        }
+      )
+    );
+    if (validationRefusals.has(error)) validationRefusals.add(copy);
+    return copy;
+  }
+  if (typeof error === "string") return clean(error);
+  if (typeof error !== "object" || error === null) return error;
+  try {
+    const record = error;
+    const fieldsOf = (held) => {
+      const kept = {};
+      for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean(held[key]);
+      const rawShortfall = held["shortfall"];
+      if (plain3(rawShortfall) && typeof rawShortfall["what"] === "string") {
+        const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) });
+        if (shortfall !== void 0) kept["shortfall"] = clean(shortfall);
+      }
+      return kept;
+    };
+    const message = typeof record["message"] === "string" ? record["message"] : String(error);
+    const data = record["data"];
+    return Object.assign(new Error(clean(message)), fieldsOf(record), plain3(data) ? { data: fieldsOf(data) } : {});
+  } catch {
+    return new Error("the handler failed with an error that cannot be read");
+  }
+}
 function schemaViolationRefusal(what) {
   const error = new RegisterError(refusal("SCHEMA_VIOLATION", what, "Report it to the plugin's maintainers."));
   validationRefusals.add(error);
@@ -1249,14 +1417,6 @@ function postDispatchFailure(entry, error, secret, completed) {
     RECONCILIATION_NEXT
   );
 }
-function containsSecretValue(value, secret) {
-  if (secret === "") return false;
-  try {
-    return JSON.stringify(value)?.includes(secret) ?? false;
-  } catch {
-    return false;
-  }
-}
 function attributionSatisfied(principal) {
   if (principal === void 0) return false;
   if (principal.onBehalfOf !== void 0 && principal.onBehalfOf !== null && principal.onBehalfOf.id.trim() !== "") return true;
@@ -1333,7 +1493,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."));
     if (binding.operationId === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
-    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, grant: grantClaims });
+    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input, grant: grantClaims });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
@@ -1343,13 +1503,31 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
   } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
-    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input });
+    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
     }
     claim = begun.claim;
     statusHandle = begun.claim.planId;
+  }
+  let planSecretForCommit;
+  const secretStrings = [];
+  const planSecretStrings = [];
+  if (resolvedCredential !== void 0 && resolvedCredential.secret !== "") secretStrings.push(resolvedCredential.secret);
+  if (entry.item.commits !== void 0 && prepared.planId !== void 0 && claim !== void 0 && typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(prepared.planId)) {
+    sweepExpiredPlanSecrets(environment, Date.now());
+    const held = environment.planSecrets.get(prepared.planId);
+    deletePlanSecret(environment, prepared.planId);
+    if (held === void 0) {
+      const failedClaim = claim;
+      claim = void 0;
+      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: "PLAN_INVALID", what: "the plan's in-process secret is no longer available", next: "Preview again." }, false);
+      throw new RegisterError(persistence ?? refusal("PLAN_INVALID", `the plan '${prepared.planId}' carries an in-process secret that is no longer available`, "Preview again."));
+    }
+    planSecretForCommit = { value: structuredClone(held.value) };
+    collectSecretStrings(held.value, planSecretStrings);
+    collectSecretStrings(held.value, secretStrings);
   }
   if (claim !== void 0) {
     let began;
@@ -1388,6 +1566,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       ...call,
       account: prepared.account,
       ...prepared.plan === void 0 ? {} : { plan: prepared.plan },
+      ...planSecretForCommit === void 0 ? {} : { secret: planSecretForCommit.value },
       ...hostPrincipal === void 0 ? {} : { principal: hostPrincipal },
       ...resolvedCredential === void 0 ? {} : { credential: resolvedCredential },
       bus: bus(),
@@ -1424,32 +1603,64 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
-    const checkedValue = checkedOutput(
-      entry,
-      await runWithMethodAllowance(
-        {
-          plugin: environment.name,
-          method: entry.name,
-          methodClass: entry.item.class,
-          asked: options?.asked === true,
-          sessionID: call.sessionID,
-          agent: call.agent,
-          messageID: call.messageID
-        },
-        () => entry.handler.run(prepared.input, handlerCall)
-      )
+    const rawResult = await runWithMethodAllowance(
+      {
+        plugin: environment.name,
+        method: entry.name,
+        methodClass: entry.item.class,
+        asked: options?.asked === true,
+        sessionID: call.sessionID,
+        agent: call.agent,
+        messageID: call.messageID
+      },
+      () => entry.handler.run(prepared.input, handlerCall)
     );
-    const value = publicResult(checkedValue);
-    if (resolvedCredential !== void 0 && containsSecretValue(value, resolvedCredential.secret)) {
+    let previewSecret = { hasSecret: false, value: void 0 };
+    let resultToValidate = rawResult;
+    if (entry.item.plans === true && plain3(rawResult)) {
+      const extracted = extractPlanSecret(rawResult);
+      resultToValidate = extracted.answer;
+      if (extracted.hasSecret) {
+        collectSecretStrings(extracted.secret, planSecretStrings);
+        collectSecretStrings(extracted.secret, secretStrings);
+        previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) };
+      }
+    }
+    const checkedValue = checkedOutput(entry, resultToValidate);
+    const rawPublic = publicResult(checkedValue);
+    if (resolvedCredential !== void 0 && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`);
     }
+    if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
+    }
+    const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
+    const value = entry.item.plans === true && plain3(rawPublic) && plain3(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;
     if (entry.item.plans === true) {
       const answer = value;
       const binding = prepared.executionBinding;
       if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running previews."));
-      const recorded = environment.execution.recordPlan({ ...binding, input: prepared.input, plan: answer });
+      if (previewSecret.hasSecret && typeof environment.execution.planHasSecret !== "function") {
+        throw new RegisterError(
+          refusal(
+            "UNAVAILABLE",
+            `${environment.name}.${entry.name} returned a preview secret, but the installed execution journal does not support in-memory preview secrets`,
+            "Upgrade the host's plugin-contract to v0.0.0-beta.2 or remove secret from the preview answer."
+          )
+        );
+      }
+      const recorded = environment.execution.recordPlan({
+        ...binding,
+        input: prepared.executionInput ?? prepared.input,
+        inputSchema: entry.input,
+        plan: answer,
+        ...previewSecret.hasSecret ? { hasSecret: true } : {}
+      });
       if (!recorded.ok) {
         throw new RegisterError(refusedFromExecution(recorded));
+      }
+      if (previewSecret.hasSecret) {
+        storePlanSecret(environment, recorded.planId, previewSecret.value, recorded.expiresAt);
       }
       if (claim !== void 0) {
         const completedClaim = claim;
@@ -1490,7 +1701,8 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       }
     }
     return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
-  } catch (error) {
+  } catch (thrown) {
+    const error = withoutSecrets(thrown, secretStrings);
     if (claim !== void 0) {
       const failedClaim = claim;
       claim = void 0;
@@ -1499,7 +1711,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       throw new RegisterError(persistence ?? uncertain);
     }
     const safeFailure = failureOf(entry, error, resolvedCredential?.secret);
-    if (error instanceof RegisterError && resolvedCredential === void 0) throw error;
+    if (error instanceof RegisterError && secretStrings.length === 0) throw error;
     throw new RegisterError(safeFailure);
   }
 }
@@ -3112,8 +3324,8 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
           ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
           ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
         });
-        if (wiring.execution?.recover !== false) journal.recover();
         journal.prune();
+        if (wiring.execution?.recover !== false) journal.recover();
         ownsJournal = true;
       } catch (openError) {
         journal?.close();
@@ -3136,7 +3348,9 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   if (journal === void 0) throw new Error(`OPTIONS_INVALID: ${name} could not open its execution journal. Next step: pass a durable execution path.`);
   const executionJournal = journal;
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
+  const planSecrets = /* @__PURE__ */ new Map();
   return withCleanup([() => {
+    clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
   }, () => access.dispose()], async () => {
@@ -3159,7 +3373,8 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
       executionPackage,
       hostExecution,
       hostCapability?.authenticateInvocation,
-      localMachine
+      localMachine,
+      planSecrets
     );
     let bus;
     const writer = () => bus;
@@ -3183,6 +3398,7 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
             await rpc.dispose().catch(() => void 0);
             await tools.dispose().catch(() => void 0);
             await access.dispose().catch(() => void 0);
+            clearPlanSecrets(planSecrets);
             closeJournal();
           }
         };
