@@ -5,9 +5,11 @@
  * grant, atomically claims single use and execution intent in the durable journal, and records the outcome.
  * `executionStatus` is the independent authorised lookup; it never runs a handler.
  */
+import { redactReason } from "../../accounts.ts"
 import { act, type ActAnswer, type ActHost, type ActOutcome, type ActPreview, type ActRequest } from "../../act.ts"
 import { findAction, type InstalledManifest } from "../../manifest.ts"
 import { verifyGrantProof, type GrantClaims, type GrantKeys } from "../../grant.ts"
+import { isNothingWritten, refusalOf } from "../../register/errors.ts"
 import { failure, RECONCILIATION_NEXT, type ReadFailure } from "../failure.ts"
 import { hostPrincipalBinding, immutableHostInput, validateHostExecutionGrant, type HostExecutionGrant } from "./host.ts"
 import { checkHostMeasurementAvailable, measureHostExecution, type HostMeasurementCapability } from "./measurement.ts"
@@ -96,7 +98,12 @@ export interface ExecutionStatusRequest {
 }
 
 function errorWith(failureValue: ReadFailure): Error {
-  return Object.assign(new Error(failureValue.message), { code: failureValue.code, next: failureValue.next })
+  return Object.assign(new Error(failureValue.message), {
+    code: failureValue.code,
+    next: failureValue.next,
+    ...(failureValue.account === undefined ? {} : { account: failureValue.account }),
+    ...(failureValue.shortfall === undefined ? {} : { shortfall: failureValue.shortfall }),
+  })
 }
 
 function refusalToFailure(refusal: ExecutionRefusal): ReadFailure {
@@ -113,9 +120,10 @@ function guardedFail(
   claim: ExecutionClaim,
   error: { readonly code?: string | undefined; readonly what?: string | undefined; readonly next?: string | undefined },
   dispatched: boolean,
+  nothingWritten = false,
 ): ReadFailure | undefined {
   try {
-    const outcome = journal.fail(claim, error, { dispatched })
+    const outcome = journal.fail(claim, error, nothingWritten ? { dispatched: false, nothingWritten: true } : { dispatched })
     if (outcome.ok || outcome.code === "PLAN_USED") return undefined
     return failure("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT)
   } catch {
@@ -154,7 +162,20 @@ function safeMarkUncertain(journal: ExecutionJournal, claim: ExecutionClaim, fai
   return guardedFail(journal, claim, { code: failureValue.code, what: failureWhat(failureValue), next: failureValue.next }, true)
 }
 
-function postDispatchFailure(declared: { readonly id: string }): ReadFailure {
+function postDispatchFailure(declared: { readonly id: string }, error?: unknown): ReadFailure {
+  if (error !== undefined) {
+    const own = refusalOf(error)
+    if (own !== undefined && isNothingWritten(own)) {
+      const built = failure(own.code, redactReason(own.what), redactReason(own.next))
+      return own.code === "SCOPE_MISSING" && (own.account !== undefined || own.shortfall !== undefined)
+        ? {
+            ...built,
+            ...(own.account === undefined ? {} : { account: own.account }),
+            ...(own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
+          }
+        : built
+    }
+  }
   return failure("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT)
 }
 
@@ -599,9 +620,13 @@ export async function executeAct(host: AuthenticatedActHost, request: ExecuteAct
         if (claim !== undefined) {
           const failedClaim = claim
           claim = undefined
-          const uncertain = postDispatchFailure(declared)
-          const persisted = safeMarkUncertain(journal, failedClaim, uncertain)
-          throw errorWith(persisted ?? uncertain)
+          const own = refusalOf(error)
+          const nothingWritten = own !== undefined && isNothingWritten(own)
+          const outcome = postDispatchFailure(declared, error)
+          const persisted = nothingWritten
+            ? guardedFail(journal, failedClaim, { code: outcome.code, what: failureWhat(outcome), next: outcome.next }, false, true)
+            : safeMarkUncertain(journal, failedClaim, outcome)
+          throw errorWith(persisted ?? outcome)
         }
         throw error
       }

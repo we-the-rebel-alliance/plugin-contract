@@ -11,9 +11,11 @@
  * copied.
  */
 import type { UnguardedAgentsResult } from "../access/agents.ts"
+import { serverOf } from "../access/rules.ts"
 import { boundedSecretKinds, SECRET_SCAN_LIMIT, secretFindings } from "../internal/secrets.ts"
 import { TESTED_OPENCODE, type JsonSchema, type Manifest, type Owner } from "../manifest/types.ts"
 import { hostTestStatus } from "../register/host.ts"
+import { accountLabel } from "./names.ts"
 import type { AccountProfile } from "./profiles.ts"
 
 /** What an account can be. */
@@ -214,15 +216,35 @@ export interface StatusAnswer {
   readonly nextStep: string | null
 }
 
-/** The next step a `needs_sign_in` state gives when nothing else is wrong. */
+/** The next step a `needs_sign_in` state gives when nothing else is wrong and no specific sign-in can be named. */
 const SIGN_IN_NEXT = "Sign in to the account that needs it, then read status again."
+
+/** The sign-in step for the first `needs_sign_in` alias, from the manifest's `accounts` block, or `SIGN_IN_NEXT`. */
+function signInNext(manifest: Manifest, accounts: readonly AccountStatus[]): string {
+  const waiting = accounts.find((account) => account.state === "needs_sign_in")
+  const via = manifest.accounts?.via
+  if (waiting === undefined || (via !== "mcp" && via !== "integration")) return SIGN_IN_NEXT
+  const aliases = accounts.map((account) => account.alias)
+  const derived = serverOf(manifest.plugin.name, waiting.alias, aliases)
+  if (!derived.ok || derived.value === "") return SIGN_IN_NEXT
+  let text: string
+  if (via === "mcp") {
+    text = `Open /mcps, choose ${derived.value} and sign in, or run: opencode mcp auth ${derived.value}`
+  } else {
+    const title = manifest.plugin.title.trim()
+    if (title === "") return SIGN_IN_NEXT
+    const entry = accountLabel(title, waiting.alias)
+    text = `Open /connect, choose ${entry} and sign in, or run: opencode auth login ${derived.value}`
+  }
+  return text.length <= REASON_MAX && !/[\u0000-\u001f\u007f]/.test(text) ? text : SIGN_IN_NEXT
+}
 
 /**
  * The whole `status` answer from what the handler knows: the manifest, the installed and host versions, every alias's
  * state, the problems setup recorded, and what `call.unguardedAgents()` answered. `state` is `error` when there is a
  * problem, else `needs_sign_in` when an account is, else `ready`; a failed agent list is one more problem, and its
- * list is empty rather than a zero it did not read. `nextStep` is the first redacted problem, the sign-in sentence, or
- * null. A handler needs no state of its own: it passes the values it has and answers this.
+ * list is empty rather than a zero it did not read. `nextStep` is the first redacted problem, the sign-in step for the
+ * first waiting alias, or null. A handler needs no state of its own: it passes the values it has and answers this.
  */
 export function statusAnswer(input: StatusInput): StatusAnswer {
   const problems = [...(input.problems ?? [])]
@@ -242,7 +264,7 @@ export function statusAnswer(input: StatusInput): StatusAnswer {
     state: problems.length > 0 ? "error" : needsSignIn ? "needs_sign_in" : "ready",
     accounts: [...input.accounts],
     unguardedAgents: unguarded.ok ? [...unguarded.agents] : [],
-    nextStep: problems.length > 0 ? redactReason(problems[0]) : needsSignIn ? SIGN_IN_NEXT : null,
+    nextStep: problems.length > 0 ? redactReason(problems[0]) : needsSignIn ? signInNext(input.manifest, input.accounts) : null,
   }
 }
 

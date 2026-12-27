@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
 import {
   MAX_RELATIVE_DAYS,
   ME,
@@ -8,11 +8,11 @@ import {
   resolveRelativeTime,
   resolveSince,
   resolveWindow
-} from "./chunks/chunk-ELJ4ZUPH.js";
-import "./chunks/chunk-MPLSCPJA.js";
-import "./chunks/chunk-KC2I77QS.js";
-import "./chunks/chunk-YUHYMZKW.js";
-import "./chunks/chunk-JVI4A6SX.js";
+} from "./chunks/chunk-2ZPHTZPO.js";
+import "./chunks/chunk-EOWEDH3E.js";
+import "./chunks/chunk-465AIM7J.js";
+import "./chunks/chunk-BN5BMOGI.js";
+import "./chunks/chunk-RDVGWKTA.js";
 export {
   MAX_RELATIVE_DAYS,
   ME,

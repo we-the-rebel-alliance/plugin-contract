@@ -26,7 +26,7 @@ publishes.
   - `release.json`, the pre-tag manifest of payload names, lengths and SHA-256 digests;
   - `SHA256SUMS`, the SHA-256 digest of each payload and `release.json`.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.2` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
@@ -218,7 +218,7 @@ Every plugin that signs in supports several named accounts at once, such as `wor
   A plugin that declares no accounts is sent no `account` at all: its register refuses the key, and the call runs as
   the implicit `default` account, which the grant, the fence and the audit record name (see `read` and `act`).
 - **Identity:** `probe({ account })` returns the account's `owner { id, label, verified?, orgs? }`. `orgs` lists at most 5
-  scheme-qualified organisations (`domain:prosus.com`, `slack-team:T0123`).
+  scheme-qualified organisations (`domain:example.com`, `slack-team:T0123`).
 - **Credential identity:** `status.accounts[]` names each alias's OpenCode integration or MCP server, and every
   credential the plugin can read for it: `integrationID?` or `server?`, and
   `credentials?: [{ credentialID, active, email?, workspace?, user? }]`. Every string is one line of at most 320

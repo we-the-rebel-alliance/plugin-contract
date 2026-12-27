@@ -1,7 +1,7 @@
 {
   "fixture": "plugin-contract/read-policy-authority",
   "version": 2,
-  "note": "Synthetic host-evidence authority and cursor-binding vectors. Evidence is always returned by the host authority adapter, never taken from caller JSON. authorisedParams proves exact authority-bound param values by param name and is compared at every checkpoint. Patches mutate a fresh copy of the base object; delete removes the last path member, value sets it including null.",
+  "note": "Synthetic host-evidence authority and cursor-binding vectors. Evidence is always returned by the host authority adapter, never taken from caller JSON. authorisedParams proves exact authority-bound param values by param name and is compared at every checkpoint. The mixed source models a source that can return both private and non-private items and therefore carries private: true. Patches mutate a fresh copy of the base object; delete removes the last path member, value sets it including null.",
   "now": "2026-12-22T10:00:00Z",
   "sources": {
     "public": {
@@ -19,6 +19,20 @@
       "output": "list"
     },
     "private": {
+      "id": "acme.audit",
+      "kind": "snapshot",
+      "method": "list_audit",
+      "private": true,
+      "category": "work",
+      "operations": [
+        "audit.list"
+      ],
+      "cost": {
+        "class": "free"
+      },
+      "output": "list"
+    },
+    "mixed": {
       "id": "acme.audit",
       "kind": "snapshot",
       "method": "list_audit",
@@ -399,6 +413,50 @@
         "code": "PERMISSION_DENIED"
       },
       "source": "private",
+      "evidencePatch": [
+        {
+          "path": [
+            "destination"
+          ],
+          "value": {
+            "id": "shared-1",
+            "kind": "shared",
+            "authorized": true,
+            "audiences": [
+              "team-a"
+            ]
+          }
+        }
+      ],
+      "queryPatch": [
+        {
+          "path": [
+            "destinationId"
+          ],
+          "value": "shared-1"
+        }
+      ]
+    },
+    {
+      "name": "mixed source personal destination allowed",
+      "expect": {
+        "ok": true,
+        "tenant": "tenant-a",
+        "destination": {
+          "id": "personal-1",
+          "kind": "personal",
+          "authorized": true
+        }
+      },
+      "source": "mixed"
+    },
+    {
+      "name": "mixed source shared destination refused",
+      "expect": {
+        "ok": false,
+        "code": "PERMISSION_DENIED"
+      },
+      "source": "mixed",
       "evidencePatch": [
         {
           "path": [

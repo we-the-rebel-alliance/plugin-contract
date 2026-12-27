@@ -220,4 +220,56 @@ describe("unproven CLI probes versus hard errors", () => {
     const leaked = await grantAliasFindings(askOnly.value, leakedRun, ["work", "personal"], false, [])
     assert.equal(isOk(leaked), false, JSON.stringify(leaked))
   })
+
+  test("grantAliasFindings falls back to mcp:* for deny and ask effects while keeping exact mcp:<op> precedence", async () => {
+    const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+
+    // Wildcard deny skips an operation with no exact mcp:<op> row.
+    const wildDenyRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    wildDenyRaw.sources = [{ ...wildDenyRaw.sources[0]!, operations: ["blocked_op"] }]
+    wildDenyRaw.methods["mcp:*"] = { class: "write", accounts: "optional", effect: "deny" }
+    const wildDeny = checkManifest(wildDenyRaw)
+    assert.equal(wildDeny.ok, true, wildDeny.ok ? "" : wildDeny.problems.join("\n"))
+    if (!wildDeny.ok) return
+    assert.deepEqual(await grantAliasFindings(wildDeny.value, stubRun({}), ["work", "personal"], false, []), [])
+
+    // Wildcard ask marks an operation without an exact row as ask, warning when unproven without a fixture.
+    const wildAskRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    wildAskRaw.sources = [{ ...wildAskRaw.sources[0]!, operations: ["sensitive_read"] }]
+    wildAskRaw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
+    const wildAsk = checkManifest(wildAskRaw)
+    assert.equal(wildAsk.ok, true, wildAsk.ok ? "" : wildAsk.problems.join("\n"))
+    if (!wildAsk.ok) return
+    const unproven: UnprovenCheck[] = []
+    const declinedOwnRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        return input.action.includes("-work_")
+          ? { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
+          : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    const warned = await grantAliasFindings(wildAsk.value, declinedOwnRun, ["work", "personal"], false, unproven)
+    assert.equal(isOk(warned), true, JSON.stringify(warned))
+    assert.ok(unproven.some((u) => u.id === "T1.grant-alias"))
+
+    // Exact mcp:<op> overrides mcp:* deny.
+    const overrideRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    overrideRaw.sources = [{ ...overrideRaw.sources[0]!, operations: ["allowed_op", "blocked_op"] }]
+    overrideRaw.methods["mcp:*"] = { class: "write", accounts: "optional", effect: "deny" }
+    overrideRaw.methods["mcp:allowed_op"] = { class: "read", accounts: "optional", operations: ["allowed_op"] }
+    const override = checkManifest(overrideRaw)
+    assert.equal(override.ok, true, override.ok ? "" : override.problems.join("\n"))
+    if (!override.ok) return
+    const checkedActions: string[] = []
+    const overrideRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        checkedActions.push(input.action)
+        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    assert.deepEqual(await grantAliasFindings(override.value, overrideRun, ["work", "personal"], false, []), [])
+    assert.equal(checkedActions[0]?.endsWith("_allowed_op"), true, `expected allowed_op first, got ${checkedActions[0]}`)
+  })
 })

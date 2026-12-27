@@ -56,10 +56,28 @@ function carried(code: ErrorCode, details: Pick<Refusal, "account" | "shortfall"
 export const DECLINED_NEXT_STEP =
   "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done."
 
+const NOTHING_WRITTEN = Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten")
+
+type RefusalDetails = Pick<Refusal, "account" | "shortfall"> & {
+  /** Mark a refusal from a handler that confirms nothing was written at the service. */
+  readonly nothingWritten?: boolean | undefined
+}
+
+function markNothingWritten(target: Refusal): Refusal {
+  Object.defineProperty(target, NOTHING_WRITTEN, { value: true, enumerable: false, configurable: false, writable: false })
+  return target
+}
+
+/** True when a handler explicitly marked this refusal as having written nothing at the service. */
+export function isNothingWritten(target: Refusal): boolean {
+  return (target as unknown as Record<symbol, unknown>)[NOTHING_WRITTEN] === true
+}
+
 /** Build a refusal, keeping exactly one full stop between its parts. */
-export function refusal(code: ErrorCode, what: string, next: string, details: Pick<Refusal, "account" | "shortfall"> = {}): Refusal {
+export function refusal(code: ErrorCode, what: string, next: string, details: RefusalDetails = {}): Refusal {
   const clean = what.replace(/[.\s]+$/, "")
-  return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) }
+  const built: Refusal = { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) }
+  return details.nothingWritten === true ? markNothingWritten(built) : built
 }
 
 /** A change that will not run in this run: `PERMISSION_DENIED` with the final next step, so no caller looks for a way. */
@@ -73,7 +91,7 @@ export function refuseDeclined(what: string): never {
 }
 
 /** Throw a refusal. A `SCOPE_MISSING` refusal carries the account and its shortfall. */
-export function refuse(code: ErrorCode, what: string, next: string, details: Pick<Refusal, "account" | "shortfall"> = {}): never {
+export function refuse(code: ErrorCode, what: string, next: string, details: RefusalDetails = {}): never {
   throw new RegisterError(refusal(code, what, next, details))
 }
 
@@ -84,10 +102,24 @@ const plain = (value: unknown): value is Record<string, unknown> => typeof value
  * undefined, so the caller's fallback is `UNAVAILABLE`; a sign-in must use the table's `NEEDS_SIGN_IN`.
  */
 export function refusalOf(error: unknown): Refusal | undefined {
-  if (error instanceof RegisterError) return error.refusal
+  if (error instanceof RegisterError) {
+    const own = error.refusal
+    const ownRecord = own as unknown as Record<string, unknown>
+    const errRecord = error as unknown as Record<string, unknown>
+    if (errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) {
+      if (isNothingWritten(own) && ownRecord["nothingWritten"] === undefined) return own
+      return refusal(own.code, own.what, own.next, {
+        ...(own.account === undefined ? {} : { account: own.account }),
+        ...(own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
+        nothingWritten: true,
+      })
+    }
+    return own
+  }
   if (!plain(error) && !(error instanceof Error)) return undefined
   const record = error as unknown as Record<string, unknown>
   const data = plain(record["data"]) ? record["data"] : {}
+  const nestedRefusal = plain(record["refusal"]) ? record["refusal"] : undefined
   const message = typeof record["message"] === "string" ? record["message"] : String(error)
   const raw = [record["code"], data["code"], /^([A-Z][A-Z0-9_]*):/.exec(message)?.[1]].find((code): code is string => typeof code === "string")
   if (raw === undefined) return undefined
@@ -101,7 +133,17 @@ export function refusalOf(error: unknown): Refusal | undefined {
   // A SCOPE_MISSING refusal carries its account and shortfall beside the sentence, in the thrown error's data.
   const account = typeof data["account"] === "string" ? data["account"] : typeof record["account"] === "string" ? record["account"] : undefined
   const shortfall = shortfallOf(data["shortfall"] ?? record["shortfall"])
-  return refusal(code, redactReason(what), redactReason(step), { ...(account === undefined ? {} : { account }), ...(shortfall === undefined ? {} : { shortfall }) })
+  const nothingWritten =
+    record["nothingWritten"] === true ||
+    data["nothingWritten"] === true ||
+    (record as unknown as Record<symbol, unknown>)[NOTHING_WRITTEN] === true ||
+    (nestedRefusal !== undefined &&
+      (nestedRefusal["nothingWritten"] === true || (nestedRefusal as unknown as Record<symbol, unknown>)[NOTHING_WRITTEN] === true))
+  return refusal(code, redactReason(what), redactReason(step), {
+    ...(account === undefined ? {} : { account }),
+    ...(shortfall === undefined ? {} : { shortfall }),
+    ...(nothingWritten ? { nothingWritten: true } : {}),
+  })
 }
 
 /** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */

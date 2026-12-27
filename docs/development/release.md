@@ -4,10 +4,10 @@ Releases are annotated GitHub prereleases on the beta line, not npm releases. A 
 installs with no build:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.2
+npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3
 ```
 
-The current beta prerelease uses the `v<version>` tag `v0.0.0-beta.2` (because `v0.0.0-beta` is already taken and the
+The current beta prerelease uses the `v<version>` tag `v0.0.0-beta.3` (because `v0.0.0-beta` is already taken and the
 repository's active `.github/workflows/release.yml` handles `v*` tags through `scripts/release.mjs`). For the upcoming
 staged beta line, the only tag and version spellings are `beta-v0.0.N` and `0.0.N-beta`, for ASCII `N` equal to `0` or a
 non-zero digit
@@ -17,7 +17,7 @@ in [release](../reference/release.md).
 
 ## Prepare a beta candidate
 
-For the active pre-migration `v*` workflow (including `0.0.0-beta.2` / `v0.0.0-beta.2`), prepare the candidate in one
+For the active pre-migration `v*` workflow (including `0.0.0-beta.3` / `v0.0.0-beta.3`), prepare the candidate in one
 pull request and verify the dry run with:
 
 ```sh
@@ -78,7 +78,7 @@ final verify-to-unlink instruction inside quarantine or swap output/quarantine d
 checks, which is outside this isolation boundary. It does not write `release.json`, `SHA256SUMS`, a signature, a
 staged dependency lock, a publication receipt or a tag. The trusted release gate owns the canonical sidecars
 (`staged-dependency.v1`, `release.v1`, `sealed-bundle.v1` and `publication-receipt.v1`) and the publication path. On a
-`0.0.N-beta` checkout (not the pre-migration `0.0.0-beta.2` version, which uses `node scripts/release.mjs --dry-run`),
+`0.0.N-beta` checkout (not the pre-migration `0.0.0-beta.3` version, which uses `node scripts/release.mjs --dry-run`),
 the dry run stages the raw payloads without requiring an intended tag:
 
 ```sh
@@ -176,7 +176,7 @@ companion order is:
    (`principals`, `resourceToken`, `service`) and rebuilt `dist/` and schema bundle.
 4. Service plugins and hosts feature-detect the new fields, run `plugin-kit conformance` with the new fixture sections,
    and pin the new tag together; the OpenCode baseline stays `2.6.7` with separate binary verification required.
-5. `normal-deploy` refreshes the BOM pins after the companion releases, and the programme's integration suite runs the
+5. downstream deployments refresh the BOM pins after the companion releases, and the programme's integration suite runs the
    Metal, Identity, plugin-contract and service-plugin round trip before any beta tag. Metal and every cross-language
    reader must evaluate USD `multipleOf: 0.000001` through the canonical IEEE-754 binary64 shortest roundtrip decimal
    string to safe exact micros, use `usd_micros` where unambiguous, and agree with the shared metering and validation

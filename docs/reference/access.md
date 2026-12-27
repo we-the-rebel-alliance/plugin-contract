@@ -39,11 +39,11 @@ name is rewritten exactly as OpenCode 2.6.7 rewrites it (`core/src/tool/runtime.
 `demo-work` is `demo-work_files_delete`, and `mcp:*` keeps its wildcard. Wildcard rules are emitted before specific
 ones, because OpenCode's last matching rule wins.
 
-For a plugin explicitly marked `plugin.localMachine: true` (or wired with `localMachine: true`), ordinary local work
-follows the person's rules: only `send`, `share` and spending tools narrow the generated rule to `ask` under `all`, while
-`read-only` and `ask-changes` keep their level rules. The opt-in is never inferred from a missing `accounts` block, so
-accountless plugins such as memory and browse still narrow their destructive tools. `effect: deny` always narrows, and
-the shared MCP guard applies the same local-machine set to its forced questions.
+For a plugin explicitly marked `plugin.localMachine: true` (or wired with `localMachine: true`), ordinary local work and
+`export` follow the person's rules: `send`, `share`, `delete`, `admin` and spending tools narrow the generated rule to
+`ask` under `all`, while `read-only` and `ask-changes` keep their level rules. The opt-in is never inferred from a
+missing `accounts` block, so accountless plugins such as memory and browse still narrow their `export` tools too.
+`effect: deny` always narrows, and the shared MCP guard applies the same local-machine set to its forced questions.
 
 ## Into the agents
 

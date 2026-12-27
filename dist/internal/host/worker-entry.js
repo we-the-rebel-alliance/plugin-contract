@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -282,7 +282,7 @@ function effectForMethod(manifest, method, level, localMachineMcp = manifest.plu
   if (item2 === void 0) return "deny";
   if (item2.effect === "deny") return "deny";
   if (localMachineMcp) {
-    const forced = item2.class === "send" || item2.class === "share" || methodSpends(manifest, method, item2);
+    const forced = item2.class === "send" || item2.class === "share" || item2.class === "delete" || item2.class === "admin" || methodSpends(manifest, method, item2);
     const base = isMutatingMethod(item2) ? level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny" : "allow";
     return forced && base === "allow" ? "ask" : base;
   }
@@ -12190,7 +12190,7 @@ var init_schema = __esm({
       vendor,
       icons: array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
       host,
-      localMachine: literal(true).optional().describe("Explicit local-machine opt-in: ordinary local tools follow the person's rules, and only send, share and spending tools force a fresh question.")
+      localMachine: literal(true).optional().describe("Explicit local-machine opt-in: write and export follow the person's rules, while send, share, delete, admin and spending tools force a fresh question.")
     }).describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.");
     ATTRIBUTION_HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
     accountsAttribution = strictObject({
@@ -12766,9 +12766,11 @@ var ACCOUNT_STATES, SHORTFALL_FIXES, IDENTITY_MAX, REASON_MAX, STATUS_SCHEMA;
 var init_status = __esm({
   "src/accounts/status.ts"() {
     "use strict";
+    init_rules();
     init_secrets();
     init_types();
     init_host();
+    init_names();
     ACCOUNT_STATES = ["ready", "needs_sign_in", "error"];
     SHORTFALL_FIXES = ["sign_in", "settings", "provider_admin", "none"];
     IDENTITY_MAX = 320;
@@ -13369,7 +13371,7 @@ function freezeCatalogue(catalogue) {
     events: Object.freeze(catalogue.events.map((event) => Object.freeze({ ...event, fields: Object.freeze(event.fields.map((f) => Object.freeze({ ...f }))) })))
   });
 }
-var TELEMETRY_FIELD_CLASSES, TELEMETRY_FIELD_TYPES, EVENT_STAGES, CONTENT_LEVELS, EVENT_TYPE_PATTERN, NAMESPACE_PATTERN, POINTER_PATTERN, ALIAS_NAME_PATTERN, fieldSchema, catalogueEventZod, brickCatalogueZod, BRICK_CATALOGUE_SCHEMA, BRAND_PARTS, VENDOR_WORDS, VENDOR_PATTERN, CALL_FIELDS, ACCOUNT_FIELDS, PLUGIN_CATALOGUE, ACCOUNT_CATALOGUE, CORE_CATALOGUE, TELEMETRY_CATALOGUE, CONTRACT_CATALOGUES;
+var TELEMETRY_FIELD_CLASSES, TELEMETRY_FIELD_TYPES, EVENT_STAGES, CONTENT_LEVELS, EVENT_TYPE_PATTERN, NAMESPACE_PATTERN, POINTER_PATTERN, ALIAS_NAME_PATTERN, fieldSchema, catalogueEventZod, brickCatalogueZod, BRICK_CATALOGUE_SCHEMA, VENDOR_WORDS, VENDOR_PATTERN, CALL_FIELDS, ACCOUNT_FIELDS, PLUGIN_CATALOGUE, ACCOUNT_CATALOGUE, CORE_CATALOGUE, TELEMETRY_CATALOGUE, CONTRACT_CATALOGUES;
 var init_definition = __esm({
   "src/telemetry/definition.ts"() {
     "use strict";
@@ -13430,16 +13432,10 @@ var init_definition = __esm({
       events: array(catalogueEventZod).min(1)
     });
     BRICK_CATALOGUE_SCHEMA = validator("telemetry.catalogue", brickCatalogueZod);
-    BRAND_PARTS = [
-      ["jel", "ly"],
-      ["to", "qan"]
-    ];
     VENDOR_WORDS = [
-      ...BRAND_PARTS.map((parts) => parts.join("")),
       "metal",
       "opencode",
       "boxd",
-      "prosus",
       "nova",
       "bigquery",
       "clickhouse",
@@ -14654,20 +14650,30 @@ async function resolveFromEndpoint(endpoint, audience, account, options, isExpli
   if (brokerToken !== void 0) headers["authorization"] = `Bearer ${brokerToken}`;
   if (options.project !== void 0) headers["x-opencode-project"] = options.project;
   try {
-    const response = await fetchImpl(url2.toString(), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        audience,
-        account,
-        ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
-        ...options.project === void 0 ? {} : { project: options.project }
-      }),
-      redirect: "error",
-      signal
-    });
-    const text3 = await response.text().catch(() => "");
-    const body = parseBrokerBody(text3, response.headers.get("content-type"));
+    const post = async (includeForceRefresh) => {
+      const response2 = await fetchImpl(url2.toString(), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          audience,
+          account,
+          ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID },
+          ...options.project === void 0 ? {} : { project: options.project },
+          ...includeForceRefresh ? { force_refresh: true } : {}
+        }),
+        redirect: "error",
+        signal
+      });
+      const text3 = await response2.text().catch(() => "");
+      const body2 = parseBrokerBody(text3, response2.headers.get("content-type"));
+      return { response: response2, body: body2 };
+    };
+    const wantForceRefresh = options.forceRefresh === true;
+    let { response, body } = await post(wantForceRefresh);
+    if (wantForceRefresh && response.status === 400) {
+      ;
+      ({ response, body } = await post(false));
+    }
     if (response.status === 401) {
       return fail("NEEDS_SIGN_IN", `the host could not authenticate the request for ${audience}`, "Sign in, then try again.");
     }
@@ -14722,6 +14728,7 @@ async function resolveFromBridge(bridge, audience, account, options, source2) {
         sessionID: options.sessionID,
         account,
         ...options.project === void 0 ? {} : { project: options.project },
+        ...options.forceRefresh === true ? { forceRefresh: true } : {},
         traceparent: options.traceparent,
         tracestate: options.tracestate
       });
@@ -14731,6 +14738,7 @@ async function resolveFromBridge(bridge, audience, account, options, source2) {
         sessionID: options.sessionID,
         account,
         ...options.project === void 0 ? {} : { project: options.project },
+        ...options.forceRefresh === true ? { forceRefresh: true } : {},
         traceparent: options.traceparent,
         tracestate: options.tracestate
       });
@@ -16756,6 +16764,11 @@ function openExecutionJournal(options) {
   const markFailed = (row, at, error2) => {
     db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
   };
+  const isExpiredFailure = (row) => {
+    if (row.state !== "failed") return false;
+    const failureInfo = failureOfRow(row);
+    return failureInfo?.code === "PLAN_INVALID" && /expired/i.test(failureInfo.reason);
+  };
   const markUncertain = (row, at, error2) => {
     db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
   };
@@ -16781,6 +16794,7 @@ function openExecutionJournal(options) {
   const journal = {
     path,
     workerId,
+    now,
     grantStore: {
       async consume(claims) {
         return journal.consumeGrant(claims);
@@ -16912,8 +16926,7 @@ function openExecutionJournal(options) {
         if (row.state === "executing") return refuse("PLAN_USED", `the plan '${planId}' is already executing; do not retry or replace it automatically`, RECONCILIATION_NEXT);
         if (row.state === "uncertain") return refuse("PLAN_USED", `the plan '${planId}' has an uncertain outcome; do not retry or replace it automatically`, RECONCILIATION_NEXT);
         if (row.state === "failed") {
-          const failureInfo = failureOfRow(row);
-          if (failureInfo?.code === "PLAN_INVALID" && /expired/i.test(failureInfo.reason)) return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.");
+          if (isExpiredFailure(row)) return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.");
           return refuse("PLAN_USED", `the plan '${planId}' failed before completion`, "Plan again to make a new one; this plan never executes.");
         }
         if (row.state === "succeeded") {
@@ -16997,6 +17010,9 @@ function openExecutionJournal(options) {
         const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== void 0 });
         if (!storedBounds.ok) return storedBounds;
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
+          if (isExpiredFailure(row)) {
+            return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired`, "Plan again and commit with the new planId.");
+          }
           return refuse("PLAN_USED", `the reservation for '${reservation.planId}' is stale or fenced`, "Plan again; an abandoned reservation never dispatches.");
         }
         if (bindingExpired(row, at) || row.expires_at <= at) {
@@ -17164,7 +17180,8 @@ function openExecutionJournal(options) {
         if (row.state !== "executing" || row.claimant !== claim2.claimant || row.claim_epoch !== claim2.epoch) {
           return refuse("PLAN_USED", `the claim for '${claim2.planId}' was already fenced`, "The stored outcome is authoritative; use an authorised status lookup.");
         }
-        if (row.dispatched === 1 || options2.dispatched) markUncertain(row, at, error2);
+        if (options2.nothingWritten === true && !options2.dispatched) markFailed(row, at, error2);
+        else if (row.dispatched === 1 || options2.dispatched) markUncertain(row, at, error2);
         else markFailed(row, at, error2);
         removedContent = true;
         return { ok: true };
@@ -18382,6 +18399,126 @@ var init_grant = __esm({
   }
 });
 
+// src/register/errors.ts
+function carried(code, details) {
+  if (code !== "SCOPE_MISSING") return {};
+  const account = typeof details.account === "string" && details.account !== "" ? details.account : void 0;
+  const shortfall = shortfallOf(details.shortfall);
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+}
+function markNothingWritten(target) {
+  Object.defineProperty(target, NOTHING_WRITTEN, { value: true, enumerable: false, configurable: false, writable: false });
+  return target;
+}
+function isNothingWritten(target) {
+  return target[NOTHING_WRITTEN] === true;
+}
+function refusal(code, what, next, details = {}) {
+  const clean = what.replace(/[.\s]+$/, "");
+  const built = { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) };
+  return details.nothingWritten === true ? markNothingWritten(built) : built;
+}
+function declined(what) {
+  return refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP);
+}
+function refuse2(code, what, next, details = {}) {
+  throw new RegisterError(refusal(code, what, next, details));
+}
+function refusalOf(error2) {
+  if (error2 instanceof RegisterError) {
+    const own2 = error2.refusal;
+    const ownRecord = own2;
+    const errRecord = error2;
+    if (errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) {
+      if (isNothingWritten(own2) && ownRecord["nothingWritten"] === void 0) return own2;
+      return refusal(own2.code, own2.what, own2.next, {
+        ...own2.account === void 0 ? {} : { account: own2.account },
+        ...own2.shortfall === void 0 ? {} : { shortfall: own2.shortfall },
+        nothingWritten: true
+      });
+    }
+    return own2;
+  }
+  if (!plain11(error2) && !(error2 instanceof Error)) return void 0;
+  const record3 = error2;
+  const data = plain11(record3["data"]) ? record3["data"] : {};
+  const nestedRefusal = plain11(record3["refusal"]) ? record3["refusal"] : void 0;
+  const message = typeof record3["message"] === "string" ? record3["message"] : String(error2);
+  const raw = [record3["code"], data["code"], /^([A-Z][A-Z0-9_]*):/.exec(message)?.[1]].find((code2) => typeof code2 === "string");
+  if (raw === void 0) return void 0;
+  const code = errorCodeOf(raw);
+  if (code === void 0) return void 0;
+  const next = typeof record3["next"] === "string" ? record3["next"] : typeof data["next"] === "string" ? data["next"] : void 0;
+  const fromMessage = /^[A-Z][A-Z0-9_]*:\s*([^]*?)(?:\.\s*Next step:\s*([^]*))?$/.exec(message.split(/\r?\n/, 1)[0] ?? "");
+  const what = typeof record3["what"] === "string" ? record3["what"] : fromMessage?.[1] ?? message.replace(/^[A-Z][A-Z0-9_]*:\s*/, "");
+  const step = next ?? fromMessage?.[2];
+  if (step === void 0 || step.trim() === "") return void 0;
+  const account = typeof data["account"] === "string" ? data["account"] : typeof record3["account"] === "string" ? record3["account"] : void 0;
+  const shortfall = shortfallOf(data["shortfall"] ?? record3["shortfall"]);
+  const nothingWritten = record3["nothingWritten"] === true || data["nothingWritten"] === true || record3[NOTHING_WRITTEN] === true || nestedRefusal !== void 0 && (nestedRefusal["nothingWritten"] === true || nestedRefusal[NOTHING_WRITTEN] === true);
+  return refusal(code, redactReason(what), redactReason(step), {
+    ...account === void 0 ? {} : { account },
+    ...shortfall === void 0 ? {} : { shortfall },
+    ...nothingWritten ? { nothingWritten: true } : {}
+  });
+}
+function permissionRefusal(error2, what) {
+  const own2 = refusalOf(error2);
+  if (own2) return own2;
+  const message = (error2 instanceof Error ? error2.message.split(/\r?\n/, 1)[0] : String(error2)) ?? String(error2);
+  return declined(`${what} was refused: ${redactReason(message)}`);
+}
+function attachInputProblem(target, problem) {
+  inputProblems.set(target, problem);
+  return target;
+}
+function inputProblemOf(target) {
+  return inputProblems.get(target);
+}
+function withFrictionNudge(target, options = {}) {
+  if (target.code !== "INPUT_INVALID") return target;
+  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
+  if (target.next.includes(nudge)) return target;
+  const trimmedNext = target.next.trimEnd();
+  const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
+  const next = `${trimmedNext}${separator}${nudge}`;
+  const updated = refusal(
+    target.code,
+    target.what,
+    next,
+    target.account === void 0 && target.shortfall === void 0 ? {} : { account: target.account, shortfall: target.shortfall }
+  );
+  const problem = inputProblems.get(target);
+  if (problem !== void 0) inputProblems.set(updated, problem);
+  return updated;
+}
+function reasonOf(error2) {
+  return redactReason(error2 instanceof Error ? error2.message : String(error2));
+}
+var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
+var init_errors3 = __esm({
+  "src/register/errors.ts"() {
+    "use strict";
+    init_accounts();
+    init_events();
+    init_shortfall();
+    RegisterError = class extends Error {
+      refusal;
+      constructor(refusal2) {
+        super(refusal2.message);
+        this.name = "RegisterError";
+        this.refusal = refusal2;
+      }
+    };
+    DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
+    NOTHING_WRITTEN = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten");
+    plain11 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    inputProblems = /* @__PURE__ */ new WeakMap();
+    FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
+    FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
+  }
+});
+
 // src/internal/execution/host.ts
 function nonEmptyText2(value) {
   return typeof value === "string" && value.trim() !== "" && value.length <= 320 && ![...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
@@ -18418,13 +18555,13 @@ function boundedExpiry(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 function validateHostExecutionGrant(input) {
-  if (!plain11(input)) return { ok: false, problem: "the host execution grant is not an object" };
+  if (!plain12(input)) return { ok: false, problem: "the host execution grant is not an object" };
   if (!nonEmptyText2(input["operationId"])) return { ok: false, problem: "the host execution grant has no authenticated stable operation id" };
   if (!nonEmptyText2(input["package"])) return { ok: false, problem: "the host execution grant names no package" };
   const principal = input["principal"];
-  if (!plain11(principal)) return { ok: false, problem: "the host execution grant has no authenticated principal" };
+  if (!plain12(principal)) return { ok: false, problem: "the host execution grant has no authenticated principal" };
   const actor = principal["actor"];
-  if (!plain11(actor) || !nonEmptyText2(actor["id"]) || typeof actor["kind"] !== "string" || !ACTOR_KINDS2.has(actor["kind"])) {
+  if (!plain12(actor) || !nonEmptyText2(actor["id"]) || typeof actor["kind"] !== "string" || !ACTOR_KINDS2.has(actor["kind"])) {
     return { ok: false, problem: "the host execution principal has no real actor id and kind" };
   }
   if (!nonEmptyText2(input["credential"])) return { ok: false, problem: "the host execution grant has no credential binding" };
@@ -18434,7 +18571,7 @@ function validateHostExecutionGrant(input) {
     return { ok: false, problem: "the host execution policy cannot be the plugin's access level" };
   }
   const authority = input["authority"];
-  if (!plain11(authority)) return { ok: false, problem: "the host execution grant has no authority binding" };
+  if (!plain12(authority)) return { ok: false, problem: "the host execution grant has no authority binding" };
   const authorityKeys = Object.keys(authority);
   if (authorityKeys.length === 0 || authorityKeys.length === 1 && authorityKeys[0] === "access") {
     return { ok: false, problem: "the host execution authority cannot be empty or access-only" };
@@ -18443,7 +18580,7 @@ function validateHostExecutionGrant(input) {
   if (input["actorExpiresAt"] !== void 0 && !boundedExpiry(input["actorExpiresAt"])) return { ok: false, problem: "the host execution actor expiry is not a time in milliseconds" };
   if (input["credentialExpiresAt"] !== void 0 && !boundedExpiry(input["credentialExpiresAt"])) return { ok: false, problem: "the host execution credential expiry is not a time in milliseconds" };
   const targets = input["targets"];
-  if (!plain11(targets) || Object.keys(targets).length === 0) return { ok: false, problem: "the host execution grant has no immutable targets" };
+  if (!plain12(targets) || Object.keys(targets).length === 0) return { ok: false, problem: "the host execution grant has no immutable targets" };
   if (input["tenant"] !== void 0 && !nonEmptyText2(input["tenant"])) return { ok: false, problem: "the host execution tenant is not a non-empty binding" };
   const ceiling = input["maxCostUsdMicros"];
   if (ceiling !== void 0 && !(typeof ceiling === "number" && Number.isFinite(ceiling) && Number.isSafeInteger(ceiling) && ceiling >= 0)) {
@@ -18474,7 +18611,7 @@ function validateHostExecutionGrant(input) {
   return { ok: true, value: Object.freeze(value) };
 }
 function createHostExecution(provider) {
-  if (!plain11(provider) || typeof provider.authorize !== "function" || provider.journal === void 0) {
+  if (!plain12(provider) || typeof provider.authorize !== "function" || provider.journal === void 0) {
     throw new Error("OPTIONS_INVALID: a host execution provider needs a durable journal and an authorize function. Next step: create it with openExecutionJournal and the host authority resolver.");
   }
   if (provider.measure !== void 0 && typeof provider.measure !== "function") {
@@ -18495,7 +18632,7 @@ function createHostExecution(provider) {
   });
 }
 function immutableHostInput(value) {
-  if (!plain11(value)) return Object.freeze({});
+  if (!plain12(value)) return Object.freeze({});
   const parsed = JSON.parse(canonicalJson(value));
   const freeze = (item2) => {
     if (Array.isArray(item2)) return Object.freeze(item2.map(freeze));
@@ -18517,26 +18654,31 @@ async function authorizeHostExecution(provider, request) {
   if (grant === void 0) return { ok: false, problem: "the host execution authority refused this call" };
   return validateHostExecutionGrant(grant);
 }
-var ACTOR_KINDS2, plain11;
+var ACTOR_KINDS2, plain12;
 var init_host2 = __esm({
   "src/internal/execution/host.ts"() {
     "use strict";
     init_canonical();
     ACTOR_KINDS2 = /* @__PURE__ */ new Set(["person", "agent", "service", "operator"]);
-    plain11 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    plain12 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   }
 });
 
 // src/internal/execution/adapter.ts
 function errorWith(failureValue) {
-  return Object.assign(new Error(failureValue.message), { code: failureValue.code, next: failureValue.next });
+  return Object.assign(new Error(failureValue.message), {
+    code: failureValue.code,
+    next: failureValue.next,
+    ...failureValue.account === void 0 ? {} : { account: failureValue.account },
+    ...failureValue.shortfall === void 0 ? {} : { shortfall: failureValue.shortfall }
+  });
 }
 function refusalToFailure(refusal2) {
   return { code: refusal2.code, message: refusal2.message, next: refusal2.next, ...refusal2.retryAfterSec === void 0 ? {} : { retryAfterSec: refusal2.retryAfterSec } };
 }
-function guardedFail(journal, claim2, error2, dispatched) {
+function guardedFail(journal, claim2, error2, dispatched, nothingWritten = false) {
   try {
-    const outcome = journal.fail(claim2, error2, { dispatched });
+    const outcome = journal.fail(claim2, error2, nothingWritten ? { dispatched: false, nothingWritten: true } : { dispatched });
     if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
     return failure2("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
   } catch {
@@ -18568,7 +18710,18 @@ function safeRelease(journal, reservation) {
 function safeMarkUncertain(journal, claim2, failureValue) {
   return guardedFail(journal, claim2, { code: failureValue.code, what: failureWhat(failureValue), next: failureValue.next }, true);
 }
-function postDispatchFailure(declared) {
+function postDispatchFailure(declared, error2) {
+  if (error2 !== void 0) {
+    const own2 = refusalOf(error2);
+    if (own2 !== void 0 && isNothingWritten(own2)) {
+      const built = failure2(own2.code, redactReason(own2.what), redactReason(own2.next));
+      return own2.code === "SCOPE_MISSING" && (own2.account !== void 0 || own2.shortfall !== void 0) ? {
+        ...built,
+        ...own2.account === void 0 ? {} : { account: own2.account },
+        ...own2.shortfall === void 0 ? {} : { shortfall: own2.shortfall }
+      } : built;
+    }
+  }
   return failure2("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT);
 }
 function postDispatchCompletedFailure(declared, completed) {
@@ -18981,9 +19134,11 @@ async function executeAct(host2, request) {
         if (claim2 !== void 0) {
           const failedClaim = claim2;
           claim2 = void 0;
-          const uncertain = postDispatchFailure(declared);
-          const persisted = safeMarkUncertain(journal, failedClaim, uncertain);
-          throw errorWith(persisted ?? uncertain);
+          const own2 = refusalOf(error2);
+          const nothingWritten = own2 !== void 0 && isNothingWritten(own2);
+          const outcome2 = postDispatchFailure(declared, error2);
+          const persisted = nothingWritten ? guardedFail(journal, failedClaim, { code: outcome2.code, what: failureWhat(outcome2), next: outcome2.next }, false, true) : safeMarkUncertain(journal, failedClaim, outcome2);
+          throw errorWith(persisted ?? outcome2);
         }
         throw error2;
       }
@@ -19093,9 +19248,11 @@ async function executionStatus(host2, request) {
 var init_adapter = __esm({
   "src/internal/execution/adapter.ts"() {
     "use strict";
+    init_accounts();
     init_act();
     init_manifest();
     init_grant();
+    init_errors3();
     init_failure();
     init_host2();
     init_measurement();
@@ -19267,98 +19424,6 @@ var init_bus = __esm({
   }
 });
 
-// src/register/errors.ts
-function carried(code, details) {
-  if (code !== "SCOPE_MISSING") return {};
-  const account = typeof details.account === "string" && details.account !== "" ? details.account : void 0;
-  const shortfall = shortfallOf(details.shortfall);
-  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
-}
-function refusal(code, what, next, details = {}) {
-  const clean = what.replace(/[.\s]+$/, "");
-  return { code, what: clean, next, message: `${code}: ${clean}. Next step: ${next}`, ...carried(code, details) };
-}
-function declined(what) {
-  return refusal("PERMISSION_DENIED", what, DECLINED_NEXT_STEP);
-}
-function refuse2(code, what, next, details = {}) {
-  throw new RegisterError(refusal(code, what, next, details));
-}
-function refusalOf(error2) {
-  if (error2 instanceof RegisterError) return error2.refusal;
-  if (!plain12(error2) && !(error2 instanceof Error)) return void 0;
-  const record3 = error2;
-  const data = plain12(record3["data"]) ? record3["data"] : {};
-  const message = typeof record3["message"] === "string" ? record3["message"] : String(error2);
-  const raw = [record3["code"], data["code"], /^([A-Z][A-Z0-9_]*):/.exec(message)?.[1]].find((code2) => typeof code2 === "string");
-  if (raw === void 0) return void 0;
-  const code = errorCodeOf(raw);
-  if (code === void 0) return void 0;
-  const next = typeof record3["next"] === "string" ? record3["next"] : typeof data["next"] === "string" ? data["next"] : void 0;
-  const fromMessage = /^[A-Z][A-Z0-9_]*:\s*([^]*?)(?:\.\s*Next step:\s*([^]*))?$/.exec(message.split(/\r?\n/, 1)[0] ?? "");
-  const what = typeof record3["what"] === "string" ? record3["what"] : fromMessage?.[1] ?? message.replace(/^[A-Z][A-Z0-9_]*:\s*/, "");
-  const step = next ?? fromMessage?.[2];
-  if (step === void 0 || step.trim() === "") return void 0;
-  const account = typeof data["account"] === "string" ? data["account"] : typeof record3["account"] === "string" ? record3["account"] : void 0;
-  const shortfall = shortfallOf(data["shortfall"] ?? record3["shortfall"]);
-  return refusal(code, redactReason(what), redactReason(step), { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } });
-}
-function permissionRefusal(error2, what) {
-  const own2 = refusalOf(error2);
-  if (own2) return own2;
-  const message = (error2 instanceof Error ? error2.message.split(/\r?\n/, 1)[0] : String(error2)) ?? String(error2);
-  return declined(`${what} was refused: ${redactReason(message)}`);
-}
-function attachInputProblem(target, problem) {
-  inputProblems.set(target, problem);
-  return target;
-}
-function inputProblemOf(target) {
-  return inputProblems.get(target);
-}
-function withFrictionNudge(target, options = {}) {
-  if (target.code !== "INPUT_INVALID") return target;
-  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
-  if (target.next.includes(nudge)) return target;
-  const trimmedNext = target.next.trimEnd();
-  const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
-  const next = `${trimmedNext}${separator}${nudge}`;
-  const updated = refusal(
-    target.code,
-    target.what,
-    next,
-    target.account === void 0 && target.shortfall === void 0 ? {} : { account: target.account, shortfall: target.shortfall }
-  );
-  const problem = inputProblems.get(target);
-  if (problem !== void 0) inputProblems.set(updated, problem);
-  return updated;
-}
-function reasonOf(error2) {
-  return redactReason(error2 instanceof Error ? error2.message : String(error2));
-}
-var RegisterError, DECLINED_NEXT_STEP, plain12, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
-var init_errors3 = __esm({
-  "src/register/errors.ts"() {
-    "use strict";
-    init_accounts();
-    init_events();
-    init_shortfall();
-    RegisterError = class extends Error {
-      refusal;
-      constructor(refusal2) {
-        super(refusal2.message);
-        this.name = "RegisterError";
-        this.refusal = refusal2;
-      }
-    };
-    DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
-    plain12 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    inputProblems = /* @__PURE__ */ new WeakMap();
-    FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
-    FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
-  }
-});
-
 // src/register/assertions.ts
 async function rejectPendingAsk(context, call) {
   const list2 = context.permission.list;
@@ -19385,26 +19450,115 @@ function callEffect(name, entry, account, rules) {
   }
   return effect;
 }
-function summaryText(value, budget) {
+function stripInvisible(value) {
+  return value.replace(INVISIBLE_CHARS, "");
+}
+function formatCut(text3, maxText, where) {
+  if (text3.length <= maxText) return text3;
+  let omitted = text3.length;
+  let marker = "";
+  for (let i = 0; i < 4; i += 1) {
+    marker = ` \u2026 (${omitted} of ${text3.length} chars omitted; ${where}) \u2026 `;
+    if (marker.length >= maxText) return `${text3.slice(0, Math.max(0, maxText - 1))}\u2026`;
+    const nextOmitted = text3.length - (maxText - marker.length);
+    if (nextOmitted === omitted) break;
+    omitted = nextOmitted;
+  }
+  const available = maxText - marker.length;
+  const headLen = Math.ceil(available / 2);
+  const tailLen = available - headLen;
+  return `${text3.slice(0, headLen)}${marker}${tailLen > 0 ? text3.slice(-tailLen) : ""}`;
+}
+function scanBoundedText(text3, budget, maxText, where) {
   if (budget.remaining <= 0) return "[not shown]";
-  const all = value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
-  const take = SECRET_SCAN_LIMIT;
-  if (budget.remaining < Math.min(all.length, take)) return "[not shown]";
-  const clean = all.slice(0, take);
-  budget.remaining = Math.max(0, budget.remaining - clean.length);
-  if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
-  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+  const headTake = Math.min(text3.length, SECRET_SCAN_LIMIT);
+  if (budget.remaining < headTake) return "[not shown]";
+  const headWindow = text3.slice(0, headTake);
+  budget.remaining = Math.max(0, budget.remaining - headWindow.length);
+  if (boundedSecretKinds(headWindow, SECRET_SCAN_LIMIT).length > 0) return "[redacted]";
+  if (text3.length <= maxText) return text3;
+  if (text3.length > SECRET_SCAN_LIMIT) {
+    const tailWindow = text3.slice(text3.length - SECRET_SCAN_LIMIT);
+    if (budget.remaining < tailWindow.length) return "[not shown]";
+    budget.remaining = Math.max(0, budget.remaining - tailWindow.length);
+    if (boundedSecretKinds(tailWindow, SECRET_SCAN_LIMIT).length > 0) return "[redacted]";
+  }
+  return formatCut(text3, maxText, where);
+}
+function summaryText(value, budget, where = "full text in call input") {
+  const all = stripInvisible(value).replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+  return scanBoundedText(all, budget, SUMMARY_TEXT, where);
 }
 function safeKey(key) {
-  return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
+  return stripInvisible(key).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
 }
-function sanitizeNested(value, depth, budget) {
-  if (typeof value === "string") return summaryText(value, budget);
+function isDestinationKey(cleanKey) {
+  const words = cleanKey.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const last = words[words.length - 1];
+  if (last === void 0) return false;
+  if (DESTINATION_WORDS.has(last)) return true;
+  if ((last === "name" || last === "names") && words.length >= 2) {
+    const prev = words[words.length - 2];
+    return prev !== void 0 && DESTINATION_WORDS.has(prev);
+  }
+  return false;
+}
+function freeSlot(target, base) {
+  if (!Object.hasOwn(target, base)) return base;
+  let index = 2;
+  while (Object.hasOwn(target, `${base} (${index})`)) index += 1;
+  return `${base} (${index})`;
+}
+function orderEntries(entries) {
+  const accounts = [];
+  const primary = [];
+  const secondary = [];
+  for (const [raw, value] of entries) {
+    if (PROTOTYPE_KEYS.has(raw) || value === void 0) continue;
+    const clean = safeKey(raw);
+    if (PROTOTYPE_KEYS.has(clean)) continue;
+    const entry = { raw, clean, value };
+    if (clean === "account") accounts.push(entry);
+    else if (clean !== "" && isDestinationKey(clean)) primary.push(entry);
+    else secondary.push(entry);
+  }
+  return [...accounts, ...primary, ...secondary];
+}
+function formatMore(names) {
+  const prefix = `and ${names.length} more`;
+  const shown = [];
+  let length = prefix.length + 2;
+  let unlisted = false;
+  let clipped = false;
+  for (const name of names) {
+    if (shown.length >= MORE_NAMES_MAX) {
+      unlisted = true;
+      break;
+    }
+    const sep2 = shown.length === 0 ? 0 : 2;
+    if (shown.length > 0 && length + sep2 + name.length + 3 > MORE_TEXT_MAX) {
+      unlisted = true;
+      break;
+    }
+    if (shown.length === 0 && length + name.length > MORE_TEXT_MAX) {
+      const cut = `${name.slice(0, Math.max(1, MORE_TEXT_MAX - length - 1))}\u2026`;
+      shown.push(cut);
+      clipped = true;
+      break;
+    }
+    shown.push(name);
+    length += sep2 + name.length;
+  }
+  const suffix = unlisted && !clipped ? ", \u2026" : "";
+  return `${prefix}: ${shown.join(", ")}${suffix}`;
+}
+function sanitizeNested(value, depth, budget, where) {
+  if (typeof value === "string") return summaryText(value, budget, where);
   if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]";
   if (typeof value === "boolean" || value === null) return value;
   if (depth >= 3) return "[bounded]";
   if (Array.isArray(value)) {
-    const kept = value.slice(0, 4).map((item2) => sanitizeNested(item2, depth + 1, budget));
+    const kept = value.slice(0, 4).map((item2) => sanitizeNested(item2, depth + 1, budget, where));
     if (value.length > 4) kept.push(`\u2026 and ${value.length - 4} more`);
     return kept;
   }
@@ -19412,15 +19566,14 @@ function sanitizeNested(value, depth, budget) {
     const out = {};
     let count = 0;
     let omitted = 0;
-    for (const [key, held] of Object.entries(value)) {
-      if (key === "__proto__" || key === "constructor" || key === "prototype" || held === void 0) continue;
-      const clean = safeKey(key);
+    for (const { clean, value: held } of orderEntries(Object.entries(value))) {
       if (clean === "") continue;
       if (count >= 6) {
         omitted += 1;
         continue;
       }
-      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1, budget);
+      const slot = freeSlot(out, clean);
+      out[slot] = SENSITIVE_KEY.test(clean) ? "[redacted]" : sanitizeNested(held, depth + 1, budget, where);
       count += 1;
     }
     if (omitted > 0) out["more"] = `and ${omitted} more`;
@@ -19428,101 +19581,95 @@ function sanitizeNested(value, depth, budget) {
   }
   return "[unbounded]";
 }
-function summaryValue(value, budget, maxText = SUMMARY_TEXT) {
-  const safe = sanitizeNested(value, 0, budget);
+function summaryValue(value, budget, maxText = SUMMARY_TEXT, where = "full text in call input") {
+  const safe = sanitizeNested(value, 0, budget, where);
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
   try {
     const text3 = JSON.stringify(safe);
     if (text3 === void 0) return "[unbounded]";
-    if (budget.remaining <= 0) return "[not shown]";
-    const take = SECRET_SCAN_LIMIT;
-    if (budget.remaining < Math.min(text3.length, take)) return "[not shown]";
-    const slice = text3.length <= take ? text3 : text3.slice(0, take);
-    budget.remaining = Math.max(0, budget.remaining - slice.length);
-    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
-    return text3.length <= maxText ? text3 : `${text3.slice(0, maxText - 1)}\u2026`;
+    return scanBoundedText(text3, budget, maxText, where);
   } catch {
     return "[unbounded]";
   }
 }
-function finalizeArraySummary(kept, budget, maxText) {
+function finalizeArraySummary(kept, budget, maxText, where) {
   try {
     const text3 = JSON.stringify(kept);
     if (text3 === void 0) return "[unbounded]";
-    if (budget.remaining <= 0) return "[not shown]";
-    const take = SECRET_SCAN_LIMIT;
-    if (budget.remaining < Math.min(text3.length, take)) return "[not shown]";
-    const slice = text3.length <= take ? text3 : text3.slice(0, take);
-    budget.remaining = Math.max(0, budget.remaining - slice.length);
-    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
-    return text3.length <= maxText ? text3 : `${text3.slice(0, maxText - 1)}\u2026`;
+    return scanBoundedText(text3, budget, maxText, where);
   } catch {
     return "[unbounded]";
   }
 }
 function summarizeChanges(changes, budget) {
+  const where = "full text in plan preview";
   const kept = [];
   let total = 0;
   for (let index = 0; index < changes.length; index += 1) {
     if (kept.length >= CHANGES_ITEMS_MAX) break;
     const raw = typeof changes[index] === "string" ? changes[index] : JSON.stringify(changes[index]) ?? String(changes[index]);
-    const line = summaryText(raw, budget);
+    const line = summaryText(raw, budget, where);
     if (kept.length > 0 && total + line.length > CHANGES_TOTAL_MAX) break;
     kept.push(line);
     total += line.length;
   }
   const omitted = changes.length - kept.length;
   if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
-  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX);
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX, where);
 }
 function summarizeReaches(reaches, budget) {
-  if (!Array.isArray(reaches)) return summaryValue(reaches, budget, CHANGES_TOTAL_MAX);
+  const where = "full text in plan preview";
+  if (!Array.isArray(reaches)) return summaryValue(reaches, budget, CHANGES_TOTAL_MAX, where);
   const kept = reaches.slice(0, REACHES_ITEMS_MAX).map((item2) => {
-    if (typeof item2 === "string") return summaryText(item2, budget);
-    const safe = sanitizeNested(item2, 1, budget);
+    if (typeof item2 === "string") return summaryText(item2, budget, where);
+    const safe = sanitizeNested(item2, 1, budget, where);
     return typeof safe === "string" ? safe : JSON.stringify(safe);
   });
   const omitted = reaches.length - kept.length;
   if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
-  return finalizeArraySummary(kept, budget, SECRET_SCAN_LIMIT);
+  return finalizeArraySummary(kept, budget, SECRET_SCAN_LIMIT, where);
 }
 function permissionInputSummary(input, options = {}) {
   const summary = {};
   const budget = { remaining: QUESTION_SCAN_BUDGET };
-  let omitted = 0;
-  const add = (key, value) => {
-    if (key === "__proto__" || key === "constructor" || key === "prototype") return;
-    const cleanKey = safeKey(key);
+  const omittedNames = [];
+  const add = (cleanKey, value) => {
+    const displayKey = cleanKey === "" ? "field" : cleanKey;
     if (Object.keys(summary).length >= SUMMARY_KEYS) {
-      omitted += 1;
+      omittedNames.push(displayKey);
       return;
     }
+    const slot = freeSlot(summary, displayKey);
     if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
-      summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]";
+      summary[slot] = "[redacted]";
       return;
     }
-    summary[cleanKey] = summaryValue(value, budget);
+    summary[slot] = summaryValue(value, budget);
   };
-  const addReserved = (key, value) => {
-    if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+  const addReserved = (key, value, where = "full text in plan preview") => {
+    if (PROTOTYPE_KEYS.has(key)) return;
     const cleanKey = safeKey(key);
-    summary[cleanKey === "" ? "field" : cleanKey] = SENSITIVE_KEY.test(cleanKey) ? "[redacted]" : summaryValue(value, budget);
+    if (PROTOTYPE_KEYS.has(cleanKey)) return;
+    summary[cleanKey === "" ? "field" : cleanKey] = SENSITIVE_KEY.test(cleanKey) ? "[redacted]" : summaryValue(value, budget, SUMMARY_TEXT, where);
   };
   if (options.account !== void 0) add("account", options.account);
-  for (const [key, value] of Object.entries(input)) {
-    if (key === "account" && options.account !== void 0 || value === void 0) continue;
-    add(key, value);
+  const entries = Object.entries(input).filter(([key]) => !(key === "account" && options.account !== void 0));
+  for (const { clean, value } of orderEntries(entries)) {
+    add(clean, value);
   }
   if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
     const plan = options.plan;
     const cost2 = plan["cost"];
     if (cost2 !== void 0) addReserved("cost", spendCostSummary(cost2) ?? cost2);
     const reaches = plan["reaches"];
+    const hasReaches = reaches !== void 0 && (!Array.isArray(reaches) || reaches.length > 0);
     if (reaches !== void 0) summary["reaches"] = summarizeReaches(reaches, budget);
     const changes = plan["changes"];
-    if (Array.isArray(changes) && changes.length > 0) summary["changes"] = summarizeChanges(changes, budget);
+    const hasChanges = Array.isArray(changes) && changes.length > 0;
+    if (hasChanges) summary["changes"] = summarizeChanges(changes, budget);
+    if (!hasReaches && !hasChanges && plan["output"] !== void 0) addReserved("output", plan["output"]);
   }
-  if (omitted > 0) summary["more"] = `and ${omitted} more`;
+  if (omittedNames.length > 0) summary["more"] = formatMore(omittedNames);
   return summary;
 }
 function safeMetadata(metadata) {
@@ -19571,7 +19718,7 @@ async function gate(context, name, entry, call, account, options) {
     if (onAbort !== void 0) signal.removeEventListener("abort", onAbort);
   }
 }
-var SUMMARY_KEYS, SUMMARY_TEXT, CHANGES_ITEMS_MAX, CHANGES_TOTAL_MAX, REACHES_ITEMS_MAX, QUESTION_SCAN_BUDGET, SENSITIVE_KEY;
+var SUMMARY_KEYS, SUMMARY_TEXT, MORE_NAMES_MAX, MORE_TEXT_MAX, CHANGES_ITEMS_MAX, CHANGES_TOTAL_MAX, REACHES_ITEMS_MAX, QUESTION_SCAN_BUDGET, INVISIBLE_CHARS, PROTOTYPE_KEYS, DESTINATION_WORDS, SENSITIVE_KEY;
 var init_assertions = __esm({
   "src/register/assertions.ts"() {
     "use strict";
@@ -19579,12 +19726,73 @@ var init_assertions = __esm({
     init_errors3();
     init_secrets();
     init_cost2();
-    SUMMARY_KEYS = 8;
+    SUMMARY_KEYS = 24;
     SUMMARY_TEXT = 600;
+    MORE_NAMES_MAX = 20;
+    MORE_TEXT_MAX = 300;
     CHANGES_ITEMS_MAX = 10;
     CHANGES_TOTAL_MAX = 2400;
     REACHES_ITEMS_MAX = 20;
     QUESTION_SCAN_BUDGET = 16384;
+    INVISIBLE_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+/g;
+    PROTOTYPE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+    DESTINATION_WORDS = /* @__PURE__ */ new Set([
+      "to",
+      "cc",
+      "bcc",
+      "recipient",
+      "recipients",
+      "email",
+      "emails",
+      "address",
+      "phone",
+      "user",
+      "users",
+      "attendees",
+      "guests",
+      "audience",
+      "people",
+      "channel",
+      "chat",
+      "conversation",
+      "thread",
+      "team",
+      "space",
+      "workspace",
+      "project",
+      "owner",
+      "org",
+      "organization",
+      "repo",
+      "repository",
+      "branch",
+      "ref",
+      "url",
+      "urls",
+      "uri",
+      "link",
+      "permalink",
+      "host",
+      "domain",
+      "domains",
+      "site",
+      "endpoint",
+      "machine",
+      "path",
+      "paths",
+      "file",
+      "files",
+      "filename",
+      "folder",
+      "dir",
+      "directory",
+      "dest",
+      "destination",
+      "target",
+      "account",
+      "id",
+      "ids"
+    ]);
     SENSITIVE_KEY = /secret|token|password|credential/i;
   }
 });
@@ -20003,9 +20211,9 @@ function stripReportedUsage(value) {
   }
   return copy;
 }
-function guardedExecutionFail(execution, claim2, error2, dispatched) {
+function guardedExecutionFail(execution, claim2, error2, dispatched, nothingWritten = false) {
   try {
-    const outcome = execution.fail(claim2, error2, { dispatched });
+    const outcome = execution.fail(claim2, error2, nothingWritten ? { dispatched: false, nothingWritten: true } : { dispatched });
     if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
     return refusal("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
   } catch {
@@ -20028,8 +20236,11 @@ function sweepExpiredPlanSecrets(environment, at) {
     if (held.expiresAt <= at) deletePlanSecret(environment, key);
   }
 }
+function journalNow(execution) {
+  return typeof execution.now === "function" ? execution.now() : Date.now();
+}
 function storePlanSecret(environment, planId, value, expiresAt) {
-  const nowMs = Date.now();
+  const nowMs = journalNow(environment.execution);
   sweepExpiredPlanSecrets(environment, nowMs);
   while (environment.planSecrets.size >= PLAN_SECRET_MAX) {
     const oldest = environment.planSecrets.keys().next().value;
@@ -20429,7 +20640,7 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     if (!plan.ok) throw new RegisterError(refusedFromExecution(plan));
     const hasSecret = typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(planId);
     if (!plan.reservation.replay && hasSecret) {
-      sweepExpiredPlanSecrets(environment, Date.now());
+      sweepExpiredPlanSecrets(environment, journalNow(environment.execution));
       if (!environment.planSecrets.has(planId)) {
         try {
           environment.execution.release(plan.reservation);
@@ -20475,6 +20686,7 @@ function withoutSecrets(error2, secrets) {
   const clean = (value) => replaceSecretsInValue(value, secrets, "redacted");
   if (error2 instanceof RegisterError) {
     const own2 = error2.refusal;
+    const nothingWritten = isNothingWritten(own2) || error2["nothingWritten"] === true || own2["nothingWritten"] === true;
     const cleaned = clean({ what: own2.what, next: own2.next, account: own2.account, shortfall: own2.shortfall });
     if (!secretsContainMatch({ what: own2.what, next: own2.next, account: own2.account, shortfall: own2.shortfall }, secrets)) return error2;
     const copy = new RegisterError(
@@ -20482,9 +20694,10 @@ function withoutSecrets(error2, secrets) {
         own2.code,
         cleaned.what,
         cleaned.next,
-        cleaned.account === void 0 && cleaned.shortfall === void 0 ? void 0 : {
+        cleaned.account === void 0 && cleaned.shortfall === void 0 && !nothingWritten ? void 0 : {
           ...cleaned.account === void 0 ? {} : { account: cleaned.account },
-          ...cleaned.shortfall === void 0 ? {} : { shortfall: cleaned.shortfall }
+          ...cleaned.shortfall === void 0 ? {} : { shortfall: cleaned.shortfall },
+          ...nothingWritten ? { nothingWritten: true } : {}
         }
       )
     );
@@ -20498,6 +20711,7 @@ function withoutSecrets(error2, secrets) {
     const fieldsOf = (held) => {
       const kept = {};
       for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean(held[key]);
+      if (held["nothingWritten"] === true) kept["nothingWritten"] = true;
       const rawShortfall = held["shortfall"];
       if (plain14(rawShortfall) && typeof rawShortfall["what"] === "string") {
         const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) });
@@ -20505,9 +20719,12 @@ function withoutSecrets(error2, secrets) {
       }
       return kept;
     };
+    const own2 = refusalOf(error2);
     const message = typeof record3["message"] === "string" ? record3["message"] : String(error2);
     const data = record3["data"];
-    return Object.assign(new Error(clean(message)), fieldsOf(record3), plain14(data) ? { data: fieldsOf(data) } : {});
+    const copied = Object.assign(new Error(clean(message)), fieldsOf(record3), plain14(data) ? { data: fieldsOf(data) } : {});
+    if (own2 !== void 0 && isNothingWritten(own2)) copied["nothingWritten"] = true;
+    return copied;
   } catch {
     return new Error("the handler failed with an error that cannot be read");
   }
@@ -20579,7 +20796,7 @@ function postDispatchFailure2(entry, error2, secret, completed) {
   }
   if (completed === void 0 && error2 !== void 0) {
     const own2 = refusalOf(error2);
-    if (own2 !== void 0 && own2.code !== "UNAVAILABLE") {
+    if (own2 !== void 0 && (own2.code !== "UNAVAILABLE" || isNothingWritten(own2))) {
       const safeWhat = redactReason(secret !== void 0 && secret !== "" ? own2.what.split(secret).join("redacted") : own2.what);
       const safeNext = redactReason(secret !== void 0 && secret !== "" ? own2.next.split(secret).join("redacted") : own2.next);
       return refusal(
@@ -20700,7 +20917,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
   const planSecretStrings = [];
   if (resolvedCredential !== void 0 && resolvedCredential.secret !== "") secretStrings.push(resolvedCredential.secret);
   if (entry.item.commits !== void 0 && prepared.planId !== void 0 && claim2 !== void 0 && typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(prepared.planId)) {
-    sweepExpiredPlanSecrets(environment, Date.now());
+    sweepExpiredPlanSecrets(environment, journalNow(environment.execution));
     const held = environment.planSecrets.get(prepared.planId);
     deletePlanSecret(environment, prepared.planId);
     if (held === void 0) {
@@ -20768,6 +20985,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         sessionID: tokenOptions?.sessionID ?? call.sessionID,
         account: tokenOptions?.account ?? prepared.account,
         ...tokenOptions?.project === void 0 ? {} : { project: tokenOptions.project },
+        ...tokenOptions?.forceRefresh === void 0 ? {} : { forceRefresh: tokenOptions.forceRefresh },
         traceparent: tokenOptions?.traceparent ?? call.traceparent,
         ...tokenOptions?.tracestate !== void 0 ? { tracestate: tokenOptions.tracestate } : call.tracestate === void 0 ? {} : { tracestate: call.tracestate },
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
@@ -20890,9 +21108,17 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     if (claim2 !== void 0) {
       const failedClaim = claim2;
       claim2 = void 0;
-      const uncertain = postDispatchFailure2(entry, error2, resolvedCredential?.secret);
-      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true);
-      throw new RegisterError(persistence ?? uncertain);
+      const marked = refusalOf(error2);
+      const nothingWritten = marked !== void 0 && isNothingWritten(marked);
+      const outcome = postDispatchFailure2(entry, error2, resolvedCredential?.secret);
+      const persistence = guardedExecutionFail(
+        environment.execution,
+        failedClaim,
+        { code: outcome.code, what: outcome.what, next: outcome.next },
+        !nothingWritten,
+        nothingWritten
+      );
+      throw new RegisterError(persistence ?? outcome);
     }
     const safeFailure = failureOf(entry, error2, resolvedCredential?.secret);
     if (error2 instanceof RegisterError && secretStrings.length === 0) throw error2;
@@ -21899,7 +22125,7 @@ function toolRegistrations(environment, context, bus) {
         const sourceIsMetered = environment.manifest.sources.some((source2) => source2.method === entry.name && (source2.cost.class === "metered" || source2.cost.class === "billed"));
         const spending = methodSpends(environment.manifest, entry.name, entry.item) || entry.item.class === "read" && entry.item.commits === void 0 && sourceIsMetered;
         const isMcp = entry.name.startsWith("mcp:");
-        const strictForced = environment.localMachine ? entry.item.class === "send" || entry.item.class === "share" : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export";
+        const strictForced = environment.localMachine ? entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export";
         const explicitAskForced = !environment.localMachine && entry.item.effect === "ask" && (entry.item.class !== "write" || !isMcp);
         const declaredAskForced = !environment.localMachine && !isMcp && methodRequiresAsk(environment.manifest, entry.name, entry.item);
         const accessForced = environment.access.level === "ask-changes" && mutatingEntry;
@@ -22228,7 +22454,7 @@ function buildModel(manifest, accounts, options) {
       return { denied: true, forced: false, effectiveClass: cls, message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
     }
     const spending = matched.spending;
-    const localForced = cls === "send" || cls === "share" || spending;
+    const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending;
     let forced = false;
     if (matched.actionBacked || accessLevel2 === "ask-changes" && mutating) {
       forced = true;

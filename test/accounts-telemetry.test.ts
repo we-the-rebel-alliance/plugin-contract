@@ -130,6 +130,24 @@ describe("accounts: decision 0053 event envelope and plain acct subjects", () =>
     )
   })
 
+  test("an error between two states does not replace the remembered sign-in state", () => {
+    const path = logPath()
+    const events = createAccountTelemetry(manifest(), { path })
+
+    events.record([{ alias: "work", state: "ready" }])
+    events.record([{ alias: "work", state: "error", reason: "the provider timed out" }])
+    events.record([{ alias: "work", state: "ready" }])
+    events.record([{ alias: "work", state: "error", reason: "the provider timed out" }])
+    events.record([{ alias: "work", state: "needs_sign_in", reason: "The session expired." }])
+    events.record([{ alias: "work", state: "error", reason: "the provider timed out" }])
+    events.record([{ alias: "work", state: "ready" }])
+
+    assert.deepEqual(
+      eventsOf(path).map((event) => event.type),
+      ["account.signed_in@1", "account.signed_out@1", "account.signed_in@1"],
+    )
+  })
+
   test("an unwritable log leaves the status answer unchanged", () => {
     const blocked = join(temp, "not-a-directory")
     writeFileSync(blocked, "a file, not a directory")

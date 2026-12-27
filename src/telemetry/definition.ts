@@ -220,18 +220,10 @@ export type BrickCatalogueResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly problems: readonly BrickCatalogueProblem[] }
 
-// Brand tokens assembled from fragments so this module stays brand-neutral under brand-guard.
-const BRAND_PARTS: readonly (readonly [string, string])[] = [
-  ["jel", "ly"],
-  ["to", "qan"],
-]
-
 const VENDOR_WORDS = [
-  ...BRAND_PARTS.map((parts) => parts.join("")),
   "metal",
   "opencode",
   "boxd",
-  "prosus",
   "nova",
   "bigquery",
   "clickhouse",

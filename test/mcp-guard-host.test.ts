@@ -509,7 +509,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
     }
   })
 
-  test("explicit localMachine true follows allow * for ordinary local work while only send, share and spending ask", { timeout: 90000, skip: skipHost }, async () => {
+  test("explicit localMachine true follows allow * for write and export while send, share, delete, admin and spending ask", { timeout: 90000, skip: skipHost }, async () => {
     const root = await mkdtemp(join(tmpdir(), "plugin-contract-mcp-host-local-"))
     let ctx: HostContext | undefined
     const runs = new Map<string, number>()
@@ -541,15 +541,15 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
     const booted = await boot({ plugin, id: "mcplocal", config: ALLOW_LIST, root, label: "local" })
     try {
       assert.ok(ctx)
-      for (const name of ["write_note", "render_frame", "script_run", "bake_clear"]) {
+      for (const name of ["write_note", "render_frame"]) {
         const tool = await listTool(ctx!, `mcplocal_${name}`)
         assert.ok(tool)
         const result = await tool!.execute({ text: "local" }, toolCall(booted.sessionID, `local_${name}`) as never)
         assert.deepEqual((result as { output?: unknown }).output, { ok: true })
         assert.equal(runs.get(name), 1, `${name} ran under the allow rule`)
       }
-      assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).some((request: { action: string }) => request.action.startsWith("mcplocal_")), false, "ordinary local work asked nothing")
-      for (const name of ["send_report", "share_link"]) {
+      assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).some((request: { action: string }) => request.action.startsWith("mcplocal_")), false, "ordinary local work and export asked nothing")
+      for (const name of ["script_run", "bake_clear", "send_report", "share_link"]) {
         const tool = await listTool(ctx!, `mcplocal_${name}`)
         assert.ok(tool)
         const refused = tool!.execute({ text: "leaves" }, toolCall(booted.sessionID, `strict_${name}`) as never).then(() => "ran", () => "refused")

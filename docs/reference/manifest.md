@@ -74,7 +74,7 @@ app ignores and no app may require.
   from the name: repository, package, tool namespace, RPC id, permission actions, capability ids, integrations, MCP
   servers and bus events (contract §3).
 - `title`, `summary`: what a person reads.
-- `localMachine`: optional `true` only for a plugin whose work runs on the person's own machine. It is never inferred from a missing `accounts` block. Ordinary local tools then follow the person's own OpenCode rules; only `send`, `share` and spending tools force a fresh question. `register` wiring may also set `localMachine`.
+- `localMachine`: optional `true` only for a plugin whose work runs on the person's own machine. It is never inferred from a missing `accounts` block. Ordinary local tools and `export` then follow the person's own OpenCode rules; `send`, `share`, `delete`, `admin` and spending tools force a fresh question. `register` wiring may also set `localMachine`.
 - `vendor`: the provider's stable id, name and main domain. No scheme or path in `domain`.
 - `icons`: at least one; `src` is a path inside the installed package.
 - `host.opencode`: exactly `2.6.7`, the supported and recommended beta host. `tested` lists only independently proven stock binary runs and is empty pending verification; a release requires that evidence and `tested: ["2.6.7"]`. Embedded SDK checks never fill `tested`. `assertHost` starts on any other version and exposes `hostTestStatus`, whose `tested: false` note says the release is untested; it refuses only a missing required host API and names it.

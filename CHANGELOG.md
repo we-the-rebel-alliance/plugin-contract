@@ -4,6 +4,45 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.3] - 2026-12-27
+
+- **Account sign-in guidance:** `statusAnswer` now sets `nextStep` to the first waiting alias's sign-in step (`/mcps` /
+  `opencode mcp auth <server>` for `mcp`, `/connect` / `opencode auth login <id>` for `integration`) when nothing else
+  is wrong, falling back to the general sentence for `local`, missing `accounts`, invalid aliases or text over 160
+  characters.
+- **Account telemetry:** `createAccountTelemetry` no longer replaces an alias's remembered sign-in state on `error`, so
+  a short failure between two `ready` readings does not emit a second `account.signed_in@1` and
+  `ready -> error -> needs_sign_in` still emits `account.signed_out@1`.
+- **Brick catalogue vendor list:** removed three company-specific names from `VENDOR_WORDS` in `validateBrickCatalogue`
+  and replaced the remaining placeholder example references in `test/credentials.test.ts` and `docs/reference/contract.md`.
+- **Explicit `nothingWritten` refusals (`register`, `execution`, #238):** accept explicit `{ nothingWritten: true }` on a
+  refusal so a commit handler that confirms nothing was written returns its own code, redacted text, and next step and
+  ends the plan as `failed` instead of `uncertain`.
+- **Shared journal clock (`execution`, `register`):** expose `ExecutionJournal.now` and use it for plan secret storage
+  and expiry sweeps so plans and their secrets share one clock.
+- **Expired claim code (`execution`, #241):** return `PLAN_INVALID` (expired) from `claim()` when an expired reservation
+  has already been marked `failed`, matching `reserve()`.
+- **`forceRefresh` for resource tokens (#239):** `ResourceTokenCallOptions`, `HostResourceTokenBridge`, and
+  `call.resourceToken` accept optional `forceRefresh`, forwarded to bridges only when `true` and sent as
+  `force_refresh: true` over HTTP with a single retry without it on HTTP `400`.
+- **`mcp:*` fallback in `T1.grant-alias`:** `grantAliasCandidates` falls back to `mcp:*` when no exact `mcp:<op>` row is
+  declared.
+- **Mixed-content read-policy vectors (#242):** added `mixed` source cases to `fixtures/v2/reads/authority-vectors.json`
+  confirming personal destinations are allowed and shared destinations are refused.
+- **Forced-question summaries (`permissionInputSummary`):** place `account` and destination fields first (including
+  nested objects), raise the field limit from 8 to 24, list omitted field names in a bounded `more` field, strip
+  direction marks and invisible characters (`\u200b-\u200f`, `\u202a-\u202e`, `\u2060-\u2069`, `\ufeff`) from field
+  names and text values before ordering, collision handling, and secret scanning, show shortened text with start, exact
+  omitted character count out of total length, full-text location (`full text in call input` or
+  `full text in plan preview`), and end while scanning both ends for secrets within the shared 16,384-character budget,
+  and include a bounded, redacted summary of `plan.output` on commits with no non-empty `changes` and no non-empty
+  `reaches`.
+- **`localMachine: true` asks:** keep fresh confirmation asks and generated `ask` rules for `delete` and `admin`
+  alongside `send`, `share`, and spending across `tools.ts`, `mcp-guard.ts`, `access/rules.ts`, and the manifest schema
+  description, while `write` and `export` remain governed by the person's rules.
+- **Docs:** aligned `docs/reference/conformance.md` with warning behaviour without a programmatic fixture and replaced a
+  private repo name in `docs/development/release.md` with `downstream deployments`.
+
 ## [0.0.0-beta.2] - 2026-12-27
 
 - **Storage of previews:** the content of a preview is deleted when its commit ends. An unused preview expires after

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { declined, DECLINED_NEXT_STEP, refusal, refusalOf, RegisterError } from "../src/register.ts"
-import { refuse, refuseDeclined } from "../src/register/errors.ts"
+import { isNothingWritten, refuse, refuseDeclined } from "../src/register/errors.ts"
 
 const shortfall = { what: "Google Calendar: change your events", fix: "sign_in" as const, signIn: { access: "write" } }
 
@@ -103,5 +103,50 @@ describe("refusalOf", () => {
     })
     assert.equal(refusalOf(other)?.account, undefined)
     assert.equal(refusalOf(other)?.shortfall, undefined)
+  })
+})
+
+describe("nothingWritten mark", () => {
+  test("refusal marks nothingWritten internally without adding a serialisable or own string property", () => {
+    const marked = refusal("PERMISSION_DENIED", "external share needs confirmation", "Confirm with the person and pass external: true.", {
+      nothingWritten: true,
+    })
+    assert.equal(isNothingWritten(marked), true)
+    assert.equal(Object.hasOwn(marked, "nothingWritten"), false)
+    assert.equal(Object.getOwnPropertyNames(marked).includes("nothingWritten"), false)
+    assert.equal(Object.keys({ ...marked }).includes("nothingWritten"), false)
+    assert.equal(JSON.stringify(marked).includes("nothingWritten"), false)
+
+    const unmarked = refusal("PERMISSION_DENIED", "external share needs confirmation", "Confirm with the person and pass external: true.")
+    assert.equal(isNothingWritten(unmarked), false)
+    const explicitFalse = refusal("PERMISSION_DENIED", "what", "next", { nothingWritten: false })
+    assert.equal(isNothingWritten(explicitFalse), false)
+  })
+
+  test("refusalOf preserves an explicit nothingWritten mark on RegisterError and plain errors only when strictly true", () => {
+    const own = refusal("PERMISSION_DENIED", "outside org", "Ask the person.", { nothingWritten: true })
+    assert.equal(isNothingWritten(refusalOf(new RegisterError(own))!), true)
+
+    const onError = Object.assign(new RegisterError(refusal("PERMISSION_DENIED", "outside org", "Ask the person.")), { nothingWritten: true })
+    const readOnError = refusalOf(onError)!
+    assert.equal(isNothingWritten(readOnError), true)
+    assert.equal(Object.hasOwn(readOnError, "nothingWritten"), false)
+
+    const plainMarked = Object.assign(new Error("UNAVAILABLE: service rejected before writing. Next step: Fix input."), {
+      data: { code: "UNAVAILABLE", next: "Fix input.", nothingWritten: true },
+    })
+    const readPlain = refusalOf(plainMarked)!
+    assert.equal(readPlain.code, "UNAVAILABLE")
+    assert.equal(isNothingWritten(readPlain), true)
+    assert.equal(Object.hasOwn(readPlain, "nothingWritten"), false)
+
+    const plainFalse = Object.assign(new Error("UNAVAILABLE: timeout. Next step: Wait."), {
+      data: { code: "UNAVAILABLE", next: "Wait.", nothingWritten: false },
+    })
+    assert.equal(isNothingWritten(refusalOf(plainFalse)!), false)
+    const plainString = Object.assign(new Error("UNAVAILABLE: timeout. Next step: Wait."), {
+      data: { code: "UNAVAILABLE", next: "Wait.", nothingWritten: "yes" },
+    })
+    assert.equal(isNothingWritten(refusalOf(plainString)!), false)
   })
 })

@@ -794,7 +794,7 @@ function grantAliasCandidates(manifest: Manifest): Array<{ readonly source: Mani
   for (const source of manifest.sources) {
     for (const operation of source.operations ?? []) {
       if (operation.includes(".")) continue
-      const effect = manifest.methods[`mcp:${operation}`]?.effect
+      const effect = (manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"])?.effect
       if (effect === "deny") continue
       candidates.push({ source, operation, asks: effect === "ask" })
     }

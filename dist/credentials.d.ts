@@ -53,6 +53,7 @@ export interface HostResourceTokenBridge {
         readonly sessionID?: string | undefined;
         readonly account?: string | undefined;
         readonly project?: string | undefined;
+        readonly forceRefresh?: boolean | undefined;
         readonly traceparent?: string | undefined;
         readonly tracestate?: string | undefined;
     }): Promise<unknown>;
@@ -61,6 +62,7 @@ export interface HostResourceTokenBridge {
         readonly sessionID?: string | undefined;
         readonly account?: string | undefined;
         readonly project?: string | undefined;
+        readonly forceRefresh?: boolean | undefined;
         readonly traceparent?: string | undefined;
         readonly tracestate?: string | undefined;
     }): Promise<unknown>;
@@ -76,6 +78,7 @@ export interface ResourceTokenCallOptions {
     readonly sessionID?: string | undefined;
     /** Optional project (`prj_…`) to request a project-scoped token for; the host verifies the binding and membership. */
     readonly project?: string | undefined;
+    readonly forceRefresh?: boolean | undefined;
     readonly traceparent?: string | undefined;
     readonly tracestate?: string | undefined;
     readonly signal?: AbortSignal | undefined;

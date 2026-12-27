@@ -25,7 +25,7 @@ import { checkHostMeasurementAvailable, measureHostExecution } from "../internal
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
-import { attachInputProblem, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
+import { attachInputProblem, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
 import { methodEntries, type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.ts"
 import type { CallTrace, RegisterTelemetry } from "./telemetry.ts"
 import { validate, validateCommitInput, validatePlanAnswer, validateWithDetails } from "./validate.ts"
@@ -53,9 +53,10 @@ function guardedExecutionFail(
   claim: ExecutionClaim,
   error: { readonly code?: string | undefined; readonly what?: string | undefined; readonly next?: string | undefined },
   dispatched: boolean,
+  nothingWritten = false,
 ): Refusal | undefined {
   try {
-    const outcome = execution.fail(claim, error, { dispatched })
+    const outcome = execution.fail(claim, error, nothingWritten ? { dispatched: false, nothingWritten: true } : { dispatched })
     if (outcome.ok || outcome.code === "PLAN_USED") return undefined
     return refusal("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT)
   } catch {
@@ -145,8 +146,12 @@ function sweepExpiredPlanSecrets(environment: CallEnvironment, at: number): void
   }
 }
 
+function journalNow(execution: ExecutionJournal): number {
+  return typeof execution.now === "function" ? execution.now() : Date.now()
+}
+
 function storePlanSecret(environment: CallEnvironment, planId: string, value: unknown, expiresAt: number): void {
-  const nowMs = Date.now()
+  const nowMs = journalNow(environment.execution)
   sweepExpiredPlanSecrets(environment, nowMs)
   while (environment.planSecrets.size >= PLAN_SECRET_MAX) {
     const oldest = environment.planSecrets.keys().next().value
@@ -667,7 +672,7 @@ export async function prepareCall(environment: CallEnvironment, entry: MethodEnt
     if (!plan.ok) throw new RegisterError(refusedFromExecution(plan))
     const hasSecret = typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(planId)
     if (!plan.reservation.replay && hasSecret) {
-      sweepExpiredPlanSecrets(environment, Date.now())
+      sweepExpiredPlanSecrets(environment, journalNow(environment.execution))
       if (!environment.planSecrets.has(planId)) {
         try {
           environment.execution.release(plan.reservation)
@@ -724,6 +729,7 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
   const clean = <T>(value: T): T => replaceSecretsInValue(value, secrets, "redacted") as T
   if (error instanceof RegisterError) {
     const own = error.refusal
+    const nothingWritten = isNothingWritten(own) || (error as unknown as Record<string, unknown>)["nothingWritten"] === true || (own as unknown as Record<string, unknown>)["nothingWritten"] === true
     const cleaned = clean({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall })
     if (!secretsContainMatch({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall }, secrets)) return error
     const copy = new RegisterError(
@@ -731,11 +737,12 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
         own.code,
         cleaned.what,
         cleaned.next,
-        cleaned.account === undefined && cleaned.shortfall === undefined
+        cleaned.account === undefined && cleaned.shortfall === undefined && !nothingWritten
           ? undefined
           : {
               ...(cleaned.account === undefined ? {} : { account: cleaned.account }),
               ...(cleaned.shortfall === undefined ? {} : { shortfall: cleaned.shortfall }),
+              ...(nothingWritten ? { nothingWritten: true } : {}),
             },
       ),
     )
@@ -750,6 +757,7 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
     const fieldsOf = (held: Record<string, unknown>): Record<string, unknown> => {
       const kept: Record<string, unknown> = {}
       for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean(held[key])
+      if (held["nothingWritten"] === true) kept["nothingWritten"] = true
       const rawShortfall = held["shortfall"]
       if (plain(rawShortfall) && typeof rawShortfall["what"] === "string") {
         const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) })
@@ -757,9 +765,12 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
       }
       return kept
     }
+    const own = refusalOf(error)
     const message = typeof record["message"] === "string" ? record["message"] : String(error)
     const data = record["data"]
-    return Object.assign(new Error(clean(message)), fieldsOf(record), plain(data) ? { data: fieldsOf(data) } : {})
+    const copied = Object.assign(new Error(clean(message)), fieldsOf(record), plain(data) ? { data: fieldsOf(data) } : {})
+    if (own !== undefined && isNothingWritten(own)) (copied as unknown as Record<string, unknown>)["nothingWritten"] = true
+    return copied
   } catch {
     return new Error("the handler failed with an error that cannot be read")
   }
@@ -844,7 +855,7 @@ export function postDispatchFailure(
   }
   if (completed === undefined && error !== undefined) {
     const own = refusalOf(error)
-    if (own !== undefined && own.code !== "UNAVAILABLE") {
+    if (own !== undefined && (own.code !== "UNAVAILABLE" || isNothingWritten(own))) {
       const safeWhat = redactReason(secret !== undefined && secret !== "" ? own.what.split(secret).join("redacted") : own.what)
       const safeNext = redactReason(secret !== undefined && secret !== "" ? own.next.split(secret).join("redacted") : own.next)
       return refusal(
@@ -998,7 +1009,7 @@ export async function execute(
   const planSecretStrings: string[] = []
   if (resolvedCredential !== undefined && resolvedCredential.secret !== "") secretStrings.push(resolvedCredential.secret)
   if (entry.item.commits !== undefined && prepared.planId !== undefined && claim !== undefined && typeof environment.execution.planHasSecret === "function" && environment.execution.planHasSecret(prepared.planId)) {
-    sweepExpiredPlanSecrets(environment, Date.now())
+    sweepExpiredPlanSecrets(environment, journalNow(environment.execution))
     const held = environment.planSecrets.get(prepared.planId)
     deletePlanSecret(environment, prepared.planId)
     if (held === undefined) {
@@ -1069,6 +1080,7 @@ export async function execute(
             sessionID: tokenOptions?.sessionID ?? call.sessionID,
             account: tokenOptions?.account ?? prepared.account,
             ...(tokenOptions?.project === undefined ? {} : { project: tokenOptions.project }),
+            ...(tokenOptions?.forceRefresh === undefined ? {} : { forceRefresh: tokenOptions.forceRefresh }),
             traceparent: tokenOptions?.traceparent ?? call.traceparent,
             ...(tokenOptions?.tracestate !== undefined ? { tracestate: tokenOptions.tracestate } : call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
@@ -1198,9 +1210,17 @@ export async function execute(
     if (claim !== undefined) {
       const failedClaim = claim
       claim = undefined
-      const uncertain = postDispatchFailure(entry, error, resolvedCredential?.secret)
-      const persistence = guardedExecutionFail(environment.execution, failedClaim, { code: uncertain.code, what: uncertain.what, next: uncertain.next }, true)
-      throw new RegisterError(persistence ?? uncertain)
+      const marked = refusalOf(error)
+      const nothingWritten = marked !== undefined && isNothingWritten(marked)
+      const outcome = postDispatchFailure(entry, error, resolvedCredential?.secret)
+      const persistence = guardedExecutionFail(
+        environment.execution,
+        failedClaim,
+        { code: outcome.code, what: outcome.what, next: outcome.next },
+        !nothingWritten,
+        nothingWritten,
+      )
+      throw new RegisterError(persistence ?? outcome)
     }
     const safeFailure = failureOf(entry, error, resolvedCredential?.secret)
     if (error instanceof RegisterError && secretStrings.length === 0) throw error

@@ -21,9 +21,12 @@ executing rows according to their durable dispatched marker.
 States are `planned → reserved → executing → succeeded | failed | uncertain`. One claimant reserves a plan. `claim`
 atomically inserts the grant `jti` into the durable ledger and records execution intent; `beginDispatch` marks the
 point after which a crash cannot prove non-dispatch. `complete` stores a bounded result (64 KB by default); a larger
-result becomes `uncertain`. `fail` records a definitive `failed` outcome only when the durable dispatched marker is
-zero and the caller also says non-dispatch; once dispatch began the durable marker dominates any contradictory
-`dispatched: false` option, records `uncertain`, and never clears it. Write transactions sample the current clock only
+result becomes `uncertain`. `fail` records a definitive `failed` outcome when the durable dispatched marker is zero and the caller says non-dispatch,
+or when the caller explicitly passes `nothingWritten: true` with `dispatched: false` to confirm that nothing was written
+at the service; otherwise, once dispatch began, the durable marker dominates any contradictory `dispatched: false` option,
+records `uncertain`, and never clears it. `openExecutionJournal` exposes its clock as `now`, so plan secrets and plan
+expiries follow one clock. When `reserve` or `claim` sees a plan that expired and was marked `failed`, both answer
+`PLAN_INVALID` saying the plan expired; other failed plans answer `PLAN_USED`. Write transactions sample the current clock only
 after acquiring SQLite's `BEGIN IMMEDIATE` write lock, so a lock acquired after an expiry cannot dispatch an expired
 plan or grant. `beginDirect` refuses an execution without a single-use grant and requires a host-authenticated stable
 operation id distinct from the grant jti and session/message ids. Its durable lookup is keyed by that operation id
@@ -255,7 +258,9 @@ principal, credential, non-access policy, authority with expiry, immutable non-e
 distinct from session/grant. The adapter never takes an identity from caller JSON, and refuses a manifest method with
 `effect: deny` before authentication or approval. It reauthenticates after the approval step and refuses any changed or
 explicitly revoked authority before join/claim/dispatch; post-dispatch failures are recorded as `uncertain` and answer
-bounded sanitised reconciliation guidance, never a provider error or retry instruction. A journal persistence throw
+bounded sanitised reconciliation guidance, never a provider error or retry instruction, unless the thrown refusal carries
+an explicit `nothingWritten: true` mark (in which case the refusal's own code, redacted text and next step are returned
+and the plan ends as `failed`, with no second run of that plan id). A journal persistence throw
 after dispatch (including when recording the uncertain failure itself) still returns that bounded reconciliation
 refusal and leaves the durable dispatched marker for recovery. Once dispatched, a contradictory non-dispatch flag cannot
 clear or downgrade the record.
