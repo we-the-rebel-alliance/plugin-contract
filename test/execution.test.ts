@@ -24,6 +24,7 @@ import {
   openExecutionJournal,
 } from "../src/execution.ts"
 import { installed, manifest } from "./support/manifest.ts"
+import { refusal, RegisterError } from "../src/register.ts"
 import { canonicalJson, checkManifest } from "../src/manifest.ts"
 import { deniedFindings } from "../src/internal/conformance/host.ts"
 import type { HostRun } from "../src/internal/host/index.ts"
@@ -2199,6 +2200,191 @@ test("public adapter returns non-retry reconciliation for unresolved dispatched 
       } finally {
         executingJournal.close()
       }
+    } finally {
+      journal.close()
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("journal.fail allows failed after dispatch only with explicit nothingWritten: true and not with dispatched: true", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "plugin-contract-nothing-written-"))
+  try {
+    const now = 1_800_000_000_000
+    const path = join(directory, "nw.sqlite")
+    const journal = openExecutionJournal({ path, now: () => now })
+    try {
+      assert.equal(journal.now?.(), now, "journal exposes its clock")
+      assert.equal(journal.recordPlan({ ...baseBinding, planId: "nw-plan", input: baseInput, plan: basePlan }).ok, true)
+      const reserved = journal.reserve("nw-plan", contextOf(baseBinding) as never)
+      assert.ok(reserved.ok)
+      if (!reserved.ok) return
+      const claimed = journal.claim(reserved.reservation, { grant: claimsFor(baseBinding, "nw-plan", baseInput, { jti: "nw-grant" }) })
+      assert.ok(claimed.ok && claimed.kind === "executing")
+      if (!claimed.ok || claimed.kind !== "executing") return
+      assert.equal(journal.beginDispatch(claimed.claim).ok, true)
+      assert.equal(
+        journal.fail(claimed.claim, { code: "PERMISSION_DENIED", what: "outside org", next: "Confirm external: true." }, { dispatched: false, nothingWritten: true }).ok,
+        true,
+      )
+      const status = journal.status("nw-plan", contextOf(baseBinding) as never)
+      assert.ok(status.ok)
+      if (!status.ok) return
+      assert.equal(status.status.state, "failed")
+      assert.equal(status.status.failure?.code, "PERMISSION_DENIED")
+      assert.equal(status.status.failure?.reason, "outside org")
+      assert.equal(status.status.failure?.next, "Confirm external: true.")
+      const db = new DatabaseSync(path)
+      try {
+        const row = db.prepare("SELECT state, failure_json FROM executions WHERE plan_id = ?").get("nw-plan") as { state: string; failure_json: string }
+        assert.equal(row.state, "failed")
+        assert.equal(row.failure_json.includes("nothingWritten"), false)
+      } finally {
+        db.close()
+      }
+
+      assert.equal(journal.recordPlan({ ...baseBinding, planId: "nw-contra", input: baseInput, plan: basePlan }).ok, true)
+      const reserved2 = journal.reserve("nw-contra", contextOf(baseBinding) as never)
+      assert.ok(reserved2.ok)
+      if (!reserved2.ok) return
+      const claimed2 = journal.claim(reserved2.reservation, { grant: claimsFor(baseBinding, "nw-contra", baseInput, { jti: "nw-grant-2" }) })
+      assert.ok(claimed2.ok && claimed2.kind === "executing")
+      if (!claimed2.ok || claimed2.kind !== "executing") return
+      assert.equal(journal.beginDispatch(claimed2.claim).ok, true)
+      assert.equal(
+        journal.fail(claimed2.claim, { code: "PERMISSION_DENIED", what: "contradictory", next: "Reconcile." }, { dispatched: true, nothingWritten: true }).ok,
+        true,
+      )
+      const status2 = journal.status("nw-contra", contextOf(baseBinding) as never)
+      assert.ok(status2.ok && status2.status.state === "uncertain")
+    } finally {
+      journal.close()
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("executeAct turns a marked nothingWritten refusal into failed while unmarked refusals remain uncertain", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519")
+  const directory = await mkdtemp(join(tmpdir(), "plugin-contract-adapter-nw-"))
+  try {
+    const clock = 1_800_000_000_000
+    const path = join(directory, "adapter.sqlite")
+    const journal = openExecutionJournal({ path, now: () => clock })
+    try {
+      const grants = { keys: { keys: { host_test: publicKey } }, audience: demoInstalled.package, now: () => DEMO_NOW }
+      const adapter = fakeHost(authBase)
+      const preview = await executeAct(adapter.host, { ...actRequest(), journal, grants })
+      assert.equal(preview.ok, true)
+      if (!preview.ok || preview.phase !== "preview") return
+      const planId = preview.preview.planId
+      const originalCall = adapter.host.call.bind(adapter.host)
+      adapter.host.call = async (req) => {
+        if (req.method === "send_message") {
+          adapter.state.dispatch += 1
+          throw new RegisterError(refusal("PERMISSION_DENIED", "external share needs confirmation", "Confirm with the person and pass external: true.", { nothingWritten: true }))
+        }
+        return originalCall(req)
+      }
+      const failed = await executeAct(adapter.host, { ...commitRequest(planId, demoGrant(privateKey, planId, {}, "nw-adapter-1")), journal, grants })
+      assert.equal(failed.ok, false)
+      if (!failed.ok) {
+        assert.equal(failed.failure.code, "PERMISSION_DENIED")
+        assert.match(failed.failure.message, /external share needs confirmation/)
+        assert.match(failed.failure.next, /Confirm with the person and pass external: true\./)
+        assert.equal(JSON.stringify(failed).includes("nothingWritten"), false)
+      }
+      const status = await executionStatus(adapter.host, { journal, installed: demoInstalled, action: "demo.messages.send", planId, consumer: DEMO_CONSUMER })
+      assert.ok(status.ok && status.status.state === "failed")
+      const retry = await executeAct(adapter.host, { ...commitRequest(planId, demoGrant(privateKey, planId, {}, "nw-adapter-2")), journal, grants })
+      assert.equal(retry.ok, false)
+      if (!retry.ok) assert.equal(retry.failure.code, "PLAN_USED")
+      assert.equal(adapter.state.dispatch, 1, "same planId never dispatches twice")
+
+      adapter.host.call = originalCall
+      const preview2 = await executeAct(adapter.host, { ...actRequest(), journal, grants })
+      assert.equal(preview2.ok, true)
+      if (!preview2.ok || preview2.phase !== "preview") return
+      const committed = await executeAct(adapter.host, { ...commitRequest(preview2.preview.planId, demoGrant(privateKey, preview2.preview.planId, {}, "nw-adapter-3")), journal, grants })
+      assert.equal(committed.ok, true)
+
+      const preview3 = await executeAct(adapter.host, { ...actRequest(), journal, grants })
+      assert.equal(preview3.ok, true)
+      if (!preview3.ok || preview3.phase !== "preview") return
+      adapter.host.call = async (req) => {
+        if (req.method === "send_message") {
+          throw new RegisterError(refusal("PERMISSION_DENIED", "unmarked refusal", "Check access."))
+        }
+        return originalCall(req)
+      }
+      const unmarked = await executeAct(adapter.host, { ...commitRequest(preview3.preview.planId, demoGrant(privateKey, preview3.preview.planId, {}, "nw-adapter-4")), journal, grants })
+      assert.equal(unmarked.ok, false)
+      if (!unmarked.ok) {
+        assert.equal(unmarked.failure.code, "UNAVAILABLE")
+        assert.match(unmarked.failure.next, /Do not retry automatically/)
+      }
+      const unmarkedStatus = await executionStatus(adapter.host, { journal, installed: demoInstalled, action: "demo.messages.send", planId: preview3.preview.planId, consumer: DEMO_CONSUMER })
+      assert.ok(unmarkedStatus.ok && unmarkedStatus.status.state === "uncertain")
+    } finally {
+      journal.close()
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("claim returns PLAN_INVALID expired when an expired reservation was already marked failed (issue #241)", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "plugin-contract-claim-expired-"))
+  try {
+    let clock = 1_767_225_600_000
+    const journal = openExecutionJournal({ path: join(directory, "plans.sqlite"), now: () => clock, planTtlMs: 1000 })
+    try {
+      const binding = {
+        package: "@example/demo-plugin",
+        plugin: "demo",
+        manifest: `sha256:${"a".repeat(64)}`,
+        action: "demo.messages.send",
+        capability: "demo.send_message",
+        previewMethod: "plan_send",
+        commitMethod: "commit_a",
+        consumer: "consumer:demo",
+        account: "work",
+        principal: null,
+        effects: ["notify"] as const,
+        planId: "plan_1",
+        input: { step: 1 },
+        plan: { method: "commit_a", step: 1 },
+      }
+      assert.equal(journal.recordPlan(binding).ok, true)
+      clock += 600
+      const res1 = journal.reserve("plan_1", { ...binding, authority: {}, targets: {} })
+      assert.ok(res1.ok)
+      if (!res1.ok) return
+      clock += 600
+      const expiredReserve = journal.reserve("plan_1", { ...binding, authority: {}, targets: {} })
+      assert.equal(expiredReserve.ok, false)
+      if (!expiredReserve.ok) assert.equal(expiredReserve.code, "PLAN_INVALID")
+      const expiredClaim = journal.claim(res1.reservation, {})
+      assert.equal(expiredClaim.ok, false)
+      if (!expiredClaim.ok) {
+        assert.equal(expiredClaim.code, "PLAN_INVALID")
+        assert.match(expiredClaim.what, /expired/i)
+      }
+
+      const binding2 = { ...binding, planId: "plan_2", input: { step: 2 } }
+      assert.equal(journal.recordPlan(binding2).ok, true)
+      const res2 = journal.reserve("plan_2", { ...binding2, authority: {}, targets: {} })
+      assert.ok(res2.ok)
+      if (!res2.ok) return
+      const res2Claim = journal.claim(res2.reservation, {})
+      assert.ok(res2Claim.ok && res2Claim.kind === "executing")
+      if (!res2Claim.ok || res2Claim.kind !== "executing") return
+      assert.equal(journal.fail(res2Claim.claim, { code: "PERMISSION_DENIED", what: "outside org" }, { dispatched: false }).ok, true)
+      const failedClaim = journal.claim(res2.reservation, {})
+      assert.equal(failedClaim.ok, false)
+      if (!failedClaim.ok) assert.equal(failedClaim.code, "PLAN_USED")
     } finally {
       journal.close()
     }

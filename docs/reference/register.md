@@ -319,11 +319,13 @@ through the retention window. An in-flight or failed plan is `PLAN_USED`; an unc
 replaced automatically and stays `PLAN_USED` for further commits. A commit reserves the plan before its permission ask
 or grant check; a refusal before dispatch releases the reservation, and the handler's start consumes it. A stale
 reservation after restart fails without an effect; a started dispatch with no recorded completion becomes `uncertain`.
-Once dispatch started, a definitive failure option can never clear or downgrade the durable dispatched marker; the
-record is always `uncertain`. A post-dispatch contract refusal other than `UNAVAILABLE` returns its screened, bounded
-code, reason and next step; `UNAVAILABLE` and unknown post-dispatch errors return the reconciliation sentence followed by
-the screened, bounded reason and `RECONCILIATION_NEXT`. The persisted failure is redacted and bounded, and the plan is
-never retried automatically. If journal persistence itself
+Once dispatch started, a definitive `dispatched: false` option alone can never clear or downgrade the durable dispatched
+marker; the record is always `uncertain`. Only an explicit `nothingWritten: true` mark on the thrown refusal lets a
+dispatched call end as `failed` (with its own screened, bounded code, text and next step, and never a second run of the
+same plan id). Without that mark, a post-dispatch contract refusal other than `UNAVAILABLE` returns its screened,
+bounded code, reason and next step while marking the plan `uncertain`, and `UNAVAILABLE` and unknown post-dispatch
+errors return the reconciliation sentence followed by the screened, bounded reason and `RECONCILIATION_NEXT`. The
+persisted failure is redacted and bounded, and the plan is never retried automatically. If journal persistence itself
 throws while recording the result or failure, every door still returns that bounded reconciliation-only refusal without
 retry and leaves the durable dispatched marker for recovery; explicit revocation during the post-approval finalization
 recheck refuses before dispatch and releases the reservation. A grant for a commit must
@@ -484,7 +486,12 @@ Every failure reads `CODE: What happened. Next step: What to do.` (contract §12
 
 `register` maps a handler's own refusal (an error with `code`, `next` and `what`, or a `RegisterError`) to itself. A
 code the table does not hold is `UNAVAILABLE`. A sign-in failure must use `NEEDS_SIGN_IN`; an older transport's
-`AUTH_REQUIRED` is not a contract code and is reported as `UNAVAILABLE`.
+`AUTH_REQUIRED` is not a contract code and is reported as `UNAVAILABLE`. When a commit handler confirms that the service
+refused without writing anything, it passes `{ nothingWritten: true }` to `refusal(code, what, next, { nothingWritten: true })`
+(or sets `nothingWritten: true` on the thrown refusal or error). The caller receives the refusal's own code, redacted
+text and next step (including for `UNAVAILABLE`), the plan ends as `failed` instead of `uncertain`, the same plan id
+never runs a second time, and a new preview works. The mark is kept in memory only and never reaches the caller's answer,
+an event or the disk. Without it, a timeout, a broken connection or an unknown error remains `uncertain`.
 
 A `PERMISSION_DENIED` from the register's own gate is final, and its next step says so (P0-4). The register refuses a
 declined change, a change that cannot be asked about in this run, a denied method, a session deny and an RPC write with

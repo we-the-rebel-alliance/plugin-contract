@@ -3338,6 +3338,242 @@ describe("register: process-aware recovery and forced questions (decision 0091 b
       await rm(directory, { recursive: true, force: true })
     }
   })
+
+  test("a commit handler's marked nothingWritten refusal ends as failed, keeps its own text, scrubs secrets, and works with a host grant", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "plugin-contract-nw-register-"))
+    const path = join(directory, "execution.sqlite")
+    const journal = openExecutionJournal({ path })
+    try {
+      const planSecret = "secret-preview-token-1234"
+      let attempt = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      await h.register(
+        demo,
+        handlers({
+          plan_send: handler({
+            run: async () => ({ method: "send_message", secret: { token: planSecret } }),
+          }),
+          send_message: handler({
+            output: SENT,
+            run: async (_input, call) => {
+              attempt += 1
+              if (attempt === 1) {
+                throw new RegisterError(
+                  refusal("PERMISSION_DENIED", `external share needs confirmation (${(call.secret as { token: string }).token})`, "Confirm with the person and pass external: true.", {
+                    nothingWritten: true,
+                  }),
+                )
+              }
+              if (attempt === 2) {
+                throw new RegisterError(refusal("UNAVAILABLE", "service refused before writing", "Change the request and preview again.", { nothingWritten: true }))
+              }
+              if (attempt === 3) {
+                throw new RegisterError(refusal("PERMISSION_DENIED", "unmarked refusal", "Check access."))
+              }
+              return { sent: true }
+            },
+          }),
+        }),
+        { execution: { journal } },
+      )
+      const statusOf = (planId: string) =>
+        journal.status(planId, { ...demoBinding, principal: null })
+
+      const firstPlan = ((await h.tools.get("demo_plan_send")!.tool.execute({}, context())).output as { planId: string }).planId
+      await assert.rejects(
+        () => h.tools.get("demo_send_message")!.tool.execute({ planId: firstPlan }, context()),
+        (error: unknown) => {
+          const text = error instanceof Error ? error.message : String(error)
+          assert.match(text, /^PERMISSION_DENIED: external share needs confirmation \(redacted\)\. Next step: Confirm with the person and pass external: true\.$/)
+          assert.equal(text.includes(planSecret), false)
+          assert.equal(text.includes("nothingWritten"), false)
+          assert.equal(Object.hasOwn(error as object, "nothingWritten"), false)
+          return true
+        },
+      )
+      const firstStatus = statusOf(firstPlan)
+      assert.ok(firstStatus.ok && firstStatus.status.state === "failed")
+      assert.equal(firstStatus.status.failure?.code, "PERMISSION_DENIED")
+      assert.equal(firstStatus.status.failure?.reason.includes(planSecret), false)
+      await assert.rejects(
+        () => h.tools.get("demo_send_message")!.tool.execute({ planId: firstPlan }, context()),
+        /PLAN_USED:/,
+      )
+      assert.equal(attempt, 1, "the same plan id never runs a second time")
+
+      const secondPlan = ((await h.tools.get("demo_plan_send")!.tool.execute({}, context())).output as { planId: string }).planId
+      await assert.rejects(
+        () => h.tools.get("demo_send_message")!.tool.execute({ planId: secondPlan }, context()),
+        /^Error: UNAVAILABLE: service refused before writing\. Next step: Change the request and preview again\.$|UNAVAILABLE: service refused before writing\. Next step: Change the request and preview again\.$/,
+      )
+      const secondStatus = statusOf(secondPlan)
+      assert.ok(secondStatus.ok && secondStatus.status.state === "failed")
+
+      const thirdPlan = ((await h.tools.get("demo_plan_send")!.tool.execute({}, context())).output as { planId: string }).planId
+      await assert.rejects(
+        () => h.tools.get("demo_send_message")!.tool.execute({ planId: thirdPlan }, context()),
+        /PERMISSION_DENIED: unmarked refusal/,
+      )
+      const thirdStatus = statusOf(thirdPlan)
+      assert.ok(thirdStatus.ok && thirdStatus.status.state === "uncertain", "an unmarked error stays uncertain")
+
+      const fourthPlan = ((await h.tools.get("demo_plan_send")!.tool.execute({}, context())).output as { planId: string }).planId
+      const committed = await h.tools.get("demo_send_message")!.tool.execute({ planId: fourthPlan }, context())
+      assert.deepEqual(committed.output, { sent: true })
+
+      const db = new DatabaseSync(path)
+      try {
+        const rows = db.prepare("SELECT failure_json FROM executions WHERE failure_json IS NOT NULL").all() as { failure_json: string }[]
+        for (const row of rows) assert.equal(row.failure_json.includes("nothingWritten"), false)
+      } finally {
+        db.close()
+      }
+    } finally {
+      journal.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("a host-granted commit with nothingWritten: true ends as failed, never reruns the plan, and lets a new preview work", async () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519")
+    const directory = await mkdtemp(join(tmpdir(), "plugin-contract-nw-grant-"))
+    const nowSec = 1_800_000_000
+    const clock = nowSec * 1000
+    const journal = openExecutionJournal({ path: join(directory, "grant.sqlite"), now: () => clock })
+    try {
+      let runs = 0
+      const hostAuth = {
+        operationId: "op:nw-grant",
+        package: "demo",
+        principal: { actor: { kind: "person" as const, id: "person:ana" }, onBehalfOf: null },
+        credential: "credential:default",
+        policyVersion: "policy:1",
+        authority: { grantRev: 1 },
+        authorityExpiresAt: clock + 600_000,
+        targets: { message: "msg-1" },
+      }
+      const h = makeHarness({
+        journal,
+        authenticateInvocation: (req) => ({ sessionID: req.claimedSessionID ?? "ses_1", agent: "build", consumer: req.claimedConsumer ?? "build", messageID: "msg_1" }),
+        hostExecution: {
+          journal,
+          authorize: async (req) => ({ ...hostAuth, operationId: req.phase === "preview" ? "op:nw-preview" : "op:nw-commit" }),
+        },
+      })
+      await h.register(
+        demo,
+        handlers({
+          send_message: handler({
+            output: SENT,
+            run: async () => {
+              runs += 1
+              if (runs === 1) {
+                throw new RegisterError(refusal("PERMISSION_DENIED", "external share needs confirmation", "Confirm external: true.", { nothingWritten: true }))
+              }
+              return { sent: true }
+            },
+          }),
+        }),
+        {
+          execution: { journal },
+          grant: { keys: { keys: { host_1: publicKey } }, audience: "demo", now: () => nowSec },
+        },
+      )
+      const sign = (planId: string, jti: string) =>
+        signGrant({
+          key: privateKey,
+          kid: "host_1",
+          audience: "demo",
+          consumer: "build",
+          capability: "demo.send_message",
+          account: "default",
+          act: "demo.messages.send",
+          input: { planId },
+          manifest: manifestHash(demo),
+          iat: nowSec,
+          exp: nowSec + 60,
+          jti,
+          cfm: true,
+        })
+      const preview = await h.tools.get("demo_plan_send")!.tool.execute({}, context())
+      const planId = (preview.output as { planId: string }).planId
+      await assert.rejects(
+        () => h.rpc.call("demo", "send_message", { sessionID: "s1", consumer: "build", input: { planId }, grant: sign(planId, "jti-nw-1") }),
+        /PERMISSION_DENIED: external share needs confirmation\. Next step: Confirm external: true\./,
+      )
+      const status = journal.status(planId, {
+        package: "demo",
+        plugin: "demo",
+        manifest: manifestHash(demo),
+        action: "demo.messages.send",
+        capability: "demo.send_message",
+        previewMethod: "plan_send",
+        commitMethod: "send_message",
+        consumer: "build",
+        account: "default",
+        principal: { actor: { kind: "person", id: "person:ana" }, onBehalfOf: null },
+        credential: "credential:default",
+        policyVersion: "policy:1",
+        authority: { grantRev: 1 },
+        authorityExpiresAt: clock + 600_000,
+        targets: { message: "msg-1" },
+        effects: ["notify"],
+      })
+      assert.ok(status.ok && status.status.state === "failed")
+      await assert.rejects(
+        () => h.rpc.call("demo", "send_message", { sessionID: "s1", consumer: "build", input: { planId }, grant: sign(planId, "jti-nw-2") }),
+        /PLAN_USED:/,
+      )
+      assert.equal(runs, 1)
+
+      const preview2 = await h.tools.get("demo_plan_send")!.tool.execute({}, context())
+      const planId2 = (preview2.output as { planId: string }).planId
+      const ok = await h.rpc.call("demo", "send_message", { sessionID: "s1", consumer: "build", input: { planId: planId2 }, grant: sign(planId2, "jti-nw-3") })
+      assert.deepEqual(ok, { sent: true })
+    } finally {
+      journal.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("plan secrets follow the journal's clock rather than Date.now()", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "plugin-contract-plan-secret-clock-"))
+    let clock = 1_700_000_000_000
+    const journal = openExecutionJournal({ path: join(directory, "clock.sqlite"), now: () => clock, planTtlMs: 5_000 })
+    try {
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      await h.register(
+        demo,
+        handlers({
+          plan_send: handler({
+            run: async () => ({ method: "send_message", secret: { apiKey: "plan-secret-clock-check" } }),
+          }),
+          send_message: handler({
+            output: SENT,
+            run: async (_input, call) => {
+              assert.deepEqual(call.secret, { apiKey: "plan-secret-clock-check" })
+              return { sent: true }
+            },
+          }),
+        }),
+        { execution: { journal } },
+      )
+      const first = ((await h.tools.get("demo_plan_send")!.tool.execute({}, context())).output as { planId: string }).planId
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      const done = await h.tools.get("demo_send_message")!.tool.execute({ planId: first }, context())
+      assert.deepEqual(done.output, { sent: true })
+
+      const second = ((await h.tools.get("demo_plan_send")!.tool.execute({}, context())).output as { planId: string }).planId
+      clock += 6_000
+      await assert.rejects(
+        () => h.tools.get("demo_send_message")!.tool.execute({ planId: second }, context()),
+        /PLAN_INVALID:.*expired/i,
+      )
+    } finally {
+      journal.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 })
 
 const demoBinding = {

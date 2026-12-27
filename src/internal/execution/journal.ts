@@ -376,6 +376,8 @@ export type NewDirectExecution = Omit<ExecutionBinding, "operationId"> & {
 export interface ExecutionJournal {
   readonly path: string
   readonly workerId: string
+  /** The journal's clock in epoch milliseconds, when provided. */
+  readonly now?: (() => number) | undefined
   /** The durable single-use grant ledger, as the `grant` module's `GrantStore`. */
   readonly grantStore: GrantStore
   recordPlan(record: NewExecutionPlan): ExecutionRecordOutcome
@@ -396,7 +398,7 @@ export interface ExecutionJournal {
   measurementRequest(claim: ExecutionClaim, phase?: "preflight" | "result"): { readonly ok: true; readonly request: HostMeasurementRequest } | ExecutionRefusal
   beginDispatch(claim: ExecutionClaim, options?: { readonly measurementAvailable?: boolean | undefined }): ExecutionOk
   complete(claim: ExecutionClaim, result: unknown, options?: { readonly measurement?: unknown }): ExecutionOk
-  fail(claim: ExecutionClaim, error: { readonly code?: string | undefined; readonly what?: string | undefined; readonly next?: string | undefined }, options: { readonly dispatched: boolean }): ExecutionOk
+  fail(claim: ExecutionClaim, error: { readonly code?: string | undefined; readonly what?: string | undefined; readonly next?: string | undefined }, options: { readonly dispatched: boolean; readonly nothingWritten?: boolean | undefined }): ExecutionOk
   beginDirect(record: NewDirectExecution): ExecutionClaimOutcome
   /** Consume one grant jti without a plan record; for `verifyGrant`'s `GrantStore` contract. */
   consumeGrant(claims: GrantClaims): boolean
@@ -1232,6 +1234,11 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
     db.prepare("UPDATE executions SET state = 'failed', claimant = NULL, dispatched = 0, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?")
       .run(failureJson(error, at), at, row.plan_id)
   }
+  const isExpiredFailure = (row: Row): boolean => {
+    if (row.state !== "failed") return false
+    const failureInfo = failureOfRow(row)
+    return failureInfo?.code === "PLAN_INVALID" && /expired/i.test(failureInfo.reason)
+  }
   const markUncertain = (row: Row, at: number, error: { readonly code?: string | undefined; readonly what?: string | undefined; readonly next?: string | undefined }): void => {
     db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, plan_json = NULL, plan_bytes = 0, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?")
       .run(failureJson(error, at), at, row.plan_id)
@@ -1259,6 +1266,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
   const journal: ExecutionJournal = {
     path,
     workerId,
+    now,
     grantStore: {
       async consume(claims: GrantClaims) {
         return journal.consumeGrant(claims)
@@ -1390,8 +1398,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         if (row.state === "executing") return refuse("PLAN_USED", `the plan '${planId}' is already executing; do not retry or replace it automatically`, RECONCILIATION_NEXT)
         if (row.state === "uncertain") return refuse("PLAN_USED", `the plan '${planId}' has an uncertain outcome; do not retry or replace it automatically`, RECONCILIATION_NEXT)
         if (row.state === "failed") {
-          const failureInfo = failureOfRow(row)
-          if (failureInfo?.code === "PLAN_INVALID" && /expired/i.test(failureInfo.reason)) return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.")
+          if (isExpiredFailure(row)) return refuse("PLAN_INVALID", `the plan '${planId}' expired`, "Plan again and commit with the new planId.")
           return refuse("PLAN_USED", `the plan '${planId}' failed before completion`, "Plan again to make a new one; this plan never executes.")
         }
         if (row.state === "succeeded") {
@@ -1475,6 +1482,9 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         const storedBounds = spendBoundsOfRow(row, { signedGrant: grant !== undefined })
         if (!storedBounds.ok) return storedBounds
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
+          if (isExpiredFailure(row)) {
+            return refuse("PLAN_INVALID", `the plan '${reservation.planId}' expired`, "Plan again and commit with the new planId.")
+          }
           return refuse("PLAN_USED", `the reservation for '${reservation.planId}' is stale or fenced`, "Plan again; an abandoned reservation never dispatches.")
         }
         if (bindingExpired(row, at) || row.expires_at <= at) {
@@ -1643,9 +1653,10 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         if (row.state !== "executing" || row.claimant !== claim.claimant || row.claim_epoch !== claim.epoch) {
           return refuse("PLAN_USED", `the claim for '${claim.planId}' was already fenced`, "The stored outcome is authoritative; use an authorised status lookup.")
         }
-        // The durable dispatched marker dominates any contradictory caller option: once dispatch began the outcome
-        // cannot be recorded as a definitive failure or cleared.
-        if (row.dispatched === 1 || options.dispatched) markUncertain(row, at, error)
+        // An explicit nothingWritten confirmation allows a dispatched call to end as failed; otherwise the durable
+        // dispatched marker dominates any contradictory dispatched: false option.
+        if (options.nothingWritten === true && !options.dispatched) markFailed(row, at, error)
+        else if (row.dispatched === 1 || options.dispatched) markUncertain(row, at, error)
         else markFailed(row, at, error)
         removedContent = true
         return { ok: true as const }
