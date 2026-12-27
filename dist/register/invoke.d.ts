@@ -30,6 +30,8 @@ export interface CallEnvironment {
     readonly hash: string;
     readonly entries: readonly MethodEntry[];
     readonly accounts: readonly AccountProfile[];
+    /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
+    readonly getAccounts?: (() => readonly AccountProfile[]) | undefined;
     /** The durable execution journal: plans, single-use grant consumption and outcomes survive a restart. */
     readonly execution: ExecutionJournal;
     /** The package name the execution binding records (the grant audience when wired). */
@@ -82,7 +84,7 @@ export declare function prepare(manifest: Manifest, handlers: HandlerTable, acco
     readonly value: unknown;
     readonly expiresAt: number;
     readonly timer?: ReturnType<typeof setTimeout> | undefined;
-}>): CallEnvironment;
+}>, getAccounts?: CallEnvironment["getAccounts"]): CallEnvironment;
 /** The scope key a fresh ask shares with the permission evaluate hook, independent of Code Mode's rewritten source id. */
 export declare function freshAskScopeKey(sessionID: string, action: string, resources: readonly string[]): string;
 /** Hold one fresh-ask scope; concurrent calls sharing the key keep it active until every holder releases it. */

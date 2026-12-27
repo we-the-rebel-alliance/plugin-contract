@@ -24,6 +24,7 @@ const FAILED = {
   properties: {
     code: { type: "string" },
     next: { type: "string" },
+    retryAfterSec: { type: "number", minimum: 0 },
     account: { type: "string", minLength: 1 },
     shortfall: {
       type: "object",
@@ -55,7 +56,17 @@ export interface RpcCallContext {
   readonly tracestate?: string | undefined
   readonly _meta?: Readonly<Record<string, unknown>> | undefined
   readonly headers?: Readonly<Record<string, string | undefined>> | Headers | undefined
-  error(type: "failed", message: string, data: { readonly code: string; readonly next: string }): unknown
+  error(
+    type: "failed",
+    message: string,
+    data: {
+      readonly code: string
+      readonly next: string
+      readonly account?: string | undefined
+      readonly shortfall?: unknown
+      readonly retryAfterSec?: number | undefined
+    },
+  ): unknown
 }
 
 export interface RpcContext {
@@ -490,6 +501,7 @@ async function invoke(
     return rpc.error("failed", failure.message, {
       code: failure.code,
       next: failure.next,
+      ...(failure.retryAfterSec === undefined ? {} : { retryAfterSec: failure.retryAfterSec }),
       ...(failure.account === undefined ? {} : { account: failure.account }),
       ...(failure.shortfall === undefined ? {} : { shortfall: failure.shortfall }),
     })

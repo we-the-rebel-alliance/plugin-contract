@@ -140,6 +140,8 @@ export interface RegisterWiring {
   readonly localMachine?: boolean | undefined
   /** Per-call vendor MCP tool classifier, also accepted inside `mcpGuard`. */
   readonly classifyMcpCall?: McpCallClassifier | undefined
+  /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
+  readonly getAccounts?: (() => readonly AccountProfile[]) | undefined
 }
 
 /** The live registration: the bus over it, and disposing it removes the tools, the RPC id and the rules. */
@@ -341,6 +343,7 @@ async function registerWithCapability(
       hostCapability?.authenticateInvocation,
       localMachine,
       planSecrets,
+      wiring.getAccounts,
     )
     // The RPC registration comes first: the bus wraps its events emitter, and every door reads the one writer. The
     // reader is filled before `register` returns, and no door can run before `setup` returns.
@@ -357,6 +360,7 @@ async function registerWithCapability(
           accessLevel: access.level,
           localMachine,
           ...(classifyMcpCall === undefined ? {} : { classifyMcpCall }),
+          ...(wiring.getAccounts === undefined ? {} : { getAccounts: wiring.getAccounts }),
         })
         return {
           name,

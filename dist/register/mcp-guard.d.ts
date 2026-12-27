@@ -82,6 +82,8 @@ export interface McpGuardOptions {
     readonly accessLevel: AccessLevel;
     readonly localMachine: boolean;
     readonly classifyMcpCall?: McpCallClassifier | undefined;
+    /** Optional live account list reader so dynamically added MCP accounts are guarded without a plugin restart. */
+    readonly getAccounts?: (() => readonly AccountProfile[]) | undefined;
 }
 /** The scope key shared by the forced question map and the evaluate hook. */
 export declare function forcedScopeOf(sessionID: string | undefined, action: string, resources?: readonly string[]): string;

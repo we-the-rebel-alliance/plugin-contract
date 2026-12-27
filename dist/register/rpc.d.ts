@@ -19,6 +19,9 @@ export interface RpcCallContext {
     error(type: "failed", message: string, data: {
         readonly code: string;
         readonly next: string;
+        readonly account?: string | undefined;
+        readonly shortfall?: unknown;
+        readonly retryAfterSec?: number | undefined;
     }): unknown;
 }
 export interface RpcContext {

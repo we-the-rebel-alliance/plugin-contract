@@ -24,6 +24,8 @@ export interface Refusal {
   readonly account?: string | undefined
   /** On `SCOPE_MISSING`: what the account lacks, and what allows it. */
   readonly shortfall?: Shortfall | undefined
+  /** When to try again, in seconds (e.g. on `RATE_LIMITED`). */
+  readonly retryAfterSec?: number | undefined
 }
 
 /** A refusal a handler may throw; the register reads its `refusal`. */
@@ -37,12 +39,21 @@ export class RegisterError extends Error {
   }
 }
 
-/** What a refusal carries beside its sentence: an account and a shortfall only on `SCOPE_MISSING` (contract §12). */
-function carried(code: ErrorCode, details: Pick<Refusal, "account" | "shortfall">): Pick<Refusal, "account" | "shortfall"> {
-  if (code !== "SCOPE_MISSING") return {}
+function validRetryAfterSec(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? (value === 0 ? 0 : value) : undefined
+}
+
+/**
+ * What a refusal carries beside its sentence: an account and a shortfall only on `SCOPE_MISSING` (contract §12), and
+ * a valid non-negative `retryAfterSec` when supplied.
+ */
+function carried(code: ErrorCode, details: Pick<Refusal, "account" | "shortfall" | "retryAfterSec">): Pick<Refusal, "account" | "shortfall" | "retryAfterSec"> {
+  const retryAfterSec = validRetryAfterSec(details.retryAfterSec)
+  const retry = retryAfterSec === undefined ? {} : { retryAfterSec }
+  if (code !== "SCOPE_MISSING") return retry
   const account = typeof details.account === "string" && details.account !== "" ? details.account : undefined
   const shortfall = shortfallOf(details.shortfall)
-  return { ...(account === undefined ? {} : { account }), ...(shortfall === undefined ? {} : { shortfall }) }
+  return { ...(account === undefined ? {} : { account }), ...(shortfall === undefined ? {} : { shortfall }), ...retry }
 }
 
 /**
@@ -58,7 +69,7 @@ export const DECLINED_NEXT_STEP =
 
 const NOTHING_WRITTEN = Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten")
 
-type RefusalDetails = Pick<Refusal, "account" | "shortfall"> & {
+type RefusalDetails = Pick<Refusal, "account" | "shortfall" | "retryAfterSec"> & {
   /** Mark a refusal from a handler that confirms nothing was written at the service. */
   readonly nothingWritten?: boolean | undefined
 }
@@ -106,12 +117,23 @@ export function refusalOf(error: unknown): Refusal | undefined {
     const own = error.refusal
     const ownRecord = own as unknown as Record<string, unknown>
     const errRecord = error as unknown as Record<string, unknown>
-    if (errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) {
-      if (isNothingWritten(own) && ownRecord["nothingWritten"] === undefined) return own
+    const ownRetry = validRetryAfterSec(own.retryAfterSec)
+    const ownRetryChanged =
+      own.retryAfterSec !== undefined && (ownRetry === undefined || !Object.is(own.retryAfterSec, ownRetry))
+    const extraRetry = validRetryAfterSec(errRecord["retryAfterSec"])
+    const needsNothingWritten =
+      errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true || isNothingWritten(own)
+    const needsRebuild =
+      ownRetryChanged ||
+      (extraRetry !== undefined && ownRetry === undefined) ||
+      ((errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) && !isNothingWritten(own))
+    if (needsRebuild) {
+      const retryAfterSec = ownRetry ?? extraRetry
       return refusal(own.code, own.what, own.next, {
         ...(own.account === undefined ? {} : { account: own.account }),
         ...(own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
-        nothingWritten: true,
+        ...(retryAfterSec === undefined ? {} : { retryAfterSec }),
+        ...(needsNothingWritten ? { nothingWritten: true } : {}),
       })
     }
     return own
@@ -133,6 +155,10 @@ export function refusalOf(error: unknown): Refusal | undefined {
   // A SCOPE_MISSING refusal carries its account and shortfall beside the sentence, in the thrown error's data.
   const account = typeof data["account"] === "string" ? data["account"] : typeof record["account"] === "string" ? record["account"] : undefined
   const shortfall = shortfallOf(data["shortfall"] ?? record["shortfall"])
+  const retryAfterSec =
+    validRetryAfterSec(record["retryAfterSec"]) ??
+    validRetryAfterSec(data["retryAfterSec"]) ??
+    validRetryAfterSec(nestedRefusal?.["retryAfterSec"])
   const nothingWritten =
     record["nothingWritten"] === true ||
     data["nothingWritten"] === true ||
@@ -142,6 +168,7 @@ export function refusalOf(error: unknown): Refusal | undefined {
   return refusal(code, redactReason(what), redactReason(step), {
     ...(account === undefined ? {} : { account }),
     ...(shortfall === undefined ? {} : { shortfall }),
+    ...(retryAfterSec === undefined ? {} : { retryAfterSec }),
     ...(nothingWritten ? { nothingWritten: true } : {}),
   })
 }
@@ -193,11 +220,20 @@ export function withFrictionNudge(target: Refusal, options: { readonly hostOffer
   const trimmedNext = target.next.trimEnd()
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". "
   const next = `${trimmedNext}${separator}${nudge}`
+  const retryAfterSec = validRetryAfterSec(target.retryAfterSec)
+  const nothingWritten = isNothingWritten(target)
   const updated = refusal(
     target.code,
     target.what,
     next,
-    target.account === undefined && target.shortfall === undefined ? {} : { account: target.account, shortfall: target.shortfall },
+    target.account === undefined && target.shortfall === undefined && retryAfterSec === undefined && !nothingWritten
+      ? {}
+      : {
+          ...(target.account === undefined ? {} : { account: target.account }),
+          ...(target.shortfall === undefined ? {} : { shortfall: target.shortfall }),
+          ...(retryAfterSec === undefined ? {} : { retryAfterSec }),
+          ...(nothingWritten ? { nothingWritten: true } : {}),
+        },
   )
   const problem = inputProblems.get(target)
   if (problem !== undefined) inputProblems.set(updated, problem)

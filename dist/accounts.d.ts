@@ -16,7 +16,9 @@
 export type { SignInBrand } from "./accounts/brand.js";
 export { signInPage } from "./accounts/sign-in-page.js";
 export type { SignInPageInput } from "./accounts/sign-in-page.js";
-export { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, isAlias } from "./accounts/alias.js";
+export { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, generateAccountAlias, isAlias } from "./accounts/alias.js";
+export { ACCOUNTS_ADD_SCHEMA, ACCOUNTS_REMOVE_SCHEMA, DYNAMIC_ACCOUNTS_STORAGE_KEY, createDynamicAccountsManager, loadDynamicAccounts, } from "./accounts/dynamic.js";
+export type { AccountStorage, DynamicAccountAddInput, DynamicAccountAddOutput, DynamicAccountEntry, DynamicAccountErrorCode, DynamicAccountRecord, DynamicAccountRemoveInput, DynamicAccountRemoveOutput, DynamicAccountResult, DynamicAccountsContext, DynamicAccountsManager, DynamicAccountsRequest, LoadDynamicAccountsOptions, LoadedDynamicAccounts, } from "./accounts/dynamic.js";
 export { accountLabel, accountName } from "./accounts/names.js";
 export { accountsOf, hasAccount, localIdentity } from "./accounts/profiles.js";
 export type { AccountProfile, AccountsPlan } from "./accounts/profiles.js";
@@ -30,3 +32,7 @@ export { createAccountTelemetry } from "./accounts/telemetry.js";
 export type { AccountEventType, AccountTelemetry, AccountTelemetryTrace, AccountTelemetryWiring } from "./accounts/telemetry.js";
 export { resolveCredential } from "./credentials.js";
 export type { AccountCredentialValue, CredentialSource } from "./credentials.js";
+export { OAUTH_CLIENT_OPTIONS_SCHEMA, oauthClientOptions, openCodeOAuthConfig } from "./accounts/oauth.js";
+export type { OAuthClientConfig, OAuthClientOptions } from "./accounts/oauth.js";
+export { createQuietSurface, hasConnectedAccount } from "./accounts/quiet.js";
+export type { QuietSurface, QuietSurfaceOptions } from "./accounts/quiet.js";

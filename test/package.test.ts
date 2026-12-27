@@ -7,16 +7,17 @@ import { validator } from "../src/internal/validator.ts"
 import * as z from "zod"
 
 describe("the package", () => {
-  test("is @we-the-rebel-alliance/plugin-contract at 0.0.0-beta.3, and exports outputs, credentials, presentation and service", () => {
+  test("is @we-the-rebel-alliance/plugin-contract at 0.0.0-beta.4, and exports outputs, credentials, presentation, service and host-work", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
     assert.equal(pkg.name, "@we-the-rebel-alliance/plugin-contract")
-    assert.equal(pkg.version, "0.0.0-beta.3")
+    assert.equal(pkg.version, "0.0.0-beta.4")
     assert.equal(pkg.repository.url, "git+https://github.com/we-the-rebel-alliance/plugin-contract.git")
     assert.deepEqual(pkg.exports["./outputs"], { types: "./dist/outputs.d.ts", default: "./dist/outputs.js" })
     assert.deepEqual(pkg.exports["./catalog"], { types: "./dist/catalog.d.ts", default: "./dist/catalog.js" })
     assert.deepEqual(pkg.exports["./credentials"], { types: "./dist/credentials.d.ts", default: "./dist/credentials.js" })
     assert.deepEqual(pkg.exports["./presentation"], { types: "./dist/presentation.d.ts", default: "./dist/presentation.js" })
     assert.deepEqual(pkg.exports["./service"], { types: "./dist/service.d.ts", default: "./dist/service.js" })
+    assert.deepEqual(pkg.exports["./host-work"], { types: "./dist/host-work.d.ts", default: "./dist/host-work.js" })
     assert.equal(pkg.exports["./registry"], undefined)
     assert.equal(pkg.exports["./list"], undefined)
     assert.equal(pkg.exports["./broker-client"], undefined)

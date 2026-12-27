@@ -71,22 +71,27 @@ function profileSchema(manifest: Manifest): Record<string, unknown> | undefined 
 }
 
 /** The profile's problems against the plugin's schema, with the options path. */
-function profileProblems(schema: unknown, profile: Readonly<Record<string, unknown>>, alias: string): string[] {
-  if (schema === undefined) return [`options.accounts.${alias}: the manifest declares no profile schema`]
+function profileProblems(schema: unknown, profile: Readonly<Record<string, unknown>>, alias: string, prefix = `options.accounts.${alias}`): string[] {
+  if (schema === undefined) return [`${prefix}: the manifest declares no profile schema`]
   let validator: z.ZodType
   try {
     validator = z.fromJSONSchema(schema as never)
   } catch {
-    return [`options.accounts.${alias}: the manifest's profile schema is not a JSON Schema this package can check`]
+    return [`${prefix}: the manifest's profile schema is not a JSON Schema this package can check`]
   }
   const result = validator.safeParse(profile)
   if (result.success) return []
   return result.error.issues.flatMap((issue) => {
     if (issue.code === "unrecognized_keys") {
-      return issue.keys.map((key) => `options.accounts.${alias}.${[...issue.path, key].join(".")}: is not a profile field the plugin declares`)
+      return issue.keys.map((key) => `${prefix}.${[...issue.path, key].join(".")}: is not a profile field the plugin declares`)
     }
-    return [`options.accounts.${alias}${issue.path.length === 0 ? "" : `.${issue.path.join(".")}`}: ${issue.message}`]
+    return [`${prefix}${issue.path.length === 0 ? "" : `.${issue.path.join(".")}`}: ${issue.message}`]
   })
+}
+
+/** Validate one dynamic account profile against the manifest's profile schema. */
+export function validateAccountProfile(manifest: Manifest, profile: Readonly<Record<string, unknown>>, alias: string, prefix?: string): string[] {
+  return profileProblems(profileSchema(manifest), profile, alias, prefix)
 }
 
 /**

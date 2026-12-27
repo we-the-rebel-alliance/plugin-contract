@@ -418,6 +418,16 @@ describe("errors", () => {
     expect(errorCodeOf("AUTH_REQUIRED")).toBeUndefined()
     expect(parseSourceError(new Error("ACCOUNT_UNKNOWN: there is no account 'work'. Next step: Pass a known account."))?.canonical).toBe("ACCOUNT_UNKNOWN")
     expect(new SourceError({ code: "RATE_LIMITED", what: "x", next: "Wait.", retryAfterSec: 60 }).retryAfterSec).toBe(60)
+    expect(parseSourceError(new SourceError({ code: "RATE_LIMITED", what: "slow down", next: "Wait.", retryAfterSec: 60 }))).toEqual({
+      code: "RATE_LIMITED",
+      canonical: "RATE_LIMITED",
+      what: "slow down",
+      next: "Wait.",
+      retryAfterSec: 60,
+    })
+    expect(parseSourceError(Object.assign(new Error("RATE_LIMITED: slow down. Next step: Wait."), { data: { retryAfterSec: 12 } }))?.retryAfterSec).toBe(12)
+    expect(parseSourceError(Object.assign(new Error("RATE_LIMITED: slow down. Next step: Wait."), { retryAfterSec: -1 }))?.retryAfterSec).toBeUndefined()
+    expect(parseSourceError(new SourceError({ code: "RATE_LIMITED", what: "slow", next: "Wait.", retryAfterSec: Number.NaN }))?.retryAfterSec).toBeUndefined()
   })
 })
 

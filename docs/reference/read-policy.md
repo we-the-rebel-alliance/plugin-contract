@@ -96,13 +96,17 @@ bindings through `compileReadPolicySource`; all of those fields are bound to the
   supplies a principal, tenant, grant revision, destination or identity. Each authority checkpoint uses fresh host
   time for expiry, even when the host clock is absent and a stale request timestamp exists. The current evidence must
   match the preflight plan exactly, including package, manifest and consent hashes, grant id and revision, account,
-  credential, verified identity context, capabilities and exact `authorisedParams` proof. Revoked, disabled, expired,
-  narrowed or destination-changed authority refuses. If proof is unavailable the affected route is disabled. A plan
+  owner id when present, credential, verified identity context, capabilities and exact `authorisedParams` proof.
+  Revoked, disabled, expired, narrowed or destination-changed authority refuses; an `ownerId` mismatch (or one side
+  supplying `ownerId` without the other) refuses with `ACCOUNT_MISMATCH`. If proof is unavailable the affected route
+  is disabled. A plan
   whose stored fields no longer match its digest, cache key or cursor binding is refused before use.
 - **Cache and cursor binding.** Cache keys partition by binding, canonical selection, resolved request, pick,
   authenticated cost authority, verified identity and viewer. Cursor records bind the opaque plugin cursor to the
-  binding id and revision, consent hash, manifest and package hashes, canonical selection, tenant, destination, account
-  and credential, verified identity context where present and feed parameters. Foreign, stale or expired cursors refuse
+  binding id and revision, consent hash, manifest and package hashes, canonical selection, tenant, destination, account,
+  optional `ownerId` and credential, verified identity context where present and feed parameters. Existing v1 records
+  without `ownerId` on either side remain accepted; a missing or mismatched `ownerId` refuses with `CURSOR_INVALID`.
+  Foreign, stale or expired cursors refuse
   with an explicit restart next step. A cursor commit requires an explicit compare-and-swap on the read's actual cursor
   and prior record: the expected prior cursor and prior record must match `plan.feed.cursor` exactly, including null
   for a first read. An omitted expectation, omitted prior record, missing or unexpected prior record or changed cursor

@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
 import {
   DECLINED_NEXT_STEP,
   PLAN_MAX_BYTES,
@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-KK3IGSV2.js";
+} from "./chunks/chunk-BQB2HXSX.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-US2W54CZ.js";
+} from "./chunks/chunk-JNRBDXZN.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,23 +34,23 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-X32MFXKI.js";
+} from "./chunks/chunk-FV4ULSRU.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-HNHKGJFX.js";
-import "./chunks/chunk-BO5IJ6DY.js";
-import "./chunks/chunk-PPTFF7FJ.js";
-import "./chunks/chunk-PQIOWKCY.js";
+} from "./chunks/chunk-7PWPESDA.js";
+import "./chunks/chunk-N7ZC43DH.js";
+import "./chunks/chunk-PCRJFMNJ.js";
+import "./chunks/chunk-6K6SAL2H.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-4HVQOCX6.js";
-import "./chunks/chunk-2ZPHTZPO.js";
+} from "./chunks/chunk-YKCWHMAO.js";
+import "./chunks/chunk-T5YSUEKI.js";
 import {
   applyAccess,
   evaluate,
   unguardedAgents
-} from "./chunks/chunk-IFBY2TBY.js";
+} from "./chunks/chunk-UJSFHF5V.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -68,30 +68,41 @@ import {
   resolveAccount,
   serverOf,
   toolAction
-} from "./chunks/chunk-MEXJPRED.js";
+} from "./chunks/chunk-MMAMJ6CG.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-J3HS4SWA.js";
+} from "./chunks/chunk-TONJ2WZD.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-647MOLW4.js";
-import "./chunks/chunk-EOWEDH3E.js";
+} from "./chunks/chunk-JCDYFWGY.js";
+import "./chunks/chunk-GDKL7YLL.js";
+import "./chunks/chunk-P5LNAT5C.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-OOE5BMZ2.js";
+} from "./chunks/chunk-R66UZ7MP.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-KFRO6QMO.js";
-import "./chunks/chunk-UEUGWN5L.js";
-import "./chunks/chunk-EEMZU3TA.js";
+} from "./chunks/chunk-VVU2WZ4S.js";
+import "./chunks/chunk-CKZQ7I6F.js";
+import "./chunks/chunk-YLYWFJEX.js";
+import {
+  METHOD_CLASSES,
+  hostInRange
+} from "./chunks/chunk-K7YLYWAI.js";
+import {
+  SECRET_SCAN_LIMIT,
+  boundedSecretKinds,
+  secretKinds
+} from "./chunks/chunk-YXJ5LHIM.js";
+import "./chunks/chunk-JKL7W3AY.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -99,11 +110,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-KRVQZ75B.js";
+} from "./chunks/chunk-D6JUMAGF.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-465AIM7J.js";
-import "./chunks/chunk-PIETNHOO.js";
+} from "./chunks/chunk-VJGF2H4N.js";
 import {
   array,
   literal,
@@ -111,18 +121,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-BN5BMOGI.js";
-import {
-  METHOD_CLASSES,
-  hostInRange
-} from "./chunks/chunk-3R2R42SD.js";
-import {
-  SECRET_SCAN_LIMIT,
-  boundedSecretKinds,
-  secretKinds
-} from "./chunks/chunk-ETEMOAFC.js";
-import "./chunks/chunk-GQ4E253R.js";
-import "./chunks/chunk-RDVGWKTA.js";
+} from "./chunks/chunk-NSEP3N44.js";
+import "./chunks/chunk-TQJJTWP3.js";
 
 // src/register/rpc.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -875,6 +875,7 @@ function methodAllowanceCovers(scope, call) {
 
 // src/register/invoke.ts
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var validRetryAfterSec = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
 function stripReportedUsage(value) {
   if (!plain2(value) || !Object.hasOwn(value, "usage")) return value;
   const copy = {};
@@ -1008,13 +1009,14 @@ function replaceSecretsInValue(value, secrets, mark = "[redacted]") {
   }
   return changed ? copy : value;
 }
-function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map()) {
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map(), getAccounts) {
   return {
     name: manifest.plugin.name,
     manifest,
     hash: manifestHash(manifest),
     entries: methodEntries(manifest, handlers),
     accounts,
+    ...getAccounts === void 0 ? {} : { getAccounts },
     execution,
     executionPackage,
     hostExecution,
@@ -1291,6 +1293,9 @@ async function resolveHostExecutionGrant(environment, entry, account, authorizat
   }
   return checked.value;
 }
+function currentAccounts(environment) {
+  return environment.getAccounts === void 0 ? environment.accounts : environment.getAccounts();
+}
 async function prepareCall(environment, entry, raw, authorization, forceExecutionBinding = false) {
   let executionInput;
   try {
@@ -1299,6 +1304,7 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name} takes a JSON object as its input`, "Pass the input its schema describes."));
   }
   const { input, account, intent } = checkedInput(entry, raw);
+  const accounts = currentAccounts(environment);
   if (entry.item.commits !== void 0) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : "";
     const storedAccount = environment.execution.accountOf(planId);
@@ -1308,7 +1314,16 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     if (environment.execution.planOwner(planId) !== "door") {
       throw new RegisterError(refusal("PLAN_INVALID", `the plan '${planId}' is owned by another execution route`, "Preview through this registered plugin so its door owns the plan and commit."));
     }
-    const resolved2 = environment.accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(environment.accounts, { account: storedAccount });
+    if (accounts.length === 0 && environment.getAccounts !== void 0 && environment.manifest.accounts !== void 0) {
+      throw new RegisterError(
+        refusal(
+          "ACCOUNT_UNKNOWN",
+          `${environment.name} no longer has account "${storedAccount}"`,
+          "Connect an account before retrying."
+        )
+      );
+    }
+    const resolved2 = accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(accounts, { account: storedAccount });
     if (!resolved2.ok) throw new RegisterError(refusal(resolved2.code, resolved2.what, resolved2.next));
     const host = await resolveHostExecutionGrant(environment, entry, resolved2.alias, authorization, { input: executionInput, planId });
     const binding = bindingFor(environment, entry, resolved2.alias, authorization, host);
@@ -1338,7 +1353,7 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
       ...plan.reservation.replay ? { replay: true } : {}
     };
   }
-  const resolved = entry.item.accounts === "optional" ? resolveAccount(environment.accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
+  const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next));
   let executionBinding;
   if (forceExecutionBinding || entry.item.plans === true || entry.item.class !== "read") {
@@ -1363,6 +1378,8 @@ function withoutSecrets(error, secrets) {
   const clean = (value) => replaceSecretsInValue(value, secrets, "redacted");
   if (error instanceof RegisterError) {
     const own = error.refusal;
+    const extraRetry = validRetryAfterSec(error["retryAfterSec"]);
+    const ownRetryValid = validRetryAfterSec(own.retryAfterSec) ?? extraRetry;
     const nothingWritten = isNothingWritten(own) || error["nothingWritten"] === true || own["nothingWritten"] === true;
     const cleaned = clean({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall });
     if (!secretsContainMatch({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall }, secrets)) return error;
@@ -1371,9 +1388,10 @@ function withoutSecrets(error, secrets) {
         own.code,
         cleaned.what,
         cleaned.next,
-        cleaned.account === void 0 && cleaned.shortfall === void 0 && !nothingWritten ? void 0 : {
+        cleaned.account === void 0 && cleaned.shortfall === void 0 && ownRetryValid === void 0 && !nothingWritten ? void 0 : {
           ...cleaned.account === void 0 ? {} : { account: cleaned.account },
           ...cleaned.shortfall === void 0 ? {} : { shortfall: cleaned.shortfall },
+          ...ownRetryValid === void 0 ? {} : { retryAfterSec: ownRetryValid },
           ...nothingWritten ? { nothingWritten: true } : {}
         }
       )
@@ -1389,6 +1407,10 @@ function withoutSecrets(error, secrets) {
       const kept = {};
       for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean(held[key]);
       if (held["nothingWritten"] === true) kept["nothingWritten"] = true;
+      const retryAfterSec = held["retryAfterSec"];
+      if (typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && retryAfterSec >= 0) {
+        kept["retryAfterSec"] = retryAfterSec === 0 ? 0 : retryAfterSec;
+      }
       const rawShortfall = held["shortfall"];
       if (plain2(rawShortfall) && typeof rawShortfall["what"] === "string") {
         const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) });
@@ -1401,6 +1423,10 @@ function withoutSecrets(error, secrets) {
     const data = record["data"];
     const copied = Object.assign(new Error(clean(message)), fieldsOf(record), plain2(data) ? { data: fieldsOf(data) } : {});
     if (own !== void 0 && isNothingWritten(own)) copied["nothingWritten"] = true;
+    if (own !== void 0 && own.retryAfterSec !== void 0 && copied["retryAfterSec"] === void 0) {
+      ;
+      copied["retryAfterSec"] = own.retryAfterSec;
+    }
     return copied;
   } catch {
     return new Error("the handler failed with an error that cannot be read");
@@ -1442,7 +1468,19 @@ function failureOf(entry, error, secret) {
     if (secret !== void 0 && secret !== "" && (own.message.includes(secret) || own.what.includes(secret) || own.next.includes(secret))) {
       const safeWhat = own.what.split(secret).join("redacted");
       const safeNext = own.next.split(secret).join("redacted");
-      return refusal(own.code, safeWhat, safeNext, own.account === void 0 && own.shortfall === void 0 ? void 0 : { account: own.account, shortfall: own.shortfall });
+      const retryAfterSec = validRetryAfterSec(own.retryAfterSec);
+      const nothingWritten = isNothingWritten(own);
+      return refusal(
+        own.code,
+        safeWhat,
+        safeNext,
+        own.account === void 0 && own.shortfall === void 0 && retryAfterSec === void 0 && !nothingWritten ? void 0 : {
+          ...own.account === void 0 ? {} : { account: own.account },
+          ...own.shortfall === void 0 ? {} : { shortfall: own.shortfall },
+          ...retryAfterSec === void 0 ? {} : { retryAfterSec },
+          ...nothingWritten ? { nothingWritten: true } : {}
+        }
+      );
     }
     return own;
   }
@@ -1545,7 +1583,24 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     );
   }
   let resolvedCredential;
-  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account);
+  const liveAccounts = currentAccounts(environment);
+  const accountProfile = liveAccounts.find((profile) => profile.alias === prepared.account);
+  const requiresLiveAccount = entry.item.accounts === "optional" || entry.item.commits !== void 0 && environment.manifest.accounts !== void 0;
+  if (accountProfile === void 0 && environment.getAccounts !== void 0 && requiresLiveAccount) {
+    if (prepared.reservation !== void 0) {
+      try {
+        environment.execution.release(prepared.reservation);
+      } catch {
+      }
+    }
+    throw new RegisterError(
+      refusal(
+        "ACCOUNT_UNKNOWN",
+        `${environment.name} no longer has account "${prepared.account}"`,
+        liveAccounts.length === 0 ? "Connect an account before retrying." : `Retry with one of: ${liveAccounts.map((profile) => profile.alias).join(", ")}.`
+      )
+    );
+  }
   if (accountProfile !== void 0) {
     const cred = resolveCredential(accountProfile);
     if (!cred.ok) {
@@ -2273,6 +2328,7 @@ var FAILED = {
   properties: {
     code: { type: "string" },
     next: { type: "string" },
+    retryAfterSec: { type: "number", minimum: 0 },
     account: { type: "string", minLength: 1 },
     shortfall: {
       type: "object",
@@ -2620,6 +2676,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     return rpc.error("failed", failure.message, {
       code: failure.code,
       next: failure.next,
+      ...failure.retryAfterSec === void 0 ? {} : { retryAfterSec: failure.retryAfterSec },
       ...failure.account === void 0 ? {} : { account: failure.account },
       ...failure.shortfall === void 0 ? {} : { shortfall: failure.shortfall }
     });
@@ -3116,8 +3173,29 @@ function annotateForcedMetadata(event, spending) {
   }
 }
 async function installMcpGuard(context, manifest, accounts, options) {
-  const model = buildModel(manifest, accounts, options);
-  if (!model.active) {
+  const knownAliases = /* @__PURE__ */ new Map();
+  for (const account of accounts) knownAliases.set(account.alias, account);
+  if (options.getAccounts !== void 0) {
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account);
+    }
+  }
+  const snapshotKey = () => JSON.stringify([...knownAliases.keys()].sort());
+  let cachedAliases = snapshotKey();
+  let cachedModel = buildModel(manifest, [...knownAliases.values()], options);
+  const currentModel = () => {
+    if (options.getAccounts === void 0) return cachedModel;
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account);
+    }
+    const nextAliases = snapshotKey();
+    if (nextAliases !== cachedAliases) {
+      cachedAliases = nextAliases;
+      cachedModel = buildModel(manifest, [...knownAliases.values()], options);
+    }
+    return cachedModel;
+  };
+  if (!cachedModel.active && options.getAccounts === void 0) {
     return { async dispose() {
     } };
   }
@@ -3125,6 +3203,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
   const approvedCalls = /* @__PURE__ */ new Set();
   const forcedScopes = /* @__PURE__ */ new Map();
   const wrapped = new AsyncLocalStorage2();
+  const wrappedTools = /* @__PURE__ */ new WeakSet();
   const holdForced = (scope) => {
     forcedScopes.set(scope, (forcedScopes.get(scope) ?? 0) + 1);
   };
@@ -3135,6 +3214,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
   };
   const evaluate2 = (event) => {
     if (typeof event.action !== "string") return;
+    const model = currentModel();
+    if (!model.active) return;
     const matched = model.match(event.action);
     if (matched === void 0) return;
     const { row } = matched;
@@ -3197,6 +3278,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
   let registration;
   try {
     registration = await context.tool.transform((raw) => {
+      const model = currentModel();
+      if (!model.active) return;
       const editor = raw;
       for (const entry of editor.list()) {
         if (entry.options?.permission !== void 0) continue;
@@ -3205,7 +3288,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
         if (matched === void 0 || !model.canWrap(matched)) continue;
         editor.update(entry.id, (tool) => {
           const original = tool.execute;
-          tool.execute = async (input, call) => {
+          if (wrappedTools.has(original)) return;
+          const guarded = async (input, call) => {
             const decision = model.decision(matched, input);
             if (decision.denied) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
@@ -3220,6 +3304,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
               approvedCalls.delete(approvedCall);
             }
           };
+          wrappedTools.add(guarded);
+          tool.execute = guarded;
         });
       }
     });
@@ -3462,7 +3548,8 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
       hostExecution,
       hostCapability?.authenticateInvocation,
       localMachine,
-      planSecrets
+      planSecrets,
+      wiring.getAccounts
     );
     let bus;
     const writer = () => bus;
@@ -3476,7 +3563,8 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
           wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
           accessLevel: access.level,
           localMachine,
-          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall }
+          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
+          ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
         });
         return {
           name,

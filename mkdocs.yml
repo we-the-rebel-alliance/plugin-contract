@@ -120,6 +120,7 @@ nav:
           - service: reference/service.md
           - grant: reference/grant.md
           - execution: reference/execution.md
+          - host-work: reference/host-work.md
           - presentation: reference/presentation.md
           - sign-in: reference/sign-in.md
           - outputs: reference/outputs.md

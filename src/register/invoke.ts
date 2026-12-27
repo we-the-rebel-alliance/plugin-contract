@@ -32,6 +32,8 @@ import { validate, validateCommitInput, validatePlanAnswer, validateWithDetails 
 import { runWithMethodAllowance } from "./method-allowance.ts"
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+const validRetryAfterSec = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? (value === 0 ? 0 : value) : undefined
 
 /**
  * Public action output never forwards an untrusted top-level handler `usage` field as if it were measured spend. Nested
@@ -86,6 +88,8 @@ export interface CallEnvironment {
   readonly hash: string
   readonly entries: readonly MethodEntry[]
   readonly accounts: readonly AccountProfile[]
+  /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
+  readonly getAccounts?: (() => readonly AccountProfile[]) | undefined
   /** The durable execution journal: plans, single-use grant consumption and outcomes survive a restart. */
   readonly execution: ExecutionJournal
   /** The package name the execution binding records (the grant audience when wired). */
@@ -278,6 +282,7 @@ export function prepare(
   authenticateInvocation?: CallEnvironment["authenticateInvocation"],
   localMachine = false,
   planSecrets: Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }> = new Map(),
+  getAccounts?: CallEnvironment["getAccounts"],
 ): CallEnvironment {
   return {
     name: manifest.plugin.name,
@@ -285,6 +290,7 @@ export function prepare(
     hash: manifestHash(manifest),
     entries: methodEntries(manifest, handlers),
     accounts,
+    ...(getAccounts === undefined ? {} : { getAccounts }),
     execution,
     executionPackage,
     hostExecution,
@@ -647,6 +653,10 @@ export async function resolveHostExecutionGrant(
   return checked.value
 }
 
+function currentAccounts(environment: CallEnvironment): readonly AccountProfile[] {
+  return environment.getAccounts === undefined ? environment.accounts : environment.getAccounts()
+}
+
 export async function prepareCall(environment: CallEnvironment, entry: MethodEntry, raw: unknown, authorization: CallAuthorization, forceExecutionBinding = false): Promise<PreparedCall> {
   let executionInput: Readonly<Record<string, unknown>>
   try {
@@ -655,6 +665,7 @@ export async function prepareCall(environment: CallEnvironment, entry: MethodEnt
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name} takes a JSON object as its input`, "Pass the input its schema describes."))
   }
   const { input, account, intent } = checkedInput(entry, raw)
+  const accounts = currentAccounts(environment)
   if (entry.item.commits !== undefined) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : ""
     const storedAccount = environment.execution.accountOf(planId)
@@ -664,7 +675,16 @@ export async function prepareCall(environment: CallEnvironment, entry: MethodEnt
     if (environment.execution.planOwner(planId) !== "door") {
       throw new RegisterError(refusal("PLAN_INVALID", `the plan '${planId}' is owned by another execution route`, "Preview through this registered plugin so its door owns the plan and commit."))
     }
-    const resolved = environment.accounts.length === 0 ? { ok: true as const, alias: storedAccount } : resolveAccount(environment.accounts, { account: storedAccount })
+    if (accounts.length === 0 && environment.getAccounts !== undefined && environment.manifest.accounts !== undefined) {
+      throw new RegisterError(
+        refusal(
+          "ACCOUNT_UNKNOWN",
+          `${environment.name} no longer has account "${storedAccount}"`,
+          "Connect an account before retrying.",
+        ),
+      )
+    }
+    const resolved = accounts.length === 0 ? { ok: true as const, alias: storedAccount } : resolveAccount(accounts, { account: storedAccount })
     if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next))
     const host = await resolveHostExecutionGrant(environment, entry, resolved.alias, authorization, { input: executionInput, planId })
     const binding = bindingFor(environment, entry, resolved.alias, authorization, host)
@@ -695,7 +715,7 @@ export async function prepareCall(environment: CallEnvironment, entry: MethodEnt
       ...(plan.reservation.replay ? { replay: true } : {}),
     }
   }
-  const resolved = entry.item.accounts === "optional" ? resolveAccount(environment.accounts, { account }) : { ok: true as const, alias: DEFAULT_ALIAS }
+  const resolved = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true as const, alias: DEFAULT_ALIAS }
   if (!resolved.ok) throw new RegisterError(refusal(resolved.code, resolved.what, resolved.next))
   let executionBinding: ExecutionBinding | undefined
   if (forceExecutionBinding || entry.item.plans === true || entry.item.class !== "read") {
@@ -729,6 +749,8 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
   const clean = <T>(value: T): T => replaceSecretsInValue(value, secrets, "redacted") as T
   if (error instanceof RegisterError) {
     const own = error.refusal
+    const extraRetry = validRetryAfterSec((error as unknown as Record<string, unknown>)["retryAfterSec"])
+    const ownRetryValid = validRetryAfterSec(own.retryAfterSec) ?? extraRetry
     const nothingWritten = isNothingWritten(own) || (error as unknown as Record<string, unknown>)["nothingWritten"] === true || (own as unknown as Record<string, unknown>)["nothingWritten"] === true
     const cleaned = clean({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall })
     if (!secretsContainMatch({ what: own.what, next: own.next, account: own.account, shortfall: own.shortfall }, secrets)) return error
@@ -737,11 +759,12 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
         own.code,
         cleaned.what,
         cleaned.next,
-        cleaned.account === undefined && cleaned.shortfall === undefined && !nothingWritten
+        cleaned.account === undefined && cleaned.shortfall === undefined && ownRetryValid === undefined && !nothingWritten
           ? undefined
           : {
               ...(cleaned.account === undefined ? {} : { account: cleaned.account }),
               ...(cleaned.shortfall === undefined ? {} : { shortfall: cleaned.shortfall }),
+              ...(ownRetryValid === undefined ? {} : { retryAfterSec: ownRetryValid }),
               ...(nothingWritten ? { nothingWritten: true } : {}),
             },
       ),
@@ -758,6 +781,10 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
       const kept: Record<string, unknown> = {}
       for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean(held[key])
       if (held["nothingWritten"] === true) kept["nothingWritten"] = true
+      const retryAfterSec = held["retryAfterSec"]
+      if (typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && retryAfterSec >= 0) {
+        kept["retryAfterSec"] = retryAfterSec === 0 ? 0 : retryAfterSec
+      }
       const rawShortfall = held["shortfall"]
       if (plain(rawShortfall) && typeof rawShortfall["what"] === "string") {
         const shortfall = shortfallOf({ ...rawShortfall, what: clean(rawShortfall["what"]) })
@@ -770,6 +797,9 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
     const data = record["data"]
     const copied = Object.assign(new Error(clean(message)), fieldsOf(record), plain(data) ? { data: fieldsOf(data) } : {})
     if (own !== undefined && isNothingWritten(own)) (copied as unknown as Record<string, unknown>)["nothingWritten"] = true
+    if (own !== undefined && own.retryAfterSec !== undefined && (copied as unknown as Record<string, unknown>)["retryAfterSec"] === undefined) {
+      ;(copied as unknown as Record<string, unknown>)["retryAfterSec"] = own.retryAfterSec
+    }
     return copied
   } catch {
     return new Error("the handler failed with an error that cannot be read")
@@ -816,7 +846,21 @@ function failureOf(entry: MethodEntry, error: unknown, secret?: string | undefin
     if (secret !== undefined && secret !== "" && (own.message.includes(secret) || own.what.includes(secret) || own.next.includes(secret))) {
       const safeWhat = own.what.split(secret).join("redacted")
       const safeNext = own.next.split(secret).join("redacted")
-      return refusal(own.code, safeWhat, safeNext, own.account === undefined && own.shortfall === undefined ? undefined : { account: own.account, shortfall: own.shortfall })
+      const retryAfterSec = validRetryAfterSec(own.retryAfterSec)
+      const nothingWritten = isNothingWritten(own)
+      return refusal(
+        own.code,
+        safeWhat,
+        safeNext,
+        own.account === undefined && own.shortfall === undefined && retryAfterSec === undefined && !nothingWritten
+          ? undefined
+          : {
+              ...(own.account === undefined ? {} : { account: own.account }),
+              ...(own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
+              ...(retryAfterSec === undefined ? {} : { retryAfterSec }),
+              ...(nothingWritten ? { nothingWritten: true } : {}),
+            },
+      )
     }
     return own
   }
@@ -953,7 +997,27 @@ export async function execute(
     )
   }
   let resolvedCredential: AccountCredentialValue | undefined
-  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account)
+  const liveAccounts = currentAccounts(environment)
+  const accountProfile = liveAccounts.find((profile) => profile.alias === prepared.account)
+  const requiresLiveAccount =
+    entry.item.accounts === "optional" ||
+    (entry.item.commits !== undefined && environment.manifest.accounts !== undefined)
+  if (accountProfile === undefined && environment.getAccounts !== undefined && requiresLiveAccount) {
+    if (prepared.reservation !== undefined) {
+      try {
+        environment.execution.release(prepared.reservation)
+      } catch {
+        // Keep the ACCOUNT_UNKNOWN refusal when releasing the reservation also fails.
+      }
+    }
+    throw new RegisterError(
+      refusal(
+        "ACCOUNT_UNKNOWN",
+        `${environment.name} no longer has account "${prepared.account}"`,
+        liveAccounts.length === 0 ? "Connect an account before retrying." : `Retry with one of: ${liveAccounts.map((profile) => profile.alias).join(", ")}.`,
+      ),
+    )
+  }
   if (accountProfile !== undefined) {
     const cred = resolveCredential(accountProfile)
     if (!cred.ok) {
