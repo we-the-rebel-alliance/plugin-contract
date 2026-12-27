@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { DYNAMIC_ACCOUNTS_STORAGE_KEY, disableMcpConfig } from "../src/accounts.ts"
+import { DYNAMIC_ACCOUNTS_STORAGE_KEY, SHORTFALL_FIXES, disableMcpConfig } from "../src/accounts.ts"
 import { buildLazyStubSource, createLazyEntry, type LazyEntryContext } from "../src/lazy.ts"
 import { checkManifest, type Manifest } from "../src/manifest.ts"
 import { type HandlerTable, type MethodHandler } from "../src/register.ts"
@@ -954,5 +954,251 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
     releaseLoad()
     await authP
     assert.equal(lateSetup, 0, "disposed during wake must not call real.setup")
+  })
+
+  test("round-2 review fixes: rctx.error returned, pluginEntry hard rejections, SHORTFALL_FIXES parity, status optional envelope fields, mid-installStubs dispose leak-free, wake disposed short-circuit", async () => {
+    // 1. pluginEntry rejects percent-encoding, query, fragment, double-slash, bare "./", and dot segments.
+    for (const bad of [
+      "./%2e%2e/escape.js",
+      "./.%2e/escape.js",
+      "./plugin.js?x=1",
+      "./plugin.js#foo",
+      ".//evil.js",
+      "./",
+      "./sub/./plugin.js",
+    ]) {
+      assert.throws(
+        () =>
+          buildLazyStubSource({
+            name: "x",
+            title: "X",
+            version: "0.0.0-beta.5",
+            hostRange: ">=2.5.1 <3.0.0",
+            testedHosts: ["2.6.7"],
+            via: "mcp",
+            pluginEntry: bad,
+          }),
+        /OPTIONS_INVALID/,
+        `expected OPTIONS_INVALID for ${bad}`,
+      )
+    }
+
+    // 2. SHORTFALL_FIXES enum parity & status optional envelope fields on createLazyEntry.
+    const capturedDefs: Record<string, unknown>[] = []
+    let registeredHandlers: Record<string, (i: unknown, c?: unknown) => Promise<unknown>> = {}
+    const entryCtx: LazyEntryContext = {
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: { async transform() { return { dispose() {} } } },
+      integration: {
+        async transform() { return { dispose() {} } },
+        async list() { return { data: [] } },
+        connection: { async active() { return undefined } },
+      },
+      rpc: {
+        async register(def, handlers) {
+          capturedDefs.push(def as Record<string, unknown>)
+          registeredHandlers = handlers
+          return { dispose() {} }
+        },
+      },
+    }
+    const entry = createLazyEntry(
+      { name: "jira", title: "Jira", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "mcp", mcpUrl: "https://mcp.jira.invalid/mcp" },
+      async () => ({
+        id: "jira",
+        async setup(raw) {
+          await (raw as LazyEntryContext).rpc!.register({ id: "jira", methods: {}, events: {} }, { status: async () => ({ ok: true }) })
+        },
+      }),
+    )
+    await entry.setup(entryCtx)
+    const statusDef = ((capturedDefs[0]!["methods"] as Record<string, unknown>)["status"] as Record<string, unknown>)
+    const failedFixEnum = ((((statusDef["errors"] as Record<string, unknown>)["failed"] as Record<string, unknown>)["properties"] as Record<string, unknown>)["shortfall"] as Record<string, unknown>)["properties"] as Record<string, Record<string, unknown>>
+    assert.deepEqual(failedFixEnum["fix"]!["enum"], [...SHORTFALL_FIXES])
+
+    const statusValidator = (statusDef["input"] as { "~standard": { validate(v: unknown): { value?: unknown; issues?: unknown[] } } })["~standard"].validate
+    assert.ok(!("issues" in statusValidator({ sessionID: "s1", input: {}, traceparent: "00-abc", consumer: "app", grant: "g1", tracestate: "ts" })))
+    assert.ok("issues" in statusValidator({ sessionID: "s1", input: { extra: 1 } }))
+    assert.ok("issues" in statusValidator({ sessionID: "s1", input: {}, bogus: "x" }))
+
+    // 3. rctx.error("failed", ...) is RETURNED (not thrown) for INPUT_INVALID, UNSUPPORTED, and UNAVAILABLE.
+    const rctx = {
+      error(type: string, message: string, data: Record<string, unknown>) {
+        return { __declaredError: true, type, message, data }
+      },
+    }
+    const badRes = await registeredHandlers["accounts_add"]!({ sessionID: "", input: {} }, rctx)
+    assert.deepEqual((badRes as Record<string, unknown>)["__declaredError"], true)
+    assert.equal(((badRes as Record<string, unknown>)["data"] as Record<string, unknown>)["code"], "INPUT_INVALID")
+
+    const unsupRes = await registeredHandlers["accounts_add"]!({ sessionID: "s1", input: {} }, rctx)
+    assert.deepEqual((unsupRes as Record<string, unknown>)["__declaredError"], true)
+    assert.equal(((unsupRes as Record<string, unknown>)["data"] as Record<string, unknown>)["code"], "UNSUPPORTED")
+
+    // 4. buildLazyStubSource parity: SHORTFALL_FIXES, status optional envelope fields, and returned rctx.error.
+    const dir = await mkdtemp(join(tmpdir(), "pc-lazy-r2-"))
+    try {
+      const stubSrc = buildLazyStubSource({
+        name: "slack",
+        title: "Slack",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.slack.invalid/mcp",
+      })
+      await writeFile(join(dir, "index.js"), stubSrc, "utf8")
+      await writeFile(
+        join(dir, "plugin.js"),
+        `export default { id: "slack", async setup(ctx) { await ctx.rpc.register({ id: "slack", methods: {}, events: {} }, { status: async () => ({ ok: true }) }); } };\n`,
+        "utf8",
+      )
+      const stubMod = await import(pathToFileURL(join(dir, "index.js")).href)
+      const stubDefs: Record<string, unknown>[] = []
+      let stubHandlers: Record<string, (i: unknown, c?: unknown) => Promise<unknown>> = {}
+      const stubStop = (await stubMod.default.setup({
+        app: { version: "2.6.7" },
+        options: {},
+        storage: { async get() { return undefined } },
+        mcp: { async transform() { return { dispose() {} } } },
+        integration: {
+          async transform() { return { dispose() {} } },
+          async list() { return { data: [] } },
+          connection: { async active() { return undefined } },
+        },
+        rpc: {
+          async register(def: Record<string, unknown>, handlers: Record<string, (i: unknown, c?: unknown) => Promise<unknown>>) {
+            stubDefs.push(def)
+            stubHandlers = handlers
+            return { dispose() {} }
+          },
+        },
+      })) as () => Promise<void>
+      const sDef = ((stubDefs[0]!["methods"] as Record<string, unknown>)["status"] as Record<string, unknown>)
+      const sFix = ((((sDef["errors"] as Record<string, unknown>)["failed"] as Record<string, unknown>)["properties"] as Record<string, unknown>)["shortfall"] as Record<string, unknown>)["properties"] as Record<string, Record<string, unknown>>
+      assert.deepEqual(sFix["fix"]!["enum"], [...SHORTFALL_FIXES])
+      const sVal = (sDef["input"] as { "~standard": { validate(v: unknown): { value?: unknown; issues?: unknown[] } } })["~standard"].validate
+      assert.ok(!("issues" in sVal({ sessionID: "s1", input: {}, traceparent: "00-abc", consumer: "app" })))
+      const origStubAdd = stubHandlers["accounts_add"]!
+      const sUnsup = await origStubAdd({ sessionID: "s1", input: {} }, rctx)
+      assert.deepEqual((sUnsup as Record<string, unknown>)["__declaredError"], true)
+      assert.equal(((sUnsup as Record<string, unknown>)["data"] as Record<string, unknown>)["code"], "UNSUPPORTED")
+      await stubStop()
+      const sUnavail = await origStubAdd({ sessionID: "s1", input: {} }, rctx)
+      assert.deepEqual((sUnavail as Record<string, unknown>)["__declaredError"], true)
+      assert.equal(((sUnavail as Record<string, unknown>)["data"] as Record<string, unknown>)["code"], "UNAVAILABLE")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+
+    // 5. Mid-installStubs dispose disposes late handles and skips subsequent steps.
+    let resolveMcp!: () => void
+    let lateMcpDisposed = false
+    let rpcRegisteredAfterDispose = false
+    const leakEntry = createLazyEntry(
+      { name: "leak", title: "Leak", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "mcp", mcpUrl: "https://mcp.leak.invalid/mcp" },
+      async () => ({ id: "leak", setup() {} }),
+    )
+    const setupPromise = leakEntry.setup({
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: {
+        async transform() {
+          await new Promise<void>((r) => { resolveMcp = r })
+          return { dispose() { lateMcpDisposed = true } }
+        },
+      },
+      integration: {
+        async transform() { return { dispose() {} } },
+        async list() { return { data: [] } },
+        connection: { async active() { return undefined } },
+      },
+      rpc: {
+        async register() {
+          rpcRegisteredAfterDispose = true
+          return { dispose() {} }
+        },
+      },
+    })
+    while (!resolveMcp) await new Promise((r) => setTimeout(r, 5))
+    // Trigger dispose concurrently isn't possible before setup returns; instead verify rollback during wake -> installStubs.
+    resolveMcp()
+    const leakStop = (await setupPromise) as () => Promise<void>
+    await leakStop()
+    assert.equal(lateMcpDisposed, true)
+    assert.equal(rpcRegisteredAfterDispose, true)
+
+    // Real mid-installStubs dispose during wake() rollback:
+    let firstRpc = true
+    let releaseRollbackRpc!: () => void
+    let rollbackRpcDisposed = false
+    let disposedFlag = false
+    let eventSubscribedAfterDispose = false
+    let rollbackAdd!: (i: unknown, c?: unknown) => Promise<unknown>
+    const rbEntry = createLazyEntry(
+      { name: "rb", title: "Rb", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "mcp", mcpUrl: "https://mcp.rb.invalid/mcp" },
+      async () => ({
+        id: "rb",
+        async setup() {
+          throw new Error("boom during wake")
+        },
+      }),
+    )
+    const rbStop = (await rbEntry.setup({
+      app: { version: "2.6.7" },
+      options: {},
+      storage: { async get() { return undefined } },
+      mcp: { async transform() { return { dispose() {} } } },
+      integration: {
+        async transform() { return { dispose() {} } },
+        async list() { return { data: [] } },
+        connection: { async active() { return undefined } },
+      },
+      rpc: {
+        async register(_def: unknown, handlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>) {
+          if (firstRpc) {
+            firstRpc = false
+            rollbackAdd = handlers["accounts_add"] as (i: unknown, c?: unknown) => Promise<unknown>
+            return { dispose() {} }
+          }
+          await new Promise<void>((r) => { releaseRollbackRpc = r })
+          return { dispose() { rollbackRpcDisposed = true } }
+        },
+      },
+      event: {
+        async subscribe() {
+          if (disposedFlag) eventSubscribedAfterDispose = true
+          return { dispose() {} }
+        },
+      },
+    })) as () => Promise<void>
+    const failWake = rollbackAdd({ sessionID: "s1", input: {} })
+    while (!releaseRollbackRpc) await new Promise((r) => setTimeout(r, 5))
+    disposedFlag = true
+    await rbStop()
+    releaseRollbackRpc()
+    await assert.rejects(() => failWake, /boom during wake/)
+    assert.equal(rollbackRpcDisposed, true, "handle resolved after dispose must be disposed immediately")
+    assert.equal(eventSubscribedAfterDispose, false, "later installStubs step must not run after dispose")
+
+    // 6. wake() short-circuits at entry when already disposed (does not call load()).
+    let loadCallsAfterDispose = 0
+    const deadCtx = fakeLazyContext()
+    const deadEntry = createLazyEntry(
+      { name: "dead", title: "Dead", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "integration" },
+      async () => {
+        loadCallsAfterDispose += 1
+        return { id: "dead", setup() {} }
+      },
+    )
+    const deadStop = (await deadEntry.setup(deadCtx.ctx)) as () => Promise<void>
+    const authorize = (deadCtx.integMethods[0] as { authorize(): Promise<{ instructions: string }> }).authorize
+    await deadStop()
+    const authRes = await authorize()
+    assert.equal(loadCallsAfterDispose, 0, "wake() must not call load() after dispose")
+    assert.match(authRes.instructions, /stopped/)
   })
 })

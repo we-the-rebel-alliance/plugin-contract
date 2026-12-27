@@ -6,7 +6,7 @@ var DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY = "accounts.dynamic.v1";
 var ALIAS_RE = /^[a-z][a-z0-9]*$/;
 var ENVELOPE_OPT_KEYS = ["grant", "consumer", "traceparent", "tracestate"];
 var ALLOWED_ENVELOPE_KEYS = /* @__PURE__ */ new Set(["sessionID", "input", ...ENVELOPE_OPT_KEYS]);
-var SHORTFALL_FIX_ENUM = Object.freeze(["sign_in", "add_scope", "upgrade_plan", "enable_feature"]);
+var SHORTFALL_FIX_ENUM = Object.freeze(["sign_in", "settings", "provider_admin", "none"]);
 var FAILED_ERROR_SCHEMA = Object.freeze({
   type: "object",
   properties: {
@@ -49,15 +49,6 @@ function validateEnvelope(value, emptyInput) {
   if (!isPlainRecord(input)) {
     return { issues: [{ message: "input must be an object" }] };
   }
-  if (emptyInput) {
-    if (Object.keys(value).some((k) => k !== "sessionID" && k !== "input")) {
-      return { issues: [{ message: "unexpected field in status envelope" }] };
-    }
-    if (Object.keys(input).length > 0) {
-      return { issues: [{ message: "status input must be empty" }] };
-    }
-    return { value };
-  }
   for (const key of Object.keys(value)) {
     if (!ALLOWED_ENVELOPE_KEYS.has(key)) {
       return { issues: [{ message: `unexpected field "${key}" in RPC envelope` }] };
@@ -69,6 +60,9 @@ function validateEnvelope(value, emptyInput) {
       return { issues: [{ message: `${key} must be a non-empty string` }] };
     }
   }
+  if (emptyInput && Object.keys(input).length > 0) {
+    return { issues: [{ message: "status input must be empty" }] };
+  }
   return { value };
 }
 function statusEnvelopeSchema() {
@@ -77,7 +71,11 @@ function statusEnvelopeSchema() {
       type: "object",
       properties: {
         sessionID: { type: "string", minLength: 1 },
-        input: { type: "object", properties: {}, additionalProperties: false }
+        input: { type: "object", properties: {}, additionalProperties: false },
+        grant: { type: "string", minLength: 1 },
+        consumer: { type: "string", minLength: 1 },
+        traceparent: { type: "string", minLength: 1 },
+        tracestate: { type: "string", minLength: 1 }
       },
       required: ["sessionID", "input"],
       additionalProperties: false
@@ -210,8 +208,19 @@ function isLiveMcpConfig(config) {
   return isPlainRecord(config) && config["disabled"] !== true && config["enabled"] !== false;
 }
 function validateRelativePluginEntry(entry) {
-  if (!entry.startsWith("./") || entry.includes("://") || entry.includes("\\") || entry.includes("\0") || entry.split("/").some((segment) => segment === "..")) {
-    throw new Error(`OPTIONS_INVALID: pluginEntry "${entry}" must be a relative "./" path without ".." segments or a URL scheme`);
+  const reject = () => {
+    throw new Error(`OPTIONS_INVALID: pluginEntry "${entry}" must be a relative "./" path without traversal, encoding, query, fragment, or URL scheme`);
+  };
+  if (!entry.startsWith("./") || entry.length <= 2 || entry.startsWith(".//") || entry.includes("://") || entry.includes("\\") || entry.includes("\0") || entry.includes("%") || entry.includes("?") || entry.includes("#")) {
+    reject();
+  }
+  const segments = entry.slice(2).split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    reject();
+  }
+  const resolved = new URL(entry, "file:///pkg/");
+  if (resolved.protocol !== "file:" || !resolved.pathname.startsWith("/pkg/") || resolved.pathname.length <= 5 || resolved.search !== "" || resolved.hash !== "") {
+    reject();
   }
   return entry;
 }
@@ -333,13 +342,12 @@ function createWakeContext(ctx, pluginName, onRpcHandlers) {
     }
   };
 }
-function unsupportedAccountError(pluginName, methodName, rawContext) {
+function rpcFailedError(rawContext, code, message, next) {
   const errFn = isPlainRecord(rawContext) ? rawContext["error"] : void 0;
-  const next = `Upgrade ${pluginName} or omit ${methodName} for plugins without dynamic account management.`;
   if (typeof errFn === "function") {
-    throw errFn("failed", `${pluginName} does not declare ${methodName}.`, { code: "UNSUPPORTED", next });
+    return errFn("failed", message, { code, next });
   }
-  throw new Error(`UNSUPPORTED: ${pluginName} does not declare ${methodName}. Next step: ${next}`);
+  throw new Error(`${code}: ${message} Next step: ${next}`);
 }
 function createLazyEntry(spec, load) {
   const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY;
@@ -361,128 +369,151 @@ function createLazyEntry(spec, load) {
       };
       const installStubs = async () => {
         if (disposed || stubs.length > 0) return;
-        if (spec.via === "mcp" && spec.mcpUrl && ctx.mcp) {
-          const oauth = oauthFromOptions(ctx.options);
-          const handle = await ctx.mcp.transform((rawEditor) => {
-            const editor = rawEditor;
-            for (const alias of aliases) {
-              const cfg = {
-                type: "remote",
-                url: spec.mcpUrl,
-                oauth,
-                disabled: true,
-                ...spec.mcpHeaders ? { headers: spec.mcpHeaders } : {}
-              };
-              editor.set(serverOrIntegrationName(spec.name, alias), cfg);
-            }
-          });
-          stubs.push(handle);
-        } else if (spec.via === "integration" && ctx.integration) {
-          const methods = spec.integrationMethods ?? [{ id: "oauth", type: "oauth", label: spec.title }];
-          const handle = await ctx.integration.transform((rawEditor) => {
-            const editor = rawEditor;
-            for (const alias of aliases) {
-              const id = serverOrIntegrationName(spec.name, alias);
-              editor.update(id, (item) => {
-                item.name = labelFor(spec.title, alias);
-              });
-              for (const method of methods) {
-                editor.method.update({
-                  integrationID: id,
-                  id: method.id,
-                  type: method.type,
-                  label: method.label,
-                  async authorize() {
-                    await wake();
-                    return { method: "auto", instructions: `${spec.title} is activating. Retry sign-in to continue.` };
-                  }
-                });
-              }
-            }
-          });
-          stubs.push(handle);
-        }
-        if (ctx.rpc) {
-          const version = ctx.app?.version ?? "unknown";
-          const tested = spec.testedHosts.includes(version) ? [version] : [];
-          const forwardAccountCall = (methodName) => async (rawInput, rawContext2) => {
-            if (disposed) {
-              throw new Error(`UNAVAILABLE: ${spec.name} is disposed.`);
-            }
-            const validated = validateEnvelope(rawInput, false);
-            if ("issues" in validated) {
-              throw new Error(`INPUT_INVALID: ${validated.issues[0]?.message ?? "invalid RPC envelope"}`);
-            }
-            await wake();
-            if (disposed) {
-              throw new Error(`UNAVAILABLE: ${spec.name} is disposed.`);
-            }
-            const target = realRpcHandlers?.[methodName];
-            if (typeof target !== "function") {
-              unsupportedAccountError(spec.name, methodName, rawContext2);
-            }
-            return target(rawInput, rawContext2);
-          };
-          const methods = {
-            status: {
-              input: statusEnvelopeSchema(),
-              output: objectOutputSchema(),
-              errors: { failed: FAILED_ERROR_SCHEMA }
-            }
-          };
-          const handlers = {
-            status: async () => ({
-              name: spec.name,
-              version: spec.version,
-              state: "needs_sign_in",
-              host: { version, range: spec.hostRange, tested },
-              accounts: aliases.map((alias) => ({
-                alias,
-                state: "needs_sign_in",
-                ...spec.via === "mcp" ? { server: serverOrIntegrationName(spec.name, alias) } : spec.via === "integration" ? { integrationID: serverOrIntegrationName(spec.name, alias) } : {},
-                reason: "Not signed in yet."
-              })),
-              unguardedAgents: [],
-              nextStep: `Connect an account for ${spec.title} to enable it.`
-            })
-          };
-          if (exposeAccountsRpc) {
-            const acctMethod = {
-              input: accountRpcEnvelopeSchema(),
-              output: objectOutputSchema(),
-              errors: { failed: FAILED_ERROR_SCHEMA }
-            };
-            methods["accounts_add"] = acctMethod;
-            methods["accounts_remove"] = acctMethod;
-            handlers["accounts_add"] = forwardAccountCall("accounts_add");
-            handlers["accounts_remove"] = forwardAccountCall("accounts_remove");
+        const pushOrDispose = async (handle) => {
+          if (disposed) {
+            await disposeHandle(handle);
+            return false;
           }
-          const rpcHandle = await ctx.rpc.register({ id: spec.name, methods, events: {} }, handlers);
-          stubs.push(rpcHandle);
-        }
-        if (spec.via !== "local" && typeof ctx.event?.subscribe === "function") {
-          try {
-            let checking = false;
-            const sub = await ctx.event.subscribe(async (rawEvent) => {
-              if (disposed || wakePromise !== void 0 || checking) return;
-              const ev = rawEvent;
-              const type = typeof ev?.type === "string" ? ev.type : "";
-              if (!/credential|integration|mcp/i.test(type)) return;
-              checking = true;
-              try {
-                if (await hasAnyConnectedAccount(ctx, spec, aliases)) {
-                  await wake();
-                }
-              } finally {
-                checking = false;
+          stubs.push(handle);
+          return true;
+        };
+        try {
+          if (spec.via === "mcp" && spec.mcpUrl && ctx.mcp) {
+            const oauth = oauthFromOptions(ctx.options);
+            const handle = await ctx.mcp.transform((rawEditor) => {
+              const editor = rawEditor;
+              for (const alias of aliases) {
+                const cfg = {
+                  type: "remote",
+                  url: spec.mcpUrl,
+                  oauth,
+                  disabled: true,
+                  ...spec.mcpHeaders ? { headers: spec.mcpHeaders } : {}
+                };
+                editor.set(serverOrIntegrationName(spec.name, alias), cfg);
               }
             });
-            stubs.push(sub);
-          } catch {
+            if (!await pushOrDispose(handle)) return;
+          } else if (spec.via === "integration" && ctx.integration) {
+            const methods = spec.integrationMethods ?? [{ id: "oauth", type: "oauth", label: spec.title }];
+            const handle = await ctx.integration.transform((rawEditor) => {
+              const editor = rawEditor;
+              for (const alias of aliases) {
+                const id = serverOrIntegrationName(spec.name, alias);
+                editor.update(id, (item) => {
+                  item.name = labelFor(spec.title, alias);
+                });
+                for (const method of methods) {
+                  editor.method.update({
+                    integrationID: id,
+                    id: method.id,
+                    type: method.type,
+                    label: method.label,
+                    async authorize() {
+                      await wake();
+                      if (disposed) {
+                        return { method: "auto", instructions: `${spec.title} has been stopped.` };
+                      }
+                      return { method: "auto", instructions: `${spec.title} is activating. Retry sign-in to continue.` };
+                    }
+                  });
+                }
+              }
+            });
+            if (!await pushOrDispose(handle)) return;
           }
+          if (ctx.rpc) {
+            const version = ctx.app?.version ?? "unknown";
+            const tested = spec.testedHosts.includes(version) ? [version] : [];
+            const forwardAccountCall = (methodName) => async (rawInput, rawContext2) => {
+              if (disposed) {
+                return rpcFailedError(rawContext2, "UNAVAILABLE", `${spec.name} is disposed.`, `Reload ${spec.name} before calling ${methodName}.`);
+              }
+              const validated = validateEnvelope(rawInput, false);
+              if ("issues" in validated) {
+                return rpcFailedError(rawContext2, "INPUT_INVALID", validated.issues[0]?.message ?? "invalid RPC envelope", `Pass a valid RPC envelope to ${methodName}.`);
+              }
+              await wake();
+              if (disposed) {
+                return rpcFailedError(rawContext2, "UNAVAILABLE", `${spec.name} is disposed.`, `Reload ${spec.name} before calling ${methodName}.`);
+              }
+              const target = realRpcHandlers?.[methodName];
+              if (typeof target !== "function") {
+                return rpcFailedError(
+                  rawContext2,
+                  "UNSUPPORTED",
+                  `${spec.name} does not declare ${methodName}.`,
+                  `Upgrade ${spec.name} or omit ${methodName} for plugins without dynamic account management.`
+                );
+              }
+              return target(rawInput, rawContext2);
+            };
+            const methods = {
+              status: {
+                input: statusEnvelopeSchema(),
+                output: objectOutputSchema(),
+                errors: { failed: FAILED_ERROR_SCHEMA }
+              }
+            };
+            const handlers = {
+              status: async () => ({
+                name: spec.name,
+                version: spec.version,
+                state: "needs_sign_in",
+                host: { version, range: spec.hostRange, tested },
+                accounts: aliases.map((alias) => ({
+                  alias,
+                  state: "needs_sign_in",
+                  ...spec.via === "mcp" ? { server: serverOrIntegrationName(spec.name, alias) } : spec.via === "integration" ? { integrationID: serverOrIntegrationName(spec.name, alias) } : {},
+                  reason: "Not signed in yet."
+                })),
+                unguardedAgents: [],
+                nextStep: `Connect an account for ${spec.title} to enable it.`
+              })
+            };
+            if (exposeAccountsRpc) {
+              const acctMethod = {
+                input: accountRpcEnvelopeSchema(),
+                output: objectOutputSchema(),
+                errors: { failed: FAILED_ERROR_SCHEMA }
+              };
+              methods["accounts_add"] = acctMethod;
+              methods["accounts_remove"] = acctMethod;
+              handlers["accounts_add"] = forwardAccountCall("accounts_add");
+              handlers["accounts_remove"] = forwardAccountCall("accounts_remove");
+            }
+            const rpcHandle = await ctx.rpc.register({ id: spec.name, methods, events: {} }, handlers);
+            if (!await pushOrDispose(rpcHandle)) return;
+          }
+          if (spec.via !== "local" && typeof ctx.event?.subscribe === "function") {
+            try {
+              let checking = false;
+              const sub = await ctx.event.subscribe(async (rawEvent) => {
+                if (disposed || wakePromise !== void 0 || checking) return;
+                const ev = rawEvent;
+                const type = typeof ev?.type === "string" ? ev.type : "";
+                if (!/credential|integration|mcp/i.test(type)) return;
+                checking = true;
+                try {
+                  if (await hasAnyConnectedAccount(ctx, spec, aliases)) {
+                    await wake().catch(() => {
+                    });
+                  }
+                } finally {
+                  checking = false;
+                }
+              });
+              if (!await pushOrDispose(sub)) return;
+            } catch {
+            }
+          }
+        } catch (error) {
+          await disposeStubs();
+          throw error;
         }
       };
       const wake = () => {
+        if (disposed) return Promise.resolve();
         if (wakePromise !== void 0) return wakePromise;
         const current = (async () => {
           const real = defaultExportOf(await load());
@@ -569,7 +600,7 @@ const FAILED = {
       type: "object",
       properties: {
         what: { type: "string", minLength: 1 },
-        fix: { type: "string", enum: ["sign_in", "add_scope", "upgrade_plan", "enable_feature"] },
+        fix: { type: "string", enum: ${JSON.stringify(SHORTFALL_FIX_ENUM)} },
         signIn: { type: "object", additionalProperties: true },
       },
       required: ["what", "fix"],
@@ -589,18 +620,18 @@ function checkEnv(v, empty) {
   if (!isRec(v)) return { issues: [{ message: "expected RPC envelope object" }] };
   if (typeof v.sessionID !== "string" || !v.sessionID) return { issues: [{ message: "sessionID must be a non-empty string" }] };
   if (!isRec(v.input)) return { issues: [{ message: "input must be an object" }] };
-  if (empty) {
-    if (Object.keys(v).some((k) => k !== "sessionID" && k !== "input")) return { issues: [{ message: "unexpected field in status envelope" }] };
-    if (Object.keys(v.input).length) return { issues: [{ message: "status input must be empty" }] };
-    return { value: v };
-  }
   for (const k of Object.keys(v)) if (!ENV_KEYS.has(k)) return { issues: [{ message: 'unexpected field "' + k + '" in RPC envelope' }] };
   for (const k of ENV_OPT) if (v[k] !== undefined && (typeof v[k] !== "string" || !v[k])) return { issues: [{ message: k + " must be a non-empty string" }] };
+  if (empty && Object.keys(v.input).length) return { issues: [{ message: "status input must be empty" }] };
   return { value: v };
 }
-const statusEnvelope = () => withStd({ type: "object", properties: { sessionID: { type: "string", minLength: 1 }, input: { type: "object", properties: {}, additionalProperties: false } }, required: ["sessionID", "input"], additionalProperties: false }, (v) => checkEnv(v, true));
+const statusEnvelope = () => withStd({ type: "object", properties: { sessionID: { type: "string", minLength: 1 }, input: { type: "object", properties: {}, additionalProperties: false }, grant: { type: "string", minLength: 1 }, consumer: { type: "string", minLength: 1 }, traceparent: { type: "string", minLength: 1 }, tracestate: { type: "string", minLength: 1 } }, required: ["sessionID", "input"], additionalProperties: false }, (v) => checkEnv(v, true));
 const accountEnvelope = () => withStd({ type: "object", properties: { sessionID: { type: "string", minLength: 1 }, input: { type: "object", additionalProperties: true }, grant: { type: "string", minLength: 1 }, consumer: { type: "string", minLength: 1 }, traceparent: { type: "string", minLength: 1 }, tracestate: { type: "string", minLength: 1 } }, required: ["sessionID", "input"], additionalProperties: false }, (v) => checkEnv(v, false));
 const objectOut = () => withStd({ type: "object" }, (v) => isRec(v) ? { value: v } : { issues: [{ message: "expected object output" }] });
+function rpcFail(rctx, code, message, next) {
+  if (rctx && typeof rctx.error === "function") return rctx.error("failed", message, { code, next });
+  throw new Error(code + ": " + message + " Next step: " + next);
+}
 const targetName = (alias) => alias === "default" ? SPEC.name : SPEC.name + "-" + alias;
 const labelFor = (alias) => alias === "default" ? SPEC.title : SPEC.title + " (" + alias + ")";
 function oauthFromOptions(options) {
@@ -681,7 +712,7 @@ function createWakeCtx(ctx, onRpcHandlers) {
     : ctx.rpc;
   const overrides = { mcp, integration: wrap(ctx.integration, "transform"), agent: wrap(ctx.agent, "transform"), tool: wrap(ctx.tool, "transform"), skill: wrap(ctx.skill, "transform"), permission: wrap(ctx.permission, "hook"), rpc, event: wrap(ctx.event, "subscribe") };
   return {
-    wakeCtx: new Proxy(ctx, { get(t, k) { if (k in overrides) return overrides[k]; const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v; } }),
+    wakeCtx: new Proxy(ctx, { get(t, k) { if (Object.hasOwn(overrides, k)) return overrides[k]; const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v; } }),
     trackDispose: (h) => handles.push(h),
     async rollback() { waking = false; pending.clear(); reload = false; while (handles.length) await disposeOne(handles.pop()); },
     async finalize() {
@@ -704,85 +735,99 @@ export default {
     const disposeStubs = async () => { while (stubs.length) await disposeOne(stubs.pop()); };
     const installStubs = async () => {
       if (disposed || stubs.length) return;
-      if (SPEC.via === "mcp" && SPEC.mcpUrl && ctx.mcp) {
-        const oauth = oauthFromOptions(ctx.options);
-        stubs.push(await ctx.mcp.transform((editor) => {
-          for (const alias of aliases) {
-            const cfg = { type: "remote", url: SPEC.mcpUrl, oauth, disabled: true };
-            if (SPEC.mcpHeaders) cfg.headers = SPEC.mcpHeaders;
-            editor.set(targetName(alias), cfg);
-          }
-        }));
-      } else if (SPEC.via === "integration" && ctx.integration) {
-        const methods = SPEC.integrationMethods || [{ id: "oauth", type: "oauth", label: SPEC.title }];
-        stubs.push(await ctx.integration.transform((editor) => {
-          for (const alias of aliases) {
-            const id = targetName(alias);
-            editor.update(id, (item) => { item.name = labelFor(alias); });
-            for (const m of methods) {
-              editor.method.update({
-                integrationID: id, id: m.id, type: m.type, label: m.label,
-                async authorize() { await wake(); return { method: "auto", instructions: SPEC.title + " is activating. Retry sign-in to continue." }; },
-              });
+      const pushOrDispose = async (h) => { if (disposed) { await disposeOne(h); return false; } stubs.push(h); return true; };
+      try {
+        if (SPEC.via === "mcp" && SPEC.mcpUrl && ctx.mcp) {
+          const oauth = oauthFromOptions(ctx.options);
+          const h = await ctx.mcp.transform((editor) => {
+            for (const alias of aliases) {
+              const cfg = { type: "remote", url: SPEC.mcpUrl, oauth, disabled: true };
+              if (SPEC.mcpHeaders) cfg.headers = SPEC.mcpHeaders;
+              editor.set(targetName(alias), cfg);
             }
-          }
-        }));
-      }
-      if (ctx.rpc) {
-        const version = (ctx.app && ctx.app.version) || "unknown";
-        const tested = SPEC.testedHosts.includes(version) ? [version] : [];
-        const forward = (m) => async (inp, rctx) => {
-          if (disposed) throw new Error("UNAVAILABLE: " + SPEC.name + " is disposed.");
-          const v = checkEnv(inp, false);
-          if (v.issues) throw new Error("INPUT_INVALID: " + v.issues[0].message);
-          await wake();
-          if (disposed) throw new Error("UNAVAILABLE: " + SPEC.name + " is disposed.");
-          const fn = realRpcHandlers && realRpcHandlers[m];
-          if (typeof fn !== "function") {
-            const next = "Upgrade " + SPEC.name + " or omit " + m + " for plugins without dynamic account management.";
-            if (rctx && typeof rctx.error === "function") throw rctx.error("failed", SPEC.name + " does not declare " + m + ".", { code: "UNSUPPORTED", next });
-            throw new Error("UNSUPPORTED: " + SPEC.name + " does not declare " + m + ". Next step: " + next);
-          }
-          return fn(inp, rctx);
-        };
-        const methods = { status: { input: statusEnvelope(), output: objectOut(), errors: { failed: FAILED } } };
-        const handlers = {
-          status: async () => ({
-            name: SPEC.name, version: SPEC.version, state: "needs_sign_in",
-            host: { version, range: SPEC.hostRange, tested },
-            accounts: aliases.map((alias) => {
-              const row = { alias, state: "needs_sign_in", reason: "Not signed in yet." };
-              if (SPEC.via === "mcp") row.server = targetName(alias);
-              else if (SPEC.via === "integration") row.integrationID = targetName(alias);
-              return row;
-            }),
-            unguardedAgents: [],
-            nextStep: "Connect an account for " + SPEC.title + " to enable it.",
-          }),
-        };
-        if (SPEC.accountsRpc) {
-          const def = { input: accountEnvelope(), output: objectOut(), errors: { failed: FAILED } };
-          methods.accounts_add = def;
-          methods.accounts_remove = def;
-          handlers.accounts_add = forward("accounts_add");
-          handlers.accounts_remove = forward("accounts_remove");
+          });
+          if (!(await pushOrDispose(h))) return;
+        } else if (SPEC.via === "integration" && ctx.integration) {
+          const methods = SPEC.integrationMethods || [{ id: "oauth", type: "oauth", label: SPEC.title }];
+          const h = await ctx.integration.transform((editor) => {
+            for (const alias of aliases) {
+              const id = targetName(alias);
+              editor.update(id, (item) => { item.name = labelFor(alias); });
+              for (const m of methods) {
+                editor.method.update({
+                  integrationID: id, id: m.id, type: m.type, label: m.label,
+                  async authorize() {
+                    await wake();
+                    if (disposed) return { method: "auto", instructions: SPEC.title + " has been stopped." };
+                    return { method: "auto", instructions: SPEC.title + " is activating. Retry sign-in to continue." };
+                  },
+                });
+              }
+            }
+          });
+          if (!(await pushOrDispose(h))) return;
         }
-        stubs.push(await ctx.rpc.register({ id: SPEC.name, methods, events: {} }, handlers));
-      }
-      if (SPEC.via !== "local" && ctx.event && typeof ctx.event.subscribe === "function") {
-        try {
-          let checking = false;
-          stubs.push(await ctx.event.subscribe(async (ev) => {
-            if (disposed || wakePromise || checking) return;
-            const t = ev && typeof ev.type === "string" ? ev.type : "";
-            if (!/credential|integration|mcp/i.test(t)) return;
-            checking = true;
-            try { if (await anyConnected(ctx, aliases)) await wake(); } finally { checking = false; }
-          }));
-        } catch {}
+        if (ctx.rpc) {
+          const version = (ctx.app && ctx.app.version) || "unknown";
+          const tested = SPEC.testedHosts.includes(version) ? [version] : [];
+          const forward = (m) => async (inp, rctx) => {
+            if (disposed) return rpcFail(rctx, "UNAVAILABLE", SPEC.name + " is disposed.", "Reload " + SPEC.name + " before calling " + m + ".");
+            const v = checkEnv(inp, false);
+            if (v.issues) return rpcFail(rctx, "INPUT_INVALID", v.issues[0].message, "Pass a valid RPC envelope to " + m + ".");
+            await wake();
+            if (disposed) return rpcFail(rctx, "UNAVAILABLE", SPEC.name + " is disposed.", "Reload " + SPEC.name + " before calling " + m + ".");
+            const fn = realRpcHandlers && realRpcHandlers[m];
+            if (typeof fn !== "function") {
+              const next = "Upgrade " + SPEC.name + " or omit " + m + " for plugins without dynamic account management.";
+              return rpcFail(rctx, "UNSUPPORTED", SPEC.name + " does not declare " + m + ".", next);
+            }
+            return fn(inp, rctx);
+          };
+          const methods = { status: { input: statusEnvelope(), output: objectOut(), errors: { failed: FAILED } } };
+          const handlers = {
+            status: async () => ({
+              name: SPEC.name, version: SPEC.version, state: "needs_sign_in",
+              host: { version, range: SPEC.hostRange, tested },
+              accounts: aliases.map((alias) => {
+                const row = { alias, state: "needs_sign_in", reason: "Not signed in yet." };
+                if (SPEC.via === "mcp") row.server = targetName(alias);
+                else if (SPEC.via === "integration") row.integrationID = targetName(alias);
+                return row;
+              }),
+              unguardedAgents: [],
+              nextStep: "Connect an account for " + SPEC.title + " to enable it.",
+            }),
+          };
+          if (SPEC.accountsRpc) {
+            const def = { input: accountEnvelope(), output: objectOut(), errors: { failed: FAILED } };
+            methods.accounts_add = def;
+            methods.accounts_remove = def;
+            handlers.accounts_add = forward("accounts_add");
+            handlers.accounts_remove = forward("accounts_remove");
+          }
+          const rh = await ctx.rpc.register({ id: SPEC.name, methods, events: {} }, handlers);
+          if (!(await pushOrDispose(rh))) return;
+        }
+        if (SPEC.via !== "local" && ctx.event && typeof ctx.event.subscribe === "function") {
+          try {
+            let checking = false;
+            const sh = await ctx.event.subscribe(async (ev) => {
+              if (disposed || wakePromise || checking) return;
+              const t = ev && typeof ev.type === "string" ? ev.type : "";
+              if (!/credential|integration|mcp/i.test(t)) return;
+              checking = true;
+              try { if (await anyConnected(ctx, aliases)) await wake().catch(() => {}); } finally { checking = false; }
+            });
+            if (!(await pushOrDispose(sh))) return;
+          } catch {}
+        }
+      } catch (err) {
+        await disposeStubs();
+        throw err;
       }
     };
     const wake = () => {
+      if (disposed) return Promise.resolve();
       if (wakePromise) return wakePromise;
       const current = (async () => {
         const mod = await import(${JSON.stringify(entry)});
