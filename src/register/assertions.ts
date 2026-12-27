@@ -197,7 +197,7 @@ function summarizeReaches(reaches: unknown, budget: ScanBudget): unknown {
   })
   const omitted = reaches.length - kept.length
   if (omitted > 0) kept.push(`… and ${omitted} more`)
-  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX)
+  return finalizeArraySummary(kept, budget, SECRET_SCAN_LIMIT)
 }
 
 /** A concise, redacted and bounded summary of the fields that say what will change in a forced question. */

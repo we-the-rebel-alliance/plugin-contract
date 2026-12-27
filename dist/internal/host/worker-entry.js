@@ -19312,7 +19312,7 @@ function summarizeReaches(reaches, budget) {
   });
   const omitted = reaches.length - kept.length;
   if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
-  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX);
+  return finalizeArraySummary(kept, budget, SECRET_SCAN_LIMIT);
 }
 function permissionInputSummary(input, options = {}) {
   const summary = {};

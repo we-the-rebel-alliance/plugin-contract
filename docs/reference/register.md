@@ -384,11 +384,13 @@ the host context.
   call with `metadata: { required: true, input: <bounded redacted summary> }` and no `save`.
 - A declared `effect: deny` row is enforced inside `evaluate` as `event.effect = "deny"` unconditionally, including a
   declared `mcp:*` row with `effect: "deny"`. A specific `mcp:<tool>` row overrides `mcp:*` for that tool.
-- Under `access: all`, a non-action MCP tool whose class is `send`, `share`, `delete`, `admin` or `export`, or whose
-  operation spends money through a spending action or a metered or billed source, forces one fresh question per call
-  through the tool transform: `metadata: { required: true, input: <bounded redacted summary> }` and no `save`. An
-  ordinary `class: write` tool without a spending operation follows the person's rules; its manifest `effect: ask`
-  keeps OpenCode's normal question with its `always` offer, and a user `allow *` lets it run. An explicit
+- Under `access: all`, a non-action MCP tool whose class is `send`, `share`, `delete`, `admin` or `export`, or a
+  non-`read` MCP tool whose operation spends money through a spending action or a metered or billed source, forces one
+  fresh question per call through the tool transform: `metadata: { required: true, input: <bounded redacted summary> }`
+  and no `save`. A vendor tool declared `read` follows the person's rules also when its source is metered; a plugin that
+  wants a question there declares `effect: "ask"`. An ordinary `class: write` tool without a spending operation follows
+  the person's rules; its manifest `effect: ask` keeps OpenCode's normal question with its `always` offer, and a user
+  `allow *` lets it run. An explicit
   `effect: ask` on a read row still forces a fresh question.
 - Every concurrent call receives its own forced question, including calls inside one Code Mode script. The guard
   reference-counts forced scopes per session, action and resources, and each call runs with its own fresh approved

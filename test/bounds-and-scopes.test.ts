@@ -271,6 +271,13 @@ describe("bounded scans, validator limits and redaction", () => {
     assert.match(String(summary["list"]), /… and 2 more/)
     assert.match(String(summary["nested"]), /and 2 more/)
 
+    const longReaches = Array.from({ length: 25 }, (_, i) => `person-${String(i + 1).padStart(2, "0")}-${"r".repeat(90)}`)
+    const longReachesSummary = permissionInputSummary({}, { plan: { reaches: longReaches } })
+    const parsedLongReaches = JSON.parse(String(longReachesSummary["reaches"])) as string[]
+    assert.equal(parsedLongReaches.length, 21)
+    assert.equal(parsedLongReaches[19], longReaches[19])
+    assert.equal(parsedLongReaches[20], "… and 5 more")
+
     const hugeChanges = Array.from({ length: 10 }, (_, i) => `${i}:${"d".repeat(550)}`)
     const capped = permissionInputSummary({}, { plan: { changes: hugeChanges } })
     const cappedText = String(capped["changes"])
