@@ -25,15 +25,21 @@ describe("bounded scans, validator limits and redaction", () => {
     assert.deepEqual(seen, [SECRET_SCAN_LIMIT])
   })
 
-  test("permissionInputSummary redacts early secrets and ignores bytes beyond the scan window", () => {
+  test("permissionInputSummary redacts early and tail secrets and omits middle bytes outside the scan windows", () => {
     const early = ["sk", "proj", "0123456789abcdefghijkl"].join("-")
-    const late = ["sk", "proj", "zzzzzzzzzzzzzzzzzzzzzz"].join("-")
+    const mid = ["sk", "proj", "mmmmmmmmmmmm0123456789"].join("-")
+    const late = ["sk", "proj", "zzzzzzzzzzzz0123456789"].join("-")
     const summaryEarly = permissionInputSummary({ body: `${early} ${"x".repeat(10_000)}` })
     assert.equal(summaryEarly["body"], "[redacted]")
     const summaryLate = permissionInputSummary({ body: `${"x".repeat(SECRET_SCAN_LIMIT + 500)} ${late}` })
-    assert.equal(typeof summaryLate["body"], "string")
-    assert.equal(String(summaryLate["body"]).includes("zzzz"), false)
-    assert.equal(String(summaryLate["body"]).endsWith("…"), true)
+    assert.equal(summaryLate["body"], "[redacted]")
+    const summaryMiddle = permissionInputSummary({ body: `${"a".repeat(SECRET_SCAN_LIMIT + 500)} ${mid} ${"b".repeat(SECRET_SCAN_LIMIT + 500)}` })
+    assert.equal(typeof summaryMiddle["body"], "string")
+    const middleText = String(summaryMiddle["body"])
+    assert.equal(middleText.includes("mmmm"), false)
+    assert.equal(middleText.startsWith("aaa"), true)
+    assert.equal(middleText.endsWith("bbb"), true)
+    assert.match(middleText, /\(\d+ of \d+ chars omitted; full text in call input\)/)
   })
 
   test("redactReason keeps the prefix before the first finding and never leaks secrets", () => {
@@ -242,13 +248,13 @@ describe("bounded scans, validator limits and redaction", () => {
     }
   })
 
-  test("permissionInputSummary marks every cut, allows 600-char fields, 10 changes (2400 total), and 20 reaches", () => {
+  test("permissionInputSummary marks every cut, allows 600-char fields, 24 keys with named more, 10 changes (2400 total), and 20 reaches", () => {
     const input: Record<string, unknown> = {
       list: [1, 2, 3, 4, 5, 6],
       nested: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 },
-      post: "p".repeat(700),
+      post: `${"p".repeat(350)}${"q".repeat(350)}`,
     }
-    for (let i = 1; i <= 9; i += 1) input[`k${i}`] = i
+    for (let i = 1; i <= 25; i += 1) input[`k${i}`] = i
     const twelveChanges = Array.from({ length: 12 }, (_, i) => `c${i + 1}`)
     const twentyTwoReaches = Array.from({ length: 22 }, (_, i) => `u${i + 1}@example.com`)
     const summary = permissionInputSummary(input, {
@@ -258,7 +264,9 @@ describe("bounded scans, validator limits and redaction", () => {
       },
     })
     assert.equal(String(summary["post"]).length, 600)
-    assert.ok(String(summary["post"]).endsWith("…"))
+    assert.ok(String(summary["post"]).startsWith("p"))
+    assert.ok(String(summary["post"]).endsWith("q"))
+    assert.match(String(summary["post"]), /… \(\d+ of 700 chars omitted; full text in call input\) …/)
     const parsedChanges = JSON.parse(String(summary["changes"])) as string[]
     assert.equal(parsedChanges.length, 11)
     assert.equal(parsedChanges[9], "c10")
@@ -267,7 +275,7 @@ describe("bounded scans, validator limits and redaction", () => {
     assert.equal(parsedReaches.length, 21)
     assert.equal(parsedReaches[19], "u20@example.com")
     assert.equal(parsedReaches[20], "… and 2 more")
-    assert.equal(summary["more"], "and 4 more")
+    assert.equal(summary["more"], "and 4 more: k22, k23, k24, k25")
     assert.match(String(summary["list"]), /… and 2 more/)
     assert.match(String(summary["nested"]), /and 2 more/)
 
@@ -278,11 +286,108 @@ describe("bounded scans, validator limits and redaction", () => {
     assert.equal(parsedLongReaches[19], longReaches[19])
     assert.equal(parsedLongReaches[20], "… and 5 more")
 
+    const twoLongChanges = [`first-${"a".repeat(400)}-ONE`, `second-${"b".repeat(400)}-TWO-TAIL`]
+    const twoChangesSummary = permissionInputSummary({}, { plan: { changes: twoLongChanges } })
+    const parsedTwoChanges = JSON.parse(String(twoChangesSummary["changes"])) as string[]
+    assert.equal(parsedTwoChanges.length, 2)
+    assert.equal(parsedTwoChanges[1]?.endsWith("-TWO-TAIL"), true)
+
+    const longMessage = `START-${"m".repeat(776)}-END-790`
+    assert.equal(longMessage.length, 790)
+    const msgSummary = permissionInputSummary({
+      body: longMessage,
+      recipient: "bob@example.com",
+      account: "work",
+    })
+    assert.deepEqual(Object.keys(msgSummary), ["account", "recipient", "body"])
+    const cutBody = String(msgSummary["body"])
+    assert.equal(cutBody.length, 600)
+    assert.equal(cutBody.startsWith("START-"), true)
+    assert.equal(cutBody.endsWith("-END-790"), true)
+    const match = /\((\d+) of 790 chars omitted; full text in call input\)/.exec(cutBody)
+    assert.ok(match !== null)
+    const omittedCount = Number(match[1])
+    assert.equal(omittedCount, 790 - (cutBody.length - match[0].length - 6))
+
+    const longPlanChange = `PLAN-START-${"c".repeat(760)}-PLAN-END`
+    const planChangeSummary = permissionInputSummary({}, { plan: { changes: [longPlanChange] } })
+    const parsedPlanChange = JSON.parse(String(planChangeSummary["changes"])) as string[]
+    assert.equal(parsedPlanChange[0]?.startsWith("PLAN-START-"), true)
+    assert.equal(parsedPlanChange[0]?.endsWith("-PLAN-END"), true)
+    assert.match(String(parsedPlanChange[0]), /\(\d+ of \d+ chars omitted; full text in plan preview\)/)
+
     const hugeChanges = Array.from({ length: 10 }, (_, i) => `${i}:${"d".repeat(550)}`)
     const capped = permissionInputSummary({}, { plan: { changes: hugeChanges } })
     const cappedText = String(capped["changes"])
     assert.ok(cappedText.length <= 2_400, `changes exceeded 2400 chars: ${cappedText.length}`)
     assert.match(cappedText, /and \d+ more/)
+  })
+
+  test("permissionInputSummary prioritizes destination keys, bounds more, strips invisible characters, and summarizes plan output when changes and reaches are absent", () => {
+    const filler: Record<string, unknown> = {}
+    for (let i = 1; i <= 26; i += 1) filler[`note${i}`] = `v${i}`
+    const ordered = permissionInputSummary({
+      ...filler,
+      "to\u202e": "alice\u200b@example.com",
+      channel_id: "C123",
+      repoName: "org/app",
+      targetPath: "/tmp/out.txt",
+      share_with_team_ids: ["T1"],
+    })
+    const keys = Object.keys(ordered).filter((key) => key !== "more")
+    assert.equal(keys.length, 24)
+    assert.deepEqual(keys.slice(0, 5), ["to", "channel_id", "repoName", "targetPath", "share_with_team_ids"])
+    assert.equal(ordered["to"], "alice@example.com")
+    assert.match(String(ordered["more"]), /^and 7 more: note20, note21, note22, note23, note24, note25, note26$/)
+
+    const many: Record<string, unknown> = {}
+    for (let i = 1; i <= 60; i += 1) many[`field_${String(i).padStart(2, "0")}_long_name`] = i
+    const manySummary = permissionInputSummary(many)
+    assert.ok(String(manySummary["more"]).length <= 300)
+    assert.match(String(manySummary["more"]), /^and 36 more: field_25_long_name/)
+    assert.ok(String(manySummary["more"]).endsWith(", …"))
+
+    const colliding = permissionInputSummary({ "t\u200bo": "first@example.com", to: "second@example.com" })
+    assert.equal(colliding["to"], "first@example.com")
+    assert.equal(colliding["to (2)"], "second@example.com")
+
+    const splitToken = ["sk", "-\u200bproj", "-", "0123456789abcdefghijkl"].join("")
+    const hidden = permissionInputSummary({
+      body: `before\u202e ${splitToken}\ufeff after`,
+      "api_\u2066secret\u2069": "should-not-show",
+    })
+    assert.equal(hidden["body"], "[redacted]")
+    assert.equal(hidden["api_secret"], "[redacted]")
+
+    const withOutputOnly = permissionInputSummary(
+      { planId: "p1" },
+      { plan: { method: "commit_send", output: { f1: 1, f2: 2, f3: 3, f4: 4, f5: 5, f6: 6, to: "bob@example.com" } } },
+    )
+    assert.match(String(withOutputOnly["output"]), /"to":"bob@example.com"/)
+
+    const withEmptyLists = permissionInputSummary(
+      { planId: "p1" },
+      { plan: { method: "commit_send", changes: [], reaches: [], output: { to: "carol@example.com" } } },
+    )
+    assert.match(String(withEmptyLists["output"]), /"to":"carol@example.com"/)
+
+    const withChanges = permissionInputSummary(
+      { planId: "p1" },
+      { plan: { method: "commit_send", changes: ["Send note"], output: { to: "dave@example.com" } } },
+    )
+    assert.equal(withChanges["output"], undefined)
+
+    const withReaches = permissionInputSummary(
+      { planId: "p1" },
+      { plan: { method: "commit_send", reaches: ["dave@example.com"], output: { to: "dave@example.com" } } },
+    )
+    assert.equal(withReaches["output"], undefined)
+
+    const secretOutput = permissionInputSummary(
+      { planId: "p1" },
+      { plan: { method: "commit_send", output: { note: `${"a".repeat(700)} ${["sk", "proj", "0123456789abcdefghijkl"].join("-")}` } } },
+    )
+    assert.equal(secretOutput["output"], JSON.stringify({ note: "[redacted]" }))
   })
 
   test("execution journal hardens modes, keeps oversized commit answers, prunes expired plans, and provides an unavailable stub", () => {

@@ -463,23 +463,23 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
 
   const localHandlers: HandlerTable = { status: handler({ description: "Read status." }) }
 
-  test("explicit plugin.localMachine true: ordinary local work follows user rules, and only send, share and spending ask", async () => {
+  test("explicit plugin.localMachine true: write and export follow user rules, while send, share, delete, admin and spending ask", async () => {
     const runs = new Map<string, number>()
     const names = ["write_note", "local_update", "render_frame", "script_run", "bake_clear", "send_report", "share_link", "deny_item"]
     const h = makeHarness({ mcpTools: names.map((name) => mcpTool(name, runs)), answerAsks: false })
     await h.register(localManifest(true), localHandlers)
-    for (const name of ["write_note", "local_update", "render_frame", "script_run", "bake_clear"]) {
+    for (const name of ["write_note", "local_update", "render_frame"]) {
       const result = await h.tools.get(`demo_${name}`)!.tool.execute({ text: "local" }, context())
       assert.deepEqual(result.output, { ok: true }, name)
       assert.equal(runs.get(name), 1, `${name} ran under the allow rule`)
     }
-    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 0, "ordinary local work asked no forced question")
-    for (const name of ["send_report", "share_link"]) {
+    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 0, "ordinary local work and export asked no forced question")
+    for (const name of ["script_run", "bake_clear", "send_report", "share_link"]) {
       await assert.rejects(h.tools.get(`demo_${name}`)!.tool.execute({}, context()), /Permission denied/, name)
       assert.equal(runs.get(name) ?? 0, 0, `${name} is blocked when its question is declined`)
     }
     const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.deepEqual(forced.map((assertion) => assertion.action).sort(), ["demo_send_report", "demo_share_link"].sort())
+    assert.deepEqual(forced.map((assertion) => assertion.action).sort(), ["demo_bake_clear", "demo_script_run", "demo_send_report", "demo_share_link"].sort())
     assert.equal(forced.every((assertion) => assertion.save === undefined), true)
     await assert.rejects(h.tools.get("demo_deny_item")!.tool.execute({}, context()), /Permission denied|denied/)
     assert.equal(runs.get("deny_item") ?? 0, 0)

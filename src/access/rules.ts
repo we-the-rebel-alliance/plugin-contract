@@ -137,9 +137,9 @@ export function effectForMethod(manifest: Manifest, method: string, level: Acces
   if (item === undefined) return "deny"
   if (item.effect === "deny") return "deny"
   if (localMachineMcp) {
-    // Explicit local-machine opt-in: ordinary local work follows the person's rules; only send, share and spending
-    // tools narrow the generated rule (and the forced-question guard applies the same set).
-    const forced = item.class === "send" || item.class === "share" || methodSpends(manifest, method, item)
+    // Explicit local-machine opt-in: ordinary local work and export follow the person's rules; send, share, delete,
+    // admin and spending tools narrow the generated rule (and the forced-question guard applies the same set).
+    const forced = item.class === "send" || item.class === "share" || item.class === "delete" || item.class === "admin" || methodSpends(manifest, method, item)
     const base: PermissionRule["effect"] = isMutatingMethod(item) ? (level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny") : "allow"
     return forced && base === "allow" ? "ask" : base
   }

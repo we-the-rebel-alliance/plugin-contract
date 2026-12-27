@@ -159,7 +159,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         const spending = methodSpends(environment.manifest, entry.name, entry.item) || (entry.item.class === "read" && entry.item.commits === undefined && sourceIsMetered)
         const isMcp = entry.name.startsWith("mcp:")
         const strictForced = environment.localMachine
-          ? entry.item.class === "send" || entry.item.class === "share"
+          ? entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin"
           : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export"
         const explicitAskForced = !environment.localMachine && entry.item.effect === "ask" && (entry.item.class !== "write" || !isMcp)
         const declaredAskForced = !environment.localMachine && !isMcp && methodRequiresAsk(environment.manifest, entry.name, entry.item)

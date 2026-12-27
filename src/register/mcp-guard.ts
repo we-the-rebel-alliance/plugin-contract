@@ -18,8 +18,8 @@
  * `send`, `share`, `delete`, `admin`, `export` and spending tools force a fresh question under `all`. An ordinary
  * `class: write` tool without a spending operation follows the person's OpenCode rules; its generated `effect: ask`
  * rule keeps OpenCode's normal question with `always`, and a user `allow *` lets it run. A plugin explicitly marked
- * `plugin.localMachine: true` (or wired with `localMachine`) follows the person's rules for ordinary local work, and
- * only `send`, `share` and spending tools force a fresh question. A per-call `classifyMcpCall` callback may classify a
+ * `plugin.localMachine: true` (or wired with `localMachine`) follows the person's rules for ordinary local work and
+ * `export`, while `send`, `share`, `delete`, `admin` and spending tools force a fresh question. A per-call `classifyMcpCall` callback may classify a
  * tool call as `read`, another class, or explicitly forced or not forced.
  *
  * A tool on a plugin's own MCP server that no manifest `mcp:` row declares follows the default rule: `read-only`
@@ -470,7 +470,7 @@ function buildModel(
       return { denied: true, forced: false, effectiveClass: cls, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` }
     }
     const spending = matched.spending
-    const localForced = cls === "send" || cls === "share" || spending
+    const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending
     let forced = false
     if (matched.actionBacked || (accessLevel === "ask-changes" && mutating)) {
       forced = true

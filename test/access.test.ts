@@ -118,6 +118,39 @@ describe("the access levels", () => {
     assert.equal(readOnly.find((rule) => rule.action === "demo.plan_note")?.effect, "allow")
   })
 
+  test("localMachine keeps ask for send, share, delete and admin while write and export follow rules", () => {
+    const own = value((m) => {
+      m.plugin.localMachine = true
+      m.methods["write_note"] = { class: "write", accounts: "none" }
+      m.methods["write_ask"] = { class: "write", accounts: "none", effect: "ask" }
+      m.methods["export_frame"] = { class: "export", accounts: "none", effect: "ask" }
+      m.methods["delete_note"] = { class: "delete", accounts: "none" }
+      m.methods["admin_run"] = { class: "admin", accounts: "none" }
+      m.methods["share_note"] = { class: "share", accounts: "none" }
+      m.methods["denied_delete"] = { class: "delete", accounts: "none", effect: "deny" }
+    })
+    const all = rulesFor(own, "all")
+    assert.equal(all.find((rule) => rule.action === "demo.write_note")?.effect, "allow")
+    assert.equal(all.find((rule) => rule.action === "demo.write_ask")?.effect, "allow")
+    assert.equal(all.find((rule) => rule.action === "demo.export_frame")?.effect, "allow")
+    assert.equal(all.find((rule) => rule.action === "demo.send_message")?.effect, "ask")
+    assert.equal(all.find((rule) => rule.action === "demo.share_note")?.effect, "ask")
+    assert.equal(all.find((rule) => rule.action === "demo.delete_note")?.effect, "ask")
+    assert.equal(all.find((rule) => rule.action === "demo.admin_run")?.effect, "ask")
+    assert.equal(all.find((rule) => rule.action === "demo.denied_delete")?.effect, "deny")
+
+    const askChanges = rulesFor(own, "ask-changes")
+    assert.equal(askChanges.find((rule) => rule.action === "demo.write_note")?.effect, "ask")
+    assert.equal(askChanges.find((rule) => rule.action === "demo.export_frame")?.effect, "ask")
+    assert.equal(askChanges.find((rule) => rule.action === "demo.delete_note")?.effect, "ask")
+
+    const readOnly = rulesFor(own, "read-only")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.write_note")?.effect, "deny")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.export_frame")?.effect, "deny")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.delete_note")?.effect, "deny")
+    assert.equal(readOnly.find((rule) => rule.action === "demo.admin_run")?.effect, "deny")
+  })
+
   test("a method's effect only narrows: ask forces an ask, deny turns it off, and there is no allow", () => {
     const own = value((m) => {
       m.methods["send_message"].effect = "deny"

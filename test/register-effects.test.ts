@@ -247,6 +247,60 @@ describe("forced questions carry required metadata and no saved answer", () => {
     assert.equal(input["account"], "default")
     assert.equal(typeof input["planId"], "string")
     assert.equal(JSON.stringify(input).includes("ghp_"), false, "changes are redacted")
+    assert.equal(input["output"], undefined, "output is omitted when changes are present")
+  })
+
+  test("a commit whose plan has no changes and no reaches shows a bounded summary of plan.output", async () => {
+    const m = demoManifest()
+    const h = makeHarness()
+    await h.register(m, {
+      ...handlers({ askRuns: 0, deniedRuns: 0, markRuns: 0 }),
+      plan_send: method({
+        description: "Plan a send.",
+        output: OBJECT,
+        run: async () => ({ method: "send_message", output: { to: "alice@example.com", body: "hello" }, trust: "untrusted" }),
+      }),
+    }, { execution: { journal: h.journal } })
+    allowAllSession(h)
+    const planned = (await h.rpc.call("demo", "plan_send", { sessionID: "s1", input: {} })) as { planId: string }
+    await h.rpc.call("demo", "send_message", { sessionID: "s1", input: { planId: planned.planId } })
+    const asserted = h.assertions.at(-1)!
+    const input = asserted.metadata?.input as Record<string, unknown>
+    assert.match(String(input["output"]), /"to":"alice@example.com"/)
+  })
+
+  test("localMachine tool doors force delete and admin while write and export follow rules", async () => {
+    const raw = JSON.parse(JSON.stringify(demoManifest()))
+    raw.plugin.localMachine = true
+    raw.methods["write_local"] = { class: "write", accounts: "none" }
+    raw.methods["write_local_ask"] = { class: "write", effect: "ask", accounts: "none" }
+    raw.methods["export_frame"] = { class: "export", effect: "ask", accounts: "none" }
+    raw.methods["delete_local"] = { class: "delete", accounts: "none" }
+    raw.methods["admin_local"] = { class: "admin", accounts: "none" }
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    const h = makeHarness({ answerAsks: false })
+    await h.register(checked.value, {
+      ...handlers({ askRuns: 0, deniedRuns: 0, markRuns: 0 }),
+      write_local: method({ description: "Local write." }),
+      write_local_ask: method({ description: "Local write with ask." }),
+      export_frame: method({ description: "Export frame." }),
+      delete_local: method({ description: "Local delete." }),
+      admin_local: method({ description: "Local admin." }),
+    }, { execution: { journal: h.journal } })
+    allowAllSession(h)
+    for (const name of ["write_local", "write_local_ask", "export_frame"]) {
+      const answer = await h.tools.get(`demo_${name}`)!.tool.execute({}, context())
+      assert.deepEqual(answer.output, { ok: true }, name)
+    }
+    assert.equal(h.assertions.filter((item) => item.metadata?.["required"] === true).length, 0)
+    for (const name of ["delete_local", "admin_local"]) {
+      await assert.rejects(h.tools.get(`demo_${name}`)!.tool.execute({}, context()), /PERMISSION_DENIED/, name)
+    }
+    const forced = h.assertions.filter((item) => item.metadata?.["required"] === true)
+    assert.deepEqual(forced.map((item) => item.action).sort(), ["demo.admin_local", "demo.delete_local"])
+    assert.equal(forced.every((item) => item.save === undefined), true)
   })
 })
 
