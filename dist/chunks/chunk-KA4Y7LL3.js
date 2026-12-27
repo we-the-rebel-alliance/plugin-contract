@@ -17237,7 +17237,7 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
   }
   return { findings, checks: [...checks] };
 }
-var UNPROVEN_CODES = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
+var UNPROVEN_CODES = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
 function isUnprovenCode(answer) {
   return !answer.ok && UNPROVEN_CODES.has(answer.code);
 }
@@ -17688,7 +17688,7 @@ function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = pr
     fix: "Run T1 on Node 24 or Bun; Node 22 cannot parse the embedded host's `await using`."
   });
 }
-var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
+var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
 var UNPROVEN_PLAN_OPTIONS_PATTERN = /\bhas access read\b|\bno write roots are configured\b/i;
 function isUnprovenCode2(answer) {
   return !answer.ok && UNPROVEN_CODES2.has(answer.code);

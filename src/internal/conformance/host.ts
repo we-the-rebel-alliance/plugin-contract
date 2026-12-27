@@ -64,7 +64,7 @@ export function hostRuntimeProblem(nodeVersion: string = process.versions.node, 
   })
 }
 
-const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
+const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
 const UNPROVEN_PLAN_OPTIONS_PATTERN = /\bhas access read\b|\bno write roots are configured\b/i
 
 function isUnprovenCode(answer: { readonly ok: true } | { readonly ok: false; readonly code: string }): boolean {

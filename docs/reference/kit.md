@@ -47,7 +47,7 @@ scan and `KIT_BUNDLED` around it.
 
 The CLI does not accept a fixture path or import fixture code. When no programmatic `fixture` is supplied, a
 provider-dependent plugin (declaring `egress` hosts or mutating MCP rows) and any probe that cannot run or ends with
-`UNAVAILABLE`, `INPUT_INVALID`, `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED`
+`UNAVAILABLE`, `INPUT_INVALID`, `OPTIONS_INVALID`, `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED`
 refusals matching `has access read` or `no write roots are configured`) are reported as warnings and listed in `unproven`
 right next to `ok` in
 the JSON report, with the unproven count printed in text output; `ok: true` means nothing failed, not that those probes
