@@ -72,15 +72,93 @@ function sameRule(held: PermissionRule, rule: PermissionRule): boolean {
 }
 
 /**
+ * Actions that OpenCode 2.6.7 (`permission/policy.ts`) only grants when an explicit `allow` rule names them, never
+ * through `"*": "allow"`. An `allow` rule that matches any of these actions is never elided.
+ */
+const EXPLICIT_ACTIONS: readonly string[] = ["artifact_publish"]
+
+function hasWildcard(pattern: string): boolean {
+  return pattern.includes("*") || pattern.includes("?")
+}
+
+/**
+ * Case-insensitive, dotAll, Unicode-folded OpenCode glob match (`*` and `?`), collapsing consecutive `*` to prevent
+ * exponential backtracking, matching `win32`'s `i` flag (`src/manifest/schema.ts`) and OpenCode's optional trailing
+ * `" *"` wildcard (`git status *` matching `git status`) so `withRules` never drops an `allow` rule that any platform
+ * keeps.
+ */
+function wildcardIgnoreCase(pattern: string, value: string): boolean {
+  const collapsed = pattern.replace(/\*+/g, "*")
+  const body = collapsed.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
+  return new RegExp(`^${body}$`, "isu").test(value)
+}
+
+function matchesAnyPlatform(pattern: string, value: string): boolean {
+  if (wildcardIgnoreCase(pattern, value)) return true
+  if (pattern.endsWith(" *") && wildcardIgnoreCase(pattern.slice(0, -2), value)) return true
+  return false
+}
+
+/**
+ * True when two OpenCode glob patterns (`*` and `?`) could both match at least one common string on any platform.
+ * Case-insensitive (for Windows' `i` flag), handles optional trailing `" *"`, and conservative when both contain
+ * wildcards (returns true), so an `allow` rule is never dropped when an earlier rule might override it.
+ */
+function patternsOverlap(left: string, right: string): boolean {
+  if (left === "*" || right === "*") return true
+  const lw = hasWildcard(left)
+  const rw = hasWildcard(right)
+  if (!lw && !rw) return left.toLowerCase() === right.toLowerCase() || wildcardIgnoreCase(left, right)
+  if (lw && !rw) return matchesAnyPlatform(left, right)
+  if (!lw && rw) return matchesAnyPlatform(right, left)
+  return true
+}
+
+function isExplicitAction(action: string): boolean {
+  return EXPLICIT_ACTIONS.some((name) => action.toLowerCase() === name || matchesAnyPlatform(action, name))
+}
+
+/**
+ * True when `rule` is a redundant `allow` already guaranteed by `prior`: it matches no OpenCode explicit action,
+ * evaluates to `allow` under `prior`, and no non-`allow` rule in `prior` can overlap both its action and resource.
+ * Preserves exact outcomes for specific resources (e.g. `work:conversations.history`, `person:*`) and never emits a
+ * wildcard rule.
+ */
+function isRedundantAllow(prior: readonly PermissionRule[], rule: PermissionRule): boolean {
+  if (rule.effect !== "allow") return false
+  if (isExplicitAction(rule.action)) return false
+  if (evaluate(prior, rule.action, rule.resource) !== "allow") return false
+  for (const earlier of prior) {
+    if (earlier.effect === "allow") continue
+    if (patternsOverlap(earlier.action, rule.action) && patternsOverlap(earlier.resource, rule.resource)) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
  * The rules with `additions` inserted after the base allow and before the agent's own rules. An addition the agent
- * already holds for the same action, resource and effect is not added twice.
+ * already holds for the same action, resource and effect is not added twice. When a base `*` allow is present, a
+ * mathematically redundant `allow` rule (never an explicit OpenCode action and never overlapping an earlier `ask` or
+ * `deny` rule) is omitted so zero wildcards are added and runtime rule matching stays minimal.
  */
 export function withRules(permissions: readonly PermissionRule[], additions: readonly PermissionRule[]): PermissionRule[] {
   const missing = additions.filter((addition) => !permissions.some((held) => sameRule(held, addition)))
   if (missing.length === 0) return [...permissions]
   const base = permissions.findIndex((rule) => rule.action === "*" && rule.resource === "*" && rule.effect === "allow")
+  if (base === -1) return [...missing, ...permissions]
   const at = base + 1
-  return [...permissions.slice(0, at), ...missing, ...permissions.slice(at)]
+  const prefix = permissions.slice(0, at)
+  const suffix = permissions.slice(at)
+  const kept: PermissionRule[] = []
+  const keptSoFar: PermissionRule[] = [...prefix]
+  for (const rule of missing) {
+    if (isRedundantAllow(keptSoFar, rule)) continue
+    kept.push(rule)
+    keptSoFar.push(rule)
+  }
+  return [...prefix, ...kept, ...suffix]
 }
 
 const rank = (effect: PermissionRule["effect"]): number => (effect === "allow" ? 2 : effect === "ask" ? 1 : 0)

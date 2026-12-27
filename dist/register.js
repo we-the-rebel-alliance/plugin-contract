@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
 import {
   DECLINED_NEXT_STEP,
   PLAN_MAX_BYTES,
@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-XKTWQVCJ.js";
+} from "./chunks/chunk-YJC3R3IP.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-SLDBQ4WQ.js";
+} from "./chunks/chunk-KFMIICAH.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,23 +34,23 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-XO2Y56Z2.js";
+} from "./chunks/chunk-3Z7NEHHC.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-PITCKJUR.js";
-import "./chunks/chunk-AS3TAH7Y.js";
-import "./chunks/chunk-VMQKQNL6.js";
-import "./chunks/chunk-HAX3YB7T.js";
+} from "./chunks/chunk-SNAAG5SY.js";
+import "./chunks/chunk-PLXRR2VW.js";
+import "./chunks/chunk-EBJXBDFT.js";
+import "./chunks/chunk-6ECRIH6J.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-KEC3T2QB.js";
-import "./chunks/chunk-EYCYVCME.js";
+} from "./chunks/chunk-UWRGF7OG.js";
+import "./chunks/chunk-735XDPJF.js";
 import {
   applyAccess,
   evaluate,
   unguardedAgents
-} from "./chunks/chunk-747MDYGM.js";
+} from "./chunks/chunk-5SLIR2MW.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -69,41 +69,41 @@ import {
   resolveAccount,
   serverOf,
   toolAction
-} from "./chunks/chunk-KS4AETGX.js";
+} from "./chunks/chunk-IP6LDDBV.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-VN2GTSED.js";
+} from "./chunks/chunk-E3BPKO2A.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-IY5Z5NIB.js";
-import "./chunks/chunk-5OYT5IZB.js";
-import "./chunks/chunk-ENQJDCAG.js";
+} from "./chunks/chunk-GFRFN3M7.js";
+import "./chunks/chunk-XQTZHKHV.js";
+import "./chunks/chunk-UKZP6TXW.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-OSPN7BJT.js";
+} from "./chunks/chunk-WORTZBIJ.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-DFYMWDTB.js";
-import "./chunks/chunk-KDSCXSZF.js";
-import "./chunks/chunk-KW6MTGPI.js";
+} from "./chunks/chunk-ZGS4E5BT.js";
+import "./chunks/chunk-HNW7R52W.js";
+import "./chunks/chunk-6EWCSAB7.js";
 import {
   METHOD_CLASSES,
   hostInRange
-} from "./chunks/chunk-TLI6LSYJ.js";
+} from "./chunks/chunk-3YTF3ZS6.js";
 import {
   SECRET_SCAN_LIMIT,
   boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-BVCL2PI2.js";
-import "./chunks/chunk-4I2DIFY7.js";
+} from "./chunks/chunk-WTH22FDZ.js";
+import "./chunks/chunk-YASJDPWP.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -111,10 +111,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-YSHLZHMF.js";
+} from "./chunks/chunk-X3DDMYU7.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-7VTTQ5UE.js";
+} from "./chunks/chunk-YQ36ZOGB.js";
 import {
   array,
   literal,
@@ -122,8 +122,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-AJP5IFD3.js";
-import "./chunks/chunk-IZKZASUD.js";
+} from "./chunks/chunk-MECR7HOO.js";
+import "./chunks/chunk-TQTWWZSW.js";
 
 // src/register/register.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -3471,7 +3471,7 @@ function createLazyExecutionJournal(open, meta) {
   let closed = false;
   const ensure = () => {
     if (closed) {
-      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.");
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose. Next step: reload the plugin before calling it again.");
     }
     if (inner === void 0) inner = open();
     return inner;
@@ -3487,7 +3487,7 @@ function createLazyExecutionJournal(open, meta) {
       return inner?.now ?? meta.now;
     },
     grantStore: {
-      consume(claims) {
+      async consume(claims) {
         return ensure().grantStore.consume(claims);
       }
     },
@@ -3658,9 +3658,6 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
         const registration = {
           name,
           bus,
-          setConnected(connected) {
-            return toolSurface.setConnected(connected);
-          },
           async dispose() {
             await toolSurface.dispose().catch(() => void 0);
             await rpc.dispose().catch(() => void 0);

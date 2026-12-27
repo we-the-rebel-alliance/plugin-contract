@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { sessionRules } from "../src/access.ts"
+import { evaluate, sessionRules } from "../src/access.ts"
 import { EVENTS_LIST_INPUT_SCHEMA, eventsListResult, makeEvent, PAGE_SCHEMA } from "../src/events.ts"
 import { digestInput, signGrant } from "../src/grant.ts"
 import { manifestHash, checkManifest, type Manifest } from "../src/manifest.ts"
@@ -441,8 +441,8 @@ describe("register: the per-alias server rule", () => {
         source: { type: "tool", messageID: "msg_1", id: "call_1" },
       },
     ])
-    assert.ok(agentRules(h).some((rule) => rule.action === "demo-work_*"), "access covers work's MCP server")
-    assert.equal(agentRules(h).some((rule) => rule.action === "demo-personal_*"), true, "access covers personal's MCP server")
+    assert.equal(evaluate(agentRules(h), "demo-work_list_files"), "allow", "access covers work's MCP server")
+    assert.equal(evaluate(agentRules(h), "demo-personal_list_files"), "allow", "access covers personal's MCP server")
   })
 })
 

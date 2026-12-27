@@ -4,11 +4,21 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.6] - 2026-12-27
+
+- **Dynamic client registration from metadata (`accounts`):** added `registerOAuthClientFromMetadata` so services that only support RFC 7591 registration register once using `client_name`, `logo_uri`, and `client_uri` from `options.oauth.clientId` (zero hardcoded app name), persist the issued `client_id` without ever storing a `client_secret`, and return `{ client_id, redirect_uri }`.
+- **Zero-wildcard redundant-`allow` elimination (`access`):** `withRules` omits mathematically redundant `allow` rules when a base `*`/`*`/`allow` rule is present (never eliding `EXPLICIT_ACTIONS` such as `artifact_publish`, never dropping rules overlapping an earlier `ask`/`deny`, and never emitting wildcards). Uses case-insensitive, `dotAll`, Unicode-folded matching (`"isu"`), collapses consecutive `*`, and handles optional trailing `" *"` so no supported platform (POSIX or Windows) unexpectedly drops an `allow` rule.
+- **Lazy entry & `@opencode/plugin` 2.6.7 alignment (`lazy`):**
+  - Export zero-package-import `@we-the-rebel-alliance/plugin-contract/lazy` (`createLazyEntry`, `buildLazyStubSource`) checked at compile time against real `@opencode/plugin` 2.6.7 `Plugin.Context`.
+  - Use `ctx.event.subscribe({ types, signal })` `AsyncIterable` stream (aborted on wake/dispose) and real `{ integrationID, method: { id, type, label, form? }, authorize }` registration forwarding `authorize(answer)` directly to the woken plugin.
+  - Require explicit `mcpOAuth` (`"none"`, `"redirect"`, or `"client"`) for `via: "mcp"` plugins in both `createLazyEntry` and `buildLazyStubSource` (no silent default).
+  - Defer live MCP enables behind `disabled: true` during `real.setup()`, roll back partial handles cleanly on failed wakes (`wake(false)` on initial startup), wake on `accounts_add` / `accounts_remove` with envelope validation, and prove sleeping → sign-in → awake → tool answer → restart → sign-out on real OpenCode 2.6.7.
+
 ## [0.0.0-beta.5] - 2026-12-27
 
 - **Security fix for everyone on `0.0.0-beta.4` (`mcp-guard`):** writing tools of an account added dynamically while OpenCode runs were not asked about under `access: "all"`; repaired here by tracking `initialAliases` at setup so dynamic non-local accounts ask normally for `class: "write", effect: "ask"` while preserving static rules and explicit `deny`.
 - **Guard setup and teardown order (`register`):** install `applyAccess` and `installMcpGuard` before opening the execution journal, registering RPC, or exposing tools, and tear them down in reverse order via `withCleanup`.
-- **Lazy execution journal (`register`):** open `execution.sqlite` on first execution call (eager when `recover: true` or the file already exists) with a closed-after-dispose guard that returns `UNAVAILABLE`.
+- **Lazy execution journal (`register`):** open `execution.sqlite` on first execution call (eager when `recover: true` or the file already exists) with a closed-after-dispose guard that throws `UNAVAILABLE`.
 - **Quiet tool registration (`register`):** when `connected: false`, defer `installTools` until non-enumerable `setConnected(true)` is called.
 - **Account helpers (`accounts`):** added `disableMcpConfig` (removes `enabled` and sets `disabled: true`) and aligned dynamic-account RPC docs/errors to `accounts_add` / `accounts_remove`.
 
