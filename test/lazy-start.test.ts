@@ -355,7 +355,7 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
         mcpUrl: "https://mcp.linear.app/mcp",
       })
       assert.equal(/^\s*import\s/m.test(src), false, "generated stub must have zero static imports")
-      assert.ok(Buffer.byteLength(src, "utf8") < 14_000, `generated stub must stay tiny, got ${Buffer.byteLength(src, "utf8")} B`)
+      assert.ok(Buffer.byteLength(src, "utf8") < 16_000, `generated stub must stay tiny, got ${Buffer.byteLength(src, "utf8")} B`)
       await writeFile(join(dir, "index.js"), src, "utf8")
       await writeFile(join(dir, "plugin.js"), `export default { id: "linear", async setup() { throw new Error("should stay asleep") } };\n`, "utf8")
       const mod = await import(pathToFileURL(join(dir, "index.js")).href)
@@ -607,6 +607,85 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
       assert.ok(log.indexOf("perm") < log.indexOf("mcp:demo:false"), `expected perm < live mcp, got: ${log.join(" -> ")}`)
       assert.equal(reloads, 1)
       if (typeof stop === "function") await stop()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("sleeping plugins wake on accounts_add and accounts_remove and answer the same call (createLazyEntry & stub)", async () => {
+    // 1. createLazyEntry forwards input + host RPC context to the real handler on the same call.
+    let loads = 0
+    const seen: { method: string; input: unknown; ctx: unknown }[] = []
+    const fake = fakeLazyContext()
+    const entry = createLazyEntry(
+      {
+        name: "granola",
+        title: "Granola",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.granola.ai/mcp",
+      },
+      async () => {
+        loads += 1
+        return {
+          id: "granola",
+          async setup(raw) {
+            const c = raw as LazyEntryContext
+            await c.rpc!.register(
+              { id: "granola", methods: {}, events: {} },
+              {
+                accounts_add: async (input, ctx) => {
+                  seen.push({ method: "accounts_add", input, ctx })
+                  return { ok: true, alias: "work", name: "granola-work" }
+                },
+                accounts_remove: async (input, ctx) => {
+                  seen.push({ method: "accounts_remove", input, ctx })
+                  return { ok: true, alias: "work", removed: true }
+                },
+              },
+            )
+          },
+        }
+      },
+    )
+    await entry.setup(fake.ctx)
+    assert.equal(loads, 0)
+    const stubAdd = fake.getRpc()["accounts_add"] as (input: unknown, ctx?: unknown) => Promise<unknown>
+    const stubRemove = fake.getRpc()["accounts_remove"] as (input: unknown, ctx?: unknown) => Promise<unknown>
+    const rCtx = { messageID: "m1" }
+    const addRes = await stubAdd({ sessionID: "s1", input: { alias: "work" } }, rCtx)
+    assert.equal(loads, 1, "accounts_add wakes the sleeping plugin once")
+    assert.deepEqual(addRes, { ok: true, alias: "work", name: "granola-work" })
+    assert.equal(seen[0]?.ctx, rCtx)
+    const remRes = await stubRemove({ sessionID: "s1", input: { alias: "work" } }, rCtx)
+    assert.equal(loads, 1, "subsequent accounts_remove does not reload")
+    assert.deepEqual(remRes, { ok: true, alias: "work", removed: true })
+
+    // 2. buildLazyStubSource matches identically and rejects cleanly if plugin omits accounts_add.
+    const dir = await mkdtemp(join(tmpdir(), "plugin-contract-stub-acct-"))
+    try {
+      const src = buildLazyStubSource({
+        name: "jira",
+        title: "Jira",
+        version: "0.0.0-beta.5",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.atlassian.com/v1/mcp",
+      })
+      await writeFile(join(dir, "index.js"), src, "utf8")
+      await writeFile(
+        join(dir, "plugin.js"),
+        `export default { id: "jira", async setup(ctx) { await ctx.rpc.register({ id: "jira", methods: {}, events: {} }, { status: async () => ({ ok: true }) }); } };\n`,
+        "utf8",
+      )
+      const mod = await import(pathToFileURL(join(dir, "index.js")).href)
+      const fake2 = fakeLazyContext()
+      await mod.default.setup(fake2.ctx)
+      const stubAdd2 = fake2.getRpc()["accounts_add"] as (input: unknown) => Promise<unknown>
+      await assert.rejects(() => stubAdd2({ sessionID: "s1", input: {} }), /UNSUPPORTED: jira does not declare accounts_add/)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

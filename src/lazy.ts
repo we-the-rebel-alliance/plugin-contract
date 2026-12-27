@@ -88,7 +88,7 @@ export interface LazyEntryContext {
     subscribe?(callback: (event: unknown) => void): Promise<(() => Promise<void> | void) | { dispose?(): Promise<void> | void }> | (() => Promise<void> | void) | { dispose?(): Promise<void> | void }
   } | undefined
   readonly rpc?: {
-    register(definition: unknown, handlers: Readonly<Record<string, (input: unknown) => Promise<unknown>>>): Promise<{ dispose?(): Promise<void> | void } | unknown>
+    register(definition: unknown, handlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>): Promise<{ dispose?(): Promise<void> | void } | unknown>
   } | undefined
 }
 
@@ -122,6 +122,22 @@ function statusEnvelopeSchema(): Record<string, unknown> {
     properties: {
       sessionID: { type: "string", minLength: 1 },
       input: { type: "object", properties: {}, additionalProperties: false },
+    },
+    required: ["sessionID", "input"],
+    additionalProperties: false,
+  })
+}
+
+function accountRpcEnvelopeSchema(): Record<string, unknown> {
+  return passSchema({
+    type: "object",
+    properties: {
+      sessionID: { type: "string", minLength: 1 },
+      input: { type: "object", additionalProperties: true },
+      grant: { type: "string", minLength: 1 },
+      consumer: { type: "string", minLength: 1 },
+      traceparent: { type: "string", minLength: 1 },
+      tracestate: { type: "string", minLength: 1 },
     },
     required: ["sessionID", "input"],
     additionalProperties: false,
@@ -241,7 +257,10 @@ function dormantMcpConfig(config: unknown): Record<string, unknown> {
   return { ...rest, disabled: true }
 }
 
-function createWakeContext(ctx: LazyEntryContext): {
+function createWakeContext(
+  ctx: LazyEntryContext,
+  onRpcHandlers: (handlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>) => void,
+): {
   readonly wakeCtx: LazyEntryContext
   readonly trackDispose: (handle: unknown) => void
   readonly rollback: () => Promise<void>
@@ -325,7 +344,10 @@ function createWakeContext(ctx: LazyEntryContext): {
   const wrappedTool = wrapMethod(ctx.tool, "transform")
   const wrappedSkill = wrapMethod(ctx.skill, "transform")
   const wrappedPermission = wrapMethod(ctx.permission, "hook")
-  const wrappedRpc = wrapMethod(ctx.rpc, "register")
+  const wrappedRpc = wrapMethod(ctx.rpc, "register", (orig) => (def: unknown, handlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>>) => {
+    if (typeof handlers === "object" && handlers !== null) onRpcHandlers(handlers)
+    return track(orig(def, handlers))
+  })
   const wrappedEvent = wrapMethod(ctx.event, "subscribe")
 
   const wakeCtx = new Proxy(ctx, {
@@ -393,6 +415,7 @@ export function createLazyEntry(
       const aliases = await activeAliases(ctx, storageKey)
       let realDispose: (() => Promise<void> | void) | undefined
       let deferredMcpHandle: unknown
+      let realRpcHandlers: Readonly<Record<string, (input: unknown, context?: unknown) => Promise<unknown>>> | undefined
       let wakePromise: Promise<void> | undefined
       let disposed = false
       const stubs: unknown[] = []
@@ -453,39 +476,53 @@ export function createLazyEntry(
         if (ctx.rpc) {
           const version = ctx.app?.version ?? "unknown"
           const tested = spec.testedHosts.includes(version) ? [version] : []
-          const rpcHandle = await ctx.rpc.register(
-            {
-              id: spec.name,
-              methods: {
-                status: {
-                  input: statusEnvelopeSchema(),
-                  output: passSchema({ type: "object" }),
-                  errors: { failed: FAILED_ERROR_SCHEMA },
-                },
-              },
-              events: {},
+          const forwardAccountCall = (methodName: "accounts_add" | "accounts_remove") => async (rawInput: unknown, rawContext?: unknown) => {
+            await wake()
+            const target = realRpcHandlers?.[methodName]
+            if (typeof target !== "function") {
+              throw new Error(`UNSUPPORTED: ${spec.name} does not declare ${methodName}.`)
+            }
+            return target(rawInput, rawContext)
+          }
+          const methods: Record<string, unknown> = {
+            status: {
+              input: statusEnvelopeSchema(),
+              output: passSchema({ type: "object" }),
+              errors: { failed: FAILED_ERROR_SCHEMA },
             },
-            {
-              status: async () => ({
-                name: spec.name,
-                version: spec.version,
+          }
+          const handlers: Record<string, (input: unknown, context?: unknown) => Promise<unknown>> = {
+            status: async () => ({
+              name: spec.name,
+              version: spec.version,
+              state: "needs_sign_in",
+              host: { version, range: spec.hostRange, tested },
+              accounts: aliases.map((alias) => ({
+                alias,
                 state: "needs_sign_in",
-                host: { version, range: spec.hostRange, tested },
-                accounts: aliases.map((alias) => ({
-                  alias,
-                  state: "needs_sign_in",
-                  ...(spec.via === "mcp"
-                    ? { server: serverOrIntegrationName(spec.name, alias) }
-                    : spec.via === "integration"
-                      ? { integrationID: serverOrIntegrationName(spec.name, alias) }
-                      : {}),
-                  reason: "Not signed in yet.",
-                })),
-                unguardedAgents: [],
-                nextStep: `Connect an account for ${spec.title} to enable it.`,
-              }),
-            },
-          )
+                ...(spec.via === "mcp"
+                  ? { server: serverOrIntegrationName(spec.name, alias) }
+                  : spec.via === "integration"
+                    ? { integrationID: serverOrIntegrationName(spec.name, alias) }
+                    : {}),
+                reason: "Not signed in yet.",
+              })),
+              unguardedAgents: [],
+              nextStep: `Connect an account for ${spec.title} to enable it.`,
+            }),
+          }
+          if (spec.via !== "local") {
+            const acctMethod = {
+              input: accountRpcEnvelopeSchema(),
+              output: passSchema({ type: "object" }),
+              errors: { failed: FAILED_ERROR_SCHEMA },
+            }
+            methods["accounts_add"] = acctMethod
+            methods["accounts_remove"] = acctMethod
+            handlers["accounts_add"] = forwardAccountCall("accounts_add")
+            handlers["accounts_remove"] = forwardAccountCall("accounts_remove")
+          }
+          const rpcHandle = await ctx.rpc.register({ id: spec.name, methods, events: {} }, handlers)
           stubs.push(rpcHandle)
         }
 
@@ -519,18 +556,22 @@ export function createLazyEntry(
           const real = defaultExportOf(await load())
           if (disposed) return
           await disposeStubs()
-          const guard = createWakeContext(ctx)
+          const guard = createWakeContext(ctx, (handlers) => {
+            realRpcHandlers = handlers
+          })
           try {
             const stop = await real.setup(guard.wakeCtx)
             if (typeof stop === "function") guard.trackDispose(stop)
             if (disposed) {
               await guard.rollback()
+              realRpcHandlers = undefined
               return
             }
             deferredMcpHandle = await guard.finalizeMcp()
             if (typeof stop === "function") realDispose = stop
           } catch (error) {
             await guard.rollback()
+            realRpcHandlers = undefined
             deferredMcpHandle = undefined
             realDispose = undefined
             wakePromise = undefined
@@ -609,6 +650,21 @@ function statusEnvelope() {
     additionalProperties: false,
   });
 }
+function accountEnvelope() {
+  return passSchema({
+    type: "object",
+    properties: {
+      sessionID: { type: "string", minLength: 1 },
+      input: { type: "object", additionalProperties: true },
+      grant: { type: "string", minLength: 1 },
+      consumer: { type: "string", minLength: 1 },
+      traceparent: { type: "string", minLength: 1 },
+      tracestate: { type: "string", minLength: 1 },
+    },
+    required: ["sessionID", "input"],
+    additionalProperties: false,
+  });
+}
 function targetName(alias) { return alias === "default" ? SPEC.name : SPEC.name + "-" + alias; }
 function labelFor(alias) { return alias === "default" ? SPEC.title : SPEC.title + " (" + alias + ")"; }
 function oauthFromOptions(options) {
@@ -676,7 +732,7 @@ function dormantMcp(cfg) {
   const { enabled: _e, ...rest } = cfg;
   return { ...rest, disabled: true };
 }
-function createWakeCtx(ctx) {
+function createWakeCtx(ctx, onRpcHandlers) {
   const handles = [];
   const pending = new Map();
   let reload = false;
@@ -699,7 +755,10 @@ function createWakeCtx(ctx) {
       const v = Reflect.get(t, k, r); return typeof v === "function" ? v.bind(t) : v;
     },
   }) : undefined;
-  const overrides = { mcp, integration: wrap(ctx.integration, "transform"), agent: wrap(ctx.agent, "transform"), tool: wrap(ctx.tool, "transform"), skill: wrap(ctx.skill, "transform"), permission: wrap(ctx.permission, "hook"), rpc: wrap(ctx.rpc, "register"), event: wrap(ctx.event, "subscribe") };
+  const rpc = ctx.rpc && typeof ctx.rpc.register === "function"
+    ? new Proxy(ctx.rpc, { get(t, k, r) { if (k === "register") return (d, h) => { if (h && typeof h === "object") onRpcHandlers(h); return track(t.register(d, h)); }; const v = Reflect.get(t, k, r); return typeof v === "function" ? v.bind(t) : v; } })
+    : ctx.rpc;
+  const overrides = { mcp, integration: wrap(ctx.integration, "transform"), agent: wrap(ctx.agent, "transform"), tool: wrap(ctx.tool, "transform"), skill: wrap(ctx.skill, "transform"), permission: wrap(ctx.permission, "hook"), rpc, event: wrap(ctx.event, "subscribe") };
   return {
     wakeCtx: new Proxy(ctx, { get(t, k, r) { if (k in overrides) return overrides[k]; const v = Reflect.get(t, k, r); return typeof v === "function" ? v.bind(t) : v; } }),
     trackDispose: (h) => handles.push(h),
@@ -724,6 +783,7 @@ export default {
     const stubs = [];
     let realDispose;
     let deferredMcp;
+    let realRpcHandlers;
     let wakePromise;
     let disposed = false;
     const disposeStubs = async () => { while (stubs.length) await disposeOne(stubs.pop()); };
@@ -756,23 +816,35 @@ export default {
       if (ctx.rpc) {
         const version = (ctx.app && ctx.app.version) || "unknown";
         const tested = SPEC.testedHosts.includes(version) ? [version] : [];
-        stubs.push(await ctx.rpc.register(
-          { id: SPEC.name, methods: { status: { input: statusEnvelope(), output: passSchema({ type: "object" }), errors: { failed: FAILED } } }, events: {} },
-          {
-            status: async () => ({
-              name: SPEC.name, version: SPEC.version, state: "needs_sign_in",
-              host: { version, range: SPEC.hostRange, tested },
-              accounts: aliases.map((alias) => {
-                const row = { alias, state: "needs_sign_in", reason: "Not signed in yet." };
-                if (SPEC.via === "mcp") row.server = targetName(alias);
-                else if (SPEC.via === "integration") row.integrationID = targetName(alias);
-                return row;
-              }),
-              unguardedAgents: [],
-              nextStep: "Connect an account for " + SPEC.title + " to enable it.",
+        const forward = (m) => async (inp, rctx) => {
+          await wake();
+          const fn = realRpcHandlers && realRpcHandlers[m];
+          if (typeof fn !== "function") throw new Error("UNSUPPORTED: " + SPEC.name + " does not declare " + m + ".");
+          return fn(inp, rctx);
+        };
+        const methods = { status: { input: statusEnvelope(), output: passSchema({ type: "object" }), errors: { failed: FAILED } } };
+        const handlers = {
+          status: async () => ({
+            name: SPEC.name, version: SPEC.version, state: "needs_sign_in",
+            host: { version, range: SPEC.hostRange, tested },
+            accounts: aliases.map((alias) => {
+              const row = { alias, state: "needs_sign_in", reason: "Not signed in yet." };
+              if (SPEC.via === "mcp") row.server = targetName(alias);
+              else if (SPEC.via === "integration") row.integrationID = targetName(alias);
+              return row;
             }),
-          },
-        ));
+            unguardedAgents: [],
+            nextStep: "Connect an account for " + SPEC.title + " to enable it.",
+          }),
+        };
+        if (SPEC.via !== "local") {
+          const def = { input: accountEnvelope(), output: passSchema({ type: "object" }), errors: { failed: FAILED } };
+          methods.accounts_add = def;
+          methods.accounts_remove = def;
+          handlers.accounts_add = forward("accounts_add");
+          handlers.accounts_remove = forward("accounts_remove");
+        }
+        stubs.push(await ctx.rpc.register({ id: SPEC.name, methods, events: {} }, handlers));
       }
       if (SPEC.via !== "local" && ctx.event && typeof ctx.event.subscribe === "function") {
         try {
@@ -794,15 +866,16 @@ export default {
         const real = mod && mod.default ? mod.default : mod;
         if (disposed) return;
         await disposeStubs();
-        const guard = createWakeCtx(ctx);
+        const guard = createWakeCtx(ctx, (h) => { realRpcHandlers = h; });
         try {
           const stop = await real.setup(guard.wakeCtx);
           if (typeof stop === "function") guard.trackDispose(stop);
-          if (disposed) { await guard.rollback(); return; }
+          if (disposed) { await guard.rollback(); realRpcHandlers = undefined; return; }
           deferredMcp = await guard.finalize();
           if (typeof stop === "function") realDispose = stop;
         } catch (err) {
           await guard.rollback();
+          realRpcHandlers = undefined;
           deferredMcp = undefined;
           realDispose = undefined;
           wakePromise = undefined;
