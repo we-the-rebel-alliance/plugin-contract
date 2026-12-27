@@ -97,6 +97,7 @@ export interface HostResourceTokenBridge {
       readonly sessionID?: string | undefined
       readonly account?: string | undefined
       readonly project?: string | undefined
+      readonly forceRefresh?: boolean | undefined
       readonly traceparent?: string | undefined
       readonly tracestate?: string | undefined
     },
@@ -108,6 +109,7 @@ export interface HostResourceTokenBridge {
       readonly sessionID?: string | undefined
       readonly account?: string | undefined
       readonly project?: string | undefined
+      readonly forceRefresh?: boolean | undefined
       readonly traceparent?: string | undefined
       readonly tracestate?: string | undefined
     },
@@ -128,6 +130,7 @@ export interface ResourceTokenCallOptions {
   readonly sessionID?: string | undefined
   /** Optional project (`prj_…`) to request a project-scoped token for; the host verifies the binding and membership. */
   readonly project?: string | undefined
+  readonly forceRefresh?: boolean | undefined
   readonly traceparent?: string | undefined
   readonly tracestate?: string | undefined
   readonly signal?: AbortSignal | undefined
@@ -362,20 +365,29 @@ async function resolveFromEndpoint(
   if (options.project !== undefined) headers["x-opencode-project"] = options.project
 
   try {
-    const response = await fetchImpl(url.toString(), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        audience,
-        account,
-        ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
-        ...(options.project === undefined ? {} : { project: options.project }),
-      }),
-      redirect: "error",
-      signal,
-    })
-    const text = await response.text().catch(() => "")
-    const body = parseBrokerBody(text, response.headers.get("content-type"))
+    const post = async (includeForceRefresh: boolean): Promise<{ response: Response; body: unknown }> => {
+      const response = await fetchImpl(url.toString(), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          audience,
+          account,
+          ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
+          ...(options.project === undefined ? {} : { project: options.project }),
+          ...(includeForceRefresh ? { force_refresh: true } : {}),
+        }),
+        redirect: "error",
+        signal,
+      })
+      const text = await response.text().catch(() => "")
+      const body = parseBrokerBody(text, response.headers.get("content-type"))
+      return { response, body }
+    }
+    const wantForceRefresh = options.forceRefresh === true
+    let { response, body } = await post(wantForceRefresh)
+    if (wantForceRefresh && response.status === 400) {
+      ;({ response, body } = await post(false))
+    }
     if (response.status === 401) {
       return fail("NEEDS_SIGN_IN", `the host could not authenticate the request for ${audience}`, "Sign in, then try again.")
     }
@@ -439,6 +451,7 @@ async function resolveFromBridge(
         sessionID: options.sessionID,
         account,
         ...(options.project === undefined ? {} : { project: options.project }),
+        ...(options.forceRefresh === true ? { forceRefresh: true } : {}),
         traceparent: options.traceparent,
         tracestate: options.tracestate,
       })
@@ -448,6 +461,7 @@ async function resolveFromBridge(
         sessionID: options.sessionID,
         account,
         ...(options.project === undefined ? {} : { project: options.project }),
+        ...(options.forceRefresh === true ? { forceRefresh: true } : {}),
         traceparent: options.traceparent,
         tracestate: options.tracestate,
       })

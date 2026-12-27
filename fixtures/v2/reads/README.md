@@ -9,7 +9,9 @@ Synthetic positive and negative vectors for the frozen v2 read policy, shared by
   selection bytes and digests, `$me` trusted-owner equality, exact canonical schema validation of supplied and
   defaulted scope-bound sets after normalisation, source classification and privacy. The parameter cases require
   `authorisedParams` to bind each supplied or defaulted authority-bound name and value exactly.
-- `authority-vectors.json` covers host authority evidence, destination and audit authority, expiry, revocation,
+- `authority-vectors.json` covers host authority evidence, destination and audit authority (including a mixed-content source
+  that can return private and other items, classified `private: true`, allowed for personal destinations and refused for
+  shared ones), expiry, revocation,
   identity bytes, exact `authorisedParams` proof shape and changes, expected checkpoint bindings, and cursor binding
   hashes across tenant, account, credential, identity, selection and feed changes. Patches mutate a fresh copy of the
   base object: walk `path`, delete the last member when `delete` is true, or replace it with `value` including literal

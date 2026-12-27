@@ -176,7 +176,7 @@ companion order is:
    (`principals`, `resourceToken`, `service`) and rebuilt `dist/` and schema bundle.
 4. Service plugins and hosts feature-detect the new fields, run `plugin-kit conformance` with the new fixture sections,
    and pin the new tag together; the OpenCode baseline stays `2.6.7` with separate binary verification required.
-5. `normal-deploy` refreshes the BOM pins after the companion releases, and the programme's integration suite runs the
+5. downstream deployments refresh the BOM pins after the companion releases, and the programme's integration suite runs the
    Metal, Identity, plugin-contract and service-plugin round trip before any beta tag. Metal and every cross-language
    reader must evaluate USD `multipleOf: 0.000001` through the canonical IEEE-754 binary64 shortest roundtrip decimal
    string to safe exact micros, use `usd_micros` where unambiguous, and agree with the shared metering and validation

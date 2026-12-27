@@ -945,6 +945,127 @@ describe("resourceToken(audience)", () => {
       await regBlank.dispose()
     }
   })
+
+  test("forceRefresh is forwarded to bridges only when true", async () => {
+    const declared = withAudiences(["artifacts"])
+    const seenResourceToken: unknown[] = []
+    const seenToken: unknown[] = []
+    const store = globalThis as unknown as Record<symbol, unknown>
+
+    try {
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async resourceToken(_audience: string, options?: unknown) {
+          seenResourceToken.push(options)
+          return { accessToken: "jwt_bridge_rt" }
+        },
+      }
+      assert.equal((await resourceToken("artifacts", { manifest: declared })).ok, true)
+      assert.equal((await resourceToken("artifacts", { manifest: declared, forceRefresh: false })).ok, true)
+      assert.equal((await resourceToken("artifacts", { manifest: declared, forceRefresh: true })).ok, true)
+      assert.equal(Object.hasOwn(seenResourceToken[0] as object, "forceRefresh"), false)
+      assert.equal(Object.hasOwn(seenResourceToken[1] as object, "forceRefresh"), false)
+      assert.equal((seenResourceToken[2] as { forceRefresh?: boolean }).forceRefresh, true)
+
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        async token(_audience: string, options?: unknown) {
+          seenToken.push(options)
+          return { accessToken: "jwt_bridge_tok" }
+        },
+      }
+      assert.equal((await resourceToken("artifacts", { manifest: declared })).ok, true)
+      assert.equal((await resourceToken("artifacts", { manifest: declared, forceRefresh: false })).ok, true)
+      assert.equal((await resourceToken("artifacts", { manifest: declared, forceRefresh: true })).ok, true)
+      assert.equal(Object.hasOwn(seenToken[0] as object, "forceRefresh"), false)
+      assert.equal(Object.hasOwn(seenToken[1] as object, "forceRefresh"), false)
+      assert.equal((seenToken[2] as { forceRefresh?: boolean }).forceRefresh, true)
+    } finally {
+      clearGlobalBridges()
+    }
+  })
+
+  test("forceRefresh sends force_refresh over HTTP and retries once without it on 400", async () => {
+    const declared = withAudiences(["artifacts"])
+    const endpoint = "http://127.0.0.1:1/resource-tokens"
+
+    // Broker that understands force_refresh.
+    const awareBodies: Record<string, unknown>[] = []
+    const aware = await resourceToken("artifacts", {
+      manifest: declared,
+      account: "work",
+      sessionID: "ses_1",
+      endpoint,
+      forceRefresh: true,
+      fetch: async (_url, init) => {
+        awareBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return new Response(JSON.stringify({ accessToken: "jwt_fresh" }), { status: 200, headers: { "content-type": "application/json" } })
+      },
+    })
+    assert.equal(aware.ok, true)
+    if (aware.ok) assert.equal(aware.value.accessToken, "jwt_fresh")
+    assert.equal(awareBodies.length, 1)
+    assert.equal(awareBodies[0]!["force_refresh"], true)
+
+    // Broker that answers 400 to force_refresh and succeeds without it.
+    const retryBodies: Record<string, unknown>[] = []
+    const retried = await resourceToken("artifacts", {
+      manifest: declared,
+      account: "work",
+      endpoint,
+      forceRefresh: true,
+      fetch: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        retryBodies.push(body)
+        if (Object.hasOwn(body, "force_refresh")) {
+          return new Response(JSON.stringify({ message: "unknown field force_refresh" }), { status: 400, headers: { "content-type": "application/json" } })
+        }
+        return new Response(JSON.stringify({ accessToken: "jwt_fallback" }), { status: 200, headers: { "content-type": "application/json" } })
+      },
+    })
+    assert.equal(retried.ok, true)
+    if (retried.ok) assert.equal(retried.value.accessToken, "jwt_fallback")
+    assert.equal(retryBodies.length, 2)
+    assert.equal(retryBodies[0]!["force_refresh"], true)
+    assert.equal(Object.hasOwn(retryBodies[1]!, "force_refresh"), false)
+
+    // Broker that answers 400 for another reason: two requests at most, and the second answer counts.
+    const double400Bodies: Record<string, unknown>[] = []
+    const double400 = await resourceToken("artifacts", {
+      manifest: declared,
+      account: "work",
+      endpoint,
+      forceRefresh: true,
+      fetch: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        double400Bodies.push(body)
+        const message = double400Bodies.length === 1 ? "first error" : "second error"
+        return new Response(JSON.stringify({ message }), { status: 400, headers: { "content-type": "application/json" } })
+      },
+    })
+    assert.equal(double400.ok, false)
+    if (!double400.ok) {
+      assert.equal(double400.code, "INPUT_INVALID")
+      assert.match(double400.message, /second error/)
+    }
+    assert.equal(double400Bodies.length, 2)
+    assert.equal(double400Bodies[0]!["force_refresh"], true)
+    assert.equal(Object.hasOwn(double400Bodies[1]!, "force_refresh"), false)
+
+    // Without forceRefresh (or false), force_refresh is omitted.
+    const plainBodies: Record<string, unknown>[] = []
+    const plain = await resourceToken("artifacts", {
+      manifest: declared,
+      account: "work",
+      endpoint,
+      forceRefresh: false,
+      fetch: async (_url, init) => {
+        plainBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return new Response(JSON.stringify({ accessToken: "jwt_plain" }), { status: 200, headers: { "content-type": "application/json" } })
+      },
+    })
+    assert.equal(plain.ok, true)
+    assert.equal(plainBodies.length, 1)
+    assert.equal(Object.hasOwn(plainBodies[0]!, "force_refresh"), false)
+  })
 })
 
 describe("connectorToken(kind)", () => {

@@ -237,7 +237,7 @@ const report = await runConformance(pluginDir, {
   effect and independent state transition must happen before the fault, the call must fail closed as `UNAVAILABLE`, and
   a commit's planId must refuse replay as `PLAN_USED` with no extra effect. The CLI has no `--fixture` option and cannot
   load a path. A provider-dependent plugin run by `plugin-kit check` or `plugin-kit conformance` without the
-  programmatic adapter fails with `T1.synthetic-fixture` and a next step; an accounts plugin with empty aliases/options
+  programmatic adapter warns with `T1.synthetic-fixture` (and is listed in `unproven`) with a next step; an accounts plugin with empty aliases/options
   fails `T1.accounts` instead of silently probing a default.
 
 The synthetic fixture's `2.7.0` check (starting with untested status) and mock MCP results still run inside the embedded 2.6.7 SDK host. Raw MCP
