@@ -1001,6 +1001,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
   const hardenDir = createdDir || options.hardenDir === true
   hardenJournalPermissions(path, hardenDir)
   let db: DatabaseSync | undefined
+  const started = Date.now()
   for (let attempt = 0; ; attempt += 1) {
     try {
       db = new DatabaseSync(path)
@@ -1016,7 +1017,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
         // ignore close error during retry/failure
       }
       db = undefined
-      if (isDatabaseLocked(error) && attempt < LOCK_RETRY_DELAYS_MS.length) {
+      if (isDatabaseLocked(error) && attempt < LOCK_RETRY_DELAYS_MS.length && Date.now() - started < 5_000) {
         sleepSync(LOCK_RETRY_DELAYS_MS[attempt]!)
         continue
       }

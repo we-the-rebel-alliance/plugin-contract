@@ -606,6 +606,7 @@ export async function installMcpGuard(
       return
     }
     if (
+      !matched.actionBacked &&
       methodAllowanceCovers(currentMethodAllowance(), {
         plugin: model.plugin,
         sessionID: event.sessionID,

@@ -764,6 +764,7 @@ function openExecutionJournal(options) {
   const hardenDir = createdDir || options.hardenDir === true;
   hardenJournalPermissions(path, hardenDir);
   let db;
+  const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
     try {
       db = new DatabaseSync(path);
@@ -778,7 +779,7 @@ function openExecutionJournal(options) {
       } catch {
       }
       db = void 0;
-      if (isDatabaseLocked(error) && attempt < LOCK_RETRY_DELAYS_MS.length) {
+      if (isDatabaseLocked(error) && attempt < LOCK_RETRY_DELAYS_MS.length && Date.now() - started < 5e3) {
         sleepSync(LOCK_RETRY_DELAYS_MS[attempt]);
         continue;
       }

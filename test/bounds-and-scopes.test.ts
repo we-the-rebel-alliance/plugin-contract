@@ -9,7 +9,7 @@ import { boundedSecretKinds, SECRET_SCAN_LIMIT, secretKinds } from "../src/inter
 import { jsonSchemaNumberEvaluation, VALIDATOR_STEP_LIMIT } from "../src/internal/validator.ts"
 import { checkManifest } from "../src/manifest.ts"
 import { permissionInputSummary } from "../src/register/assertions.ts"
-import { installMcpGuard, type McpPermissionEvaluation } from "../src/register/mcp-guard.ts"
+import { createMcpActionAllowance, installMcpGuard, type McpPermissionEvaluation } from "../src/register/mcp-guard.ts"
 import { methodAllowanceCovers, runWithMethodAllowance } from "../src/register/method-allowance.ts"
 import { manifest } from "./support/manifest.ts"
 
@@ -522,5 +522,129 @@ describe("bounded scans, validator limits and redaction", () => {
       fifth: splitSecret,
     })
     assert.equal(splitSummary["fifth"], "[not shown]")
+  })
+
+  test("action-backed vendor calls need their own question inside a method scope", async () => {
+    const raw = manifest((value) => {
+      value.plugin.name = "actscope"
+      value.sources = []
+      value.events = {}
+      value.actions = [
+        {
+          id: "actscope.write-note",
+          title: "Write note",
+          description: "Write a note.",
+          reversible: false,
+          effects: ["local"],
+          preview: "plan_note",
+          commit: "commit_note",
+          input: { type: "object", additionalProperties: false, properties: {} },
+          output: { type: "object", additionalProperties: false, properties: {} },
+        },
+      ]
+      value.methods = {
+        status: { class: "read", accounts: "none" },
+        plan_note: { class: "read", plans: true, accounts: "none", operations: ["write_note"] },
+        commit_note: { class: "write", effect: "ask", commits: "plan_note", accounts: "none", operations: ["write_note"] },
+        "mcp:write_note": { class: "write", accounts: "none" },
+      }
+      delete value.accounts
+      delete value.options.properties.accounts
+    })
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+
+    const allowance = createMcpActionAllowance({
+      plugin: "actscope",
+      aliases: ["default"],
+      manifest: checked.value,
+      routes: { write_note: "actscope.write-note" },
+    })
+    let runs = 0
+    let asks = 0
+    let rejectVendor = true
+    let evaluateHook: ((event: McpPermissionEvaluation) => void | Promise<void>) | undefined
+    let wrappedExecute: ((input: unknown, call: Record<string, unknown>) => Promise<unknown>) | undefined
+    const guard = await installMcpGuard(
+      {
+        permission: {
+          async assert(req) {
+            const event: McpPermissionEvaluation = {
+              sessionID: req.sessionID,
+              agent: req.agent,
+              action: req.action,
+              resources: req.resources,
+              effect: "allow",
+              metadata: { ...(req.metadata ?? {}) },
+              ...(req.source === undefined ? {} : { source: req.source }),
+            }
+            await evaluateHook?.(event)
+            if (event.effect === "ask") {
+              asks += 1
+              if (rejectVendor) throw new Error("rejected")
+            }
+          },
+          async hook(_name, cb) {
+            evaluateHook = cb
+            return { async dispose() {} }
+          },
+        },
+        tool: {
+          async transform(cb) {
+            const entry = {
+              id: "actscope_write_note",
+              options: {},
+              execute: async () => {
+                runs += 1
+                return { ok: true }
+              },
+            }
+            cb({
+              list: () => [entry],
+              update: (_id: string, fn: (tool: typeof entry) => void) => {
+                fn(entry)
+                wrappedExecute = entry.execute as typeof wrappedExecute
+              },
+            })
+            return { async dispose() {} }
+          },
+        },
+      },
+      checked.value,
+      [],
+      { accessLevel: "all", localMachine: false, wiring: allowance },
+    )
+    try {
+      // Forced write method approved once; calling the action-backed vendor tool without a token asks again and declining runs nothing.
+      asks = 1
+      await assert.rejects(
+        runWithMethodAllowance(
+          { plugin: "actscope", method: "commit_note", methodClass: "write", asked: true, sessionID: "s1", agent: "build", messageID: "m1" },
+          () => wrappedExecute!({}, { sessionID: "s1", agent: "build", messageID: "m1", id: "call_no_token" }),
+        ),
+        /rejected/,
+      )
+      assert.equal(asks, 2, "without a token the vendor tool asks a second time")
+      assert.equal(runs, 0, "declining the second question sends nothing")
+
+      // Same forced write method with the commit's dispatch token runs with only the method's single question.
+      asks = 1
+      rejectVendor = false
+      const innerId = "call_with_token"
+      const release = allowance.dispatch(innerId, "actscope_write_note")
+      try {
+        await runWithMethodAllowance(
+          { plugin: "actscope", method: "commit_note", methodClass: "write", asked: true, sessionID: "s1", agent: "build", messageID: "m1" },
+          () => wrappedExecute!({}, { sessionID: "s1", agent: "build", messageID: "m1", id: innerId }),
+        )
+      } finally {
+        release()
+      }
+      assert.equal(asks, 1, "with the dispatch token only the method's single question ran")
+      assert.equal(runs, 1)
+    } finally {
+      await guard.dispose()
+    }
   })
 })

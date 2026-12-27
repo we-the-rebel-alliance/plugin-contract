@@ -10,7 +10,7 @@ import {
   measureHostExecution,
   openExecutionJournal,
   openUnavailableExecutionJournal
-} from "./chunks/chunk-7T4SY7XP.js";
+} from "./chunks/chunk-HYQPT2ZO.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -2856,7 +2856,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (methodAllowanceCovers(currentMethodAllowance(), {
+    if (!matched.actionBacked && methodAllowanceCovers(currentMethodAllowance(), {
       plugin: model.plugin,
       sessionID: event.sessionID,
       agent: event.agent,
