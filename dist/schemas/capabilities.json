@@ -101,7 +101,7 @@
           "additionalProperties": false
         },
         "localMachine": {
-          "description": "Explicit local-machine opt-in: ordinary local tools follow the person's rules, and only send, share and spending tools force a fresh question.",
+          "description": "Explicit local-machine opt-in: write and export follow the person's rules, while send, share, delete, admin and spending tools force a fresh question.",
           "type": "boolean",
           "const": true
         }

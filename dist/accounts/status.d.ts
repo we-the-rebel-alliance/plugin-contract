@@ -126,8 +126,8 @@ export interface StatusAnswer {
  * The whole `status` answer from what the handler knows: the manifest, the installed and host versions, every alias's
  * state, the problems setup recorded, and what `call.unguardedAgents()` answered. `state` is `error` when there is a
  * problem, else `needs_sign_in` when an account is, else `ready`; a failed agent list is one more problem, and its
- * list is empty rather than a zero it did not read. `nextStep` is the first redacted problem, the sign-in sentence, or
- * null. A handler needs no state of its own: it passes the values it has and answers this.
+ * list is empty rather than a zero it did not read. `nextStep` is the first redacted problem, the sign-in step for the
+ * first waiting alias, or null. A handler needs no state of its own: it passes the values it has and answers this.
  */
 export declare function statusAnswer(input: StatusInput): StatusAnswer;
 /**

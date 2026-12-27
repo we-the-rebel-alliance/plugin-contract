@@ -1080,6 +1080,7 @@ export async function execute(
             sessionID: tokenOptions?.sessionID ?? call.sessionID,
             account: tokenOptions?.account ?? prepared.account,
             ...(tokenOptions?.project === undefined ? {} : { project: tokenOptions.project }),
+            ...(tokenOptions?.forceRefresh === undefined ? {} : { forceRefresh: tokenOptions.forceRefresh }),
             traceparent: tokenOptions?.traceparent ?? call.traceparent,
             ...(tokenOptions?.tracestate !== undefined ? { tracestate: tokenOptions.tracestate } : call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),

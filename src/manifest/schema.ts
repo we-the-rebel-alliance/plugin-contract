@@ -141,7 +141,7 @@ const plugin = z
     vendor,
     icons: z.array(icon).min(1).describe("At least one icon; a consumer picks the size it needs."),
     host,
-    localMachine: z.literal(true).optional().describe("Explicit local-machine opt-in: ordinary local tools follow the person's rules, and only send, share and spending tools force a fresh question."),
+    localMachine: z.literal(true).optional().describe("Explicit local-machine opt-in: write and export follow the person's rules, while send, share, delete, admin and spending tools force a fresh question."),
   })
   .describe("The plugin's identity, title, summary, vendor, icons and OpenCode range.")
 

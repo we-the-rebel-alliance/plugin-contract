@@ -1,10 +1,3 @@
-/**
- * The host-side action adapter (contract §8, C3): logical authorisation across distinct fenced preview and commit
- * sessions. Each session is opened and closed by `act`; this adapter authenticates the session's fresh host context
- * before the preview or commit call, binds the plan to that logical context and the preview digest, verifies the
- * grant, atomically claims single use and execution intent in the durable journal, and records the outcome.
- * `executionStatus` is the independent authorised lookup; it never runs a handler.
- */
 import { type ActHost, type ActOutcome, type ActRequest } from "../../act.js";
 import { type InstalledManifest } from "../../manifest.js";
 import { type GrantKeys } from "../../grant.js";

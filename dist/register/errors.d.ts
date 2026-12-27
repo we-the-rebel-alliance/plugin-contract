@@ -37,14 +37,20 @@ export declare class RegisterError extends Error {
  * person.
  */
 export declare const DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
+type RefusalDetails = Pick<Refusal, "account" | "shortfall"> & {
+    /** Mark a refusal from a handler that confirms nothing was written at the service. */
+    readonly nothingWritten?: boolean | undefined;
+};
+/** True when a handler explicitly marked this refusal as having written nothing at the service. */
+export declare function isNothingWritten(target: Refusal): boolean;
 /** Build a refusal, keeping exactly one full stop between its parts. */
-export declare function refusal(code: ErrorCode, what: string, next: string, details?: Pick<Refusal, "account" | "shortfall">): Refusal;
+export declare function refusal(code: ErrorCode, what: string, next: string, details?: RefusalDetails): Refusal;
 /** A change that will not run in this run: `PERMISSION_DENIED` with the final next step, so no caller looks for a way. */
 export declare function declined(what: string): Refusal;
 /** The refusal a declined change throws. */
 export declare function refuseDeclined(what: string): never;
 /** Throw a refusal. A `SCOPE_MISSING` refusal carries the account and its shortfall. */
-export declare function refuse(code: ErrorCode, what: string, next: string, details?: Pick<Refusal, "account" | "shortfall">): never;
+export declare function refuse(code: ErrorCode, what: string, next: string, details?: RefusalDetails): never;
 /**
  * The refusal an error carries, or undefined for an error with no contract code. A code the table does not hold is left
  * undefined, so the caller's fallback is `UNAVAILABLE`; a sign-in must use the table's `NEEDS_SIGN_IN`.
@@ -77,3 +83,4 @@ export declare function withFrictionNudge(target: Refusal, options?: {
 }): Refusal;
 /** The one-line reason of an unknown failure, redacted and cut to 160 characters. */
 export declare function reasonOf(error: unknown): string;
+export {};

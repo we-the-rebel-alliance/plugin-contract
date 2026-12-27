@@ -734,6 +734,10 @@ describe("resourceToken(audience)", () => {
         run: async (_input, call) => {
           const got = await call.resourceToken?.("artifacts", { project: "prj_call_1" })
           assert.ok(got && got.ok)
+          const refreshed = await call.resourceToken?.("artifacts", { project: "prj_call_1", forceRefresh: true })
+          assert.ok(refreshed && refreshed.ok)
+          const notRefreshed = await call.resourceToken?.("artifacts", { project: "prj_call_1", forceRefresh: false })
+          assert.ok(notRefreshed && notRefreshed.ok)
           return { token: got.value.accessToken, project: got.value.project ?? "" }
         },
       },
@@ -755,7 +759,10 @@ describe("resourceToken(audience)", () => {
       assert.equal(opts["sessionID"], "s1")
       assert.equal(opts["account"], "work")
       assert.equal(opts["project"], "prj_call_1")
+      assert.equal(opts["forceRefresh"], undefined)
       assert.equal(typeof opts["traceparent"], "string")
+      assert.equal((seen[1]?.opts as Record<string, unknown>)["forceRefresh"], true)
+      assert.equal((seen[2]?.opts as Record<string, unknown>)["forceRefresh"], undefined)
     } finally {
       clearGlobalBridges()
       await registration.dispose()

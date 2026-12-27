@@ -217,6 +217,8 @@ export type NewDirectExecution = Omit<ExecutionBinding, "operationId"> & {
 export interface ExecutionJournal {
     readonly path: string;
     readonly workerId: string;
+    /** The journal's clock in epoch milliseconds, when provided. */
+    readonly now?: (() => number) | undefined;
     /** The durable single-use grant ledger, as the `grant` module's `GrantStore`. */
     readonly grantStore: GrantStore;
     recordPlan(record: NewExecutionPlan): ExecutionRecordOutcome;
@@ -254,6 +256,7 @@ export interface ExecutionJournal {
         readonly next?: string | undefined;
     }, options: {
         readonly dispatched: boolean;
+        readonly nothingWritten?: boolean | undefined;
     }): ExecutionOk;
     beginDirect(record: NewDirectExecution): ExecutionClaimOutcome;
     /** Consume one grant jti without a plan record; for `verifyGrant`'s `GrantStore` contract. */
