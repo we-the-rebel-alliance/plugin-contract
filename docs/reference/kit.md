@@ -188,8 +188,8 @@ pull request; a local one is checked when it exists.
    fetch;
 4. creates the annotated tag `beta-v0.0.N` locally.
 
-It never edits a release file, pushes or publishes. The trusted release gate controls publication; no beta
-tag-triggered workflow builds or publishes from this repository. `--dry-run` runs the checks and guards and prints the
+It never edits a release file, pushes or publishes. Pushing a `v*` tag triggers `.github/workflows/release.yml` (using
+`scripts/release.mjs`); the staged beta release gate is not yet wired to tags. `--dry-run` runs the checks and guards and prints the
 plan without writing a tag. The command refuses a tag that already exists instead of moving it. Legacy `v` tags and
 aliases are refused.
 

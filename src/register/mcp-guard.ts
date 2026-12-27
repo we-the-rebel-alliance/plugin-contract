@@ -472,7 +472,7 @@ function buildModel(
     const spending = matched.spending
     const localForced = cls === "send" || cls === "share" || spending
     let forced = false
-    if (accessLevel === "ask-changes" && mutating) {
+    if (matched.actionBacked || (accessLevel === "ask-changes" && mutating)) {
       forced = true
     } else if (localMachine) {
       forced = localForced
@@ -487,7 +487,7 @@ function buildModel(
 
   const canWrap = (matched: MatchedRow): boolean => {
     if (matched.undeclared) return true
-    if (matched.row.item.effect === "deny" || matched.actionBacked) return false
+    if (matched.row.item.effect === "deny") return false
     if (classifyMcpCall !== undefined) return true
     const decided = decision(matched, {})
     return decided.forced
@@ -497,12 +497,22 @@ function buildModel(
 }
 
 /** Apply the required metadata in place when the host's evaluate event carries the same metadata object as its input. */
-function annotateForcedMetadata(event: McpPermissionEvaluation): void {
+function annotateForcedMetadata(event: McpPermissionEvaluation, spending: boolean): void {
   const metadata = event.metadata
   if (metadata === undefined || typeof metadata !== "object" || Array.isArray(metadata)) return
-  if (metadata["required"] === true) return
+  if (metadata["required"] === true) {
+    if (spending && metadata["cost"] === undefined) {
+      try {
+        metadata["cost"] = "price unknown"
+      } catch {
+        // ignore frozen metadata
+      }
+    }
+    return
+  }
   try {
     metadata["required"] = true
+    if (spending) metadata["cost"] = "price unknown"
     if (metadata["input"] === undefined) metadata["input"] = {}
     else if (!isRecord(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
       metadata["input"] = permissionInputSummary(isRecord(metadata["input"]) ? metadata["input"] : {})
@@ -595,11 +605,6 @@ export async function installMcpGuard(
       event.effect = "allow"
       return
     }
-    if (matched.actionBacked) {
-      event.effect = "deny"
-      event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans)
-      return
-    }
     if (
       methodAllowanceCovers(currentMethodAllowance(), {
         plugin: model.plugin,
@@ -616,7 +621,7 @@ export async function installMcpGuard(
     const scope = forcedScopeOf(event.sessionID, event.action, event.resources ?? RESOURCES)
     if (decision.forced || forcedScopes.has(scope)) {
       event.effect = "ask"
-      annotateForcedMetadata(event)
+      annotateForcedMetadata(event, matched.spending)
     }
   }
 
@@ -626,6 +631,7 @@ export async function installMcpGuard(
     call: { readonly sessionID: string; readonly agent?: string | undefined; readonly messageID?: string | undefined; readonly id?: string | undefined },
     action: string,
     input: unknown,
+    spending: boolean,
   ): Promise<void> => {
     const scope = forcedScopeOf(call.sessionID, action, RESOURCES)
     holdForced(scope)
@@ -635,7 +641,11 @@ export async function installMcpGuard(
         ...(call.agent === undefined ? {} : { agent: call.agent }),
         action,
         resources: [...RESOURCES],
-        metadata: { required: true, input: permissionInputSummary(isRecord(input) ? input : {}) },
+        metadata: {
+          required: true,
+          ...(spending ? { cost: "price unknown" } : {}),
+          input: permissionInputSummary(isRecord(input) ? input : {}),
+        },
         ...(call.messageID === undefined || call.id === undefined ? {} : { source: { type: "tool" as const, messageID: call.messageID, id: call.id } }),
       })
     } finally {
@@ -660,7 +670,7 @@ export async function installMcpGuard(
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`)
             }
             if (!decision.forced) return original(input, call)
-            await wrapped.run(decision, () => wrap(call, action, input))
+            await wrapped.run(decision, () => wrap(call, action, input, matched.spending))
             const approvedCall = `call_${randomUUID()}`
             approvedCalls.add(approvedCall)
             try {

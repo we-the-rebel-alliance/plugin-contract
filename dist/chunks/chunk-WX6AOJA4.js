@@ -2,10 +2,10 @@
 import {
   createEvent,
   createEventLog
-} from "./chunk-2M7XDFII.js";
+} from "./chunk-Y7PNVUWT.js";
 import {
   checkManifest
-} from "./chunk-G6DFIJBS.js";
+} from "./chunk-RUDZEFQM.js";
 import {
   DEFAULT_ALIAS,
   accountLabel,
@@ -20,7 +20,7 @@ import {
 } from "./chunk-FNQBAVJJ.js";
 import {
   fromJSONSchema
-} from "./chunk-3HFUO4NE.js";
+} from "./chunk-OM63PN5R.js";
 import {
   TESTED_OPENCODE
 } from "./chunk-SMQB65C4.js";

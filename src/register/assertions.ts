@@ -92,14 +92,13 @@ interface ScanBudget {
 
 function summaryText(value: string, budget: ScanBudget): string {
   if (budget.remaining <= 0) return "[not shown]"
-  const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining)
-  const trimmed = value.trimStart()
-  const hadMore = trimmed.length > take && trimmed.slice(take).trim().length > 0
-  const clean = trimmed.slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
+  const all = value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim()
+  const take = SECRET_SCAN_LIMIT
+  if (budget.remaining < Math.min(all.length, take)) return "[not shown]"
+  const clean = all.slice(0, take)
   budget.remaining = Math.max(0, budget.remaining - clean.length)
   if (boundedSecretKinds(clean, take).length > 0) return "[redacted]"
-  if (clean.length > SUMMARY_TEXT) return `${clean.slice(0, SUMMARY_TEXT - 1)}…`
-  return hadMore ? `${clean}…` : clean
+  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}…`
 }
 
 const SENSITIVE_KEY = /secret|token|password|credential/i
@@ -146,7 +145,8 @@ function summaryValue(value: unknown, budget: ScanBudget, maxText = SUMMARY_TEXT
     const text = JSON.stringify(safe)
     if (text === undefined) return "[unbounded]"
     if (budget.remaining <= 0) return "[not shown]"
-    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining)
+    const take = SECRET_SCAN_LIMIT
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]"
     const slice = text.length <= take ? text : text.slice(0, take)
     budget.remaining = Math.max(0, budget.remaining - slice.length)
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]"
@@ -161,7 +161,8 @@ function finalizeArraySummary(kept: readonly string[], budget: ScanBudget, maxTe
     const text = JSON.stringify(kept)
     if (text === undefined) return "[unbounded]"
     if (budget.remaining <= 0) return "[not shown]"
-    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining)
+    const take = SECRET_SCAN_LIMIT
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]"
     const slice = text.length <= take ? text : text.slice(0, take)
     budget.remaining = Math.max(0, budget.remaining - slice.length)
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]"

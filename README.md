@@ -61,11 +61,11 @@ on it under a person's grant.
   a new plugin starting from [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template); the OpenCode
   host, whose own repository holds sign-in, permissions, sessions, scheduling and transport; or an app's placement,
   rendering, consent screens, cadence and caches, which each app holds in its own repository.
-- **Publishes:** pushing a `v*` tag on `master` triggers `.github/workflows/release.yml` (using `scripts/release.mjs`),
-  and the upcoming staged beta line uses `scripts/stage-release.mjs` and the trusted release gate. The release profile holds `plugin-contract-<version>.tgz` (the package at that beta version, implementing
-  contract v2 and manifest wire version 2), `plugin-contract-conformance-<version>.mjs` (the conformance kit at the same
-  package version), `plugin-contract-schemas-<version>.json` (every JSON Schema, with `manifestVersion` 2),
-  canonical `release.json` and `SHA256SUMS`, with the sealed bundle and publication receipt verified by the gate. Nothing
+- **Publishes:** pushing a `v*` tag triggers `.github/workflows/release.yml` (using `scripts/release.mjs`), which creates a
+  prerelease holding `plugin-contract-<version>.tgz`, `plugin-contract-conformance-<version>.mjs`,
+  `plugin-contract-schemas-<version>.json`, and `SHA256SUMS` (it does not check whether the tag is on `master`). The
+  upcoming staged beta line uses `scripts/stage-release.mjs` and the trusted release gate for canonical `release.json`,
+  sealed bundles, and publication receipts. Nothing
   is published to npm; a consumer pins the tag, and the committed `dist/` means that install runs no build. Staged
   candidates are installed by full commit and staged asset digests without waiting for a tag.
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7

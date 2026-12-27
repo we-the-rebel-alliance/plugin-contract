@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   compileParamSchema
-} from "./chunk-PO4DLAJG.js";
+} from "./chunk-MX5ICS2U.js";
 
 // src/params.ts
 var MAX_RELATIVE_DAYS = 366;

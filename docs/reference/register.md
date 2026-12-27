@@ -399,9 +399,11 @@ the host context.
   force. Only `send`, `share` and spending tools force a fresh question. The opt-in is never inferred from a missing
   `accounts` block, so accountless plugins such as memory and browse still force their destructive tools. A wiring
   `localMachine: false` turns the opt-in off.
-- An action-backed raw write tool is refused by default with a message naming the matching `action.preview` and
-  `action.commit` methods from `manifest.actions`. Only a commit's fresh inner `call_<uuid>` registered with
-  `createMcpActionAllowance` passes. Pass the allowance through `register` wiring as `mcpGuard` or `mcpAllowance`:
+- An action-backed raw tool asks a fresh forced question every time (including when `localMachine` is true, and never
+  offering a saved answer), instead of refusing outright. For a spending tool, the question metadata carries
+  `cost: "price unknown"`. `read-only` access and `effect: "deny"` still refuse it. A commit's fresh inner `call_<uuid>`
+  registered with `createMcpActionAllowance` still passes without a second question. Pass the allowance through `register`
+  wiring as `mcpGuard` or `mcpAllowance`:
 
 ```ts
 import { createMcpActionAllowance, register } from "@we-the-rebel-alliance/plugin-contract/register"

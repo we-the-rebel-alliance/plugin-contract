@@ -10,11 +10,11 @@ import {
   measureHostExecution,
   openExecutionJournal,
   openUnavailableExecutionJournal
-} from "./chunks/chunk-TNXNIQBG.js";
+} from "./chunks/chunk-7T4SY7XP.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-MDPN767R.js";
+} from "./chunks/chunk-K3OCZ4OF.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -22,18 +22,18 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-JKDFANCK.js";
+} from "./chunks/chunk-FFAWENG2.js";
 import {
   verifyGrantProof
 } from "./chunks/chunk-DYPB7UFQ.js";
 import "./chunks/chunk-2M55E3LV.js";
-import "./chunks/chunk-MMPMMYPO.js";
-import "./chunks/chunk-G5NFERE6.js";
+import "./chunks/chunk-GOOLX3NI.js";
+import "./chunks/chunk-YQMWBMRH.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-KABQGPWL.js";
-import "./chunks/chunk-Q2BNQAS2.js";
+} from "./chunks/chunk-AQ6ODI5Y.js";
+import "./chunks/chunk-UN4X4ZN6.js";
 import {
   applyAccess,
   evaluate,
@@ -45,7 +45,7 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-A2LP5JOE.js";
+} from "./chunks/chunk-OGOIHS7L.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -56,15 +56,15 @@ import {
   missingHostApis,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-TWMVGE43.js";
+} from "./chunks/chunk-WX6AOJA4.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-2M7XDFII.js";
+} from "./chunks/chunk-Y7PNVUWT.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-G6DFIJBS.js";
-import "./chunks/chunk-PO4DLAJG.js";
+} from "./chunks/chunk-RUDZEFQM.js";
+import "./chunks/chunk-MX5ICS2U.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
@@ -79,7 +79,7 @@ import {
   startTraceparent
 } from "./chunks/chunk-FNQBAVJJ.js";
 import "./chunks/chunk-LZWHDFBY.js";
-import "./chunks/chunk-NF2FIYJS.js";
+import "./chunks/chunk-GQAGAMHA.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -87,13 +87,13 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-6SDLXR4I.js";
+} from "./chunks/chunk-5RTOD32Q.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-3HFUO4NE.js";
+} from "./chunks/chunk-OM63PN5R.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-H4MKTXQ4.js";
+} from "./chunks/chunk-O4IZCV2A.js";
 import {
   array,
   literal,
@@ -101,7 +101,7 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-RVA3M5AF.js";
+} from "./chunks/chunk-P7A5IKOO.js";
 import {
   METHOD_CLASSES,
   hostInRange
@@ -234,14 +234,13 @@ var REACHES_ITEMS_MAX = 20;
 var QUESTION_SCAN_BUDGET = 16384;
 function summaryText(value, budget) {
   if (budget.remaining <= 0) return "[not shown]";
-  const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
-  const trimmed = value.trimStart();
-  const hadMore = trimmed.length > take && trimmed.slice(take).trim().length > 0;
-  const clean = trimmed.slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const all = value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+  const take = SECRET_SCAN_LIMIT;
+  if (budget.remaining < Math.min(all.length, take)) return "[not shown]";
+  const clean = all.slice(0, take);
   budget.remaining = Math.max(0, budget.remaining - clean.length);
   if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
-  if (clean.length > SUMMARY_TEXT) return `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
-  return hadMore ? `${clean}\u2026` : clean;
+  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
 }
 var SENSITIVE_KEY = /secret|token|password|credential/i;
 function safeKey(key) {
@@ -284,7 +283,8 @@ function summaryValue(value, budget, maxText = SUMMARY_TEXT) {
     const text = JSON.stringify(safe);
     if (text === void 0) return "[unbounded]";
     if (budget.remaining <= 0) return "[not shown]";
-    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const take = SECRET_SCAN_LIMIT;
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]";
     const slice = text.length <= take ? text : text.slice(0, take);
     budget.remaining = Math.max(0, budget.remaining - slice.length);
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
@@ -298,7 +298,8 @@ function finalizeArraySummary(kept, budget, maxText) {
     const text = JSON.stringify(kept);
     if (text === void 0) return "[unbounded]";
     if (budget.remaining <= 0) return "[not shown]";
-    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const take = SECRET_SCAN_LIMIT;
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]";
     const slice = text.length <= take ? text : text.slice(0, take);
     budget.remaining = Math.max(0, budget.remaining - slice.length);
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
@@ -2627,19 +2628,6 @@ function classifyMcpCallOf(wiring) {
   if (wiring?.classifyMcpCall !== void 0) return wiring.classifyMcpCall;
   return normalizeWiring(guardInstanceWiring(wiring)).classifyMcpCall;
 }
-function actionBackedMessage(plugin, tool, route, plans) {
-  if (route?.message !== void 0 && route.message.trim() !== "") return route.message.trim();
-  let guidance = "";
-  if (route?.guidance !== void 0) guidance = cleanSentence(route.guidance);
-  else if (route?.plan !== void 0 || route?.commit !== void 0) {
-    guidance = [route.plan, route.commit].filter((part) => part !== void 0 && part !== "").join(", then ");
-  } else if (plans.length > 0) {
-    guidance = plans.map((plan) => `run ${plan.preview}, then ${plan.commit}`).join(", or ");
-  }
-  if (guidance === "") return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: preview the matching action, then commit its planId.`;
-  const sentence = /^next step:/i.test(guidance) ? `${guidance.replace(/^next step:\s*/i, "").replace(/\.$/, "")}.` : `${guidance}.`;
-  return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: ${sentence}`;
-}
 function buildModel(manifest, accounts, options) {
   const plugin = manifest.plugin.name;
   const normalized = normalizeWiring(options.wiring);
@@ -2784,7 +2772,7 @@ function buildModel(manifest, accounts, options) {
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || spending;
     let forced = false;
-    if (accessLevel === "ask-changes" && mutating) {
+    if (matched.actionBacked || accessLevel === "ask-changes" && mutating) {
       forced = true;
     } else if (localMachine) {
       forced = localForced;
@@ -2798,19 +2786,28 @@ function buildModel(manifest, accounts, options) {
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
-    if (matched.row.item.effect === "deny" || matched.actionBacked) return false;
+    if (matched.row.item.effect === "deny") return false;
     if (classifyMcpCall !== void 0) return true;
     const decided = decision(matched, {});
     return decided.forced;
   };
   return { plugin, match, decision, canWrap, active: true };
 }
-function annotateForcedMetadata(event) {
+function annotateForcedMetadata(event, spending) {
   const metadata = event.metadata;
   if (metadata === void 0 || typeof metadata !== "object" || Array.isArray(metadata)) return;
-  if (metadata["required"] === true) return;
+  if (metadata["required"] === true) {
+    if (spending && metadata["cost"] === void 0) {
+      try {
+        metadata["cost"] = "price unknown";
+      } catch {
+      }
+    }
+    return;
+  }
   try {
     metadata["required"] = true;
+    if (spending) metadata["cost"] = "price unknown";
     if (metadata["input"] === void 0) metadata["input"] = {};
     else if (!isRecord(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
       metadata["input"] = permissionInputSummary(isRecord(metadata["input"]) ? metadata["input"] : {});
@@ -2859,11 +2856,6 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (matched.actionBacked) {
-      event.effect = "deny";
-      event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans);
-      return;
-    }
     if (methodAllowanceCovers(currentMethodAllowance(), {
       plugin: model.plugin,
       sessionID: event.sessionID,
@@ -2878,11 +2870,11 @@ async function installMcpGuard(context, manifest, accounts, options) {
     const scope = forcedScopeOf(event.sessionID, event.action, event.resources ?? RESOURCES);
     if (decision.forced || forcedScopes.has(scope)) {
       event.effect = "ask";
-      annotateForcedMetadata(event);
+      annotateForcedMetadata(event, matched.spending);
     }
   };
   const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
-  const wrap = async (call, action, input) => {
+  const wrap = async (call, action, input, spending) => {
     const scope = forcedScopeOf(call.sessionID, action, RESOURCES);
     holdForced(scope);
     try {
@@ -2891,7 +2883,11 @@ async function installMcpGuard(context, manifest, accounts, options) {
         ...call.agent === void 0 ? {} : { agent: call.agent },
         action,
         resources: [...RESOURCES],
-        metadata: { required: true, input: permissionInputSummary(isRecord(input) ? input : {}) },
+        metadata: {
+          required: true,
+          ...spending ? { cost: "price unknown" } : {},
+          input: permissionInputSummary(isRecord(input) ? input : {})
+        },
         ...call.messageID === void 0 || call.id === void 0 ? {} : { source: { type: "tool", messageID: call.messageID, id: call.id } }
       });
     } finally {
@@ -2915,7 +2911,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
             }
             if (!decision.forced) return original(input, call);
-            await wrapped.run(decision, () => wrap(call, action, input));
+            await wrapped.run(decision, () => wrap(call, action, input, matched.spending));
             const approvedCall = `call_${randomUUID3()}`;
             approvedCalls.add(approvedCall);
             try {

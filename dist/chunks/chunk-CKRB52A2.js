@@ -8,7 +8,7 @@ import {
 } from "./chunk-DYPB7UFQ.js";
 import {
   acceptAnswer
-} from "./chunk-MMPMMYPO.js";
+} from "./chunk-GOOLX3NI.js";
 import {
   effectForMethod,
   evaluate,
@@ -17,14 +17,14 @@ import {
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-A2LP5JOE.js";
+} from "./chunk-OGOIHS7L.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-TWMVGE43.js";
+} from "./chunk-WX6AOJA4.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -34,15 +34,15 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-2M7XDFII.js";
+} from "./chunk-Y7PNVUWT.js";
 import {
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-G6DFIJBS.js";
+} from "./chunk-RUDZEFQM.js";
 import {
   paramSchemaProblems
-} from "./chunk-PO4DLAJG.js";
+} from "./chunk-MX5ICS2U.js";
 import {
   DEFAULT_RESOURCE_TOKEN_SYMBOL,
   aliasProblem,
@@ -54,13 +54,13 @@ import {
 } from "./chunk-FNQBAVJJ.js";
 import {
   checkOutput
-} from "./chunk-NF2FIYJS.js";
+} from "./chunk-GQAGAMHA.js";
 import {
   canonicalJson
-} from "./chunk-6SDLXR4I.js";
+} from "./chunk-5RTOD32Q.js";
 import {
   fromJSONSchema
-} from "./chunk-3HFUO4NE.js";
+} from "./chunk-OM63PN5R.js";
 import {
   ERROR_CODES,
   GAP_REASONS,
@@ -74,7 +74,7 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-H4MKTXQ4.js";
+} from "./chunk-O4IZCV2A.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
@@ -93,9 +93,9 @@ import {
   __toESM
 } from "./chunk-TYAMFMND.js";
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/common.js
+// node_modules/js-yaml/lib/js-yaml/common.js
 var require_common = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/common.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/common.js"(exports, module) {
     "use strict";
     function isNothing(subject) {
       return typeof subject === "undefined" || subject === null;
@@ -138,9 +138,9 @@ var require_common = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/exception.js
+// node_modules/js-yaml/lib/js-yaml/exception.js
 var require_exception = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/exception.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/exception.js"(exports, module) {
     "use strict";
     function YAMLException(reason, mark) {
       Error.call(this);
@@ -168,9 +168,9 @@ var require_exception = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/mark.js
+// node_modules/js-yaml/lib/js-yaml/mark.js
 var require_mark = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/mark.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/mark.js"(exports, module) {
     "use strict";
     var common = require_common();
     function Mark(name, buffer, position, line, column) {
@@ -226,9 +226,9 @@ var require_mark = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type.js
+// node_modules/js-yaml/lib/js-yaml/type.js
 var require_type = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type.js"(exports, module) {
     "use strict";
     var YAMLException = require_exception();
     var TYPE_CONSTRUCTOR_OPTIONS = [
@@ -285,9 +285,9 @@ var require_type = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema.js
+// node_modules/js-yaml/lib/js-yaml/schema.js
 var require_schema = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/schema.js"(exports, module) {
     "use strict";
     var common = require_common();
     var YAMLException = require_exception();
@@ -373,9 +373,9 @@ var require_schema = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/str.js
+// node_modules/js-yaml/lib/js-yaml/type/str.js
 var require_str = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/str.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/str.js"(exports, module) {
     "use strict";
     var Type = require_type();
     module.exports = new Type("tag:yaml.org,2002:str", {
@@ -387,9 +387,9 @@ var require_str = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/seq.js
+// node_modules/js-yaml/lib/js-yaml/type/seq.js
 var require_seq = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/seq.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/seq.js"(exports, module) {
     "use strict";
     var Type = require_type();
     module.exports = new Type("tag:yaml.org,2002:seq", {
@@ -401,9 +401,9 @@ var require_seq = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/map.js
+// node_modules/js-yaml/lib/js-yaml/type/map.js
 var require_map = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/map.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/map.js"(exports, module) {
     "use strict";
     var Type = require_type();
     module.exports = new Type("tag:yaml.org,2002:map", {
@@ -415,9 +415,9 @@ var require_map = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/failsafe.js
+// node_modules/js-yaml/lib/js-yaml/schema/failsafe.js
 var require_failsafe = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/failsafe.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/schema/failsafe.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -430,9 +430,9 @@ var require_failsafe = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/null.js
+// node_modules/js-yaml/lib/js-yaml/type/null.js
 var require_null = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/null.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/null.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveYamlNull(data) {
@@ -470,9 +470,9 @@ var require_null = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/bool.js
+// node_modules/js-yaml/lib/js-yaml/type/bool.js
 var require_bool = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/bool.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/bool.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveYamlBoolean(data) {
@@ -507,9 +507,9 @@ var require_bool = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/int.js
+// node_modules/js-yaml/lib/js-yaml/type/int.js
 var require_int = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/int.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/int.js"(exports, module) {
     "use strict";
     var common = require_common();
     var Type = require_type();
@@ -640,9 +640,9 @@ var require_int = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/float.js
+// node_modules/js-yaml/lib/js-yaml/type/float.js
 var require_float = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/float.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/float.js"(exports, module) {
     "use strict";
     var common = require_common();
     var Type = require_type();
@@ -735,9 +735,9 @@ var require_float = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/json.js
+// node_modules/js-yaml/lib/js-yaml/schema/json.js
 var require_json = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/json.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/schema/json.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -754,9 +754,9 @@ var require_json = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/core.js
+// node_modules/js-yaml/lib/js-yaml/schema/core.js
 var require_core = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/core.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/schema/core.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -767,9 +767,9 @@ var require_core = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/timestamp.js
+// node_modules/js-yaml/lib/js-yaml/type/timestamp.js
 var require_timestamp = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/timestamp.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/timestamp.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var YAML_DATE_REGEXP = new RegExp(
@@ -828,9 +828,9 @@ var require_timestamp = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/merge.js
+// node_modules/js-yaml/lib/js-yaml/type/merge.js
 var require_merge = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/merge.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/merge.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveYamlMerge(data) {
@@ -843,9 +843,9 @@ var require_merge = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/binary.js
+// node_modules/js-yaml/lib/js-yaml/type/binary.js
 var require_binary = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/binary.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/binary.js"(exports, module) {
     "use strict";
     var NodeBuffer;
     try {
@@ -936,9 +936,9 @@ var require_binary = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/omap.js
+// node_modules/js-yaml/lib/js-yaml/type/omap.js
 var require_omap = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/omap.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/omap.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var _hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -973,9 +973,9 @@ var require_omap = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/pairs.js
+// node_modules/js-yaml/lib/js-yaml/type/pairs.js
 var require_pairs = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/pairs.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/pairs.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var _toString = Object.prototype.toString;
@@ -1011,9 +1011,9 @@ var require_pairs = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/set.js
+// node_modules/js-yaml/lib/js-yaml/type/set.js
 var require_set = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/set.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/set.js"(exports, module) {
     "use strict";
     var Type = require_type();
     var _hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -1038,9 +1038,9 @@ var require_set = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/default_safe.js
+// node_modules/js-yaml/lib/js-yaml/schema/default_safe.js
 var require_default_safe = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/default_safe.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/schema/default_safe.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = new Schema({
@@ -1061,9 +1061,9 @@ var require_default_safe = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/js/undefined.js
+// node_modules/js-yaml/lib/js-yaml/type/js/undefined.js
 var require_undefined = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/js/undefined.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/js/undefined.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveJavascriptUndefined() {
@@ -1088,9 +1088,9 @@ var require_undefined = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/js/regexp.js
+// node_modules/js-yaml/lib/js-yaml/type/js/regexp.js
 var require_regexp = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/js/regexp.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/js/regexp.js"(exports, module) {
     "use strict";
     var Type = require_type();
     function resolveJavascriptRegExp(data) {
@@ -1132,9 +1132,9 @@ var require_regexp = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/js/function.js
+// node_modules/js-yaml/lib/js-yaml/type/js/function.js
 var require_function = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/type/js/function.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/type/js/function.js"(exports, module) {
     "use strict";
     var esprima;
     try {
@@ -1187,9 +1187,9 @@ var require_function = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/default_full.js
+// node_modules/js-yaml/lib/js-yaml/schema/default_full.js
 var require_default_full = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/schema/default_full.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/schema/default_full.js"(exports, module) {
     "use strict";
     var Schema = require_schema();
     module.exports = Schema.DEFAULT = new Schema({
@@ -1205,9 +1205,9 @@ var require_default_full = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/loader.js
+// node_modules/js-yaml/lib/js-yaml/loader.js
 var require_loader = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/loader.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/loader.js"(exports, module) {
     "use strict";
     var common = require_common();
     var YAMLException = require_exception();
@@ -2359,9 +2359,9 @@ var require_loader = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/dumper.js
+// node_modules/js-yaml/lib/js-yaml/dumper.js
 var require_dumper = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml/dumper.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml/dumper.js"(exports, module) {
     "use strict";
     var common = require_common();
     var YAMLException = require_exception();
@@ -2907,9 +2907,9 @@ var require_dumper = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/lib/js-yaml.js
+// node_modules/js-yaml/lib/js-yaml.js
 var require_js_yaml = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/lib/js-yaml.js"(exports, module) {
+  "node_modules/js-yaml/lib/js-yaml.js"(exports, module) {
     "use strict";
     var loader = require_loader();
     var dumper = require_dumper();
@@ -2942,9 +2942,9 @@ var require_js_yaml = __commonJS({
   }
 });
 
-// ../contract-beta-joined/node_modules/js-yaml/index.js
+// node_modules/js-yaml/index.js
 var require_js_yaml2 = __commonJS({
-  "../contract-beta-joined/node_modules/js-yaml/index.js"(exports, module) {
+  "node_modules/js-yaml/index.js"(exports, module) {
     "use strict";
     var yaml2 = require_js_yaml();
     module.exports = yaml2;
@@ -17841,6 +17841,16 @@ async function inspectHost(directory, manifest, host, options = {}) {
     if (grantAliasApplies(manifest, aliases)) checks.push("T1.grant-alias");
     if (options.realAccounts === true && manifest.accounts !== void 0 && aliases.length >= 2 || fixture !== void 0 && effectChecks.includes("T1.accounts")) checks.push("T1.accounts");
     if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims");
+    await new Promise((resolve3) => setTimeout(resolve3, 1e3));
+    const stillAlive = await run.session([]);
+    if (stillAlive === "") {
+      findings.push(
+        error("T1.worker-alive", `${manifest.plugin.name}'s conformance host worker stopped answering after the last check`, {
+          path: run.entry ?? "package.json",
+          fix: "Fix any delayed crash, unhandled rejection or exit triggered by the plugin after its methods answer."
+        })
+      );
+    }
     return { run, findings, unproven, checks };
   } finally {
     await run.close();
@@ -17965,7 +17975,15 @@ async function permissionFindings(directory, manifest, host, all, options, alias
       options: { ...options, access: level }
     });
     try {
-      if (run.failure !== void 0) continue;
+      if (run.failure !== void 0) {
+        findings.push(
+          error("T1.permissions", `${manifest.plugin.name} failed to start with access ${level}: ${run.failure}`, {
+            path: "capabilities.plugin",
+            fix: "Ensure plugin setup succeeds at every declared access level (`all`, `ask-changes`, `read-only`)."
+          })
+        );
+        continue;
+      }
       for (const agent of run.agents) {
         if (evaluate(agent.permissions, "*", "*") === "deny") continue;
         for (const [method, item] of Object.entries(manifest.methods)) {

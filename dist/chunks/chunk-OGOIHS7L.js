@@ -1,10 +1,10 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   accountsOf
-} from "./chunk-TWMVGE43.js";
+} from "./chunk-WX6AOJA4.js";
 import {
   findMethod
-} from "./chunk-G6DFIJBS.js";
+} from "./chunk-RUDZEFQM.js";
 import {
   DEFAULT_ALIAS,
   isAlias

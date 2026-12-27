@@ -38,15 +38,17 @@ programmatic `fixture` is supplied, probes that cannot run without one or end wi
 `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED` refusals matching
 `has access read` or `no write roots are configured`) become `warning` findings and are listed in `unproven` right next
 to `ok`, each with its reason, and text
-output prints how many checks are unproven. Wrong answers (such as a mutation running without confirmation, a plan
-running twice or diverging, one account reaching another, or an undeclared effect) remain hard errors both with and
-without a fixture; with a `fixture`, every unresolved probe remains a hard error too. Issue
+output prints how many checks are unproven. Issue
 `plugin-contract#236` tracks adding programmatic fixtures across all 39 plugins so missing-fixture and unproven probes
 become hard errors again. What `plugin-kit check` does not try yet (planned for the next beta): a refusal of a change
 at the tool door (only RPC refusal is tried today), an operator `deny` policy for a change (only one method, typically
 `status`, is tried), whether two accounts return different answers (probe owners are not compared across accounts),
-double writes inside a single commit or a read that mutates a provider, and tools registered beside `register` (hidden
-tools sharing a permission or differing tool names across doors). A warning names
+double writes inside a single commit, a second effect when the same `planId` replays with the same answer, a read that
+mutates a provider, methods the check never calls (so a crash, network call or change in them is not seen), secrets
+constructed into a description at runtime, account checks when `accounts.real` is absent, tools registered beside
+`register` (hidden tools sharing a permission or differing tool names across doors), and worker exits delayed more than
+one second after the last call. A plugin chooses the code it returns, so an unproven code (`UNAVAILABLE`,
+`INPUT_INVALID`, `rpc.invalid_input`, `NEEDS_SIGN_IN`) is trusted as unproven. A warning names
 something the kit could not prove. `record: true` turns a missing recording into a warning while a fixture is being
 written. `hosts` defaults to the exact supported and recommended beta host (`2.6.7`) even when the binary evidence
 list is empty. `capabilities.plugin.host.tested` lists only independently proven stock binary runs; these embedded SDK
@@ -101,17 +103,17 @@ and non-string fields rather than following them.
 | `T1.host` | `@opencode/plugin` and `@opencode/sdk` 2.6.7 are installed as the plugin repository's devDependencies |
 | `T1.host-unavailable` | T1 ran on Node 24 or Bun; on Node 22 the embedded host cannot parse `await using`, and this is an error |
 | `T1.id` | the plugin's id is `capabilities.plugin.name` |
-| `T1.doors` | every non-MCP method is an agent tool with permission `<name>.<method>` and an RPC method under id `<name>`, and nothing else is registered |
+| `T1.doors` | every non-MCP method has a tool with permission `<name>.<method>` and an RPC method under id `<name>` (hidden extra tools sharing a permission or mismatched tool names are not yet checked) |
 | `T1.methods` | on a register method, the declared `description` and `input` are the live agent tool's; `input` is the full tool input, including `account` and a commit's `{ planId }`. Pass-through MCP rows are the vendor's tools, which T1 does not load, so it does not check their claims. |
 | `T1.permissions` | the access matrix holds for every real primary agent at `all`, `ask-changes` and `read-only` (a plugin whose methods are all reads has one matrix, so only `all` is run), using the one `effectFor` from `./access` |
-| `T1.policies` | an operator OpenCode `policies` `deny` (`{ action: "tool.use", resource: "*", effect: "deny" }`) blocks every wired door (agent tool, Code Mode, RPC and MCP) even when session rules allow |
+| `T1.policies` | an operator OpenCode `policies` `deny` (`{ action: "tool.use", resource: "*", effect: "deny" }`) blocks the probed method (typically `status`) on wired doors and one MCP action even when session rules allow |
 | `T1.codemode` | every tool is exposed to Code Mode, and only a declared pinned method is pinned |
 | `T1.events` | the one RPC registration carries exactly the manifest's bus events |
 | `T1.pinned-budget` | a pinned tool's signature is within about 1,000 tokens |
 | `T1.rpc-confirmation` | a mutating method (any non-`read` class, and a `commits` method even when its class is `read`) over RPC with an allow rule and no grant is refused with `PERMISSION_DENIED` (LD-5); a commit is planned first with a valid synthetic input and must answer a non-empty `planId`, and a direct non-read method must succeed under the tool door with that input; with a `fixture`, an unplannable preview or unresolved path is a hard error; without a `fixture`, `UNAVAILABLE`, `INPUT_INVALID`, `rpc.invalid_input` and `NEEDS_SIGN_IN` probes (and unconfigured-option `plan_*` `PERMISSION_DENIED` refusals matching `has access read` or `no write roots are configured`) become warnings listed in `unproven`, while missing confirmation or a successful plan lacking a `planId` stays a hard error |
 | `T1.ask-effects` | an `effect: ask` read asks through the host gate even when its class is `read` or a session rule says allow; denial refuses with `PERMISSION_DENIED` and zero provider work, approval succeeds, and the tool/Code Mode door asks too |
 | `T1.denied-routes` | a method with `effect: deny` answers `PERMISSION_DENIED` on both RPC and the tool/Code Mode door even with an allow-all session, before any gate, handler or provider work |
-| `T1.replay-safe` | a commit's positive path succeeds from a valid plan (including a read-class commit), and replaying the completed `planId` commit returns the first result idempotently without re-executing; with a `fixture`, a missing plan id or failed first commit is a hard error; without a `fixture`, `UNAVAILABLE`, `INPUT_INVALID`, `rpc.invalid_input` and `NEEDS_SIGN_IN` probes (and unconfigured-option `plan_*` `PERMISSION_DENIED` refusals matching `has access read` or `no write roots are configured`) become warnings listed in `unproven`, while divergence or a successful plan lacking a `planId` stays a hard error |
+| `T1.replay-safe` | a commit's positive path succeeds from a valid plan (including a read-class commit), and replaying the completed `planId` commit returns the first result (hidden duplicate side effects returning the same answer are not detected without a fixture); with a `fixture`, a missing plan id or failed first commit is a hard error; without a `fixture`, `UNAVAILABLE`, `INPUT_INVALID`, `rpc.invalid_input` and `NEEDS_SIGN_IN` probes (and unconfigured-option `plan_*` `PERMISSION_DENIED` refusals matching `has access read` or `no write roots are configured`) become warnings listed in `unproven`, while divergence or a successful plan lacking a `planId` stays a hard error |
 | `T1.synthetic-fixture` | a provider-dependent plugin supplies a trusted programmatic `syntheticProviderFixture`; plain objects, copied fixtures, path names and plugin mismatches are refused as errors; when no `fixture` is supplied (such as bare CLI runs), the missing adapter is recorded as a warning and listed in `unproven` (issue `#236` tracks restoring hard errors once all 39 plugins supply fixtures), and empty aliases/options remain refused as errors; with a `fixture`, every mutation needs an exact `expectedEffects` operation/account/target and independently declared state transition `{ path, identity?, before?, after? }` |
 | `T1.effect-plan` | with the synthetic provider, every plan invocation (initial, repeats and uncertain-path plans) answers a valid `planId` without changing provider state or recording an effect |
 | `T1.effect-refusal` | an allow rule or a denied synthetic ask refuses a mutation before the provider runs: zero effects, zero provider requests and unchanged state |

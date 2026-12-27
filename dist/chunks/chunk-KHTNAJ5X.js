@@ -1,16 +1,16 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   validator
-} from "./chunk-6SDLXR4I.js";
+} from "./chunk-5RTOD32Q.js";
 import {
   isEventKind
-} from "./chunk-H4MKTXQ4.js";
+} from "./chunk-O4IZCV2A.js";
 import {
   _enum,
   array,
   object,
   string
-} from "./chunk-RVA3M5AF.js";
+} from "./chunk-P7A5IKOO.js";
 
 // src/hints.ts
 var HINT_MAX = 1500;

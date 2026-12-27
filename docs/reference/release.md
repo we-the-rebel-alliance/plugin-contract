@@ -84,10 +84,9 @@ without overwrite or leaves unknown/changed content, and removes directories onl
 identity and emptiness checks. Residual assumption: the 0700 quarantine directory is inaccessible to other users;
 same-UID races during the final verify-to-unlink instruction or between separate pathname checks are outside the
 boundary. It writes no `release.json`, `SHA256SUMS`, signature, staged dependency lock, receipt or tag. The trusted
-release gate owns the canonical sidecars and publication. The pre-cutover `release.yml` workflow and its actual old
-`scripts/release.mjs` path are preserved unchanged for the legacy `v*` line; the separate staged preparer is not wired
-to any tag, and no beta tag-triggered workflow builds or publishes from this repository. The old path does not claim
-beta support and is not used for beta candidates.
+release gate owns the canonical sidecars and publication. Pushing a `v*` tag triggers `.github/workflows/release.yml`
+(using `scripts/release.mjs`, publishing the tarball, conformance module, schemas bundle, and `SHA256SUMS`); the
+separate staged preparer is not wired to any tag.
 
 `scripts/cold-install.mjs` verifies canonical sidecars supplied as inputs and installs the raw tarball cold and
 offline. `--repo` is required so the package and standalone bytes are bound to the exact reviewed commit and its

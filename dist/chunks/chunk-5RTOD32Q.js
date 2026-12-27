@@ -1,10 +1,10 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   fromJSONSchema
-} from "./chunk-3HFUO4NE.js";
+} from "./chunk-OM63PN5R.js";
 import {
   toJSONSchema
-} from "./chunk-RVA3M5AF.js";
+} from "./chunk-P7A5IKOO.js";
 
 // src/manifest/canonical.ts
 import { createHash } from "node:crypto";
@@ -288,7 +288,7 @@ function jsonSchemaSupportProblems(schema) {
   return schemaSupportIssues(schema).map((issue) => issue.problem);
 }
 function evaluateSchema(node, value, path, report, redacted, ctx) {
-  ctx.steps.count += 1;
+  ctx.steps.count += 1 + Math.floor(path.length / 8);
   if (ctx.steps.count > ctx.steps.limit) {
     const message = `schema evaluation exceeded the step limit of ${ctx.steps.limit}`;
     return {

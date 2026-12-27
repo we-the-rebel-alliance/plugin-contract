@@ -724,7 +724,7 @@ describe("the trusted synthetic provider fixture", () => {
       assert.equal(run.failure, undefined, run.failure ?? "")
       const answer = await run.call("status", {})
       assert.equal(answer.ok, false)
-      assert.equal(answer.ok ? "" : answer.code, "UNAVAILABLE")
+      assert.equal(answer.ok ? "" : answer.code, "HOST_TIMEOUT")
       assert.match(answer.ok ? "" : answer.message, /did not answer call within 2000 ms; delivery and outcome are uncertain and the worker was stopped without re-dispatch/)
       assert.equal(readFileSync(logFile, "utf8"), "x", "the hanging command ran once and was never re-dispatched")
       const again = await run.call("status", {})

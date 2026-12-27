@@ -273,7 +273,7 @@ describe("the shared MCP guard: configured account aliases", () => {
 })
 
 describe("the shared MCP guard: action-backed raw tools and the allowance helper", () => {
-  test("a direct action-backed raw write is refused naming plan and commit, while a commit's fresh inner call runs", async () => {
+  test("a direct action-backed raw write asks once (no sends nothing, yes sends once), while a commit's fresh inner call runs without asking", async () => {
     const m = value((v) => {
       v.methods["mcp:send_item"] = { class: "send", accounts: "none", effect: "ask", operations: ["send_item"] }
     })
@@ -286,27 +286,41 @@ describe("the shared MCP guard: action-backed raw tools and the allowance helper
     })
     await h.register(m, handlers, { mcpGuard: allowance })
     const tool = h.tools.get("demo_send_item")!.tool
+    const waitAsk = async () => {
+      while (h.pending().length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+      return h.pending()[0]!
+    }
 
-    await assert.rejects(tool.execute({ body: "direct" }, context({ id: "call_direct" })), (error: unknown) => {
-      assert.match(String((error as Error).message), /plan_send/)
-      assert.match(String((error as Error).message), /send_message/)
-      return true
-    })
-    assert.equal(runs.get("send_item") ?? 0, 0, "a direct raw write never runs")
-    assert.equal(h.pending().length, 0, "a refused action-backed raw write asks no question")
+    const denied = tool.execute({ body: "direct" }, context({ id: "call_direct" })).then(() => "ran", () => "refused")
+    const askNo = await waitAsk()
+    assert.equal(askNo.metadata?.["required"], true)
+    assert.equal(askNo.save, undefined)
+    await h.ctx.permission.reply!({ sessionID: "s1", requestID: askNo.id, decision: "reject" })
+    assert.equal(await denied, "refused")
+    assert.equal(runs.get("send_item") ?? 0, 0, "declining sends nothing")
+
+    const allowed = tool.execute({ body: "direct-yes" }, context({ id: "call_direct_yes" })).then(() => "ran", () => "refused")
+    const askYes = await waitAsk()
+    assert.equal(askYes.metadata?.["required"], true)
+    h.releaseAsks()
+    assert.equal(await allowed, "ran")
+    assert.equal(runs.get("send_item"), 1, "approving once sends once")
 
     const innerId = `call_${randomUUID()}`
     const release = allowance.dispatch(innerId, "demo_send_item")
     const inner = await tool.execute({ body: "commit" }, context({ id: innerId }))
     assert.deepEqual(inner.output, { ok: true })
-    assert.equal(runs.get("send_item"), 1, "the commit's fresh inner call passes")
+    assert.equal(runs.get("send_item"), 2, "the commit's fresh inner call passes")
     assert.equal(h.pending().length, 0, "the inner call asks no question")
     release()
-    await assert.rejects(tool.execute({ body: "replay" }, context({ id: innerId })), /plan_send/)
-    assert.equal(runs.get("send_item"), 1, "after release the same id is refused again")
+    const replay = tool.execute({ body: "replay" }, context({ id: innerId })).then(() => "ran", () => "refused")
+    const askAgain = await waitAsk()
+    await h.ctx.permission.reply!({ sessionID: "s1", requestID: askAgain.id, decision: "reject" })
+    assert.equal(await replay, "refused")
+    assert.equal(runs.get("send_item"), 2, "after release the same id asks again")
   })
 
-  test("a plugin with no raw-writes hook fails closed on an action-backed raw tool, naming manifest preview and commit, while a helper inner call passes", async () => {
+  test("a plugin with no raw-writes hook asks fresh on an action-backed raw tool, while a helper inner call passes without asking", async () => {
     const m = value((v) => {
       v.methods.plan_page_delete = { class: "read", plans: true, accounts: "optional", operations: ["plan_page_delete"] }
       v.methods.commit_page_delete = { class: "delete", commits: "plan_page_delete", accounts: "none", operations: ["notion-delete-pages"] }
@@ -343,14 +357,17 @@ describe("the shared MCP guard: action-backed raw tools and the allowance helper
       commit_page_delete: handler({ description: "Delete a page." }),
     })
     const tool = h.tools.get("demo_notion-delete-pages")!.tool
-    await assert.rejects(tool.execute({ page: "p1" }, context({ id: "call_direct" })), (error: unknown) => {
-      const message = String((error as Error).message)
-      assert.match(message, /plan_page_delete/)
-      assert.match(message, /commit_page_delete/)
-      return true
-    })
-    assert.equal(runs.get("delete") ?? 0, 0, "a direct action-backed raw call never runs")
-    assert.equal(h.pending().length, 0, "a direct action-backed raw call is denied, not asked")
+    const waitAsk = async () => {
+      while (h.pending().length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+      return h.pending()[0]!
+    }
+    const directNo = tool.execute({ page: "p1" }, context({ id: "call_direct" })).then(() => "ran", () => "refused")
+    const askNo = await waitAsk()
+    assert.equal(askNo.metadata?.["required"], true)
+    assert.equal(askNo.save, undefined)
+    await h.ctx.permission.reply!({ sessionID: "s1", requestID: askNo.id, decision: "reject" })
+    assert.equal(await directNo, "refused")
+    assert.equal(runs.get("delete") ?? 0, 0, "declining a direct action-backed raw call sends nothing")
     const allowance = createMcpActionAllowance({
       plugin: "demo",
       aliases: ["default"],
@@ -364,7 +381,10 @@ describe("the shared MCP guard: action-backed raw tools and the allowance helper
     assert.equal(runs.get("delete"), 1, "the commit's fresh inner call allowed by the helper passes")
     assert.equal(h.pending().length, 0)
     release()
-    await assert.rejects(tool.execute({ page: "p1" }, context({ id: innerId })), /plan_page_delete/)
+    const replay = tool.execute({ page: "p1" }, context({ id: innerId })).then(() => "ran", () => "refused")
+    const askAgain = await waitAsk()
+    await h.ctx.permission.reply!({ sessionID: "s1", requestID: askAgain.id, decision: "reject" })
+    assert.equal(await replay, "refused")
     assert.equal(runs.get("delete"), 1)
   })
 
@@ -387,7 +407,10 @@ describe("the shared MCP guard: action-backed raw tools and the allowance helper
     const h = makeHarness({ mcpTools: [mcpTool("send_item", runs)], holdAsks: true })
     await h.register(m, handlers, { mcpAllowance: allowance })
     const tool = h.tools.get("demo_send_item")!.tool
-    await assert.rejects(tool.execute({}, context({ id: "call_direct" })), /plan_send/)
+    const direct = tool.execute({}, context({ id: "call_direct" })).then(() => "ran", () => "refused")
+    while (h.pending().length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+    await h.ctx.permission.reply!({ sessionID: "s1", requestID: h.pending()[0]!.id, decision: "reject" })
+    assert.equal(await direct, "refused")
     const innerId = `call_${randomUUID()}`
     const release = allowance.dispatch(innerId, "demo_send_item")
     assert.deepEqual((await tool.execute({}, context({ id: innerId }))).output, { ok: true })

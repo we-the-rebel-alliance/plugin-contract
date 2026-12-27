@@ -343,7 +343,7 @@ var init_sign_in_page = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/util.js
+// node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -1089,7 +1089,7 @@ function constantCatch(value) {
 }
 var Cached, EVALUATING, captureStackTrace, allowsEval, getParsedType, propertyKeyTypes, primitiveTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, Class, installing, broke, breaker, CONSTANT_CATCH;
 var init_util = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/util.js"() {
+  "node_modules/zod/v4/core/util.js"() {
     init_core();
     Cached = class {
       constructor(getter) {
@@ -1204,7 +1204,7 @@ var init_util = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 function newError(Definition) {
   const E = _E;
   if (E) {
@@ -1307,7 +1307,7 @@ function config(newConfig) {
 }
 var _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig;
 var init_core = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/core.js"() {
+  "node_modules/zod/v4/core/core.js"() {
     init_util();
     _zodDesc = { value: void 0, enumerable: false };
     _E = "captureStackTrace" in Error ? Error : null;
@@ -1327,7 +1327,7 @@ var init_core = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -1408,7 +1408,7 @@ function formatError(error2, mapper = (issue2) => issue2.message) {
 }
 var _messageDesc, _issuesDesc, _installedToString, initializer, $ZodError, $ZodRealError;
 var init_errors = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/errors.js"() {
+  "node_modules/zod/v4/core/errors.js"() {
     init_core();
     init_util();
     _messageDesc = {
@@ -1449,7 +1449,7 @@ var init_errors = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -1489,7 +1489,7 @@ function validateFallback(schema, value, _ctx) {
 }
 var _parse, parse, _parseAsync, parseAsync, _safeParse, _safeParseAsync, COMPILE_INVALID, COMPILE_FALLBACK, validate, validateAsync, _encode, _decode, _encodeAsync, _decodeAsync, _safeEncode, _safeDecode, _safeEncodeAsync, _safeDecodeAsync;
 var init_parse = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/parse.js"() {
+  "node_modules/zod/v4/core/parse.js"() {
     init_core();
     init_errors();
     init_util();
@@ -1607,7 +1607,7 @@ var init_parse = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 var regexes_exports = {};
 __export(regexes_exports, {
   anyString: () => anyString,
@@ -1708,7 +1708,7 @@ function fixedBase64url(length) {
 }
 var cuid, cuid2, ulid, xid, ksuid, nanoid, duration, extendedDuration, guid, uuid, uuid4, uuid6, uuid7, email, html5Email, rfc5322Email, unicodeEmail, idnEmail, browserEmail, _emoji, ipv4, ipv6, mac, cidrv4, cidrv6, base64, base64url, hostname, domain, httpProtocol, e164, creditCard, currencyCode, iban, dateSource, date, anyString, string, bigint, integer, number, boolean, _null, _undefined, lowercase, uppercase, hex, md5_hex, md5_base64, md5_base64url, sha1_hex, sha1_base64, sha1_base64url, sha256_hex, sha256_base64, sha256_base64url, sha384_hex, sha384_base64, sha384_base64url, sha512_hex, sha512_base64, sha512_base64url;
 var init_regexes = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/regexes.js"() {
+  "node_modules/zod/v4/core/regexes.js"() {
     init_util();
     cuid = /^[cC][0-9a-z]{6,}$/;
     cuid2 = /^[0-9a-z]+$/;
@@ -1785,7 +1785,7 @@ var init_regexes = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 function handleCheckPropertyResult(result, payload, property) {
   if (result.issues.length) {
     payload.issues.push(...prefixIssues(property, result.issues));
@@ -1793,7 +1793,7 @@ function handleCheckPropertyResult(result, payload, property) {
 }
 var $ZodCheck, _whenHasSize, _whenHasLength, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckBigIntFormat, $ZodCheckMaxSize, $ZodCheckMinSize, $ZodCheckSizeEquals, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckProperty, $ZodCheckProperties, $ZodCheckMimeType, $ZodCheckOverwrite;
 var init_checks = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/checks.js"() {
+  "node_modules/zod/v4/core/checks.js"() {
     init_core();
     init_regexes();
     init_util();
@@ -2269,10 +2269,10 @@ var init_checks = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 var Doc;
 var init_doc = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/doc.js"() {
+  "node_modules/zod/v4/core/doc.js"() {
     Doc = class {
       constructor(args = [], closed = {}) {
         this.content = [];
@@ -2315,10 +2315,10 @@ ${content.join("\n")}
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 var version;
 var init_versions = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/versions.js"() {
+  "node_modules/zod/v4/core/versions.js"() {
     version = {
       major: 4,
       minor: 6,
@@ -2327,7 +2327,7 @@ var init_versions = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 async function validateAsync2(inst, value) {
   const ctx = { async: true };
   return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
@@ -2996,7 +2996,7 @@ function handleRefineResult(result, payload, input, inst) {
 }
 var $ZodType, toStandardResult, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT, URL_UNPARSEABLE, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodMAC, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, CC_SANITIZE, $ZodCreditCard, $ZodIBAN, $ZodJWT, $ZodCustomStringFormat, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodBigInt, $ZodBigIntFormat, $ZodSymbol, $ZodUndefined, $ZodNull, $ZodAny, $ZodUnknown, $ZodNever, $ZodVoid, $ZodDate, arraySize, mapSize, setSize, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodXor, $ZodDiscriminatedUnion, $ZodIntersection, $ZodTuple, $ZodRecord, $ZodMap, $ZodSet, $ZodEnum, $ZodLiteral, $ZodFile, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodSuccess, $ZodCatch, $ZodNaN, $ZodPipe, $ZodCodec, $ZodPreprocess, $ZodReadonly, $ZodTemplateLiteral, $ZodFunction, $ZodPromise, $ZodLazy, $ZodCustom;
 var init_schemas = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/schemas.js"() {
+  "node_modules/zod/v4/core/schemas.js"() {
     init_checks();
     init_core();
     init_doc();
@@ -4770,7 +4770,7 @@ var init_schemas = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/memoizer.js
+// node_modules/zod/v4/core/memoizer.js
 function isRef(value) {
   return value !== null && typeof value === "object";
 }
@@ -4931,7 +4931,7 @@ function isBackEdge(ctx, value) {
 }
 var $ZodCyclicError, STATE, NO_ISSUES, recursive, NONE, ASSUMED, PROVEN, handoff, open, memo;
 var init_memoizer = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/memoizer.js"() {
+  "node_modules/zod/v4/core/memoizer.js"() {
     init_util();
     $ZodCyclicError = class extends Error {
       constructor() {
@@ -5049,7 +5049,7 @@ var init_memoizer = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/locales/en.js
+// node_modules/zod/v4/locales/en.js
 function en_default() {
   return {
     localeError: error()
@@ -5057,7 +5057,7 @@ function en_default() {
 }
 var error;
 var init_en = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/locales/en.js"() {
+  "node_modules/zod/v4/locales/en.js"() {
     init_util();
     error = () => {
       const Sizable = {
@@ -5180,19 +5180,19 @@ var init_en = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/locales/index.js
+// node_modules/zod/v4/locales/index.js
 var init_locales = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/locales/index.js"() {
+  "node_modules/zod/v4/locales/index.js"() {
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 function registry() {
   return new $ZodRegistry();
 }
 var _a2, $ZodRegistry, globalRegistry;
 var init_registries = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/registries.js"() {
+  "node_modules/zod/v4/core/registries.js"() {
     $ZodRegistry = class {
       constructor() {
         this._map = /* @__PURE__ */ new WeakMap();
@@ -5238,13 +5238,13 @@ var init_registries = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/compile.js
+// node_modules/zod/v4/core/compile.js
 var init_compile = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/compile.js"() {
+  "node_modules/zod/v4/core/compile.js"() {
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -6077,7 +6077,7 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
   return inst;
 }
 var init_api = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/api.js"() {
+  "node_modules/zod/v4/core/api.js"() {
     init_checks();
     init_registries();
     init_schemas();
@@ -6085,7 +6085,7 @@ var init_api = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/to-json-schema.js
+// node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source2 of sources) {
     for (const key of Reflect.ownKeys(source2)) {
@@ -6601,7 +6601,7 @@ function isTransforming(_schema, _ctx) {
 }
 var FOLDABLE_KEYS, UNION_KEYS, createToJSONSchemaMethod, createStandardJSONSchemaMethod;
 var init_to_json_schema = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/to-json-schema.js"() {
+  "node_modules/zod/v4/core/to-json-schema.js"() {
     init_registries();
     init_util();
     FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
@@ -6622,7 +6622,7 @@ var init_to_json_schema = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/zod/v4/core/json-schema-processors.js
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
@@ -6772,7 +6772,7 @@ function toJSONSchema(input, params) {
 }
 var narrowMin, narrowMax, narrowBoth, addDivisor, addPattern, intersectMime, setFormat, minContributor, maxContributor, formatContributor, contributors, formatMap, exactPatterns, exactPattern, stringProcessor, numberProcessor, booleanProcessor, bigintProcessor, symbolProcessor, nullProcessor, undefinedProcessor, voidProcessor, neverProcessor, anyProcessor, unknownProcessor, dateProcessor, enumProcessor, literalProcessor, nanProcessor, templateLiteralProcessor, fileProcessor, successProcessor, customProcessor, functionProcessor, transformProcessor, mapProcessor, setProcessor, arrayProcessor, objectProcessor, unionProcessor, intersectionProcessor, tupleProcessor, pendingRecords, recordProcessor, nullableProcessor, nonoptionalProcessor, UNREPRESENTABLE_DEFAULT, defaultProcessor, prefaultProcessor, catchProcessor, pipeProcessor, readonlyProcessor, promiseProcessor, optionalProcessor, lazyProcessor, allProcessors;
 var init_json_schema_processors = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/json-schema-processors.js"() {
+  "node_modules/zod/v4/core/json-schema-processors.js"() {
     init_regexes();
     init_schemas();
     init_to_json_schema();
@@ -7379,15 +7379,15 @@ var init_json_schema_processors = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/json-schema.js
+// node_modules/zod/v4/core/json-schema.js
 var init_json_schema = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/json-schema.js"() {
+  "node_modules/zod/v4/core/json-schema.js"() {
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/core/index.js
+// node_modules/zod/v4/core/index.js
 var init_core2 = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/core/index.js"() {
+  "node_modules/zod/v4/core/index.js"() {
     init_core();
     init_parse();
     init_errors();
@@ -7407,7 +7407,7 @@ var init_core2 = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/checks.js
+// node_modules/zod/v4/classic/checks.js
 var checks_exports2 = {};
 __export(checks_exports2, {
   endsWith: () => _endsWith,
@@ -7442,12 +7442,12 @@ __export(checks_exports2, {
   uppercase: () => _uppercase
 });
 var init_checks2 = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/checks.js"() {
+  "node_modules/zod/v4/classic/checks.js"() {
     init_core2();
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 function _lazyMethod(proto, key, make) {
   Object.defineProperty(proto, key, {
     configurable: true,
@@ -7464,7 +7464,7 @@ function _lazyMethod(proto, key, make) {
 }
 var _installedErrorProtos, initializer2, ZodRealError;
 var init_errors2 = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/errors.js"() {
+  "node_modules/zod/v4/classic/errors.js"() {
     init_core2();
     init_core2();
     init_util();
@@ -7500,10 +7500,10 @@ var init_errors2 = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 var parse2, parseAsync2, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync;
 var init_parse2 = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/parse.js"() {
+  "node_modules/zod/v4/classic/parse.js"() {
     init_core2();
     init_errors2();
     init_core2();
@@ -7522,7 +7522,7 @@ var init_parse2 = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
 __export(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -8196,7 +8196,7 @@ function preprocess(fn, schema) {
 }
 var ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodMAC, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodCreditCard, ZodIBAN, ZodJWT, ZodCustomStringFormat, ZodNumber, ZodNumberFormat, ZodBoolean, ZodBigInt, ZodBigIntFormat, ZodSymbol, ZodUndefined, ZodNull, ZodAny, ZodUnknown, ZodNever, ZodVoid, ZodDate, ZodArray, ZodObject, ZodUnion, ZodXor, ZodDiscriminatedUnion, ZodIntersection, ZodTuple, ZodRecord, ZodMap, ZodSet, ZodEnum, ZodLiteral, ZodFile, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodSuccess, ZodCatch, ZodNaN, ZodPipe, ZodCodec, ZodPreprocess, ZodReadonly, ZodTemplateLiteral, ZodLazy, ZodPromise, ZodFunction, ZodCustom, describe2, meta2, ZodInstanceOf, stringbool;
 var init_schemas2 = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/schemas.js"() {
+  "node_modules/zod/v4/classic/schemas.js"() {
     init_core2();
     init_core2();
     init_json_schema_processors();
@@ -9179,16 +9179,16 @@ var init_schemas2 = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/compat.js
+// node_modules/zod/v4/classic/compat.js
 var ZodFirstPartyTypeKind;
 var init_compat = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/compat.js"() {
+  "node_modules/zod/v4/classic/compat.js"() {
     /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
     })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/iso.js
+// node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -9213,14 +9213,14 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 var init_iso = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/iso.js"() {
+  "node_modules/zod/v4/classic/iso.js"() {
     init_core2();
     init_schemas2();
     init_schemas2();
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/from-json-schema.js
+// node_modules/zod/v4/classic/from-json-schema.js
 function detectVersion(schema, defaultTarget) {
   const $schema = schema.$schema;
   if ($schema === "https://json-schema.org/draft/2020-12/schema") {
@@ -9851,7 +9851,7 @@ function fromJSONSchema(schema, params) {
 }
 var z, RECOGNIZED_KEYS, SCHEMA_KEYWORDS, SCHEMA_MAP_KEYWORDS, fullTime;
 var init_from_json_schema = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/from-json-schema.js"() {
+  "node_modules/zod/v4/classic/from-json-schema.js"() {
     init_registries();
     init_util();
     init_checks2();
@@ -9963,15 +9963,15 @@ var init_from_json_schema = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/coerce.js
+// node_modules/zod/v4/classic/coerce.js
 var init_coerce = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/coerce.js"() {
+  "node_modules/zod/v4/classic/coerce.js"() {
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/v4/classic/external.js
+// node_modules/zod/v4/classic/external.js
 var init_external = __esm({
-  "../contract-beta-joined/node_modules/zod/v4/classic/external.js"() {
+  "node_modules/zod/v4/classic/external.js"() {
     init_core2();
     init_schemas2();
     init_checks2();
@@ -9986,9 +9986,9 @@ var init_external = __esm({
   }
 });
 
-// ../contract-beta-joined/node_modules/zod/index.js
+// node_modules/zod/index.js
 var init_zod = __esm({
-  "../contract-beta-joined/node_modules/zod/index.js"() {
+  "node_modules/zod/index.js"() {
     init_external();
   }
 });
@@ -10986,7 +10986,7 @@ function jsonSchemaSupportProblems(schema) {
   return schemaSupportIssues(schema).map((issue2) => issue2.problem);
 }
 function evaluateSchema(node2, value, path, report, redacted, ctx) {
-  ctx.steps.count += 1;
+  ctx.steps.count += 1 + Math.floor(path.length / 8);
   if (ctx.steps.count > ctx.steps.limit) {
     const message = `schema evaluation exceeded the step limit of ${ctx.steps.limit}`;
     return {
@@ -19214,14 +19214,13 @@ function callEffect(name, entry, account, rules) {
 }
 function summaryText(value, budget) {
   if (budget.remaining <= 0) return "[not shown]";
-  const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
-  const trimmed = value.trimStart();
-  const hadMore = trimmed.length > take && trimmed.slice(take).trim().length > 0;
-  const clean = trimmed.slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const all = value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+  const take = SECRET_SCAN_LIMIT;
+  if (budget.remaining < Math.min(all.length, take)) return "[not shown]";
+  const clean = all.slice(0, take);
   budget.remaining = Math.max(0, budget.remaining - clean.length);
   if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
-  if (clean.length > SUMMARY_TEXT) return `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
-  return hadMore ? `${clean}\u2026` : clean;
+  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
 }
 function safeKey(key) {
   return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
@@ -19263,7 +19262,8 @@ function summaryValue(value, budget, maxText = SUMMARY_TEXT) {
     const text3 = JSON.stringify(safe);
     if (text3 === void 0) return "[unbounded]";
     if (budget.remaining <= 0) return "[not shown]";
-    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const take = SECRET_SCAN_LIMIT;
+    if (budget.remaining < Math.min(text3.length, take)) return "[not shown]";
     const slice = text3.length <= take ? text3 : text3.slice(0, take);
     budget.remaining = Math.max(0, budget.remaining - slice.length);
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
@@ -19277,7 +19277,8 @@ function finalizeArraySummary(kept, budget, maxText) {
     const text3 = JSON.stringify(kept);
     if (text3 === void 0) return "[unbounded]";
     if (budget.remaining <= 0) return "[not shown]";
-    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const take = SECRET_SCAN_LIMIT;
+    if (budget.remaining < Math.min(text3.length, take)) return "[not shown]";
     const slice = text3.length <= take ? text3 : text3.slice(0, take);
     budget.remaining = Math.max(0, budget.remaining - slice.length);
     if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
@@ -21699,19 +21700,6 @@ function classifyMcpCallOf(wiring) {
   if (wiring?.classifyMcpCall !== void 0) return wiring.classifyMcpCall;
   return normalizeWiring(guardInstanceWiring(wiring)).classifyMcpCall;
 }
-function actionBackedMessage(plugin2, tool, route, plans) {
-  if (route?.message !== void 0 && route.message.trim() !== "") return route.message.trim();
-  let guidance = "";
-  if (route?.guidance !== void 0) guidance = cleanSentence(route.guidance);
-  else if (route?.plan !== void 0 || route?.commit !== void 0) {
-    guidance = [route.plan, route.commit].filter((part) => part !== void 0 && part !== "").join(", then ");
-  } else if (plans.length > 0) {
-    guidance = plans.map((plan) => `run ${plan.preview}, then ${plan.commit}`).join(", or ");
-  }
-  if (guidance === "") return `${plugin2}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: preview the matching action, then commit its planId.`;
-  const sentence = /^next step:/i.test(guidance) ? `${guidance.replace(/^next step:\s*/i, "").replace(/\.$/, "")}.` : `${guidance}.`;
-  return `${plugin2}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: ${sentence}`;
-}
 function buildModel(manifest, accounts, options) {
   const plugin2 = manifest.plugin.name;
   const normalized = normalizeWiring(options.wiring);
@@ -21856,7 +21844,7 @@ function buildModel(manifest, accounts, options) {
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || spending;
     let forced = false;
-    if (accessLevel2 === "ask-changes" && mutating) {
+    if (matched.actionBacked || accessLevel2 === "ask-changes" && mutating) {
       forced = true;
     } else if (localMachine) {
       forced = localForced;
@@ -21870,19 +21858,28 @@ function buildModel(manifest, accounts, options) {
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
-    if (matched.row.item.effect === "deny" || matched.actionBacked) return false;
+    if (matched.row.item.effect === "deny") return false;
     if (classifyMcpCall !== void 0) return true;
     const decided = decision(matched, {});
     return decided.forced;
   };
   return { plugin: plugin2, match, decision, canWrap, active: true };
 }
-function annotateForcedMetadata(event) {
+function annotateForcedMetadata(event, spending) {
   const metadata = event.metadata;
   if (metadata === void 0 || typeof metadata !== "object" || Array.isArray(metadata)) return;
-  if (metadata["required"] === true) return;
+  if (metadata["required"] === true) {
+    if (spending && metadata["cost"] === void 0) {
+      try {
+        metadata["cost"] = "price unknown";
+      } catch {
+      }
+    }
+    return;
+  }
   try {
     metadata["required"] = true;
+    if (spending) metadata["cost"] = "price unknown";
     if (metadata["input"] === void 0) metadata["input"] = {};
     else if (!isRecord2(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
       metadata["input"] = permissionInputSummary(isRecord2(metadata["input"]) ? metadata["input"] : {});
@@ -21931,11 +21928,6 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (matched.actionBacked) {
-      event.effect = "deny";
-      event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans);
-      return;
-    }
     if (methodAllowanceCovers(currentMethodAllowance(), {
       plugin: model.plugin,
       sessionID: event.sessionID,
@@ -21950,11 +21942,11 @@ async function installMcpGuard(context, manifest, accounts, options) {
     const scope2 = forcedScopeOf(event.sessionID, event.action, event.resources ?? RESOURCES);
     if (decision.forced || forcedScopes.has(scope2)) {
       event.effect = "ask";
-      annotateForcedMetadata(event);
+      annotateForcedMetadata(event, matched.spending);
     }
   };
   const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
-  const wrap = async (call, action2, input) => {
+  const wrap = async (call, action2, input, spending) => {
     const scope2 = forcedScopeOf(call.sessionID, action2, RESOURCES);
     holdForced(scope2);
     try {
@@ -21963,7 +21955,11 @@ async function installMcpGuard(context, manifest, accounts, options) {
         ...call.agent === void 0 ? {} : { agent: call.agent },
         action: action2,
         resources: [...RESOURCES],
-        metadata: { required: true, input: permissionInputSummary(isRecord2(input) ? input : {}) },
+        metadata: {
+          required: true,
+          ...spending ? { cost: "price unknown" } : {},
+          input: permissionInputSummary(isRecord2(input) ? input : {})
+        },
         ...call.messageID === void 0 || call.id === void 0 ? {} : { source: { type: "tool", messageID: call.messageID, id: call.id } }
       });
     } finally {
@@ -21987,7 +21983,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
             }
             if (!decision.forced) return original(input, call);
-            await wrapped.run(decision, () => wrap(call, action2, input));
+            await wrapped.run(decision, () => wrap(call, action2, input, matched.spending));
             const approvedCall = `call_${randomUUID6()}`;
             approvedCalls.add(approvedCall);
             try {

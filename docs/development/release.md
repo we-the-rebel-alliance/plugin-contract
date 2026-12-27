@@ -31,9 +31,9 @@ For the upcoming staged `beta-v0.0.N` line, a beta candidate is prepared in one 
 - the `CHANGELOG.md` section for the release;
 - `dist/` rebuilt with `npm run build`.
 
-The pull request merges only when `npm run check` passes. No beta tag-triggered workflow builds or publishes from this
-repository. The pre-migration `v*` workflow is preserved unchanged and keeps its actual old `scripts/release.mjs` release
-path; that path is not the beta staged preparer and does not claim beta support.
+The pull request merges only when `npm run check` passes. Pushing a `v*` tag triggers `.github/workflows/release.yml`
+using `scripts/release.mjs` (it does not check whether the tag is on `master`, and publishes the three release files plus
+`SHA256SUMS`); `scripts/stage-release.mjs` is for the upcoming staged beta line.
 
 ## Stage raw payloads
 

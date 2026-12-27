@@ -319,7 +319,7 @@ function evaluateSchema(
   redacted: ReadonlySet<number>,
   ctx: EvalContext,
 ): EvalResult {
-  ctx.steps.count += 1
+  ctx.steps.count += 1 + Math.floor(path.length / 8)
   if (ctx.steps.count > ctx.steps.limit) {
     const message = `schema evaluation exceeded the step limit of ${ctx.steps.limit}`
     return {

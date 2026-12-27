@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-PO4DLAJG.js";
+} from "./chunk-MX5ICS2U.js";
 import {
   surrogateProblem
 } from "./chunk-LZWHDFBY.js";
@@ -9,14 +9,14 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-NF2FIYJS.js";
+} from "./chunk-GQAGAMHA.js";
 import {
   canonicalJson,
   manifestHash
-} from "./chunk-6SDLXR4I.js";
+} from "./chunk-5RTOD32Q.js";
 import {
   fromJSONSchema
-} from "./chunk-3HFUO4NE.js";
+} from "./chunk-OM63PN5R.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
@@ -25,7 +25,7 @@ import {
   costSchema,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-H4MKTXQ4.js";
+} from "./chunk-O4IZCV2A.js";
 import {
   _enum,
   array,
@@ -40,7 +40,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-RVA3M5AF.js";
+} from "./chunk-P7A5IKOO.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,

@@ -426,7 +426,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
     }
   })
 
-  test("an action-backed raw write is refused with plan and commit wording, while its commit's fresh inner call runs", { timeout: 60000, skip: skipHost }, async () => {
+  test("an action-backed raw write asks once (no sends nothing, yes sends once), while its commit's fresh inner call runs", { timeout: 60000, skip: skipHost }, async () => {
     const root = await mkdtemp(join(tmpdir(), "plugin-contract-mcp-host-action-"))
     let ctx: HostContext | undefined
     const runs = new Map<string, number>()
@@ -476,21 +476,33 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
       assert.ok(ctx)
       const tool = await listTool(ctx!, "mcpsend_send_item")
       assert.ok(tool)
-      await assert.rejects(tool!.execute({ text: "direct" }, toolCall(booted.sessionID, "direct_raw") as never), (error: unknown) => {
-        assert.match(String((error as Error).message), /plan_send/)
-        assert.match(String((error as Error).message), /send_message/)
-        return true
-      })
+      const directNo = tool!.execute({ text: "direct" }, toolCall(booted.sessionID, "direct_raw") as never).then(() => "ran", () => "refused")
+      const askNo = await pendingFor(booted.host, booted.sessionID, "mcpsend_send_item")
+      assert.equal(askNo.metadata?.required, true)
+      assert.equal(askNo.save, undefined)
+      await booted.host.permission.reply({ sessionID: booted.sessionID, requestID: askNo.id, decision: "reject" })
+      assert.equal(await directNo, "refused")
       assert.equal(runs.get("send_item") ?? 0, 0)
-      assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).length, 0, "a direct action-backed raw write asks no question")
+
+      const directYes = tool!.execute({ text: "direct-yes" }, toolCall(booted.sessionID, "direct_yes") as never).then(() => "ran", () => "refused")
+      const askYes = await pendingFor(booted.host, booted.sessionID, "mcpsend_send_item")
+      assert.equal(askYes.metadata?.required, true)
+      await booted.host.permission.reply({ sessionID: booted.sessionID, requestID: askYes.id, decision: "once" })
+      assert.equal(await directYes, "ran")
+      assert.equal(runs.get("send_item"), 1)
+
       const innerId = `call_${randomUUID()}`
       const release = allowance.dispatch(innerId, "mcpsend_send_item")
       const inner = await tool!.execute({ text: "commit" }, toolCall(booted.sessionID, "inner", { id: innerId }) as never)
       assert.deepEqual((inner as { output?: unknown }).output, { ok: true })
-      assert.equal(runs.get("send_item"), 1)
+      assert.equal(runs.get("send_item"), 2)
+      assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).length, 0)
       release()
-      await assert.rejects(tool!.execute({ text: "again" }, toolCall(booted.sessionID, "inner", { id: innerId }) as never), /plan_send/)
-      assert.equal(runs.get("send_item"), 1)
+      const replay = tool!.execute({ text: "again" }, toolCall(booted.sessionID, "inner", { id: innerId }) as never).then(() => "ran", () => "refused")
+      const askAgain = await pendingFor(booted.host, booted.sessionID, "mcpsend_send_item")
+      await booted.host.permission.reply({ sessionID: booted.sessionID, requestID: askAgain.id, decision: "reject" })
+      assert.equal(await replay, "refused")
+      assert.equal(runs.get("send_item"), 2)
     } finally {
       await booted.host.close().catch(() => undefined)
       await rm(root, { recursive: true, force: true })

@@ -109,9 +109,9 @@ describe("bounded scans, validator limits and redaction", () => {
     const stepsRec = { count: 0 }
     const limited = jsonSchemaNumberEvaluation(recursiveSchema, nested, { steps: stepsRec, stepLimit: 250 })
     assert.equal(limited.valid, false)
-    assert.equal(stepsRec.count, 251)
+    assert.equal(stepsRec.count, 253)
     assert.equal(limited.valid, false)
-    assert.ok(stepsRec.count > 250 && stepsRec.count <= 260, `expected stop near 250, got ${stepsRec.count}`)
+    assert.equal(stepsRec.count, 253)
     assert.equal(limited.issues.some((issue) => /step limit/.test(issue.message)), true)
     assert.equal(VALIDATOR_STEP_LIMIT, 250_000)
 
@@ -230,10 +230,13 @@ describe("bounded scans, validator limits and redaction", () => {
     try {
       const issueEvent: McpPermissionEvaluation = { sessionID: "s1", action: "dotguard_issues_create", resources: ["*"], effect: "allow", metadata: { input: {} } }
       await evaluateHook?.(issueEvent)
-      assert.equal(issueEvent.effect, "deny", "dotted action operation must be blocked through mcp:*")
+      assert.equal(issueEvent.effect, "ask", "dotted action operation must ask through mcp:*")
+      assert.equal(issueEvent.metadata?.["required"], true)
       const paidEvent: McpPermissionEvaluation = { sessionID: "s1", action: "dotguard_paid_run", resources: ["*"], effect: "allow", metadata: { input: {} } }
       await evaluateHook?.(paidEvent)
-      assert.equal(paidEvent.effect, "deny", "dotted spending action operation must be blocked through mcp:*")
+      assert.equal(paidEvent.effect, "ask", "dotted spending action operation must ask through mcp:*")
+      assert.equal(paidEvent.metadata?.["required"], true)
+      assert.equal(paidEvent.metadata?.["cost"], "price unknown")
     } finally {
       await guard.dispose()
     }
@@ -506,8 +509,18 @@ describe("bounded scans, validator limits and redaction", () => {
     }
 
     const spacesSummary = permissionInputSummary({ body: `Lunch at 12?${" ".repeat(4_200)}later`, account: "acct-1", intent: "send-now" })
-    assert.equal(spacesSummary["body"], "Lunch at 12?…")
+    assert.equal(spacesSummary["body"], "Lunch at 12? later")
     assert.equal(spacesSummary["account"], "acct-1")
     assert.equal(spacesSummary["intent"], "send-now")
+
+    const splitSecret = `${"a".repeat(16_380)} ${["sk", "proj", "0123456789abcdefghijkl"].join("-")}`
+    const splitSummary = permissionInputSummary({
+      first: "x".repeat(4_096),
+      second: "y".repeat(4_096),
+      third: "z".repeat(4_096),
+      fourth: "w".repeat(4_090),
+      fifth: splitSecret,
+    })
+    assert.equal(splitSummary["fifth"], "[not shown]")
   })
 })
