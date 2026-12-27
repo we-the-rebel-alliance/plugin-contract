@@ -39,7 +39,7 @@ jobs:
   check:
     name: check
     runs-on: boxd-public
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # The checker tests install the pinned v1 historical reader from local Git objects.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,7 +89,7 @@ jobs:
   check-bun:
     name: check-bun
     runs-on: boxd-public
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

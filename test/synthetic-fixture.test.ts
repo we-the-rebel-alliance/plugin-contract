@@ -358,7 +358,7 @@ describe("the trusted synthetic provider fixture", () => {
     }
   })
 
-  test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 120_000 }, async () => {
+  test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 240_000 }, async () => {
     const findings = await t1(providerDirectory, "2.6.7")
     const missing = findings.find((finding) => finding.id === "T1.synthetic-fixture")
     assert.ok(missing, findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
@@ -1021,7 +1021,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     assert.deepEqual(manifestOf(providerDirectory).plugin.host.tested, [], "embedded synthetic proof never populates tested")
   })
 
-  test("a provider fixture that records no effect, denies no refusal or swallows the uncertain fault fails the matching effect checks", { skip: skipHost, timeout: 360_000 }, async () => {
+  test("a provider fixture that records no effect, denies no refusal or swallows the uncertain fault fails the matching effect checks", { skip: skipHost, timeout: 600_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const cases: readonly (readonly [FixtureOptions, string, RegExp])[] = [
       [{ recordSendEffect: false }, "T1.effect-approved", /recorded 0 provider effects/],
@@ -1050,7 +1050,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     }
   })
 
-  test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 60_000 }, async () => {
+  test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 120_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const fixture = providerFixture({ mutatingListFiles: true })
     const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture })

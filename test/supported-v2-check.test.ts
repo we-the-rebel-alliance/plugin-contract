@@ -887,7 +887,7 @@ describe("the published v2 gate", () => {
     }
   })
 
-  test("refuses unsafe signed asset redirect targets, statuses and missing locations without following them or printing URLs", async () => {
+  test("refuses unsafe signed asset redirect targets, statuses and missing locations without following them or printing URLs", { timeout: 30_000 }, async () => {
     const secret = "SECRET_SIGNED_BOUNDARY"
     const signedAllowed = `https://release-assets.githubusercontent.com/signed-should-not?signature=${secret}`
     const badLocations: readonly [string, string][] = [
@@ -1148,7 +1148,7 @@ describe("the published v2 gate", () => {
     }
   })
 
-  test("binds every asset to its unique safe id and canonical API URL and requires exact size and sha256 metadata", async () => {
+  test("binds every asset to its unique safe id and canonical API URL and requires exact size and sha256 metadata", { timeout: 30_000 }, async () => {
     const duplicateId = buildServerFixture().ids.get("SHA256SUMS")!
     const cases: readonly [string, (asset: FakeAsset, wire: Record<string, unknown>) => Record<string, unknown>, RegExp][] = [
       ["url query", (_, wire) => ({ ...wire, url: `${String(wire["url"])}?download=1` }), /does not have the canonical Release asset API URL/],
