@@ -454,6 +454,7 @@ async function invoke(
       hostPrincipal,
       authorization,
       grantClaims,
+      { asked: fresh },
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true

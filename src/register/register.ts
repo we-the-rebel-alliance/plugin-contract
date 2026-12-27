@@ -29,6 +29,7 @@ import { prepare, type BusReader, type CallEnvironment, type HostPrincipalSource
 import type { HandlerTable } from "./handlers.ts"
 import { createRegisterTelemetry, type TelemetryWiring } from "./telemetry.ts"
 import { defaultExecutionPath, openExecutionJournal, type ExecutionJournal } from "../execution.ts"
+import { openUnavailableExecutionJournal } from "../internal/execution/journal.ts"
 import type { HostCapability, HostExecutionProvider, HostInvocationMetadata, HostInvocationRequest } from "../internal/execution/host.ts"
 import { assertPluginName, type Bus } from "../bus.ts"
 import { createBus } from "../bus/writer.ts"
@@ -278,17 +279,25 @@ async function registerWithCapability(
     } else if (wiring.execution?.journal !== undefined) {
       journal = wiring.execution.journal
     } else {
-      journal = openExecutionJournal({
-        path: wiring.execution?.path ?? defaultExecutionPath(name),
-        ...(wiring.execution?.now === undefined ? {} : { now: wiring.execution.now }),
-        ...(wiring.execution?.planTtlMs === undefined ? {} : { planTtlMs: wiring.execution.planTtlMs }),
-        ...(wiring.execution?.resultMaxBytes === undefined ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes }),
-        ...(wiring.execution?.tombstoneMs === undefined ? {} : { tombstoneMs: wiring.execution.tombstoneMs }),
-        ...(wiring.execution?.workerId === undefined ? {} : { workerId: wiring.execution.workerId }),
-      })
-      ownsJournal = true
+      const executionPath = wiring.execution?.path ?? defaultExecutionPath(name)
+      try {
+        journal = openExecutionJournal({
+          path: executionPath,
+          ...(wiring.execution?.path === undefined ? { hardenDir: true } : {}),
+          ...(wiring.execution?.now === undefined ? {} : { now: wiring.execution.now }),
+          ...(wiring.execution?.planTtlMs === undefined ? {} : { planTtlMs: wiring.execution.planTtlMs }),
+          ...(wiring.execution?.resultMaxBytes === undefined ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes }),
+          ...(wiring.execution?.tombstoneMs === undefined ? {} : { tombstoneMs: wiring.execution.tombstoneMs }),
+          ...(wiring.execution?.workerId === undefined ? {} : { workerId: wiring.execution.workerId }),
+        })
+        ownsJournal = true
+      } catch (openError) {
+        const message = openError instanceof Error ? openError.message : String(openError)
+        journal = openUnavailableExecutionJournal(executionPath, message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160))
+      }
     }
     if (wiring.execution?.recover === true || (ownsJournal && wiring.execution?.recover !== false)) journal.recover()
+    if (ownsJournal) journal.prune()
   } catch (error) {
     closeJournal()
     await access.dispose().catch(() => undefined)

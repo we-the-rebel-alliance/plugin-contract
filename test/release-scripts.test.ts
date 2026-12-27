@@ -54,7 +54,7 @@ const findNodeRunner = (): string | undefined => {
 const runnerNode = findNodeRunner()
 const testWithNodeRunner = (name: string, fn: () => void): void => {
   if (runnerNode === undefined) test(name, { skip: "requires Node registerHooks" }, () => {})
-  else test(name, fn)
+  else test(name, { timeout: 60_000 }, fn)
 }
 
 const compareCodePoints = (left: string, right: string): number => {
@@ -93,7 +93,7 @@ const canonicalSidecar = (value: unknown): string => {
   return `${serialize(value, 0)}\n`
 }
 
-describe("raw payload staging and canonical cold install", () => {
+describe("raw payload staging and canonical cold install", { timeout: 60_000 }, () => {
   let workspace: string
   let repo: string
   let stage: string

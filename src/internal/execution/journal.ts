@@ -10,7 +10,7 @@
  * executable.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { mkdirSync, readFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { GrantClaims, GrantStore } from "../../grant.ts"
@@ -345,6 +345,8 @@ export type ExecutionOk = { readonly ok: true } | ExecutionRefusal
 /** Options for the durable journal. `path` is required and may not be an in-memory database. */
 export interface ExecutionJournalOptions {
   readonly path: string
+  /** Set the journal directory mode to 0700 even when the directory already exists (default paths and newly created directories). */
+  readonly hardenDir?: boolean | undefined
   readonly now?: () => number
   readonly workerId?: string
   readonly planTtlMs?: number
@@ -919,6 +921,57 @@ function matchesLegacyDirectRequest(row: Row, binding: NormalizedBinding, inputD
 }
 
 /** Open the durable execution journal at `path`. Creates its parent directory and schema. */
+function hardenJournalPermissions(path: string, hardenDir: boolean): void {
+  if (process.platform === "win32") return
+  if (hardenDir) {
+    const dir = dirname(path)
+    try {
+      chmodSync(dir, 0o700)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== "ENOENT" && code !== "EPERM") throw error
+    }
+  }
+  for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+    try {
+      chmodSync(file, 0o600)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    }
+  }
+}
+
+export function openUnavailableExecutionJournal(path: string, reason: string): ExecutionJournal {
+  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, "Fix or remove the damaged journal path and restart OpenCode.")
+  return {
+    path,
+    workerId: "unavailable",
+    grantStore: {
+      async consume() {
+        return false
+      },
+    },
+    consumeGrant: () => false,
+    recordPlan: unavailable,
+    joinPlan: unavailable,
+    planOwner: () => undefined,
+    reserve: unavailable,
+    accountOf: () => undefined,
+    check: unavailable,
+    release: () => {},
+    claim: unavailable,
+    measurementRequest: unavailable,
+    beginDispatch: unavailable,
+    complete: unavailable,
+    fail: unavailable,
+    beginDirect: unavailable,
+    recover: () => ({ expired: 0, reservationsFenced: 0, nonDispatchFailed: 0, uncertain: 0 }),
+    status: unavailable,
+    prune: () => ({ records: 0, grants: 0 }),
+    close: () => {},
+  }
+}
+
 export function openExecutionJournal(options: ExecutionJournalOptions): ExecutionJournal {
   const path = options.path
   if (typeof path !== "string" || path.trim() === "") {
@@ -927,12 +980,17 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
   if (path === ":memory:" || path.startsWith("file::memory:")) {
     throw new Error("OPTIONS_INVALID: the execution journal cannot be an in-memory database. Next step: pass a durable file path so grants and plans survive a restart.")
   }
-  mkdirSync(dirname(path), { recursive: true })
+  const dir = dirname(path)
+  const createdDir = !existsSync(dir)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const hardenDir = createdDir || options.hardenDir === true
+  hardenJournalPermissions(path, hardenDir)
   const db = new DatabaseSync(path)
   db.exec("PRAGMA busy_timeout = 5000")
   db.exec("PRAGMA journal_mode = WAL")
   db.exec("PRAGMA synchronous = FULL")
   db.exec(SCHEMA)
+  hardenJournalPermissions(path, hardenDir)
   const columns = new Set((db.prepare("PRAGMA table_info(executions)").all() as unknown as { readonly name: string }[]).map((column) => column.name))
   for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
     if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`)
@@ -1062,6 +1120,12 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
     db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?")
       .run(failureJson(error, at), at, row.plan_id)
   }
+  const pruneAt = (at: number): { readonly records: number; readonly grants: number } => {
+    const expiredPlans = update("DELETE FROM executions WHERE state IN ('planned','reserved') AND expires_at <= ? AND grant_jti IS NULL", at)
+    const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at)
+    const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at)
+    return { records: records + expiredPlans, grants }
+  }
   const storedResultOf = (row: Row): unknown => stripTopLevelUsage(parseJson(row.result_json))
   const claimOfRow = (row: Row, consumedGrantJti?: string): ExecutionClaim => ({
     planId: row.plan_id,
@@ -1102,6 +1166,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       if (!costBound.ok) return costBound
       return transaction(() => {
         const at = now()
+        pruneAt(at)
         const ttl = Math.min(Math.max(record.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS)
         const requestedExpiry = record.expiresAt ?? at + ttl
         if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.")
@@ -1267,6 +1332,9 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             if (problem !== undefined) return problem
             if (!insertGrant(grant, row.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
           }
+          if (row.result_json === null) {
+            return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.")
+          }
           return { ok: true, kind: "replayed", planId: row.plan_id, result: storedResultOf(row) }
         }
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
@@ -1368,10 +1436,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           markUncertain(row, at, { code: "SCHEMA_VIOLATION", what: "the execution result is not JSON" })
           return refuse("SCHEMA_VIOLATION", "the execution result is not JSON; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.")
         }
-        if (bytes > resultMaxBytes) {
-          markUncertain(row, at, { code: "TOO_LARGE", what: `the result is ${bytes} bytes, over the ${resultMaxBytes}-byte execution bound` })
-          return refuse("TOO_LARGE", `the result is ${bytes} bytes, over the ${resultMaxBytes}-byte execution bound`, "Reconcile the outcome from the provider; do not retry automatically.")
-        }
+        const oversized = bytes > resultMaxBytes
         if (storedBounds.spend && storedBounds.known && row.authority_source !== "plugin-local") {
           let request: ReturnType<typeof measurementRequestOfRow>
           try {
@@ -1404,7 +1469,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
             return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain", "Review a new ceiling before any new attempt; do not retry this plan.")
           }
         }
-        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", text, bytes, at, claim.planId)
+        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", oversized ? null : text, bytes, at, claim.planId)
         return { ok: true as const }
       })
     },
@@ -1564,6 +1629,9 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           if (existing.state === "succeeded") {
             if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
             if (!insertGrant(grant, existing.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.")
+            if (existing.result_json === null) {
+              return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.")
+            }
             return { ok: true, kind: "replayed", planId: existing.plan_id, result: storedResultOf(existing) }
           }
           if (existing.state === "uncertain") {
@@ -1719,12 +1787,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
       })
     },
     prune(pruneOptions = {}) {
-      return transaction(() => {
-        const at = pruneOptions.now ?? now()
-        const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at)
-        const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at)
-        return { records, grants }
-      })
+      return transaction(() => pruneAt(pruneOptions.now ?? now()))
     },
     close(): void {
       try {

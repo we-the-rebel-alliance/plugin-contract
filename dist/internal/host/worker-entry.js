@@ -173,10 +173,14 @@ function secretFindings(text3) {
   }
   return findings;
 }
+function boundedSecretKinds(text3, limit = SECRET_SCAN_LIMIT, detect = secretKinds) {
+  if (typeof text3 !== "string") return detect(text3);
+  return detect(text3.length <= limit ? text3 : text3.slice(0, limit));
+}
 function secretKinds(text3) {
   return [...new Set(secretFindings(text3).map((finding) => finding.kind))];
 }
-var PRIVATE_KEY_BLOCK, SHAPED, BEARER, AUTH_HEADER, CONNECTION, CREDENTIAL_KEYS, ASSIGNMENT, PLACEHOLDER, JWT_IO_SAMPLE, TOKENISH, PROSE_WORDS;
+var PRIVATE_KEY_BLOCK, SHAPED, BEARER, AUTH_HEADER, CONNECTION, CREDENTIAL_KEYS, ASSIGNMENT, PLACEHOLDER, JWT_IO_SAMPLE, TOKENISH, PROSE_WORDS, SECRET_SCAN_LIMIT;
 var init_secrets = __esm({
   "src/internal/secrets.ts"() {
     "use strict";
@@ -212,6 +216,7 @@ var init_secrets = __esm({
     PROSE_WORDS = new Set(
       "a an the is are was were be been must should shall will can may not no never always every each at least most of to in on for and or with by from via see use uses used set stored managed rotated rotate required policy characters chars minimum maximum change changed expires expire reset same as one this that it its".split(" ")
     );
+    SECRET_SCAN_LIMIT = 4096;
   }
 });
 
@@ -338,7 +343,7 @@ var init_sign_in_page = __esm({
   }
 });
 
-// node_modules/zod/v4/core/util.js
+// ../contract-beta-joined/node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -1084,7 +1089,7 @@ function constantCatch(value) {
 }
 var Cached, EVALUATING, captureStackTrace, allowsEval, getParsedType, propertyKeyTypes, primitiveTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, Class, installing, broke, breaker, CONSTANT_CATCH;
 var init_util = __esm({
-  "node_modules/zod/v4/core/util.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/util.js"() {
     init_core();
     Cached = class {
       constructor(getter) {
@@ -1199,7 +1204,7 @@ var init_util = __esm({
   }
 });
 
-// node_modules/zod/v4/core/core.js
+// ../contract-beta-joined/node_modules/zod/v4/core/core.js
 function newError(Definition) {
   const E = _E;
   if (E) {
@@ -1302,7 +1307,7 @@ function config(newConfig) {
 }
 var _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig;
 var init_core = __esm({
-  "node_modules/zod/v4/core/core.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/core.js"() {
     init_util();
     _zodDesc = { value: void 0, enumerable: false };
     _E = "captureStackTrace" in Error ? Error : null;
@@ -1322,7 +1327,7 @@ var init_core = __esm({
   }
 });
 
-// node_modules/zod/v4/core/errors.js
+// ../contract-beta-joined/node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -1403,7 +1408,7 @@ function formatError(error2, mapper = (issue2) => issue2.message) {
 }
 var _messageDesc, _issuesDesc, _installedToString, initializer, $ZodError, $ZodRealError;
 var init_errors = __esm({
-  "node_modules/zod/v4/core/errors.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/errors.js"() {
     init_core();
     init_util();
     _messageDesc = {
@@ -1444,7 +1449,7 @@ var init_errors = __esm({
   }
 });
 
-// node_modules/zod/v4/core/parse.js
+// ../contract-beta-joined/node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -1484,7 +1489,7 @@ function validateFallback(schema, value, _ctx) {
 }
 var _parse, parse, _parseAsync, parseAsync, _safeParse, _safeParseAsync, COMPILE_INVALID, COMPILE_FALLBACK, validate, validateAsync, _encode, _decode, _encodeAsync, _decodeAsync, _safeEncode, _safeDecode, _safeEncodeAsync, _safeDecodeAsync;
 var init_parse = __esm({
-  "node_modules/zod/v4/core/parse.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/parse.js"() {
     init_core();
     init_errors();
     init_util();
@@ -1602,7 +1607,7 @@ var init_parse = __esm({
   }
 });
 
-// node_modules/zod/v4/core/regexes.js
+// ../contract-beta-joined/node_modules/zod/v4/core/regexes.js
 var regexes_exports = {};
 __export(regexes_exports, {
   anyString: () => anyString,
@@ -1703,7 +1708,7 @@ function fixedBase64url(length) {
 }
 var cuid, cuid2, ulid, xid, ksuid, nanoid, duration, extendedDuration, guid, uuid, uuid4, uuid6, uuid7, email, html5Email, rfc5322Email, unicodeEmail, idnEmail, browserEmail, _emoji, ipv4, ipv6, mac, cidrv4, cidrv6, base64, base64url, hostname, domain, httpProtocol, e164, creditCard, currencyCode, iban, dateSource, date, anyString, string, bigint, integer, number, boolean, _null, _undefined, lowercase, uppercase, hex, md5_hex, md5_base64, md5_base64url, sha1_hex, sha1_base64, sha1_base64url, sha256_hex, sha256_base64, sha256_base64url, sha384_hex, sha384_base64, sha384_base64url, sha512_hex, sha512_base64, sha512_base64url;
 var init_regexes = __esm({
-  "node_modules/zod/v4/core/regexes.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/regexes.js"() {
     init_util();
     cuid = /^[cC][0-9a-z]{6,}$/;
     cuid2 = /^[0-9a-z]+$/;
@@ -1780,7 +1785,7 @@ var init_regexes = __esm({
   }
 });
 
-// node_modules/zod/v4/core/checks.js
+// ../contract-beta-joined/node_modules/zod/v4/core/checks.js
 function handleCheckPropertyResult(result, payload, property) {
   if (result.issues.length) {
     payload.issues.push(...prefixIssues(property, result.issues));
@@ -1788,7 +1793,7 @@ function handleCheckPropertyResult(result, payload, property) {
 }
 var $ZodCheck, _whenHasSize, _whenHasLength, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckBigIntFormat, $ZodCheckMaxSize, $ZodCheckMinSize, $ZodCheckSizeEquals, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckProperty, $ZodCheckProperties, $ZodCheckMimeType, $ZodCheckOverwrite;
 var init_checks = __esm({
-  "node_modules/zod/v4/core/checks.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/checks.js"() {
     init_core();
     init_regexes();
     init_util();
@@ -2264,10 +2269,10 @@ var init_checks = __esm({
   }
 });
 
-// node_modules/zod/v4/core/doc.js
+// ../contract-beta-joined/node_modules/zod/v4/core/doc.js
 var Doc;
 var init_doc = __esm({
-  "node_modules/zod/v4/core/doc.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/doc.js"() {
     Doc = class {
       constructor(args = [], closed = {}) {
         this.content = [];
@@ -2310,10 +2315,10 @@ ${content.join("\n")}
   }
 });
 
-// node_modules/zod/v4/core/versions.js
+// ../contract-beta-joined/node_modules/zod/v4/core/versions.js
 var version;
 var init_versions = __esm({
-  "node_modules/zod/v4/core/versions.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/versions.js"() {
     version = {
       major: 4,
       minor: 6,
@@ -2322,7 +2327,7 @@ var init_versions = __esm({
   }
 });
 
-// node_modules/zod/v4/core/schemas.js
+// ../contract-beta-joined/node_modules/zod/v4/core/schemas.js
 async function validateAsync2(inst, value) {
   const ctx = { async: true };
   return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
@@ -2991,7 +2996,7 @@ function handleRefineResult(result, payload, input, inst) {
 }
 var $ZodType, toStandardResult, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT, URL_UNPARSEABLE, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodMAC, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, CC_SANITIZE, $ZodCreditCard, $ZodIBAN, $ZodJWT, $ZodCustomStringFormat, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodBigInt, $ZodBigIntFormat, $ZodSymbol, $ZodUndefined, $ZodNull, $ZodAny, $ZodUnknown, $ZodNever, $ZodVoid, $ZodDate, arraySize, mapSize, setSize, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodXor, $ZodDiscriminatedUnion, $ZodIntersection, $ZodTuple, $ZodRecord, $ZodMap, $ZodSet, $ZodEnum, $ZodLiteral, $ZodFile, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodSuccess, $ZodCatch, $ZodNaN, $ZodPipe, $ZodCodec, $ZodPreprocess, $ZodReadonly, $ZodTemplateLiteral, $ZodFunction, $ZodPromise, $ZodLazy, $ZodCustom;
 var init_schemas = __esm({
-  "node_modules/zod/v4/core/schemas.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/schemas.js"() {
     init_checks();
     init_core();
     init_doc();
@@ -4765,7 +4770,7 @@ var init_schemas = __esm({
   }
 });
 
-// node_modules/zod/v4/core/memoizer.js
+// ../contract-beta-joined/node_modules/zod/v4/core/memoizer.js
 function isRef(value) {
   return value !== null && typeof value === "object";
 }
@@ -4926,7 +4931,7 @@ function isBackEdge(ctx, value) {
 }
 var $ZodCyclicError, STATE, NO_ISSUES, recursive, NONE, ASSUMED, PROVEN, handoff, open, memo;
 var init_memoizer = __esm({
-  "node_modules/zod/v4/core/memoizer.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/memoizer.js"() {
     init_util();
     $ZodCyclicError = class extends Error {
       constructor() {
@@ -5044,7 +5049,7 @@ var init_memoizer = __esm({
   }
 });
 
-// node_modules/zod/v4/locales/en.js
+// ../contract-beta-joined/node_modules/zod/v4/locales/en.js
 function en_default() {
   return {
     localeError: error()
@@ -5052,7 +5057,7 @@ function en_default() {
 }
 var error;
 var init_en = __esm({
-  "node_modules/zod/v4/locales/en.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/locales/en.js"() {
     init_util();
     error = () => {
       const Sizable = {
@@ -5175,19 +5180,19 @@ var init_en = __esm({
   }
 });
 
-// node_modules/zod/v4/locales/index.js
+// ../contract-beta-joined/node_modules/zod/v4/locales/index.js
 var init_locales = __esm({
-  "node_modules/zod/v4/locales/index.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/locales/index.js"() {
   }
 });
 
-// node_modules/zod/v4/core/registries.js
+// ../contract-beta-joined/node_modules/zod/v4/core/registries.js
 function registry() {
   return new $ZodRegistry();
 }
 var _a2, $ZodRegistry, globalRegistry;
 var init_registries = __esm({
-  "node_modules/zod/v4/core/registries.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/registries.js"() {
     $ZodRegistry = class {
       constructor() {
         this._map = /* @__PURE__ */ new WeakMap();
@@ -5233,13 +5238,13 @@ var init_registries = __esm({
   }
 });
 
-// node_modules/zod/v4/core/compile.js
+// ../contract-beta-joined/node_modules/zod/v4/core/compile.js
 var init_compile = __esm({
-  "node_modules/zod/v4/core/compile.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/compile.js"() {
   }
 });
 
-// node_modules/zod/v4/core/api.js
+// ../contract-beta-joined/node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -6072,7 +6077,7 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
   return inst;
 }
 var init_api = __esm({
-  "node_modules/zod/v4/core/api.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/api.js"() {
     init_checks();
     init_registries();
     init_schemas();
@@ -6080,7 +6085,7 @@ var init_api = __esm({
   }
 });
 
-// node_modules/zod/v4/core/to-json-schema.js
+// ../contract-beta-joined/node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source2 of sources) {
     for (const key of Reflect.ownKeys(source2)) {
@@ -6596,7 +6601,7 @@ function isTransforming(_schema, _ctx) {
 }
 var FOLDABLE_KEYS, UNION_KEYS, createToJSONSchemaMethod, createStandardJSONSchemaMethod;
 var init_to_json_schema = __esm({
-  "node_modules/zod/v4/core/to-json-schema.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/to-json-schema.js"() {
     init_registries();
     init_util();
     FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
@@ -6617,7 +6622,7 @@ var init_to_json_schema = __esm({
   }
 });
 
-// node_modules/zod/v4/core/json-schema-processors.js
+// ../contract-beta-joined/node_modules/zod/v4/core/json-schema-processors.js
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
@@ -6767,7 +6772,7 @@ function toJSONSchema(input, params) {
 }
 var narrowMin, narrowMax, narrowBoth, addDivisor, addPattern, intersectMime, setFormat, minContributor, maxContributor, formatContributor, contributors, formatMap, exactPatterns, exactPattern, stringProcessor, numberProcessor, booleanProcessor, bigintProcessor, symbolProcessor, nullProcessor, undefinedProcessor, voidProcessor, neverProcessor, anyProcessor, unknownProcessor, dateProcessor, enumProcessor, literalProcessor, nanProcessor, templateLiteralProcessor, fileProcessor, successProcessor, customProcessor, functionProcessor, transformProcessor, mapProcessor, setProcessor, arrayProcessor, objectProcessor, unionProcessor, intersectionProcessor, tupleProcessor, pendingRecords, recordProcessor, nullableProcessor, nonoptionalProcessor, UNREPRESENTABLE_DEFAULT, defaultProcessor, prefaultProcessor, catchProcessor, pipeProcessor, readonlyProcessor, promiseProcessor, optionalProcessor, lazyProcessor, allProcessors;
 var init_json_schema_processors = __esm({
-  "node_modules/zod/v4/core/json-schema-processors.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/json-schema-processors.js"() {
     init_regexes();
     init_schemas();
     init_to_json_schema();
@@ -7374,15 +7379,15 @@ var init_json_schema_processors = __esm({
   }
 });
 
-// node_modules/zod/v4/core/json-schema.js
+// ../contract-beta-joined/node_modules/zod/v4/core/json-schema.js
 var init_json_schema = __esm({
-  "node_modules/zod/v4/core/json-schema.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/json-schema.js"() {
   }
 });
 
-// node_modules/zod/v4/core/index.js
+// ../contract-beta-joined/node_modules/zod/v4/core/index.js
 var init_core2 = __esm({
-  "node_modules/zod/v4/core/index.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/core/index.js"() {
     init_core();
     init_parse();
     init_errors();
@@ -7402,7 +7407,7 @@ var init_core2 = __esm({
   }
 });
 
-// node_modules/zod/v4/classic/checks.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/checks.js
 var checks_exports2 = {};
 __export(checks_exports2, {
   endsWith: () => _endsWith,
@@ -7437,12 +7442,12 @@ __export(checks_exports2, {
   uppercase: () => _uppercase
 });
 var init_checks2 = __esm({
-  "node_modules/zod/v4/classic/checks.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/checks.js"() {
     init_core2();
   }
 });
 
-// node_modules/zod/v4/classic/errors.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/errors.js
 function _lazyMethod(proto, key, make) {
   Object.defineProperty(proto, key, {
     configurable: true,
@@ -7459,7 +7464,7 @@ function _lazyMethod(proto, key, make) {
 }
 var _installedErrorProtos, initializer2, ZodRealError;
 var init_errors2 = __esm({
-  "node_modules/zod/v4/classic/errors.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/errors.js"() {
     init_core2();
     init_core2();
     init_util();
@@ -7495,10 +7500,10 @@ var init_errors2 = __esm({
   }
 });
 
-// node_modules/zod/v4/classic/parse.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/parse.js
 var parse2, parseAsync2, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync;
 var init_parse2 = __esm({
-  "node_modules/zod/v4/classic/parse.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/parse.js"() {
     init_core2();
     init_errors2();
     init_core2();
@@ -7517,7 +7522,7 @@ var init_parse2 = __esm({
   }
 });
 
-// node_modules/zod/v4/classic/schemas.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
 __export(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -8191,7 +8196,7 @@ function preprocess(fn, schema) {
 }
 var ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodMAC, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodCreditCard, ZodIBAN, ZodJWT, ZodCustomStringFormat, ZodNumber, ZodNumberFormat, ZodBoolean, ZodBigInt, ZodBigIntFormat, ZodSymbol, ZodUndefined, ZodNull, ZodAny, ZodUnknown, ZodNever, ZodVoid, ZodDate, ZodArray, ZodObject, ZodUnion, ZodXor, ZodDiscriminatedUnion, ZodIntersection, ZodTuple, ZodRecord, ZodMap, ZodSet, ZodEnum, ZodLiteral, ZodFile, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodSuccess, ZodCatch, ZodNaN, ZodPipe, ZodCodec, ZodPreprocess, ZodReadonly, ZodTemplateLiteral, ZodLazy, ZodPromise, ZodFunction, ZodCustom, describe2, meta2, ZodInstanceOf, stringbool;
 var init_schemas2 = __esm({
-  "node_modules/zod/v4/classic/schemas.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/schemas.js"() {
     init_core2();
     init_core2();
     init_json_schema_processors();
@@ -9174,16 +9179,16 @@ var init_schemas2 = __esm({
   }
 });
 
-// node_modules/zod/v4/classic/compat.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/compat.js
 var ZodFirstPartyTypeKind;
 var init_compat = __esm({
-  "node_modules/zod/v4/classic/compat.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/compat.js"() {
     /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
     })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
   }
 });
 
-// node_modules/zod/v4/classic/iso.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -9208,14 +9213,14 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 var init_iso = __esm({
-  "node_modules/zod/v4/classic/iso.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/iso.js"() {
     init_core2();
     init_schemas2();
     init_schemas2();
   }
 });
 
-// node_modules/zod/v4/classic/from-json-schema.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/from-json-schema.js
 function detectVersion(schema, defaultTarget) {
   const $schema = schema.$schema;
   if ($schema === "https://json-schema.org/draft/2020-12/schema") {
@@ -9846,7 +9851,7 @@ function fromJSONSchema(schema, params) {
 }
 var z, RECOGNIZED_KEYS, SCHEMA_KEYWORDS, SCHEMA_MAP_KEYWORDS, fullTime;
 var init_from_json_schema = __esm({
-  "node_modules/zod/v4/classic/from-json-schema.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/from-json-schema.js"() {
     init_registries();
     init_util();
     init_checks2();
@@ -9958,15 +9963,15 @@ var init_from_json_schema = __esm({
   }
 });
 
-// node_modules/zod/v4/classic/coerce.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/coerce.js
 var init_coerce = __esm({
-  "node_modules/zod/v4/classic/coerce.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/coerce.js"() {
   }
 });
 
-// node_modules/zod/v4/classic/external.js
+// ../contract-beta-joined/node_modules/zod/v4/classic/external.js
 var init_external = __esm({
-  "node_modules/zod/v4/classic/external.js"() {
+  "../contract-beta-joined/node_modules/zod/v4/classic/external.js"() {
     init_core2();
     init_schemas2();
     init_checks2();
@@ -9981,9 +9986,9 @@ var init_external = __esm({
   }
 });
 
-// node_modules/zod/index.js
+// ../contract-beta-joined/node_modules/zod/index.js
 var init_zod = __esm({
-  "node_modules/zod/index.js"() {
+  "../contract-beta-joined/node_modules/zod/index.js"() {
     init_external();
   }
 });
@@ -10981,6 +10986,20 @@ function jsonSchemaSupportProblems(schema) {
   return schemaSupportIssues(schema).map((issue2) => issue2.problem);
 }
 function evaluateSchema(node2, value, path, report, redacted, ctx) {
+  ctx.steps.count += 1;
+  if (ctx.steps.count > ctx.steps.limit) {
+    const message = `schema evaluation exceeded the step limit of ${ctx.steps.limit}`;
+    return {
+      valid: false,
+      issues: [{
+        code: "invalid_value",
+        path: [...report],
+        message,
+        problem: `${pathText(report)}: ${message}`,
+        ...redacted.size > 0 ? { redactedKeys: redacted.size } : {}
+      }]
+    };
+  }
   if (node2 === true) return { valid: true, issues: [] };
   let valid = true;
   const issues = [];
@@ -11026,7 +11045,7 @@ function evaluateSchema(node2, value, path, report, redacted, ctx) {
       else {
         const key = `${ref}\0${JSON.stringify(path)}`;
         if (!ctx.refs.has(key)) {
-          const next = { root: ctx.root, refs: /* @__PURE__ */ new Set([...ctx.refs, key]) };
+          const next = { root: ctx.root, refs: /* @__PURE__ */ new Set([...ctx.refs, key]), steps: ctx.steps };
           merge2(evaluateSchema(target, value, path, report, redacted, next));
         }
       }
@@ -11090,13 +11109,24 @@ function evaluateSchema(node2, value, path, report, redacted, ctx) {
       }
     }
     if (typeof record3["minItems"] === "number" && value.length < record3["minItems"]) add("too_small", `must have at least ${record3["minItems"]} items`);
-    if (typeof record3["maxItems"] === "number" && value.length > record3["maxItems"]) add("too_big", `must have at most ${record3["maxItems"]} items`);
-    if (record3["uniqueItems"] === true) {
-      let duplicate = false;
-      for (let left = 0; left < value.length; left++) {
-        for (let right = left + 1; right < value.length; right++) if (jsonEqual(value[left], value[right])) duplicate = true;
+    const overMax = typeof record3["maxItems"] === "number" && value.length > record3["maxItems"];
+    if (overMax) add("too_big", `must have at most ${record3["maxItems"]} items`);
+    if (record3["uniqueItems"] === true && !overMax) {
+      const seen = /* @__PURE__ */ new Set();
+      for (const item2 of value) {
+        let key;
+        try {
+          key = canonicalJson(item2);
+        } catch {
+          add("invalid_value", "items must be JSON values for uniqueItems");
+          break;
+        }
+        if (seen.has(key)) {
+          add("invalid_value", "must not contain duplicate items");
+          break;
+        }
+        seen.add(key);
       }
-      if (duplicate) add("invalid_value", "must not contain duplicate items");
     }
     if (Object.hasOwn(record3, "contains")) {
       let matches2 = 0;
@@ -11116,6 +11146,7 @@ function evaluateSchema(node2, value, path, report, redacted, ctx) {
     if (properties !== void 0) {
       for (const [key, child] of Object.entries(properties)) {
         if (Object.hasOwn(value, key)) merge2(evaluateSchema(child, value[key], [...path, key], childReport(key), redacted, ctx));
+        if (ctx.steps.count > ctx.steps.limit) break;
       }
     }
     const untrusted = /* @__PURE__ */ new Set([...redacted, path.length]);
@@ -11164,22 +11195,33 @@ function evaluateSchema(node2, value, path, report, redacted, ctx) {
     for (const branch of record3["allOf"]) merge2(evaluateSchema(branch, value, path, report, redacted, ctx));
   }
   if (Array.isArray(record3["anyOf"])) {
-    const results = record3["anyOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx));
-    if (!results.some((result) => result.valid)) {
-      valid = false;
-      let carried2 = 0;
-      for (const result of results) {
-        for (const issue2 of result.issues) {
-          issues.push(issue2);
-          carried2++;
-        }
+    let matched = false;
+    const branchIssues = [];
+    for (const branch of record3["anyOf"]) {
+      const result = evaluateSchema(branch, value, path, report, redacted, ctx);
+      if (result.valid) {
+        matched = true;
+        break;
       }
-      if (carried2 === 0) add("invalid_union", "must match at least one schema in anyOf");
+      for (const issue2 of result.issues) branchIssues.push(issue2);
+      if (ctx.steps.count > ctx.steps.limit) break;
+    }
+    if (!matched) {
+      valid = false;
+      if (branchIssues.length > 0) {
+        for (const issue2 of branchIssues) issues.push(issue2);
+      } else {
+        add("invalid_union", "must match at least one schema in anyOf");
+      }
     }
   }
   if (Array.isArray(record3["oneOf"])) {
-    const results = record3["oneOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx));
-    const matched = results.filter((result) => result.valid).length;
+    const results = [];
+    for (const branch of record3["oneOf"]) {
+      results.push(evaluateSchema(branch, value, path, report, redacted, ctx));
+      if (ctx.steps.count > ctx.steps.limit) break;
+    }
+    const matched = ctx.steps.count > ctx.steps.limit ? 0 : results.filter((result) => result.valid).length;
     if (matched !== 1) {
       valid = false;
       if (matched === 0) {
@@ -11210,11 +11252,25 @@ function evaluateSchema(node2, value, path, report, redacted, ctx) {
   if (!valid && issues.length === 0) add("invalid_value", "does not satisfy the schema");
   return { valid, issues };
 }
-function jsonSchemaNumberEvaluation(schema, value) {
+function jsonSchemaNumberEvaluation(schema, value, options = {}) {
   const support = schemaSupportIssues(schema);
   if (support.length > 0) return { checked: true, valid: false, issues: support };
   if (!hasMultipleOf(schema)) return { checked: false, valid: false, issues: [] };
-  const result = evaluateSchema(schema, value, [], [], /* @__PURE__ */ new Set(), { root: schema, refs: /* @__PURE__ */ new Set() });
+  const limit = options.stepLimit ?? VALIDATOR_STEP_LIMIT;
+  const steps = options.steps ?? { count: 0 };
+  const result = evaluateSchema(schema, value, [], [], /* @__PURE__ */ new Set(), {
+    root: schema,
+    refs: /* @__PURE__ */ new Set(),
+    steps: Object.assign(steps, { limit })
+  });
+  if (steps.count > limit) {
+    const message = `schema evaluation exceeded the step limit of ${limit}`;
+    return {
+      checked: true,
+      valid: false,
+      issues: [{ code: "invalid_value", path: [], message, problem: `the value: ${message}` }]
+    };
+  }
   const seen = /* @__PURE__ */ new Set();
   const issues = [];
   for (const issue2 of result.issues) {
@@ -11261,12 +11317,14 @@ function validator(name, schema) {
     }
   };
 }
-var DECIMAL_NUMBER, isRecord, UNSUPPORTED_EVALUATOR_KEYWORDS, EVALUATOR_KEYWORDS, RECORD_SCHEMA_CONTAINERS, ARRAY_SCHEMA_CONTAINERS;
+var DECIMAL_NUMBER, VALIDATOR_STEP_LIMIT, isRecord, UNSUPPORTED_EVALUATOR_KEYWORDS, EVALUATOR_KEYWORDS, RECORD_SCHEMA_CONTAINERS, ARRAY_SCHEMA_CONTAINERS;
 var init_validator = __esm({
   "src/internal/validator.ts"() {
     "use strict";
     init_zod();
+    init_canonical();
     DECIMAL_NUMBER = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+    VALIDATOR_STEP_LIMIT = 25e4;
     isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     UNSUPPORTED_EVALUATOR_KEYWORDS = /* @__PURE__ */ new Set([
       "unevaluatedProperties",
@@ -12683,8 +12741,19 @@ var init_host = __esm({
 // src/accounts/status.ts
 function redactReason(reason) {
   if (typeof reason !== "string" || reason.length === 0) return "No reason was given.";
-  let text3 = reason.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/([?&][^=\s&]+)=[^&\s]*/g, "$1=\u2026").replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 \u2026").replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "\u2026").replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "\u2026").replace(/\b[A-Za-z0-9_-]{40,}\b/g, "\u2026");
-  if (text3.length === 0) text3 = "No reason was given.";
+  const bounded = reason.trimStart().slice(0, SECRET_SCAN_LIMIT);
+  let text3 = bounded.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/([?&][^=\s&]+)=[^&\s]*/g, "$1=\u2026").replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 \u2026").replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "\u2026").replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "\u2026").replace(/\b[A-Za-z0-9_-]{40,}\b/g, "\u2026");
+  if (text3.length === 0) return "No reason was given.";
+  if (boundedSecretKinds(text3).length > 0) {
+    const findings = secretFindings(text3);
+    let cut = text3.length;
+    for (const entry of findings) {
+      const site = entry.assignment !== void 0 ? entry.assignment.valueIndex : entry.index;
+      if (site < cut) cut = site;
+    }
+    const prefix = text3.slice(0, cut).trimEnd();
+    text3 = prefix.length === 0 ? "[redacted]" : `${prefix} [redacted]`;
+  }
   if (text3.length > REASON_MAX) {
     let end = REASON_MAX - 1;
     const code = text3.charCodeAt(end - 1);
@@ -12697,6 +12766,7 @@ var ACCOUNT_STATES, SHORTFALL_FIXES, IDENTITY_MAX, REASON_MAX, STATUS_SCHEMA;
 var init_status = __esm({
   "src/accounts/status.ts"() {
     "use strict";
+    init_secrets();
     init_types();
     init_host();
     ACCOUNT_STATES = ["ready", "needs_sign_in", "error"];
@@ -15913,7 +15983,7 @@ var init_measurement = __esm({
 
 // src/internal/execution/journal.ts
 import { createHash as createHash4, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
+import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 function processStartIdentity(pid) {
@@ -16370,6 +16440,57 @@ function matchesLegacyDirectRequest(row, binding, inputDigest) {
   if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
   return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
 }
+function hardenJournalPermissions(path, hardenDir) {
+  if (process.platform === "win32") return;
+  if (hardenDir) {
+    const dir = dirname2(path);
+    try {
+      chmodSync(dir, 448);
+    } catch (error2) {
+      const code = error2.code;
+      if (code !== "ENOENT" && code !== "EPERM") throw error2;
+    }
+  }
+  for (const file2 of [path, `${path}-wal`, `${path}-shm`]) {
+    try {
+      chmodSync(file2, 384);
+    } catch (error2) {
+      if (error2.code !== "ENOENT") throw error2;
+    }
+  }
+}
+function openUnavailableExecutionJournal(path, reason) {
+  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, "Fix or remove the damaged journal path and restart OpenCode.");
+  return {
+    path,
+    workerId: "unavailable",
+    grantStore: {
+      async consume() {
+        return false;
+      }
+    },
+    consumeGrant: () => false,
+    recordPlan: unavailable,
+    joinPlan: unavailable,
+    planOwner: () => void 0,
+    reserve: unavailable,
+    accountOf: () => void 0,
+    check: unavailable,
+    release: () => {
+    },
+    claim: unavailable,
+    measurementRequest: unavailable,
+    beginDispatch: unavailable,
+    complete: unavailable,
+    fail: unavailable,
+    beginDirect: unavailable,
+    recover: () => ({ expired: 0, reservationsFenced: 0, nonDispatchFailed: 0, uncertain: 0 }),
+    status: unavailable,
+    prune: () => ({ records: 0, grants: 0 }),
+    close: () => {
+    }
+  };
+}
 function openExecutionJournal(options) {
   const path = options.path;
   if (typeof path !== "string" || path.trim() === "") {
@@ -16378,12 +16499,17 @@ function openExecutionJournal(options) {
   if (path === ":memory:" || path.startsWith("file::memory:")) {
     throw new Error("OPTIONS_INVALID: the execution journal cannot be an in-memory database. Next step: pass a durable file path so grants and plans survive a restart.");
   }
-  mkdirSync2(dirname2(path), { recursive: true });
+  const dir = dirname2(path);
+  const createdDir = !existsSync2(dir);
+  mkdirSync2(dir, { recursive: true, mode: 448 });
+  const hardenDir = createdDir || options.hardenDir === true;
+  hardenJournalPermissions(path, hardenDir);
   const db = new DatabaseSync(path);
   db.exec("PRAGMA busy_timeout = 5000");
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = FULL");
   db.exec(SCHEMA);
+  hardenJournalPermissions(path, hardenDir);
   const columns = new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
   for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
     if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`);
@@ -16506,6 +16632,12 @@ function openExecutionJournal(options) {
   const markUncertain = (row, at, error2) => {
     db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error2, at), at, row.plan_id);
   };
+  const pruneAt = (at) => {
+    const expiredPlans = update("DELETE FROM executions WHERE state IN ('planned','reserved') AND expires_at <= ? AND grant_jti IS NULL", at);
+    const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at);
+    const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at);
+    return { records: records + expiredPlans, grants };
+  };
   const storedResultOf = (row) => stripTopLevelUsage(parseJson2(row.result_json));
   const claimOfRow = (row, consumedGrantJti) => ({
     planId: row.plan_id,
@@ -16545,6 +16677,7 @@ function openExecutionJournal(options) {
       if (!costBound.ok) return costBound;
       return transaction(() => {
         const at = now();
+        pruneAt(at);
         const ttl = Math.min(Math.max(record3.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS);
         const requestedExpiry = record3.expiresAt ?? at + ttl;
         if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.");
@@ -16710,6 +16843,9 @@ function openExecutionJournal(options) {
             if (problem !== void 0) return problem;
             if (!insertGrant(grant, row.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
           }
+          if (row.result_json === null) {
+            return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.");
+          }
           return { ok: true, kind: "replayed", planId: row.plan_id, result: storedResultOf(row) };
         }
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
@@ -16810,10 +16946,7 @@ function openExecutionJournal(options) {
           markUncertain(row, at, { code: "SCHEMA_VIOLATION", what: "the execution result is not JSON" });
           return refuse("SCHEMA_VIOLATION", "the execution result is not JSON; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
         }
-        if (bytes2 > resultMaxBytes) {
-          markUncertain(row, at, { code: "TOO_LARGE", what: `the result is ${bytes2} bytes, over the ${resultMaxBytes}-byte execution bound` });
-          return refuse("TOO_LARGE", `the result is ${bytes2} bytes, over the ${resultMaxBytes}-byte execution bound`, "Reconcile the outcome from the provider; do not retry automatically.");
-        }
+        const oversized = bytes2 > resultMaxBytes;
         if (storedBounds.spend && storedBounds.known && row.authority_source !== "plugin-local") {
           let request;
           try {
@@ -16846,7 +16979,7 @@ function openExecutionJournal(options) {
             return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain", "Review a new ceiling before any new attempt; do not retry this plan.");
           }
         }
-        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", text3, bytes2, at, claim2.planId);
+        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", oversized ? null : text3, bytes2, at, claim2.planId);
         return { ok: true };
       });
     },
@@ -16990,6 +17123,9 @@ function openExecutionJournal(options) {
           if (existing.state === "succeeded") {
             if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
             if (!insertGrant(grant, existing.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            if (existing.result_json === null) {
+              return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.");
+            }
             return { ok: true, kind: "replayed", planId: existing.plan_id, result: storedResultOf(existing) };
           }
           if (existing.state === "uncertain") {
@@ -17140,12 +17276,7 @@ function openExecutionJournal(options) {
       });
     },
     prune(pruneOptions = {}) {
-      return transaction(() => {
-        const at = pruneOptions.now ?? now();
-        const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at);
-        const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at);
-        return { records, grants };
-      });
+      return transaction(() => pruneAt(pruneOptions.now ?? now()));
     },
     close() {
       try {
@@ -19056,42 +19187,58 @@ function callEffect(name, entry, account, rules) {
   }
   return effect;
 }
-function summaryText(value) {
-  const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-  if (secretKinds(clean).length > 0) return "[redacted]";
+function summaryText(value, budget) {
+  if (budget.remaining <= 0) return "[not shown]";
+  const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+  const clean = value.trimStart().slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  budget.remaining = Math.max(0, budget.remaining - clean.length);
+  if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
   return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
 }
 function safeKey(key) {
   return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
 }
-function sanitizeNested(value, depth) {
-  if (typeof value === "string") return summaryText(value);
+function sanitizeNested(value, depth, budget) {
+  if (typeof value === "string") return summaryText(value, budget);
   if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]";
   if (typeof value === "boolean" || value === null) return value;
   if (depth >= 3) return "[bounded]";
-  if (Array.isArray(value)) return value.slice(0, 4).map((item2) => sanitizeNested(item2, depth + 1));
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, 4).map((item2) => sanitizeNested(item2, depth + 1, budget));
+    if (value.length > 4) kept.push(`\u2026 and ${value.length - 4} more`);
+    return kept;
+  }
   if (typeof value === "object" && value !== null) {
     const out = {};
     let count = 0;
+    let omitted = 0;
     for (const [key, held] of Object.entries(value)) {
-      if (count >= 6) break;
       if (key === "__proto__" || key === "constructor" || key === "prototype" || held === void 0) continue;
       const clean = safeKey(key);
       if (clean === "") continue;
-      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1);
+      if (count >= 6) {
+        omitted += 1;
+        continue;
+      }
+      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1, budget);
       count += 1;
     }
+    if (omitted > 0) out["more"] = `and ${omitted} more`;
     return out;
   }
   return "[unbounded]";
 }
-function summaryValue(value) {
-  const safe = sanitizeNested(value, 0);
+function summaryValue(value, budget) {
+  const safe = sanitizeNested(value, 0, budget);
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
   try {
     const text3 = JSON.stringify(safe);
     if (text3 === void 0) return "[unbounded]";
-    if (secretKinds(text3).length > 0) return "[redacted]";
+    if (budget.remaining <= 0) return "[not shown]";
+    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const slice = text3.length <= take ? text3 : text3.slice(0, take);
+    budget.remaining = Math.max(0, budget.remaining - slice.length);
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
     return text3.length <= SUMMARY_TEXT ? text3 : `${text3.slice(0, SUMMARY_TEXT - 1)}\u2026`;
   } catch {
     return "[unbounded]";
@@ -19099,15 +19246,25 @@ function summaryValue(value) {
 }
 function permissionInputSummary(input, options = {}) {
   const summary = {};
+  const budget = { remaining: QUESTION_SCAN_BUDGET };
+  let omitted = 0;
   const add = (key, value) => {
-    if (Object.keys(summary).length >= SUMMARY_KEYS) return;
     if (key === "__proto__" || key === "constructor" || key === "prototype") return;
     const cleanKey = safeKey(key);
+    if (Object.keys(summary).length >= SUMMARY_KEYS) {
+      omitted += 1;
+      return;
+    }
     if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
       summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]";
       return;
     }
-    summary[cleanKey] = summaryValue(value);
+    summary[cleanKey] = summaryValue(value, budget);
+  };
+  const addReserved = (key, value) => {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+    const cleanKey = safeKey(key);
+    summary[cleanKey === "" ? "field" : cleanKey] = SENSITIVE_KEY.test(cleanKey) ? "[redacted]" : summaryValue(value, budget);
   };
   if (options.account !== void 0) add("account", options.account);
   for (const [key, value] of Object.entries(input)) {
@@ -19117,10 +19274,17 @@ function permissionInputSummary(input, options = {}) {
   if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
     const plan = options.plan;
     const cost2 = plan["cost"];
-    if (cost2 !== void 0) add("cost", spendCostSummary(cost2) ?? cost2);
+    if (cost2 !== void 0) addReserved("cost", spendCostSummary(cost2) ?? cost2);
+    const reaches = plan["reaches"];
+    if (reaches !== void 0) addReserved("reaches", reaches);
     const changes = plan["changes"];
-    if (Array.isArray(changes) && changes.length > 0) add("changes", changes.slice(0, 3));
+    if (Array.isArray(changes) && changes.length > 0) {
+      const kept = changes.slice(0, 3);
+      if (changes.length > 3) kept.push(`\u2026 and ${changes.length - 3} more`);
+      addReserved("changes", kept);
+    }
   }
+  if (omitted > 0) summary["more"] = `and ${omitted} more`;
   return summary;
 }
 function safeMetadata(metadata) {
@@ -19169,7 +19333,7 @@ async function gate(context, name, entry, call, account, options) {
     if (onAbort !== void 0) signal.removeEventListener("abort", onAbort);
   }
 }
-var SUMMARY_KEYS, SUMMARY_TEXT, SENSITIVE_KEY;
+var SUMMARY_KEYS, SUMMARY_TEXT, QUESTION_SCAN_BUDGET, SENSITIVE_KEY;
 var init_assertions = __esm({
   "src/register/assertions.ts"() {
     "use strict";
@@ -19179,6 +19343,7 @@ var init_assertions = __esm({
     init_cost2();
     SUMMARY_KEYS = 8;
     SUMMARY_TEXT = 160;
+    QUESTION_SCAN_BUDGET = 16384;
     SENSITIVE_KEY = /secret|token|password|credential/i;
   }
 });
@@ -19559,17 +19724,25 @@ var init_handlers = __esm({
 
 // src/register/method-allowance.ts
 import { AsyncLocalStorage } from "node:async_hooks";
-function runWithMethodAllowance(scope2, run2) {
-  return scopeStorage.run(scope2, run2);
+async function runWithMethodAllowance(scope2, run2) {
+  const live = { ...scope2, active: true };
+  try {
+    return await scopeStorage.run(live, run2);
+  } finally {
+    live.active = false;
+  }
 }
 function currentMethodAllowance() {
   return scopeStorage.getStore();
 }
 function methodAllowanceCovers(scope2, call) {
-  if (scope2 === void 0) return false;
+  if (scope2 === void 0 || !scope2.active) return false;
+  if (call.plugin !== scope2.plugin) return false;
+  if (call.vendorSpending === true) return false;
   if (typeof call.sessionID === "string" && call.sessionID !== scope2.sessionID) return false;
   if (typeof call.agent === "string" && call.agent !== scope2.agent) return false;
-  return true;
+  if (scope2.asked) return call.vendorClass === "read" || call.vendorClass === scope2.methodClass;
+  return call.vendorClass === "read" && !call.vendorForced;
 }
 var scopeStorage;
 var init_method_allowance = __esm({
@@ -20023,7 +20196,7 @@ function credentialRefusal(problem) {
   const next = nextMatch?.[1] ?? "Supply the account credential and try again.";
   return refusal("NEEDS_SIGN_IN", what, next);
 }
-async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims) {
+async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims, options) {
   if (prepared.executionBinding !== void 0 && prepared.executionBinding.authoritySource !== "plugin-local") {
     try {
       const freshHost = await resolveHostExecutionGrant(environment, entry, prepared.account, authorization, {
@@ -20181,7 +20354,15 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const checkedValue = checkedOutput(
       entry,
       await runWithMethodAllowance(
-        { plugin: environment.name, method: entry.name, sessionID: call.sessionID, agent: call.agent, messageID: call.messageID },
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID
+        },
         () => entry.handler.run(prepared.input, handlerCall)
       )
     );
@@ -21048,7 +21229,8 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       bus,
       hostPrincipal,
       authorization,
-      grantClaims
+      grantClaims,
+      { asked: fresh }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -21273,7 +21455,7 @@ function toolRegistrations(environment, context, bus) {
         }
         trace.allowedBy = effect === "ask" || forceFreshAsk ? "ask" : "rule";
         environment.telemetry.requireWritable(entry);
-        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization);
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization, void 0, { asked: forceFreshAsk });
         recorded = true;
         await recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
@@ -21477,11 +21659,11 @@ function buildModel(manifest, accounts, options) {
   for (const action2 of manifest.actions) {
     if (!action2.effects.includes("spend")) continue;
     const held = manifest.methods[action2.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(stripMcp(String(operation)));
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
   }
   for (const source2 of manifest.sources) {
     if (source2.cost.class !== "metered" && source2.cost.class !== "billed") continue;
-    for (const operation of source2.operations ?? []) spendOps.add(stripMcp(String(operation)));
+    for (const operation of source2.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action2 of manifest.actions) {
@@ -21489,18 +21671,22 @@ function buildModel(manifest, accounts, options) {
     for (const methodName2 of [action2.preview, action2.commit]) {
       const held = manifest.methods[methodName2];
       for (const operation of held?.operations ?? []) {
-        const bare = stripMcp(String(operation));
+        const bare = normalizeToolName(stripMcp(String(operation)));
         const list2 = actionPlans.get(bare) ?? [];
         if (!list2.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list2.push(plan);
         actionPlans.set(bare, list2);
       }
     }
   }
-  const spendingFor = (item2, toolName) => item2.class !== "read" && (spendOps.has(toolName) || (item2.operations ?? []).some((operation) => spendOps.has(stripMcp(String(operation)))));
+  const spendingFor = (item2, toolName) => {
+    const normalized2 = normalizeToolName(toolName);
+    return item2.class !== "read" && (spendOps.has(normalized2) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))));
+  };
   const classifyRow = (row, toolName, action2) => {
+    const normalized2 = normalizeToolName(toolName);
     const toolActionName = toolAction(row.server, row.tool === "*" ? toolName : row.tool);
-    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
-    const plans = actionPlans.get(toolName) ?? [];
+    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(normalized2) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
+    const plans = actionPlans.get(normalized2) ?? [];
     const autoActionBacked = row.item.class !== "read" && plans.length > 0;
     const actionBacked = routed !== void 0 || autoActionBacked;
     return {
@@ -21555,12 +21741,12 @@ function buildModel(manifest, accounts, options) {
   const decision = (matched, input) => {
     if (matched.undeclared) {
       if (accessLevel2 === "read-only") {
-        return { denied: true, forced: false, message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
+        return { denied: true, forced: false, effectiveClass: "admin", message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
       }
-      return { denied: false, forced: true };
+      return { denied: false, forced: true, effectiveClass: "admin" };
     }
     const item2 = matched.row.item;
-    if (item2.effect === "deny") return { denied: true, forced: false };
+    if (item2.effect === "deny") return { denied: true, forced: false, effectiveClass: item2.class };
     let cls = item2.class;
     let forcedOverride;
     let classOverridden = false;
@@ -21579,7 +21765,7 @@ function buildModel(manifest, accounts, options) {
     }
     const mutating = cls !== "read";
     if (accessLevel2 === "read-only" && mutating) {
-      return { denied: true, forced: false, message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
+      return { denied: true, forced: false, effectiveClass: cls, message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
     }
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || spending;
@@ -21594,7 +21780,7 @@ function buildModel(manifest, accounts, options) {
       const baseForced = strict || spending || explicitAsk;
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
     }
-    return { denied: false, forced };
+    return { denied: false, forced, effectiveClass: cls };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -21663,7 +21849,14 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans);
       return;
     }
-    if (methodAllowanceCovers(currentMethodAllowance(), event)) {
+    if (methodAllowanceCovers(currentMethodAllowance(), {
+      plugin: model.plugin,
+      sessionID: event.sessionID,
+      agent: event.agent,
+      vendorClass: decision.effectiveClass,
+      vendorForced: decision.forced,
+      vendorSpending: matched.spending
+    })) {
       event.effect = "allow";
       return;
     }
@@ -21898,17 +22091,25 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
     } else if (wiring.execution?.journal !== void 0) {
       journal = wiring.execution.journal;
     } else {
-      journal = openExecutionJournal({
-        path: wiring.execution?.path ?? defaultExecutionPath(name),
-        ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
-        ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
-        ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
-        ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
-        ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
-      });
-      ownsJournal = true;
+      const executionPath = wiring.execution?.path ?? defaultExecutionPath(name);
+      try {
+        journal = openExecutionJournal({
+          path: executionPath,
+          ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
+          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+          ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+          ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+          ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+          ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
+        });
+        ownsJournal = true;
+      } catch (openError) {
+        const message = openError instanceof Error ? openError.message : String(openError);
+        journal = openUnavailableExecutionJournal(executionPath, message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160));
+      }
     }
     if (wiring.execution?.recover === true || ownsJournal && wiring.execution?.recover !== false) journal.recover();
+    if (ownsJournal) journal.prune();
   } catch (error2) {
     closeJournal();
     await access.dispose().catch(() => void 0);
@@ -21984,6 +22185,7 @@ var init_register2 = __esm({
     init_invoke();
     init_telemetry3();
     init_execution();
+    init_journal();
     init_bus();
     init_writer();
     SPOOFED_PRINCIPAL_KEYS = [
@@ -22452,7 +22654,7 @@ function bodyText(body) {
 }
 
 // src/internal/host/index.ts
-import { existsSync as existsSync2, mkdirSync as mkdirSync3, mkdtempSync, rmSync as rmSync2 } from "node:fs";
+import { existsSync as existsSync3, mkdirSync as mkdirSync3, mkdtempSync, rmSync as rmSync2 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname as dirname3, join as join2, relative, sep } from "node:path";
 init_access();

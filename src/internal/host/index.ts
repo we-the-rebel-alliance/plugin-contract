@@ -1362,7 +1362,8 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
           try {
             return await sendCommand<AssertResult>("assert", [input])
           } catch (error) {
-            return { ok: false, code: "UNAVAILABLE", message: error instanceof Error ? error.message : String(error) }
+            const message = error instanceof Error ? error.message : String(error)
+            return { ok: false, code: message.startsWith("HOST_TIMEOUT:") ? "HOST_TIMEOUT" : "HOST_WORKER", message }
           }
         },
         async close() {
@@ -1498,17 +1499,18 @@ export async function createHost(options: HostOptions): Promise<HostRun> {
 
 function unavailableCommand(name: string): unknown {
   if (name === "session") return ""
-  if (name === "assert") return { ok: false, code: "UNAVAILABLE", message: "the conformance host worker is not available" }
+  if (name === "assert") return { ok: false, code: "HOST_WORKER", message: "the conformance host worker is not available" }
   if (name === "resetState" || name === "armUncertain" || name === "clearUncertain" || name === "close") return undefined
-  return { ok: false, code: "UNAVAILABLE", message: "the conformance host worker is not available" }
+  return { ok: false, code: "HOST_WORKER", message: "the conformance host worker is not available" }
 }
 
 function unavailableAnswer(error: unknown): RpcAnswer {
   const message = error instanceof Error ? error.message : String(error)
+  const code = message.startsWith("HOST_TIMEOUT:") ? "HOST_TIMEOUT" : "HOST_WORKER"
   const secrets = secretKinds(message)
   return {
     ok: false,
-    code: "UNAVAILABLE",
+    code,
     message: secrets.length === 0 ? message.slice(0, 300) : `the host's error held a secret (${secrets.join(", ")}), which the kit did not print`,
   }
 }

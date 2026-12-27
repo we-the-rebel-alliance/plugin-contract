@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-MX5ICS2U.js";
+} from "./chunk-PO4DLAJG.js";
 import {
   surrogateProblem
 } from "./chunk-LZWHDFBY.js";
@@ -9,10 +9,14 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-NHKXIAD3.js";
+} from "./chunk-NF2FIYJS.js";
+import {
+  canonicalJson,
+  manifestHash
+} from "./chunk-6SDLXR4I.js";
 import {
   fromJSONSchema
-} from "./chunk-OM63PN5R.js";
+} from "./chunk-3HFUO4NE.js";
 import {
   ERROR_CODES,
   EVENT_KINDS,
@@ -21,7 +25,7 @@ import {
   costSchema,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-IUTMQEHY.js";
+} from "./chunk-H4MKTXQ4.js";
 import {
   _enum,
   array,
@@ -36,7 +40,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-P7A5IKOO.js";
+} from "./chunk-RVA3M5AF.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -67,49 +71,6 @@ import {
   TOOL_LIST_EVENTS,
   isSharePreview
 } from "./chunk-SMQB65C4.js";
-
-// src/manifest/canonical.ts
-import { createHash } from "node:crypto";
-function canonicalJson(value) {
-  return write(value, /* @__PURE__ */ new Set());
-}
-function write(value, seen) {
-  if (value === null) return "null";
-  switch (typeof value) {
-    case "string":
-      return JSON.stringify(value);
-    case "boolean":
-      return value ? "true" : "false";
-    case "number":
-      if (!Number.isFinite(value)) throw new Error("canonical JSON cannot represent a number that is not finite");
-      return Object.is(value, -0) ? "0" : JSON.stringify(value);
-    case "undefined":
-      return "null";
-    case "object":
-      break;
-    default:
-      throw new Error(`canonical JSON cannot represent a ${typeof value}`);
-  }
-  const object = value;
-  if (seen.has(object)) throw new Error("canonical JSON cannot represent a cycle");
-  seen.add(object);
-  try {
-    if (Array.isArray(value)) return `[${value.map((item) => write(item, seen)).join(",")}]`;
-    const record2 = value;
-    const entries = [];
-    for (const key of Object.keys(record2).sort()) {
-      const item = record2[key];
-      if (item === void 0) continue;
-      entries.push(`${JSON.stringify(key)}:${write(item, seen)}`);
-    }
-    return `{${entries.join(",")}}`;
-  } finally {
-    seen.delete(object);
-  }
-}
-function manifestHash(value) {
-  return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
-}
 
 // src/manifest/category.ts
 function resolveSourceCategory(source2) {
@@ -1144,8 +1105,6 @@ function consentHash(capabilities) {
 }
 
 export {
-  canonicalJson,
-  manifestHash,
   resolveSourceCategory,
   sourceCategoryOf,
   productOf,

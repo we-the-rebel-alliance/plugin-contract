@@ -9,7 +9,7 @@ import {
 } from "./chunk-SMQB65C4.js";
 import {
   secretKinds
-} from "./chunk-DYNIR5DG.js";
+} from "./chunk-PHDEYVKM.js";
 
 // src/service.ts
 var DEFAULT_SERVICE_BRIDGE_SYMBOL = "opencode.plugin.services";

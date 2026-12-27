@@ -60,7 +60,7 @@ verification; use the source's policy read path instead.
 |---|---|
 | `read` | `read(host, request)` reads a source under a grant; never throws for a refused or failed read |
 | `statusAliases` | `statusAliases(host, installed)` reads the plugin's `status.accounts`, the aliases a fence may name |
-| `readDetail` | `readDetail(host, request)` reads one declared detail of an event, pinned to the confirmed scope |
+| `readDetail` | `readDetail(host, request)` is refused for every source in this beta (`PERMISSION_DENIED`, or `BUDGET_EXCEEDED` for paid sources) because detail reads do not yet verify policy authority |
 | `probe` | `probe(host, request)` reads the signed-in owner and scopes under the declared `methods.probe` action and operations; it reads no content |
 | `acceptAnswer` | `acceptAnswer(source, account, answer, options?)` checks an answer as a read does, then applies `pick` |
 | `detailFields` | the event fields a detail may take, and nothing else |

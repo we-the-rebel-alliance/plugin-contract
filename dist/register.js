@@ -8,12 +8,13 @@ import {
   hostPrincipalBinding,
   immutableHostInput,
   measureHostExecution,
-  openExecutionJournal
-} from "./chunks/chunk-IMZH4UIW.js";
+  openExecutionJournal,
+  openUnavailableExecutionJournal
+} from "./chunks/chunk-KXJLADOC.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-3PXETY2T.js";
+} from "./chunks/chunk-MDPN767R.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -21,18 +22,18 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-WTB43GLV.js";
+} from "./chunks/chunk-JKDFANCK.js";
 import {
   verifyGrantProof
 } from "./chunks/chunk-DYPB7UFQ.js";
 import "./chunks/chunk-2M55E3LV.js";
-import "./chunks/chunk-2BKQF5TU.js";
-import "./chunks/chunk-KIO3SLK7.js";
+import "./chunks/chunk-MMPMMYPO.js";
+import "./chunks/chunk-G5NFERE6.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-2IOQEGOW.js";
-import "./chunks/chunk-UN4X4ZN6.js";
+} from "./chunks/chunk-KABQGPWL.js";
+import "./chunks/chunk-Q2BNQAS2.js";
 import {
   applyAccess,
   evaluate,
@@ -40,10 +41,11 @@ import {
   methodAction,
   methodRequiresAsk,
   methodSpends,
+  normalizeToolName,
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-WMZYOEKG.js";
+} from "./chunks/chunk-A2LP5JOE.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -54,24 +56,22 @@ import {
   missingHostApis,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-GCLAVPQO.js";
+} from "./chunks/chunk-TWMVGE43.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-JAR6AZOX.js";
+} from "./chunks/chunk-2M7XDFII.js";
 import {
-  MANIFEST_SCHEMA,
-  canonicalJson,
-  manifestHash
-} from "./chunks/chunk-OP7JG7YL.js";
-import "./chunks/chunk-MX5ICS2U.js";
+  MANIFEST_SCHEMA
+} from "./chunks/chunk-G6DFIJBS.js";
+import "./chunks/chunk-PO4DLAJG.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-MHTDP4YB.js";
+} from "./chunks/chunk-SQ47OYQ3.js";
 import {
   continueTraceparent,
   isTraceparent,
@@ -79,19 +79,21 @@ import {
   startTraceparent
 } from "./chunks/chunk-FNQBAVJJ.js";
 import "./chunks/chunk-LZWHDFBY.js";
-import "./chunks/chunk-NHKXIAD3.js";
+import "./chunks/chunk-NF2FIYJS.js";
 import {
+  canonicalJson,
   exactSchemaEvaluatorSupported,
   jsonSchemaNumberEvaluation,
   jsonSchemaSupportProblems,
+  manifestHash,
   problemsOf
-} from "./chunks/chunk-6JM2FAUP.js";
+} from "./chunks/chunk-6SDLXR4I.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-OM63PN5R.js";
+} from "./chunks/chunk-3HFUO4NE.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-IUTMQEHY.js";
+} from "./chunks/chunk-H4MKTXQ4.js";
 import {
   array,
   literal,
@@ -99,14 +101,16 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-P7A5IKOO.js";
+} from "./chunks/chunk-RVA3M5AF.js";
 import {
   METHOD_CLASSES,
   hostInRange
 } from "./chunks/chunk-SMQB65C4.js";
 import {
+  SECRET_SCAN_LIMIT,
+  boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-DYNIR5DG.js";
+} from "./chunks/chunk-PHDEYVKM.js";
 import "./chunks/chunk-FQVOPKL7.js";
 import "./chunks/chunk-TYAMFMND.js";
 
@@ -224,43 +228,60 @@ function callEffect(name, entry, account, rules) {
 }
 var SUMMARY_KEYS = 8;
 var SUMMARY_TEXT = 160;
-function summaryText(value) {
-  const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-  if (secretKinds(clean).length > 0) return "[redacted]";
+var QUESTION_SCAN_BUDGET = 16384;
+function summaryText(value, budget) {
+  if (budget.remaining <= 0) return "[not shown]";
+  const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+  const clean = value.trimStart().slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  budget.remaining = Math.max(0, budget.remaining - clean.length);
+  if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
   return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
 }
 var SENSITIVE_KEY = /secret|token|password|credential/i;
 function safeKey(key) {
   return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
 }
-function sanitizeNested(value, depth) {
-  if (typeof value === "string") return summaryText(value);
+function sanitizeNested(value, depth, budget) {
+  if (typeof value === "string") return summaryText(value, budget);
   if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]";
   if (typeof value === "boolean" || value === null) return value;
   if (depth >= 3) return "[bounded]";
-  if (Array.isArray(value)) return value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1));
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1, budget));
+    if (value.length > 4) kept.push(`\u2026 and ${value.length - 4} more`);
+    return kept;
+  }
   if (typeof value === "object" && value !== null) {
     const out = {};
     let count = 0;
+    let omitted = 0;
     for (const [key, held] of Object.entries(value)) {
-      if (count >= 6) break;
       if (key === "__proto__" || key === "constructor" || key === "prototype" || held === void 0) continue;
       const clean = safeKey(key);
       if (clean === "") continue;
-      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1);
+      if (count >= 6) {
+        omitted += 1;
+        continue;
+      }
+      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1, budget);
       count += 1;
     }
+    if (omitted > 0) out["more"] = `and ${omitted} more`;
     return out;
   }
   return "[unbounded]";
 }
-function summaryValue(value) {
-  const safe = sanitizeNested(value, 0);
+function summaryValue(value, budget) {
+  const safe = sanitizeNested(value, 0, budget);
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
   try {
     const text = JSON.stringify(safe);
     if (text === void 0) return "[unbounded]";
-    if (secretKinds(text).length > 0) return "[redacted]";
+    if (budget.remaining <= 0) return "[not shown]";
+    const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
+    const slice = text.length <= take ? text : text.slice(0, take);
+    budget.remaining = Math.max(0, budget.remaining - slice.length);
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
     return text.length <= SUMMARY_TEXT ? text : `${text.slice(0, SUMMARY_TEXT - 1)}\u2026`;
   } catch {
     return "[unbounded]";
@@ -268,15 +289,25 @@ function summaryValue(value) {
 }
 function permissionInputSummary(input, options = {}) {
   const summary = {};
+  const budget = { remaining: QUESTION_SCAN_BUDGET };
+  let omitted = 0;
   const add = (key, value) => {
-    if (Object.keys(summary).length >= SUMMARY_KEYS) return;
     if (key === "__proto__" || key === "constructor" || key === "prototype") return;
     const cleanKey = safeKey(key);
+    if (Object.keys(summary).length >= SUMMARY_KEYS) {
+      omitted += 1;
+      return;
+    }
     if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
       summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]";
       return;
     }
-    summary[cleanKey] = summaryValue(value);
+    summary[cleanKey] = summaryValue(value, budget);
+  };
+  const addReserved = (key, value) => {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+    const cleanKey = safeKey(key);
+    summary[cleanKey === "" ? "field" : cleanKey] = SENSITIVE_KEY.test(cleanKey) ? "[redacted]" : summaryValue(value, budget);
   };
   if (options.account !== void 0) add("account", options.account);
   for (const [key, value] of Object.entries(input)) {
@@ -286,10 +317,17 @@ function permissionInputSummary(input, options = {}) {
   if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
     const plan = options.plan;
     const cost = plan["cost"];
-    if (cost !== void 0) add("cost", spendCostSummary(cost) ?? cost);
+    if (cost !== void 0) addReserved("cost", spendCostSummary(cost) ?? cost);
+    const reaches = plan["reaches"];
+    if (reaches !== void 0) addReserved("reaches", reaches);
     const changes = plan["changes"];
-    if (Array.isArray(changes) && changes.length > 0) add("changes", changes.slice(0, 3));
+    if (Array.isArray(changes) && changes.length > 0) {
+      const kept = changes.slice(0, 3);
+      if (changes.length > 3) kept.push(`\u2026 and ${changes.length - 3} more`);
+      addReserved("changes", kept);
+    }
   }
+  if (omitted > 0) summary["more"] = `and ${omitted} more`;
   return summary;
 }
 function safeMetadata(metadata) {
@@ -701,17 +739,25 @@ function shapes(name, method, item, handler) {
 // src/register/method-allowance.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 var scopeStorage = new AsyncLocalStorage();
-function runWithMethodAllowance(scope, run) {
-  return scopeStorage.run(scope, run);
+async function runWithMethodAllowance(scope, run) {
+  const live = { ...scope, active: true };
+  try {
+    return await scopeStorage.run(live, run);
+  } finally {
+    live.active = false;
+  }
 }
 function currentMethodAllowance() {
   return scopeStorage.getStore();
 }
 function methodAllowanceCovers(scope, call) {
-  if (scope === void 0) return false;
+  if (scope === void 0 || !scope.active) return false;
+  if (call.plugin !== scope.plugin) return false;
+  if (call.vendorSpending === true) return false;
   if (typeof call.sessionID === "string" && call.sessionID !== scope.sessionID) return false;
   if (typeof call.agent === "string" && call.agent !== scope.agent) return false;
-  return true;
+  if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass;
+  return call.vendorClass === "read" && !call.vendorForced;
 }
 
 // src/register/invoke.ts
@@ -1162,7 +1208,7 @@ function credentialRefusal(problem) {
   const next = nextMatch?.[1] ?? "Supply the account credential and try again.";
   return refusal("NEEDS_SIGN_IN", what, next);
 }
-async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims) {
+async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims, options) {
   if (prepared.executionBinding !== void 0 && prepared.executionBinding.authoritySource !== "plugin-local") {
     try {
       const freshHost = await resolveHostExecutionGrant(environment, entry, prepared.account, authorization, {
@@ -1320,7 +1366,15 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const checkedValue = checkedOutput(
       entry,
       await runWithMethodAllowance(
-        { plugin: environment.name, method: entry.name, sessionID: call.sessionID, agent: call.agent, messageID: call.messageID },
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID
+        },
         () => entry.handler.run(prepared.input, handlerCall)
       )
     );
@@ -2170,7 +2224,8 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       bus,
       hostPrincipal,
       authorization,
-      grantClaims
+      grantClaims,
+      { asked: fresh }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -2357,7 +2412,7 @@ function toolRegistrations(environment, context, bus) {
         }
         trace.allowedBy = effect === "ask" || forceFreshAsk ? "ask" : "rule";
         environment.telemetry.requireWritable(entry);
-        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization);
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization, void 0, { asked: forceFreshAsk });
         recorded = true;
         await recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
@@ -2557,11 +2612,11 @@ function buildModel(manifest, accounts, options) {
   for (const action of manifest.actions) {
     if (!action.effects.includes("spend")) continue;
     const held = manifest.methods[action.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(stripMcp(String(operation)));
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
   }
   for (const source of manifest.sources) {
     if (source.cost.class !== "metered" && source.cost.class !== "billed") continue;
-    for (const operation of source.operations ?? []) spendOps.add(stripMcp(String(operation)));
+    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action of manifest.actions) {
@@ -2569,18 +2624,22 @@ function buildModel(manifest, accounts, options) {
     for (const methodName of [action.preview, action.commit]) {
       const held = manifest.methods[methodName];
       for (const operation of held?.operations ?? []) {
-        const bare = stripMcp(String(operation));
+        const bare = normalizeToolName(stripMcp(String(operation)));
         const list = actionPlans.get(bare) ?? [];
         if (!list.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list.push(plan);
         actionPlans.set(bare, list);
       }
     }
   }
-  const spendingFor = (item, toolName) => item.class !== "read" && (spendOps.has(toolName) || (item.operations ?? []).some((operation) => spendOps.has(stripMcp(String(operation)))));
+  const spendingFor = (item, toolName) => {
+    const normalized2 = normalizeToolName(toolName);
+    return item.class !== "read" && (spendOps.has(normalized2) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))));
+  };
   const classifyRow = (row, toolName, action) => {
+    const normalized2 = normalizeToolName(toolName);
     const toolActionName = toolAction(row.server, row.tool === "*" ? toolName : row.tool);
-    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
-    const plans = actionPlans.get(toolName) ?? [];
+    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(normalized2) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
+    const plans = actionPlans.get(normalized2) ?? [];
     const autoActionBacked = row.item.class !== "read" && plans.length > 0;
     const actionBacked = routed !== void 0 || autoActionBacked;
     return {
@@ -2635,12 +2694,12 @@ function buildModel(manifest, accounts, options) {
   const decision = (matched, input) => {
     if (matched.undeclared) {
       if (accessLevel === "read-only") {
-        return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
+        return { denied: true, forced: false, effectiveClass: "admin", message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
       }
-      return { denied: false, forced: true };
+      return { denied: false, forced: true, effectiveClass: "admin" };
     }
     const item = matched.row.item;
-    if (item.effect === "deny") return { denied: true, forced: false };
+    if (item.effect === "deny") return { denied: true, forced: false, effectiveClass: item.class };
     let cls = item.class;
     let forcedOverride;
     let classOverridden = false;
@@ -2659,7 +2718,7 @@ function buildModel(manifest, accounts, options) {
     }
     const mutating = cls !== "read";
     if (accessLevel === "read-only" && mutating) {
-      return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
+      return { denied: true, forced: false, effectiveClass: cls, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
     }
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || spending;
@@ -2674,7 +2733,7 @@ function buildModel(manifest, accounts, options) {
       const baseForced = strict || spending || explicitAsk;
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
     }
-    return { denied: false, forced };
+    return { denied: false, forced, effectiveClass: cls };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -2743,7 +2802,14 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans);
       return;
     }
-    if (methodAllowanceCovers(currentMethodAllowance(), event)) {
+    if (methodAllowanceCovers(currentMethodAllowance(), {
+      plugin: model.plugin,
+      sessionID: event.sessionID,
+      agent: event.agent,
+      vendorClass: decision.effectiveClass,
+      vendorForced: decision.forced,
+      vendorSpending: matched.spending
+    })) {
       event.effect = "allow";
       return;
     }
@@ -2977,17 +3043,25 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
     } else if (wiring.execution?.journal !== void 0) {
       journal = wiring.execution.journal;
     } else {
-      journal = openExecutionJournal({
-        path: wiring.execution?.path ?? defaultExecutionPath(name),
-        ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
-        ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
-        ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
-        ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
-        ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
-      });
-      ownsJournal = true;
+      const executionPath = wiring.execution?.path ?? defaultExecutionPath(name);
+      try {
+        journal = openExecutionJournal({
+          path: executionPath,
+          ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
+          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+          ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+          ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+          ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+          ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
+        });
+        ownsJournal = true;
+      } catch (openError) {
+        const message = openError instanceof Error ? openError.message : String(openError);
+        journal = openUnavailableExecutionJournal(executionPath, message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160));
+      }
     }
     if (wiring.execution?.recover === true || ownsJournal && wiring.execution?.recover !== false) journal.recover();
+    if (ownsJournal) journal.prune();
   } catch (error) {
     closeJournal();
     await access.dispose().catch(() => void 0);

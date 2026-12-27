@@ -141,7 +141,9 @@ export interface ExecuteResult {
     readonly statusHandle?: string | undefined;
 }
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
-export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken">, bus: BusReader, hostPrincipal: HostPrincipal | undefined, authorization: CallAuthorization, grantClaims?: GrantClaims | undefined): Promise<ExecuteResult>;
+export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken">, bus: BusReader, hostPrincipal: HostPrincipal | undefined, authorization: CallAuthorization, grantClaims?: GrantClaims | undefined, options?: {
+    readonly asked?: boolean | undefined;
+}): Promise<ExecuteResult>;
 /** The door's call context from an OpenCode tool context and resolved CallTrace. */
 export declare function toolCall(context: {
     readonly sessionID: string;

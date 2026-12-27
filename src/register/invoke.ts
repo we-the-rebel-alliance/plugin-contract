@@ -699,6 +699,7 @@ export async function execute(
   hostPrincipal: HostPrincipal | undefined,
   authorization: CallAuthorization,
   grantClaims?: GrantClaims | undefined,
+  options?: { readonly asked?: boolean | undefined },
 ): Promise<ExecuteResult> {
   if (prepared.executionBinding !== undefined && prepared.executionBinding.authoritySource !== "plugin-local") {
     try {
@@ -869,7 +870,15 @@ export async function execute(
     const checkedValue = checkedOutput(
       entry,
       await runWithMethodAllowance(
-        { plugin: environment.name, method: entry.name, sessionID: call.sessionID, agent: call.agent, messageID: call.messageID },
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID,
+        },
         () => entry.handler.run(prepared.input, handlerCall),
       ),
     )

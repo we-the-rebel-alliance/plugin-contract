@@ -11,6 +11,7 @@
  * copied.
  */
 import type { UnguardedAgentsResult } from "../access/agents.ts"
+import { boundedSecretKinds, SECRET_SCAN_LIMIT, secretFindings } from "../internal/secrets.ts"
 import { TESTED_OPENCODE, type JsonSchema, type Manifest, type Owner } from "../manifest/types.ts"
 import { hostTestStatus } from "../register/host.ts"
 import type { AccountProfile } from "./profiles.ts"
@@ -92,10 +93,11 @@ export interface AccountStatus extends AccountIdentity {
 /** The most characters a reason takes (contract §11). */
 export const REASON_MAX = 160
 
-/** A value redacted: URL query values, authorization credentials, token-shaped words, and control characters. */
+/** A value redacted: URL query values, authorization credentials, token-shaped words, known secrets, and control characters. */
 export function redactReason(reason: unknown): string {
   if (typeof reason !== "string" || reason.length === 0) return "No reason was given."
-  let text = reason
+  const bounded = reason.trimStart().slice(0, SECRET_SCAN_LIMIT)
+  let text = bounded
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -107,7 +109,17 @@ export function redactReason(reason: unknown): string {
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "…")
     .replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "…")
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "…")
-  if (text.length === 0) text = "No reason was given."
+  if (text.length === 0) return "No reason was given."
+  if (boundedSecretKinds(text).length > 0) {
+    const findings = secretFindings(text)
+    let cut = text.length
+    for (const entry of findings) {
+      const site = entry.assignment !== undefined ? entry.assignment.valueIndex : entry.index
+      if (site < cut) cut = site
+    }
+    const prefix = text.slice(0, cut).trimEnd()
+    text = prefix.length === 0 ? "[redacted]" : `${prefix} [redacted]`
+  }
   if (text.length > REASON_MAX) {
     let end = REASON_MAX - 1
     const code = text.charCodeAt(end - 1)

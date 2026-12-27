@@ -18,4 +18,7 @@ export interface SecretFinding {
 /** Every secret in one piece of text, in the order the patterns find them, each with its position. */
 export declare function secretFindings(text: unknown): SecretFinding[];
 /** The kinds of secret in one piece of text: "private key", "api key", "token", "password", "connection string". */
+export declare const SECRET_SCAN_LIMIT = 4096;
+/** Check at most the first `limit` characters of `text` so long values never stall the detector. */
+export declare function boundedSecretKinds(text: unknown, limit?: number, detect?: (value: unknown) => string[]): string[];
 export declare function secretKinds(text: unknown): string[];

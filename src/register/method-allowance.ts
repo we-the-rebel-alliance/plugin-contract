@@ -8,32 +8,64 @@
  * ordinary vendor reads and other non-action calls the method makes.
  */
 import { AsyncLocalStorage } from "node:async_hooks"
+import type { MethodClass } from "../manifest.ts"
 
-/** The approved method whose handler is currently running. */
+/** The running method whose handler may cover inner vendor calls. */
 export interface MethodAllowanceScope {
   readonly plugin: string
   readonly method: string
+  readonly methodClass: MethodClass
+  /** True only when a forced question ran for this very call (never merely allowed by a rule or saved Always). */
+  readonly asked: boolean
   readonly sessionID: string
   readonly agent: string
   readonly messageID: string
 }
 
-const scopeStorage = new AsyncLocalStorage<MethodAllowanceScope>()
-
-/** Run one approved handler inside its method allowance scope. */
-export function runWithMethodAllowance<T>(scope: MethodAllowanceScope, run: () => Promise<T>): Promise<T> {
-  return scopeStorage.run(scope, run)
+interface LiveMethodAllowanceScope extends MethodAllowanceScope {
+  active: boolean
 }
 
-/** The currently running approved method scope, when called from inside a handler. */
-export function currentMethodAllowance(): MethodAllowanceScope | undefined {
+const scopeStorage = new AsyncLocalStorage<LiveMethodAllowanceScope>()
+
+/** Run one method handler inside its allowance scope; the scope closes as soon as the handler settles. */
+export async function runWithMethodAllowance<T>(scope: MethodAllowanceScope, run: () => Promise<T>): Promise<T> {
+  const live: LiveMethodAllowanceScope = { ...scope, active: true }
+  try {
+    return await scopeStorage.run(live, run)
+  } finally {
+    live.active = false
+  }
+}
+
+/** The currently running method scope, when called synchronously or awaited inside its handler. */
+export function currentMethodAllowance(): LiveMethodAllowanceScope | undefined {
   return scopeStorage.getStore()
 }
 
-/** True when a vendor call belongs to the currently running approved method. */
-export function methodAllowanceCovers(scope: MethodAllowanceScope | undefined, call: { readonly sessionID?: string | undefined; readonly agent?: string | undefined }): boolean {
-  if (scope === undefined) return false
+/**
+ * True only when a vendor call is covered by the currently running method scope:
+ * - the handler is still running and belongs to the same plugin, session and agent;
+ * - the vendor tool does not spend;
+ * - if a forced question ran for this call of the method, the vendor call is `read` or the method's own class;
+ * - otherwise, only vendor reads that the manifest does not force are covered.
+ */
+export function methodAllowanceCovers(
+  scope: LiveMethodAllowanceScope | undefined,
+  call: {
+    readonly plugin: string
+    readonly sessionID?: string | undefined
+    readonly agent?: string | undefined
+    readonly vendorClass: MethodClass
+    readonly vendorForced: boolean
+    readonly vendorSpending?: boolean | undefined
+  },
+): boolean {
+  if (scope === undefined || !scope.active) return false
+  if (call.plugin !== scope.plugin) return false
+  if (call.vendorSpending === true) return false
   if (typeof call.sessionID === "string" && call.sessionID !== scope.sessionID) return false
   if (typeof call.agent === "string" && call.agent !== scope.agent) return false
-  return true
+  if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass
+  return call.vendorClass === "read" && !call.vendorForced
 }

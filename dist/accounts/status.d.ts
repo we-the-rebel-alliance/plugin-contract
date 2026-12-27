@@ -81,7 +81,7 @@ export interface AccountStatus extends AccountIdentity {
 }
 /** The most characters a reason takes (contract §11). */
 export declare const REASON_MAX = 160;
-/** A value redacted: URL query values, authorization credentials, token-shaped words, and control characters. */
+/** A value redacted: URL query values, authorization credentials, token-shaped words, known secrets, and control characters. */
 export declare function redactReason(reason: unknown): string;
 /** One alias's status: its state, its identity when known, its owner, and a redacted one-line reason when it is not ready. */
 export declare function accountStatus(alias: string, signal: AccountSignal | undefined): AccountStatus;

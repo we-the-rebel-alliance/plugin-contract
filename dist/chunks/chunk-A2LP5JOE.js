@@ -1,14 +1,14 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   accountsOf
-} from "./chunk-GCLAVPQO.js";
+} from "./chunk-TWMVGE43.js";
 import {
   findMethod
-} from "./chunk-OP7JG7YL.js";
+} from "./chunk-G6DFIJBS.js";
 import {
   DEFAULT_ALIAS,
   isAlias
-} from "./chunk-MHTDP4YB.js";
+} from "./chunk-SQ47OYQ3.js";
 
 // src/access/rules.ts
 var ACCESS_LEVELS = ["all", "ask-changes", "read-only"];

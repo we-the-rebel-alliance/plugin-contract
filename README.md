@@ -61,8 +61,8 @@ on it under a person's grant.
   a new plugin starting from [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template); the OpenCode
   host, whose own repository holds sign-in, permissions, sessions, scheduling and transport; or an app's placement,
   rendering, consent screens, cadence and caches, which each app holds in its own repository.
-- **Publishes:** only through the trusted release gate; no beta tag-triggered workflow builds or publishes from this
-  repository. The release profile holds `plugin-contract-<version>.tgz` (the package at that beta version, implementing
+- **Publishes:** pushing a `v*` tag on `master` triggers `.github/workflows/release.yml` (using `scripts/release.mjs`),
+  and the upcoming staged beta line uses `scripts/stage-release.mjs` and the trusted release gate. The release profile holds `plugin-contract-<version>.tgz` (the package at that beta version, implementing
   contract v2 and manifest wire version 2), `plugin-contract-conformance-<version>.mjs` (the conformance kit at the same
   package version), `plugin-contract-schemas-<version>.json` (every JSON Schema, with `manifestVersion` 2),
   canonical `release.json` and `SHA256SUMS`, with the sealed bundle and publication receipt verified by the gate. Nothing
@@ -198,8 +198,8 @@ CI also runs the Bun tests, the kit on every example, the release dry run and ac
 
 A beta candidate is prepared in one pull request, `chore(release): prepare 0.0.N-beta`: the version in `package.json` and
 `package-lock.json`, the `CHANGELOG.md` section, and `dist/` rebuilt. The helper stages only raw payloads from a clean
-full commit; canonical sidecars and publication belong to the trusted release gate. No beta tag-triggered workflow builds
-or publishes from this repository, and nothing is published to npm. The staged sidecar and cold-install steps are in
+full commit; canonical sidecars and publication belong to the trusted release gate. Pushing a `v*` tag on `master`
+runs `.github/workflows/release.yml` (using `scripts/release.mjs`); nothing is published to npm. The staged sidecar and cold-install steps are in
 [Release](docs/development/release.md) and [release](docs/reference/release.md).
 
 ## Licence

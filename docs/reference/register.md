@@ -433,9 +433,12 @@ allowance options directly.
   question (normal OpenCode rules still apply); a forced classification asks once and then runs the original tool with a
   fresh approved call id. Browse uses this to make `tabs` list/new, `screenshot`, and `recording` status/stop reads,
   while `tabs` close, uploads, exports, deletions and `eval` ask once.
-- Once a plugin's own method has been approved (a read or a commit), the handler runs inside a method allowance scope.
-  A non-action vendor MCP call the handler makes through its executor runs under that scope without a second or third
-  question. Action-backed raw writes still require the commit's explicit `createMcpActionAllowance` token.
+- While a plugin's own method handler is running, its method allowance scope covers an inner vendor MCP call only when
+  it belongs to the same plugin, session and agent, the handler has not settled yet, and the vendor call does not spend.
+  If a forced question ran for that very call of the method (never merely allowed by a rule or saved Always), the scope
+  covers vendor `read` calls and calls of the method's own class only. Otherwise, the scope covers only vendor reads
+  that the manifest does not force. Action-backed raw writes and spending calls still require the commit's explicit
+  `createMcpActionAllowance` dispatch token.
 - The same forced non-action tool also becomes `ask` inside `evaluate` when a raw `ctx.permission.assert` reaches it
   without the tool transform. On OpenCode 2.6.7 `PermissionEvaluation` has `sessionID`, optional `agent`, `action`,
   `resources`, optional `metadata`, optional `source`, `effect` and optional `message`. The guard can change `effect`

@@ -42,7 +42,11 @@ output prints how many checks are unproven. Wrong answers (such as a mutation ru
 running twice or diverging, one account reaching another, or an undeclared effect) remain hard errors both with and
 without a fixture; with a `fixture`, every unresolved probe remains a hard error too. Issue
 `plugin-contract#236` tracks adding programmatic fixtures across all 39 plugins so missing-fixture and unproven probes
-become hard errors again. A warning names
+become hard errors again. What `plugin-kit check` does not try yet (planned for the next beta): a refusal of a change
+at the tool door (only RPC refusal is tried today), an operator `deny` policy for a change (only one method, typically
+`status`, is tried), whether two accounts return different answers (probe owners are not compared across accounts),
+double writes inside a single commit or a read that mutates a provider, and tools registered beside `register` (hidden
+tools sharing a permission or differing tool names across doors). A warning names
 something the kit could not prove. `record: true` turns a missing recording into a warning while a fixture is being
 written. `hosts` defaults to the exact supported and recommended beta host (`2.6.7`) even when the binary evidence
 list is empty. `capabilities.plugin.host.tested` lists only independently proven stock binary runs; these embedded SDK

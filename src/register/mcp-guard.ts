@@ -28,7 +28,7 @@
  */
 import { randomUUID } from "node:crypto"
 import type { AccountProfile } from "../accounts.ts"
-import { serverOf, toolAction, type AccessLevel } from "../access.ts"
+import { normalizeToolName, serverOf, toolAction, type AccessLevel } from "../access.ts"
 import { METHOD_CLASSES, type Manifest, type MethodClass, type MethodItem } from "../manifest.ts"
 import { permissionInputSummary } from "./assertions.ts"
 import { currentMethodAllowance, methodAllowanceCovers } from "./method-allowance.ts"
@@ -147,6 +147,7 @@ interface MatchedRow {
 interface CallDecision {
   readonly denied: boolean
   readonly forced: boolean
+  readonly effectiveClass: MethodClass
   readonly message?: string | undefined
 }
 
@@ -344,27 +345,27 @@ function buildModel(
     }
   }
 
-  // Operations that a spending action's commit or a metered or billed source touches, by bare tool name.
+  // Operations that a spending action's commit or a metered or billed source touches, by normalized tool name.
   const spendOps = new Set<string>()
   for (const action of manifest.actions) {
     if (!action.effects.includes("spend")) continue
     const held = manifest.methods[action.commit]
-    for (const operation of held?.operations ?? []) spendOps.add(stripMcp(String(operation)))
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))))
   }
   for (const source of manifest.sources) {
     if (source.cost.class !== "metered" && source.cost.class !== "billed") continue
-    for (const operation of source.operations ?? []) spendOps.add(stripMcp(String(operation)))
+    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))))
   }
 
   // Operations of action previews and commits: the manifest-derived action-backed raw tools and the preview and commit
-  // methods each refusal names. A non-read declaration whose vendor tool name is such an operation is action-backed.
+  // methods each refusal names. A non-read declaration whose normalized vendor tool name matches is action-backed.
   const actionPlans = new Map<string, ManifestActionPlan[]>()
   for (const action of manifest.actions) {
     const plan: ManifestActionPlan = { preview: action.preview, commit: action.commit }
     for (const methodName of [action.preview, action.commit]) {
       const held = manifest.methods[methodName]
       for (const operation of held?.operations ?? []) {
-        const bare = stripMcp(String(operation))
+        const bare = normalizeToolName(stripMcp(String(operation)))
         const list = actionPlans.get(bare) ?? []
         if (!list.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list.push(plan)
         actionPlans.set(bare, list)
@@ -372,14 +373,19 @@ function buildModel(
     }
   }
 
-  const spendingFor = (item: MethodItem, toolName: string): boolean =>
-    item.class !== "read" &&
-    (spendOps.has(toolName) || (item.operations ?? []).some((operation) => spendOps.has(stripMcp(String(operation)))))
+  const spendingFor = (item: MethodItem, toolName: string): boolean => {
+    const normalized = normalizeToolName(toolName)
+    return (
+      item.class !== "read" &&
+      (spendOps.has(normalized) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))))
+    )
+  }
 
   const classifyRow = (row: DeclaredRow, toolName: string, action: string): MatchedRow => {
+    const normalized = normalizeToolName(toolName)
     const toolActionName = toolAction(row.server, row.tool === "*" ? toolName : row.tool)
-    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method)
-    const plans = actionPlans.get(toolName) ?? []
+    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(normalized) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method)
+    const plans = actionPlans.get(normalized) ?? []
     const autoActionBacked = row.item.class !== "read" && plans.length > 0
     const actionBacked = routed !== undefined || autoActionBacked
     return {
@@ -436,12 +442,12 @@ function buildModel(
   const decision = (matched: MatchedRow, input: unknown): CallDecision => {
     if (matched.undeclared) {
       if (accessLevel === "read-only") {
-        return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` }
+        return { denied: true, forced: false, effectiveClass: "admin", message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` }
       }
-      return { denied: false, forced: true }
+      return { denied: false, forced: true, effectiveClass: "admin" }
     }
     const item = matched.row.item
-    if (item.effect === "deny") return { denied: true, forced: false }
+    if (item.effect === "deny") return { denied: true, forced: false, effectiveClass: item.class }
     let cls = item.class
     let forcedOverride: boolean | undefined
     let classOverridden = false
@@ -460,7 +466,7 @@ function buildModel(
     }
     const mutating = cls !== "read"
     if (accessLevel === "read-only" && mutating) {
-      return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` }
+      return { denied: true, forced: false, effectiveClass: cls, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` }
     }
     const spending = matched.spending
     const localForced = cls === "send" || cls === "share" || spending
@@ -475,7 +481,7 @@ function buildModel(
       const baseForced = strict || spending || explicitAsk
       forced = strict || spending || (forcedOverride !== undefined ? forcedOverride : baseForced)
     }
-    return { denied: false, forced }
+    return { denied: false, forced, effectiveClass: cls }
   }
 
   const canWrap = (matched: MatchedRow): boolean => {
@@ -592,7 +598,16 @@ export async function installMcpGuard(
       event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans)
       return
     }
-    if (methodAllowanceCovers(currentMethodAllowance(), event)) {
+    if (
+      methodAllowanceCovers(currentMethodAllowance(), {
+        plugin: model.plugin,
+        sessionID: event.sessionID,
+        agent: event.agent,
+        vendorClass: decision.effectiveClass,
+        vendorForced: decision.forced,
+        vendorSpending: matched.spending,
+      })
+    ) {
       event.effect = "allow"
       return
     }

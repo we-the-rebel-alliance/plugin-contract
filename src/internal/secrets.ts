@@ -199,6 +199,18 @@ export function secretFindings(text: unknown): SecretFinding[] {
 }
 
 /** The kinds of secret in one piece of text: "private key", "api key", "token", "password", "connection string". */
+export const SECRET_SCAN_LIMIT = 4096
+
+/** Check at most the first `limit` characters of `text` so long values never stall the detector. */
+export function boundedSecretKinds(
+  text: unknown,
+  limit = SECRET_SCAN_LIMIT,
+  detect: (value: unknown) => string[] = secretKinds,
+): string[] {
+  if (typeof text !== "string") return detect(text)
+  return detect(text.length <= limit ? text : text.slice(0, limit))
+}
+
 export function secretKinds(text: unknown): string[] {
   return [...new Set(secretFindings(text).map((finding) => finding.kind))]
 }

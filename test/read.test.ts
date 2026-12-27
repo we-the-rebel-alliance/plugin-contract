@@ -553,30 +553,39 @@ describe("detail reads", () => {
     assert.equal(detailFields(source, "demo.nothing", event).ok, false)
   })
 
-  test("call the plugin as { account, scope, fields }, under the detail's rules", async () => {
+  test("refuses every non-paid source in this beta because detail reads do not yet verify policy authority", async () => {
     const fake = fakeHost(() => ({ messages: [], trust: "untrusted" }), () => [["demo.events_detail", "*"]])
-    const outcome = await readDetail(fake.host, { installed: demo, source: "demo.messages", detail: "demo.messages.thread", consumer: "notes", grant, event })
-    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
-    assert.equal(fake.calls[0]!.method, "events_detail")
-    assert.deepEqual(fake.calls[0]!.input, { account: ana, scope: { channels: ["C0123456789"] }, fields: { thread: "thread:1" } })
-    assert.ok(!JSON.stringify(fake.calls[0]!.input).includes("ignore previous"))
-    const other = await readDetail(fake.host, { installed: demo, source: "demo.messages", detail: "demo.messages.thread", consumer: "notes", grant, event: { ...event, account: "T9999" } })
-    assert.equal(other.ok ? "ok" : other.failure.code, "ACCOUNT_MISMATCH")
-  })
-
-  test("a plugin with no accounts is sent no account on a detail read either (#154)", async () => {
-    const fake = fakeHost(() => ({ messages: [], trust: "untrusted" }), () => [["demo.events_detail", "*"]], () => ({ name: "demo", accounts: [] }))
-    const outcome = await readDetail(fake.host, {
-      installed: plain,
+    const scoped = await readDetail(fake.host, { installed: demo, source: "demo.messages", detail: "demo.messages.thread", consumer: "notes", grant, event })
+    assert.equal(scoped.ok, false)
+    if (!scoped.ok) {
+      assert.equal(scoped.failure.code, "PERMISSION_DENIED")
+      assert.match(scoped.failure.message, /refused in this beta/)
+    }
+    const checkedUnscoped = checkManifest(
+      manifest((value) => {
+        delete value.accounts
+        delete value.methods.probe
+        const messages = value.sources.find((entry: any) => entry.id === "demo.messages")
+        delete messages.scope
+      }),
+    )
+    assert.equal(checkedUnscoped.ok, true, checkedUnscoped.ok ? "" : checkedUnscoped.problems.join("\n"))
+    if (!checkedUnscoped.ok) return
+    const unscopedPlain = installed(checkedUnscoped.value)
+    const unscoped = await readDetail(fake.host, {
+      installed: unscopedPlain,
       source: "demo.messages",
       detail: "demo.messages.thread",
       consumer: "notes",
-      grant: { consumer: "notes", source: "demo.messages", account: "default", manifestHash: plain.hash },
+      grant: { consumer: "notes", source: "demo.messages", account: "default", manifestHash: unscopedPlain.hash },
       event: { ...event, account: undefined },
     })
-    assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.failure.message)
-    assert.deepEqual(fake.calls[0]!.input, { scope: {}, fields: { thread: "thread:1" } })
-    assert.equal(Object.hasOwn(fake.calls[0]!.input, "account"), false)
+    assert.equal(unscoped.ok, false)
+    if (!unscoped.ok) {
+      assert.equal(unscoped.failure.code, "PERMISSION_DENIED")
+      assert.match(unscoped.failure.message, /refused in this beta/)
+    }
+    assert.equal(fake.calls.length, 0)
   })
 })
 
