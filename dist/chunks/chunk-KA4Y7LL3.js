@@ -2,13 +2,13 @@
 import {
   DEFAULT_SERVICE_BRIDGE_SYMBOL,
   serviceTicket
-} from "./chunk-7AKYNNAO.js";
+} from "./chunk-RSA5Y4GH.js";
 import {
   verifyGrant
 } from "./chunk-DYPB7UFQ.js";
 import {
   acceptAnswer
-} from "./chunk-2BKQF5TU.js";
+} from "./chunk-GOOLX3NI.js";
 import {
   effectForMethod,
   evaluate,
@@ -17,14 +17,14 @@ import {
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-WMZYOEKG.js";
+} from "./chunk-OGOIHS7L.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
   REASON_MAX,
   SHORTFALL_FIXES,
   defaultEventLogPath
-} from "./chunk-GCLAVPQO.js";
+} from "./chunk-WX6AOJA4.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -34,13 +34,12 @@ import {
   validateBrickCatalogue,
   validateEvent,
   verifyAuditChain
-} from "./chunk-JAR6AZOX.js";
+} from "./chunk-Y7PNVUWT.js";
 import {
-  canonicalJson,
   maxBytesOf,
   methodAccounts,
   readInstalledManifest
-} from "./chunk-OP7JG7YL.js";
+} from "./chunk-RUDZEFQM.js";
 import {
   paramSchemaProblems
 } from "./chunk-MX5ICS2U.js";
@@ -49,13 +48,16 @@ import {
   aliasProblem,
   isAlias,
   resourceToken
-} from "./chunk-MHTDP4YB.js";
+} from "./chunk-SQ47OYQ3.js";
 import {
   isTraceparent
 } from "./chunk-FNQBAVJJ.js";
 import {
   checkOutput
-} from "./chunk-NHKXIAD3.js";
+} from "./chunk-GQAGAMHA.js";
+import {
+  canonicalJson
+} from "./chunk-5RTOD32Q.js";
 import {
   fromJSONSchema
 } from "./chunk-OM63PN5R.js";
@@ -72,7 +74,7 @@ import {
   sourceNamespace,
   thumbnailUrlProblems,
   urlSchemeProblem
-} from "./chunk-IUTMQEHY.js";
+} from "./chunk-O4IZCV2A.js";
 import {
   BUS_EVENTS,
   METHOD_CLASSES,
@@ -84,7 +86,7 @@ import {
 } from "./chunk-SMQB65C4.js";
 import {
   secretKinds
-} from "./chunk-DYNIR5DG.js";
+} from "./chunk-PHDEYVKM.js";
 import {
   __commonJS,
   __require,
@@ -15059,7 +15061,8 @@ async function createHost(options) {
           try {
             return await sendCommand("assert", [input]);
           } catch (error2) {
-            return { ok: false, code: "UNAVAILABLE", message: error2 instanceof Error ? error2.message : String(error2) };
+            const message = error2 instanceof Error ? error2.message : String(error2);
+            return { ok: false, code: message.startsWith("HOST_TIMEOUT:") ? "HOST_TIMEOUT" : "HOST_WORKER", message };
           }
         },
         async close() {
@@ -15187,16 +15190,17 @@ async function createHost(options) {
 }
 function unavailableCommand(name) {
   if (name === "session") return "";
-  if (name === "assert") return { ok: false, code: "UNAVAILABLE", message: "the conformance host worker is not available" };
+  if (name === "assert") return { ok: false, code: "HOST_WORKER", message: "the conformance host worker is not available" };
   if (name === "resetState" || name === "armUncertain" || name === "clearUncertain" || name === "close") return void 0;
-  return { ok: false, code: "UNAVAILABLE", message: "the conformance host worker is not available" };
+  return { ok: false, code: "HOST_WORKER", message: "the conformance host worker is not available" };
 }
 function unavailableAnswer(error2) {
   const message = error2 instanceof Error ? error2.message : String(error2);
+  const code = message.startsWith("HOST_TIMEOUT:") ? "HOST_TIMEOUT" : "HOST_WORKER";
   const secrets = secretKinds(message);
   return {
     ok: false,
-    code: "UNAVAILABLE",
+    code,
     message: secrets.length === 0 ? message.slice(0, 300) : `the host's error held a secret (${secrets.join(", ")}), which the kit did not print`
   };
 }
@@ -17233,7 +17237,7 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
   }
   return { findings, checks: [...checks] };
 }
-var UNPROVEN_CODES = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
+var UNPROVEN_CODES = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
 function isUnprovenCode(answer) {
   return !answer.ok && UNPROVEN_CODES.has(answer.code);
 }
@@ -17684,7 +17688,7 @@ function hostRuntimeProblem(nodeVersion = process.versions.node, bunVersion = pr
     fix: "Run T1 on Node 24 or Bun; Node 22 cannot parse the embedded host's `await using`."
   });
 }
-var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
+var UNPROVEN_CODES2 = /* @__PURE__ */ new Set(["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"]);
 var UNPROVEN_PLAN_OPTIONS_PATTERN = /\bhas access read\b|\bno write roots are configured\b/i;
 function isUnprovenCode2(answer) {
   return !answer.ok && UNPROVEN_CODES2.has(answer.code);
@@ -17837,6 +17841,16 @@ async function inspectHost(directory, manifest, host, options = {}) {
     if (grantAliasApplies(manifest, aliases)) checks.push("T1.grant-alias");
     if (options.realAccounts === true && manifest.accounts !== void 0 && aliases.length >= 2 || fixture !== void 0 && effectChecks.includes("T1.accounts")) checks.push("T1.accounts");
     if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims");
+    await new Promise((resolve3) => setTimeout(resolve3, 1e3));
+    const stillAlive = await run.session([]);
+    if (stillAlive === "") {
+      findings.push(
+        error("T1.worker-alive", `${manifest.plugin.name}'s conformance host worker stopped answering after the last check`, {
+          path: run.entry ?? "package.json",
+          fix: "Fix any delayed crash, unhandled rejection or exit triggered by the plugin after its methods answer."
+        })
+      );
+    }
     return { run, findings, unproven, checks };
   } finally {
     await run.close();
@@ -17961,7 +17975,15 @@ async function permissionFindings(directory, manifest, host, all, options, alias
       options: { ...options, access: level }
     });
     try {
-      if (run.failure !== void 0) continue;
+      if (run.failure !== void 0) {
+        findings.push(
+          error("T1.permissions", `${manifest.plugin.name} failed to start with access ${level}: ${run.failure}`, {
+            path: "capabilities.plugin",
+            fix: "Ensure plugin setup succeeds at every declared access level (`all`, `ask-changes`, `read-only`)."
+          })
+        );
+        continue;
+      }
       for (const agent of run.agents) {
         if (evaluate(agent.permissions, "*", "*") === "deny") continue;
         for (const [method, item] of Object.entries(manifest.methods)) {

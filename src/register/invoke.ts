@@ -2,7 +2,7 @@
  * One call through one handler, with the contract's checks around it (contract §6, §9 and §12).
  */
 import { DEFAULT_ALIAS } from "../accounts/alias.ts"
-import { resolveAccount, type AccountProfile } from "../accounts.ts"
+import { redactReason, resolveAccount, type AccountProfile } from "../accounts.ts"
 import { isMutatingMethod } from "../access.ts"
 import { unguardedAgents, type AccessRegistration, type AgentLike } from "../access/agents.ts"
 import { connectorToken, resolveCredential, resourceToken, type AccountCredentialValue, type HostPrincipal, type ResourceTokenIntegrationContext } from "../credentials.ts"
@@ -625,7 +625,7 @@ function boundedPostDispatchText(value: string, secret?: string | undefined): st
   return what.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160)
 }
 
-function postDispatchFailure(
+export function postDispatchFailure(
   entry: MethodEntry,
   error?: unknown,
   secret?: string | undefined,
@@ -646,6 +646,24 @@ function postDispatchFailure(
   if (completed === undefined && error instanceof RegisterError && validationRefusals.has(error)) {
     const what = boundedPostDispatchText(error.refusal.what, secret)
     return refusal(error.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT)
+  }
+  if (completed === undefined && error !== undefined) {
+    const own = refusalOf(error)
+    if (own !== undefined && own.code !== "UNAVAILABLE") {
+      const safeWhat = redactReason(secret !== undefined && secret !== "" ? own.what.split(secret).join("redacted") : own.what)
+      const safeNext = redactReason(secret !== undefined && secret !== "" ? own.next.split(secret).join("redacted") : own.next)
+      return refusal(
+        own.code,
+        safeWhat,
+        safeNext,
+        own.account === undefined && own.shortfall === undefined ? undefined : { account: own.account, shortfall: own.shortfall },
+      )
+    }
+    const rawReason = own !== undefined ? own.what : reasonOf(error)
+    const scrubbed = secret !== undefined && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason
+    const safeReason = redactReason(scrubbed)
+    const suffix = safeReason === "" || safeReason === "No reason was given." ? "" : `: ${safeReason}`
+    return refusal("UNAVAILABLE", `${entry.name} was dispatched, but its outcome could not be confirmed${suffix}`, RECONCILIATION_NEXT)
   }
   return refusal(
     "UNAVAILABLE",
@@ -699,6 +717,7 @@ export async function execute(
   hostPrincipal: HostPrincipal | undefined,
   authorization: CallAuthorization,
   grantClaims?: GrantClaims | undefined,
+  options?: { readonly asked?: boolean | undefined },
 ): Promise<ExecuteResult> {
   if (prepared.executionBinding !== undefined && prepared.executionBinding.authoritySource !== "plugin-local") {
     try {
@@ -869,7 +888,15 @@ export async function execute(
     const checkedValue = checkedOutput(
       entry,
       await runWithMethodAllowance(
-        { plugin: environment.name, method: entry.name, sessionID: call.sessionID, agent: call.agent, messageID: call.messageID },
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID,
+        },
         () => entry.handler.run(prepared.input, handlerCall),
       ),
     )

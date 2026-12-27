@@ -189,7 +189,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         trace.allowedBy = effect === "ask" || forceFreshAsk ? "ask" : "rule"
         // Check spool writability before executing a mutating act (or any call when failClosed === "all").
         environment.telemetry.requireWritable(entry)
-        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization)
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization, undefined, { asked: forceFreshAsk })
         recorded = true
         await recordCallOutcome(environment, callContext.sessionID, entry.name, undefined)
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed })

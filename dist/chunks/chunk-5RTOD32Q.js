@@ -6,6 +6,49 @@ import {
   toJSONSchema
 } from "./chunk-P7A5IKOO.js";
 
+// src/manifest/canonical.ts
+import { createHash } from "node:crypto";
+function canonicalJson(value) {
+  return write(value, /* @__PURE__ */ new Set());
+}
+function write(value, seen) {
+  if (value === null) return "null";
+  switch (typeof value) {
+    case "string":
+      return JSON.stringify(value);
+    case "boolean":
+      return value ? "true" : "false";
+    case "number":
+      if (!Number.isFinite(value)) throw new Error("canonical JSON cannot represent a number that is not finite");
+      return Object.is(value, -0) ? "0" : JSON.stringify(value);
+    case "undefined":
+      return "null";
+    case "object":
+      break;
+    default:
+      throw new Error(`canonical JSON cannot represent a ${typeof value}`);
+  }
+  const object = value;
+  if (seen.has(object)) throw new Error("canonical JSON cannot represent a cycle");
+  seen.add(object);
+  try {
+    if (Array.isArray(value)) return `[${value.map((item) => write(item, seen)).join(",")}]`;
+    const record = value;
+    const entries = [];
+    for (const key of Object.keys(record).sort()) {
+      const item = record[key];
+      if (item === void 0) continue;
+      entries.push(`${JSON.stringify(key)}:${write(item, seen)}`);
+    }
+    return `{${entries.join(",")}}`;
+  } finally {
+    seen.delete(object);
+  }
+}
+function manifestHash(value) {
+  return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
+}
+
 // src/internal/validator.ts
 function pathText(path) {
   if (path.length === 0) return "the value";
@@ -36,6 +79,7 @@ function isExactMultiple(value, divisor) {
   else bottom *= 10n ** BigInt(-shift);
   return bottom !== 0n && top % bottom === 0n;
 }
+var VALIDATOR_STEP_LIMIT = 25e4;
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function jsonEqual(left, right) {
   if (left === right) return true;
@@ -244,6 +288,20 @@ function jsonSchemaSupportProblems(schema) {
   return schemaSupportIssues(schema).map((issue) => issue.problem);
 }
 function evaluateSchema(node, value, path, report, redacted, ctx) {
+  ctx.steps.count += 1 + Math.floor(path.length / 8);
+  if (ctx.steps.count > ctx.steps.limit) {
+    const message = `schema evaluation exceeded the step limit of ${ctx.steps.limit}`;
+    return {
+      valid: false,
+      issues: [{
+        code: "invalid_value",
+        path: [...report],
+        message,
+        problem: `${pathText(report)}: ${message}`,
+        ...redacted.size > 0 ? { redactedKeys: redacted.size } : {}
+      }]
+    };
+  }
   if (node === true) return { valid: true, issues: [] };
   let valid = true;
   const issues = [];
@@ -289,7 +347,7 @@ function evaluateSchema(node, value, path, report, redacted, ctx) {
       else {
         const key = `${ref}\0${JSON.stringify(path)}`;
         if (!ctx.refs.has(key)) {
-          const next = { root: ctx.root, refs: /* @__PURE__ */ new Set([...ctx.refs, key]) };
+          const next = { root: ctx.root, refs: /* @__PURE__ */ new Set([...ctx.refs, key]), steps: ctx.steps };
           merge(evaluateSchema(target, value, path, report, redacted, next));
         }
       }
@@ -353,13 +411,24 @@ function evaluateSchema(node, value, path, report, redacted, ctx) {
       }
     }
     if (typeof record["minItems"] === "number" && value.length < record["minItems"]) add("too_small", `must have at least ${record["minItems"]} items`);
-    if (typeof record["maxItems"] === "number" && value.length > record["maxItems"]) add("too_big", `must have at most ${record["maxItems"]} items`);
-    if (record["uniqueItems"] === true) {
-      let duplicate = false;
-      for (let left = 0; left < value.length; left++) {
-        for (let right = left + 1; right < value.length; right++) if (jsonEqual(value[left], value[right])) duplicate = true;
+    const overMax = typeof record["maxItems"] === "number" && value.length > record["maxItems"];
+    if (overMax) add("too_big", `must have at most ${record["maxItems"]} items`);
+    if (record["uniqueItems"] === true && !overMax) {
+      const seen = /* @__PURE__ */ new Set();
+      for (const item of value) {
+        let key;
+        try {
+          key = canonicalJson(item);
+        } catch {
+          add("invalid_value", "items must be JSON values for uniqueItems");
+          break;
+        }
+        if (seen.has(key)) {
+          add("invalid_value", "must not contain duplicate items");
+          break;
+        }
+        seen.add(key);
       }
-      if (duplicate) add("invalid_value", "must not contain duplicate items");
     }
     if (Object.hasOwn(record, "contains")) {
       let matches = 0;
@@ -379,6 +448,7 @@ function evaluateSchema(node, value, path, report, redacted, ctx) {
     if (properties !== void 0) {
       for (const [key, child] of Object.entries(properties)) {
         if (Object.hasOwn(value, key)) merge(evaluateSchema(child, value[key], [...path, key], childReport(key), redacted, ctx));
+        if (ctx.steps.count > ctx.steps.limit) break;
       }
     }
     const untrusted = /* @__PURE__ */ new Set([...redacted, path.length]);
@@ -427,22 +497,33 @@ function evaluateSchema(node, value, path, report, redacted, ctx) {
     for (const branch of record["allOf"]) merge(evaluateSchema(branch, value, path, report, redacted, ctx));
   }
   if (Array.isArray(record["anyOf"])) {
-    const results = record["anyOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx));
-    if (!results.some((result) => result.valid)) {
-      valid = false;
-      let carried = 0;
-      for (const result of results) {
-        for (const issue of result.issues) {
-          issues.push(issue);
-          carried++;
-        }
+    let matched = false;
+    const branchIssues = [];
+    for (const branch of record["anyOf"]) {
+      const result = evaluateSchema(branch, value, path, report, redacted, ctx);
+      if (result.valid) {
+        matched = true;
+        break;
       }
-      if (carried === 0) add("invalid_union", "must match at least one schema in anyOf");
+      for (const issue of result.issues) branchIssues.push(issue);
+      if (ctx.steps.count > ctx.steps.limit) break;
+    }
+    if (!matched) {
+      valid = false;
+      if (branchIssues.length > 0) {
+        for (const issue of branchIssues) issues.push(issue);
+      } else {
+        add("invalid_union", "must match at least one schema in anyOf");
+      }
     }
   }
   if (Array.isArray(record["oneOf"])) {
-    const results = record["oneOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx));
-    const matched = results.filter((result) => result.valid).length;
+    const results = [];
+    for (const branch of record["oneOf"]) {
+      results.push(evaluateSchema(branch, value, path, report, redacted, ctx));
+      if (ctx.steps.count > ctx.steps.limit) break;
+    }
+    const matched = ctx.steps.count > ctx.steps.limit ? 0 : results.filter((result) => result.valid).length;
     if (matched !== 1) {
       valid = false;
       if (matched === 0) {
@@ -473,11 +554,25 @@ function evaluateSchema(node, value, path, report, redacted, ctx) {
   if (!valid && issues.length === 0) add("invalid_value", "does not satisfy the schema");
   return { valid, issues };
 }
-function jsonSchemaNumberEvaluation(schema, value) {
+function jsonSchemaNumberEvaluation(schema, value, options = {}) {
   const support = schemaSupportIssues(schema);
   if (support.length > 0) return { checked: true, valid: false, issues: support };
   if (!hasMultipleOf(schema)) return { checked: false, valid: false, issues: [] };
-  const result = evaluateSchema(schema, value, [], [], /* @__PURE__ */ new Set(), { root: schema, refs: /* @__PURE__ */ new Set() });
+  const limit = options.stepLimit ?? VALIDATOR_STEP_LIMIT;
+  const steps = options.steps ?? { count: 0 };
+  const result = evaluateSchema(schema, value, [], [], /* @__PURE__ */ new Set(), {
+    root: schema,
+    refs: /* @__PURE__ */ new Set(),
+    steps: Object.assign(steps, { limit })
+  });
+  if (steps.count > limit) {
+    const message = `schema evaluation exceeded the step limit of ${limit}`;
+    return {
+      checked: true,
+      valid: false,
+      issues: [{ code: "invalid_value", path: [], message, problem: `the value: ${message}` }]
+    };
+  }
   const seen = /* @__PURE__ */ new Set();
   const issues = [];
   for (const issue of result.issues) {
@@ -563,6 +658,8 @@ function validator(name, schema) {
 }
 
 export {
+  canonicalJson,
+  manifestHash,
   problemsOf,
   jsonSchemaSupportProblems,
   jsonSchemaNumberEvaluation,

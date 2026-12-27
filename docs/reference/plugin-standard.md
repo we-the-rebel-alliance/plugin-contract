@@ -251,8 +251,8 @@ the 2.4 migration (`work/plan/HANDOFF-PLUGINS-2026-11-24.md` §3) and carried fo
 
 - `ci.yml`: `npx plugin-kit check` runs lint (biome), typecheck, build, unit, conformance (with T0 and T1), host
   (matrix over `tested`), pack, docs drift, forbidden APIs, and manifest/name checks, on every pull request.
-- `release.yml`: publication is prepared and published only through the approved release gate. No tag-triggered
-  workflow builds or publishes a beta tag until that gate is complete. Native binaries (gws) carry provenance.
+- `release.yml`: pushing a `v*` tag triggers the release workflow (`scripts/release.mjs` in `plugin-contract`, or the
+  shared reusable workflow in plugin repositories). Native binaries (gws) carry provenance.
 
 ## 10. Security
 

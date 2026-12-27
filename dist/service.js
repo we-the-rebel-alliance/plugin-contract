@@ -5,14 +5,14 @@ import {
   SERVICE_TICKET_URL_ENV,
   createServiceTicketAccessor,
   serviceTicket
-} from "./chunks/chunk-7AKYNNAO.js";
+} from "./chunks/chunk-RSA5Y4GH.js";
 import "./chunks/chunk-FNQBAVJJ.js";
 import {
   SERVICE_CAPABILITIES,
   SERVICE_HOST_CAPABILITIES,
   SERVICE_PROTOCOL
 } from "./chunks/chunk-SMQB65C4.js";
-import "./chunks/chunk-DYNIR5DG.js";
+import "./chunks/chunk-PHDEYVKM.js";
 import "./chunks/chunk-TYAMFMND.js";
 export {
   DEFAULT_SERVICE_BRIDGE_SYMBOL,

@@ -47,7 +47,7 @@ scan and `KIT_BUNDLED` around it.
 
 The CLI does not accept a fixture path or import fixture code. When no programmatic `fixture` is supplied, a
 provider-dependent plugin (declaring `egress` hosts or mutating MCP rows) and any probe that cannot run or ends with
-`UNAVAILABLE`, `INPUT_INVALID`, `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED`
+`UNAVAILABLE`, `INPUT_INVALID`, `OPTIONS_INVALID`, `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED`
 refusals matching `has access read` or `no write roots are configured`) are reported as warnings and listed in `unproven`
 right next to `ok` in
 the JSON report, with the unproven count printed in text output; `ok: true` means nothing failed, not that those probes
@@ -188,8 +188,8 @@ pull request; a local one is checked when it exists.
    fetch;
 4. creates the annotated tag `beta-v0.0.N` locally.
 
-It never edits a release file, pushes or publishes. The trusted release gate controls publication; no beta
-tag-triggered workflow builds or publishes from this repository. `--dry-run` runs the checks and guards and prints the
+It never edits a release file, pushes or publishes. Pushing a `v*` tag triggers `.github/workflows/release.yml` (using
+`scripts/release.mjs`); the staged beta release gate is not yet wired to tags. `--dry-run` runs the checks and guards and prints the
 plan without writing a tag. The command refuses a tag that already exists instead of moving it. Legacy `v` tags and
 aliases are refused.
 

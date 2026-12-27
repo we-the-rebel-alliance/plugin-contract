@@ -113,11 +113,18 @@ function secretFindings(text) {
   }
   return findings;
 }
+var SECRET_SCAN_LIMIT = 4096;
+function boundedSecretKinds(text, limit = SECRET_SCAN_LIMIT, detect = secretKinds) {
+  if (typeof text !== "string") return detect(text);
+  return detect(text.length <= limit ? text : text.slice(0, limit));
+}
 function secretKinds(text) {
   return [...new Set(secretFindings(text).map((finding) => finding.kind))];
 }
 
 export {
   secretFindings,
+  SECRET_SCAN_LIMIT,
+  boundedSecretKinds,
   secretKinds
 };

@@ -2455,7 +2455,7 @@ describe("register: independent review hardening", () => {
       const message = error instanceof Error ? error.message : String(error)
       assert.match(message, /^UNAVAILABLE: /)
       assert.equal(message.includes(secret), false, "the thrown failure is redacted")
-      assert.equal(message.includes("provider rejected"), false, "post-dispatch failures never echo the provider error")
+      assert.match(message, /was dispatched, but its outcome could not be confirmed: provider rejected/)
       assert.equal(/try again/i.test(message), false, "post-dispatch failures never tell the caller to retry")
       assert.match(message, /Reconcile the outcome from the provider/)
       assert.match(message, /authorised status lookup/)
@@ -2485,7 +2485,7 @@ describe("register: independent review hardening", () => {
     assert.equal(status.status.state, "uncertain")
     assert.ok(status.status.failure !== undefined)
     assert.equal(status.status.failure!.reason.includes(secret), false, "the persisted status failure is redacted")
-    assert.equal(status.status.failure!.reason.includes("provider rejected"), false, "the persisted failure never stores the provider error")
+    assert.match(status.status.failure!.reason, /was dispatched, but its outcome could not be confirmed: provider rejected/)
     assert.equal(/try again/i.test(status.status.failure!.reason), false)
     assert.ok(status.status.failure!.reason.length <= 160)
     assert.ok((status.status.failure!.next ?? "").length <= 160)
@@ -2702,7 +2702,7 @@ describe("register: independent review hardening", () => {
           assert.ok(error instanceof RpcDeclaredFailure)
           assert.equal((error.data as { code: string }).code, "UNAVAILABLE")
           const message = (error as Error).message
-          assert.equal(message.includes("provider details"), false)
+          assert.match(message, /was dispatched, but its outcome could not be confirmed: .*provider details/)
           assert.equal(/try again/i.test(message), false)
           assert.match(message, /Reconcile the outcome from the provider/)
           return true
@@ -3049,7 +3049,7 @@ describe("register: independent review hardening", () => {
       await assert.rejects(first, (error: unknown) => {
         assert.ok(error instanceof RpcDeclaredFailure)
         assert.equal((error.data as { code: string }).code, "UNAVAILABLE")
-        assert.equal(((error as Error).message).includes("provider details"), false)
+        assert.match((error as Error).message, /was dispatched, but its outcome could not be confirmed: .*provider details/)
         return true
       })
       await assert.rejects(call(original), reconcile)

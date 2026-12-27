@@ -7,6 +7,7 @@
  * in `SCHEMAS` to `dist/schemas/`). `npm run check:dist` fails when a published `.d.ts` reaches a package import.
  */
 import * as z from "zod"
+import { canonicalJson } from "../manifest/canonical.ts"
 import type { Checked, Validator } from "./checked.ts"
 
 export type { Checked, Validator } from "./checked.ts"
@@ -74,9 +75,13 @@ interface EvalResult {
   readonly issues: readonly JsonSchemaNumberIssue[]
 }
 
+/** Maximum schema evaluation steps per call so recursive branches cannot stall the process. */
+export const VALIDATOR_STEP_LIMIT = 250_000
+
 interface EvalContext {
   readonly root: unknown
   readonly refs: ReadonlySet<string>
+  readonly steps: { count: number; readonly limit: number }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
@@ -314,6 +319,20 @@ function evaluateSchema(
   redacted: ReadonlySet<number>,
   ctx: EvalContext,
 ): EvalResult {
+  ctx.steps.count += 1 + Math.floor(path.length / 8)
+  if (ctx.steps.count > ctx.steps.limit) {
+    const message = `schema evaluation exceeded the step limit of ${ctx.steps.limit}`
+    return {
+      valid: false,
+      issues: [{
+        code: "invalid_value",
+        path: [...report],
+        message,
+        problem: `${pathText(report)}: ${message}`,
+        ...(redacted.size > 0 ? { redactedKeys: redacted.size } : {}),
+      }],
+    }
+  }
   if (node === true) return { valid: true, issues: [] }
   let valid = true
   const issues: JsonSchemaNumberIssue[] = []
@@ -361,7 +380,7 @@ function evaluateSchema(
       else {
         const key = `${ref}\u0000${JSON.stringify(path)}`
         if (!ctx.refs.has(key)) {
-          const next: EvalContext = { root: ctx.root, refs: new Set([...ctx.refs, key]) }
+          const next: EvalContext = { root: ctx.root, refs: new Set([...ctx.refs, key]), steps: ctx.steps }
           merge(evaluateSchema(target, value, path, report, redacted, next))
         }
       }
@@ -430,13 +449,24 @@ function evaluateSchema(
       }
     }
     if (typeof record["minItems"] === "number" && value.length < record["minItems"]) add("too_small", `must have at least ${record["minItems"]} items`)
-    if (typeof record["maxItems"] === "number" && value.length > record["maxItems"]) add("too_big", `must have at most ${record["maxItems"]} items`)
-    if (record["uniqueItems"] === true) {
-      let duplicate = false
-      for (let left = 0; left < value.length; left++) {
-        for (let right = left + 1; right < value.length; right++) if (jsonEqual(value[left], value[right])) duplicate = true
+    const overMax = typeof record["maxItems"] === "number" && value.length > record["maxItems"]
+    if (overMax) add("too_big", `must have at most ${record["maxItems"]} items`)
+    if (record["uniqueItems"] === true && !overMax) {
+      const seen = new Set<string>()
+      for (const item of value) {
+        let key: string
+        try {
+          key = canonicalJson(item)
+        } catch {
+          add("invalid_value", "items must be JSON values for uniqueItems")
+          break
+        }
+        if (seen.has(key)) {
+          add("invalid_value", "must not contain duplicate items")
+          break
+        }
+        seen.add(key)
       }
-      if (duplicate) add("invalid_value", "must not contain duplicate items")
     }
     if (Object.hasOwn(record, "contains")) {
       let matches = 0
@@ -457,6 +487,7 @@ function evaluateSchema(
     if (properties !== undefined) {
       for (const [key, child] of Object.entries(properties)) {
         if (Object.hasOwn(value, key)) merge(evaluateSchema(child, value[key], [...path, key], childReport(key), redacted, ctx))
+        if (ctx.steps.count > ctx.steps.limit) break
       }
     }
     const untrusted = new Set([...redacted, path.length])
@@ -506,22 +537,33 @@ function evaluateSchema(
     for (const branch of record["allOf"]) merge(evaluateSchema(branch, value, path, report, redacted, ctx))
   }
   if (Array.isArray(record["anyOf"])) {
-    const results = record["anyOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx))
-    if (!results.some((result) => result.valid)) {
-      valid = false
-      let carried = 0
-      for (const result of results) {
-        for (const issue of result.issues) {
-          issues.push(issue)
-          carried++
-        }
+    let matched = false
+    const branchIssues: JsonSchemaNumberIssue[] = []
+    for (const branch of record["anyOf"]) {
+      const result = evaluateSchema(branch, value, path, report, redacted, ctx)
+      if (result.valid) {
+        matched = true
+        break
       }
-      if (carried === 0) add("invalid_union", "must match at least one schema in anyOf")
+      for (const issue of result.issues) branchIssues.push(issue)
+      if (ctx.steps.count > ctx.steps.limit) break
+    }
+    if (!matched) {
+      valid = false
+      if (branchIssues.length > 0) {
+        for (const issue of branchIssues) issues.push(issue)
+      } else {
+        add("invalid_union", "must match at least one schema in anyOf")
+      }
     }
   }
   if (Array.isArray(record["oneOf"])) {
-    const results = record["oneOf"].map((branch) => evaluateSchema(branch, value, path, report, redacted, ctx))
-    const matched = results.filter((result) => result.valid).length
+    const results: EvalResult[] = []
+    for (const branch of record["oneOf"]) {
+      results.push(evaluateSchema(branch, value, path, report, redacted, ctx))
+      if (ctx.steps.count > ctx.steps.limit) break
+    }
+    const matched = ctx.steps.count > ctx.steps.limit ? 0 : results.filter((result) => result.valid).length
     if (matched !== 1) {
       valid = false
       if (matched === 0) {
@@ -562,11 +604,29 @@ export interface JsonSchemaNumberEvaluation {
 }
 
 /** Evaluate `schema` exactly, including support failures and branch-aware `multipleOf` paths. */
-export function jsonSchemaNumberEvaluation(schema: unknown, value: unknown): JsonSchemaNumberEvaluation {
+export function jsonSchemaNumberEvaluation(
+  schema: unknown,
+  value: unknown,
+  options: { readonly stepLimit?: number; readonly steps?: { count: number } } = {},
+): JsonSchemaNumberEvaluation {
   const support = schemaSupportIssues(schema)
   if (support.length > 0) return { checked: true, valid: false, issues: support }
   if (!hasMultipleOf(schema)) return { checked: false, valid: false, issues: [] }
-  const result = evaluateSchema(schema, value, [], [], new Set(), { root: schema, refs: new Set() })
+  const limit = options.stepLimit ?? VALIDATOR_STEP_LIMIT
+  const steps = options.steps ?? { count: 0 }
+  const result = evaluateSchema(schema, value, [], [], new Set(), {
+    root: schema,
+    refs: new Set(),
+    steps: Object.assign(steps, { limit }),
+  })
+  if (steps.count > limit) {
+    const message = `schema evaluation exceeded the step limit of ${limit}`
+    return {
+      checked: true,
+      valid: false,
+      issues: [{ code: "invalid_value", path: [], message, problem: `the value: ${message}` }],
+    }
+  }
   const seen = new Set<string>()
   const issues: JsonSchemaNumberIssue[] = []
   for (const issue of result.issues) {

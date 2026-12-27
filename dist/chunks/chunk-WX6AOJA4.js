@@ -2,17 +2,17 @@
 import {
   createEvent,
   createEventLog
-} from "./chunk-JAR6AZOX.js";
+} from "./chunk-Y7PNVUWT.js";
 import {
   checkManifest
-} from "./chunk-OP7JG7YL.js";
+} from "./chunk-RUDZEFQM.js";
 import {
   DEFAULT_ALIAS,
   accountLabel,
   accountName,
   aliasProblem,
   isAlias
-} from "./chunk-MHTDP4YB.js";
+} from "./chunk-SQ47OYQ3.js";
 import {
   isTraceparent,
   isTracestate,
@@ -25,8 +25,11 @@ import {
   TESTED_OPENCODE
 } from "./chunk-SMQB65C4.js";
 import {
+  SECRET_SCAN_LIMIT,
+  boundedSecretKinds,
+  secretFindings,
   secretKinds
-} from "./chunk-DYNIR5DG.js";
+} from "./chunk-PHDEYVKM.js";
 
 // src/accounts/sign-in-page.ts
 var HTML_ESCAPES = {
@@ -306,8 +309,19 @@ var IDENTITY_MAX = 320;
 var REASON_MAX = 160;
 function redactReason(reason) {
   if (typeof reason !== "string" || reason.length === 0) return "No reason was given.";
-  let text = reason.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/([?&][^=\s&]+)=[^&\s]*/g, "$1=\u2026").replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 \u2026").replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "\u2026").replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "\u2026").replace(/\b[A-Za-z0-9_-]{40,}\b/g, "\u2026");
-  if (text.length === 0) text = "No reason was given.";
+  const bounded = reason.trimStart().slice(0, SECRET_SCAN_LIMIT);
+  let text = bounded.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().replace(/([?&][^=\s&]+)=[^&\s]*/g, "$1=\u2026").replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 \u2026").replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "\u2026").replace(/\b(?:sk|pk|rk|ghp|gho|ghs|xox[abp])[-_][A-Za-z0-9_-]{12,}\b/g, "\u2026").replace(/\b[A-Za-z0-9_-]{40,}\b/g, "\u2026");
+  if (text.length === 0) return "No reason was given.";
+  if (boundedSecretKinds(text).length > 0) {
+    const findings = secretFindings(text);
+    let cut = text.length;
+    for (const entry of findings) {
+      const site = entry.assignment !== void 0 ? entry.assignment.valueIndex : entry.index;
+      if (site < cut) cut = site;
+    }
+    const prefix = text.slice(0, cut).trimEnd();
+    text = prefix.length === 0 ? "[redacted]" : `${prefix} [redacted]`;
+  }
   if (text.length > REASON_MAX) {
     let end = REASON_MAX - 1;
     const code = text.charCodeAt(end - 1);

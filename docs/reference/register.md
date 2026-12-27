@@ -314,8 +314,10 @@ replaced automatically and stays `PLAN_USED` for further commits. A commit reser
 or grant check; a refusal before dispatch releases the reservation, and the handler's start consumes it. A stale
 reservation after restart fails without an effect; a started dispatch with no recorded completion becomes `uncertain`.
 Once dispatch started, a definitive failure option can never clear or downgrade the durable dispatched marker; the
-record is always `uncertain`. A post-dispatch exception returns bounded sanitised reconciliation guidance (no provider
-error text and no retry instruction), and the persisted failure is redacted and bounded. If journal persistence itself
+record is always `uncertain`. A post-dispatch contract refusal other than `UNAVAILABLE` returns its screened, bounded
+code, reason and next step; `UNAVAILABLE` and unknown post-dispatch errors return the reconciliation sentence followed by
+the screened, bounded reason and `RECONCILIATION_NEXT`. The persisted failure is redacted and bounded, and the plan is
+never retried automatically. If journal persistence itself
 throws while recording the result or failure, every door still returns that bounded reconciliation-only refusal without
 retry and leaves the durable dispatched marker for recovery; explicit revocation during the post-approval finalization
 recheck refuses before dispatch and releases the reservation. A grant for a commit must
@@ -382,11 +384,13 @@ the host context.
   call with `metadata: { required: true, input: <bounded redacted summary> }` and no `save`.
 - A declared `effect: deny` row is enforced inside `evaluate` as `event.effect = "deny"` unconditionally, including a
   declared `mcp:*` row with `effect: "deny"`. A specific `mcp:<tool>` row overrides `mcp:*` for that tool.
-- Under `access: all`, a non-action MCP tool whose class is `send`, `share`, `delete`, `admin` or `export`, or whose
-  operation spends money through a spending action or a metered or billed source, forces one fresh question per call
-  through the tool transform: `metadata: { required: true, input: <bounded redacted summary> }` and no `save`. An
-  ordinary `class: write` tool without a spending operation follows the person's rules; its manifest `effect: ask`
-  keeps OpenCode's normal question with its `always` offer, and a user `allow *` lets it run. An explicit
+- Under `access: all`, a non-action MCP tool whose class is `send`, `share`, `delete`, `admin` or `export`, or a
+  non-`read` MCP tool whose operation spends money through a spending action or a metered or billed source, forces one
+  fresh question per call through the tool transform: `metadata: { required: true, input: <bounded redacted summary> }`
+  and no `save`. A vendor tool declared `read` follows the person's rules also when its source is metered; a plugin that
+  wants a question there declares `effect: "ask"`. An ordinary `class: write` tool without a spending operation follows
+  the person's rules; its manifest `effect: ask` keeps OpenCode's normal question with its `always` offer, and a user
+  `allow *` lets it run. An explicit
   `effect: ask` on a read row still forces a fresh question.
 - Every concurrent call receives its own forced question, including calls inside one Code Mode script. The guard
   reference-counts forced scopes per session, action and resources, and each call runs with its own fresh approved
@@ -397,9 +401,11 @@ the host context.
   force. Only `send`, `share` and spending tools force a fresh question. The opt-in is never inferred from a missing
   `accounts` block, so accountless plugins such as memory and browse still force their destructive tools. A wiring
   `localMachine: false` turns the opt-in off.
-- An action-backed raw write tool is refused by default with a message naming the matching `action.preview` and
-  `action.commit` methods from `manifest.actions`. Only a commit's fresh inner `call_<uuid>` registered with
-  `createMcpActionAllowance` passes. Pass the allowance through `register` wiring as `mcpGuard` or `mcpAllowance`:
+- An action-backed raw tool asks a fresh forced question every time (including when `localMachine` is true, and never
+  offering a saved answer), instead of refusing outright. For a spending tool, the question metadata carries
+  `cost: "price unknown"`. `read-only` access and `effect: "deny"` still refuse it. A commit's fresh inner `call_<uuid>`
+  registered with `createMcpActionAllowance` still passes without a second question. Pass the allowance through `register`
+  wiring as `mcpGuard` or `mcpAllowance`:
 
 ```ts
 import { createMcpActionAllowance, register } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -433,9 +439,12 @@ allowance options directly.
   question (normal OpenCode rules still apply); a forced classification asks once and then runs the original tool with a
   fresh approved call id. Browse uses this to make `tabs` list/new, `screenshot`, and `recording` status/stop reads,
   while `tabs` close, uploads, exports, deletions and `eval` ask once.
-- Once a plugin's own method has been approved (a read or a commit), the handler runs inside a method allowance scope.
-  A non-action vendor MCP call the handler makes through its executor runs under that scope without a second or third
-  question. Action-backed raw writes still require the commit's explicit `createMcpActionAllowance` token.
+- While a plugin's own method handler is running, its method allowance scope covers an inner vendor MCP call only when
+  it belongs to the same plugin, session and agent, the handler has not settled yet, and the vendor call does not spend.
+  If a forced question ran for that very call of the method (never merely allowed by a rule or saved Always), the scope
+  covers vendor `read` calls and calls of the method's own class only. Otherwise, the scope covers only vendor reads
+  that the manifest does not force. Action-backed raw writes and spending calls still require the commit's explicit
+  `createMcpActionAllowance` dispatch token.
 - The same forced non-action tool also becomes `ask` inside `evaluate` when a raw `ctx.permission.assert` reaches it
   without the tool transform. On OpenCode 2.6.7 `PermissionEvaluation` has `sessionID`, optional `agent`, `action`,
   `resources`, optional `metadata`, optional `source`, `effect` and optional `message`. The guard can change `effect`

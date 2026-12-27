@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-3PXETY2T.js";
+} from "./chunk-K3OCZ4OF.js";
 import {
   verifyGrantProof
 } from "./chunk-DYPB7UFQ.js";
@@ -14,18 +14,20 @@ import {
 import {
   RECONCILIATION_NEXT,
   failure
-} from "./chunk-2IOQEGOW.js";
+} from "./chunk-AQ6ODI5Y.js";
 import {
-  canonicalJson,
   findAction
-} from "./chunk-OP7JG7YL.js";
+} from "./chunk-RUDZEFQM.js";
+import {
+  canonicalJson
+} from "./chunk-5RTOD32Q.js";
 import {
   MAX_BYTES_DEFAULT
 } from "./chunk-SMQB65C4.js";
 
 // src/internal/execution/journal.ts
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -689,6 +691,65 @@ function matchesLegacyDirectRequest(row, binding, inputDigest) {
   if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
   return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
 }
+function hardenJournalPermissions(path, hardenDir) {
+  if (process.platform === "win32") return;
+  if (hardenDir) {
+    const dir = dirname(path);
+    try {
+      chmodSync(dir, 448);
+    } catch (error) {
+      const code = error.code;
+      if (code !== "ENOENT" && code !== "EPERM") throw error;
+    }
+  }
+  for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+    try {
+      chmodSync(file, 384);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+}
+function openUnavailableExecutionJournal(path, reason, next = "Fix or remove the damaged journal path and restart OpenCode.") {
+  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, next);
+  return {
+    path,
+    workerId: "unavailable",
+    grantStore: {
+      async consume() {
+        return false;
+      }
+    },
+    consumeGrant: () => false,
+    recordPlan: unavailable,
+    joinPlan: unavailable,
+    planOwner: () => void 0,
+    reserve: unavailable,
+    accountOf: () => void 0,
+    check: unavailable,
+    release: () => {
+    },
+    claim: unavailable,
+    measurementRequest: unavailable,
+    beginDispatch: unavailable,
+    complete: unavailable,
+    fail: unavailable,
+    beginDirect: unavailable,
+    recover: () => ({ expired: 0, reservationsFenced: 0, nonDispatchFailed: 0, uncertain: 0 }),
+    status: unavailable,
+    prune: () => ({ records: 0, grants: 0 }),
+    close: () => {
+    }
+  };
+}
+var LOCK_RETRY_DELAYS_MS = [50, 100, 200, 400, 800];
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function isDatabaseLocked(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /database is locked|SQLITE_BUSY/i.test(message);
+}
 function openExecutionJournal(options) {
   const path = options.path;
   if (typeof path !== "string" || path.trim() === "") {
@@ -697,12 +758,35 @@ function openExecutionJournal(options) {
   if (path === ":memory:" || path.startsWith("file::memory:")) {
     throw new Error("OPTIONS_INVALID: the execution journal cannot be an in-memory database. Next step: pass a durable file path so grants and plans survive a restart.");
   }
-  mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA synchronous = FULL");
-  db.exec(SCHEMA);
+  const dir = dirname(path);
+  const createdDir = !existsSync(dir);
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  const hardenDir = createdDir || options.hardenDir === true;
+  hardenJournalPermissions(path, hardenDir);
+  let db;
+  const started = Date.now();
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      db = new DatabaseSync(path);
+      db.exec("PRAGMA busy_timeout = 5000");
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA synchronous = FULL");
+      db.exec(SCHEMA);
+      break;
+    } catch (error) {
+      try {
+        db?.close();
+      } catch {
+      }
+      db = void 0;
+      if (isDatabaseLocked(error) && attempt < LOCK_RETRY_DELAYS_MS.length && Date.now() - started < 5e3) {
+        sleepSync(LOCK_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      throw error;
+    }
+  }
+  hardenJournalPermissions(path, hardenDir);
   const columns = new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
   for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
     if (!columns.has(column)) db.exec(`ALTER TABLE executions ADD COLUMN ${column} INTEGER`);
@@ -825,6 +909,12 @@ function openExecutionJournal(options) {
   const markUncertain = (row, at, error) => {
     db.prepare("UPDATE executions SET state = 'uncertain', claimant = NULL, result_json = NULL, result_bytes = NULL, failure_json = ?, claim_epoch = claim_epoch + 1, updated_at = ? WHERE plan_id = ?").run(failureJson(error, at), at, row.plan_id);
   };
+  const pruneAt = (at) => {
+    const expiredPlans = update("DELETE FROM executions WHERE state IN ('planned','reserved') AND expires_at <= ? AND grant_jti IS NULL", at);
+    const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at);
+    const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at);
+    return { records: records + expiredPlans, grants };
+  };
   const storedResultOf = (row) => stripTopLevelUsage(parseJson(row.result_json));
   const claimOfRow = (row, consumedGrantJti) => ({
     planId: row.plan_id,
@@ -864,6 +954,7 @@ function openExecutionJournal(options) {
       if (!costBound.ok) return costBound;
       return transaction(() => {
         const at = now();
+        pruneAt(at);
         const ttl = Math.min(Math.max(record.ttlMs ?? planTtlMs, 1), PLAN_TTL_MS);
         const requestedExpiry = record.expiresAt ?? at + ttl;
         if (!Number.isFinite(requestedExpiry)) return refuse("PLAN_INVALID", "the plan expiry is not a time in milliseconds", "Pass an expiry in epoch milliseconds.");
@@ -1029,6 +1120,9 @@ function openExecutionJournal(options) {
             if (problem !== void 0) return problem;
             if (!insertGrant(grant, row.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
           }
+          if (row.result_json === null) {
+            return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.");
+          }
           return { ok: true, kind: "replayed", planId: row.plan_id, result: storedResultOf(row) };
         }
         if (row.state !== "reserved" || row.claimant !== reservation.claimant || row.claim_epoch !== reservation.epoch) {
@@ -1129,10 +1223,7 @@ function openExecutionJournal(options) {
           markUncertain(row, at, { code: "SCHEMA_VIOLATION", what: "the execution result is not JSON" });
           return refuse("SCHEMA_VIOLATION", "the execution result is not JSON; outcome uncertain", "Reconcile the outcome from the provider; do not retry automatically.");
         }
-        if (bytes > resultMaxBytes) {
-          markUncertain(row, at, { code: "TOO_LARGE", what: `the result is ${bytes} bytes, over the ${resultMaxBytes}-byte execution bound` });
-          return refuse("TOO_LARGE", `the result is ${bytes} bytes, over the ${resultMaxBytes}-byte execution bound`, "Reconcile the outcome from the provider; do not retry automatically.");
-        }
+        const oversized = bytes > resultMaxBytes;
         if (storedBounds.spend && storedBounds.known && row.authority_source !== "plugin-local") {
           let request;
           try {
@@ -1165,7 +1256,7 @@ function openExecutionJournal(options) {
             return refuse("BUDGET_EXCEEDED", "the trusted host measured usage exceeds the host cost ceiling; outcome uncertain", "Review a new ceiling before any new attempt; do not retry this plan.");
           }
         }
-        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", text, bytes, at, claim.planId);
+        update("UPDATE executions SET state = 'succeeded', result_json = ?, result_bytes = ?, failure_json = NULL, claimant = NULL, updated_at = ? WHERE plan_id = ?", oversized ? null : text, bytes, at, claim.planId);
         return { ok: true };
       });
     },
@@ -1309,6 +1400,9 @@ function openExecutionJournal(options) {
           if (existing.state === "succeeded") {
             if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
             if (!insertGrant(grant, existing.plan_id, "replay", at)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            if (existing.result_json === null) {
+              return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.");
+            }
             return { ok: true, kind: "replayed", planId: existing.plan_id, result: storedResultOf(existing) };
           }
           if (existing.state === "uncertain") {
@@ -1459,12 +1553,7 @@ function openExecutionJournal(options) {
       });
     },
     prune(pruneOptions = {}) {
-      return transaction(() => {
-        const at = pruneOptions.now ?? now();
-        const records = update("DELETE FROM executions WHERE state IN ('succeeded','failed') AND updated_at + ? <= ?", tombstoneMs, at);
-        const grants = update("DELETE FROM grant_uses WHERE expires_at <= ? AND jti NOT IN (SELECT grant_jti FROM executions WHERE grant_jti IS NOT NULL)", at);
-        return { records, grants };
-      });
+      return transaction(() => pruneAt(pruneOptions.now ?? now()));
     },
     close() {
       try {
@@ -2193,6 +2282,7 @@ export {
   confirmationRule,
   effectsForMethod,
   EXECUTION_AUTHORITY_SOURCES,
+  openUnavailableExecutionJournal,
   openExecutionJournal,
   hostPrincipalBinding,
   createHostExecution,

@@ -12,10 +12,10 @@ import {
   createResourceTokenAccessor,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-MHTDP4YB.js";
+} from "./chunks/chunk-SQ47OYQ3.js";
 import "./chunks/chunk-FNQBAVJJ.js";
 import "./chunks/chunk-SMQB65C4.js";
-import "./chunks/chunk-DYNIR5DG.js";
+import "./chunks/chunk-PHDEYVKM.js";
 import "./chunks/chunk-TYAMFMND.js";
 export {
   CONNECTOR_TOKEN_AUTH_ENV,

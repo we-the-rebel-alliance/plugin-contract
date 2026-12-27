@@ -365,45 +365,23 @@ export function detailFields(source: SourceItem, detailId: string, event: Readon
 }
 
 /**
- * Reads a declared detail of one event, in a session fenced by the source's rules and the detail's method. The call
- * is `{ account, scope, fields }`, with the confirmed scope, so the plugin refuses an event outside it. A plugin that
- * declares no accounts is sent no `account`, as a read is (#154).
+ * Refused for every source in this beta because detail reads do not yet verify policy authority (paid sources keep
+ * their `BUDGET_EXCEEDED` refusal).
  */
-export async function readDetail(host: ReadHost, request: DetailRequest): Promise<{ readonly ok: true; readonly answer: unknown } | { readonly ok: false; readonly failure: ReadFailure }> {
-  const { installed, grant } = request
+export async function readDetail(_host: ReadHost, request: DetailRequest): Promise<{ readonly ok: true; readonly answer: unknown } | { readonly ok: false; readonly failure: ReadFailure }> {
+  const { installed } = request
   const source = findSource(installed.manifest, request.source)
   if (!source) return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} declares no source ${request.source}`, "Check the source id.") }
   const paidRefusal = paidRouteRefusal(source, "detail reads")
   if (paidRefusal !== undefined) return { ok: false, failure: paidRefusal }
-  if (grant.disabled) return { ok: false, failure: failure("SOURCE_DISABLED", `${source.id} is turned off for ${grant.consumer}`, "Turn the source on again to read it.") }
-  if (grant.consumer !== request.consumer || grant.manifestHash !== installed.hash) {
-    return { ok: false, failure: failure("PERMISSION_DENIED", `the grant does not cover ${request.consumer}'s read of ${source.id} as installed`, "Ask the person to consent again.") }
+  return {
+    ok: false,
+    failure: failure(
+      "PERMISSION_DENIED",
+      `${source.id} detail reads are refused in this beta because readDetail does not yet verify policy authority`,
+      "Use the source's policy read path instead.",
+    ),
   }
-  if (request.event["account"] !== undefined && request.event["account"] !== grant.account) {
-    return { ok: false, failure: failure("ACCOUNT_MISMATCH", "the event is another account's", "Read details only for events of the granted account.") }
-  }
-  const fields = detailFields(source, request.detail, request.event)
-  if (!fields.ok) return { ok: false, failure: failure("SCHEMA_VIOLATION", fields.problems.join("; "), "Read details only for events the source listed.") }
-  const detail = source.details!.find((entry) => entry.id === request.detail)!
-  const accounts = await statusAliases(host, installed)
-  if (!accounts.ok) return { ok: false, failure: accounts.failure }
-  const scope = grant.scope === undefined ? {} : (canonicalScope(grant.scope) as Record<string, string[]>)
-  const called = await fencedCall(
-    host,
-    detailRules(source, request.detail, grant, accounts.value),
-    {
-      package: installed.package,
-      method: detail.method,
-      input: { ...accountInput(installed, grant.account), scope, fields: fields.value },
-      ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
-      ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
-      ...(request.signal ? { signal: request.signal } : {}),
-    },
-    `${request.consumer} reads ${request.detail}`,
-  )
-  if (!called.ok) return called
-  const problem = checkAnswer(source, grant.account, called.answer)
-  return problem ? { ok: false, failure: problem } : { ok: true, answer: called.answer }
 }
 
 /** What `probe` answers: the signed-in owner and the scopes the provider sign-in holds. It reads no content. */

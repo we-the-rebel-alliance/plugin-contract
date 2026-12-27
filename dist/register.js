@@ -8,12 +8,13 @@ import {
   hostPrincipalBinding,
   immutableHostInput,
   measureHostExecution,
-  openExecutionJournal
-} from "./chunks/chunk-IMZH4UIW.js";
+  openExecutionJournal,
+  openUnavailableExecutionJournal
+} from "./chunks/chunk-HYQPT2ZO.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-3PXETY2T.js";
+} from "./chunks/chunk-K3OCZ4OF.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -21,17 +22,17 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-WTB43GLV.js";
+} from "./chunks/chunk-FFAWENG2.js";
 import {
   verifyGrantProof
 } from "./chunks/chunk-DYPB7UFQ.js";
 import "./chunks/chunk-2M55E3LV.js";
-import "./chunks/chunk-2BKQF5TU.js";
-import "./chunks/chunk-KIO3SLK7.js";
+import "./chunks/chunk-GOOLX3NI.js";
+import "./chunks/chunk-YQMWBMRH.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-2IOQEGOW.js";
+} from "./chunks/chunk-AQ6ODI5Y.js";
 import "./chunks/chunk-UN4X4ZN6.js";
 import {
   applyAccess,
@@ -40,10 +41,11 @@ import {
   methodAction,
   methodRequiresAsk,
   methodSpends,
+  normalizeToolName,
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-WMZYOEKG.js";
+} from "./chunks/chunk-OGOIHS7L.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -54,16 +56,14 @@ import {
   missingHostApis,
   redactReason,
   resolveAccount
-} from "./chunks/chunk-GCLAVPQO.js";
+} from "./chunks/chunk-WX6AOJA4.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-JAR6AZOX.js";
+} from "./chunks/chunk-Y7PNVUWT.js";
 import {
-  MANIFEST_SCHEMA,
-  canonicalJson,
-  manifestHash
-} from "./chunks/chunk-OP7JG7YL.js";
+  MANIFEST_SCHEMA
+} from "./chunks/chunk-RUDZEFQM.js";
 import "./chunks/chunk-MX5ICS2U.js";
 import {
   DEFAULT_ALIAS,
@@ -71,7 +71,7 @@ import {
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-MHTDP4YB.js";
+} from "./chunks/chunk-SQ47OYQ3.js";
 import {
   continueTraceparent,
   isTraceparent,
@@ -79,19 +79,21 @@ import {
   startTraceparent
 } from "./chunks/chunk-FNQBAVJJ.js";
 import "./chunks/chunk-LZWHDFBY.js";
-import "./chunks/chunk-NHKXIAD3.js";
+import "./chunks/chunk-GQAGAMHA.js";
 import {
+  canonicalJson,
   exactSchemaEvaluatorSupported,
   jsonSchemaNumberEvaluation,
   jsonSchemaSupportProblems,
+  manifestHash,
   problemsOf
-} from "./chunks/chunk-6JM2FAUP.js";
+} from "./chunks/chunk-5RTOD32Q.js";
 import {
   fromJSONSchema
 } from "./chunks/chunk-OM63PN5R.js";
 import {
   errorCodeOf
-} from "./chunks/chunk-IUTMQEHY.js";
+} from "./chunks/chunk-O4IZCV2A.js";
 import {
   array,
   literal,
@@ -105,8 +107,10 @@ import {
   hostInRange
 } from "./chunks/chunk-SMQB65C4.js";
 import {
+  SECRET_SCAN_LIMIT,
+  boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-DYNIR5DG.js";
+} from "./chunks/chunk-PHDEYVKM.js";
 import "./chunks/chunk-FQVOPKL7.js";
 import "./chunks/chunk-TYAMFMND.js";
 
@@ -223,73 +227,150 @@ function callEffect(name, entry, account, rules) {
   return effect;
 }
 var SUMMARY_KEYS = 8;
-var SUMMARY_TEXT = 160;
-function summaryText(value) {
-  const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-  if (secretKinds(clean).length > 0) return "[redacted]";
+var SUMMARY_TEXT = 600;
+var CHANGES_ITEMS_MAX = 10;
+var CHANGES_TOTAL_MAX = 2400;
+var REACHES_ITEMS_MAX = 20;
+var QUESTION_SCAN_BUDGET = 16384;
+function summaryText(value, budget) {
+  if (budget.remaining <= 0) return "[not shown]";
+  const all = value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+  const take = SECRET_SCAN_LIMIT;
+  if (budget.remaining < Math.min(all.length, take)) return "[not shown]";
+  const clean = all.slice(0, take);
+  budget.remaining = Math.max(0, budget.remaining - clean.length);
+  if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
   return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
 }
 var SENSITIVE_KEY = /secret|token|password|credential/i;
 function safeKey(key) {
   return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
 }
-function sanitizeNested(value, depth) {
-  if (typeof value === "string") return summaryText(value);
+function sanitizeNested(value, depth, budget) {
+  if (typeof value === "string") return summaryText(value, budget);
   if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]";
   if (typeof value === "boolean" || value === null) return value;
   if (depth >= 3) return "[bounded]";
-  if (Array.isArray(value)) return value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1));
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1, budget));
+    if (value.length > 4) kept.push(`\u2026 and ${value.length - 4} more`);
+    return kept;
+  }
   if (typeof value === "object" && value !== null) {
     const out = {};
     let count = 0;
+    let omitted = 0;
     for (const [key, held] of Object.entries(value)) {
-      if (count >= 6) break;
       if (key === "__proto__" || key === "constructor" || key === "prototype" || held === void 0) continue;
       const clean = safeKey(key);
       if (clean === "") continue;
-      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1);
+      if (count >= 6) {
+        omitted += 1;
+        continue;
+      }
+      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1, budget);
       count += 1;
     }
+    if (omitted > 0) out["more"] = `and ${omitted} more`;
     return out;
   }
   return "[unbounded]";
 }
-function summaryValue(value) {
-  const safe = sanitizeNested(value, 0);
+function summaryValue(value, budget, maxText = SUMMARY_TEXT) {
+  const safe = sanitizeNested(value, 0, budget);
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe;
   try {
     const text = JSON.stringify(safe);
     if (text === void 0) return "[unbounded]";
-    if (secretKinds(text).length > 0) return "[redacted]";
-    return text.length <= SUMMARY_TEXT ? text : `${text.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+    if (budget.remaining <= 0) return "[not shown]";
+    const take = SECRET_SCAN_LIMIT;
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]";
+    const slice = text.length <= take ? text : text.slice(0, take);
+    budget.remaining = Math.max(0, budget.remaining - slice.length);
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}\u2026`;
   } catch {
     return "[unbounded]";
   }
 }
+function finalizeArraySummary(kept, budget, maxText) {
+  try {
+    const text = JSON.stringify(kept);
+    if (text === void 0) return "[unbounded]";
+    if (budget.remaining <= 0) return "[not shown]";
+    const take = SECRET_SCAN_LIMIT;
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]";
+    const slice = text.length <= take ? text : text.slice(0, take);
+    budget.remaining = Math.max(0, budget.remaining - slice.length);
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]";
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}\u2026`;
+  } catch {
+    return "[unbounded]";
+  }
+}
+function summarizeChanges(changes, budget) {
+  const kept = [];
+  let total = 0;
+  for (let index = 0; index < changes.length; index += 1) {
+    if (kept.length >= CHANGES_ITEMS_MAX) break;
+    const raw = typeof changes[index] === "string" ? changes[index] : JSON.stringify(changes[index]) ?? String(changes[index]);
+    const line = summaryText(raw, budget);
+    if (kept.length > 0 && total + line.length > CHANGES_TOTAL_MAX) break;
+    kept.push(line);
+    total += line.length;
+  }
+  const omitted = changes.length - kept.length;
+  if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX);
+}
+function summarizeReaches(reaches, budget) {
+  if (!Array.isArray(reaches)) return summaryValue(reaches, budget, CHANGES_TOTAL_MAX);
+  const kept = reaches.slice(0, REACHES_ITEMS_MAX).map((item) => {
+    if (typeof item === "string") return summaryText(item, budget);
+    const safe = sanitizeNested(item, 1, budget);
+    return typeof safe === "string" ? safe : JSON.stringify(safe);
+  });
+  const omitted = reaches.length - kept.length;
+  if (omitted > 0) kept.push(`\u2026 and ${omitted} more`);
+  return finalizeArraySummary(kept, budget, SECRET_SCAN_LIMIT);
+}
 function permissionInputSummary(input, options = {}) {
   const summary = {};
+  const budget = { remaining: QUESTION_SCAN_BUDGET };
+  let omitted = 0;
   const add = (key, value) => {
-    if (Object.keys(summary).length >= SUMMARY_KEYS) return;
     if (key === "__proto__" || key === "constructor" || key === "prototype") return;
     const cleanKey = safeKey(key);
+    if (Object.keys(summary).length >= SUMMARY_KEYS) {
+      omitted += 1;
+      return;
+    }
     if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
       summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]";
       return;
     }
-    summary[cleanKey] = summaryValue(value);
+    summary[cleanKey] = summaryValue(value, budget);
+  };
+  const addReserved = (key, value) => {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") return;
+    const cleanKey = safeKey(key);
+    summary[cleanKey === "" ? "field" : cleanKey] = SENSITIVE_KEY.test(cleanKey) ? "[redacted]" : summaryValue(value, budget);
   };
   if (options.account !== void 0) add("account", options.account);
   for (const [key, value] of Object.entries(input)) {
-    if (key === "account" || key === "intent" || value === void 0) continue;
+    if (key === "account" && options.account !== void 0 || value === void 0) continue;
     add(key, value);
   }
   if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
     const plan = options.plan;
     const cost = plan["cost"];
-    if (cost !== void 0) add("cost", spendCostSummary(cost) ?? cost);
+    if (cost !== void 0) addReserved("cost", spendCostSummary(cost) ?? cost);
+    const reaches = plan["reaches"];
+    if (reaches !== void 0) summary["reaches"] = summarizeReaches(reaches, budget);
     const changes = plan["changes"];
-    if (Array.isArray(changes) && changes.length > 0) add("changes", changes.slice(0, 3));
+    if (Array.isArray(changes) && changes.length > 0) summary["changes"] = summarizeChanges(changes, budget);
   }
+  if (omitted > 0) summary["more"] = `and ${omitted} more`;
   return summary;
 }
 function safeMetadata(metadata) {
@@ -701,17 +782,25 @@ function shapes(name, method, item, handler) {
 // src/register/method-allowance.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 var scopeStorage = new AsyncLocalStorage();
-function runWithMethodAllowance(scope, run) {
-  return scopeStorage.run(scope, run);
+async function runWithMethodAllowance(scope, run) {
+  const live = { ...scope, active: true };
+  try {
+    return await scopeStorage.run(live, run);
+  } finally {
+    live.active = false;
+  }
 }
 function currentMethodAllowance() {
   return scopeStorage.getStore();
 }
 function methodAllowanceCovers(scope, call) {
-  if (scope === void 0) return false;
+  if (scope === void 0 || !scope.active) return false;
+  if (call.plugin !== scope.plugin) return false;
+  if (call.vendorSpending === true) return false;
   if (typeof call.sessionID === "string" && call.sessionID !== scope.sessionID) return false;
   if (typeof call.agent === "string" && call.agent !== scope.agent) return false;
-  return true;
+  if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass;
+  return call.vendorClass === "read" && !call.vendorForced;
 }
 
 // src/register/invoke.ts
@@ -1136,6 +1225,24 @@ function postDispatchFailure(entry, error, secret, completed) {
     const what = boundedPostDispatchText(error.refusal.what, secret);
     return refusal(error.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT);
   }
+  if (completed === void 0 && error !== void 0) {
+    const own = refusalOf(error);
+    if (own !== void 0 && own.code !== "UNAVAILABLE") {
+      const safeWhat = redactReason(secret !== void 0 && secret !== "" ? own.what.split(secret).join("redacted") : own.what);
+      const safeNext = redactReason(secret !== void 0 && secret !== "" ? own.next.split(secret).join("redacted") : own.next);
+      return refusal(
+        own.code,
+        safeWhat,
+        safeNext,
+        own.account === void 0 && own.shortfall === void 0 ? void 0 : { account: own.account, shortfall: own.shortfall }
+      );
+    }
+    const rawReason = own !== void 0 ? own.what : reasonOf(error);
+    const scrubbed = secret !== void 0 && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason;
+    const safeReason = redactReason(scrubbed);
+    const suffix = safeReason === "" || safeReason === "No reason was given." ? "" : `: ${safeReason}`;
+    return refusal("UNAVAILABLE", `${entry.name} was dispatched, but its outcome could not be confirmed${suffix}`, RECONCILIATION_NEXT);
+  }
   return refusal(
     "UNAVAILABLE",
     `${entry.name} was dispatched, but its outcome could not be confirmed`,
@@ -1162,7 +1269,7 @@ function credentialRefusal(problem) {
   const next = nextMatch?.[1] ?? "Supply the account credential and try again.";
   return refusal("NEEDS_SIGN_IN", what, next);
 }
-async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims) {
+async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims, options) {
   if (prepared.executionBinding !== void 0 && prepared.executionBinding.authoritySource !== "plugin-local") {
     try {
       const freshHost = await resolveHostExecutionGrant(environment, entry, prepared.account, authorization, {
@@ -1320,7 +1427,15 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const checkedValue = checkedOutput(
       entry,
       await runWithMethodAllowance(
-        { plugin: environment.name, method: entry.name, sessionID: call.sessionID, agent: call.agent, messageID: call.messageID },
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID
+        },
         () => entry.handler.run(prepared.input, handlerCall)
       )
     );
@@ -2170,7 +2285,8 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       bus,
       hostPrincipal,
       authorization,
-      grantClaims
+      grantClaims,
+      { asked: fresh }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -2357,7 +2473,7 @@ function toolRegistrations(environment, context, bus) {
         }
         trace.allowedBy = effect === "ask" || forceFreshAsk ? "ask" : "rule";
         environment.telemetry.requireWritable(entry);
-        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization);
+        const { value, replayed } = await execute(environment, entry, prepared, toolCall(callContext, door, trace), bus, hostPrincipal, authorization, void 0, { asked: forceFreshAsk });
         recorded = true;
         await recordCallOutcome(environment, callContext.sessionID, entry.name, void 0);
         environment.telemetry.record({ entry, door, trace, outcome: "ok", durationMs: performance.now() - started, value, replayed });
@@ -2401,6 +2517,7 @@ async function installTools(context, environment, bus) {
 }
 
 // src/register/mcp-guard.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID as randomUUID3 } from "node:crypto";
 var STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
 var RESOURCES = ["*"];
@@ -2511,19 +2628,6 @@ function classifyMcpCallOf(wiring) {
   if (wiring?.classifyMcpCall !== void 0) return wiring.classifyMcpCall;
   return normalizeWiring(guardInstanceWiring(wiring)).classifyMcpCall;
 }
-function actionBackedMessage(plugin, tool, route, plans) {
-  if (route?.message !== void 0 && route.message.trim() !== "") return route.message.trim();
-  let guidance = "";
-  if (route?.guidance !== void 0) guidance = cleanSentence(route.guidance);
-  else if (route?.plan !== void 0 || route?.commit !== void 0) {
-    guidance = [route.plan, route.commit].filter((part) => part !== void 0 && part !== "").join(", then ");
-  } else if (plans.length > 0) {
-    guidance = plans.map((plan) => `run ${plan.preview}, then ${plan.commit}`).join(", or ");
-  }
-  if (guidance === "") return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: preview the matching action, then commit its planId.`;
-  const sentence = /^next step:/i.test(guidance) ? `${guidance.replace(/^next step:\s*/i, "").replace(/\.$/, "")}.` : `${guidance}.`;
-  return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: ${sentence}`;
-}
 function buildModel(manifest, accounts, options) {
   const plugin = manifest.plugin.name;
   const normalized = normalizeWiring(options.wiring);
@@ -2557,11 +2661,11 @@ function buildModel(manifest, accounts, options) {
   for (const action of manifest.actions) {
     if (!action.effects.includes("spend")) continue;
     const held = manifest.methods[action.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(stripMcp(String(operation)));
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
   }
   for (const source of manifest.sources) {
     if (source.cost.class !== "metered" && source.cost.class !== "billed") continue;
-    for (const operation of source.operations ?? []) spendOps.add(stripMcp(String(operation)));
+    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action of manifest.actions) {
@@ -2569,18 +2673,22 @@ function buildModel(manifest, accounts, options) {
     for (const methodName of [action.preview, action.commit]) {
       const held = manifest.methods[methodName];
       for (const operation of held?.operations ?? []) {
-        const bare = stripMcp(String(operation));
+        const bare = normalizeToolName(stripMcp(String(operation)));
         const list = actionPlans.get(bare) ?? [];
         if (!list.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list.push(plan);
         actionPlans.set(bare, list);
       }
     }
   }
-  const spendingFor = (item, toolName) => item.class !== "read" && (spendOps.has(toolName) || (item.operations ?? []).some((operation) => spendOps.has(stripMcp(String(operation)))));
+  const spendingFor = (item, toolName) => {
+    const normalized2 = normalizeToolName(toolName);
+    return item.class !== "read" && (spendOps.has(normalized2) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))));
+  };
   const classifyRow = (row, toolName, action) => {
+    const normalized2 = normalizeToolName(toolName);
     const toolActionName = toolAction(row.server, row.tool === "*" ? toolName : row.tool);
-    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
-    const plans = actionPlans.get(toolName) ?? [];
+    const routed = allowance?.routeFor(toolName) ?? allowance?.routeFor(normalized2) ?? allowance?.routeFor(toolActionName) ?? allowance?.routeFor(row.tool) ?? allowance?.routeFor(row.method);
+    const plans = actionPlans.get(normalized2) ?? [];
     const autoActionBacked = row.item.class !== "read" && plans.length > 0;
     const actionBacked = routed !== void 0 || autoActionBacked;
     return {
@@ -2635,12 +2743,12 @@ function buildModel(manifest, accounts, options) {
   const decision = (matched, input) => {
     if (matched.undeclared) {
       if (accessLevel === "read-only") {
-        return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
+        return { denied: true, forced: false, effectiveClass: "admin", message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
       }
-      return { denied: false, forced: true };
+      return { denied: false, forced: true, effectiveClass: "admin" };
     }
     const item = matched.row.item;
-    if (item.effect === "deny") return { denied: true, forced: false };
+    if (item.effect === "deny") return { denied: true, forced: false, effectiveClass: item.class };
     let cls = item.class;
     let forcedOverride;
     let classOverridden = false;
@@ -2659,12 +2767,12 @@ function buildModel(manifest, accounts, options) {
     }
     const mutating = cls !== "read";
     if (accessLevel === "read-only" && mutating) {
-      return { denied: true, forced: false, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
+      return { denied: true, forced: false, effectiveClass: cls, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` };
     }
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || spending;
     let forced = false;
-    if (accessLevel === "ask-changes" && mutating) {
+    if (matched.actionBacked || accessLevel === "ask-changes" && mutating) {
       forced = true;
     } else if (localMachine) {
       forced = localForced;
@@ -2674,23 +2782,32 @@ function buildModel(manifest, accounts, options) {
       const baseForced = strict || spending || explicitAsk;
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
     }
-    return { denied: false, forced };
+    return { denied: false, forced, effectiveClass: cls };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
-    if (matched.row.item.effect === "deny" || matched.actionBacked) return false;
+    if (matched.row.item.effect === "deny") return false;
     if (classifyMcpCall !== void 0) return true;
     const decided = decision(matched, {});
     return decided.forced;
   };
   return { plugin, match, decision, canWrap, active: true };
 }
-function annotateForcedMetadata(event) {
+function annotateForcedMetadata(event, spending) {
   const metadata = event.metadata;
   if (metadata === void 0 || typeof metadata !== "object" || Array.isArray(metadata)) return;
-  if (metadata["required"] === true) return;
+  if (metadata["required"] === true) {
+    if (spending && metadata["cost"] === void 0) {
+      try {
+        metadata["cost"] = "price unknown";
+      } catch {
+      }
+    }
+    return;
+  }
   try {
     metadata["required"] = true;
+    if (spending) metadata["cost"] = "price unknown";
     if (metadata["input"] === void 0) metadata["input"] = {};
     else if (!isRecord(metadata["input"]) || Object.keys(metadata["input"]).length !== 0) {
       metadata["input"] = permissionInputSummary(isRecord(metadata["input"]) ? metadata["input"] : {});
@@ -2707,6 +2824,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
   const { allowance } = normalizeWiring(options.wiring);
   const approvedCalls = /* @__PURE__ */ new Set();
   const forcedScopes = /* @__PURE__ */ new Map();
+  const wrapped = new AsyncLocalStorage2();
   const holdForced = (scope) => {
     forcedScopes.set(scope, (forcedScopes.get(scope) ?? 0) + 1);
   };
@@ -2726,7 +2844,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
       return;
     }
     const input = isRecord(event.metadata?.["input"]) ? event.metadata["input"] : {};
-    const decision = model.decision(matched, input);
+    const decision = wrapped.getStore() ?? model.decision(matched, input);
     if (decision.denied) {
       event.effect = "deny";
       event.message = decision.message ?? `${model.plugin} refuses ${matched.toolName}.`;
@@ -2738,23 +2856,25 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (matched.actionBacked) {
-      event.effect = "deny";
-      event.message = actionBackedMessage(model.plugin, row.tool, matched.explicitRoute, matched.plans);
-      return;
-    }
-    if (methodAllowanceCovers(currentMethodAllowance(), event)) {
+    if (!matched.actionBacked && methodAllowanceCovers(currentMethodAllowance(), {
+      plugin: model.plugin,
+      sessionID: event.sessionID,
+      agent: event.agent,
+      vendorClass: decision.effectiveClass,
+      vendorForced: decision.forced,
+      vendorSpending: matched.spending
+    })) {
       event.effect = "allow";
       return;
     }
     const scope = forcedScopeOf(event.sessionID, event.action, event.resources ?? RESOURCES);
     if (decision.forced || forcedScopes.has(scope)) {
       event.effect = "ask";
-      annotateForcedMetadata(event);
+      annotateForcedMetadata(event, matched.spending);
     }
   };
   const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
-  const wrap = async (call, action, input) => {
+  const wrap = async (call, action, input, spending) => {
     const scope = forcedScopeOf(call.sessionID, action, RESOURCES);
     holdForced(scope);
     try {
@@ -2763,7 +2883,11 @@ async function installMcpGuard(context, manifest, accounts, options) {
         ...call.agent === void 0 ? {} : { agent: call.agent },
         action,
         resources: [...RESOURCES],
-        metadata: { required: true, input: permissionInputSummary(isRecord(input) ? input : {}) },
+        metadata: {
+          required: true,
+          ...spending ? { cost: "price unknown" } : {},
+          input: permissionInputSummary(isRecord(input) ? input : {})
+        },
         ...call.messageID === void 0 || call.id === void 0 ? {} : { source: { type: "tool", messageID: call.messageID, id: call.id } }
       });
     } finally {
@@ -2787,7 +2911,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
             }
             if (!decision.forced) return original(input, call);
-            await wrap(call, action, input);
+            await wrapped.run(decision, () => wrap(call, action, input, matched.spending));
             const approvedCall = `call_${randomUUID3()}`;
             approvedCalls.add(approvedCall);
             try {
@@ -2977,17 +3101,33 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
     } else if (wiring.execution?.journal !== void 0) {
       journal = wiring.execution.journal;
     } else {
-      journal = openExecutionJournal({
-        path: wiring.execution?.path ?? defaultExecutionPath(name),
-        ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
-        ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
-        ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
-        ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
-        ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
-      });
-      ownsJournal = true;
+      const executionPath = wiring.execution?.path ?? defaultExecutionPath(name);
+      try {
+        journal = openExecutionJournal({
+          path: executionPath,
+          ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
+          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+          ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+          ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+          ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+          ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
+        });
+        if (wiring.execution?.recover !== false) journal.recover();
+        journal.prune();
+        ownsJournal = true;
+      } catch (openError) {
+        journal?.close();
+        journal = void 0;
+        const message = openError instanceof Error ? openError.message : String(openError);
+        const locked = /database is locked|SQLITE_BUSY/i.test(message);
+        journal = openUnavailableExecutionJournal(
+          executionPath,
+          locked ? "another OpenCode window is using it, try again" : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+          locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
+        );
+      }
     }
-    if (wiring.execution?.recover === true || ownsJournal && wiring.execution?.recover !== false) journal.recover();
+    if (wiring.execution?.recover === true && !ownsJournal) journal.recover();
   } catch (error) {
     closeJournal();
     await access.dispose().catch(() => void 0);

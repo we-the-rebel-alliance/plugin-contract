@@ -9,7 +9,11 @@ import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-NHKXIAD3.js";
+} from "./chunk-GQAGAMHA.js";
+import {
+  canonicalJson,
+  manifestHash
+} from "./chunk-5RTOD32Q.js";
 import {
   fromJSONSchema
 } from "./chunk-OM63PN5R.js";
@@ -21,7 +25,7 @@ import {
   costSchema,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-IUTMQEHY.js";
+} from "./chunk-O4IZCV2A.js";
 import {
   _enum,
   array,
@@ -67,49 +71,6 @@ import {
   TOOL_LIST_EVENTS,
   isSharePreview
 } from "./chunk-SMQB65C4.js";
-
-// src/manifest/canonical.ts
-import { createHash } from "node:crypto";
-function canonicalJson(value) {
-  return write(value, /* @__PURE__ */ new Set());
-}
-function write(value, seen) {
-  if (value === null) return "null";
-  switch (typeof value) {
-    case "string":
-      return JSON.stringify(value);
-    case "boolean":
-      return value ? "true" : "false";
-    case "number":
-      if (!Number.isFinite(value)) throw new Error("canonical JSON cannot represent a number that is not finite");
-      return Object.is(value, -0) ? "0" : JSON.stringify(value);
-    case "undefined":
-      return "null";
-    case "object":
-      break;
-    default:
-      throw new Error(`canonical JSON cannot represent a ${typeof value}`);
-  }
-  const object = value;
-  if (seen.has(object)) throw new Error("canonical JSON cannot represent a cycle");
-  seen.add(object);
-  try {
-    if (Array.isArray(value)) return `[${value.map((item) => write(item, seen)).join(",")}]`;
-    const record2 = value;
-    const entries = [];
-    for (const key of Object.keys(record2).sort()) {
-      const item = record2[key];
-      if (item === void 0) continue;
-      entries.push(`${JSON.stringify(key)}:${write(item, seen)}`);
-    }
-    return `{${entries.join(",")}}`;
-  } finally {
-    seen.delete(object);
-  }
-}
-function manifestHash(value) {
-  return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
-}
 
 // src/manifest/category.ts
 function resolveSourceCategory(source2) {
@@ -1144,8 +1105,6 @@ function consentHash(capabilities) {
 }
 
 export {
-  canonicalJson,
-  manifestHash,
   resolveSourceCategory,
   sourceCategoryOf,
   productOf,

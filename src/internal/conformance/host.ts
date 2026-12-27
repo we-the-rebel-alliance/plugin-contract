@@ -64,7 +64,7 @@ export function hostRuntimeProblem(nodeVersion: string = process.versions.node, 
   })
 }
 
-const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
+const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
 const UNPROVEN_PLAN_OPTIONS_PATTERN = /\bhas access read\b|\bno write roots are configured\b/i
 
 function isUnprovenCode(answer: { readonly ok: true } | { readonly ok: false; readonly code: string }): boolean {
@@ -248,6 +248,16 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     if (grantAliasApplies(manifest, aliases)) checks.push("T1.grant-alias")
     if ((options.realAccounts === true && manifest.accounts !== undefined && aliases.length >= 2) || (fixture !== undefined && effectChecks.includes("T1.accounts"))) checks.push("T1.accounts")
     if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims")
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    const stillAlive = await run.session([])
+    if (stillAlive === "") {
+      findings.push(
+        error("T1.worker-alive", `${manifest.plugin.name}'s conformance host worker stopped answering after the last check`, {
+          path: run.entry ?? "package.json",
+          fix: "Fix any delayed crash, unhandled rejection or exit triggered by the plugin after its methods answer.",
+        }),
+      )
+    }
     return { run, findings, unproven, checks }
   } finally {
     await run.close()
@@ -416,7 +426,15 @@ async function permissionFindings(
       options: { ...options, access: level },
     })
     try {
-      if (run.failure !== undefined) continue
+      if (run.failure !== undefined) {
+        findings.push(
+          error("T1.permissions", `${manifest.plugin.name} failed to start with access ${level}: ${run.failure}`, {
+            path: "capabilities.plugin",
+            fix: "Ensure plugin setup succeeds at every declared access level (`all`, `ask-changes`, `read-only`).",
+          }),
+        )
+        continue
+      }
       for (const agent of run.agents) {
         // An agent whose last catch-all rule is deny is narrowed by its own configuration, which a plugin must not
         // widen; the access rules cannot decide it. The primary agents are the ones the transform guards.

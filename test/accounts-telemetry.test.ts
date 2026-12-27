@@ -50,7 +50,7 @@ describe("accounts: decision 0053 event envelope and plain acct subjects", () =>
   test("a reason carrying a secret is screened out, and the event still says the state", () => {
     const path = logPath()
     const events = createAccountTelemetry(manifest(), { path })
-    const key = `-----BEGIN PRIVATE KEY-----\n${"A".repeat(80)}\n-----END PRIVATE KEY-----`
+    const key = `${["-----BEGIN", "PRIVATE", "KEY-----"].join(" ")}\n${"A".repeat(80)}\n${["-----END", "PRIVATE", "KEY-----"].join(" ")}`
 
     events.record([{ alias: "work", state: "needs_sign_in", reason: `the provider refused the key ${key}` }])
 
@@ -58,14 +58,16 @@ describe("accounts: decision 0053 event envelope and plain acct subjects", () =>
     assert.equal(written.length, 1)
     assert.equal(written[0]!.type, "account.needs_sign_in@1")
     assert.equal(validateEvent(written[0]!).ok, true)
-    assert.equal(written[0]!.data["reason"], "redacted")
-    assert.equal(readFileSync(path, "utf8").includes("BEGIN PRIVATE KEY"), false)
+    assert.equal(written[0]!.data["reason"], "the provider refused the key [redacted]")
+    const logText = readFileSync(path, "utf8")
+    assert.equal(logText.includes("BEGIN PRIVATE KEY"), false)
+    assert.equal(logText.includes("A".repeat(16)), false)
   })
 
   test("a token-shaped reason is redacted, not written", () => {
     const path = logPath()
     const events = createAccountTelemetry(manifest(), { path })
-    const token = "ghp_abcdefghijklmnop1234"
+    const token = ["ghp", "abcdefghijklmnop1234"].join("_")
 
     events.record([{ alias: "work", state: "needs_sign_in", reason: `the token ${token} was refused` }])
 

@@ -1,7 +1,7 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   validator
-} from "./chunk-6JM2FAUP.js";
+} from "./chunk-5RTOD32Q.js";
 import {
   _enum,
   array,

@@ -478,8 +478,10 @@ dispatch expired authority. The durable dispatched marker dominates contradictor
 begins the record is always `uncertain` and cannot be cleared or downgraded by a later failure option. Missing or
 expired receipts fail closed without dispatch; pruning preserves receipts referenced by active or uncertain records and
 never prunes an unresolved `uncertain` record by age, nor turns a failure into a retry. Stored failures are redacted
-before persistence, post-dispatch exceptions carry bounded sanitised reconciliation guidance with no provider error or
-retry instruction, a journal persistence throw after dispatch still yields that bounded reconciliation-only refusal and
+before persistence, post-dispatch contract refusals other than `UNAVAILABLE` return their screened and bounded code,
+reason and next step while `UNAVAILABLE` and unknown post-dispatch errors return the reconciliation sentence followed by
+the screened, bounded reason and `RECONCILIATION_NEXT` (the journal still records `uncertain` and never retries
+automatically), a journal persistence throw after dispatch still yields that bounded reconciliation-only refusal and
 preserves the dispatched marker for recovery, and status returns only bounded failure fields. Explicit revocation
 refuses before new direct dispatch or successful replay and during finalization. Opening an older journal migrates
 columns before indexes; legacy direct records without an operation id recover honestly and refuse matching new dispatch

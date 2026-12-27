@@ -777,7 +777,7 @@ export async function syntheticEffectFindings(
  * `effect: ask` reads must ask through the host permission gate even when classed read or a session rule says allow;
  * denial refuses with zero provider work and unchanged state; approval succeeds and leaves provider state unchanged.
  */
-const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
+const UNPROVEN_CODES = new Set(["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"])
 
 function isUnprovenCode(answer: { readonly ok: true } | { readonly ok: false; readonly code: string }): boolean {
   return !answer.ok && UNPROVEN_CODES.has(answer.code)

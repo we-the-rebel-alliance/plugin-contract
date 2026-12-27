@@ -1218,9 +1218,23 @@
               "usd_micros": 100
             }
           },
+          "measurement": {
+            "complete": true,
+            "calls": [
+              {
+                "id": "call-1",
+                "complete": true,
+                "usage": {
+                  "usd_micros": 100
+                }
+              }
+            ],
+            "usage": {
+              "usd_micros": 100
+            }
+          },
           "expect": {
-            "ok": false,
-            "code": "TOO_LARGE"
+            "ok": true
           }
         },
         {
@@ -1228,7 +1242,7 @@
           "now": 1800000000005,
           "expect": {
             "ok": true,
-            "state": "uncertain"
+            "state": "succeeded"
           }
         }
       ]

@@ -137,9 +137,9 @@ checks out full Git history, including the ordinary `refs/tags/v0.0.0-beta` reta
 the pinned v1 reader. It runs `npm run check`, checks the committed `dist/` and the release files, and creates the GitHub
 Release using `scripts/release.mjs`.
 
-No beta tag-triggered workflow builds or publishes from this repository. `scripts/stage-release.mjs` stages
-candidate payloads separately from an exact commit tree. The trusted release gate requires verification
-against the canonical sidecars. [Release](release.md) has the steps.
+Pushing a `v*` tag triggers `.github/workflows/release.yml` (using `scripts/release.mjs`). `scripts/stage-release.mjs` stages
+candidate payloads separately from an exact commit tree for the upcoming staged beta line and trusted release gate.
+[Release](release.md) has the steps.
 
 ## The same commands locally
 

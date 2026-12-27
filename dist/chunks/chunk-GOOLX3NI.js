@@ -2,7 +2,7 @@
 import {
   pick,
   pickProblemsForOutput
-} from "./chunk-KIO3SLK7.js";
+} from "./chunk-YQMWBMRH.js";
 import {
   UNMEASURED_USAGE_NEXT,
   beginReadPolicy,
@@ -15,37 +15,33 @@ import {
   readInputCollisionProblems,
   verifyCachedRead,
   verifyReadAt
-} from "./chunk-2IOQEGOW.js";
+} from "./chunk-AQ6ODI5Y.js";
 import {
   resolveSince
 } from "./chunk-UN4X4ZN6.js";
 import {
-  detailRules,
   methodAction,
   probeRules,
   sessionRules
-} from "./chunk-WMZYOEKG.js";
+} from "./chunk-OGOIHS7L.js";
 import {
   consentHash,
   findMethod,
   findSource,
   maxBytesOf
-} from "./chunk-OP7JG7YL.js";
+} from "./chunk-RUDZEFQM.js";
 import {
   DEFAULT_ALIAS
-} from "./chunk-MHTDP4YB.js";
+} from "./chunk-SQ47OYQ3.js";
 import {
   checkOutput,
   isOutputName
-} from "./chunk-NHKXIAD3.js";
+} from "./chunk-GQAGAMHA.js";
 import {
   PAGE,
   probeResultProblems,
   resultProblems
-} from "./chunk-IUTMQEHY.js";
-import {
-  canonicalScope
-} from "./chunk-FQVOPKL7.js";
+} from "./chunk-O4IZCV2A.js";
 
 // src/internal/account-input.ts
 function accountInput(installed, account) {
@@ -533,41 +529,20 @@ function detailFields(source, detailId, event) {
   }
   return problems.length === 0 ? { ok: true, value: fields } : { ok: false, problems };
 }
-async function readDetail(host, request) {
-  const { installed, grant } = request;
+async function readDetail(_host, request) {
+  const { installed } = request;
   const source = findSource(installed.manifest, request.source);
   if (!source) return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} declares no source ${request.source}`, "Check the source id.") };
   const paidRefusal = paidRouteRefusal(source, "detail reads");
   if (paidRefusal !== void 0) return { ok: false, failure: paidRefusal };
-  if (grant.disabled) return { ok: false, failure: failure("SOURCE_DISABLED", `${source.id} is turned off for ${grant.consumer}`, "Turn the source on again to read it.") };
-  if (grant.consumer !== request.consumer || grant.manifestHash !== installed.hash) {
-    return { ok: false, failure: failure("PERMISSION_DENIED", `the grant does not cover ${request.consumer}'s read of ${source.id} as installed`, "Ask the person to consent again.") };
-  }
-  if (request.event["account"] !== void 0 && request.event["account"] !== grant.account) {
-    return { ok: false, failure: failure("ACCOUNT_MISMATCH", "the event is another account's", "Read details only for events of the granted account.") };
-  }
-  const fields = detailFields(source, request.detail, request.event);
-  if (!fields.ok) return { ok: false, failure: failure("SCHEMA_VIOLATION", fields.problems.join("; "), "Read details only for events the source listed.") };
-  const detail = source.details.find((entry) => entry.id === request.detail);
-  const accounts = await statusAliases(host, installed);
-  if (!accounts.ok) return { ok: false, failure: accounts.failure };
-  const scope = grant.scope === void 0 ? {} : canonicalScope(grant.scope);
-  const called = await fencedCall(
-    host,
-    detailRules(source, request.detail, grant, accounts.value),
-    {
-      package: installed.package,
-      method: detail.method,
-      input: { ...accountInput(installed, grant.account), scope, fields: fields.value },
-      ...request.traceparent === void 0 ? {} : { traceparent: request.traceparent },
-      ...request.tracestate === void 0 ? {} : { tracestate: request.tracestate },
-      ...request.signal ? { signal: request.signal } : {}
-    },
-    `${request.consumer} reads ${request.detail}`
-  );
-  if (!called.ok) return called;
-  const problem = checkAnswer(source, grant.account, called.answer);
-  return problem ? { ok: false, failure: problem } : { ok: true, answer: called.answer };
+  return {
+    ok: false,
+    failure: failure(
+      "PERMISSION_DENIED",
+      `${source.id} detail reads are refused in this beta because readDetail does not yet verify policy authority`,
+      "Use the source's policy read path instead."
+    )
+  };
 }
 async function probe(host, request) {
   const source = findSource(request.installed.manifest, request.source);

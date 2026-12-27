@@ -1,7 +1,6 @@
 // @we-the-rebel-alliance/plugin-contract 0.0.0-beta.1. Built by scripts/build.mjs; do not edit.
 import {
   MANIFEST_SCHEMA,
-  canonicalJson,
   checkManifest,
   consentHash,
   consentProjection,
@@ -10,7 +9,6 @@ import {
   findMethod,
   findSource,
   identityServiceOf,
-  manifestHash,
   manifestProblems,
   maxBytesOf,
   methodAccounts,
@@ -18,11 +16,14 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-OP7JG7YL.js";
+} from "./chunks/chunk-RUDZEFQM.js";
 import "./chunks/chunk-MX5ICS2U.js";
 import "./chunks/chunk-LZWHDFBY.js";
-import "./chunks/chunk-NHKXIAD3.js";
-import "./chunks/chunk-6JM2FAUP.js";
+import "./chunks/chunk-GQAGAMHA.js";
+import {
+  canonicalJson,
+  manifestHash
+} from "./chunks/chunk-5RTOD32Q.js";
 import "./chunks/chunk-OM63PN5R.js";
 import {
   FORBIDDEN_URL_SCHEMES,
@@ -36,7 +37,7 @@ import {
   thumbnailUrlProblems,
   urlSchemeOf,
   urlSchemeProblem
-} from "./chunks/chunk-IUTMQEHY.js";
+} from "./chunks/chunk-O4IZCV2A.js";
 import "./chunks/chunk-P7A5IKOO.js";
 import {
   ACCOUNT_MECHANISMS,
@@ -74,7 +75,7 @@ import {
   hostInRange,
   isSharePreview
 } from "./chunks/chunk-SMQB65C4.js";
-import "./chunks/chunk-DYNIR5DG.js";
+import "./chunks/chunk-PHDEYVKM.js";
 import "./chunks/chunk-FQVOPKL7.js";
 import "./chunks/chunk-TYAMFMND.js";
 export {

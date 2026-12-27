@@ -189,6 +189,8 @@ export type ExecutionOk = {
 /** Options for the durable journal. `path` is required and may not be an in-memory database. */
 export interface ExecutionJournalOptions {
     readonly path: string;
+    /** Set the journal directory mode to 0700 even when the directory already exists (default paths and newly created directories). */
+    readonly hardenDir?: boolean | undefined;
     readonly now?: () => number;
     readonly workerId?: string;
     readonly planTtlMs?: number;
@@ -268,5 +270,5 @@ export interface ExecutionJournal {
     };
     close(): void;
 }
-/** Open the durable execution journal at `path`. Creates its parent directory and schema. */
+export declare function openUnavailableExecutionJournal(path: string, reason: string, next?: string): ExecutionJournal;
 export declare function openExecutionJournal(options: ExecutionJournalOptions): ExecutionJournal;

@@ -17,7 +17,7 @@
 import { evaluate, methodAction, type PermissionRule } from "../access.ts"
 import type { MethodEntry } from "./handlers.ts"
 import { refusal, RegisterError } from "./errors.ts"
-import { secretKinds } from "../internal/secrets.ts"
+import { boundedSecretKinds, SECRET_SCAN_LIMIT } from "../internal/secrets.ts"
 import { spendCostSummary } from "../internal/execution/cost.ts"
 
 /** The part of the plugin context the gate asserts through, and the pending asks it can reject on cancellation. */
@@ -80,11 +80,24 @@ export function callEffect(name: string, entry: MethodEntry, account: string, ru
 }
 
 const SUMMARY_KEYS = 8
-const SUMMARY_TEXT = 160
+const SUMMARY_TEXT = 600
+const CHANGES_ITEMS_MAX = 10
+const CHANGES_TOTAL_MAX = 2_400
+const REACHES_ITEMS_MAX = 20
+const QUESTION_SCAN_BUDGET = 16_384
 
-function summaryText(value: string): string {
-  const clean = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
-  if (secretKinds(clean).length > 0) return "[redacted]"
+interface ScanBudget {
+  remaining: number
+}
+
+function summaryText(value: string, budget: ScanBudget): string {
+  if (budget.remaining <= 0) return "[not shown]"
+  const all = value.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim()
+  const take = SECRET_SCAN_LIMIT
+  if (budget.remaining < Math.min(all.length, take)) return "[not shown]"
+  const clean = all.slice(0, take)
+  budget.remaining = Math.max(0, budget.remaining - clean.length)
+  if (boundedSecretKinds(clean, take).length > 0) return "[redacted]"
   return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}…`
 }
 
@@ -94,39 +107,97 @@ function safeKey(key: string): string {
   return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64)
 }
 
-function sanitizeNested(value: unknown, depth: number): unknown {
-  if (typeof value === "string") return summaryText(value)
+function sanitizeNested(value: unknown, depth: number, budget: ScanBudget): unknown {
+  if (typeof value === "string") return summaryText(value, budget)
   if (typeof value === "number") return Number.isFinite(value) ? value : "[redacted]"
   if (typeof value === "boolean" || value === null) return value
   if (depth >= 3) return "[bounded]"
-  if (Array.isArray(value)) return value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1))
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, 4).map((item) => sanitizeNested(item, depth + 1, budget))
+    if (value.length > 4) kept.push(`… and ${value.length - 4} more`)
+    return kept
+  }
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {}
     let count = 0
+    let omitted = 0
     for (const [key, held] of Object.entries(value as Record<string, unknown>)) {
-      if (count >= 6) break
       if (key === "__proto__" || key === "constructor" || key === "prototype" || held === undefined) continue
       const clean = safeKey(key)
       if (clean === "") continue
-      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1)
+      if (count >= 6) {
+        omitted += 1
+        continue
+      }
+      out[clean] = SENSITIVE_KEY.test(key) ? "[redacted]" : sanitizeNested(held, depth + 1, budget)
       count += 1
     }
+    if (omitted > 0) out["more"] = `and ${omitted} more`
     return out
   }
   return "[unbounded]"
 }
 
-function summaryValue(value: unknown): unknown {
-  const safe = sanitizeNested(value, 0)
+function summaryValue(value: unknown, budget: ScanBudget, maxText = SUMMARY_TEXT): unknown {
+  const safe = sanitizeNested(value, 0, budget)
   if (typeof safe === "string" || typeof safe === "number" || typeof safe === "boolean" || safe === null) return safe
   try {
     const text = JSON.stringify(safe)
     if (text === undefined) return "[unbounded]"
-    if (secretKinds(text).length > 0) return "[redacted]"
-    return text.length <= SUMMARY_TEXT ? text : `${text.slice(0, SUMMARY_TEXT - 1)}…`
+    if (budget.remaining <= 0) return "[not shown]"
+    const take = SECRET_SCAN_LIMIT
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]"
+    const slice = text.length <= take ? text : text.slice(0, take)
+    budget.remaining = Math.max(0, budget.remaining - slice.length)
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]"
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}…`
   } catch {
     return "[unbounded]"
   }
+}
+
+function finalizeArraySummary(kept: readonly string[], budget: ScanBudget, maxText: number): unknown {
+  try {
+    const text = JSON.stringify(kept)
+    if (text === undefined) return "[unbounded]"
+    if (budget.remaining <= 0) return "[not shown]"
+    const take = SECRET_SCAN_LIMIT
+    if (budget.remaining < Math.min(text.length, take)) return "[not shown]"
+    const slice = text.length <= take ? text : text.slice(0, take)
+    budget.remaining = Math.max(0, budget.remaining - slice.length)
+    if (boundedSecretKinds(slice, take).length > 0) return "[redacted]"
+    return text.length <= maxText ? text : `${text.slice(0, maxText - 1)}…`
+  } catch {
+    return "[unbounded]"
+  }
+}
+
+function summarizeChanges(changes: readonly unknown[], budget: ScanBudget): unknown {
+  const kept: string[] = []
+  let total = 0
+  for (let index = 0; index < changes.length; index += 1) {
+    if (kept.length >= CHANGES_ITEMS_MAX) break
+    const raw = typeof changes[index] === "string" ? (changes[index] as string) : JSON.stringify(changes[index]) ?? String(changes[index])
+    const line = summaryText(raw, budget)
+    if (kept.length > 0 && total + line.length > CHANGES_TOTAL_MAX) break
+    kept.push(line)
+    total += line.length
+  }
+  const omitted = changes.length - kept.length
+  if (omitted > 0) kept.push(`… and ${omitted} more`)
+  return finalizeArraySummary(kept, budget, CHANGES_TOTAL_MAX)
+}
+
+function summarizeReaches(reaches: unknown, budget: ScanBudget): unknown {
+  if (!Array.isArray(reaches)) return summaryValue(reaches, budget, CHANGES_TOTAL_MAX)
+  const kept = reaches.slice(0, REACHES_ITEMS_MAX).map((item) => {
+    if (typeof item === "string") return summaryText(item, budget)
+    const safe = sanitizeNested(item, 1, budget)
+    return typeof safe === "string" ? safe : JSON.stringify(safe)
+  })
+  const omitted = reaches.length - kept.length
+  if (omitted > 0) kept.push(`… and ${omitted} more`)
+  return finalizeArraySummary(kept, budget, SECRET_SCAN_LIMIT)
 }
 
 /** A concise, redacted and bounded summary of the fields that say what will change in a forced question. */
@@ -135,28 +206,41 @@ export function permissionInputSummary(
   options: { readonly account?: string | undefined; readonly plan?: unknown } = {},
 ): Readonly<Record<string, unknown>> {
   const summary: Record<string, unknown> = {}
+  const budget: ScanBudget = { remaining: QUESTION_SCAN_BUDGET }
+  let omitted = 0
   const add = (key: string, value: unknown) => {
-    if (Object.keys(summary).length >= SUMMARY_KEYS) return
     if (key === "__proto__" || key === "constructor" || key === "prototype") return
     const cleanKey = safeKey(key)
+    if (Object.keys(summary).length >= SUMMARY_KEYS) {
+      omitted += 1
+      return
+    }
     if (cleanKey === "" || SENSITIVE_KEY.test(cleanKey)) {
       summary[cleanKey === "" ? "field" : cleanKey] = "[redacted]"
       return
     }
-    summary[cleanKey] = summaryValue(value)
+    summary[cleanKey] = summaryValue(value, budget)
+  }
+  const addReserved = (key: string, value: unknown) => {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") return
+    const cleanKey = safeKey(key)
+    summary[cleanKey === "" ? "field" : cleanKey] = SENSITIVE_KEY.test(cleanKey) ? "[redacted]" : summaryValue(value, budget)
   }
   if (options.account !== undefined) add("account", options.account)
   for (const [key, value] of Object.entries(input)) {
-    if (key === "account" || key === "intent" || value === undefined) continue
+    if ((key === "account" && options.account !== undefined) || value === undefined) continue
     add(key, value)
   }
   if (options.plan !== undefined && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
     const plan = options.plan as Record<string, unknown>
     const cost = plan["cost"]
-    if (cost !== undefined) add("cost", spendCostSummary(cost) ?? cost)
+    if (cost !== undefined) addReserved("cost", spendCostSummary(cost) ?? cost)
+    const reaches = plan["reaches"]
+    if (reaches !== undefined) summary["reaches"] = summarizeReaches(reaches, budget)
     const changes = plan["changes"]
-    if (Array.isArray(changes) && changes.length > 0) add("changes", changes.slice(0, 3))
+    if (Array.isArray(changes) && changes.length > 0) summary["changes"] = summarizeChanges(changes, budget)
   }
+  if (omitted > 0) summary["more"] = `and ${omitted} more`
   return summary
 }
 

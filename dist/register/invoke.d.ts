@@ -134,6 +134,10 @@ export declare function resolveHostExecutionGrant(environment: CallEnvironment, 
 }): Promise<ResolvedExecutionAuthority>;
 export declare function prepareCall(environment: CallEnvironment, entry: MethodEntry, raw: unknown, authorization: CallAuthorization, forceExecutionBinding?: boolean): Promise<PreparedCall>;
 export declare function checkedOutput(entry: MethodEntry, value: unknown): unknown;
+export declare function postDispatchFailure(entry: MethodEntry, error?: unknown, secret?: string | undefined, completed?: {
+    readonly code: string;
+    readonly what: string;
+}): Refusal;
 export interface ExecuteResult {
     readonly value: unknown;
     readonly replayed: boolean;
@@ -141,7 +145,9 @@ export interface ExecuteResult {
     readonly statusHandle?: string | undefined;
 }
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
-export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken">, bus: BusReader, hostPrincipal: HostPrincipal | undefined, authorization: CallAuthorization, grantClaims?: GrantClaims | undefined): Promise<ExecuteResult>;
+export declare function execute(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, call: Omit<MethodCall, "account" | "plan" | "bus" | "unguardedAgents" | "principal" | "credential" | "resourceToken" | "connectorToken">, bus: BusReader, hostPrincipal: HostPrincipal | undefined, authorization: CallAuthorization, grantClaims?: GrantClaims | undefined, options?: {
+    readonly asked?: boolean | undefined;
+}): Promise<ExecuteResult>;
 /** The door's call context from an OpenCode tool context and resolved CallTrace. */
 export declare function toolCall(context: {
     readonly sessionID: string;

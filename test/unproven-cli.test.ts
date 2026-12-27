@@ -40,7 +40,7 @@ function stubRun(handlers: {
 }
 
 describe("unproven CLI probes versus hard errors", () => {
-  for (const code of ["UNAVAILABLE", "INPUT_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"] as const) {
+  for (const code of ["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"] as const) {
     test(`without a fixture, ${code} produces warnings and unproven entries (ok: true); with a fixture, it is an error`, async () => {
       const run = stubRun({
         call: async (method, input) => {

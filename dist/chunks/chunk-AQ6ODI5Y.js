@@ -6,10 +6,7 @@ import {
 import {
   SHORTFALL_FIXES,
   redactReason
-} from "./chunk-GCLAVPQO.js";
-import {
-  canonicalJson
-} from "./chunk-OP7JG7YL.js";
+} from "./chunk-WX6AOJA4.js";
 import {
   hashProblem,
   isPlainObject,
@@ -17,12 +14,15 @@ import {
   textProblem
 } from "./chunk-LZWHDFBY.js";
 import {
+  canonicalJson
+} from "./chunk-5RTOD32Q.js";
+import {
   ERROR_CODES,
   amountMicros,
   costProblems,
   errorCodeOf,
   usageMicros
-} from "./chunk-IUTMQEHY.js";
+} from "./chunk-O4IZCV2A.js";
 import {
   MAX_BYTES_LIMIT
 } from "./chunk-SMQB65C4.js";
