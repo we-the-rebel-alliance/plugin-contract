@@ -26,6 +26,7 @@
  * refuses it, and `all` or `ask-changes` forces a fresh question for every call. A declared `mcp:<tool>` or `mcp:*`
  * row keeps its own class and effect, and a declared `mcp:*` row with `effect: "deny"` refuses every undeclared tool.
  */
+import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import type { AccountProfile } from "../accounts.ts"
 import { normalizeToolName, serverOf, toolAction, type AccessLevel } from "../access.ts"
@@ -560,6 +561,7 @@ export async function installMcpGuard(
   const { allowance } = normalizeWiring(options.wiring)
   const approvedCalls = new Set<string>()
   const forcedScopes = new Map<string, number>()
+  const wrapped = new AsyncLocalStorage<CallDecision>()
 
   const holdForced = (scope: string): void => {
     forcedScopes.set(scope, (forcedScopes.get(scope) ?? 0) + 1)
@@ -581,7 +583,7 @@ export async function installMcpGuard(
       return
     }
     const input = isRecord(event.metadata?.["input"]) ? event.metadata["input"] : {}
-    const decision = model.decision(matched, input)
+    const decision = wrapped.getStore() ?? model.decision(matched, input)
     if (decision.denied) {
       event.effect = "deny"
       event.message = decision.message ?? `${model.plugin} refuses ${matched.toolName}.`
@@ -658,7 +660,7 @@ export async function installMcpGuard(
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`)
             }
             if (!decision.forced) return original(input, call)
-            await wrap(call, action, input)
+            await wrapped.run(decision, () => wrap(call, action, input))
             const approvedCall = `call_${randomUUID()}`
             approvedCalls.add(approvedCall)
             try {

@@ -710,8 +710,8 @@ function hardenJournalPermissions(path, hardenDir) {
     }
   }
 }
-function openUnavailableExecutionJournal(path, reason) {
-  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, "Fix or remove the damaged journal path and restart OpenCode.");
+function openUnavailableExecutionJournal(path, reason, next = "Fix or remove the damaged journal path and restart OpenCode.") {
+  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, next);
   return {
     path,
     workerId: "unavailable",
@@ -742,6 +742,14 @@ function openUnavailableExecutionJournal(path, reason) {
     }
   };
 }
+var LOCK_RETRY_DELAYS_MS = [50, 100, 200, 400, 800];
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function isDatabaseLocked(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /database is locked|SQLITE_BUSY/i.test(message);
+}
 function openExecutionJournal(options) {
   const path = options.path;
   if (typeof path !== "string" || path.trim() === "") {
@@ -755,11 +763,28 @@ function openExecutionJournal(options) {
   mkdirSync(dir, { recursive: true, mode: 448 });
   const hardenDir = createdDir || options.hardenDir === true;
   hardenJournalPermissions(path, hardenDir);
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA synchronous = FULL");
-  db.exec(SCHEMA);
+  let db;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      db = new DatabaseSync(path);
+      db.exec("PRAGMA busy_timeout = 5000");
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA synchronous = FULL");
+      db.exec(SCHEMA);
+      break;
+    } catch (error) {
+      try {
+        db?.close();
+      } catch {
+      }
+      db = void 0;
+      if (isDatabaseLocked(error) && attempt < LOCK_RETRY_DELAYS_MS.length) {
+        sleepSync(LOCK_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      throw error;
+    }
+  }
   hardenJournalPermissions(path, hardenDir);
   const columns = new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
   for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {

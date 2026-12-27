@@ -16459,8 +16459,8 @@ function hardenJournalPermissions(path, hardenDir) {
     }
   }
 }
-function openUnavailableExecutionJournal(path, reason) {
-  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, "Fix or remove the damaged journal path and restart OpenCode.");
+function openUnavailableExecutionJournal(path, reason, next = "Fix or remove the damaged journal path and restart OpenCode.") {
+  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, next);
   return {
     path,
     workerId: "unavailable",
@@ -16491,6 +16491,13 @@ function openUnavailableExecutionJournal(path, reason) {
     }
   };
 }
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function isDatabaseLocked(error2) {
+  const message = error2 instanceof Error ? error2.message : String(error2);
+  return /database is locked|SQLITE_BUSY/i.test(message);
+}
 function openExecutionJournal(options) {
   const path = options.path;
   if (typeof path !== "string" || path.trim() === "") {
@@ -16504,11 +16511,28 @@ function openExecutionJournal(options) {
   mkdirSync2(dir, { recursive: true, mode: 448 });
   const hardenDir = createdDir || options.hardenDir === true;
   hardenJournalPermissions(path, hardenDir);
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA synchronous = FULL");
-  db.exec(SCHEMA);
+  let db;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      db = new DatabaseSync(path);
+      db.exec("PRAGMA busy_timeout = 5000");
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA synchronous = FULL");
+      db.exec(SCHEMA);
+      break;
+    } catch (error2) {
+      try {
+        db?.close();
+      } catch {
+      }
+      db = void 0;
+      if (isDatabaseLocked(error2) && attempt < LOCK_RETRY_DELAYS_MS.length) {
+        sleepSync(LOCK_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      throw error2;
+    }
+  }
   hardenJournalPermissions(path, hardenDir);
   const columns = new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
   for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {
@@ -17287,7 +17311,7 @@ function openExecutionJournal(options) {
   };
   return journal;
 }
-var PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA;
+var PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, LOCK_RETRY_DELAYS_MS;
 var init_journal = __esm({
   "src/internal/execution/journal.ts"() {
     "use strict";
@@ -17362,6 +17386,7 @@ CREATE TABLE IF NOT EXISTS grant_uses (
   expires_at INTEGER NOT NULL
 );
 `;
+    LOCK_RETRY_DELAYS_MS = [50, 100, 200, 400, 800];
   }
 });
 
@@ -19190,10 +19215,13 @@ function callEffect(name, entry, account, rules) {
 function summaryText(value, budget) {
   if (budget.remaining <= 0) return "[not shown]";
   const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
-  const clean = value.trimStart().slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const trimmed = value.trimStart();
+  const hadMore = trimmed.length > take && trimmed.slice(take).trim().length > 0;
+  const clean = trimmed.slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   budget.remaining = Math.max(0, budget.remaining - clean.length);
   if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
-  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+  if (clean.length > SUMMARY_TEXT) return `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+  return hadMore ? `${clean}\u2026` : clean;
 }
 function safeKey(key) {
   return key.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
@@ -19308,7 +19336,7 @@ function permissionInputSummary(input, options = {}) {
   };
   if (options.account !== void 0) add("account", options.account);
   for (const [key, value] of Object.entries(input)) {
-    if (key === "account" || key === "intent" || value === void 0) continue;
+    if (key === "account" && options.account !== void 0 || value === void 0) continue;
     add(key, value);
   }
   if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
@@ -21568,6 +21596,7 @@ var init_tools = __esm({
 });
 
 // src/register/mcp-guard.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID as randomUUID6 } from "node:crypto";
 function forcedScopeOf(sessionID, action2, resources = RESOURCES) {
   return `${sessionID ?? ""}\0${action2}\0${[...resources].sort().join("\0")}`;
@@ -21870,6 +21899,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
   const { allowance } = normalizeWiring(options.wiring);
   const approvedCalls = /* @__PURE__ */ new Set();
   const forcedScopes = /* @__PURE__ */ new Map();
+  const wrapped = new AsyncLocalStorage2();
   const holdForced = (scope2) => {
     forcedScopes.set(scope2, (forcedScopes.get(scope2) ?? 0) + 1);
   };
@@ -21889,7 +21919,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
       return;
     }
     const input = isRecord2(event.metadata?.["input"]) ? event.metadata["input"] : {};
-    const decision = model.decision(matched, input);
+    const decision = wrapped.getStore() ?? model.decision(matched, input);
     if (decision.denied) {
       event.effect = "deny";
       event.message = decision.message ?? `${model.plugin} refuses ${matched.toolName}.`;
@@ -21957,7 +21987,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
             }
             if (!decision.forced) return original(input, call);
-            await wrap(call, action2, input);
+            await wrapped.run(decision, () => wrap(call, action2, input));
             const approvedCall = `call_${randomUUID6()}`;
             approvedCalls.add(approvedCall);
             try {
@@ -22159,14 +22189,22 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
           ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
           ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
         });
+        if (wiring.execution?.recover !== false) journal.recover();
+        journal.prune();
         ownsJournal = true;
       } catch (openError) {
+        journal?.close();
+        journal = void 0;
         const message = openError instanceof Error ? openError.message : String(openError);
-        journal = openUnavailableExecutionJournal(executionPath, message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160));
+        const locked = /database is locked|SQLITE_BUSY/i.test(message);
+        journal = openUnavailableExecutionJournal(
+          executionPath,
+          locked ? "another OpenCode window is using it, try again" : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+          locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
+        );
       }
     }
-    if (wiring.execution?.recover === true || ownsJournal && wiring.execution?.recover !== false) journal.recover();
-    if (ownsJournal) journal.prune();
+    if (wiring.execution?.recover === true && !ownsJournal) journal.recover();
   } catch (error2) {
     closeJournal();
     await access.dispose().catch(() => void 0);

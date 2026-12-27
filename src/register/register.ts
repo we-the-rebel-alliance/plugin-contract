@@ -290,14 +290,26 @@ async function registerWithCapability(
           ...(wiring.execution?.tombstoneMs === undefined ? {} : { tombstoneMs: wiring.execution.tombstoneMs }),
           ...(wiring.execution?.workerId === undefined ? {} : { workerId: wiring.execution.workerId }),
         })
+        if (wiring.execution?.recover !== false) journal.recover()
+        journal.prune()
         ownsJournal = true
       } catch (openError) {
+        journal?.close()
+        journal = undefined
         const message = openError instanceof Error ? openError.message : String(openError)
-        journal = openUnavailableExecutionJournal(executionPath, message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160))
+        const locked = /database is locked|SQLITE_BUSY/i.test(message)
+        journal = openUnavailableExecutionJournal(
+          executionPath,
+          locked
+            ? "another OpenCode window is using it, try again"
+            : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+          locked
+            ? "Close or wait for the other OpenCode window and try again."
+            : "Fix or remove the damaged journal path and restart OpenCode.",
+        )
       }
     }
-    if (wiring.execution?.recover === true || (ownsJournal && wiring.execution?.recover !== false)) journal.recover()
-    if (ownsJournal) journal.prune()
+    if (wiring.execution?.recover === true && !ownsJournal) journal.recover()
   } catch (error) {
     closeJournal()
     await access.dispose().catch(() => undefined)

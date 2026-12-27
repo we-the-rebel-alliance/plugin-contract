@@ -10,7 +10,7 @@ import {
   measureHostExecution,
   openExecutionJournal,
   openUnavailableExecutionJournal
-} from "./chunks/chunk-KXJLADOC.js";
+} from "./chunks/chunk-TNXNIQBG.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -235,10 +235,13 @@ var QUESTION_SCAN_BUDGET = 16384;
 function summaryText(value, budget) {
   if (budget.remaining <= 0) return "[not shown]";
   const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining);
-  const clean = value.trimStart().slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const trimmed = value.trimStart();
+  const hadMore = trimmed.length > take && trimmed.slice(take).trim().length > 0;
+  const clean = trimmed.slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   budget.remaining = Math.max(0, budget.remaining - clean.length);
   if (boundedSecretKinds(clean, take).length > 0) return "[redacted]";
-  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+  if (clean.length > SUMMARY_TEXT) return `${clean.slice(0, SUMMARY_TEXT - 1)}\u2026`;
+  return hadMore ? `${clean}\u2026` : clean;
 }
 var SENSITIVE_KEY = /secret|token|password|credential/i;
 function safeKey(key) {
@@ -354,7 +357,7 @@ function permissionInputSummary(input, options = {}) {
   };
   if (options.account !== void 0) add("account", options.account);
   for (const [key, value] of Object.entries(input)) {
-    if (key === "account" || key === "intent" || value === void 0) continue;
+    if (key === "account" && options.account !== void 0 || value === void 0) continue;
     add(key, value);
   }
   if (options.plan !== void 0 && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {
@@ -2513,6 +2516,7 @@ async function installTools(context, environment, bus) {
 }
 
 // src/register/mcp-guard.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID as randomUUID3 } from "node:crypto";
 var STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
 var RESOURCES = ["*"];
@@ -2823,6 +2827,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
   const { allowance } = normalizeWiring(options.wiring);
   const approvedCalls = /* @__PURE__ */ new Set();
   const forcedScopes = /* @__PURE__ */ new Map();
+  const wrapped = new AsyncLocalStorage2();
   const holdForced = (scope) => {
     forcedScopes.set(scope, (forcedScopes.get(scope) ?? 0) + 1);
   };
@@ -2842,7 +2847,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
       return;
     }
     const input = isRecord(event.metadata?.["input"]) ? event.metadata["input"] : {};
-    const decision = model.decision(matched, input);
+    const decision = wrapped.getStore() ?? model.decision(matched, input);
     if (decision.denied) {
       event.effect = "deny";
       event.message = decision.message ?? `${model.plugin} refuses ${matched.toolName}.`;
@@ -2910,7 +2915,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
             }
             if (!decision.forced) return original(input, call);
-            await wrap(call, action, input);
+            await wrapped.run(decision, () => wrap(call, action, input));
             const approvedCall = `call_${randomUUID3()}`;
             approvedCalls.add(approvedCall);
             try {
@@ -3111,14 +3116,22 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
           ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
           ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
         });
+        if (wiring.execution?.recover !== false) journal.recover();
+        journal.prune();
         ownsJournal = true;
       } catch (openError) {
+        journal?.close();
+        journal = void 0;
         const message = openError instanceof Error ? openError.message : String(openError);
-        journal = openUnavailableExecutionJournal(executionPath, message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160));
+        const locked = /database is locked|SQLITE_BUSY/i.test(message);
+        journal = openUnavailableExecutionJournal(
+          executionPath,
+          locked ? "another OpenCode window is using it, try again" : message.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+          locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
+        );
       }
     }
-    if (wiring.execution?.recover === true || ownsJournal && wiring.execution?.recover !== false) journal.recover();
-    if (ownsJournal) journal.prune();
+    if (wiring.execution?.recover === true && !ownsJournal) journal.recover();
   } catch (error) {
     closeJournal();
     await access.dispose().catch(() => void 0);

@@ -93,10 +93,13 @@ interface ScanBudget {
 function summaryText(value: string, budget: ScanBudget): string {
   if (budget.remaining <= 0) return "[not shown]"
   const take = Math.min(SECRET_SCAN_LIMIT, budget.remaining)
-  const clean = value.trimStart().slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
+  const trimmed = value.trimStart()
+  const hadMore = trimmed.length > take && trimmed.slice(take).trim().length > 0
+  const clean = trimmed.slice(0, take).replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
   budget.remaining = Math.max(0, budget.remaining - clean.length)
   if (boundedSecretKinds(clean, take).length > 0) return "[redacted]"
-  return clean.length <= SUMMARY_TEXT ? clean : `${clean.slice(0, SUMMARY_TEXT - 1)}…`
+  if (clean.length > SUMMARY_TEXT) return `${clean.slice(0, SUMMARY_TEXT - 1)}…`
+  return hadMore ? `${clean}…` : clean
 }
 
 const SENSITIVE_KEY = /secret|token|password|credential/i
@@ -224,7 +227,7 @@ export function permissionInputSummary(
   }
   if (options.account !== undefined) add("account", options.account)
   for (const [key, value] of Object.entries(input)) {
-    if (key === "account" || key === "intent" || value === undefined) continue
+    if ((key === "account" && options.account !== undefined) || value === undefined) continue
     add(key, value)
   }
   if (options.plan !== undefined && typeof options.plan === "object" && options.plan !== null && !Array.isArray(options.plan)) {

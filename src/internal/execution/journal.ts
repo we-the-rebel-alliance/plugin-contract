@@ -941,8 +941,12 @@ function hardenJournalPermissions(path: string, hardenDir: boolean): void {
   }
 }
 
-export function openUnavailableExecutionJournal(path: string, reason: string): ExecutionJournal {
-  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, "Fix or remove the damaged journal path and restart OpenCode.")
+export function openUnavailableExecutionJournal(
+  path: string,
+  reason: string,
+  next = "Fix or remove the damaged journal path and restart OpenCode.",
+): ExecutionJournal {
+  const unavailable = () => refuse("UNAVAILABLE", `the execution journal could not be opened: ${reason}`, next)
   return {
     path,
     workerId: "unavailable",
@@ -972,6 +976,17 @@ export function openUnavailableExecutionJournal(path: string, reason: string): E
   }
 }
 
+const LOCK_RETRY_DELAYS_MS = [50, 100, 200, 400, 800] as const
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function isDatabaseLocked(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /database is locked|SQLITE_BUSY/i.test(message)
+}
+
 export function openExecutionJournal(options: ExecutionJournalOptions): ExecutionJournal {
   const path = options.path
   if (typeof path !== "string" || path.trim() === "") {
@@ -985,11 +1000,29 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const hardenDir = createdDir || options.hardenDir === true
   hardenJournalPermissions(path, hardenDir)
-  const db = new DatabaseSync(path)
-  db.exec("PRAGMA busy_timeout = 5000")
-  db.exec("PRAGMA journal_mode = WAL")
-  db.exec("PRAGMA synchronous = FULL")
-  db.exec(SCHEMA)
+  let db: DatabaseSync | undefined
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      db = new DatabaseSync(path)
+      db.exec("PRAGMA busy_timeout = 5000")
+      db.exec("PRAGMA journal_mode = WAL")
+      db.exec("PRAGMA synchronous = FULL")
+      db.exec(SCHEMA)
+      break
+    } catch (error) {
+      try {
+        db?.close()
+      } catch {
+        // ignore close error during retry/failure
+      }
+      db = undefined
+      if (isDatabaseLocked(error) && attempt < LOCK_RETRY_DELAYS_MS.length) {
+        sleepSync(LOCK_RETRY_DELAYS_MS[attempt]!)
+        continue
+      }
+      throw error
+    }
+  }
   hardenJournalPermissions(path, hardenDir)
   const columns = new Set((db.prepare("PRAGMA table_info(executions)").all() as unknown as { readonly name: string }[]).map((column) => column.name))
   for (const column of ["actor_expires_at", "credential_expires_at", "authority_expires_at", "max_cost_usd_micros", "cost_bound_micros"]) {

@@ -411,4 +411,103 @@ describe("bounded scans, validator limits and redaction", () => {
     assert.equal(unknown.what, "send_note was dispatched, but its outcome could not be confirmed: socket closed mid-write")
     assert.match(unknown.next, /Do not retry automatically/)
   })
+
+  test("wrapped MCP guard decision overrides shortened metadata summary, locked journal has distinct message, and trailing text/account/intent are preserved", async () => {
+    const raw = manifest((value) => {
+      value.plugin.name = "fullinput"
+      value.sources = []
+      value.events = {}
+      value.actions = []
+      value.methods = {
+        status: { class: "read", accounts: "none" },
+        "mcp:flex": { class: "read", accounts: "none" },
+      }
+      delete value.accounts
+      delete value.options.properties.accounts
+    })
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true)
+    if (!checked.ok) return
+    let evaluateHook: ((event: McpPermissionEvaluation) => void | Promise<void>) | undefined
+    let wrappedExecute: ((input: unknown, call: Record<string, unknown>) => Promise<unknown>) | undefined
+    let seenEffect: string | undefined
+    const guard = await installMcpGuard(
+      {
+        permission: {
+          async assert(req) {
+            const event: McpPermissionEvaluation = {
+              sessionID: req.sessionID,
+              agent: req.agent,
+              action: req.action,
+              resources: req.resources,
+              effect: "allow",
+              metadata: { ...(req.metadata ?? {}) },
+            }
+            await evaluateHook?.(event)
+            seenEffect = event.effect
+          },
+          async hook(_name, cb) {
+            evaluateHook = cb
+            return { async dispose() {} }
+          },
+        },
+        tool: {
+          async transform(cb) {
+            const entry = {
+              id: "fullinput_flex",
+              options: {},
+              execute: async () => ({ ok: true }),
+            }
+            cb({
+              list: () => [entry],
+              update: (_id: string, fn: (tool: typeof entry) => void) => {
+                fn(entry)
+                wrappedExecute = entry.execute as typeof wrappedExecute
+              },
+            })
+            return { async dispose() {} }
+          },
+        },
+      },
+      checked.value,
+      [],
+      {
+        accessLevel: "all",
+        localMachine: false,
+        classifyMcpCall: (_name, input) => {
+          const rec = input as { nested?: { mode?: string } }
+          return rec.nested?.mode === "delete" ? "delete" : "read"
+        },
+      },
+    )
+    try {
+      for (const door of ["tool", "codemode", "rpc"] as const) {
+        seenEffect = undefined
+        await runWithMethodAllowance(
+          { plugin: "fullinput", method: "status", methodClass: "read", asked: false, sessionID: "s1", agent: "build", messageID: "m1" },
+          () => wrappedExecute!({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, nested: { mode: "delete" } }, { sessionID: "s1", agent: "build", messageID: "m1", id: `c_${door}`, codemode: door === "codemode" }),
+        )
+        assert.equal(seenEffect, "ask", `${door}: full-input delete classification must ask even inside read scope`)
+      }
+    } finally {
+      await guard.dispose()
+    }
+
+    const lockedStub = openUnavailableExecutionJournal(
+      "/tmp/locked.sqlite",
+      "another OpenCode window is using it, try again",
+      "Close or wait for the other OpenCode window and try again.",
+    )
+    const lockedRes = lockedStub.recordPlan({} as never)
+    assert.equal(lockedRes.ok, false)
+    if (!lockedRes.ok) {
+      assert.match(lockedRes.what, /another OpenCode window is using it/)
+      assert.equal(/damaged/i.test(lockedRes.next), false)
+    }
+
+    const spacesSummary = permissionInputSummary({ body: `Lunch at 12?${" ".repeat(4_200)}later`, account: "acct-1", intent: "send-now" })
+    assert.equal(spacesSummary["body"], "Lunch at 12?…")
+    assert.equal(spacesSummary["account"], "acct-1")
+    assert.equal(spacesSummary["intent"], "send-now")
+  })
 })

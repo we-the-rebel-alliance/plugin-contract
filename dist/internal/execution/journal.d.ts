@@ -270,5 +270,5 @@ export interface ExecutionJournal {
     };
     close(): void;
 }
-export declare function openUnavailableExecutionJournal(path: string, reason: string): ExecutionJournal;
+export declare function openUnavailableExecutionJournal(path: string, reason: string, next?: string): ExecutionJournal;
 export declare function openExecutionJournal(options: ExecutionJournalOptions): ExecutionJournal;
