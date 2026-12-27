@@ -976,12 +976,12 @@ describe("connectorToken(kind)", () => {
     store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = Object.freeze({
       connectorToken: async (kind: string, opts?: unknown) => {
         calls.push({ kind, opts })
-        return { accessToken: tok1, expiresAt: 1_900_000_600, orgId: "org_prosus", scope: "channels:read" }
+        return { accessToken: tok1, expiresAt: 1_900_000_600, orgId: "org_example", scope: "channels:read" }
       },
     })
     try {
       const ok = await connectorToken("slack", {
-        orgId: "org_prosus",
+        orgId: "org_example",
         scope: "channels:read",
         account: "corp",
         sessionID: "ses_1",
@@ -994,14 +994,14 @@ describe("connectorToken(kind)", () => {
         assert.equal(ok.value.tokenType, "Bearer")
         assert.equal(ok.value.kind, "slack")
         assert.equal(ok.value.source, "host")
-        assert.equal(ok.value.orgId, "org_prosus")
+        assert.equal(ok.value.orgId, "org_example")
         assert.equal(ok.value.scope, "channels:read")
         assert.equal(ok.value.expiresAt, 1_900_000_600)
         assert.equal(typeof ok.value.expiresIn, "number")
       }
       assert.equal(calls[0]?.kind, "slack")
       assert.deepEqual(calls[0]?.opts, {
-        orgId: "org_prosus",
+        orgId: "org_example",
         scope: "channels:read",
         account: "corp",
         sessionID: "ses_1",

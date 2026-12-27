@@ -103,6 +103,7 @@ export function createAccountTelemetry(manifest: Manifest, wiring?: AccountTelem
       const tracestate = trace?.traceparent !== undefined && isTraceparent(trace.traceparent) && trace?.tracestate !== undefined && isTracestate(trace.tracestate) ? trace.tracestate : undefined
       for (const status of statuses) {
         if (!isAlias(status.alias)) continue
+        if (status.state === "error") continue
         const previous = seen.get(status.alias)
         if (previous === status.state) continue
         seen.set(status.alias, status.state)

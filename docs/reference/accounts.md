@@ -258,7 +258,7 @@ async run(_input, call) {
 
 - `name` and `host` (`{ version, range, tested, note? }`) come from the manifest; `note` says when the running release is untested. Without a host, status carries no verified issuer, person, project or grant; an account owner is an unverified observation.
 - `state` is `error` when `problems` is not empty, else `needs_sign_in` when an account is, else `ready`.
-- `nextStep` is the first problem, redacted; else the sign-in sentence; else `null`.
+- `nextStep` is the first problem, redacted; else the sign-in step for the first `needs_sign_in` alias (`Open /mcps, choose <server> and sign in, or run: opencode mcp auth <server>` for `mcp`, `Open /connect, choose <title> and sign in, or run: opencode auth login <id>` for `integration`, with ` (<alias>)` appended to `<title>` for a non-`default` alias), or the general sign-in sentence for `local`, a manifest without `accounts`, an invalid alias, or a line over 160 characters; else `null`. A plugin that sets its own `nextStep` overrides the returned value.
 - `unguardedAgents` comes from the call, which `register` fills from its own registration: no handler reads state
   written after `register` returned.
 
@@ -283,8 +283,9 @@ events.record(accountStatuses(profiles, signals))
 - `account.signed_in@1` when an account becomes `ready`.
 - `account.signed_out@1` when an account that was `ready` reports `needs_sign_in`.
 - `account.needs_sign_in@1` when an account that was not `ready` reports `needs_sign_in`.
-- An `error` state has no account event in the catalogue: the failure is the call's `plugin.refused@1` event, or the
-  status answer.
+- An `error` state has no account event in the catalogue and does not replace the last remembered state: the failure is
+  the call's `plugin.refused@1` event, or the status answer. A short error between two `ready` readings writes no
+  second `account.signed_in@1`, and `ready`, `error`, `needs_sign_in` writes `account.signed_out@1`.
 - A state that has not changed since the last `record` writes nothing, so reading status often adds no noise. Each alias
   is tracked on its own.
 - `data.account` is the alias (keyed by the collector as `ref`), `data.state` the new state, and `data.reason` the status

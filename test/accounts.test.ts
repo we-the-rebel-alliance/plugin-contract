@@ -478,7 +478,7 @@ describe("statusAnswer", () => {
   test("state is error over needs_sign_in over ready; a problem is the redacted next step", () => {
     const signedOut = statusAnswer({ ...base, accounts: accountStatuses([{ alias: "work" }], { work: { state: "needs_sign_in" } }), unguardedAgents: { ok: true, agents: ["build"] } })
     assert.equal(signedOut.state, "needs_sign_in")
-    assert.equal(signedOut.nextStep, "Sign in to the account that needs it, then read status again.")
+    assert.equal(signedOut.nextStep, "Open /connect, choose Demo (work) and sign in, or run: opencode auth login demo-work")
     assert.deepEqual(signedOut.unguardedAgents, ["build"])
 
     const token = `sk_live_${"9".repeat(40)}`
@@ -487,6 +487,74 @@ describe("statusAnswer", () => {
     assert.equal(failed.nextStep?.includes("sk_live"), false, "a problem is redacted before it reaches nextStep")
     assert.ok((failed.nextStep?.length ?? 0) <= 160)
     assert.deepEqual(failed.accounts, [], "a plugin with no accounts answers an empty list, never a default")
+  })
+
+  test("needs_sign_in names the first waiting alias's way to sign in, or falls back to the general sentence", () => {
+    const fallback = "Sign in to the account that needs it, then read status again."
+    const ok = { ok: true, agents: [] } as const
+
+    const integrationDefault = statusAnswer({ ...base, accounts: accountStatuses([{ alias: "default" }], { default: { state: "needs_sign_in" } }), unguardedAgents: ok })
+    assert.equal(integrationDefault.nextStep, "Open /connect, choose Demo and sign in, or run: opencode auth login demo")
+
+    const integrationSecond = statusAnswer({
+      ...base,
+      accounts: accountStatuses([{ alias: "work" }, { alias: "personal" }], { work: { state: "ready" }, personal: { state: "needs_sign_in" } }),
+      unguardedAgents: ok,
+    })
+    assert.equal(integrationSecond.nextStep, "Open /connect, choose Demo (personal) and sign in, or run: opencode auth login demo-personal")
+
+    const integrationFirstOfTwo = statusAnswer({
+      ...base,
+      accounts: accountStatuses([{ alias: "work" }, { alias: "personal" }], { work: { state: "needs_sign_in" }, personal: { state: "needs_sign_in" } }),
+      unguardedAgents: ok,
+    })
+    assert.equal(integrationFirstOfTwo.nextStep, "Open /connect, choose Demo (work) and sign in, or run: opencode auth login demo-work")
+
+    const mcpManifest = checkedManifest((m) => (m.accounts.via = "mcp"))
+    const mcpDefault = statusAnswer({ ...base, manifest: mcpManifest, accounts: accountStatuses([{ alias: "default" }], { default: { state: "needs_sign_in" } }), unguardedAgents: ok })
+    assert.equal(mcpDefault.nextStep, "Open /mcps, choose demo and sign in, or run: opencode mcp auth demo")
+
+    const mcpNamed = statusAnswer({ ...base, manifest: mcpManifest, accounts: accountStatuses([{ alias: "work" }], { work: { state: "needs_sign_in" } }), unguardedAgents: ok })
+    assert.equal(mcpNamed.nextStep, "Open /mcps, choose demo-work and sign in, or run: opencode mcp auth demo-work")
+
+    const localManifest = checkedManifest((m) => (m.accounts.via = "local"))
+    assert.equal(statusAnswer({ ...base, manifest: localManifest, accounts: accountStatuses([{ alias: "default" }], { default: { state: "needs_sign_in" } }), unguardedAgents: ok }).nextStep, fallback)
+
+    const noAccountsManifest = checkedManifest((m) => delete m.accounts)
+    assert.equal(statusAnswer({ ...base, manifest: noAccountsManifest, accounts: accountStatuses([{ alias: "work" }], { work: { state: "needs_sign_in" } }), unguardedAgents: ok }).nextStep, fallback)
+
+    assert.equal(statusAnswer({ ...base, accounts: [{ alias: "Bad-Alias", state: "needs_sign_in" }], unguardedAgents: ok }).nextStep, fallback)
+
+    const longest = "a".repeat(32)
+    const mcpLong = statusAnswer({ ...base, manifest: mcpManifest, accounts: accountStatuses([{ alias: longest }], { [longest]: { state: "needs_sign_in" } }), unguardedAgents: ok })
+    assert.equal(mcpLong.nextStep, `Open /mcps, choose demo-${longest} and sign in, or run: opencode mcp auth demo-${longest}`)
+    assert.ok((mcpLong.nextStep?.length ?? 0) <= REASON_MAX)
+    assert.equal(validate(STATUS_SCHEMA, mcpLong).ok, true)
+
+    const tenCharMcp = checkedManifest((m) => {
+      m.plugin.name = "abcdefghij"
+      m.accounts.via = "mcp"
+      m.sources[0].id = "abcdefghij.messages"
+      m.sources[1].id = "abcdefghij.channels"
+      m.actions[0].id = "abcdefghij.messages.send"
+    })
+    const tenCharAnswer = statusAnswer({ ...base, manifest: tenCharMcp, accounts: accountStatuses([{ alias: longest }], { [longest]: { state: "needs_sign_in" } }), unguardedAgents: ok })
+    assert.equal(tenCharAnswer.nextStep, `Open /mcps, choose abcdefghij-${longest} and sign in, or run: opencode mcp auth abcdefghij-${longest}`)
+    assert.ok((tenCharAnswer.nextStep?.length ?? 0) <= REASON_MAX)
+    assert.equal(validate(STATUS_SCHEMA, tenCharAnswer).ok, true)
+
+    const maxName = "a".repeat(31)
+    const maxNameMcp = checkedManifest((m) => {
+      m.plugin.name = maxName
+      m.accounts.via = "mcp"
+      m.sources[0].id = `${maxName}.messages`
+      m.sources[1].id = `${maxName}.channels`
+      m.actions[0].id = `${maxName}.messages.send`
+    })
+    const tooLong = statusAnswer({ ...base, manifest: maxNameMcp, accounts: accountStatuses([{ alias: longest }], { [longest]: { state: "needs_sign_in" } }), unguardedAgents: ok })
+    assert.equal(tooLong.nextStep, fallback)
+    assert.ok((tooLong.nextStep?.length ?? 0) <= REASON_MAX)
+    assert.equal(validate(STATUS_SCHEMA, tooLong).ok, true)
   })
 
   test("an agent list the host could not read makes the state error, with an empty list and the reason as a problem", () => {

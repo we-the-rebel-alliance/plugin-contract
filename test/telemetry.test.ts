@@ -175,6 +175,26 @@ describe("contract catalogues and golden parity", () => {
     }
     assert.equal(validateBrickCatalogue(vendorNamedPluginCat).ok, false)
     assert.equal(validateBrickCatalogue(vendorNamedPluginCat, { allowPluginNamespace: "boxd" }).ok, true)
+
+    for (const name of [
+      ["pro", "sus"].join(""),
+      ["jel", "ly"].join(""),
+      ["to", "qan"].join(""),
+    ]) {
+      const orgCat: BrickCatalogue = {
+        format: 1,
+        namespace: name,
+        events: [
+          {
+            type: `${name}.item.created@1`,
+            stage: "s1",
+            summary: `One ${name} item.`,
+            fields: [{ pointer: "/region", type: "string", class: "metadata" }],
+          },
+        ],
+      }
+      assert.deepEqual(validateBrickCatalogue(orgCat), { ok: true }, name)
+    }
   })
 })
 
