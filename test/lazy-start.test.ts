@@ -1029,11 +1029,12 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
         return { __declaredError: true, type, message, data }
       },
     }
-    const badRes = await registeredHandlers["accounts_add"]!({ sessionID: "", input: {} }, rctx)
+    const origEntryAdd = registeredHandlers["accounts_add"]!
+    const badRes = await origEntryAdd({ sessionID: "", input: {} }, rctx)
     assert.deepEqual((badRes as Record<string, unknown>)["__declaredError"], true)
     assert.equal(((badRes as Record<string, unknown>)["data"] as Record<string, unknown>)["code"], "INPUT_INVALID")
 
-    const unsupRes = await registeredHandlers["accounts_add"]!({ sessionID: "s1", input: {} }, rctx)
+    const unsupRes = await origEntryAdd({ sessionID: "s1", input: {} }, rctx)
     assert.deepEqual((unsupRes as Record<string, unknown>)["__declaredError"], true)
     assert.equal(((unsupRes as Record<string, unknown>)["data"] as Record<string, unknown>)["code"], "UNSUPPORTED")
 
@@ -1200,5 +1201,50 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
     const authRes = await authorize()
     assert.equal(loadCallsAfterDispose, 0, "wake() must not call load() after dispose")
     assert.match(authRes.instructions, /stopped/)
+
+    // 7. Round-3 parity fixes: tab/CR/LF pluginEntry rejection, 32-char alias cap, null item in integration.list(), and bound this in rpcFailedError.
+    for (const bad of ["./plugin.js\n", "./sub/..\n/escape.js", "./sub/\t../escape.js", "./plugin.js\r"]) {
+      assert.throws(
+        () =>
+          buildLazyStubSource({
+            name: "x",
+            title: "X",
+            version: "0.0.0-beta.5",
+            hostRange: ">=2.5.1 <3.0.0",
+            testedHosts: ["2.6.7"],
+            via: "mcp",
+            pluginEntry: bad,
+          }),
+        /OPTIONS_INVALID/,
+      )
+    }
+
+    class BoundRpcContext {
+      #tag = "bound-ok"
+      error(type: string, message: string, data: Record<string, unknown>) {
+        return { tag: this.#tag, type, message, data }
+      }
+    }
+    const boundRes = await origEntryAdd({ sessionID: "", input: {} }, new BoundRpcContext())
+    assert.equal((boundRes as Record<string, unknown>)["tag"], "bound-ok")
+
+    let wokePastNull = false
+    const aliasListCtx: LazyEntryContext = {
+      app: { version: "2.6.7" },
+      options: { accounts: { ["a".repeat(33)]: {} } },
+      storage: { async get() { return undefined } },
+      integration: {
+        async transform() { return { dispose() {} } },
+        async list() { return { data: [null, "bad", { id: "mcp_lim", name: "lim" }] } },
+        connection: { async active(id) { return id === "mcp_lim" ? { id } : undefined } },
+      },
+      rpc: { async register() { return { dispose() {} } } },
+    }
+    const limEntry = createLazyEntry(
+      { name: "lim", title: "Lim", version: "0.0.0-beta.5", hostRange: ">=2.5.1 <3.0.0", testedHosts: ["2.6.7"], via: "mcp", mcpUrl: "https://mcp.lim.invalid/mcp" },
+      async () => ({ id: "lim", setup() { wokePastNull = true } }),
+    )
+    await limEntry.setup(aliasListCtx)
+    assert.equal(wokePastNull, true, "33-char alias ignored (falls back to default) and null list items skipped")
   })
 })
