@@ -262,7 +262,7 @@ function createLazyExecutionJournal(
   let closed = false
   const ensure = (): ExecutionJournal => {
     if (closed) {
-      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.")
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose. Next step: reload the plugin before calling it again.")
     }
     if (inner === undefined) inner = open()
     return inner
@@ -278,7 +278,7 @@ function createLazyExecutionJournal(
       return inner?.now ?? meta.now
     },
     grantStore: {
-      consume(claims) {
+      async consume(claims) {
         return ensure().grantStore.consume(claims)
       },
     },
@@ -457,12 +457,9 @@ async function registerWithCapability(
         },
       })
       return withCleanup([() => toolSurface.dispose()], async () => {
-        const registration: Registration = {
+        const registration = {
           name,
           bus,
-          setConnected(connected: boolean) {
-            return toolSurface.setConnected(connected)
-          },
           async dispose() {
             // Remove tools and RPC before the guard and rules so no call can run unguarded during shutdown.
             await toolSurface.dispose().catch(() => undefined)
@@ -472,7 +469,7 @@ async function registerWithCapability(
             clearPlanSecrets(planSecrets)
             closeJournal()
           },
-        }
+        } as Registration
         // Preserve the existing enumerable shape (`bus`, `dispose`, `name`) for callers inspecting registration keys.
         Object.defineProperty(registration, "setConnected", {
           value: (connected: boolean) => toolSurface.setConnected(connected),

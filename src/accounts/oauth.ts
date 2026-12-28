@@ -150,3 +150,155 @@ export function openCodeOAuthConfig(oauth: OAuthClientOptions): OAuthClientConfi
     ? { redirect_uri: checked.value.redirectUri }
     : { client_id: checked.value.clientId, redirect_uri: checked.value.redirectUri }
 }
+
+/** Minimal storage shape used to persist a dynamically registered OAuth client id. */
+export interface OAuthClientMetadataStorage {
+  get(key: string): Promise<unknown>
+  set(key: string, value: unknown): Promise<void>
+}
+
+/** Stored record for an RFC 7591 public client registered from a Client ID Metadata Document. */
+export interface StoredOAuthClientRegistration {
+  readonly clientId: string
+  readonly registrationEndpoint: string
+  readonly clientMetadataUrl: string
+  readonly redirectUri: string
+  readonly registeredAt: string
+}
+
+/** Request for {@link registerOAuthClientFromMetadata}. */
+export interface OAuthClientRegistrationRequest {
+  /** Validated `options.oauth` carrying `redirectUri` and the HTTPS `clientId` metadata document URL. */
+  readonly oauth: OAuthClientOptions
+  /** Authorization server's RFC 7591 HTTPS `registration_endpoint`. */
+  readonly registrationEndpoint: string
+  /** Plugin storage where the issued `client_id` is saved so registration runs once. */
+  readonly storage: OAuthClientMetadataStorage
+  /** Optional storage key override (defaults to `oauth.dcr.v1:<registrationEndpoint>`). */
+  readonly storageKey?: string | undefined
+  /** Optional `fetch` implementation (defaults to `globalThis.fetch`). */
+  readonly fetch?: typeof globalThis.fetch | undefined
+  /** Optional clock (defaults to `Date.now`). */
+  readonly now?: (() => number) | undefined
+  /** Optional abort signal combined with the built-in 10 s request timeout. */
+  readonly signal?: AbortSignal | undefined
+}
+
+const DEFAULT_DCR_TIMEOUT_MS = 10_000
+
+function combineTimeoutSignal(signal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(DEFAULT_DCR_TIMEOUT_MS)
+  return signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+}
+
+function optionalHttpsField(raw: Record<string, unknown>, field: string): string | undefined {
+  const value = raw[field]
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return undefined
+  if (validateHttpsUrl(trimmed, field, { forbidPort: false }) !== undefined) return undefined
+  return trimmed
+}
+
+function optionalNonEmptyString(raw: Record<string, unknown>, field: string): string | undefined {
+  const value = raw[field]
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length === 0 ? undefined : trimmed
+}
+
+function matchesStoredRegistration(
+  raw: unknown,
+  expected: { readonly registrationEndpoint: string; readonly clientMetadataUrl: string; readonly redirectUri: string },
+): raw is StoredOAuthClientRegistration {
+  if (!isPlainObject(raw)) return false
+  return (
+    typeof raw["clientId"] === "string" &&
+    raw["clientId"].length > 0 &&
+    raw["registrationEndpoint"] === expected.registrationEndpoint &&
+    raw["clientMetadataUrl"] === expected.clientMetadataUrl &&
+    raw["redirectUri"] === expected.redirectUri
+  )
+}
+
+/**
+ * For services that only support RFC 7591 dynamic client registration (not Client ID Metadata Documents):
+ * fetch the app's metadata document from `options.oauth.clientId`, register once at `registrationEndpoint` using the
+ * document's `client_name`, `logo_uri`, and `client_uri` (never a hardcoded name), store the issued `client_id`, and
+ * return `{ client_id, redirect_uri }` ready for OpenCode's MCP `oauth` configuration.
+ *
+ * Reuses the stored `client_id` on subsequent calls for the same endpoint, metadata document URL, and redirect URI.
+ * Any `client_secret` returned by the authorization server is ignored and never stored or forwarded.
+ */
+export async function registerOAuthClientFromMetadata(request: OAuthClientRegistrationRequest): Promise<OAuthClientConfig> {
+  const checked = oauthClientOptions({ oauth: request.oauth })
+  if (!checked.ok || checked.value === undefined) {
+    throw new Error(`OPTIONS_INVALID: ${checked.ok ? "options.oauth is required" : checked.problems.join("; ")}. Next step: fix options.oauth in the plugin configuration.`)
+  }
+  const clientMetadataUrl = checked.value.clientId
+  if (clientMetadataUrl === undefined) {
+    throw new Error("OPTIONS_INVALID: options.oauth.clientId is required to register a public client from its metadata document. Next step: configure options.oauth.clientId as an HTTPS URL.")
+  }
+  const regProblem = validateHttpsUrl(request.registrationEndpoint, "registrationEndpoint", { forbidPort: false })
+  if (regProblem !== undefined) {
+    throw new Error(`OPTIONS_INVALID: ${regProblem}. Next step: pass the service's HTTPS RFC 7591 registration_endpoint.`)
+  }
+  const redirectUri = checked.value.redirectUri
+  const key = request.storageKey ?? `oauth.dcr.v1:${request.registrationEndpoint}`
+  const existing = await request.storage.get(key)
+  if (matchesStoredRegistration(existing, { registrationEndpoint: request.registrationEndpoint, clientMetadataUrl, redirectUri })) {
+    return { client_id: existing.clientId, redirect_uri: redirectUri }
+  }
+
+  const fetchImpl = request.fetch ?? globalThis.fetch
+  const metaRes = await fetchImpl(clientMetadataUrl, {
+    headers: { accept: "application/json" },
+    signal: combineTimeoutSignal(request.signal),
+  })
+  if (!metaRes.ok) {
+    throw new Error(`UNAVAILABLE: could not fetch OAuth client metadata document (HTTP ${metaRes.status}). Next step: verify options.oauth.clientId is reachable and returns JSON.`)
+  }
+  const metaBody = await metaRes.json()
+  if (!isPlainObject(metaBody)) {
+    throw new Error("INPUT_INVALID: OAuth client metadata document must be a JSON object. Next step: return a valid metadata document from options.oauth.clientId.")
+  }
+  const clientName = optionalNonEmptyString(metaBody, "client_name")
+  const logoUri = optionalHttpsField(metaBody, "logo_uri")
+  const clientUri = optionalHttpsField(metaBody, "client_uri")
+  if (clientName === undefined && logoUri === undefined && clientUri === undefined) {
+    throw new Error("INPUT_INVALID: OAuth client metadata document must include at least one of client_name, logo_uri, or client_uri. Next step: publish client metadata in options.oauth.clientId.")
+  }
+
+  const registrationBody: Record<string, unknown> = {
+    ...(clientName === undefined ? {} : { client_name: clientName }),
+    ...(logoUri === undefined ? {} : { logo_uri: logoUri }),
+    ...(clientUri === undefined ? {} : { client_uri: clientUri }),
+    redirect_uris: [redirectUri],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  }
+  const regRes = await fetchImpl(request.registrationEndpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(registrationBody),
+    signal: combineTimeoutSignal(request.signal),
+  })
+  if (!regRes.ok) {
+    throw new Error(`UNAVAILABLE: OAuth dynamic client registration failed (HTTP ${regRes.status}). Next step: check the service's registration endpoint and redirect URI policy.`)
+  }
+  const regData = await regRes.json()
+  if (!isPlainObject(regData) || typeof regData["client_id"] !== "string" || regData["client_id"].trim().length === 0) {
+    throw new Error("UNAVAILABLE: OAuth dynamic client registration response omitted client_id. Next step: check the authorization server's RFC 7591 response.")
+  }
+  const clientId = regData["client_id"].trim()
+  const record: StoredOAuthClientRegistration = {
+    clientId,
+    registrationEndpoint: request.registrationEndpoint,
+    clientMetadataUrl,
+    redirectUri,
+    registeredAt: new Date((request.now ?? Date.now)()).toISOString(),
+  }
+  await request.storage.set(key, record)
+  return { client_id: clientId, redirect_uri: redirectUri }
+}

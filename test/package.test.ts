@@ -7,10 +7,10 @@ import { validator } from "../src/internal/validator.ts"
 import * as z from "zod"
 
 describe("the package", () => {
-  test("is @we-the-rebel-alliance/plugin-contract at 0.0.0-beta.5, and exports outputs, credentials, presentation, service and host-work", () => {
+  test("is @we-the-rebel-alliance/plugin-contract at 0.0.0-beta.6, and exports outputs, credentials, presentation, service and host-work", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
     assert.equal(pkg.name, "@we-the-rebel-alliance/plugin-contract")
-    assert.equal(pkg.version, "0.0.0-beta.5")
+    assert.equal(pkg.version, "0.0.0-beta.6")
     assert.equal(pkg.repository.url, "git+https://github.com/we-the-rebel-alliance/plugin-contract.git")
     assert.deepEqual(pkg.exports["./outputs"], { types: "./dist/outputs.d.ts", default: "./dist/outputs.js" })
     assert.deepEqual(pkg.exports["./catalog"], { types: "./dist/catalog.d.ts", default: "./dist/catalog.js" })

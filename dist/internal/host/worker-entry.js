@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -15528,12 +15528,59 @@ var init_fences = __esm({
 function sameRule(held, rule) {
   return held.action === rule.action && held.resource === rule.resource && held.effect === rule.effect;
 }
+function hasWildcard(pattern) {
+  return pattern.includes("*") || pattern.includes("?");
+}
+function wildcardIgnoreCase(pattern, value) {
+  const collapsed = pattern.replace(/\*+/g, "*");
+  const body = collapsed.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${body}$`, "isu").test(value);
+}
+function matchesAnyPlatform(pattern, value) {
+  if (wildcardIgnoreCase(pattern, value)) return true;
+  if (pattern.endsWith(" *") && wildcardIgnoreCase(pattern.slice(0, -2), value)) return true;
+  return false;
+}
+function patternsOverlap(left, right) {
+  if (left === "*" || right === "*") return true;
+  const lw = hasWildcard(left);
+  const rw = hasWildcard(right);
+  if (!lw && !rw) return left.toLowerCase() === right.toLowerCase() || wildcardIgnoreCase(left, right);
+  if (lw && !rw) return matchesAnyPlatform(left, right);
+  if (!lw && rw) return matchesAnyPlatform(right, left);
+  return true;
+}
+function isExplicitAction(action2) {
+  return EXPLICIT_ACTIONS.some((name) => action2.toLowerCase() === name || matchesAnyPlatform(action2, name));
+}
+function isRedundantAllow(prior, rule) {
+  if (rule.effect !== "allow") return false;
+  if (isExplicitAction(rule.action)) return false;
+  if (evaluate(prior, rule.action, rule.resource) !== "allow") return false;
+  for (const earlier of prior) {
+    if (earlier.effect === "allow") continue;
+    if (patternsOverlap(earlier.action, rule.action) && patternsOverlap(earlier.resource, rule.resource)) {
+      return false;
+    }
+  }
+  return true;
+}
 function withRules(permissions, additions) {
   const missing = additions.filter((addition) => !permissions.some((held) => sameRule(held, addition)));
   if (missing.length === 0) return [...permissions];
   const base = permissions.findIndex((rule) => rule.action === "*" && rule.resource === "*" && rule.effect === "allow");
+  if (base === -1) return [...missing, ...permissions];
   const at = base + 1;
-  return [...permissions.slice(0, at), ...missing, ...permissions.slice(at)];
+  const prefix = permissions.slice(0, at);
+  const suffix = permissions.slice(at);
+  const kept = [];
+  const keptSoFar = [...prefix];
+  for (const rule of missing) {
+    if (isRedundantAllow(keptSoFar, rule)) continue;
+    kept.push(rule);
+    keptSoFar.push(rule);
+  }
+  return [...prefix, ...kept, ...suffix];
 }
 function overridden(agent, rule) {
   const index = agent.permissions.findIndex((held) => sameRule(held, rule));
@@ -15590,13 +15637,14 @@ async function applyAccess(context, request) {
     }
   };
 }
-var rank, concrete;
+var EXPLICIT_ACTIONS, rank, concrete;
 var init_agents = __esm({
   "src/access/agents.ts"() {
     "use strict";
     init_accounts();
     init_fences();
     init_rules();
+    EXPLICIT_ACTIONS = ["artifact_publish"];
     rank = (effect) => effect === "allow" ? 2 : effect === "ask" ? 1 : 0;
     concrete = (action2) => action2.replaceAll("*", "x").replaceAll("?", "x");
   }
@@ -23025,7 +23073,7 @@ function createLazyExecutionJournal(open2, meta3) {
   let closed = false;
   const ensure = () => {
     if (closed) {
-      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose.");
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose. Next step: reload the plugin before calling it again.");
     }
     if (inner === void 0) inner = open2();
     return inner;
@@ -23041,7 +23089,7 @@ function createLazyExecutionJournal(open2, meta3) {
       return inner?.now ?? meta3.now;
     },
     grantStore: {
-      consume(claims) {
+      async consume(claims) {
         return ensure().grantStore.consume(claims);
       }
     },
@@ -23212,9 +23260,6 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
         const registration = {
           name,
           bus,
-          setConnected(connected) {
-            return toolSurface.setConnected(connected);
-          },
           async dispose() {
             await toolSurface.dispose().catch(() => void 0);
             await rpc.dispose().catch(() => void 0);

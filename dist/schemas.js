@@ -1,38 +1,38 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-7WNCYSDL.js";
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-XIR5KFKF.js";
 import {
   HINT_SCHEMA
-} from "./chunks/chunk-ZU52LWQA.js";
+} from "./chunks/chunk-FTCOTBGO.js";
 import {
   HOST_WORK_ENVELOPE_SCHEMA,
   HOST_WORK_RESULT_SCHEMA,
   HOST_WORK_WAITING_SCHEMA
-} from "./chunks/chunk-IRSUL4MV.js";
+} from "./chunks/chunk-B37M325M.js";
 import {
   PRESENTATION_SCHEMA
-} from "./chunks/chunk-AWWGKBCA.js";
+} from "./chunks/chunk-BS7J5KUP.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-3OH4I5CL.js";
-import "./chunks/chunk-AS3TAH7Y.js";
-import "./chunks/chunk-747MDYGM.js";
-import "./chunks/chunk-KS4AETGX.js";
+} from "./chunks/chunk-XXV3ECIX.js";
+import "./chunks/chunk-PLXRR2VW.js";
+import "./chunks/chunk-5SLIR2MW.js";
+import "./chunks/chunk-IP6LDDBV.js";
 import {
   AUDIT_RECORD_SCHEMA,
   BRICK_CATALOGUE_SCHEMA,
   COST_LINE_SCHEMA,
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-VN2GTSED.js";
+} from "./chunks/chunk-E3BPKO2A.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-IY5Z5NIB.js";
-import "./chunks/chunk-5OYT5IZB.js";
+} from "./chunks/chunk-GFRFN3M7.js";
+import "./chunks/chunk-XQTZHKHV.js";
 import {
   OUTPUTS
-} from "./chunks/chunk-ENQJDCAG.js";
-import "./chunks/chunk-OSPN7BJT.js";
-import "./chunks/chunk-DFYMWDTB.js";
-import "./chunks/chunk-KDSCXSZF.js";
+} from "./chunks/chunk-UKZP6TXW.js";
+import "./chunks/chunk-WORTZBIJ.js";
+import "./chunks/chunk-ZGS4E5BT.js";
+import "./chunks/chunk-HNW7R52W.js";
 import {
   ATTENDANCE_RESPONSES,
   COMMITMENT_STATES,
@@ -40,23 +40,23 @@ import {
   EVENT_SCHEMA,
   PAGE_SCHEMA,
   REMOVAL_SCHEMA
-} from "./chunks/chunk-KW6MTGPI.js";
-import "./chunks/chunk-TLI6LSYJ.js";
-import "./chunks/chunk-BVCL2PI2.js";
-import "./chunks/chunk-4I2DIFY7.js";
+} from "./chunks/chunk-6EWCSAB7.js";
+import "./chunks/chunk-3YTF3ZS6.js";
+import "./chunks/chunk-WTH22FDZ.js";
+import "./chunks/chunk-YASJDPWP.js";
 import {
   jsonSchemaValidator,
   validator
-} from "./chunks/chunk-YSHLZHMF.js";
-import "./chunks/chunk-7VTTQ5UE.js";
+} from "./chunks/chunk-X3DDMYU7.js";
+import "./chunks/chunk-YQ36ZOGB.js";
 import {
   _enum,
   boolean,
   literal,
   object,
   string
-} from "./chunks/chunk-AJP5IFD3.js";
-import "./chunks/chunk-IZKZASUD.js";
+} from "./chunks/chunk-MECR7HOO.js";
+import "./chunks/chunk-TQTWWZSW.js";
 
 // src/internal/schema/facts.ts
 var actorId = string().min(1).max(EVENT_LIMITS.actorId).describe("An actor id on the same event.");

@@ -6,6 +6,7 @@ import {
   OAUTH_CLIENT_OPTIONS_SCHEMA,
   oauthClientOptions,
   openCodeOAuthConfig,
+  registerOAuthClientFromMetadata,
 } from "../src/accounts.ts"
 
 describe("oauthClientOptions", () => {
@@ -187,5 +188,140 @@ describe("quiet-until-connected helpers", () => {
     await syncThrow.setConnected(true)
     await syncThrow.dispose()
     assert.equal(syncThrow.active, false)
+  })
+})
+
+describe("registerOAuthClientFromMetadata", () => {
+  test("fetches metadata from options.oauth.clientId, registers once without storing client_secret, and reuses stored client_id", async () => {
+    const store = new Map<string, unknown>()
+    const storage = {
+      async get(key: string) {
+        return store.get(key)
+      },
+      async set(key: string, value: unknown) {
+        store.set(key, value)
+      },
+    }
+    const calls: { url: string; method: string; body?: Record<string, unknown> }[] = []
+    const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      const method = init?.method ?? "GET"
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+      calls.push({ url, method, ...(body === undefined ? {} : { body }) })
+      if (url === "https://app.example.test/oauth/client.json") {
+        return new Response(
+          JSON.stringify({
+            client_name: "Example App",
+            logo_uri: "https://app.example.test/logo.png",
+            client_uri: "https://app.example.test",
+            redirect_uris: ["https://other.example.test/ignored"],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )
+      }
+      if (url === "https://vendor.example.test/register" && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            client_id: "dcr-issued-123",
+            client_secret: "must-never-be-stored",
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        )
+      }
+      return new Response("not found", { status: 404 })
+    }
+
+    const oauth = {
+      clientId: "https://app.example.test/oauth/client.json",
+      redirectUri: "https://app.example.test/connected",
+    }
+    const first = await registerOAuthClientFromMetadata({
+      oauth,
+      registrationEndpoint: "https://vendor.example.test/register",
+      storage,
+      fetch: fakeFetch,
+      now: () => Date.UTC(2026, 11, 27, 23, 30, 0),
+    })
+    assert.deepEqual(first, { client_id: "dcr-issued-123", redirect_uri: "https://app.example.test/connected" })
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls[1]?.body, {
+      client_name: "Example App",
+      logo_uri: "https://app.example.test/logo.png",
+      client_uri: "https://app.example.test",
+      redirect_uris: ["https://app.example.test/connected"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    })
+    const saved = JSON.stringify([...store.values()])
+    assert.equal(saved.includes("must-never-be-stored"), false, "client_secret must never be persisted")
+
+    // Second call reuses the stored client_id with zero network requests.
+    const second = await registerOAuthClientFromMetadata({
+      oauth,
+      registrationEndpoint: "https://vendor.example.test/register",
+      storage,
+      fetch: fakeFetch,
+    })
+    assert.deepEqual(second, first)
+    assert.equal(calls.length, 2)
+
+    // Changed redirectUri re-registers once.
+    const third = await registerOAuthClientFromMetadata({
+      oauth: { ...oauth, redirectUri: "https://app.example.test/callback" },
+      registrationEndpoint: "https://vendor.example.test/register",
+      storage,
+      fetch: fakeFetch,
+    })
+    assert.deepEqual(third, { client_id: "dcr-issued-123", redirect_uri: "https://app.example.test/callback" })
+    assert.equal(calls.length, 4)
+  })
+
+  test("rejects missing clientId, non-HTTPS registration endpoint, empty metadata, and missing client_id response", async () => {
+    const noopStorage = { async get() { return undefined }, async set() {} }
+    await assert.rejects(
+      () =>
+        registerOAuthClientFromMetadata({
+          oauth: { redirectUri: "https://app.example.test/connected" },
+          registrationEndpoint: "https://vendor.example.test/register",
+          storage: noopStorage,
+        }),
+      /OPTIONS_INVALID.*clientId/,
+    )
+    await assert.rejects(
+      () =>
+        registerOAuthClientFromMetadata({
+          oauth: { clientId: "https://app.example.test/oauth/client.json", redirectUri: "https://app.example.test/connected" },
+          registrationEndpoint: "http://vendor.example.test/register",
+          storage: noopStorage,
+        }),
+      /OPTIONS_INVALID.*https/,
+    )
+    await assert.rejects(
+      () =>
+        registerOAuthClientFromMetadata({
+          oauth: { clientId: "https://app.example.test/oauth/client.json", redirectUri: "https://app.example.test/connected" },
+          registrationEndpoint: "https://vendor.example.test/register",
+          storage: noopStorage,
+          fetch: async () => new Response(JSON.stringify({}), { status: 200 }),
+        }),
+      /INPUT_INVALID.*client_name/,
+    )
+    await assert.rejects(
+      () =>
+        registerOAuthClientFromMetadata({
+          oauth: { clientId: "https://app.example.test/oauth/client.json", redirectUri: "https://app.example.test/connected" },
+          registrationEndpoint: "https://vendor.example.test/register",
+          storage: noopStorage,
+          fetch: async (input) => {
+            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+            if (url.endsWith("client.json")) {
+              return new Response(JSON.stringify({ client_name: "Example App" }), { status: 200 })
+            }
+            return new Response(JSON.stringify({ ok: true }), { status: 200 })
+          },
+        }),
+      /UNAVAILABLE.*client_id/,
+    )
   })
 })

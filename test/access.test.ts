@@ -283,7 +283,7 @@ describe("generating access into agents", () => {
     assert.deepEqual(updates, ["build", "plan"])
     const build = list[0]!.permissions
     assert.equal(build[0]!.action, "*")
-    assert.equal(build[1]!.action, "demo_*", "the wildcard rule follows the base allow")
+    assert.equal(build[1]!.action, "demo.send_message", "the first non-redundant rule follows the base allow")
     assert.equal(build.at(-1)!.action, "read", "the agent's own rule still follows")
     assert.equal(evaluate(build, "demo.send_message"), "deny")
     // A later rule the person adds for one tool wins, whichever level generated the default.
@@ -296,7 +296,8 @@ describe("generating access into agents", () => {
     const { ctx } = context(list)
     const first = await applyAccess(ctx, { manifest: demo, options: { access: "ask-changes" } })
     const second = await applyAccess(ctx, { manifest: demo, options: { access: "ask-changes" } })
-    assert.equal(list[0]!.permissions.filter((rule) => rule.action === "demo.events_list").length, 1)
+    assert.equal(list[0]!.permissions.filter((rule) => rule.action === "demo.send_message").length, 1)
+    assert.equal(list[0]!.permissions.filter((rule) => rule.action === "demo.events_list").length, 0, "redundant allow after base *: allow is omitted")
     assert.deepEqual(second.rules, first.rules)
     const later: AgentLike = { id: "reviewer", permissions: [{ action: "*", resource: "*", effect: "allow" }] }
     assert.deepEqual(unguardedAgents([...list, later], first.rules), ["reviewer"], "the later agent allows what the generated rules ask")

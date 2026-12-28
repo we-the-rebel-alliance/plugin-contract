@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
 import {
   ACCOUNTS_ADD_SCHEMA,
   ACCOUNTS_REMOVE_SCHEMA,
@@ -26,14 +26,15 @@ import {
   openCodeOAuthConfig,
   redactReason,
   registerAccounts,
+  registerOAuthClientFromMetadata,
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-KS4AETGX.js";
-import "./chunks/chunk-VN2GTSED.js";
-import "./chunks/chunk-IY5Z5NIB.js";
-import "./chunks/chunk-5OYT5IZB.js";
-import "./chunks/chunk-ENQJDCAG.js";
+} from "./chunks/chunk-IP6LDDBV.js";
+import "./chunks/chunk-E3BPKO2A.js";
+import "./chunks/chunk-GFRFN3M7.js";
+import "./chunks/chunk-XQTZHKHV.js";
+import "./chunks/chunk-UKZP6TXW.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
@@ -43,17 +44,17 @@ import {
   generateAccountAlias,
   isAlias,
   resolveCredential
-} from "./chunks/chunk-OSPN7BJT.js";
-import "./chunks/chunk-DFYMWDTB.js";
-import "./chunks/chunk-KDSCXSZF.js";
-import "./chunks/chunk-KW6MTGPI.js";
-import "./chunks/chunk-TLI6LSYJ.js";
-import "./chunks/chunk-BVCL2PI2.js";
-import "./chunks/chunk-4I2DIFY7.js";
-import "./chunks/chunk-YSHLZHMF.js";
-import "./chunks/chunk-7VTTQ5UE.js";
-import "./chunks/chunk-AJP5IFD3.js";
-import "./chunks/chunk-IZKZASUD.js";
+} from "./chunks/chunk-WORTZBIJ.js";
+import "./chunks/chunk-ZGS4E5BT.js";
+import "./chunks/chunk-HNW7R52W.js";
+import "./chunks/chunk-6EWCSAB7.js";
+import "./chunks/chunk-3YTF3ZS6.js";
+import "./chunks/chunk-WTH22FDZ.js";
+import "./chunks/chunk-YASJDPWP.js";
+import "./chunks/chunk-X3DDMYU7.js";
+import "./chunks/chunk-YQ36ZOGB.js";
+import "./chunks/chunk-MECR7HOO.js";
+import "./chunks/chunk-TQTWWZSW.js";
 export {
   ACCOUNTS_ADD_SCHEMA,
   ACCOUNTS_REMOVE_SCHEMA,
@@ -88,6 +89,7 @@ export {
   openCodeOAuthConfig,
   redactReason,
   registerAccounts,
+  registerOAuthClientFromMetadata,
   resolveAccount,
   resolveCredential,
   signInPage,

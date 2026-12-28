@@ -41,7 +41,9 @@ export interface AccessRequest {
 }
 /**
  * The rules with `additions` inserted after the base allow and before the agent's own rules. An addition the agent
- * already holds for the same action, resource and effect is not added twice.
+ * already holds for the same action, resource and effect is not added twice. When a base `*` allow is present, a
+ * mathematically redundant `allow` rule (never an explicit OpenCode action and never overlapping an earlier `ask` or
+ * `deny` rule) is omitted so zero wildcards are added and runtime rule matching stays minimal.
  */
 export declare function withRules(permissions: readonly PermissionRule[], additions: readonly PermissionRule[]): PermissionRule[];
 /**
