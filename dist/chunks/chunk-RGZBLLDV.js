@@ -24121,119 +24121,263 @@ function parseJs(source) {
     return { ok: false };
   }
 }
-function staticStringValue(root) {
-  if (root === null || typeof root !== "object") return void 0;
-  const stack = [{ node: root, phase: 0 }];
-  const vals = [];
+var MAX_FOLDED_STRINGS = 16;
+function unionStrings(a, b) {
+  if (a.length === 0) return b.length <= MAX_FOLDED_STRINGS ? [...b] : b.slice(0, MAX_FOLDED_STRINGS);
+  if (b.length === 0) return a.length <= MAX_FOLDED_STRINGS ? [...a] : a.slice(0, MAX_FOLDED_STRINGS);
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const s of a) {
+    if (!seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+      if (out.length >= MAX_FOLDED_STRINGS) return out;
+    }
+  }
+  for (const s of b) {
+    if (!seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+      if (out.length >= MAX_FOLDED_STRINGS) return out;
+    }
+  }
+  return out;
+}
+function concatStrings(a, b) {
+  if (a.length === 0 || b.length === 0) return [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const x of a) {
+    for (const y of b) {
+      const s = x + y;
+      if (!seen.has(s)) {
+        seen.add(s);
+        out.push(s);
+        if (out.length >= MAX_FOLDED_STRINGS) return out;
+      }
+    }
+  }
+  return out;
+}
+function stringChildren(n) {
+  switch (n.type) {
+    case "ChainExpression":
+      return n["expression"] && typeof n["expression"] === "object" ? [n["expression"]] : [];
+    case "AwaitExpression":
+      return n["argument"] && typeof n["argument"] === "object" ? [n["argument"]] : [];
+    case "SequenceExpression":
+      if (Array.isArray(n["expressions"]) && n["expressions"].length > 0) {
+        const last = n["expressions"][n["expressions"].length - 1];
+        return last && typeof last === "object" ? [last] : [];
+      }
+      return [];
+    case "BinaryExpression":
+      if (n["operator"] !== "+") return [];
+      return n["left"] && typeof n["left"] === "object" && n["right"] && typeof n["right"] === "object" ? [n["left"], n["right"]] : [];
+    case "ConditionalExpression":
+      return [n["consequent"], n["alternate"]].filter((c) => Boolean(c && typeof c === "object"));
+    case "LogicalExpression":
+      return [n["left"], n["right"]].filter((c) => Boolean(c && typeof c === "object"));
+    case "AssignmentExpression":
+      if (n["operator"] !== "=") {
+        return [n["left"], n["right"]].filter((c) => Boolean(c && typeof c === "object"));
+      }
+      return n["right"] && typeof n["right"] === "object" ? [n["right"]] : [];
+    case "TemplateLiteral":
+      return Array.isArray(n["expressions"]) ? n["expressions"].filter((e) => Boolean(e && typeof e === "object")) : [];
+    default:
+      return [];
+  }
+}
+function staticStringValues(root, cache) {
+  if (root === null || typeof root !== "object") return [];
+  const start = root;
+  const cached = cache.get(start);
+  if (cached !== void 0) return cached;
+  const stack = [{ node: start, phase: 0 }];
   while (stack.length > 0) {
     const frame = stack.pop();
     const n = frame.node;
-    if (n.type === "SequenceExpression" && Array.isArray(n["expressions"]) && n["expressions"].length > 0) {
-      const last = n["expressions"][n["expressions"].length - 1];
-      if (last !== null && typeof last === "object") {
-        stack.push({ node: last, phase: 0 });
+    if (frame.phase === 0) {
+      if (cache.has(n)) continue;
+      if (n.type === "Literal") {
+        cache.set(n, typeof n["value"] === "string" ? [n["value"]] : []);
         continue;
       }
-      vals.push(void 0);
-      continue;
-    }
-    if (n.type === "Literal") {
-      vals.push(typeof n["value"] === "string" ? n["value"] : void 0);
-      continue;
-    }
-    if (n.type === "TemplateLiteral" && Array.isArray(n["expressions"]) && n["expressions"].length === 0 && Array.isArray(n["quasis"]) && n["quasis"].length === 1) {
-      const quasi = n["quasis"][0];
-      vals.push(typeof quasi.value?.cooked === "string" ? quasi.value.cooked : void 0);
-      continue;
-    }
-    if (n.type === "BinaryExpression" && n["operator"] === "+") {
-      if (frame.phase === 0) {
-        const left = n["left"];
-        const right = n["right"];
-        if (left === null || typeof left !== "object" || right === null || typeof right !== "object") {
-          vals.push(void 0);
-          continue;
+      const children2 = stringChildren(n);
+      if (children2.length === 0) {
+        if (n.type === "TemplateLiteral" && Array.isArray(n["quasis"]) && n["quasis"].length === 1) {
+          const cooked = n["quasis"][0]?.value?.cooked;
+          cache.set(n, typeof cooked === "string" ? [cooked] : []);
+        } else {
+          cache.set(n, []);
         }
-        stack.push({ node: n, phase: 1 });
-        stack.push({ node: right, phase: 0 });
-        stack.push({ node: left, phase: 0 });
         continue;
       }
-      const rightVal = vals.pop();
-      const leftVal = vals.pop();
-      vals.push(leftVal !== void 0 && rightVal !== void 0 ? leftVal + rightVal : void 0);
+      stack.push({ node: n, phase: 1, children: children2 });
+      for (const child of children2) {
+        if (!cache.has(child)) stack.push({ node: child, phase: 0 });
+      }
       continue;
     }
-    vals.push(void 0);
+    const children = frame.children;
+    if (n.type === "BinaryExpression") {
+      cache.set(n, concatStrings(cache.get(children[0]) ?? [], cache.get(children[1]) ?? []));
+    } else if (n.type === "TemplateLiteral") {
+      const quasis = Array.isArray(n["quasis"]) ? n["quasis"] : [];
+      let acc = [];
+      const firstCooked = quasis[0]?.value?.cooked;
+      if (typeof firstCooked !== "string") {
+        cache.set(n, []);
+        continue;
+      }
+      acc = [firstCooked];
+      let ok = true;
+      for (let i2 = 0; i2 < children.length; i2 += 1) {
+        const exprVals = cache.get(children[i2]) ?? [];
+        const qCooked = quasis[i2 + 1]?.value?.cooked;
+        if (exprVals.length === 0 || typeof qCooked !== "string") {
+          ok = false;
+          break;
+        }
+        acc = concatStrings(concatStrings(acc, exprVals), [qCooked]);
+      }
+      cache.set(n, ok ? acc : []);
+    } else if (n.type === "ConditionalExpression" || n.type === "LogicalExpression" || n.type === "AssignmentExpression") {
+      let acc = [];
+      for (const c of children) acc = unionStrings(acc, cache.get(c) ?? []);
+      cache.set(n, acc);
+    } else {
+      cache.set(n, cache.get(children[0]) ?? []);
+    }
   }
-  return vals.length === 1 ? vals[0] : void 0;
+  return cache.get(start) ?? [];
 }
-function memberPropName(node) {
+function memberPropNames(node, strCache) {
   const prop = node["property"];
-  if (prop === null || typeof prop !== "object") return void 0;
-  if (!node["computed"] && prop.type === "Identifier" && typeof prop["name"] === "string") return prop["name"];
-  if (node["computed"]) return staticStringValue(prop);
-  return void 0;
+  if (prop === null || typeof prop !== "object") return [];
+  if (!node["computed"] && prop.type === "Identifier" && typeof prop["name"] === "string") return [prop["name"]];
+  if (node["computed"]) return staticStringValues(prop, strCache);
+  return [];
 }
-function isRequireCallee(node) {
-  if (node === null || typeof node !== "object") return false;
-  const stack = [node];
-  const seen = /* @__PURE__ */ new Set();
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    if (seen.has(cur)) continue;
-    seen.add(cur);
-    switch (cur.type) {
-      case "Identifier":
-        if (cur["name"] === "require") return true;
-        break;
-      case "MemberExpression": {
-        const name = memberPropName(cur);
-        if (name === "require") return true;
-        if ((name === "call" || name === "apply" || name === "bind") && cur["object"] !== null && typeof cur["object"] === "object") {
-          stack.push(cur["object"]);
-        }
-        break;
-      }
-      case "CallExpression":
-        if (cur["callee"] !== null && typeof cur["callee"] === "object") {
-          const inner = cur["callee"];
-          if (inner.type === "MemberExpression" && memberPropName(inner) === "bind") stack.push(inner);
-        }
-        break;
-      case "ChainExpression":
-        if (cur["expression"] !== null && typeof cur["expression"] === "object") {
-          stack.push(cur["expression"]);
-        }
-        break;
-      case "AwaitExpression":
-        if (cur["argument"] !== null && typeof cur["argument"] === "object") {
-          stack.push(cur["argument"]);
-        }
-        break;
-      case "SequenceExpression":
-        if (Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
-          const last = cur["expressions"][cur["expressions"].length - 1];
-          if (last !== null && typeof last === "object") stack.push(last);
-        }
-        break;
-      case "ConditionalExpression":
-        if (cur["consequent"] !== null && typeof cur["consequent"] === "object") stack.push(cur["consequent"]);
-        if (cur["alternate"] !== null && typeof cur["alternate"] === "object") stack.push(cur["alternate"]);
-        break;
-      case "LogicalExpression":
-        if (cur["left"] !== null && typeof cur["left"] === "object") stack.push(cur["left"]);
-        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"]);
-        break;
-      case "AssignmentExpression":
-        if (cur["operator"] !== "=" && cur["left"] !== null && typeof cur["left"] === "object") {
-          stack.push(cur["left"]);
-        }
-        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"]);
-        break;
-    }
+function hasAnyProp(names, targets) {
+  for (const name of names) {
+    if (targets.includes(name)) return true;
   }
   return false;
+}
+function calleeChildren(cur, strCache) {
+  switch (cur.type) {
+    case "MemberExpression": {
+      const names = memberPropNames(cur, strCache);
+      if (hasAnyProp(names, ["call", "apply", "bind"]) && cur["object"] && typeof cur["object"] === "object") {
+        return [cur["object"]];
+      }
+      return [];
+    }
+    case "CallExpression": {
+      const inner = cur["callee"];
+      if (!inner || typeof inner !== "object") return [];
+      const found = [];
+      const walk = [inner];
+      const seen = /* @__PURE__ */ new Set();
+      while (walk.length > 0) {
+        const w = walk.pop();
+        if (seen.has(w)) continue;
+        seen.add(w);
+        switch (w.type) {
+          case "MemberExpression": {
+            const names = memberPropNames(w, strCache);
+            if (hasAnyProp(names, ["bind", "call", "apply"]) && w["object"] && typeof w["object"] === "object") {
+              found.push(w["object"]);
+            }
+            break;
+          }
+          case "ChainExpression":
+            if (w["expression"] && typeof w["expression"] === "object") walk.push(w["expression"]);
+            break;
+          case "AwaitExpression":
+            if (w["argument"] && typeof w["argument"] === "object") walk.push(w["argument"]);
+            break;
+          case "SequenceExpression":
+            if (Array.isArray(w["expressions"]) && w["expressions"].length > 0) {
+              const last = w["expressions"][w["expressions"].length - 1];
+              if (last && typeof last === "object") walk.push(last);
+            }
+            break;
+          case "ConditionalExpression":
+            if (w["consequent"] && typeof w["consequent"] === "object") walk.push(w["consequent"]);
+            if (w["alternate"] && typeof w["alternate"] === "object") walk.push(w["alternate"]);
+            break;
+          case "LogicalExpression":
+            if (w["left"] && typeof w["left"] === "object") walk.push(w["left"]);
+            if (w["right"] && typeof w["right"] === "object") walk.push(w["right"]);
+            break;
+          case "AssignmentExpression":
+            if (w["operator"] !== "=" && w["left"] && typeof w["left"] === "object") walk.push(w["left"]);
+            if (w["right"] && typeof w["right"] === "object") walk.push(w["right"]);
+            break;
+        }
+      }
+      return found;
+    }
+    case "ChainExpression":
+      return cur["expression"] && typeof cur["expression"] === "object" ? [cur["expression"]] : [];
+    case "AwaitExpression":
+      return cur["argument"] && typeof cur["argument"] === "object" ? [cur["argument"]] : [];
+    case "SequenceExpression":
+      if (Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
+        const last = cur["expressions"][cur["expressions"].length - 1];
+        return last && typeof last === "object" ? [last] : [];
+      }
+      return [];
+    case "ConditionalExpression":
+      return [cur["consequent"], cur["alternate"]].filter((c) => Boolean(c && typeof c === "object"));
+    case "LogicalExpression":
+      return [cur["left"], cur["right"]].filter((c) => Boolean(c && typeof c === "object"));
+    case "AssignmentExpression":
+      if (cur["operator"] !== "=") {
+        return [cur["left"], cur["right"]].filter((c) => Boolean(c && typeof c === "object"));
+      }
+      return cur["right"] && typeof cur["right"] === "object" ? [cur["right"]] : [];
+    default:
+      return [];
+  }
+}
+function isRequireCallee(node, strCache, reqCache) {
+  if (node === null || typeof node !== "object") return false;
+  const start = node;
+  const cached = reqCache.get(start);
+  if (cached !== void 0) return cached;
+  const stack = [{ node: start, phase: 0 }];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    const cur = frame.node;
+    if (frame.phase === 0) {
+      if (reqCache.has(cur)) continue;
+      if (cur.type === "Identifier") {
+        reqCache.set(cur, cur["name"] === "require");
+        continue;
+      }
+      if (cur.type === "MemberExpression" && memberPropNames(cur, strCache).includes("require")) {
+        reqCache.set(cur, true);
+        continue;
+      }
+      const children2 = calleeChildren(cur, strCache);
+      if (children2.length === 0) {
+        reqCache.set(cur, false);
+        continue;
+      }
+      stack.push({ node: cur, phase: 1, children: children2 });
+      for (const child of children2) {
+        if (!reqCache.has(child)) stack.push({ node: child, phase: 0 });
+      }
+      continue;
+    }
+    const children = frame.children;
+    reqCache.set(cur, children.some((c) => reqCache.get(c) === true));
+  }
+  return reqCache.get(start) === true;
 }
 function isPluginJsSource(node) {
   if (node === null || typeof node !== "object") return false;
@@ -24254,6 +24398,8 @@ function scanAst(source) {
   let hasExportFrom = false;
   let hasRequire = false;
   let hasPluginImport = false;
+  const strCache = /* @__PURE__ */ new Map();
+  const reqCache = /* @__PURE__ */ new Map();
   const stack = [parsed.ast];
   while (stack.length > 0) {
     const node = stack.pop();
@@ -24269,10 +24415,10 @@ function scanAst(source) {
         break;
       case "CallExpression":
       case "NewExpression":
-        if (isRequireCallee(node["callee"])) hasRequire = true;
+        if (!hasRequire && isRequireCallee(node["callee"], strCache, reqCache)) hasRequire = true;
         break;
       case "TaggedTemplateExpression":
-        if (isRequireCallee(node["tag"])) hasRequire = true;
+        if (!hasRequire && isRequireCallee(node["tag"], strCache, reqCache)) hasRequire = true;
         break;
       case "ImportExpression":
         if (isPluginJsSource(node["source"])) hasPluginImport = true;

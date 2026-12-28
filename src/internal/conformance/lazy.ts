@@ -87,127 +87,278 @@ function parseJs(source: string): { readonly ok: true; readonly ast: AstNode } |
   }
 }
 
-function staticStringValue(root: unknown): string | undefined {
-  if (root === null || typeof root !== "object") return undefined
-  const stack: Array<{ readonly node: AstNode; readonly phase: 0 | 1 }> = [{ node: root as AstNode, phase: 0 }]
-  const vals: Array<string | undefined> = []
+const MAX_FOLDED_STRINGS = 16
+
+function unionStrings(a: readonly string[], b: readonly string[]): string[] {
+  if (a.length === 0) return b.length <= MAX_FOLDED_STRINGS ? [...b] : b.slice(0, MAX_FOLDED_STRINGS)
+  if (b.length === 0) return a.length <= MAX_FOLDED_STRINGS ? [...a] : a.slice(0, MAX_FOLDED_STRINGS)
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const s of a) {
+    if (!seen.has(s)) {
+      seen.add(s)
+      out.push(s)
+      if (out.length >= MAX_FOLDED_STRINGS) return out
+    }
+  }
+  for (const s of b) {
+    if (!seen.has(s)) {
+      seen.add(s)
+      out.push(s)
+      if (out.length >= MAX_FOLDED_STRINGS) return out
+    }
+  }
+  return out
+}
+
+function concatStrings(a: readonly string[], b: readonly string[]): string[] {
+  if (a.length === 0 || b.length === 0) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const x of a) {
+    for (const y of b) {
+      const s = x + y
+      if (!seen.has(s)) {
+        seen.add(s)
+        out.push(s)
+        if (out.length >= MAX_FOLDED_STRINGS) return out
+      }
+    }
+  }
+  return out
+}
+
+function stringChildren(n: AstNode): AstNode[] {
+  switch (n.type) {
+    case "ChainExpression":
+      return n["expression"] && typeof n["expression"] === "object" ? [n["expression"] as AstNode] : []
+    case "AwaitExpression":
+      return n["argument"] && typeof n["argument"] === "object" ? [n["argument"] as AstNode] : []
+    case "SequenceExpression":
+      if (Array.isArray(n["expressions"]) && n["expressions"].length > 0) {
+        const last = n["expressions"][n["expressions"].length - 1]
+        return last && typeof last === "object" ? [last as AstNode] : []
+      }
+      return []
+    case "BinaryExpression":
+      if (n["operator"] !== "+") return []
+      return n["left"] && typeof n["left"] === "object" && n["right"] && typeof n["right"] === "object"
+        ? [n["left"] as AstNode, n["right"] as AstNode]
+        : []
+    case "ConditionalExpression":
+      return [n["consequent"], n["alternate"]].filter((c): c is AstNode => Boolean(c && typeof c === "object"))
+    case "LogicalExpression":
+      return [n["left"], n["right"]].filter((c): c is AstNode => Boolean(c && typeof c === "object"))
+    case "AssignmentExpression":
+      if (n["operator"] !== "=") {
+        return [n["left"], n["right"]].filter((c): c is AstNode => Boolean(c && typeof c === "object"))
+      }
+      return n["right"] && typeof n["right"] === "object" ? [n["right"] as AstNode] : []
+    case "TemplateLiteral":
+      return Array.isArray(n["expressions"])
+        ? (n["expressions"].filter((e) => Boolean(e && typeof e === "object")) as AstNode[])
+        : []
+    default:
+      return []
+  }
+}
+
+function staticStringValues(root: unknown, cache: Map<AstNode, string[]>): string[] {
+  if (root === null || typeof root !== "object") return []
+  const start = root as AstNode
+  const cached = cache.get(start)
+  if (cached !== undefined) return cached
+
+  const stack: Array<{ readonly node: AstNode; readonly phase: 0 | 1; readonly children?: AstNode[] }> = [{ node: start, phase: 0 }]
   while (stack.length > 0) {
     const frame = stack.pop()!
     const n = frame.node
-    if (n.type === "SequenceExpression" && Array.isArray(n["expressions"]) && n["expressions"].length > 0) {
-      const last = n["expressions"][n["expressions"].length - 1]
-      if (last !== null && typeof last === "object") {
-        stack.push({ node: last as AstNode, phase: 0 })
+    if (frame.phase === 0) {
+      if (cache.has(n)) continue
+      if (n.type === "Literal") {
+        cache.set(n, typeof n["value"] === "string" ? [n["value"]] : [])
         continue
       }
-      vals.push(undefined)
-      continue
-    }
-    if (n.type === "Literal") {
-      vals.push(typeof n["value"] === "string" ? n["value"] : undefined)
-      continue
-    }
-    if (
-      n.type === "TemplateLiteral" &&
-      Array.isArray(n["expressions"]) &&
-      n["expressions"].length === 0 &&
-      Array.isArray(n["quasis"]) &&
-      n["quasis"].length === 1
-    ) {
-      const quasi = n["quasis"][0] as { readonly value?: { readonly cooked?: unknown } }
-      vals.push(typeof quasi.value?.cooked === "string" ? quasi.value.cooked : undefined)
-      continue
-    }
-    if (n.type === "BinaryExpression" && n["operator"] === "+") {
-      if (frame.phase === 0) {
-        const left = n["left"]
-        const right = n["right"]
-        if (left === null || typeof left !== "object" || right === null || typeof right !== "object") {
-          vals.push(undefined)
-          continue
+      const children = stringChildren(n)
+      if (children.length === 0) {
+        if (n.type === "TemplateLiteral" && Array.isArray(n["quasis"]) && n["quasis"].length === 1) {
+          const cooked = (n["quasis"][0] as { readonly value?: { readonly cooked?: unknown } })?.value?.cooked
+          cache.set(n, typeof cooked === "string" ? [cooked] : [])
+        } else {
+          cache.set(n, [])
         }
-        stack.push({ node: n, phase: 1 })
-        stack.push({ node: right as AstNode, phase: 0 })
-        stack.push({ node: left as AstNode, phase: 0 })
         continue
       }
-      const rightVal = vals.pop()
-      const leftVal = vals.pop()
-      vals.push(leftVal !== undefined && rightVal !== undefined ? leftVal + rightVal : undefined)
+      stack.push({ node: n, phase: 1, children })
+      for (const child of children) {
+        if (!cache.has(child)) stack.push({ node: child, phase: 0 })
+      }
       continue
     }
-    vals.push(undefined)
+    const children = frame.children!
+    if (n.type === "BinaryExpression") {
+      cache.set(n, concatStrings(cache.get(children[0]!) ?? [], cache.get(children[1]!) ?? []))
+    } else if (n.type === "TemplateLiteral") {
+      const quasis = Array.isArray(n["quasis"]) ? n["quasis"] : []
+      let acc: string[] = []
+      const firstCooked = (quasis[0] as { readonly value?: { readonly cooked?: unknown } } | undefined)?.value?.cooked
+      if (typeof firstCooked !== "string") {
+        cache.set(n, [])
+        continue
+      }
+      acc = [firstCooked]
+      let ok = true
+      for (let i = 0; i < children.length; i += 1) {
+        const exprVals = cache.get(children[i]!) ?? []
+        const qCooked = (quasis[i + 1] as { readonly value?: { readonly cooked?: unknown } } | undefined)?.value?.cooked
+        if (exprVals.length === 0 || typeof qCooked !== "string") {
+          ok = false
+          break
+        }
+        acc = concatStrings(concatStrings(acc, exprVals), [qCooked])
+      }
+      cache.set(n, ok ? acc : [])
+    } else if (n.type === "ConditionalExpression" || n.type === "LogicalExpression" || n.type === "AssignmentExpression") {
+      let acc: string[] = []
+      for (const c of children) acc = unionStrings(acc, cache.get(c) ?? [])
+      cache.set(n, acc)
+    } else {
+      cache.set(n, cache.get(children[0]!) ?? [])
+    }
   }
-  return vals.length === 1 ? vals[0] : undefined
+  return cache.get(start) ?? []
 }
 
-function memberPropName(node: AstNode): string | undefined {
+function memberPropNames(node: AstNode, strCache: Map<AstNode, string[]>): string[] {
   const prop = node["property"] as AstNode | null | undefined
-  if (prop === null || typeof prop !== "object") return undefined
-  if (!node["computed"] && prop.type === "Identifier" && typeof prop["name"] === "string") return prop["name"]
-  if (node["computed"]) return staticStringValue(prop)
-  return undefined
+  if (prop === null || typeof prop !== "object") return []
+  if (!node["computed"] && prop.type === "Identifier" && typeof prop["name"] === "string") return [prop["name"]]
+  if (node["computed"]) return staticStringValues(prop, strCache)
+  return []
 }
 
-function isRequireCallee(node: unknown): boolean {
-  if (node === null || typeof node !== "object") return false
-  const stack: AstNode[] = [node as AstNode]
-  const seen = new Set<AstNode>()
-  while (stack.length > 0) {
-    const cur = stack.pop()!
-    if (seen.has(cur)) continue
-    seen.add(cur)
-    switch (cur.type) {
-      case "Identifier":
-        if (cur["name"] === "require") return true
-        break
-      case "MemberExpression": {
-        const name = memberPropName(cur)
-        if (name === "require") return true
-        if ((name === "call" || name === "apply" || name === "bind") && cur["object"] !== null && typeof cur["object"] === "object") {
-          stack.push(cur["object"] as AstNode)
-        }
-        break
-      }
-      case "CallExpression":
-        if (cur["callee"] !== null && typeof cur["callee"] === "object") {
-          const inner = cur["callee"] as AstNode
-          if (inner.type === "MemberExpression" && memberPropName(inner) === "bind") stack.push(inner)
-        }
-        break
-      case "ChainExpression":
-        if (cur["expression"] !== null && typeof cur["expression"] === "object") {
-          stack.push(cur["expression"] as AstNode)
-        }
-        break
-      case "AwaitExpression":
-        if (cur["argument"] !== null && typeof cur["argument"] === "object") {
-          stack.push(cur["argument"] as AstNode)
-        }
-        break
-      case "SequenceExpression":
-        if (Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
-          const last = cur["expressions"][cur["expressions"].length - 1]
-          if (last !== null && typeof last === "object") stack.push(last as AstNode)
-        }
-        break
-      case "ConditionalExpression":
-        if (cur["consequent"] !== null && typeof cur["consequent"] === "object") stack.push(cur["consequent"] as AstNode)
-        if (cur["alternate"] !== null && typeof cur["alternate"] === "object") stack.push(cur["alternate"] as AstNode)
-        break
-      case "LogicalExpression":
-        if (cur["left"] !== null && typeof cur["left"] === "object") stack.push(cur["left"] as AstNode)
-        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"] as AstNode)
-        break
-      case "AssignmentExpression":
-        if (cur["operator"] !== "=" && cur["left"] !== null && typeof cur["left"] === "object") {
-          stack.push(cur["left"] as AstNode)
-        }
-        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"] as AstNode)
-        break
-    }
+function hasAnyProp(names: readonly string[], targets: readonly string[]): boolean {
+  for (const name of names) {
+    if (targets.includes(name)) return true
   }
   return false
+}
+
+function calleeChildren(cur: AstNode, strCache: Map<AstNode, string[]>): AstNode[] {
+  switch (cur.type) {
+    case "MemberExpression": {
+      const names = memberPropNames(cur, strCache)
+      if (hasAnyProp(names, ["call", "apply", "bind"]) && cur["object"] && typeof cur["object"] === "object") {
+        return [cur["object"] as AstNode]
+      }
+      return []
+    }
+    case "CallExpression": {
+      // Unwrap wrapped `.bind`/`.call`/`.apply` callees so `(require?.bind)(null)("fs")` and `(0, require.bind)(null)("fs")` resolve to `require`.
+      const inner = cur["callee"]
+      if (!inner || typeof inner !== "object") return []
+      const found: AstNode[] = []
+      const walk: AstNode[] = [inner as AstNode]
+      const seen = new Set<AstNode>()
+      while (walk.length > 0) {
+        const w = walk.pop()!
+        if (seen.has(w)) continue
+        seen.add(w)
+        switch (w.type) {
+          case "MemberExpression": {
+            const names = memberPropNames(w, strCache)
+            if (hasAnyProp(names, ["bind", "call", "apply"]) && w["object"] && typeof w["object"] === "object") {
+              found.push(w["object"] as AstNode)
+            }
+            break
+          }
+          case "ChainExpression":
+            if (w["expression"] && typeof w["expression"] === "object") walk.push(w["expression"] as AstNode)
+            break
+          case "AwaitExpression":
+            if (w["argument"] && typeof w["argument"] === "object") walk.push(w["argument"] as AstNode)
+            break
+          case "SequenceExpression":
+            if (Array.isArray(w["expressions"]) && w["expressions"].length > 0) {
+              const last = w["expressions"][w["expressions"].length - 1]
+              if (last && typeof last === "object") walk.push(last as AstNode)
+            }
+            break
+          case "ConditionalExpression":
+            if (w["consequent"] && typeof w["consequent"] === "object") walk.push(w["consequent"] as AstNode)
+            if (w["alternate"] && typeof w["alternate"] === "object") walk.push(w["alternate"] as AstNode)
+            break
+          case "LogicalExpression":
+            if (w["left"] && typeof w["left"] === "object") walk.push(w["left"] as AstNode)
+            if (w["right"] && typeof w["right"] === "object") walk.push(w["right"] as AstNode)
+            break
+          case "AssignmentExpression":
+            if (w["operator"] !== "=" && w["left"] && typeof w["left"] === "object") walk.push(w["left"] as AstNode)
+            if (w["right"] && typeof w["right"] === "object") walk.push(w["right"] as AstNode)
+            break
+        }
+      }
+      return found
+    }
+    case "ChainExpression":
+      return cur["expression"] && typeof cur["expression"] === "object" ? [cur["expression"] as AstNode] : []
+    case "AwaitExpression":
+      return cur["argument"] && typeof cur["argument"] === "object" ? [cur["argument"] as AstNode] : []
+    case "SequenceExpression":
+      if (Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
+        const last = cur["expressions"][cur["expressions"].length - 1]
+        return last && typeof last === "object" ? [last as AstNode] : []
+      }
+      return []
+    case "ConditionalExpression":
+      return [cur["consequent"], cur["alternate"]].filter((c): c is AstNode => Boolean(c && typeof c === "object"))
+    case "LogicalExpression":
+      return [cur["left"], cur["right"]].filter((c): c is AstNode => Boolean(c && typeof c === "object"))
+    case "AssignmentExpression":
+      if (cur["operator"] !== "=") {
+        return [cur["left"], cur["right"]].filter((c): c is AstNode => Boolean(c && typeof c === "object"))
+      }
+      return cur["right"] && typeof cur["right"] === "object" ? [cur["right"] as AstNode] : []
+    default:
+      return []
+  }
+}
+
+function isRequireCallee(node: unknown, strCache: Map<AstNode, string[]>, reqCache: Map<AstNode, boolean>): boolean {
+  if (node === null || typeof node !== "object") return false
+  const start = node as AstNode
+  const cached = reqCache.get(start)
+  if (cached !== undefined) return cached
+
+  const stack: Array<{ readonly node: AstNode; readonly phase: 0 | 1; readonly children?: AstNode[] }> = [{ node: start, phase: 0 }]
+  while (stack.length > 0) {
+    const frame = stack.pop()!
+    const cur = frame.node
+    if (frame.phase === 0) {
+      if (reqCache.has(cur)) continue
+      if (cur.type === "Identifier") {
+        reqCache.set(cur, cur["name"] === "require")
+        continue
+      }
+      if (cur.type === "MemberExpression" && memberPropNames(cur, strCache).includes("require")) {
+        reqCache.set(cur, true)
+        continue
+      }
+      const children = calleeChildren(cur, strCache)
+      if (children.length === 0) {
+        reqCache.set(cur, false)
+        continue
+      }
+      stack.push({ node: cur, phase: 1, children })
+      for (const child of children) {
+        if (!reqCache.has(child)) stack.push({ node: child, phase: 0 })
+      }
+      continue
+    }
+    const children = frame.children!
+    reqCache.set(cur, children.some((c) => reqCache.get(c) === true))
+  }
+  return reqCache.get(start) === true
 }
 
 function isPluginJsSource(node: unknown): boolean {
@@ -231,6 +382,9 @@ function scanAst(source: string): ScanResult {
   let hasRequire = false
   let hasPluginImport = false
 
+  const strCache = new Map<AstNode, string[]>()
+  const reqCache = new Map<AstNode, boolean>()
+
   // Iterative DFS over the acorn AST so deep nesting never overflows the JS call stack.
   const stack: AstNode[] = [parsed.ast]
   while (stack.length > 0) {
@@ -247,10 +401,10 @@ function scanAst(source: string): ScanResult {
         break
       case "CallExpression":
       case "NewExpression":
-        if (isRequireCallee(node["callee"])) hasRequire = true
+        if (!hasRequire && isRequireCallee(node["callee"], strCache, reqCache)) hasRequire = true
         break
       case "TaggedTemplateExpression":
-        if (isRequireCallee(node["tag"])) hasRequire = true
+        if (!hasRequire && isRequireCallee(node["tag"], strCache, reqCache)) hasRequire = true
         break
       case "ImportExpression":
         if (isPluginJsSource(node["source"])) hasPluginImport = true
