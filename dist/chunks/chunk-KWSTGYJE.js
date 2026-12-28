@@ -18469,11 +18469,34 @@ var REGEX_PREFIX_KEYWORDS = /* @__PURE__ */ new Set([
   "instanceof",
   "new",
   "else",
-  "do"
+  "do",
+  "default",
+  "extends"
 ]);
 var KW_IMPORT = ["imp", "ort"].join("");
 var CONDITION_KEYWORDS = /* @__PURE__ */ new Set(["if", "while", "with", "switch", "catch"]);
-var BLOCK_KEYWORDS = /* @__PURE__ */ new Set(["else", "do", "try", "finally", "catch"]);
+var BLOCK_KEYWORDS = /* @__PURE__ */ new Set(["else", "do", "try", "finally", "catch", "static"]);
+var NON_LHS_END_KEYWORDS = /* @__PURE__ */ new Set([
+  "let",
+  "const",
+  "var",
+  "await",
+  "yield",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "delete",
+  "in",
+  "of",
+  "instanceof",
+  "new",
+  "case",
+  "default",
+  "else",
+  "do",
+  "extends"
+]);
 var ID_START_RE = new RegExp("\\p{ID_Start}", "u");
 var ID_CONTINUE_RE = new RegExp("\\p{ID_Continue}", "u");
 var REGEX_PREFIX_PUNCT = /* @__PURE__ */ new Set([
@@ -18626,16 +18649,27 @@ function isIdentPartCp(cp) {
   if (cp < 128) return false;
   return ID_CONTINUE_RE.test(String.fromCodePoint(cp));
 }
+function isHexDigit(ch) {
+  return ch >= "0" && ch <= "9" || ch >= "a" && ch <= "f" || ch >= "A" && ch <= "F";
+}
 function decodeUnicodeEscape(source, i) {
   if (source[i] !== "\\" || source[i + 1] !== "u") return void 0;
   if (source[i + 2] === "{") {
-    const close = source.indexOf("}", i + 3);
-    if (close === -1) return void 0;
-    const hex2 = source.slice(i + 3, close);
-    if (!/^[0-9a-fA-F]+$/.test(hex2)) return void 0;
-    const cp = Number.parseInt(hex2, 16);
-    if (cp > 1114111) return void 0;
-    return { char: String.fromCodePoint(cp), next: close + 1 };
+    const start = i + 3;
+    const limit = Math.min(source.length, start + 64);
+    let j = start;
+    while (j < limit) {
+      const ch = source[j];
+      if (ch === "}") {
+        if (j === start) return void 0;
+        const cp = Number.parseInt(source.slice(start, j), 16);
+        if (cp > 1114111) return void 0;
+        return { char: String.fromCodePoint(cp), next: j + 1 };
+      }
+      if (!isHexDigit(ch)) return void 0;
+      j += 1;
+    }
+    return void 0;
   }
   const hex = source.slice(i + 2, i + 6);
   if (hex.length !== 4 || !/^[0-9a-fA-F]{4}$/.test(hex)) return void 0;
@@ -18682,11 +18716,16 @@ function scanJs(source) {
   let prev;
   let prev2;
   let lastCloseParenWasBlock = false;
+  let lastCloseParenWasDoWhile = false;
+  let lastCloseParenWasFunc = false;
   let lastCloseBraceWasBlock = false;
+  let afterDoBlock = false;
+  let afterDoWhile = false;
   let afterExport = false;
   let afterExportDefault = false;
   let afterLabelIdent = false;
   let afterLabelColon = false;
+  let prevIsForOfKeyword = false;
   let bracketDepth = 0;
   const parenStack = [];
   const braceStack = [];
@@ -18699,18 +18738,41 @@ function scanJs(source) {
     while (i < n && !isLineTerm(source[i])) i += 1;
   }
   function inBlockContext() {
-    return braceStack.length === 0 || braceStack[braceStack.length - 1] === true;
+    return braceStack.length === 0 || braceStack[braceStack.length - 1] !== "expr";
   }
   function prevIsMemberAccess() {
     return prev !== void 0 && prev.kind === "punct" && (prev.value === "." || prev.value === "?.");
   }
+  function prevCanEndLhs() {
+    if (prev === void 0) return false;
+    if (prev.kind === "ident") {
+      return !NON_LHS_END_KEYWORDS.has(prev.value);
+    }
+    if (prev.kind === "punct") {
+      return prev.value === "]" || prev.value === "}" || prev.value === ")";
+    }
+    return false;
+  }
+  function isExprStartBeforeClassBrace() {
+    if (prev === void 0) return true;
+    if (prev.kind === "punct") return REGEX_PREFIX_PUNCT.has(prev.value);
+    if (prev.kind === "ident" && !prevIsMemberAccess()) {
+      return REGEX_PREFIX_KEYWORDS.has(prev.value) || prev.value === "class" || prev.value === "function" || prevIsForOfKeyword;
+    }
+    return false;
+  }
   function resetPostFlags() {
     lastCloseParenWasBlock = false;
+    lastCloseParenWasDoWhile = false;
+    lastCloseParenWasFunc = false;
     lastCloseBraceWasBlock = false;
+    afterDoBlock = false;
+    afterDoWhile = false;
     afterExport = false;
     afterExportDefault = false;
     afterLabelIdent = false;
     afterLabelColon = false;
+    prevIsForOfKeyword = false;
   }
   function pushTok(kind, value, lineBreakBefore, stmtStart) {
     const tok = { kind, value, lineBreakBefore, stmtStart };
@@ -18721,23 +18783,20 @@ function scanJs(source) {
   }
   function canStartRegex() {
     if (prev === void 0) return true;
-    if (lastCloseParenWasBlock || lastCloseBraceWasBlock) return true;
+    if (lastCloseParenWasBlock || lastCloseBraceWasBlock || prevIsForOfKeyword) return true;
     if (prev.kind === "punct") return REGEX_PREFIX_PUNCT.has(prev.value);
     if (prev.kind === "ident") {
       if (prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.")) return false;
-      if (REGEX_PREFIX_KEYWORDS.has(prev.value)) return true;
-      if (prev.value === "of" && parenStack.length > 0) {
-        const topParen = parenStack[parenStack.length - 1];
-        return topParen.kind === "for" && braceStack.length === topParen.braceLen;
-      }
+      return REGEX_PREFIX_KEYWORDS.has(prev.value);
     }
     return false;
   }
   function computeStmtStart(lineBreakBefore, isFirstInTemplateExpr) {
     if (prev === void 0) return !isFirstInTemplateExpr;
     if (prev.kind === "punct" && prev.value === ";") return true;
-    if (prev.kind === "punct" && prev.value === "{" && braceStack[braceStack.length - 1] === true) return true;
+    if (prev.kind === "punct" && prev.value === "{" && braceStack[braceStack.length - 1] !== "expr") return true;
     if (prev.kind === "punct" && prev.value === "}" && lastCloseBraceWasBlock) return true;
+    if (prev.kind === "punct" && prev.value === ")" && lastCloseParenWasDoWhile) return true;
     if (lineBreakBefore && inBlockContext() && parenStack.length === 0) {
       if (prev.kind === "punct" && EXPR_CONT_PUNCT.has(prev.value)) return false;
       return true;
@@ -18759,7 +18818,7 @@ function scanJs(source) {
         bracketDepth = frame.savedBracketDepth;
         pendingClassDepths.length = frame.savedClassLen;
         resetPostFlags();
-        pushTok("string", "", frame.lb, false);
+        pushTok("template", "", frame.lb, frame.stmtStart);
         inTemplateChars = false;
         continue;
       }
@@ -18804,6 +18863,9 @@ function scanJs(source) {
       parenStack.length = frame.savedParenLen;
       bracketDepth = frame.savedBracketDepth;
       pendingClassDepths.length = frame.savedClassLen;
+      resetPostFlags();
+      prev = void 0;
+      prev2 = void 0;
       inTemplateChars = true;
       continue;
     }
@@ -18817,23 +18879,25 @@ function scanJs(source) {
         const prevPrevIsMember = prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.");
         const prev3 = tokens.length >= 3 ? tokens[tokens.length - 3] : void 0;
         const prev3IsMember = prev3 !== void 0 && prev3.kind === "punct" && (prev3.value === "." || prev3.value === "?.");
-        if (!prevPrevIsMember && prev.value === "for") {
+        if (!prevPrevIsMember && prev.value === "while" && afterDoWhile) {
+          kind = "do-while";
+        } else if (!prevPrevIsMember && prev.value === "for") {
           kind = "for";
         } else if (!prevPrevIsMember && prev.value === "await" && prev2 !== void 0 && prev2.kind === "ident" && prev2.value === "for" && !prev3IsMember) {
           kind = "for";
         } else if (!prevPrevIsMember && CONDITION_KEYWORDS.has(prev.value)) {
           kind = "block";
-        } else if (prev.stmtStart && prev.value === "function") {
-          kind = "block";
-        } else if (prev2 !== void 0 && prev2.stmtStart && prev2.kind === "ident" && prev2.value === "function") {
-          kind = "block";
-        } else if (prev2 !== void 0 && prev2.kind === "punct" && prev2.value === "*" && prev3 !== void 0 && prev3.stmtStart && prev3.value === "function") {
-          kind = "block";
+        } else if (!prevPrevIsMember && prev.value === "function") {
+          kind = prev.stmtStart ? "func-stmt" : "func-expr";
+        } else if (prev2 !== void 0 && prev2.kind === "ident" && prev2.value === "function" && !prev3IsMember) {
+          kind = prev2.stmtStart ? "func-stmt" : "func-expr";
+        } else if (prev2 !== void 0 && prev2.kind === "punct" && prev2.value === "*" && prev3 !== void 0 && prev3.kind === "ident" && prev3.value === "function") {
+          kind = prev3.stmtStart ? "func-stmt" : "func-expr";
         }
-      } else if (prev !== void 0 && prev.kind === "punct" && prev.value === "*" && prev2 !== void 0 && prev2.stmtStart && prev2.kind === "ident" && prev2.value === "function") {
-        kind = "block";
+      } else if (prev !== void 0 && prev.kind === "punct" && prev.value === "*" && prev2 !== void 0 && prev2.kind === "ident" && prev2.value === "function") {
+        kind = prev2.stmtStart ? "func-stmt" : "func-expr";
       }
-      parenStack.push({ kind, braceLen: braceStack.length });
+      parenStack.push({ kind, forOfUsed: false, braceLen: braceStack.length, bracketDepth });
       resetPostFlags();
       pushTok("punct", "(", lb, stmtStart);
       i += 1;
@@ -18842,45 +18906,55 @@ function scanJs(source) {
     if (ch === ")") {
       const closed = parenStack.pop();
       resetPostFlags();
-      lastCloseParenWasBlock = closed !== void 0 && closed.kind !== "none";
+      if (closed !== void 0) {
+        lastCloseParenWasDoWhile = closed.kind === "do-while";
+        lastCloseParenWasFunc = closed.kind === "func-stmt" || closed.kind === "func-expr";
+        lastCloseParenWasBlock = closed.kind === "block" || closed.kind === "for" || closed.kind === "do-while" || closed.kind === "func-stmt";
+      }
       pushTok("punct", ")", lb, stmtStart);
       i += 1;
       continue;
     }
     if (ch === "{") {
-      let isBlock = false;
+      let braceKind = "expr";
+      let matchedClass = false;
       const minClassLen = templateStack.length > 0 ? templateStack[templateStack.length - 1].savedClassLen : 0;
-      if (pendingClassDepths.length > minClassLen) {
+      if (pendingClassDepths.length > minClassLen && !lastCloseParenWasFunc && !isExprStartBeforeClassBrace()) {
         const topClass = pendingClassDepths[pendingClassDepths.length - 1];
-        if (topClass.parenDepth === parenStack.length && topClass.bracketDepth === bracketDepth) {
+        if (topClass.parenDepth === parenStack.length && topClass.bracketDepth === bracketDepth && topClass.braceDepth === braceStack.length) {
           pendingClassDepths.pop();
-          isBlock = true;
+          braceKind = "block";
+          matchedClass = true;
         }
       }
-      if (!isBlock) {
-        if (afterLabelColon || afterExport) {
-          isBlock = true;
+      if (!matchedClass) {
+        if (prev !== void 0 && prev.kind === "ident" && prev.value === "do") {
+          const prevPrevIsMember = prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.");
+          braceKind = prevPrevIsMember ? "expr" : "do";
+        } else if (afterLabelColon || afterExport) {
+          braceKind = "block";
         } else if (stmtStart && inBlockContext() && parenStack.length === 0) {
-          isBlock = true;
+          braceKind = "block";
         } else if (prev !== void 0 && prev.kind === "punct" && prev.value === "=>") {
-          isBlock = true;
+          braceKind = "block";
         } else if (prev !== void 0 && prev.kind === "punct" && prev.value === ")") {
-          isBlock = lastCloseParenWasBlock;
+          braceKind = lastCloseParenWasBlock ? "block" : "expr";
         } else if (prev !== void 0 && prev.kind === "ident" && BLOCK_KEYWORDS.has(prev.value)) {
           const prevPrevIsMember = prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.");
-          isBlock = !prevPrevIsMember;
+          braceKind = prevPrevIsMember ? "expr" : "block";
         }
       }
-      braceStack.push(isBlock);
+      braceStack.push(braceKind);
       resetPostFlags();
       pushTok("punct", "{", lb, stmtStart);
       i += 1;
       continue;
     }
     if (ch === "}") {
-      const closedBlock = braceStack.pop() ?? false;
+      const closedKind = braceStack.pop() ?? "expr";
       resetPostFlags();
-      lastCloseBraceWasBlock = closedBlock;
+      lastCloseBraceWasBlock = closedKind !== "expr";
+      afterDoBlock = closedKind === "do";
       pushTok("punct", "}", lb, stmtStart);
       i += 1;
       continue;
@@ -18914,6 +18988,7 @@ function scanJs(source) {
     if (ch === "`") {
       templateStack.push({
         lb,
+        stmtStart,
         savedBraceLen: braceStack.length,
         savedParenLen: parenStack.length,
         savedBracketDepth: bracketDepth,
@@ -18979,15 +19054,28 @@ function scanJs(source) {
         i += str.length;
       }
       const prevAfterExport = afterExport;
+      const prevAfterDoBlock = afterDoBlock;
+      let isForOfKw = false;
+      if (!isMember && parenStack.length > 0) {
+        const topParen = parenStack[parenStack.length - 1];
+        if (topParen.kind === "for" && !topParen.forOfUsed && braceStack.length === topParen.braceLen && bracketDepth === topParen.bracketDepth) {
+          if (word === "of" && prevCanEndLhs()) {
+            topParen.forOfUsed = true;
+            isForOfKw = true;
+          } else if (word === "in" && prevCanEndLhs()) {
+            topParen.kind = "block";
+          }
+        }
+      }
+      resetPostFlags();
       afterExport = effectiveStmtStart && !isMember && word === "export";
       afterExportDefault = prevAfterExport && !isMember && word === "default";
+      afterDoWhile = prevAfterDoBlock && !isMember && word === "while";
       afterLabelIdent = effectiveStmtStart && !isMember && inBlockContext() && parenStack.length === 0;
-      afterLabelColon = false;
+      prevIsForOfKeyword = isForOfKw;
       if (effectiveStmtStart && !isMember && word === "class" && inBlockContext()) {
-        pendingClassDepths.push({ parenDepth: parenStack.length, bracketDepth });
+        pendingClassDepths.push({ parenDepth: parenStack.length, bracketDepth, braceDepth: braceStack.length });
       }
-      lastCloseParenWasBlock = false;
-      lastCloseBraceWasBlock = false;
       pushTok("ident", word, lb, effectiveStmtStart && !isMember);
       continue;
     }
@@ -19007,21 +19095,18 @@ function scanJs(source) {
       if (bracketDepth > 0) bracketDepth -= 1;
     } else if (punct === ";" && parenStack.length > 0) {
       const topParen = parenStack[parenStack.length - 1];
-      if (topParen.kind === "for" && braceStack.length === topParen.braceLen) {
+      if (topParen.kind === "for" && braceStack.length === topParen.braceLen && bracketDepth === topParen.bracketDepth) {
         topParen.kind = "block";
       }
     }
-    afterLabelColon = punct === ":" && afterLabelIdent;
-    afterLabelIdent = false;
-    afterExport = false;
-    afterExportDefault = false;
-    lastCloseParenWasBlock = false;
-    lastCloseBraceWasBlock = false;
+    const labelColon = punct === ":" && afterLabelIdent;
+    resetPostFlags();
+    afterLabelColon = labelColon;
     pushTok("punct", punct, lb, stmtStart);
     i += punct.length;
   }
   if (templateStack.length > 0) {
-    pushTok("string", "", templateStack[0].lb, false);
+    pushTok("template", "", templateStack[0].lb, templateStack[0].stmtStart);
   }
   for (let k = 0; k + 3 < tokens.length; k += 1) {
     const t02 = tokens[k];
@@ -19057,7 +19142,7 @@ function findStaticImportsInTokens(tokens) {
     if (tok.value === "require") {
       const next = tokens[k + 1];
       const next2 = tokens[k + 2];
-      if (next !== void 0 && next.kind === "punct" && next.value === "(" || next !== void 0 && next.kind === "punct" && next.value === "?." && next2 !== void 0 && next2.kind === "punct" && next2.value === "(") {
+      if (next !== void 0 && next.kind === "punct" && next.value === "(" || next !== void 0 && next.kind === "template" || next !== void 0 && next.kind === "punct" && next.value === "?." && next2 !== void 0 && next2.kind === "punct" && next2.value === "(") {
         hasRequire = true;
       }
       continue;

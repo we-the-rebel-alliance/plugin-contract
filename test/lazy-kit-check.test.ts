@@ -302,6 +302,49 @@ describe("lazy-split plugin-kit check helpers", () => {
       `const s = \`\${() => {}}\` / 2; import "./a.js"; const z = 1 / 2;\n`,
       `const s = \`\${(() => {})}\` / 2; export * from "./a.js"; const z = 1 / 2;\n`,
       `const s = \`\${() => {}}\` / 2; require("./a.js"); const z = 1 / 2;\n`,
+      // do-while ASI without newline.
+      `do {} while (0) import "evil"`,
+      `do {} while (0) export { a } from "evil"`,
+      `do {} while (0) export * from "evil"`,
+      `L: do {} while (0) import "evil"`,
+      `do { do {} while (0) } while (0) import "evil"`,
+      // Template literal re-entry across multiple `${...}` expressions.
+      `const s = \`\${1}\${/'/}\`\nimport "evil"\n//'`,
+      `const s = \`\${1}\${/"/}\`\nimport "evil"\n//"`,
+      `const s = \`\${a.b}\${/'/}\`\nimport "evil"\n//'`,
+      `const s = \`\${"x"}\${/'/}\`\nimport "evil"\n//'`,
+      `const s = \`\${f()}\${/'/}\`\nimport "evil"\n//'`,
+      `const s = \`\${\`a\${1}\${/'/}\`}\`\nimport "evil"\n//'`,
+      `const s = \`\${1}\${/'/} \${require("evil")} '\``,
+      // Direct object literal / class expression / function expression in class extends.
+      `class C extends { a: Object }.a {}\n/a"/; import "./a.js"; const s = "x";`,
+      `export default class extends { a: Object }.a {}\n/a"/; import "./a.js"; const s = "x";`,
+      `export class C extends { a: Object }.a {}\n/a"/; import "./a.js"; const s = "x";`,
+      `class C extends { a: Object }?.a {}\n/a"/; import "./a.js"; const s = "x";`,
+      `class C extends { 0: Object }[0] {}\n/a"/; import "./a.js"; const s = "x";`,
+      `class C extends { a: Object }.a { static { const x = 1; } }\n/a"/; import "./a.js"; const s = "x";`,
+      `class C extends { a: 1 }.a {} import "evil"`,
+      `class C extends { a: 1 }.a {} export { x } from "evil"`,
+      `class C extends class {}.prototype {} import "evil"`,
+      `class C extends function() {}.prototype {} import "evil"`,
+      `class C extends { a: 1 }\n.a {} import "evil"`,
+      // `default` and `extends` regex prefixes.
+      `export default /'/;\nimport "evil";\n//'`,
+      `class C extends /'/ {}\nimport "evil"\n//'`,
+      // `of` identifier inside `for` / `for await` headers.
+      `for (of / 2; require("evil") / 2; ) {}`,
+      `for (let x = 1 + of / 2, y = require("evil") / 2; ; ) {}`,
+      `for (let x = of / 2; require("evil") / 2; ) {}`,
+      `let of = 10; for (of / 2; require("evil") / 2; ) {}`,
+      `const of = 10; for (let x = of / 2; x < 1; x++) {} import "./a.js"; const y = 1 / 2;`,
+      `let of = 10, x; for (x = of / 2; ;) {} import "./a.js"; const y = 1 / 2;`,
+      `const of = 10; for (const x of of / 2 ? [] : []) {} import "./a.js"; const y = 1 / 2;`,
+      `const of = 10; for await (const x of of / 2 ? [] : []) {} import "./a.js"; const y = 1 / 2;`,
+      `const of = 10; for (let x of [of / 2]) {} import "./a.js"; const y = 1 / 2;`,
+      `const of = 10; for (const x of of / 2 ? [] : []) {} export { of } from "./a.js"; const y = 1 / 2;`,
+      `const of = 10; for (const x of of / 2 ? [] : []) {} require("./a.js"); const y = 1 / 2;`,
+      // Tagged template require.
+      `require\`evil\``,
     ]
     for (const src of mustCatch) {
       assert.ok(findStaticImports(src).length > 0, `expected static import finding for: ${src}`)
@@ -315,6 +358,11 @@ describe("lazy-split plugin-kit check helpers", () => {
       `#!/usr/bin/env node "\nconst s = '"; import("./plugin.js"); //';\nexport default { id: "real", setup() {} };\n`,
       `for await (const x of []) {}\n/a"/; const s = '"; import("./plugin.js"); //';\nexport default { id: "real", setup() {} };\n`,
       `class C extends [Object][{ a: 0 }.a] {}\n/a"/; const s = '"; import("./plugin.js"); //';\nexport default { id: "real", setup() {} };\n`,
+      `do {} while (0) import "real"; export default { setup: () => import("./plugin.js") }`,
+      `const s = \`\${1}\${/'/}\`\nimport "real"\n//'\nexport default { setup: () => import("./plugin.js") }`,
+      `class C extends { a: Object }.a {}\n/a"/; const s = '"; import("./plugin.js"); //';\nexport default { id: "real" };\n`,
+      `export default /'/;\nimport "real";\n//'\nexport const load = () => import("./plugin.js");`,
+      `class C extends /'/ {}\nimport "real"\n//'\nexport default { setup: () => import("./plugin.js") }`,
     ]
     for (const src of nonStubs) {
       assert.equal(isLazyStubSource(src), false, `expected non-stub false for: ${src}`)

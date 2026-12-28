@@ -33,13 +33,37 @@ const REGEX_PREFIX_KEYWORDS = new Set([
   "new",
   "else",
   "do",
+  "default",
+  "extends",
 ])
 
 const KW_IMPORT = ["imp", "ort"].join("") // Avoids literal `import"` matching scripts/entries.mjs specifier regex.
 
 const CONDITION_KEYWORDS = new Set(["if", "while", "with", "switch", "catch"])
 
-const BLOCK_KEYWORDS = new Set(["else", "do", "try", "finally", "catch"])
+const BLOCK_KEYWORDS = new Set(["else", "do", "try", "finally", "catch", "static"])
+
+const NON_LHS_END_KEYWORDS = new Set([
+  "let",
+  "const",
+  "var",
+  "await",
+  "yield",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "delete",
+  "in",
+  "of",
+  "instanceof",
+  "new",
+  "case",
+  "default",
+  "else",
+  "do",
+  "extends",
+])
 
 const ID_START_RE = /\p{ID_Start}/u
 const ID_CONTINUE_RE = /\p{ID_Continue}/u
@@ -177,7 +201,7 @@ const EXPR_CONT_PUNCT = new Set([
   "...",
 ])
 
-type TokKind = "ident" | "string" | "punct" | "number" | "regex"
+type TokKind = "ident" | "string" | "template" | "punct" | "number" | "regex"
 
 interface Tok {
   readonly kind: TokKind
@@ -213,16 +237,28 @@ function isIdentPartCp(cp: number): boolean {
   return ID_CONTINUE_RE.test(String.fromCodePoint(cp))
 }
 
+function isHexDigit(ch: string): boolean {
+  return (ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "f") || (ch >= "A" && ch <= "F")
+}
+
 function decodeUnicodeEscape(source: string, i: number): { readonly char: string; readonly next: number } | undefined {
   if (source[i] !== "\\" || source[i + 1] !== "u") return undefined
   if (source[i + 2] === "{") {
-    const close = source.indexOf("}", i + 3)
-    if (close === -1) return undefined
-    const hex = source.slice(i + 3, close)
-    if (!/^[0-9a-fA-F]+$/.test(hex)) return undefined
-    const cp = Number.parseInt(hex, 16)
-    if (cp > 0x10ffff) return undefined
-    return { char: String.fromCodePoint(cp), next: close + 1 }
+    const start = i + 3
+    const limit = Math.min(source.length, start + 64)
+    let j = start
+    while (j < limit) {
+      const ch = source[j]!
+      if (ch === "}") {
+        if (j === start) return undefined
+        const cp = Number.parseInt(source.slice(start, j), 16)
+        if (cp > 0x10ffff) return undefined
+        return { char: String.fromCodePoint(cp), next: j + 1 }
+      }
+      if (!isHexDigit(ch)) return undefined
+      j += 1
+    }
+    return undefined
   }
   const hex = source.slice(i + 2, i + 6)
   if (hex.length !== 4 || !/^[0-9a-fA-F]{4}$/.test(hex)) return undefined
@@ -263,18 +299,26 @@ function pathOrDanglingSymlinkExists(directory: string, relEntry: string): boole
   }
 }
 
+type ParenKind = "none" | "block" | "for" | "do-while" | "func-stmt" | "func-expr"
+
+type BraceKind = "expr" | "block" | "do"
+
 interface ParenEntry {
-  kind: "none" | "block" | "for"
+  kind: ParenKind
+  forOfUsed: boolean
   readonly braceLen: number
+  readonly bracketDepth: number
 }
 
 interface ClassDepthEntry {
   readonly parenDepth: number
   readonly bracketDepth: number
+  readonly braceDepth: number
 }
 
 interface TemplateFrame {
   readonly lb: boolean
+  readonly stmtStart: boolean
   readonly savedBraceLen: number
   readonly savedParenLen: number
   readonly savedBracketDepth: number
@@ -283,10 +327,11 @@ interface TemplateFrame {
 
 /**
  * Single-pass iterative O(n) JS tokenizer for sleeping-stub checks. Skips hashbangs and comments while tracking all
- * JS line terminators, distinguishes regex literals from division (including `++`/`--`, `for await`, block headers,
- * `export { ... }`, `export [default] [async] function`, `class ... extends obj[{}] {}`, `of` inside `for`, arrows,
- * labels, and `${{a:1}/2}`), uses a heap stack for nested templates, decodes Unicode escapes in identifiers, and emits
- * a flat token stream with statement-start flags.
+ * JS line terminators, distinguishes regex literals from division (including `++`/`--`, `do {} while (...)`,
+ * `for await`, `for-of` vs `of` identifiers, block headers, `export { ... }`, `export default /.../`,
+ * `export [default] [async] function`, `class ... extends {..}/obj[{}]/{} {}`, arrows, labels, and `${..}${/../}`),
+ * uses a heap stack for nested templates, decodes Unicode escapes in identifiers, and emits a flat token stream
+ * with statement-start flags.
  */
 function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly hasPluginImport: boolean } {
   const n = source.length
@@ -297,14 +342,19 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
   let prev: Tok | undefined
   let prev2: Tok | undefined
   let lastCloseParenWasBlock = false
+  let lastCloseParenWasDoWhile = false
+  let lastCloseParenWasFunc = false
   let lastCloseBraceWasBlock = false
+  let afterDoBlock = false
+  let afterDoWhile = false
   let afterExport = false
   let afterExportDefault = false
   let afterLabelIdent = false
   let afterLabelColon = false
+  let prevIsForOfKeyword = false
   let bracketDepth = 0
   const parenStack: ParenEntry[] = []
-  const braceStack: boolean[] = []
+  const braceStack: BraceKind[] = []
   const pendingClassDepths: ClassDepthEntry[] = []
   const templateStack: TemplateFrame[] = []
   let inTemplateChars = false
@@ -317,20 +367,45 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
   }
 
   function inBlockContext(): boolean {
-    return braceStack.length === 0 || braceStack[braceStack.length - 1] === true
+    return braceStack.length === 0 || braceStack[braceStack.length - 1] !== "expr"
   }
 
   function prevIsMemberAccess(): boolean {
     return prev !== undefined && prev.kind === "punct" && (prev.value === "." || prev.value === "?.")
   }
 
+  function prevCanEndLhs(): boolean {
+    if (prev === undefined) return false
+    if (prev.kind === "ident") {
+      return !NON_LHS_END_KEYWORDS.has(prev.value)
+    }
+    if (prev.kind === "punct") {
+      return prev.value === "]" || prev.value === "}" || prev.value === ")"
+    }
+    return false
+  }
+
+  function isExprStartBeforeClassBrace(): boolean {
+    if (prev === undefined) return true
+    if (prev.kind === "punct") return REGEX_PREFIX_PUNCT.has(prev.value)
+    if (prev.kind === "ident" && !prevIsMemberAccess()) {
+      return REGEX_PREFIX_KEYWORDS.has(prev.value) || prev.value === "class" || prev.value === "function" || prevIsForOfKeyword
+    }
+    return false
+  }
+
   function resetPostFlags(): void {
     lastCloseParenWasBlock = false
+    lastCloseParenWasDoWhile = false
+    lastCloseParenWasFunc = false
     lastCloseBraceWasBlock = false
+    afterDoBlock = false
+    afterDoWhile = false
     afterExport = false
     afterExportDefault = false
     afterLabelIdent = false
     afterLabelColon = false
+    prevIsForOfKeyword = false
   }
 
   function pushTok(kind: TokKind, value: string, lineBreakBefore: boolean, stmtStart: boolean): Tok {
@@ -343,15 +418,11 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
 
   function canStartRegex(): boolean {
     if (prev === undefined) return true
-    if (lastCloseParenWasBlock || lastCloseBraceWasBlock) return true
+    if (lastCloseParenWasBlock || lastCloseBraceWasBlock || prevIsForOfKeyword) return true
     if (prev.kind === "punct") return REGEX_PREFIX_PUNCT.has(prev.value)
     if (prev.kind === "ident") {
       if (prev2 !== undefined && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.")) return false
-      if (REGEX_PREFIX_KEYWORDS.has(prev.value)) return true
-      if (prev.value === "of" && parenStack.length > 0) {
-        const topParen = parenStack[parenStack.length - 1]!
-        return topParen.kind === "for" && braceStack.length === topParen.braceLen
-      }
+      return REGEX_PREFIX_KEYWORDS.has(prev.value)
     }
     return false
   }
@@ -359,8 +430,9 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
   function computeStmtStart(lineBreakBefore: boolean, isFirstInTemplateExpr: boolean): boolean {
     if (prev === undefined) return !isFirstInTemplateExpr
     if (prev.kind === "punct" && prev.value === ";") return true
-    if (prev.kind === "punct" && prev.value === "{" && braceStack[braceStack.length - 1] === true) return true
+    if (prev.kind === "punct" && prev.value === "{" && braceStack[braceStack.length - 1] !== "expr") return true
     if (prev.kind === "punct" && prev.value === "}" && lastCloseBraceWasBlock) return true
+    if (prev.kind === "punct" && prev.value === ")" && lastCloseParenWasDoWhile) return true
     if (lineBreakBefore && inBlockContext() && parenStack.length === 0) {
       if (prev.kind === "punct" && EXPR_CONT_PUNCT.has(prev.value)) return false
       return true
@@ -383,7 +455,7 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
         bracketDepth = frame.savedBracketDepth
         pendingClassDepths.length = frame.savedClassLen
         resetPostFlags()
-        pushTok("string", "", frame.lb, false)
+        pushTok("template", "", frame.lb, frame.stmtStart)
         inTemplateChars = false
         continue
       }
@@ -429,6 +501,9 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
       parenStack.length = frame.savedParenLen
       bracketDepth = frame.savedBracketDepth
       pendingClassDepths.length = frame.savedClassLen
+      resetPostFlags()
+      prev = undefined
+      prev2 = undefined
       inTemplateChars = true
       continue
     }
@@ -439,13 +514,15 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
     firstInTemplateExpr = false
 
     if (ch === "(") {
-      let kind: "none" | "block" | "for" = "none"
+      let kind: ParenKind = "none"
       if (prev !== undefined && prev.kind === "ident") {
         const prevPrevIsMember =
           prev2 !== undefined && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.")
         const prev3 = tokens.length >= 3 ? tokens[tokens.length - 3] : undefined
         const prev3IsMember = prev3 !== undefined && prev3.kind === "punct" && (prev3.value === "." || prev3.value === "?.")
-        if (!prevPrevIsMember && prev.value === "for") {
+        if (!prevPrevIsMember && prev.value === "while" && afterDoWhile) {
+          kind = "do-while"
+        } else if (!prevPrevIsMember && prev.value === "for") {
           kind = "for"
         } else if (
           !prevPrevIsMember &&
@@ -458,32 +535,31 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
           kind = "for"
         } else if (!prevPrevIsMember && CONDITION_KEYWORDS.has(prev.value)) {
           kind = "block"
-        } else if (prev.stmtStart && prev.value === "function") {
-          kind = "block"
-        } else if (prev2 !== undefined && prev2.stmtStart && prev2.kind === "ident" && prev2.value === "function") {
-          kind = "block"
+        } else if (!prevPrevIsMember && prev.value === "function") {
+          kind = prev.stmtStart ? "func-stmt" : "func-expr"
+        } else if (prev2 !== undefined && prev2.kind === "ident" && prev2.value === "function" && !prev3IsMember) {
+          kind = prev2.stmtStart ? "func-stmt" : "func-expr"
         } else if (
           prev2 !== undefined &&
           prev2.kind === "punct" &&
           prev2.value === "*" &&
           prev3 !== undefined &&
-          prev3.stmtStart &&
+          prev3.kind === "ident" &&
           prev3.value === "function"
         ) {
-          kind = "block"
+          kind = prev3.stmtStart ? "func-stmt" : "func-expr"
         }
       } else if (
         prev !== undefined &&
         prev.kind === "punct" &&
         prev.value === "*" &&
         prev2 !== undefined &&
-        prev2.stmtStart &&
         prev2.kind === "ident" &&
         prev2.value === "function"
       ) {
-        kind = "block"
+        kind = prev2.stmtStart ? "func-stmt" : "func-expr"
       }
-      parenStack.push({ kind, braceLen: braceStack.length })
+      parenStack.push({ kind, forOfUsed: false, braceLen: braceStack.length, bracketDepth })
       resetPostFlags()
       pushTok("punct", "(", lb, stmtStart)
       i += 1
@@ -492,46 +568,62 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
     if (ch === ")") {
       const closed = parenStack.pop()
       resetPostFlags()
-      lastCloseParenWasBlock = closed !== undefined && closed.kind !== "none"
+      if (closed !== undefined) {
+        lastCloseParenWasDoWhile = closed.kind === "do-while"
+        lastCloseParenWasFunc = closed.kind === "func-stmt" || closed.kind === "func-expr"
+        lastCloseParenWasBlock =
+          closed.kind === "block" || closed.kind === "for" || closed.kind === "do-while" || closed.kind === "func-stmt"
+      }
       pushTok("punct", ")", lb, stmtStart)
       i += 1
       continue
     }
     if (ch === "{") {
-      let isBlock = false
+      let braceKind: BraceKind = "expr"
+      let matchedClass = false
       const minClassLen = templateStack.length > 0 ? templateStack[templateStack.length - 1]!.savedClassLen : 0
-      if (pendingClassDepths.length > minClassLen) {
+      if (pendingClassDepths.length > minClassLen && !lastCloseParenWasFunc && !isExprStartBeforeClassBrace()) {
         const topClass = pendingClassDepths[pendingClassDepths.length - 1]!
-        if (topClass.parenDepth === parenStack.length && topClass.bracketDepth === bracketDepth) {
+        if (
+          topClass.parenDepth === parenStack.length &&
+          topClass.bracketDepth === bracketDepth &&
+          topClass.braceDepth === braceStack.length
+        ) {
           pendingClassDepths.pop()
-          isBlock = true
+          braceKind = "block"
+          matchedClass = true
         }
       }
-      if (!isBlock) {
-        if (afterLabelColon || afterExport) {
-          isBlock = true
+      if (!matchedClass) {
+        if (prev !== undefined && prev.kind === "ident" && prev.value === "do") {
+          const prevPrevIsMember =
+            prev2 !== undefined && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.")
+          braceKind = prevPrevIsMember ? "expr" : "do"
+        } else if (afterLabelColon || afterExport) {
+          braceKind = "block"
         } else if (stmtStart && inBlockContext() && parenStack.length === 0) {
-          isBlock = true
+          braceKind = "block"
         } else if (prev !== undefined && prev.kind === "punct" && prev.value === "=>") {
-          isBlock = true
+          braceKind = "block"
         } else if (prev !== undefined && prev.kind === "punct" && prev.value === ")") {
-          isBlock = lastCloseParenWasBlock
+          braceKind = lastCloseParenWasBlock ? "block" : "expr"
         } else if (prev !== undefined && prev.kind === "ident" && BLOCK_KEYWORDS.has(prev.value)) {
           const prevPrevIsMember =
             prev2 !== undefined && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.")
-          isBlock = !prevPrevIsMember
+          braceKind = prevPrevIsMember ? "expr" : "block"
         }
       }
-      braceStack.push(isBlock)
+      braceStack.push(braceKind)
       resetPostFlags()
       pushTok("punct", "{", lb, stmtStart)
       i += 1
       continue
     }
     if (ch === "}") {
-      const closedBlock = braceStack.pop() ?? false
+      const closedKind = braceStack.pop() ?? "expr"
       resetPostFlags()
-      lastCloseBraceWasBlock = closedBlock
+      lastCloseBraceWasBlock = closedKind !== "expr"
+      afterDoBlock = closedKind === "do"
       pushTok("punct", "}", lb, stmtStart)
       i += 1
       continue
@@ -565,6 +657,7 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
     if (ch === "`") {
       templateStack.push({
         lb,
+        stmtStart,
         savedBraceLen: braceStack.length,
         savedParenLen: parenStack.length,
         savedBracketDepth: bracketDepth,
@@ -635,15 +728,33 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
         i += str.length
       }
       const prevAfterExport: boolean = afterExport
+      const prevAfterDoBlock: boolean = afterDoBlock
+      let isForOfKw = false
+      if (!isMember && parenStack.length > 0) {
+        const topParen = parenStack[parenStack.length - 1]!
+        if (
+          topParen.kind === "for" &&
+          !topParen.forOfUsed &&
+          braceStack.length === topParen.braceLen &&
+          bracketDepth === topParen.bracketDepth
+        ) {
+          if (word === "of" && prevCanEndLhs()) {
+            topParen.forOfUsed = true
+            isForOfKw = true
+          } else if (word === "in" && prevCanEndLhs()) {
+            topParen.kind = "block"
+          }
+        }
+      }
+      resetPostFlags()
       afterExport = effectiveStmtStart && !isMember && word === "export"
       afterExportDefault = prevAfterExport && !isMember && word === "default"
+      afterDoWhile = prevAfterDoBlock && !isMember && word === "while"
       afterLabelIdent = effectiveStmtStart && !isMember && inBlockContext() && parenStack.length === 0
-      afterLabelColon = false
+      prevIsForOfKeyword = isForOfKw
       if (effectiveStmtStart && !isMember && word === "class" && inBlockContext()) {
-        pendingClassDepths.push({ parenDepth: parenStack.length, bracketDepth })
+        pendingClassDepths.push({ parenDepth: parenStack.length, bracketDepth, braceDepth: braceStack.length })
       }
-      lastCloseParenWasBlock = false
-      lastCloseBraceWasBlock = false
       pushTok("ident", word, lb, effectiveStmtStart && !isMember)
       continue
     }
@@ -665,23 +776,20 @@ function scanJs(source: string): { readonly tokens: readonly Tok[]; readonly has
       if (bracketDepth > 0) bracketDepth -= 1
     } else if (punct === ";" && parenStack.length > 0) {
       const topParen = parenStack[parenStack.length - 1]!
-      if (topParen.kind === "for" && braceStack.length === topParen.braceLen) {
+      if (topParen.kind === "for" && braceStack.length === topParen.braceLen && bracketDepth === topParen.bracketDepth) {
         topParen.kind = "block"
       }
     }
-    afterLabelColon = punct === ":" && afterLabelIdent
-    afterLabelIdent = false
-    afterExport = false
-    afterExportDefault = false
-    lastCloseParenWasBlock = false
-    lastCloseBraceWasBlock = false
+    const labelColon = punct === ":" && afterLabelIdent
+    resetPostFlags()
+    afterLabelColon = labelColon
     pushTok("punct", punct, lb, stmtStart)
     i += punct.length
   }
 
   // Close out an unterminated template literal cleanly.
   if (templateStack.length > 0) {
-    pushTok("string", "", templateStack[0]!.lb, false)
+    pushTok("template", "", templateStack[0]!.lb, templateStack[0]!.stmtStart)
   }
 
   // Linear scan for dynamic `import("./plugin.js")` (outside member access and identifiers like `$import`).
@@ -734,6 +842,7 @@ function findStaticImportsInTokens(tokens: readonly Tok[]): string[] {
       const next2 = tokens[k + 2]
       if (
         (next !== undefined && next.kind === "punct" && next.value === "(") ||
+        (next !== undefined && next.kind === "template") ||
         (next !== undefined &&
           next.kind === "punct" &&
           next.value === "?." &&
