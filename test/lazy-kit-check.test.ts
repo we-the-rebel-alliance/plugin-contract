@@ -39,6 +39,17 @@ describe("lazy-split plugin-kit check helpers", () => {
     assert.ok(findStaticImports(`const x = a.delete / 2;\nimport "./a.js";\n`).length > 0)
     assert.ok(findStaticImports(`if (cond) /a'b/.test(s)\nimport "./a.js";\n`).length > 0)
     assert.ok(findStaticImports(`if (x) { foo() } /a'/.test(y); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const x = 1, s = ""; switch (x) { case 1: break }\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const s = ""; try {} catch (e) {} /a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const s = ""; try {} catch {} /a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const f = () => {}, s = ""; const g = () => { f() }\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const f = async () => { a() }\n/b'/.test(c); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const s = ""; function f() {}\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const s = ""; class C {}\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const s = ""; label: { break label }\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const a = 1; const x = a / /b'c/.source.length; import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const a = { return: 1 }; const x = a.return / /b'c/.source.length; import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const r = /a\\\nimport "./a.js";\n`).length > 0)
     assert.ok(findStaticImports("export default { f() { return `${require(\"./a.js\")}` } };\n").length > 0)
   })
 
@@ -86,6 +97,34 @@ describe("lazy-split plugin-kit check helpers", () => {
       await writeFile(
         join(dir, "dist", "index.js"),
         `\n// @plugin-contract/lazy-entry\nexport default { async setup() {} };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), "dist/plugin.js")
+
+      // Property-access obj.import("./plugin.js") / obj?.import("./plugin.js") are NOT detected as lazy.
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `export default { setup(obj) { return obj.import("./plugin.js"); } };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), undefined)
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `export default { setup(obj) { return obj?.import("./plugin.js"); } };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), undefined)
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `export default { setup(obj) { return obj.\nimport("./plugin.js"); } };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), undefined)
+
+      // Trailing comment inside dynamic import("./plugin.js" /* c */) IS detected as lazy.
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `export default { setup() { return import("./plugin.js" /* c */); } };\n`,
         "utf8",
       )
       assert.equal(detectLazyDistEntry(dir), "dist/plugin.js")

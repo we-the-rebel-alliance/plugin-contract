@@ -18472,14 +18472,16 @@ var REGEX_PREFIX_KEYWORDS = /* @__PURE__ */ new Set([
   "else",
   "do"
 ]);
-var CONDITION_KEYWORDS = /* @__PURE__ */ new Set(["if", "while", "for", "with"]);
+var CONDITION_KEYWORDS = /* @__PURE__ */ new Set(["if", "while", "for", "with", "switch", "catch"]);
+var BLOCK_KEYWORDS = /* @__PURE__ */ new Set(["else", "do", "try", "finally", "catch"]);
+var EXPR_CONT_CHARS = "=([,:?+-*%&|^!~<>/";
 var importCounter = 0;
 function canStartRegex(prevCode, afterConditionParen = false) {
   if (afterConditionParen) return true;
   const trimmed = prevCode.trimEnd();
   if (trimmed.length === 0) return true;
   const last = trimmed[trimmed.length - 1];
-  if ("([{:;,?=^!~&|+-*%<>".includes(last)) return true;
+  if ("([{:;,?=^!~&|+-*%<>/".includes(last)) return true;
   const match = /([A-Za-z_$][\w$]*)$/.exec(trimmed);
   if (!match) return false;
   const word = match[1];
@@ -18487,6 +18489,43 @@ function canStartRegex(prevCode, afterConditionParen = false) {
   const before = trimmed.slice(0, match.index).trimEnd();
   if (before.endsWith(".") && !before.endsWith("..")) return false;
   return true;
+}
+function skipWsAndComments(source, start) {
+  let j = start;
+  while (j < source.length) {
+    const c = source[j];
+    if (/\s/.test(c)) {
+      j += 1;
+      continue;
+    }
+    if (c === "/" && source[j + 1] === "/") {
+      j += 2;
+      while (j < source.length && source[j] !== "\n") j += 1;
+      continue;
+    }
+    if (c === "/" && source[j + 1] === "*") {
+      j += 2;
+      while (j + 1 < source.length && !(source[j] === "*" && source[j + 1] === "/")) j += 1;
+      j += 2;
+      continue;
+    }
+    break;
+  }
+  return j;
+}
+function endsWithDynamicImportCall(text) {
+  const match = /\bimport\s*\(\s*$/.exec(text);
+  if (!match) return false;
+  const before = text.slice(0, match.index).trimEnd();
+  return !(before.endsWith(".") && !before.endsWith(".."));
+}
+function isStatementStartPrefix(before) {
+  const bt = before.trimEnd();
+  if (bt.length === 0) return true;
+  const last = bt[bt.length - 1];
+  if (";{}".includes(last)) return true;
+  if (EXPR_CONT_CHARS.includes(last)) return false;
+  return before.slice(bt.length).includes("\n");
 }
 function pathExistsOrSymlink(path) {
   try {
@@ -18505,23 +18544,60 @@ function scanJs(source) {
   let lastCloseBraceWasBlock = false;
   const parenStack = [];
   const braceStack = [];
-  function endsWithConditionKeyword(text) {
+  function inBlockContext() {
+    return braceStack.length === 0 || braceStack[braceStack.length - 1] === true;
+  }
+  function endsWithBlockParenHeader(text) {
     const trimmed = text.trimEnd();
     const match = /([A-Za-z_$][\w$]*)$/.exec(trimmed);
-    if (!match || !CONDITION_KEYWORDS.has(match[1])) return false;
-    const before = trimmed.slice(0, match.index).trimEnd();
-    return !(before.endsWith(".") && !before.endsWith(".."));
+    if (match && CONDITION_KEYWORDS.has(match[1])) {
+      const before = trimmed.slice(0, match.index).trimEnd();
+      return !(before.endsWith(".") && !before.endsWith(".."));
+    }
+    if (!inBlockContext()) return false;
+    const fnMatch = /\bfunction(?:\s*\*)?(?:\s+[A-Za-z_$][\w$]*)?$/.exec(trimmed);
+    if (!fnMatch) return false;
+    let beforeFn = trimmed.slice(0, fnMatch.index);
+    const beforeFnTrim = beforeFn.trimEnd();
+    if (beforeFnTrim.endsWith(".") && !beforeFnTrim.endsWith("..")) return false;
+    if (/\basync$/.test(beforeFnTrim)) {
+      beforeFn = beforeFnTrim.slice(0, beforeFnTrim.length - "async".length);
+    }
+    return isStatementStartPrefix(beforeFn);
   }
   function startsBlockBrace(text) {
     const trimmed = text.trimEnd();
     if (trimmed.length === 0) return true;
     const last = trimmed[trimmed.length - 1];
     if (";{}".includes(last)) return true;
+    if (trimmed.endsWith("=>")) return true;
     if (last === ")") return lastCloseParenWasCondition;
     const match = /([A-Za-z_$][\w$]*)$/.exec(trimmed);
-    if (!match) return false;
-    const word = match[1];
-    return word === "else" || word === "do" || word === "try" || word === "finally";
+    if (match && BLOCK_KEYWORDS.has(match[1])) {
+      const before = trimmed.slice(0, match.index).trimEnd();
+      return !(before.endsWith(".") && !before.endsWith(".."));
+    }
+    if (inBlockContext()) {
+      if (last === ":") {
+        const labelMatch = /([A-Za-z_$][\w$]*)\s*:$/.exec(trimmed);
+        if (labelMatch) {
+          const beforeLabel = trimmed.slice(0, labelMatch.index);
+          if (isStatementStartPrefix(beforeLabel)) return true;
+        }
+      }
+      const lastBoundary = Math.max(
+        trimmed.lastIndexOf(";"),
+        trimmed.lastIndexOf("{"),
+        trimmed.lastIndexOf("}"),
+        trimmed.lastIndexOf("\n")
+      );
+      const tail = trimmed.slice(lastBoundary + 1);
+      if (/^\s*(?:export\s+(?:default\s+)?)?class\b/.test(tail)) {
+        const beforeClass = trimmed.slice(0, lastBoundary + 1);
+        if (isStatementStartPrefix(beforeClass)) return true;
+      }
+    }
+    return false;
   }
   function scanTemplate() {
     lastCloseParenWasCondition = false;
@@ -18559,7 +18635,7 @@ function scanJs(source) {
         return;
       }
       if (ch === "(") {
-        parenStack.push(endsWithConditionKeyword(out));
+        parenStack.push(endsWithBlockParenHeader(out));
         lastCloseParenWasCondition = false;
         lastCloseBraceWasBlock = false;
         out += ch;
@@ -18602,7 +18678,7 @@ function scanJs(source) {
       }
       if (ch === "'" || ch === '"') {
         const quote = ch;
-        const afterDynamicImport = /\bimport\s*\(\s*$/.test(out);
+        const afterDynamicImport = endsWithDynamicImportCall(out);
         let raw = "";
         out += quote;
         i += 1;
@@ -18621,7 +18697,7 @@ function scanJs(source) {
           if (afterDynamicImport) raw += c;
           i += 1;
         }
-        if (afterDynamicImport && raw === "./plugin.js" && source.slice(i).trimStart().startsWith(")")) {
+        if (afterDynamicImport && raw === "./plugin.js" && source[skipWsAndComments(source, i)] === ")") {
           hasPluginImport = true;
         }
         lastCloseParenWasCondition = false;
@@ -18640,7 +18716,7 @@ function scanJs(source) {
         let inClass = false;
         while (i < n) {
           const c = source[i];
-          if (c === "\\") {
+          if (c === "\\" && i + 1 < n && source[i + 1] !== "\n") {
             i += 2;
             continue;
           }
