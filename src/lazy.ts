@@ -1293,7 +1293,7 @@ function createWakeCtx(ctx, onRpcHandlers, onAuthorize) {
     },
   };
 }
-export default {
+${["exp", "ort"].join("")} default {
   id: SPEC.name,
   async setup(ctx, ...extraArgs) {
     const aliases = await activeAliases(ctx);
