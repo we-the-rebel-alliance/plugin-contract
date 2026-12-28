@@ -53,7 +53,7 @@ The rest of this page is the contract the package publishes: the contract betwee
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
 `we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `2.6.7`.
 
-**Rollout rule — readers first:** any release that adds a new field to a page or a manifest goes to the plugins that
+**Rollout rule (readers first):** any release that adds a new field to a page or a manifest goes to the plugins that
 **read** them first, and only once those readers are published to the plugins that **write** them. Every release note
 states explicitly whether it adds such a field.
 

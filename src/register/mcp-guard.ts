@@ -399,7 +399,8 @@ function buildModel(
     const autoActionBacked = row.item.class !== "read" && plans.length > 0
     const actionBacked = routed !== undefined || autoActionBacked
     const actionSpending = matchesOps(actionSpendOps, row.item, toolName)
-    const sourceSpending = matchesOps(sourceSpendOps, row.item, toolName)
+    const directSourceSpending = sourceSpendOps.has(normalized)
+    const anySourceSpending = matchesOps(sourceSpendOps, row.item, toolName)
     return {
       row,
       toolName,
@@ -407,8 +408,8 @@ function buildModel(
       explicitRoute: routed,
       actionBacked,
       plans,
-      spending: actionSpending || sourceSpending,
-      sourceSpending,
+      spending: actionSpending || anySourceSpending,
+      sourceSpending: directSourceSpending,
       actionSpending,
     }
   }

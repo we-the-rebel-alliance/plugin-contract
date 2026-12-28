@@ -692,5 +692,44 @@ describe("resolveActiveConnectionId", () => {
       integration: { connection: { active: async () => new Promise(() => {}) } },
     }
     assert.equal(await resolveActiveConnectionId(slowHost, "fixture", "default", { timeoutMs: 20 }), undefined)
+
+    // Invalid alias strings return undefined instead of throwing via accountName().
+    for (const badAlias of ["ana@example.com", "WORK", "bad_alias", "../x"]) {
+      assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture", badAlias), undefined)
+    }
+
+    // Explicit non-empty options.aliases excludes default from falling back to manifestAuthId/pluginName.
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: ["work"], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
+
+    // Inherited prototype fields on host payloads are ignored.
+    const protoList = Object.create({ data: [{ name: "fixture", integrationID: "int-default" }] })
+    const protoActive = Object.create({ id: "conn_proto" })
+    const protoHost = {
+      mcp: { list: async () => protoList },
+      integration: { connection: { active: async () => protoActive } },
+    }
+    assert.equal(await resolveActiveConnectionId(protoHost, "fixture", "default"), undefined)
+
+    // Shared timeout budget bounds total wall time across list() + fallback active() probes.
+    let activeCalls = 0
+    const budgetHost = {
+      mcp: { list: async () => new Promise<unknown>((resolve) => setTimeout(() => resolve([]), 35)) },
+      integration: {
+        connection: {
+          active: async () => {
+            activeCalls += 1
+            return new Promise<unknown>(() => {})
+          },
+        },
+      },
+    }
+    assert.equal(
+      await resolveActiveConnectionId(budgetHost, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 20 }),
+      undefined,
+    )
+    assert.equal(activeCalls, 0)
   })
 })

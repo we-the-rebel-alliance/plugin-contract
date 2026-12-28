@@ -12,7 +12,7 @@ import {
 } from "./chunk-4NELY6VY.js";
 import {
   acceptAnswer
-} from "./chunk-5HTPQRQN.js";
+} from "./chunk-TPKNUYZZ.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -26,7 +26,7 @@ import {
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-OGOL5TPJ.js";
+} from "./chunk-HOWRGNXC.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -17766,7 +17766,6 @@ async function captureEventCursors(manifest, first, inputs, aliases, options = {
     return { captured, findings, checks: ["T1.cursor-persistence"] };
   }
   if (first.rpc === void 0) return { captured, findings, checks: [] };
-  checks.add("T1.cursor-persistence");
   for (const source of sources) {
     const method = source.method;
     const methodItem = manifest.methods[method];
@@ -17778,6 +17777,7 @@ async function captureEventCursors(manifest, first, inputs, aliases, options = {
     else if (aliases[0] !== void 0 && input["account"] === void 0) input["account"] = aliases[0];
     const answer = await first.call(method, input, { rules: ALLOW_ALL, askProbe: "approval" });
     if (!answer.ok) {
+      checks.add("T1.cursor-persistence");
       const message = `${source.id}: initial ${method} read for cursor persistence failed (${failureOf(answer)})`;
       if (!hasFixture && isUnprovenCode(answer)) {
         if (unproven !== void 0) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${method}`, reason: message });
@@ -17799,6 +17799,7 @@ async function captureEventCursors(manifest, first, inputs, aliases, options = {
     }
     const cursor = plain4(answer.output) ? answer.output["cursor"] : void 0;
     if (typeof cursor === "string" && cursor.length > 0) {
+      checks.add("T1.cursor-persistence");
       captured.push({ source, method, input, cursor });
     }
   }
@@ -17836,7 +17837,7 @@ async function replayEventCursors(manifest, captured, createFresh, options = {})
           findings.push(
             error("T1.cursor-persistence", message, {
               path: `capabilities.methods.${entry.method}`,
-              fix: "Encode cursor state durably (self-contained encoded/signed token or persisted storage), never in process memory."
+              fix: "Encode cursor state durably as a self-contained token (encoded/signed), never in process memory or ephemeral local storage."
             })
           );
         }

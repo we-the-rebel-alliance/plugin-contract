@@ -1932,9 +1932,6 @@ async function withTimeout(work, timeoutMs) {
       timer = void 0;
       resolve(void 0);
     }, effectiveMs);
-    if (typeof timer === "object" && timer !== null && "unref" in timer) {
-      timer.unref();
-    }
   });
   let pending;
   try {
@@ -1958,26 +1955,31 @@ async function withTimeout(work, timeoutMs) {
   }
 }
 function extractMcpEntries(raw) {
-  const list = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw["data"]) ? raw["data"] : void 0;
+  const list = Array.isArray(raw) ? raw : isRecord(raw) && Object.hasOwn(raw, "data") && Array.isArray(raw["data"]) ? raw["data"] : void 0;
   if (list === void 0) return [];
   return list.filter((entry) => isRecord(entry));
 }
 function extractConnectionId(raw) {
   if (typeof raw === "string") return normalizeConnectionId(raw);
-  if (isRecord(raw) && typeof raw["id"] === "string") return normalizeConnectionId(raw["id"]);
+  if (isRecord(raw) && Object.hasOwn(raw, "id") && typeof raw["id"] === "string") return normalizeConnectionId(raw["id"]);
   return void 0;
 }
 async function resolveActiveConnectionId(host, pluginName, account, options = {}) {
   const cleanPlugin = normalizeConnectionId(pluginName);
   const cleanAccount = normalizeConnectionId(account);
-  if (cleanPlugin === void 0 || cleanAccount === void 0) return void 0;
+  if (cleanPlugin === void 0 || cleanAccount === void 0 || !isAlias(cleanAccount)) return void 0;
   const connectionApi = host.integration?.connection;
   if (typeof connectionApi?.active !== "function") return void 0;
   const activeFn = connectionApi.active.bind(connectionApi);
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CONNECTION_ID_TIMEOUT_MS;
+  const rawTimeoutMs = options.timeoutMs ?? DEFAULT_CONNECTION_ID_TIMEOUT_MS;
+  const totalTimeoutMs = typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 1 ? Math.floor(rawTimeoutMs) : DEFAULT_CONNECTION_ID_TIMEOUT_MS;
+  const deadline = Date.now() + totalTimeoutMs;
+  const remainingMs = () => deadline - Date.now();
   const declaredAliases = options.aliases !== void 0 && options.aliases.length > 0 ? options.aliases.map((entry) => entry.trim()).filter((entry) => entry !== "") : [cleanAccount];
-  const derived = declaredAliases.includes(cleanAccount) ? serverOf(cleanPlugin, cleanAccount, declaredAliases) : void 0;
-  const derivedServer = derived?.ok && derived.value !== "" ? derived.value : accountName(cleanPlugin, cleanAccount);
+  if (!declaredAliases.includes(cleanAccount)) return void 0;
+  const derived = serverOf(cleanPlugin, cleanAccount, declaredAliases);
+  if (!derived.ok || derived.value === "") return void 0;
+  const derivedServer = derived.value;
   const serverCandidates = [];
   const pushServer = (name) => {
     if (name !== void 0 && name !== "" && !serverCandidates.includes(name)) serverCandidates.push(name);
@@ -1991,11 +1993,13 @@ async function resolveActiveConnectionId(host, pluginName, account, options = {}
   let matchedMcp = false;
   const listFn = host.mcp?.list;
   if (typeof listFn === "function") {
-    const listed = await withTimeout(() => listFn.call(host.mcp), timeoutMs);
+    const budget = remainingMs();
+    if (budget <= 0) return void 0;
+    const listed = await withTimeout(() => listFn.call(host.mcp), budget);
     const entries = extractMcpEntries(listed);
     for (const candidateServer of serverCandidates) {
-      const match = entries.find((entry) => entry["name"] === candidateServer);
-      if (match !== void 0) {
+      const match = entries.find((entry) => Object.hasOwn(entry, "name") && entry["name"] === candidateServer);
+      if (match !== void 0 && Object.hasOwn(match, "integrationID")) {
         const before = integrationCandidates.length;
         pushIntegration(match["integrationID"]);
         if (integrationCandidates.length > before) {
@@ -2013,7 +2017,9 @@ async function resolveActiveConnectionId(host, pluginName, account, options = {}
     }
   }
   for (const integrationID of integrationCandidates) {
-    const activeConn = await withTimeout(() => activeFn(integrationID), timeoutMs);
+    const budget = remainingMs();
+    if (budget <= 0) return void 0;
+    const activeConn = await withTimeout(() => activeFn(integrationID), budget);
     const id = extractConnectionId(activeConn);
     if (id !== void 0) return id;
   }

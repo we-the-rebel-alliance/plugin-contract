@@ -52,7 +52,7 @@ export function failureFromError(error: unknown): ReadFailure {
   const message = typeof record["message"] === "string" ? record["message"] : String(error)
   const raw = [record["code"], data["code"], /^([A-Z][A-Z_]+):/.exec(message)?.[1]].find((code): code is string => typeof code === "string")
   const canonical = raw === undefined ? undefined : errorCodeOf(raw)
-  const refusedInput = canonical === "INPUT_INVALID" || canonical === "SOURCE_UNKNOWN"
+  const refusedInput = canonical === "INPUT_INVALID" || canonical === "SOURCE_UNKNOWN" || canonical === "NOT_FOUND"
   const code = canonical !== undefined && (FAILURE_CODES as readonly string[]).includes(canonical) ? (canonical as FailureCode) : undefined
   const first = message.split(/\r?\n/, 1)[0]!.slice(0, 300)
   const fallback = refusedInput

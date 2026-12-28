@@ -79,9 +79,9 @@ export function currentMethodAllowance(): LiveMethodAllowanceScope | undefined {
  * True only when a vendor call is covered by the currently running method scope:
  * - the handler is still running and belongs to the same plugin, session and agent;
  * - the vendor tool does not belong to a spending action's commit (`vendorActionSpending`), except when it is ALSO
- *   declared on a metered/billed source (`vendorSourceSpending === true`), is `read`-class and not explicitly forced
- *   by `classifyMcpCall`, runs inside an outer `read` method (`scope.methodClass === "read"`), and is explicitly
- *   declared in `scope.declaredOperations`;
+ *   declared directly on a metered/billed source (`vendorSourceSpending === true`), is `read`-class and not explicitly
+ *   forced by `classifyMcpCall`, runs inside either an outer `read` method (`scope.methodClass === "read"`) or a
+ *   freshly asked call (`scope.asked === true`), and is explicitly declared in `scope.declaredOperations`;
  * - for a metered/billed source read tool (`vendorSpending`), only when `vendorClass` is `read`, `classifyMcpCall`
  *   did not explicitly force it (`vendorClassifierForced !== true`), AND either:
  *   - a forced question ran for this outer method (matching account; on account-scoped plugins an `accounts: "none"`
@@ -116,7 +116,7 @@ export function methodAllowanceCovers(
   if (call.vendorActionSpending === true) {
     if (
       call.vendorSourceSpending !== true ||
-      scope.methodClass !== "read" ||
+      (scope.methodClass !== "read" && !scope.asked) ||
       call.vendorClass !== "read" ||
       call.vendorClassifierForced === true ||
       typeof call.vendorToolName !== "string" ||

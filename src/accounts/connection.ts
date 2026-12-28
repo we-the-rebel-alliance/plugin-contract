@@ -3,7 +3,7 @@
  * `integration.connection.active(integrationID)`.
  */
 import { serverOf } from "../access.ts"
-import { accountName } from "./names.ts"
+import { isAlias } from "./alias.ts"
 
 const MAX_CONNECTION_ID_LENGTH = 512
 const DEFAULT_CONNECTION_ID_TIMEOUT_MS = 5_000
@@ -39,9 +39,6 @@ async function withTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promis
       timer = undefined
       resolve(undefined)
     }, effectiveMs)
-    if (typeof timer === "object" && timer !== null && "unref" in timer) {
-      timer.unref()
-    }
   })
   let pending: Promise<T>
   try {
@@ -66,14 +63,18 @@ async function withTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promis
 }
 
 function extractMcpEntries(raw: unknown): readonly Record<string, unknown>[] {
-  const list = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw["data"]) ? raw["data"] : undefined
+  const list = Array.isArray(raw)
+    ? raw
+    : isRecord(raw) && Object.hasOwn(raw, "data") && Array.isArray(raw["data"])
+      ? raw["data"]
+      : undefined
   if (list === undefined) return []
   return list.filter((entry): entry is Record<string, unknown> => isRecord(entry))
 }
 
 function extractConnectionId(raw: unknown): string | undefined {
   if (typeof raw === "string") return normalizeConnectionId(raw)
-  if (isRecord(raw) && typeof raw["id"] === "string") return normalizeConnectionId(raw["id"])
+  if (isRecord(raw) && Object.hasOwn(raw, "id") && typeof raw["id"] === "string") return normalizeConnectionId(raw["id"])
   return undefined
 }
 
@@ -110,20 +111,26 @@ export async function resolveActiveConnectionId(
 ): Promise<string | undefined> {
   const cleanPlugin = normalizeConnectionId(pluginName)
   const cleanAccount = normalizeConnectionId(account)
-  if (cleanPlugin === undefined || cleanAccount === undefined) return undefined
+  if (cleanPlugin === undefined || cleanAccount === undefined || !isAlias(cleanAccount)) return undefined
   const connectionApi = host.integration?.connection
   if (typeof connectionApi?.active !== "function") return undefined
   const activeFn = connectionApi.active.bind(connectionApi)
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CONNECTION_ID_TIMEOUT_MS
+  const rawTimeoutMs = options.timeoutMs ?? DEFAULT_CONNECTION_ID_TIMEOUT_MS
+  const totalTimeoutMs =
+    typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 1
+      ? Math.floor(rawTimeoutMs)
+      : DEFAULT_CONNECTION_ID_TIMEOUT_MS
+  const deadline = Date.now() + totalTimeoutMs
+  const remainingMs = (): number => deadline - Date.now()
 
   const declaredAliases =
     options.aliases !== undefined && options.aliases.length > 0
       ? options.aliases.map((entry) => entry.trim()).filter((entry) => entry !== "")
       : [cleanAccount]
-  const derived = declaredAliases.includes(cleanAccount)
-    ? serverOf(cleanPlugin, cleanAccount, declaredAliases)
-    : undefined
-  const derivedServer = derived?.ok && derived.value !== "" ? derived.value : accountName(cleanPlugin, cleanAccount)
+  if (!declaredAliases.includes(cleanAccount)) return undefined
+  const derived = serverOf(cleanPlugin, cleanAccount, declaredAliases)
+  if (!derived.ok || derived.value === "") return undefined
+  const derivedServer = derived.value
 
   const serverCandidates: string[] = []
   const pushServer = (name: string | undefined): void => {
@@ -140,11 +147,13 @@ export async function resolveActiveConnectionId(
   let matchedMcp = false
   const listFn = host.mcp?.list
   if (typeof listFn === "function") {
-    const listed = await withTimeout(() => listFn.call(host.mcp), timeoutMs)
+    const budget = remainingMs()
+    if (budget <= 0) return undefined
+    const listed = await withTimeout(() => listFn.call(host.mcp), budget)
     const entries = extractMcpEntries(listed)
     for (const candidateServer of serverCandidates) {
-      const match = entries.find((entry) => entry["name"] === candidateServer)
-      if (match !== undefined) {
+      const match = entries.find((entry) => Object.hasOwn(entry, "name") && entry["name"] === candidateServer)
+      if (match !== undefined && Object.hasOwn(match, "integrationID")) {
         const before = integrationCandidates.length
         pushIntegration(match["integrationID"])
         if (integrationCandidates.length > before) {
@@ -164,7 +173,9 @@ export async function resolveActiveConnectionId(
   }
 
   for (const integrationID of integrationCandidates) {
-    const activeConn = await withTimeout(() => activeFn(integrationID), timeoutMs)
+    const budget = remainingMs()
+    if (budget <= 0) return undefined
+    const activeConn = await withTimeout(() => activeFn(integrationID), budget)
     const id = extractConnectionId(activeConn)
     if (id !== undefined) return id
   }

@@ -1293,7 +1293,6 @@ export async function captureEventCursors(
     return { captured, findings, checks: ["T1.cursor-persistence"] }
   }
   if (first.rpc === undefined) return { captured, findings, checks: [] }
-  checks.add("T1.cursor-persistence")
   for (const source of sources) {
     const method = source.method
     const methodItem = manifest.methods[method]
@@ -1305,6 +1304,7 @@ export async function captureEventCursors(
     else if (aliases[0] !== undefined && input["account"] === undefined) input["account"] = aliases[0]
     const answer = await first.call(method, input, { rules: ALLOW_ALL, askProbe: "approval" })
     if (!answer.ok) {
+      checks.add("T1.cursor-persistence")
       const message = `${source.id}: initial ${method} read for cursor persistence failed (${failureOf(answer)})`
       if (!hasFixture && isUnprovenCode(answer)) {
         if (unproven !== undefined) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${method}`, reason: message })
@@ -1326,6 +1326,7 @@ export async function captureEventCursors(
     }
     const cursor = plain(answer.output) ? answer.output["cursor"] : undefined
     if (typeof cursor === "string" && cursor.length > 0) {
+      checks.add("T1.cursor-persistence")
       captured.push({ source, method, input, cursor })
     }
   }
@@ -1370,7 +1371,7 @@ export async function replayEventCursors(
           findings.push(
             error("T1.cursor-persistence", message, {
               path: `capabilities.methods.${entry.method}`,
-              fix: "Encode cursor state durably (self-contained encoded/signed token or persisted storage), never in process memory.",
+              fix: "Encode cursor state durably as a self-contained token (encoded/signed), never in process memory or ephemeral local storage.",
             }),
           )
         }

@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-PYOYYJWQ.js";
+} from "./chunks/chunk-HQROIC6H.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-WMKOTHQO.js";
+} from "./chunks/chunk-SRYYRJRM.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -39,12 +39,12 @@ import {
   verifyGrantProof
 } from "./chunks/chunk-4NELY6VY.js";
 import "./chunks/chunk-WHNTIDMV.js";
-import "./chunks/chunk-5HTPQRQN.js";
+import "./chunks/chunk-TPKNUYZZ.js";
 import "./chunks/chunk-LH6RKXRG.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-GTJ7C6BW.js";
+} from "./chunks/chunk-TDI6CIZC.js";
 import "./chunks/chunk-HK5DQ7BS.js";
 import {
   SHORTFALL_FIXES,
@@ -69,7 +69,7 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-OGOL5TPJ.js";
+} from "./chunks/chunk-HOWRGNXC.js";
 import {
   createEvent,
   createEventLog
@@ -892,7 +892,7 @@ function methodAllowanceCovers(scope, call) {
   if (typeof call.sessionID !== "string" || call.sessionID !== scope.sessionID) return false;
   if (typeof call.agent !== "string" || call.agent !== scope.agent) return false;
   if (call.vendorActionSpending === true) {
-    if (call.vendorSourceSpending !== true || scope.methodClass !== "read" || call.vendorClass !== "read" || call.vendorClassifierForced === true || typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0 || !scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)))) {
+    if (call.vendorSourceSpending !== true || scope.methodClass !== "read" && !scope.asked || call.vendorClass !== "read" || call.vendorClassifierForced === true || typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0 || !scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)))) {
       return false;
     }
   }
@@ -1563,7 +1563,8 @@ function postDispatchFailure(entry, error, secret, completed) {
   if (completed === void 0 && error !== void 0) {
     const own = refusalOf(error);
     if (own !== void 0 && (own.code !== "UNAVAILABLE" || isNothingWritten(own))) {
-      const safeWhat = redactReason(secret !== void 0 && secret !== "" ? own.what.split(secret).join("redacted") : own.what);
+      const scrubbedWhat = redactReason(secret !== void 0 && secret !== "" ? own.what.split(secret).join("redacted") : own.what);
+      const safeWhat = !isNothingWritten(own) && /try again|retry/i.test(scrubbedWhat) ? dispatched : scrubbedWhat;
       const scrubbedNext = redactReason(secret !== void 0 && secret !== "" ? own.next.split(secret).join("redacted") : own.next);
       const safeNext = !isNothingWritten(own) && /try again|retry/i.test(scrubbedNext) ? RECONCILIATION_NEXT : scrubbedNext;
       return refusal(
@@ -1577,7 +1578,7 @@ function postDispatchFailure(entry, error, secret, completed) {
     const scrubbed = secret !== void 0 && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason;
     const safeReason = redactReason(scrubbed);
     const suffix = safeReason === "" || safeReason === "No reason was given." || /try again|retry/i.test(safeReason) ? "" : `: ${safeReason}`;
-    return refusal("UNAVAILABLE", `${dispatched}${suffix}`, RECONCILIATION_NEXT);
+    return refusal("UNAVAILABLE", `${dispatched}${suffix}`.slice(0, 160), RECONCILIATION_NEXT);
   }
   return refusal("UNAVAILABLE", dispatched, RECONCILIATION_NEXT);
 }
@@ -2479,6 +2480,7 @@ function matchSourceForCall(manifest, methodName, input) {
   const matched = candidates.filter((candidate) => {
     if (candidate.input === void 0) return true;
     for (const [key, expected] of Object.entries(candidate.input)) {
+      if (expected === void 0) return false;
       if (!Object.hasOwn(input, key) || input[key] === void 0) return false;
       try {
         if (canonicalJson(input[key]) !== canonicalJson(expected)) return false;
@@ -3256,7 +3258,8 @@ function buildModel(manifest, accounts, options) {
     const autoActionBacked = row.item.class !== "read" && plans.length > 0;
     const actionBacked = routed !== void 0 || autoActionBacked;
     const actionSpending = matchesOps(actionSpendOps, row.item, toolName);
-    const sourceSpending = matchesOps(sourceSpendOps, row.item, toolName);
+    const directSourceSpending = sourceSpendOps.has(normalized2);
+    const anySourceSpending = matchesOps(sourceSpendOps, row.item, toolName);
     return {
       row,
       toolName,
@@ -3264,8 +3267,8 @@ function buildModel(manifest, accounts, options) {
       explicitRoute: routed,
       actionBacked,
       plans,
-      spending: actionSpending || sourceSpending,
-      sourceSpending,
+      spending: actionSpending || anySourceSpending,
+      sourceSpending: directSourceSpending,
       actionSpending
     };
   };

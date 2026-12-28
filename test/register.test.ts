@@ -1410,6 +1410,236 @@ describe("register: door 3", () => {
         /denied|ask|Permission/i,
       )
       assert.equal(hDirect.assertions[0]?.metadata?.["required"], true)
+
+      // 5. Action-only spending op on a multi-op mcp:<tool> row that also lists a metered source op stays blocked (fenced & asked).
+      const mMultiOpSpend: Manifest = {
+        ...mWith,
+        methods: {
+          ...mWith.methods,
+          events_list: {
+            ...mWith.methods["events_list"]!,
+            operations: [...(mWith.methods["events_list"]?.operations ?? []), "spend_credits"],
+          },
+          "mcp:spend_credits": {
+            class: "read",
+            accounts: "optional",
+            operations: ["spend_credits", "get_users_mentions"],
+          },
+        },
+      }
+      let ranMulti = 0
+      const hMultiFenced = makeHarness({ answerAsks: false, ...opts })
+      await hMultiFenced.register(
+        mMultiOpSpend,
+        paidHandlers({
+          events_list: handler({
+            description: "List mentions.",
+            run: async (_input, call) => {
+              await invokeVendor(hMultiFenced, "xread-work_spend_credits", call)
+              ranMulti++
+              return { account: call.account }
+            },
+          }),
+        }),
+      )
+      hMultiFenced.sessions.get("s1")!.permissions = [...fenceWork(mMultiOpSpend)]
+      await assert.rejects(hMultiFenced.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
+      assert.equal(ranMulti, 0)
+
+      const hMultiAsked = makeHarness({ answerAsks: false, ...opts })
+      const origMultiAssert = hMultiAsked.ctx.permission.assert.bind(hMultiAsked.ctx.permission)
+      let firstMulti = true
+      hMultiAsked.ctx.permission.assert = async (input) => {
+        if (firstMulti && input.action === "xread.events_list") {
+          firstMulti = false
+          hMultiAsked.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
+          return
+        }
+        return origMultiAssert(input)
+      }
+      await hMultiAsked.register(
+        mMultiOpSpend,
+        paidHandlers({
+          events_list: handler({
+            description: "List mentions.",
+            run: async (_input, call) => {
+              await invokeVendor(hMultiAsked, "xread-work_spend_credits", call)
+              ranMulti++
+              return { account: call.account }
+            },
+          }),
+        }),
+      )
+      hMultiAsked.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      await assert.rejects(hMultiAsked.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
+      assert.equal(ranMulti, 0)
+
+      // 6. Wildcard mcp:* listing a metered source op in item.operations never grants overlap exception to an action-only spending op.
+      const { "mcp:spend_credits": _removed, ...withoutExactSpend } = mMultiOpSpend.methods
+      const mWildcardSpend: Manifest = {
+        ...mMultiOpSpend,
+        methods: {
+          ...withoutExactSpend,
+          "mcp:*": { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
+        },
+      }
+      let ranWild = 0
+      const hWild = makeHarness({ answerAsks: false, ...opts })
+      await hWild.register(
+        mWildcardSpend,
+        paidHandlers({
+          events_list: handler({
+            description: "List mentions.",
+            run: async (_input, call) => {
+              await invokeVendor(hWild, "xread-work_spend_credits", call)
+              ranWild++
+              return { account: call.account }
+            },
+          }),
+        }),
+      )
+      hWild.sessions.get("s1")!.permissions = [...fenceWork(mWildcardSpend)]
+      await assert.rejects(hWild.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
+      assert.equal(ranWild, 0)
+
+      // 7. Asked non-read commit method (commit_action) calling declared overlapping read-class op (x-plugin commit_bookmark_add -> get_users_me) succeeds on same account.
+      const mWithCommit: Manifest = {
+        ...mWith,
+        actions: [
+          ...mWith.actions,
+          {
+            id: "xread.bookmark",
+            title: "Bookmark item",
+            description: "Writes a bookmark after reading owner.",
+            reversible: false,
+            effects: ["local"],
+            preview: "plan_action",
+            commit: "commit_action",
+            input: { type: "object", additionalProperties: false, properties: {} },
+            output: { type: "object", additionalProperties: false, properties: { sent: { type: "boolean" } } },
+          },
+        ],
+        methods: {
+          ...mWith.methods,
+          plan_action: { class: "read", plans: true, accounts: "optional", operations: ["overlap_spend_read"] },
+          commit_action: { class: "write", effect: "ask", commits: "plan_action", accounts: "optional", operations: ["spend_credits", "overlap_spend_read"] },
+        },
+      }
+      const mintPlan = async (h: ReturnType<typeof makeHarness>): Promise<string> => {
+        const p = (await h.rpc.call("xread", "plan_action", { sessionID: "s1", input: { account: "work" } })) as { planId: string }
+        return p.planId
+      }
+      const commitHandlers = (commitRun: MethodHandler["run"]): HandlerTable => ({
+        ...paidHandlers(),
+        plan_action: handler({ description: "Dry-run bookmark.", run: async () => ({ method: "commit_action" }) }),
+        commit_action: handler({ description: "Commit bookmark.", output: SENT, run: commitRun }),
+      })
+      const hCommitAsked = makeHarness({ answerAsks: false, ...opts })
+      const origCommitAssert = hCommitAsked.ctx.permission.assert.bind(hCommitAsked.ctx.permission)
+      let firstCommit = true
+      hCommitAsked.ctx.permission.assert = async (input) => {
+        if (firstCommit && input.action === "xread.commit_action") {
+          firstCommit = false
+          hCommitAsked.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
+          return
+        }
+        return origCommitAssert(input)
+      }
+      let ranCommitRead = 0
+      await hCommitAsked.register(
+        mWithCommit,
+        commitHandlers(async (_input, call) => {
+          await invokeVendor(hCommitAsked, "xread-work_overlap_spend_read", call)
+          ranCommitRead++
+          return { sent: true }
+        }),
+      )
+      hCommitAsked.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const commitPlanId = await mintPlan(hCommitAsked)
+      const commitRes = await hCommitAsked.rpc.call("xread", "commit_action", { sessionID: "s1", input: { planId: commitPlanId } })
+      assert.deepEqual(commitRes, { sent: true })
+      assert.equal(ranCommitRead, 1)
+
+      // 8. Unasked (rule-allowed) non-read method calling overlapping read-class op stays refused.
+      const mUnaskedWrite: Manifest = {
+        ...mWith,
+        methods: {
+          ...mWith.methods,
+          write_helper: { class: "write", accounts: "optional", operations: ["overlap_spend_read"] },
+        },
+      }
+      let ranCommitUnasked = 0
+      const hCommitUnasked = makeHarness({ answerAsks: false, ...opts })
+      await hCommitUnasked.register(
+        mUnaskedWrite,
+        {
+          ...paidHandlers(),
+          write_helper: handler({
+            description: "Unasked write method.",
+            output: OK,
+            run: async (_input, call) => {
+              await invokeVendor(hCommitUnasked, "xread-work_overlap_spend_read", call)
+              ranCommitUnasked++
+              return { ok: true }
+            },
+          }),
+        },
+      )
+      hCommitUnasked.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      await assert.rejects(hCommitUnasked.rpc.call("xread", "write_helper", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
+      assert.equal(ranCommitUnasked, 0)
+
+      // 9. Asked commit method calling action-only spend op (not in sourceSpendOps) stays refused without action allowance.
+      let ranCommitSpendOnly = 0
+      const hCommitSpendOnly = makeHarness({ answerAsks: false, ...opts })
+      const origSpendAssert = hCommitSpendOnly.ctx.permission.assert.bind(hCommitSpendOnly.ctx.permission)
+      let firstSpend = true
+      hCommitSpendOnly.ctx.permission.assert = async (input) => {
+        if (firstSpend && input.action === "xread.commit_action") {
+          firstSpend = false
+          hCommitSpendOnly.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
+          return
+        }
+        return origSpendAssert(input)
+      }
+      await hCommitSpendOnly.register(
+        mWithCommit,
+        commitHandlers(async (_input, call) => {
+          await invokeVendor(hCommitSpendOnly, "xread-work_spend_credits", call)
+          ranCommitSpendOnly++
+          return { sent: true }
+        }),
+      )
+      hCommitSpendOnly.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const spendPlanId = await mintPlan(hCommitSpendOnly)
+      await assert.rejects(hCommitSpendOnly.rpc.call("xread", "commit_action", { sessionID: "s1", input: { planId: spendPlanId } }), RpcDeclaredFailure)
+      assert.equal(ranCommitSpendOnly, 0)
+
+      // 10. Asked commit method calling overlapping read-class op on a DIFFERENT account stays refused.
+      let ranCommitWrongAcct = 0
+      const hCommitWrongAcct = makeHarness({ answerAsks: false, ...opts })
+      const origWrongAssert = hCommitWrongAcct.ctx.permission.assert.bind(hCommitWrongAcct.ctx.permission)
+      let firstWrong = true
+      hCommitWrongAcct.ctx.permission.assert = async (input) => {
+        if (firstWrong && input.action === "xread.commit_action") {
+          firstWrong = false
+          hCommitWrongAcct.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
+          return
+        }
+        return origWrongAssert(input)
+      }
+      await hCommitWrongAcct.register(
+        mWithCommit,
+        commitHandlers(async (_input, call) => {
+          await invokeVendor(hCommitWrongAcct, "xread-personal_overlap_spend_read", call)
+          ranCommitWrongAcct++
+          return { sent: true }
+        }),
+      )
+      hCommitWrongAcct.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const wrongPlanId = await mintPlan(hCommitWrongAcct)
+      await assert.rejects(hCommitWrongAcct.rpc.call("xread", "commit_action", { sessionID: "s1", input: { planId: wrongPlanId } }), RpcDeclaredFailure)
+      assert.equal(ranCommitWrongAcct, 0)
     })
 
     test("matchSourceForCall picks unique strict-superset source input and fails closed on incomparable ties", async () => {

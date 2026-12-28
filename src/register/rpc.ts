@@ -213,6 +213,7 @@ function matchSourceForCall(manifest: Manifest, methodName: string, input: Reado
   const matched = candidates.filter((candidate) => {
     if (candidate.input === undefined) return true
     for (const [key, expected] of Object.entries(candidate.input)) {
+      if (expected === undefined) return false
       if (!Object.hasOwn(input, key) || input[key] === undefined) return false
       try {
         if (canonicalJson(input[key]) !== canonicalJson(expected)) return false

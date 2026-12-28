@@ -917,7 +917,8 @@ export function postDispatchFailure(
   if (completed === undefined && error !== undefined) {
     const own = refusalOf(error)
     if (own !== undefined && (own.code !== "UNAVAILABLE" || isNothingWritten(own))) {
-      const safeWhat = redactReason(secret !== undefined && secret !== "" ? own.what.split(secret).join("redacted") : own.what)
+      const scrubbedWhat = redactReason(secret !== undefined && secret !== "" ? own.what.split(secret).join("redacted") : own.what)
+      const safeWhat = !isNothingWritten(own) && /try again|retry/i.test(scrubbedWhat) ? dispatched : scrubbedWhat
       const scrubbedNext = redactReason(secret !== undefined && secret !== "" ? own.next.split(secret).join("redacted") : own.next)
       const safeNext = !isNothingWritten(own) && /try again|retry/i.test(scrubbedNext) ? RECONCILIATION_NEXT : scrubbedNext
       return refusal(
@@ -931,7 +932,7 @@ export function postDispatchFailure(
     const scrubbed = secret !== undefined && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason
     const safeReason = redactReason(scrubbed)
     const suffix = safeReason === "" || safeReason === "No reason was given." || /try again|retry/i.test(safeReason) ? "" : `: ${safeReason}`
-    return refusal("UNAVAILABLE", `${dispatched}${suffix}`, RECONCILIATION_NEXT)
+    return refusal("UNAVAILABLE", `${dispatched}${suffix}`.slice(0, 160), RECONCILIATION_NEXT)
   }
   return refusal("UNAVAILABLE", dispatched, RECONCILIATION_NEXT)
 }
