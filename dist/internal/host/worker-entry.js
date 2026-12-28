@@ -20415,7 +20415,19 @@ async function runWithMethodAllowance(scope2, run2) {
   for (const operation of scope2.methodOperations ?? []) {
     declaredOperations.add(normalizeToolName(stripMcp(operation)));
   }
-  const live = { ...scope2, active: true, declaredOperations };
+  let fencedOperations;
+  if (scope2.fencedSourceOperations !== void 0) {
+    fencedOperations = /* @__PURE__ */ new Set();
+    for (const operation of scope2.fencedSourceOperations) {
+      fencedOperations.add(normalizeToolName(stripMcp(operation)));
+    }
+  }
+  const live = {
+    ...scope2,
+    active: true,
+    declaredOperations,
+    ...fencedOperations === void 0 ? {} : { fencedOperations }
+  };
   try {
     return await scopeStorage.run(live, run2);
   } finally {
@@ -20432,15 +20444,20 @@ function methodAllowanceCovers(scope2, call) {
   if (typeof call.sessionID !== "string" || call.sessionID !== scope2.sessionID) return false;
   if (typeof call.agent !== "string" || call.agent !== scope2.agent) return false;
   if (call.vendorSpending === true) {
-    if (call.vendorClass !== "read") return false;
+    if (call.vendorClass !== "read" || call.vendorClassifierForced === true) return false;
     if (scope2.asked) {
-      if (scope2.account !== void 0 && call.account !== scope2.account) return false;
+      if (scope2.hasAccounts === true) {
+        if (scope2.account === void 0 || call.account !== scope2.account) return false;
+      } else if (scope2.account !== void 0 && call.account !== scope2.account) {
+        return false;
+      }
       return true;
     }
-    if (scope2.fencedDailyLimitAllowed !== true) return false;
+    if (scope2.fencedOperations === void 0) return false;
     if (scope2.account === void 0 || call.account !== scope2.account) return false;
-    if (typeof call.vendorToolName !== "string" || scope2.declaredOperations.size === 0) return false;
-    return scope2.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)));
+    if (typeof call.vendorToolName !== "string" || scope2.declaredOperations.size === 0 || scope2.fencedOperations.size === 0) return false;
+    const normalizedVendor = normalizeToolName(stripMcp(call.vendorToolName));
+    return scope2.declaredOperations.has(normalizedVendor) && scope2.fencedOperations.has(normalizedVendor);
   }
   if (scope2.asked) return call.vendorClass === "read" || call.vendorClass === scope2.methodClass;
   if (call.vendorClass !== "read") return false;
@@ -21324,7 +21341,8 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         method: entry.name,
         methodClass: entry.item.class,
         asked: options?.asked === true,
-        ...options?.fencedDailyLimitAllowed === true ? { fencedDailyLimitAllowed: true } : {},
+        ...options?.fencedSourceOperations === void 0 ? {} : { fencedSourceOperations: options.fencedSourceOperations },
+        hasAccounts: environment.manifest.accounts !== void 0,
         sessionID: call.sessionID,
         agent: call.agent,
         messageID: call.messageID,
@@ -22288,7 +22306,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
-    let fencedDailyLimitAllowed = false;
+    let fencedSourceOperations;
     if (!mutating && !actionCommit && entry.item.commits === void 0 && entry.item.plans !== true && raw["grant"] === void 0) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
       if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
@@ -22324,11 +22342,11 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
             );
           }
           fresh = false;
-          fencedDailyLimitAllowed = true;
+          fencedSourceOperations = (matchedSource.operations ?? []).map(String);
           readAllowedBy = "rule";
         } else {
           fresh = false;
-          fencedDailyLimitAllowed = true;
+          fencedSourceOperations = (matchedSource.operations ?? []).map(String);
           readAllowedBy = "rule";
         }
       }
@@ -22384,7 +22402,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh, ...fencedDailyLimitAllowed ? { fencedDailyLimitAllowed: true } : {} }
+      { asked: fresh, ...fencedSourceOperations === void 0 ? {} : { fencedSourceOperations } }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -22934,7 +22952,14 @@ function buildModel(manifest, accounts, options) {
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
       explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true;
     }
-    return { denied: false, forced, effectiveClass: cls, ...explicitAskOnly ? { explicitAskOnly: true } : {} };
+    const classifierForced = forcedOverride === true;
+    return {
+      denied: false,
+      forced,
+      effectiveClass: cls,
+      ...explicitAskOnly ? { explicitAskOnly: true } : {},
+      ...classifierForced ? { classifierForced: true } : {}
+    };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -23045,7 +23070,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
       vendorForced: decision.forced,
       vendorExplicitAskOnly: decision.explicitAskOnly,
       vendorSpending: matched.spending,
-      vendorActionSpending: matched.actionSpending
+      vendorActionSpending: matched.actionSpending,
+      vendorClassifierForced: decision.classifierForced
     })) {
       event.effect = "allow";
       return;

@@ -538,7 +538,7 @@ async function invoke(
     // Fenced background source reads (RPC session whose own rules deny `*` and allow only this method for this account):
     // free sources run without a fresh question; metered/billed sources run only when `dailyLimit` is declared (and any
     // required user fields are configured), and otherwise fail immediately instead of opening an unanswered 12h ask.
-    let fencedDailyLimitAllowed = false
+    let fencedSourceOperations: readonly string[] | undefined
     if (!mutating && !actionCommit && entry.item.commits === undefined && entry.item.plans !== true && raw["grant"] === undefined) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input)
       if (matchedSource !== undefined && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
@@ -574,11 +574,11 @@ async function invoke(
             )
           }
           fresh = false
-          fencedDailyLimitAllowed = true
+          fencedSourceOperations = (matchedSource.operations ?? []).map(String)
           readAllowedBy = "rule"
         } else {
           fresh = false
-          fencedDailyLimitAllowed = true
+          fencedSourceOperations = (matchedSource.operations ?? []).map(String)
           readAllowedBy = "rule"
         }
       }
@@ -633,7 +633,7 @@ async function invoke(
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh, ...(fencedDailyLimitAllowed ? { fencedDailyLimitAllowed: true } : {}) },
+      { asked: fresh, ...(fencedSourceOperations === undefined ? {} : { fencedSourceOperations }) },
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true

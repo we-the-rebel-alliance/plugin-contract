@@ -921,9 +921,29 @@ describe("register: door 3", () => {
             private: true,
             reads: "message",
             method: "events_list",
-            operations: ["get_users_mentions", "other_metered_read"],
+            operations: ["get_users_mentions", "other_metered_read", "write_metered_op", "overlap_spend_read"],
             cost: { class: "metered", units: [{ per: "post", usd: 0.005 }] },
             ...(withDailyLimit ? { dailyLimit: { limit: 60, unit: "post" } } : {}),
+          },
+          {
+            id: "xread.free",
+            kind: "events",
+            category: "social",
+            private: true,
+            reads: "message",
+            method: "free_events",
+            operations: ["get_users_mentions"],
+            cost: { class: "free" },
+          },
+          {
+            id: "xread.unbounded",
+            kind: "events",
+            category: "social",
+            private: true,
+            reads: "message",
+            method: "unbounded_events",
+            operations: ["other_source_read"],
+            cost: { class: "billed", units: [{ per: "call", usd: 0.02 }] },
           },
         ]
         draft.actions = [
@@ -941,12 +961,18 @@ describe("register: door 3", () => {
         ]
         draft.methods = {
           status: { class: "read", accounts: "none" },
+          read_no_account: { class: "read", effect: "ask", accounts: "none" },
           probe: { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
-          events_list: { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
-          plan_send: { class: "read", plans: true, accounts: "optional", operations: ["spend_credits"] },
-          send_message: { class: "send", effect: "ask", commits: "plan_send", accounts: "optional", operations: ["spend_credits"] },
+          events_list: { class: "read", accounts: "optional", operations: ["get_users_mentions", "other_source_read"] },
+          free_events: { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
+          unbounded_events: { class: "read", accounts: "optional", operations: ["other_source_read"] },
+          plan_send: { class: "read", plans: true, accounts: "optional", operations: ["spend_credits", "overlap_spend_read"] },
+          send_message: { class: "send", effect: "ask", commits: "plan_send", accounts: "optional", operations: ["spend_credits", "overlap_spend_read"] },
           "mcp:get_users_mentions": { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
           "mcp:other_metered_read": { class: "read", accounts: "optional", operations: ["other_metered_read"] },
+          "mcp:other_source_read": { class: "read", accounts: "optional", operations: ["other_source_read"] },
+          "mcp:write_metered_op": { class: "write", accounts: "optional", operations: ["write_metered_op"] },
+          "mcp:overlap_spend_read": { class: "read", accounts: "optional", operations: ["overlap_spend_read"] },
           "mcp:write_note": { class: "write", effect: "ask", accounts: "optional", operations: ["write_note"] },
           "mcp:spend_credits": { class: "read", accounts: "optional", operations: ["spend_credits"] },
         }
@@ -957,12 +983,15 @@ describe("register: door 3", () => {
     }
 
     const opts = { options: { accounts: { work: {}, personal: {} } } }
-    const paidHandlers = (eventsList?: ReturnType<typeof handler>): HandlerTable => ({
-      status: handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
-      probe: handler({ description: "Read the signed-in owner.", run: async (_input, call) => ({ account: call.account, owner: "owner" }) }),
-      events_list: eventsList ?? handler({ description: "List mentions.", run: async (_input, call) => ({ account: call.account }) }),
-      plan_send: handler({ description: "Dry-run a spend.", run: async () => ({ method: "send_message" }) }),
-      send_message: handler({ description: "Spend credits.", output: SENT, run: async () => ({ sent: true }) }),
+    const paidHandlers = (overrides?: Partial<HandlerTable>): HandlerTable => ({
+      status: overrides?.status ?? handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
+      read_no_account: overrides?.read_no_account ?? handler({ description: "Read without an account.", output: OK, run: async () => ({ ok: true }) }),
+      probe: overrides?.probe ?? handler({ description: "Read the signed-in owner.", run: async (_input, call) => ({ account: call.account, owner: "owner" }) }),
+      events_list: overrides?.events_list ?? handler({ description: "List mentions.", run: async (_input, call) => ({ account: call.account }) }),
+      free_events: overrides?.free_events ?? handler({ description: "List free events.", run: async (_input, call) => ({ account: call.account }) }),
+      unbounded_events: overrides?.unbounded_events ?? handler({ description: "List unbounded events.", run: async (_input, call) => ({ account: call.account }) }),
+      plan_send: overrides?.plan_send ?? handler({ description: "Dry-run a spend.", run: async () => ({ method: "send_message" }) }),
+      send_message: overrides?.send_message ?? handler({ description: "Spend credits.", output: SENT, run: async () => ({ sent: true }) }),
     })
     const fenceWork = (m: Manifest) => {
       const rules = sessionRules(m.sources[0]!, { source: "xread.mentions", account: "work" }, ["work", "personal"])
@@ -992,8 +1021,8 @@ describe("register: door 3", () => {
       const hOk = makeHarness({ answerAsks: true, ...opts })
       await hOk.register(
         m,
-        paidHandlers(
-          handler({
+        paidHandlers({
+          events_list: handler({
             description: "List mentions.",
             run: async (_input, call) => {
               await invokeVendor(hOk, "xread-work_get_users_mentions", call)
@@ -1001,7 +1030,7 @@ describe("register: door 3", () => {
               return { account: call.account, items: 1 }
             },
           }),
-        ),
+        }),
       )
       hOk.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
       const out = await hOk.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
@@ -1014,8 +1043,8 @@ describe("register: door 3", () => {
       const hDeny = makeHarness({ answerAsks: false, ...opts })
       await hDeny.register(
         m,
-        paidHandlers(
-          handler({
+        paidHandlers({
+          events_list: handler({
             description: "List mentions.",
             run: async (_input, call) => {
               await invokeVendor(hDeny, "xread-work_get_users_mentions", call)
@@ -1023,7 +1052,7 @@ describe("register: door 3", () => {
               return { account: call.account }
             },
           }),
-        ),
+        }),
       )
       hDeny.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
       await assert.rejects(hDeny.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
@@ -1042,8 +1071,8 @@ describe("register: door 3", () => {
       const hWith = makeHarness({ answerAsks: false, ...opts })
       await hWith.register(
         mWith,
-        paidHandlers(
-          handler({
+        paidHandlers({
+          events_list: handler({
             description: "List mentions.",
             run: async (_input, call) => {
               await invokeVendor(hWith, "xread-work_get_users_mentions", call)
@@ -1051,7 +1080,7 @@ describe("register: door 3", () => {
               return { account: call.account, items: 2 }
             },
           }),
-        ),
+        }),
       )
       hWith.sessions.get("s1")!.permissions = [...fenceWork(mWith)]
       const out = await hWith.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
@@ -1066,8 +1095,8 @@ describe("register: door 3", () => {
       const hWithout = makeHarness({ holdAsks: true, ...opts })
       await hWithout.register(
         mWithout,
-        paidHandlers(
-          handler({
+        paidHandlers({
+          events_list: handler({
             description: "List mentions.",
             run: async (_input, call) => {
               await invokeVendor(hWithout, "xread-work_get_users_mentions", call)
@@ -1075,7 +1104,7 @@ describe("register: door 3", () => {
               return { account: call.account }
             },
           }),
-        ),
+        }),
       )
       hWithout.sessions.get("s1")!.permissions = [...fenceWork(mWithout)]
       await assert.rejects(hWithout.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
@@ -1089,26 +1118,72 @@ describe("register: door 3", () => {
       assert.equal(hWithout.assertions.length, 0)
     })
 
-    test("blocks another account, undeclared paid read, write tool, and spending action op", async () => {
+    test("blocks another account, undeclared paid read, cross-source paid op, write tool, overlap spend op, free fenced, accounts:none, and classifier overrides", async () => {
       const m = makePaidManifest(true)
-      const cases = [
+      const cases: Array<{
+        name: string
+        fenced: boolean
+        freeSource?: boolean
+        access: string
+        action: string
+        method?: string
+        input?: Record<string, unknown>
+        classify?: (tool: string) => unknown
+      }> = [
         { name: "other account (asked)", fenced: false, access: "all", action: "xread-personal_get_users_mentions" },
         { name: "other account (fenced)", fenced: true, access: "all", action: "xread-personal_get_users_mentions" },
         { name: "undeclared paid read (fenced)", fenced: true, access: "all", action: "xread-work_other_metered_read" },
+        { name: "cross-source paid read in method.operations (fenced)", fenced: true, access: "all", action: "xread-work_other_source_read" },
+        { name: "write tool in sourceSpendOps (asked, access: all)", fenced: false, access: "all", action: "xread-work_write_metered_op" },
+        { name: "write tool in sourceSpendOps (fenced, access: all)", fenced: true, access: "all", action: "xread-work_write_metered_op" },
         { name: "write tool (asked, ask-changes)", fenced: false, access: "ask-changes", action: "xread-work_write_note" },
         { name: "write tool (fenced)", fenced: true, access: "ask-changes", action: "xread-work_write_note" },
         { name: "spending action op (asked)", fenced: false, access: "all", action: "xread-work_spend_credits" },
         { name: "spending action op (fenced)", fenced: true, access: "all", action: "xread-work_spend_credits" },
+        { name: "overlapping source+action spend op (asked)", fenced: false, access: "all", action: "xread-work_overlap_spend_read" },
+        { name: "overlapping source+action spend op (fenced)", fenced: true, access: "all", action: "xread-work_overlap_spend_read" },
+        { name: "free source fenced calling paid read", fenced: true, freeSource: true, access: "all", action: "xread-work_get_users_mentions", method: "free_events" },
+        { name: "accounts: none asked method calling paid read", fenced: false, access: "all", action: "xread-work_get_users_mentions", method: "read_no_account", input: {} },
+        {
+          name: "classifyMcpCall read+forced:true (asked)",
+          fenced: false,
+          access: "all",
+          action: "xread-work_get_users_mentions",
+          classify: () => ({ class: "read", forced: true }),
+        },
+        {
+          name: "classifyMcpCall read+forced:true (fenced)",
+          fenced: true,
+          access: "all",
+          action: "xread-work_get_users_mentions",
+          classify: () => ({ class: "read", forced: true }),
+        },
+        {
+          name: "classifyMcpCall read->write (asked)",
+          fenced: false,
+          access: "all",
+          action: "xread-work_get_users_mentions",
+          classify: () => ({ class: "write" }),
+        },
+        {
+          name: "classifyMcpCall read->write (fenced)",
+          fenced: true,
+          access: "all",
+          action: "xread-work_get_users_mentions",
+          classify: () => ({ class: "write" }),
+        },
       ]
       for (const tc of cases) {
+        const methodName = tc.method ?? "events_list"
         let ran = 0
+        let innerError: unknown
         // Note: on the outer ask (non-fenced), simulate the user approving ONLY the outer ask; inner vendor calls refuse.
         const h = makeHarness({ answerAsks: false, options: { access: tc.access, ...opts.options } })
         if (!tc.fenced) {
           let first = true
           const origAssert = h.ctx.permission.assert.bind(h.ctx.permission)
           h.ctx.permission.assert = async (input) => {
-            if (first && input.action === "xread.events_list") {
+            if (first && input.action === `xread.${methodName}`) {
               first = false
               h.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
               return
@@ -1116,29 +1191,42 @@ describe("register: door 3", () => {
             return origAssert(input)
           }
         }
+        const innerRun = handler({
+          description: "Invoke inner vendor tool.",
+          run: async (_input, call) => {
+            if (tc.fenced) {
+              // Simulate a misconfigured/bypassed rule effect AFTER isFencedSourceSession passed so the inner call
+              // actually reaches mcp-guard's methodAllowanceCovers() gate instead of stopping at the session deny `*`.
+              h.sessions.get("s1")!.permissions = [
+                ...h.sessions.get("s1")!.permissions,
+                { action: tc.action, resource: "*", effect: "allow" },
+              ]
+            }
+            try {
+              await invokeVendor(h, tc.action, call)
+            } catch (error) {
+              innerError = error
+              throw error
+            }
+            ran++
+            return methodName === "read_no_account" ? { ok: true } : { account: call.account }
+          },
+        })
         await h.register(
           m,
-          paidHandlers(
-            handler({
-              description: "List mentions.",
-              run: async (_input, call) => {
-                await invokeVendor(h, tc.action, call)
-                ran++
-                return { account: call.account }
-              },
-            }),
-          ),
+          paidHandlers({ [methodName]: innerRun }),
+          tc.classify === undefined ? undefined : { classifyMcpCall: tc.classify as never },
         )
-        h.sessions.get("s1")!.permissions = tc.fenced
-          ? [...fenceWork(m)]
-          : [{ action: "*", resource: "*", effect: "allow" }]
         if (tc.fenced) {
-          // Put the vendor op allow on the agent (not the session fence) so isFencedSourceSession passes the outer
-          // call and the inner call actually reaches mcp-guard's evaluate hook and methodAllowanceCovers().
-          h.agents[0]!.permissions.push({ action: tc.action, resource: "*", effect: "allow" })
+          const targetSource = tc.freeSource ? m.sources[1]! : m.sources[0]!
+          const fencedRules = sessionRules(targetSource, { source: targetSource.id, account: "work" }, ["work", "personal"])
+          assert.equal(fencedRules.ok, true, tc.name)
+          h.sessions.get("s1")!.permissions = fencedRules.ok ? [...fencedRules.value] : []
+        } else {
+          h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
         }
         await assert.rejects(
-          h.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }),
+          h.rpc.call("xread", methodName, { sessionID: "s1", input: tc.input ?? { account: "work" } }),
           (error: unknown) => {
             assert.ok(error instanceof RpcDeclaredFailure, tc.name)
             return true
@@ -1146,7 +1234,9 @@ describe("register: door 3", () => {
           `expected ${tc.name} to be refused`,
         )
         assert.equal(ran, 0, `${tc.name} must never execute inner vendor tool`)
+        assert.match(String(innerError), /denied|ask|Permission/i, `${tc.name} inner call must fail with permission denial`)
         assert.equal(h.assertions.length, 2, `${tc.name} must pass outer gate and refuse inner vendor tool in mcp-guard`)
+        assert.equal(h.assertions[1]?.metadata?.["required"], true, `${tc.name} inner vendor call must stay forced`)
       }
 
       // Direct raw call to the metered MCP read tool outside any outer method still forces a fresh ask.

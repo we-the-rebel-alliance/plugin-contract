@@ -297,6 +297,7 @@ describe("bounded scans, validator limits and redaction", () => {
         method: "events_list",
         methodClass: "read",
         asked: true,
+        hasAccounts: true,
         sessionID: "s1",
         agent: "build",
         messageID: "m4",
@@ -319,6 +320,21 @@ describe("bounded scans, validator limits and redaction", () => {
             vendorActionSpending: false,
           }),
           true,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+            vendorClassifierForced: true,
+          }),
+          false,
         )
         assert.equal(
           methodAllowanceCovers(live, {
@@ -351,18 +367,52 @@ describe("bounded scans, validator limits and redaction", () => {
       },
     )
 
+    // Account-scoped plugin with an `accounts: "none"` asked method (`account: undefined`) must not cover paid reads.
+    await runWithMethodAllowance(
+      {
+        plugin: "alpha",
+        method: "status",
+        methodClass: "read",
+        asked: true,
+        hasAccounts: true,
+        sessionID: "s1",
+        agent: "build",
+        messageID: "m4b",
+        account: undefined,
+        methodOperations: ["mcp:get_users_mentions"],
+      },
+      async () => {
+        const { currentMethodAllowance } = await import("../src/register/method-allowance.ts")
+        assert.equal(
+          methodAllowanceCovers(currentMethodAllowance(), {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+          }),
+          false,
+        )
+      },
+    )
+
     await runWithMethodAllowance(
       {
         plugin: "alpha",
         method: "events_list",
         methodClass: "read",
         asked: false,
-        fencedDailyLimitAllowed: true,
+        fencedSourceOperations: ["mcp:get_users_mentions"],
+        hasAccounts: true,
         sessionID: "s1",
         agent: "build",
         messageID: "m5",
         account: "work",
-        methodOperations: ["mcp:get_users_mentions"],
+        methodOperations: ["mcp:get_users_mentions", "mcp:other_source_paid_read"],
       },
       async () => {
         const { currentMethodAllowance } = await import("../src/register/method-allowance.ts")
@@ -380,6 +430,35 @@ describe("bounded scans, validator limits and redaction", () => {
             vendorActionSpending: false,
           }),
           true,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+            vendorClassifierForced: true,
+          }),
+          false,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "other_source_paid_read",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+          }),
+          false,
         )
         assert.equal(
           methodAllowanceCovers(live, {

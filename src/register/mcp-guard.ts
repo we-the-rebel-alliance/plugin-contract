@@ -156,6 +156,7 @@ interface CallDecision {
   readonly forced: boolean
   readonly effectiveClass: MethodClass
   readonly explicitAskOnly?: boolean | undefined
+  readonly classifierForced?: boolean | undefined
   readonly message?: string | undefined
 }
 
@@ -495,7 +496,14 @@ function buildModel(
       forced = strict || spending || (forcedOverride !== undefined ? forcedOverride : baseForced)
       explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true
     }
-    return { denied: false, forced, effectiveClass: cls, ...(explicitAskOnly ? { explicitAskOnly: true } : {}) }
+    const classifierForced = forcedOverride === true
+    return {
+      denied: false,
+      forced,
+      effectiveClass: cls,
+      ...(explicitAskOnly ? { explicitAskOnly: true } : {}),
+      ...(classifierForced ? { classifierForced: true } : {}),
+    }
   }
 
   const canWrap = (matched: MatchedRow): boolean => {
@@ -662,6 +670,7 @@ export async function installMcpGuard(
         vendorExplicitAskOnly: decision.explicitAskOnly,
         vendorSpending: matched.spending,
         vendorActionSpending: matched.actionSpending,
+        vendorClassifierForced: decision.classifierForced,
       })
     ) {
       event.effect = "allow"

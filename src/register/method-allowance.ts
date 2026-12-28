@@ -20,8 +20,13 @@ export interface MethodAllowanceScope {
   readonly methodClass: MethodClass
   /** True only when a forced question ran for this very call (never merely allowed by a rule or saved Always). */
   readonly asked: boolean
-  /** True only when RPC allowed a fenced background read of a metered/billed source with a valid dailyLimit. */
-  readonly fencedDailyLimitAllowed?: boolean | undefined
+  /**
+   * Normalized or raw operations declared on the fenced dailyLimit-covered source whose background RPC read authorized
+   * this call. Present (possibly empty) only when RPC authorized a metered/billed source with a valid dailyLimit.
+   */
+  readonly fencedSourceOperations?: readonly string[] | undefined
+  /** True when the plugin declares `manifest.accounts`. */
+  readonly hasAccounts?: boolean | undefined
   readonly sessionID: string
   readonly agent: string
   readonly messageID: string
@@ -34,6 +39,7 @@ export interface MethodAllowanceScope {
 interface LiveMethodAllowanceScope extends MethodAllowanceScope {
   active: boolean
   readonly declaredOperations: ReadonlySet<string>
+  readonly fencedOperations?: ReadonlySet<string> | undefined
 }
 
 const scopeStorage = new AsyncLocalStorage<LiveMethodAllowanceScope>()
@@ -44,7 +50,19 @@ export async function runWithMethodAllowance<T>(scope: MethodAllowanceScope, run
   for (const operation of scope.methodOperations ?? []) {
     declaredOperations.add(normalizeToolName(stripMcp(operation)))
   }
-  const live: LiveMethodAllowanceScope = { ...scope, active: true, declaredOperations }
+  let fencedOperations: Set<string> | undefined
+  if (scope.fencedSourceOperations !== undefined) {
+    fencedOperations = new Set<string>()
+    for (const operation of scope.fencedSourceOperations) {
+      fencedOperations.add(normalizeToolName(stripMcp(operation)))
+    }
+  }
+  const live: LiveMethodAllowanceScope = {
+    ...scope,
+    active: true,
+    declaredOperations,
+    ...(fencedOperations === undefined ? {} : { fencedOperations }),
+  }
   try {
     return await scopeStorage.run(live, run)
   } finally {
@@ -62,9 +80,11 @@ export function currentMethodAllowance(): LiveMethodAllowanceScope | undefined {
  * - the handler is still running and belongs to the same plugin, session and agent;
  * - the vendor tool does not belong to a spending action's commit (`vendorActionSpending`);
  * - for a metered/billed source read tool (`vendorSpending` without `vendorActionSpending`), only when `vendorClass`
- *   is `read` AND either a forced question ran for this outer method (matching account when account-scoped) OR a
- *   fenced `dailyLimit`-covered RPC background read authorized this method (matching account and declared in its
- *   `operations`);
+ *   is `read`, `classifyMcpCall` did not explicitly force it (`vendorClassifierForced !== true`), AND either:
+ *   - a forced question ran for this outer method (matching account; on account-scoped plugins an `accounts: "none"`
+ *     method with `account: undefined` is refused), OR
+ *   - a fenced `dailyLimit`-covered RPC background read authorized this method (matching account and declared in BOTH
+ *     the method's `operations` AND the matched source's `operations`);
  * - if a forced question ran for this call of the method, the vendor call is `read` or the method's own class;
  * - otherwise, vendor reads that the manifest does not force are covered, and vendor reads forced solely by a
  *   static `effect: "ask"` are covered only when declared in this method's own `operations` on the same account.
@@ -82,6 +102,7 @@ export function methodAllowanceCovers(
     readonly vendorExplicitAskOnly?: boolean | undefined
     readonly vendorSpending?: boolean | undefined
     readonly vendorActionSpending?: boolean | undefined
+    readonly vendorClassifierForced?: boolean | undefined
   },
 ): boolean {
   if (scope === undefined || !scope.active) return false
@@ -90,15 +111,20 @@ export function methodAllowanceCovers(
   if (typeof call.sessionID !== "string" || call.sessionID !== scope.sessionID) return false
   if (typeof call.agent !== "string" || call.agent !== scope.agent) return false
   if (call.vendorSpending === true) {
-    if (call.vendorClass !== "read") return false
+    if (call.vendorClass !== "read" || call.vendorClassifierForced === true) return false
     if (scope.asked) {
-      if (scope.account !== undefined && call.account !== scope.account) return false
+      if (scope.hasAccounts === true) {
+        if (scope.account === undefined || call.account !== scope.account) return false
+      } else if (scope.account !== undefined && call.account !== scope.account) {
+        return false
+      }
       return true
     }
-    if (scope.fencedDailyLimitAllowed !== true) return false
+    if (scope.fencedOperations === undefined) return false
     if (scope.account === undefined || call.account !== scope.account) return false
-    if (typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0) return false
-    return scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)))
+    if (typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0 || scope.fencedOperations.size === 0) return false
+    const normalizedVendor = normalizeToolName(stripMcp(call.vendorToolName))
+    return scope.declaredOperations.has(normalizedVendor) && scope.fencedOperations.has(normalizedVendor)
   }
   if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass
   if (call.vendorClass !== "read") return false
