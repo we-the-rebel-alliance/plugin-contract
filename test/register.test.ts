@@ -1198,7 +1198,7 @@ describe("register: door 3", () => {
               // Simulate a misconfigured/bypassed rule effect AFTER isFencedSourceSession passed so the inner call
               // actually reaches mcp-guard's methodAllowanceCovers() gate instead of stopping at the session deny `*`.
               h.sessions.get("s1")!.permissions = [
-                ...h.sessions.get("s1")!.permissions,
+                ...(h.sessions.get("s1")!.permissions ?? []),
                 { action: tc.action, resource: "*", effect: "allow" },
               ]
             }
