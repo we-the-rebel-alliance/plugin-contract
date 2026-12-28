@@ -196,18 +196,34 @@ describe("lazy-split plugin-kit check helpers", () => {
       const brokenDirFindings = await lazyStubFindings(pkgDir, "dist/broken-dir/plugin.js")
       assert.ok(brokenDirFindings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
 
-      // Whitespace-only and NUL-byte paths emit explicit error findings instead of silently returning [].
+      // Dangling symlink followed by `..` and live symlink outside dir with missing child both emit error findings.
+      const danglingDotDot = await lazyStubFindings(pkgDir, "dist/broken-dir/../missing.js")
+      assert.ok(danglingDotDot.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+
+      await mkdir(join(root, "outside-live"), { recursive: true })
+      await symlink(join(root, "outside-live"), join(pkgDir, "dist", "live-outside-dir"))
+      const liveOutsideFindings = await lazyStubFindings(pkgDir, "dist/live-outside-dir/missing.js")
+      assert.ok(liveOutsideFindings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+
+      // Whitespace-only, leading/trailing whitespace, and control-char paths emit explicit error findings instead of returning [].
       assert.ok((await lazyStubFindings(pkgDir, "   ")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, " dist/plugin.js ")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js", "   ")).some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js\0.js")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js", "dist/index.js\0.js")).some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "dist/plugin\n.js")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
     } finally {
       await rm(root, { recursive: true, force: true })
     }
   })
 
-  test("plugin-kit rejects empty or whitespace-only --entry values with KIT_USAGE exit code 2", async () => {
-    for (const args of [["check", "--entry=", "--json"], ["check", "--entry", "   ", "--json"]]) {
+  test("plugin-kit rejects empty, whitespace-only, or control-char --entry values with KIT_USAGE exit code 2", async () => {
+    for (const args of [
+      ["check", "--entry=", "--json"],
+      ["check", "--entry", "   ", "--json"],
+      ["check", "--entry", "a\nb.js", "--json"],
+      ["conformance", "--entry", "a\0b.js", "--json"],
+    ]) {
       let out = ""
       const code = await kitMain(args, {
         stdout: (text) => {
@@ -272,13 +288,15 @@ describe("lazy-split plugin-kit check helpers", () => {
     }
   })
 
-  test("tokenizer handles backslash, hashbang, export clause, for await, computed class extends, of division, template exit, and deep nesting", () => {
-    // Bare backslash and invalid escapes must terminate immediately without hanging.
+  test("acorn AST scanner catches all ES2022+ smuggling cases, fails closed on syntax errors, and rejects non-stubs", () => {
+    // Bare backslash and invalid escapes terminate immediately and fail closed instead of hanging or passing silently.
     for (const bad of ["\\", "\\x41", "\\uZZZZ", "\\u{", "\\u{110000}", "\\u12"]) {
-      assert.deepEqual(findStaticImports(bad), [], `expected clean termination on ${JSON.stringify(bad)}`)
+      const res = findStaticImports(bad)
+      assert.ok(res.length > 0, `expected fail-closed finding on ${JSON.stringify(bad)}`)
+      assert.equal(isLazyStubSource(bad), false)
     }
 
-    // Valid ESM smuggling bypasses caught by the iterative tokenizer.
+    // Valid ESM smuggling bypasses caught by the acorn AST scanner.
     const mustCatch: readonly string[] = [
       `export {}\n/a'/.test(s); import "./a.js";`,
       `const a = 1; export { a }\n/a'/.test(s); import "./a.js";`,
@@ -302,12 +320,21 @@ describe("lazy-split plugin-kit check helpers", () => {
       `const s = \`\${() => {}}\` / 2; import "./a.js"; const z = 1 / 2;\n`,
       `const s = \`\${(() => {})}\` / 2; export * from "./a.js"; const z = 1 / 2;\n`,
       `const s = \`\${() => {}}\` / 2; require("./a.js"); const z = 1 / 2;\n`,
-      // do-while ASI without newline.
+      // do-while ASI without newline (braced, nested, braceless).
       `do {} while (0) import "evil"`,
       `do {} while (0) export { a } from "evil"`,
       `do {} while (0) export * from "evil"`,
       `L: do {} while (0) import "evil"`,
       `do { do {} while (0) } while (0) import "evil"`,
+      `do do {} while (0) while (0) import "./a.js"`,
+      `L: do do {} while (0) while (0) import "./a.js"`,
+      `do ; while (0) import "__probe_evil__";`,
+      `do ; while (0) export * from "__probe_evil__";`,
+      `do ; while (0) export { a } from "__probe_evil__";`,
+      `do if (0) ; while (0) import "__probe_evil__";`,
+      `do do {} while (0); while (0) import "__probe_evil__";`,
+      `do while (0) ; while (0) import "__probe_evil__";`,
+      `a: do ; while (0) import "__probe_evil__";`,
       // Template literal re-entry across multiple `${...}` expressions.
       `const s = \`\${1}\${/'/}\`\nimport "evil"\n//'`,
       `const s = \`\${1}\${/"/}\`\nimport "evil"\n//"`,
@@ -316,7 +343,19 @@ describe("lazy-split plugin-kit check helpers", () => {
       `const s = \`\${f()}\${/'/}\`\nimport "evil"\n//'`,
       `const s = \`\${\`a\${1}\${/'/}\`}\`\nimport "evil"\n//'`,
       `const s = \`\${1}\${/'/} \${require("evil")} '\``,
-      // Direct object literal / class expression / function expression in class extends.
+      // Class declarations, anonymous export default class, keyword property heritage, nested class expression heritage.
+      `export default class {} import "./a.js"`,
+      `export default class {} export * from "./a.js"`,
+      `const a = 1; export default class {} export { a } from "./a.js"`,
+      `export default class {} /'/;\nimport "./a.js";\n//'`,
+      `export default class {} /'/;\nrequire("./a.js");\n//'`,
+      `export default class { m() {} }\n/'/;\nimport "./a.js";\n//'`,
+      `export default\nclass {} /'/;\nimport "./a.js";\n//'`,
+      `export default /*c*/ class {} /'/;\nimport "./a.js";\n//'`,
+      `const obj = { return: class {} }; class A extends obj.return {}\n/'/; import "__probe_evil__"; // '`,
+      `const obj = { default: class {} }; export default class extends obj.default {}\n/'/; import "__probe_evil__"; // '`,
+      `class A extends class B {}.x {}\n/'/; import "__probe_evil__"; // '`,
+      `export default class extends class B {}.x {}\n/'/; import "__probe_evil__"; // '`,
       `class C extends { a: Object }.a {}\n/a"/; import "./a.js"; const s = "x";`,
       `export default class extends { a: Object }.a {}\n/a"/; import "./a.js"; const s = "x";`,
       `export class C extends { a: Object }.a {}\n/a"/; import "./a.js"; const s = "x";`,
@@ -328,10 +367,18 @@ describe("lazy-split plugin-kit check helpers", () => {
       `class C extends class {}.prototype {} import "evil"`,
       `class C extends function() {}.prototype {} import "evil"`,
       `class C extends { a: 1 }\n.a {} import "evil"`,
-      // `default` and `extends` regex prefixes.
+      // `default`, `extends`, `debugger`, `break`, `continue`, labels, switch case/default, `obj.do`.
       `export default /'/;\nimport "evil";\n//'`,
       `class C extends /'/ {}\nimport "evil"\n//'`,
-      // `of` identifier inside `for` / `for await` headers.
+      `debugger\n/'/; import "__probe_evil__"; // '`,
+      `debugger\n/'/; require("__probe_evil__"); // '`,
+      `let c=0; while (c++<1) { break\n/'/; require("__probe_evil__"); // '\n }`,
+      `let c=0; while (c++<1) { continue\n/'/; require("__probe_evil__"); // '\n }`,
+      `a: b: {} /'/; import "__probe_evil__"; // '`,
+      `switch (1) { case 1: {} /'/; require("__probe_evil__"); // '\n }`,
+      `switch (1) { default: {} /'/; require("__probe_evil__"); // '\n }`,
+      `const obj = { do: 1 }; obj.do\n{}\n/'/;\nimport "./a.js";\n//'`,
+      // `of` identifier and keyword-property targets inside `for` / `for await` headers.
       `for (of / 2; require("evil") / 2; ) {}`,
       `for (let x = 1 + of / 2, y = require("evil") / 2; ; ) {}`,
       `for (let x = of / 2; require("evil") / 2; ) {}`,
@@ -343,15 +390,23 @@ describe("lazy-split plugin-kit check helpers", () => {
       `const of = 10; for (let x of [of / 2]) {} import "./a.js"; const y = 1 / 2;`,
       `const of = 10; for (const x of of / 2 ? [] : []) {} export { of } from "./a.js"; const y = 1 / 2;`,
       `const of = 10; for (const x of of / 2 ? [] : []) {} require("./a.js"); const y = 1 / 2;`,
-      // Tagged template require.
+      `for (let of of /'/) {}\nimport "__probe_evil__"; // '`,
+      `const a = {}; for (a.of of /'/) {}\nimport "__probe_evil__"; // '`,
+      `const a = {}; for (a.delete of /'/) {}\nimport "__probe_evil__"; // '`,
+      `const a = {}; for (a.in of /'/) { require("__probe_evil__"); } // '`,
+      // Tagged template, parenthesized, comma-sequence, computed member, and long Unicode-escaped require.
       `require\`evil\``,
+      `(require)("__probe_evil__")`,
+      `(0, require)("__probe_evil__")`,
+      `globalThis["require"]("__probe_evil__")`,
+      `\\u{${"0".repeat(70)}72}equire("__probe_evil__");`,
     ]
     for (const src of mustCatch) {
       assert.ok(findStaticImports(src).length > 0, `expected static import finding for: ${src}`)
     }
 
     // Valid `for (const x of /a/)` keeps regex mode so `import` inside the regex is NOT a false positive.
-    assert.deepEqual(findStaticImports(`for (const x of /a"import '.\/x';/) {} const y = "z";`), [])
+    assert.deepEqual(findStaticImports(`for (const x of /a"import '.\\/x';/) {} const y = "z";`), [])
 
     // Valid non-stub modules must not falsely trigger isLazyStubSource.
     const nonStubs: readonly string[] = [
@@ -363,23 +418,33 @@ describe("lazy-split plugin-kit check helpers", () => {
       `class C extends { a: Object }.a {}\n/a"/; const s = '"; import("./plugin.js"); //';\nexport default { id: "real" };\n`,
       `export default /'/;\nimport "real";\n//'\nexport const load = () => import("./plugin.js");`,
       `class C extends /'/ {}\nimport "real"\n//'\nexport default { setup: () => import("./plugin.js") }`,
+      `export default class {} import "real"; const load = () => import("./plugin.js");`,
+      `debugger\n/'/; const s = 'import("./plugin.js")'; // '`,
+      `a: b: {} /'/; const s = 'import("./plugin.js")'; // '`,
+      `for (let of of /'/) {} const s = 'import("./plugin.js")'; // '`,
+      `const obj = { return: class {} }; class A extends obj.return {}\n/'/; const s = 'import("./plugin.js")'; // '`,
     ]
     for (const src of nonStubs) {
       assert.equal(isLazyStubSource(src), false, `expected non-stub false for: ${src}`)
     }
 
-    // Deeply nested template expressions must not overflow the JS call stack.
-    const deepTpl = "`${".repeat(3000) + "1" + "}`".repeat(3000)
-    assert.deepEqual(findStaticImports(deepTpl), [])
+    // Dynamic import detection handles comments and escaped slashes in `./plugin.js`.
+    assert.equal(isLazyStubSource(`export default { setup: () => import("./plugin.js" /* ok */) }`), true)
+    assert.equal(isLazyStubSource(`export default { setup: () => import(".\\/plugin.js") }`), true)
+    assert.equal(isLazyStubSource(`export default { setup: () => obj.import("./plugin.js") }`), false)
 
-    // Repeated unterminated import / export clauses stay linear (well under 500ms even on busy hosts).
+    // Deeply nested template expressions terminate without crashing (fail-closed if parser hits RangeError).
+    const deepTpl = "`${".repeat(3000) + "1" + "}`".repeat(3000)
+    assert.ok(Array.isArray(findStaticImports(deepTpl)))
+
+    // Repeated unterminated import / export clauses fail closed immediately.
     for (const hostile of [
       "import {x}\n".repeat(8000),
       "import a\n".repeat(8000),
       "export { x\n".repeat(8000),
       "import {x} ".repeat(8000),
     ]) {
-      assert.deepEqual(findStaticImports(hostile), [])
+      assert.ok(findStaticImports(hostile).length > 0)
     }
   })
 

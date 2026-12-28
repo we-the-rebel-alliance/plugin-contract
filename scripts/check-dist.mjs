@@ -9,6 +9,7 @@
 // - every export loads from a copy of the package with no node_modules, on Node and on Bun when Bun is installed.
 //   Bun is optional: `npm run check` must pass on a Node-only runner.
 import { spawnSync } from "node:child_process"
+import { parse } from "acorn"
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
@@ -38,8 +39,35 @@ for (const entry of entries) {
   for (const file of [entry.js, entry.types]) if (!existsSync(join(root, file))) problems.push(`${file} is missing: run npm run build`)
 }
 
+/** Extract real JS module specifiers via acorn so string literals inside bundled code (e.g. acorn itself) never false-match. */
+function jsSpecifiers(text) {
+  const found = []
+  const ast = parse(text, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true })
+  const stack = [ast]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration" || node.type === "ExportNamedDeclaration") {
+      if (node.source && typeof node.source.value === "string") found.push(node.source.value)
+    } else if (node.type === "ImportExpression") {
+      if (node.source?.type === "Literal" && typeof node.source.value === "string") found.push(node.source.value)
+    } else if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name === "require") {
+      if (node.arguments?.[0]?.type === "Literal" && typeof node.arguments[0].value === "string") found.push(node.arguments[0].value)
+    }
+    for (const key of Object.keys(node)) {
+      if (key === "type" || key === "start" || key === "end") continue
+      const val = node[key]
+      if (Array.isArray(val)) {
+        for (const item of val) if (item && typeof item === "object" && typeof item.type === "string") stack.push(item)
+      } else if (val && typeof val === "object" && typeof val.type === "string") {
+        stack.push(val)
+      }
+    }
+  }
+  return found
+}
+
 for (const file of files(dist).filter((path) => path.endsWith(".js"))) {
-  for (const specifier of specifiers(readFileSync(file, "utf8"))) {
+  for (const specifier of jsSpecifiers(readFileSync(file, "utf8"))) {
     if (!allowed(specifier)) problems.push(`${relative(root, file)} imports "${specifier}": dist/ may import only Node built-ins (node:...)`)
   }
 }
