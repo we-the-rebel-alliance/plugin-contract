@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { buildLazyStubSource, type LazyPluginSpec } from "../src/lazy.ts"
-import { detectLazyDistEntry, findStaticImports, lazyStubFindings } from "../src/internal/conformance/lazy.ts"
+import { detectLazyDistEntry, findStaticImports, isLazyStubSource, lazyStubFindings } from "../src/internal/conformance/lazy.ts"
 import { main as kitMain } from "../src/kit/cli.ts"
 
 const BASE_SPEC: LazyPluginSpec = {
@@ -187,10 +187,14 @@ describe("lazy-split plugin-kit check helpers", () => {
       const absStubFindings = await lazyStubFindings(pkgDir, "dist/plugin.js", join(pkgDir, "dist", "index.js"))
       assert.ok(absStubFindings.some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
 
-      // Broken symlink awakeEntryRel emits T1.lazy-oauth-parity error instead of silently skipping.
+      // Broken symlink awakeEntryRel and dangling symlink parent dir emit T1.lazy-oauth-parity error instead of silently skipping.
       await symlink(join(root, "does-not-exist.js"), join(pkgDir, "dist", "broken.js"))
       const brokenFindings = await lazyStubFindings(pkgDir, "dist/broken.js")
       assert.ok(brokenFindings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+
+      await symlink(join(root, "missing-dir"), join(pkgDir, "dist", "broken-dir"))
+      const brokenDirFindings = await lazyStubFindings(pkgDir, "dist/broken-dir/plugin.js")
+      assert.ok(brokenDirFindings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
 
       // Whitespace-only and NUL-byte paths emit explicit error findings instead of silently returning [].
       assert.ok((await lazyStubFindings(pkgDir, "   ")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
@@ -266,5 +270,87 @@ describe("lazy-split plugin-kit check helpers", () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  test("tokenizer handles backslash, hashbang, export clause, for await, computed class extends, of division, template exit, and deep nesting", () => {
+    // Bare backslash and invalid escapes must terminate immediately without hanging.
+    for (const bad of ["\\", "\\x41", "\\uZZZZ", "\\u{", "\\u{110000}", "\\u12"]) {
+      assert.deepEqual(findStaticImports(bad), [], `expected clean termination on ${JSON.stringify(bad)}`)
+    }
+
+    // Valid ESM smuggling bypasses caught by the iterative tokenizer.
+    const mustCatch: readonly string[] = [
+      `export {}\n/a'/.test(s); import "./a.js";`,
+      `const a = 1; export { a }\n/a'/.test(s); import "./a.js";`,
+      `#!/usr/bin/env -S node 'x\nimport "./a.js";\n`,
+      `#!/*\nimport "./a.js";\n`,
+      `#!/usr/bin/env node \`\nimport "./a.js";\n`,
+      `#!/usr/bin/env node "\nrequire("./a.js");\n`,
+      `for await (const x of []) {} import "./a.js";\n`,
+      `for await (const x of []) {} export * from "./a.js";\n`,
+      `for await (const x of []) {}\n/a"/; import "./a.js"; const s = "x";\n`,
+      `for await (const x of []) /a"/; require("./a.js"); const s = "x";\n`,
+      `const obj = [Object]; class C extends obj[{ a: 1 }.a] {} import "./a.js";\n`,
+      `export default class extends [Object][{a:0}.a] {} import "./a.js";\n`,
+      `const obj = [Object]; class C extends obj[{ a: 1 }.a] {}\n/a"/; import "./a.js"; const s = "x";\n`,
+      `const obj = { "[object Object]": Object }; class C extends obj[\`\${{ a: 1 }}\`] {} import "./a.js";\n`,
+      `let of = 10; const x = of / 2; import "./a.js"; const y = 1 / 2;\n`,
+      `let of = 4; const a = of / 2; export { a } from "./a.js"; const b = 1 / 2;\n`,
+      `let of = 10; const x = of / 2; require("./a.js"); const y = 1 / 2;\n`,
+      `for (let of = 10; of / 2 < 5; of--) {} import "./a.js"; const y = 1 / 2;\n`,
+      `if (of / 2) {} import "./a.js"; const y = 1 / 2;\n`,
+      `const s = \`\${() => {}}\` / 2; import "./a.js"; const z = 1 / 2;\n`,
+      `const s = \`\${(() => {})}\` / 2; export * from "./a.js"; const z = 1 / 2;\n`,
+      `const s = \`\${() => {}}\` / 2; require("./a.js"); const z = 1 / 2;\n`,
+    ]
+    for (const src of mustCatch) {
+      assert.ok(findStaticImports(src).length > 0, `expected static import finding for: ${src}`)
+    }
+
+    // Valid `for (const x of /a/)` keeps regex mode so `import` inside the regex is NOT a false positive.
+    assert.deepEqual(findStaticImports(`for (const x of /a"import '.\/x';/) {} const y = "z";`), [])
+
+    // Valid non-stub modules must not falsely trigger isLazyStubSource.
+    const nonStubs: readonly string[] = [
+      `#!/usr/bin/env node "\nconst s = '"; import("./plugin.js"); //';\nexport default { id: "real", setup() {} };\n`,
+      `for await (const x of []) {}\n/a"/; const s = '"; import("./plugin.js"); //';\nexport default { id: "real", setup() {} };\n`,
+      `class C extends [Object][{ a: 0 }.a] {}\n/a"/; const s = '"; import("./plugin.js"); //';\nexport default { id: "real", setup() {} };\n`,
+    ]
+    for (const src of nonStubs) {
+      assert.equal(isLazyStubSource(src), false, `expected non-stub false for: ${src}`)
+    }
+
+    // Deeply nested template expressions must not overflow the JS call stack.
+    const deepTpl = "`${".repeat(3000) + "1" + "}`".repeat(3000)
+    assert.deepEqual(findStaticImports(deepTpl), [])
+
+    // Repeated unterminated import / export clauses stay linear (well under 500ms even on busy hosts).
+    for (const hostile of [
+      "import {x}\n".repeat(8000),
+      "import a\n".repeat(8000),
+      "export { x\n".repeat(8000),
+      "import {x} ".repeat(8000),
+    ]) {
+      assert.deepEqual(findStaticImports(hostile), [])
+    }
+  })
+
+  test("buildLazyStubSource rejects ASCII control characters in mcpOAuthConfig strings", () => {
+    assert.throws(
+      () =>
+        buildLazyStubSource({
+          ...BASE_SPEC,
+          mcpOAuthConfig: { scope: "read\nwrite" },
+        }),
+      /control characters/,
+    )
+    assert.throws(
+      () =>
+        buildLazyStubSource({
+          ...BASE_SPEC,
+          mcpOAuthConfig: { client_id: "https://app.example.test/\x00client" },
+        }),
+      /control characters/,
+    )
   })
 })

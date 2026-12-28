@@ -23850,7 +23850,7 @@ async function pluginEntry(directory, overrideEntry) {
   const host2 = await load(PLUGIN_HOST);
   if (host2 === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.7 as a devDependency, and run T1 again");
   if (overrideEntry !== void 0) {
-    if (overrideEntry === "" || isAbsolute(overrideEntry)) {
+    if (overrideEntry.trim() === "" || overrideEntry.includes("\0") || isAbsolute(overrideEntry)) {
       throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" must be a relative file path inside ${directory}`, "pass a relative path inside the plugin directory, such as dist/plugin.js");
     }
     let realDir;

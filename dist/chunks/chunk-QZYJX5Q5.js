@@ -5,7 +5,7 @@ import {
 } from "./chunk-ICUC4EBJ.js";
 import {
   diffLazySignIn
-} from "./chunk-ADPXPEX5.js";
+} from "./chunk-V7A62WYV.js";
 import {
   verifyGrant
 } from "./chunk-KJQR2FT2.js";
@@ -18466,15 +18466,16 @@ var REGEX_PREFIX_KEYWORDS = /* @__PURE__ */ new Set([
   "yield",
   "await",
   "in",
-  "of",
   "instanceof",
   "new",
   "else",
   "do"
 ]);
 var KW_IMPORT = ["imp", "ort"].join("");
-var CONDITION_KEYWORDS = /* @__PURE__ */ new Set(["if", "while", "for", "with", "switch", "catch"]);
+var CONDITION_KEYWORDS = /* @__PURE__ */ new Set(["if", "while", "with", "switch", "catch"]);
 var BLOCK_KEYWORDS = /* @__PURE__ */ new Set(["else", "do", "try", "finally", "catch"]);
+var ID_START_RE = new RegExp("\\p{ID_Start}", "u");
+var ID_CONTINUE_RE = new RegExp("\\p{ID_Continue}", "u");
 var REGEX_PREFIX_PUNCT = /* @__PURE__ */ new Set([
   "(",
   "[",
@@ -18615,15 +18616,15 @@ function isAsciiDigit(ch) {
   return ch >= "0" && ch <= "9";
 }
 function isIdentStartCp(cp) {
-  if (cp === 36 || cp === 95 || cp === 92) return true;
+  if (cp === 36 || cp === 95) return true;
   if (cp >= 65 && cp <= 90 || cp >= 97 && cp <= 122) return true;
   if (cp < 128) return false;
-  return new RegExp("\\p{ID_Start}", "u").test(String.fromCodePoint(cp));
+  return ID_START_RE.test(String.fromCodePoint(cp));
 }
 function isIdentPartCp(cp) {
   if (isIdentStartCp(cp) || cp >= 48 && cp <= 57 || cp === 8204 || cp === 8205) return true;
   if (cp < 128) return false;
-  return new RegExp("\\p{ID_Continue}", "u").test(String.fromCodePoint(cp));
+  return ID_CONTINUE_RE.test(String.fromCodePoint(cp));
 }
 function decodeUnicodeEscape(source, i) {
   if (source[i] !== "\\" || source[i + 1] !== "u") return void 0;
@@ -18643,12 +18644,32 @@ function decodeUnicodeEscape(source, i) {
 function isInvalidRelPath(relEntry) {
   return relEntry.trim() === "" || relEntry.includes("\0") || isAbsolute2(relEntry);
 }
-function pathExistsOrSymlink(path) {
-  if (path.includes("\0")) return false;
+function pathOrDanglingSymlinkExists(directory, relEntry) {
+  if (relEntry.includes("\0")) return false;
+  const root = resolve3(directory);
+  const full = resolve3(root, relEntry);
+  const rel = relative3(root, full);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep3}`) || isAbsolute2(rel)) return true;
   try {
-    lstatSync2(path);
+    lstatSync2(full);
     return true;
   } catch {
+    const parts = rel.split(sep3).filter(Boolean);
+    let cur = root;
+    for (const part of parts) {
+      cur = resolve3(cur, part);
+      try {
+        if (lstatSync2(cur).isSymbolicLink()) {
+          try {
+            statSync2(cur);
+          } catch {
+            return true;
+          }
+        }
+      } catch {
+        return false;
+      }
+    }
     return false;
   }
 }
@@ -18666,14 +18687,30 @@ function scanJs(source) {
   let afterExportDefault = false;
   let afterLabelIdent = false;
   let afterLabelColon = false;
+  let bracketDepth = 0;
   const parenStack = [];
   const braceStack = [];
-  const pendingClassParenDepths = [];
+  const pendingClassDepths = [];
+  const templateStack = [];
+  let inTemplateChars = false;
+  let firstInTemplateExpr = false;
+  if (n >= 2 && source[0] === "#" && source[1] === "!") {
+    i = 2;
+    while (i < n && !isLineTerm(source[i])) i += 1;
+  }
   function inBlockContext() {
     return braceStack.length === 0 || braceStack[braceStack.length - 1] === true;
   }
   function prevIsMemberAccess() {
     return prev !== void 0 && prev.kind === "punct" && (prev.value === "." || prev.value === "?.");
+  }
+  function resetPostFlags() {
+    lastCloseParenWasBlock = false;
+    lastCloseBraceWasBlock = false;
+    afterExport = false;
+    afterExportDefault = false;
+    afterLabelIdent = false;
+    afterLabelColon = false;
   }
   function pushTok(kind, value, lineBreakBefore, stmtStart) {
     const tok = { kind, value, lineBreakBefore, stmtStart };
@@ -18686,8 +18723,13 @@ function scanJs(source) {
     if (prev === void 0) return true;
     if (lastCloseParenWasBlock || lastCloseBraceWasBlock) return true;
     if (prev.kind === "punct") return REGEX_PREFIX_PUNCT.has(prev.value);
-    if (prev.kind === "ident" && REGEX_PREFIX_KEYWORDS.has(prev.value)) {
-      return !(prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?."));
+    if (prev.kind === "ident") {
+      if (prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.")) return false;
+      if (REGEX_PREFIX_KEYWORDS.has(prev.value)) return true;
+      if (prev.value === "of" && parenStack.length > 0) {
+        const topParen = parenStack[parenStack.length - 1];
+        return topParen.kind === "for" && braceStack.length === topParen.braceLen;
+      }
     }
     return false;
   }
@@ -18702,17 +18744,8 @@ function scanJs(source) {
     }
     return false;
   }
-  function scanTemplate() {
-    const lb = pendingLineBreak;
-    pendingLineBreak = false;
-    lastCloseParenWasBlock = false;
-    lastCloseBraceWasBlock = false;
-    afterExport = false;
-    afterExportDefault = false;
-    afterLabelIdent = false;
-    afterLabelColon = false;
-    i += 1;
-    while (i < n) {
+  while (i < n) {
+    if (inTemplateChars) {
       const c = source[i];
       if (c === "\\" && i + 1 < n) {
         i += 2;
@@ -18720,103 +18753,112 @@ function scanJs(source) {
       }
       if (c === "`") {
         i += 1;
-        break;
+        const frame = templateStack.pop();
+        braceStack.length = frame.savedBraceLen;
+        parenStack.length = frame.savedParenLen;
+        bracketDepth = frame.savedBracketDepth;
+        pendingClassDepths.length = frame.savedClassLen;
+        resetPostFlags();
+        pushTok("string", "", frame.lb, false);
+        inTemplateChars = false;
+        continue;
       }
       if (c === "$" && source[i + 1] === "{") {
         i += 2;
-        const savedBraceLen = braceStack.length;
-        const savedParenLen = parenStack.length;
-        const savedClassLen = pendingClassParenDepths.length;
-        scanCode(true, savedBraceLen);
-        braceStack.length = savedBraceLen;
-        parenStack.length = savedParenLen;
-        pendingClassParenDepths.length = savedClassLen;
+        inTemplateChars = false;
+        firstInTemplateExpr = true;
         continue;
       }
       i += 1;
+      continue;
     }
-    pushTok("string", "", lb, false);
-  }
-  function scanCode(stopAtCloseBrace, baseBraceLen) {
-    let firstInTemplateExpr = stopAtCloseBrace;
-    while (i < n) {
-      const ch = source[i];
-      if (isLineTerm(ch)) {
-        pendingLineBreak = true;
+    const ch = source[i];
+    if (isLineTerm(ch)) {
+      pendingLineBreak = true;
+      i += 1;
+      continue;
+    }
+    if (isJsWhitespace(ch)) {
+      i += 1;
+      continue;
+    }
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && !isLineTerm(source[i])) i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i + 1 < n && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (isLineTerm(source[i])) pendingLineBreak = true;
         i += 1;
-        continue;
       }
-      if (isJsWhitespace(ch)) {
-        i += 1;
-        continue;
-      }
-      const next = source[i + 1];
-      if (ch === "/" && next === "/") {
-        i += 2;
-        while (i < n && !isLineTerm(source[i])) i += 1;
-        continue;
-      }
-      if (ch === "/" && next === "*") {
-        i += 2;
-        while (i + 1 < n && !(source[i] === "*" && source[i + 1] === "/")) {
-          if (isLineTerm(source[i])) pendingLineBreak = true;
-          i += 1;
+      i += 2;
+      continue;
+    }
+    if (templateStack.length > 0 && ch === "}" && braceStack.length === templateStack[templateStack.length - 1].savedBraceLen) {
+      const frame = templateStack[templateStack.length - 1];
+      i += 1;
+      braceStack.length = frame.savedBraceLen;
+      parenStack.length = frame.savedParenLen;
+      bracketDepth = frame.savedBracketDepth;
+      pendingClassDepths.length = frame.savedClassLen;
+      inTemplateChars = true;
+      continue;
+    }
+    const lb = pendingLineBreak;
+    pendingLineBreak = false;
+    const stmtStart = computeStmtStart(lb, firstInTemplateExpr);
+    firstInTemplateExpr = false;
+    if (ch === "(") {
+      let kind = "none";
+      if (prev !== void 0 && prev.kind === "ident") {
+        const prevPrevIsMember = prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.");
+        const prev3 = tokens.length >= 3 ? tokens[tokens.length - 3] : void 0;
+        const prev3IsMember = prev3 !== void 0 && prev3.kind === "punct" && (prev3.value === "." || prev3.value === "?.");
+        if (!prevPrevIsMember && prev.value === "for") {
+          kind = "for";
+        } else if (!prevPrevIsMember && prev.value === "await" && prev2 !== void 0 && prev2.kind === "ident" && prev2.value === "for" && !prev3IsMember) {
+          kind = "for";
+        } else if (!prevPrevIsMember && CONDITION_KEYWORDS.has(prev.value)) {
+          kind = "block";
+        } else if (prev.stmtStart && prev.value === "function") {
+          kind = "block";
+        } else if (prev2 !== void 0 && prev2.stmtStart && prev2.kind === "ident" && prev2.value === "function") {
+          kind = "block";
+        } else if (prev2 !== void 0 && prev2.kind === "punct" && prev2.value === "*" && prev3 !== void 0 && prev3.stmtStart && prev3.value === "function") {
+          kind = "block";
         }
-        i += 2;
-        continue;
+      } else if (prev !== void 0 && prev.kind === "punct" && prev.value === "*" && prev2 !== void 0 && prev2.stmtStart && prev2.kind === "ident" && prev2.value === "function") {
+        kind = "block";
       }
-      if (stopAtCloseBrace && ch === "}" && braceStack.length === baseBraceLen) {
-        i += 1;
-        return;
-      }
-      const lb = pendingLineBreak;
-      pendingLineBreak = false;
-      const stmtStart = computeStmtStart(lb, firstInTemplateExpr);
-      firstInTemplateExpr = false;
-      if (ch === "(") {
-        let isBlockParen = false;
-        if (prev !== void 0 && prev.kind === "ident") {
-          const prevPrevIsMember = prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.");
-          if (!prevPrevIsMember && CONDITION_KEYWORDS.has(prev.value)) {
-            isBlockParen = true;
-          } else if (prev.stmtStart && prev.value === "function") {
-            isBlockParen = true;
-          } else if (prev2 !== void 0 && prev2.stmtStart && prev2.kind === "ident" && prev2.value === "function") {
-            isBlockParen = true;
-          } else if (prev.kind === "ident" && prev2 !== void 0 && prev2.kind === "punct" && prev2.value === "*" && tokens.length >= 3 && tokens[tokens.length - 3].stmtStart && tokens[tokens.length - 3].value === "function") {
-            isBlockParen = true;
-          }
-        } else if (prev !== void 0 && prev.kind === "punct" && prev.value === "*" && prev2 !== void 0 && prev2.stmtStart && prev2.kind === "ident" && prev2.value === "function") {
-          isBlockParen = true;
-        }
-        parenStack.push(isBlockParen);
-        lastCloseParenWasBlock = false;
-        lastCloseBraceWasBlock = false;
-        afterExport = false;
-        afterExportDefault = false;
-        afterLabelIdent = false;
-        afterLabelColon = false;
-        pushTok("punct", "(", lb, stmtStart);
-        i += 1;
-        continue;
-      }
-      if (ch === ")") {
-        lastCloseParenWasBlock = parenStack.pop() ?? false;
-        lastCloseBraceWasBlock = false;
-        afterExport = false;
-        afterExportDefault = false;
-        afterLabelIdent = false;
-        afterLabelColon = false;
-        pushTok("punct", ")", lb, stmtStart);
-        i += 1;
-        continue;
-      }
-      if (ch === "{") {
-        let isBlock = false;
-        if (pendingClassParenDepths.length > 0 && pendingClassParenDepths[pendingClassParenDepths.length - 1] === parenStack.length) {
-          pendingClassParenDepths.pop();
+      parenStack.push({ kind, braceLen: braceStack.length });
+      resetPostFlags();
+      pushTok("punct", "(", lb, stmtStart);
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      const closed = parenStack.pop();
+      resetPostFlags();
+      lastCloseParenWasBlock = closed !== void 0 && closed.kind !== "none";
+      pushTok("punct", ")", lb, stmtStart);
+      i += 1;
+      continue;
+    }
+    if (ch === "{") {
+      let isBlock = false;
+      const minClassLen = templateStack.length > 0 ? templateStack[templateStack.length - 1].savedClassLen : 0;
+      if (pendingClassDepths.length > minClassLen) {
+        const topClass = pendingClassDepths[pendingClassDepths.length - 1];
+        if (topClass.parenDepth === parenStack.length && topClass.bracketDepth === bracketDepth) {
+          pendingClassDepths.pop();
           isBlock = true;
-        } else if (afterLabelColon) {
+        }
+      }
+      if (!isBlock) {
+        if (afterLabelColon || afterExport) {
           isBlock = true;
         } else if (stmtStart && inBlockContext() && parenStack.length === 0) {
           isBlock = true;
@@ -18828,161 +18870,159 @@ function scanJs(source) {
           const prevPrevIsMember = prev2 !== void 0 && prev2.kind === "punct" && (prev2.value === "." || prev2.value === "?.");
           isBlock = !prevPrevIsMember;
         }
-        braceStack.push(isBlock);
-        lastCloseParenWasBlock = false;
-        lastCloseBraceWasBlock = false;
-        afterExport = false;
-        afterExportDefault = false;
-        afterLabelIdent = false;
-        afterLabelColon = false;
-        pushTok("punct", "{", lb, stmtStart);
-        i += 1;
-        continue;
       }
-      if (ch === "}") {
-        lastCloseBraceWasBlock = braceStack.pop() ?? false;
-        lastCloseParenWasBlock = false;
-        afterExport = false;
-        afterExportDefault = false;
-        afterLabelIdent = false;
-        afterLabelColon = false;
-        pushTok("punct", "}", lb, stmtStart);
-        i += 1;
-        continue;
-      }
-      if (ch === "'" || ch === '"') {
-        const quote = ch;
-        let value = "";
-        i += 1;
-        while (i < n) {
-          const c = source[i];
-          if (c === "\\") {
-            if (i + 1 < n) {
-              value += source.slice(i, i + 2);
-              i += 2;
-            } else {
-              i += 1;
-            }
-            continue;
-          }
-          if (c === quote) {
-            i += 1;
-            break;
-          }
-          value += c;
-          i += 1;
-        }
-        lastCloseParenWasBlock = false;
-        lastCloseBraceWasBlock = false;
-        afterExport = false;
-        afterExportDefault = false;
-        afterLabelIdent = false;
-        afterLabelColon = false;
-        pushTok("string", value, lb, stmtStart);
-        continue;
-      }
-      if (ch === "`") {
-        scanTemplate();
-        continue;
-      }
-      if (ch === "/" && canStartRegex()) {
-        lastCloseParenWasBlock = false;
-        lastCloseBraceWasBlock = false;
-        afterExport = false;
-        afterExportDefault = false;
-        afterLabelIdent = false;
-        afterLabelColon = false;
-        i += 1;
-        let inClass = false;
-        while (i < n) {
-          const c = source[i];
-          if (c === "\\" && i + 1 < n && !isLineTerm(source[i + 1])) {
+      braceStack.push(isBlock);
+      resetPostFlags();
+      pushTok("punct", "{", lb, stmtStart);
+      i += 1;
+      continue;
+    }
+    if (ch === "}") {
+      const closedBlock = braceStack.pop() ?? false;
+      resetPostFlags();
+      lastCloseBraceWasBlock = closedBlock;
+      pushTok("punct", "}", lb, stmtStart);
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      let value = "";
+      i += 1;
+      while (i < n) {
+        const c = source[i];
+        if (c === "\\") {
+          if (i + 1 < n) {
+            value += source.slice(i, i + 2);
             i += 2;
-            continue;
-          }
-          if (c === "[") inClass = true;
-          else if (c === "]") inClass = false;
-          else if (c === "/" && !inClass) {
+          } else {
             i += 1;
-            while (i < n && /[a-z]/i.test(source[i])) i += 1;
-            break;
-          } else if (isLineTerm(c)) {
-            pendingLineBreak = true;
-            i += 1;
-            break;
           }
+          continue;
+        }
+        if (c === quote) {
           i += 1;
+          break;
         }
-        pushTok("regex", "", lb, stmtStart);
-        continue;
+        value += c;
+        i += 1;
       }
-      if (isAsciiDigit(ch) || ch === "." && next !== void 0 && isAsciiDigit(next)) {
-        let j = i + 1;
-        while (j < n && /[0-9a-zA-Z_.]/.test(source[j])) j += 1;
-        lastCloseParenWasBlock = false;
-        lastCloseBraceWasBlock = false;
-        afterExport = false;
-        afterExportDefault = false;
-        afterLabelIdent = false;
-        afterLabelColon = false;
-        pushTok("number", source.slice(i, j), lb, stmtStart);
-        i = j;
-        continue;
-      }
-      const cp = source.codePointAt(i);
-      if (isIdentStartCp(cp)) {
-        const isMember = prevIsMemberAccess();
-        const effectiveStmtStart = stmtStart || !isMember && prev !== void 0 && prev.kind === "ident" && (prev.value === "async" && prev.stmtStart || afterExport || afterExportDefault);
-        let word = "";
-        while (i < n) {
-          const c = source[i];
-          if (c === "\\") {
-            const decoded = decodeUnicodeEscape(source, i);
-            if (!decoded) break;
-            word += decoded.char;
-            i = decoded.next;
-            continue;
-          }
-          const partCp = source.codePointAt(i);
-          if (!isIdentPartCp(partCp)) break;
-          const str = String.fromCodePoint(partCp);
-          word += str;
-          i += str.length;
+      resetPostFlags();
+      pushTok("string", value, lb, stmtStart);
+      continue;
+    }
+    if (ch === "`") {
+      templateStack.push({
+        lb,
+        savedBraceLen: braceStack.length,
+        savedParenLen: parenStack.length,
+        savedBracketDepth: bracketDepth,
+        savedClassLen: pendingClassDepths.length
+      });
+      resetPostFlags();
+      inTemplateChars = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && canStartRegex()) {
+      resetPostFlags();
+      i += 1;
+      let inClass = false;
+      while (i < n) {
+        const c = source[i];
+        if (c === "\\" && i + 1 < n && !isLineTerm(source[i + 1])) {
+          i += 2;
+          continue;
         }
-        const prevAfterExport = afterExport;
-        afterExport = effectiveStmtStart && !isMember && word === "export";
-        afterExportDefault = prevAfterExport && !isMember && word === "default";
-        afterLabelIdent = effectiveStmtStart && !isMember && inBlockContext() && parenStack.length === 0;
-        afterLabelColon = false;
-        if (effectiveStmtStart && !isMember && word === "class" && inBlockContext()) {
-          pendingClassParenDepths.push(parenStack.length);
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) {
+          i += 1;
+          while (i < n && /[a-z]/i.test(source[i])) i += 1;
+          break;
+        } else if (isLineTerm(c)) {
+          pendingLineBreak = true;
+          i += 1;
+          break;
         }
-        lastCloseParenWasBlock = false;
-        lastCloseBraceWasBlock = false;
-        pushTok("ident", word, lb, effectiveStmtStart && !isMember);
-        continue;
+        i += 1;
       }
-      const three = source.slice(i, i + 3);
-      const two = source.slice(i, i + 2);
-      let punct;
-      if (THREE_CHAR_PUNCT.has(three)) {
-        punct = three;
-      } else if (TWO_CHAR_PUNCT.has(two) && !(two === "?." && source[i + 2] !== void 0 && isAsciiDigit(source[i + 2]))) {
-        punct = two;
-      } else {
-        punct = ch;
+      pushTok("regex", "", lb, stmtStart);
+      continue;
+    }
+    if (isAsciiDigit(ch) || ch === "." && next !== void 0 && isAsciiDigit(next)) {
+      let j = i + 1;
+      while (j < n && /[0-9a-zA-Z_.]/.test(source[j])) j += 1;
+      resetPostFlags();
+      pushTok("number", source.slice(i, j), lb, stmtStart);
+      i = j;
+      continue;
+    }
+    const cp = source.codePointAt(i);
+    if (cp === 92 ? decodeUnicodeEscape(source, i) !== void 0 : isIdentStartCp(cp)) {
+      const isMember = prevIsMemberAccess();
+      const effectiveStmtStart = stmtStart || !isMember && prev !== void 0 && prev.kind === "ident" && (prev.value === "async" && prev.stmtStart || afterExport || afterExportDefault);
+      let word = "";
+      while (i < n) {
+        const c = source[i];
+        if (c === "\\") {
+          const decoded = decodeUnicodeEscape(source, i);
+          if (!decoded) break;
+          word += decoded.char;
+          i = decoded.next;
+          continue;
+        }
+        const partCp = source.codePointAt(i);
+        if (!isIdentPartCp(partCp)) break;
+        const str = String.fromCodePoint(partCp);
+        word += str;
+        i += str.length;
       }
-      afterLabelColon = punct === ":" && afterLabelIdent;
-      afterLabelIdent = false;
-      afterExport = false;
-      afterExportDefault = false;
+      const prevAfterExport = afterExport;
+      afterExport = effectiveStmtStart && !isMember && word === "export";
+      afterExportDefault = prevAfterExport && !isMember && word === "default";
+      afterLabelIdent = effectiveStmtStart && !isMember && inBlockContext() && parenStack.length === 0;
+      afterLabelColon = false;
+      if (effectiveStmtStart && !isMember && word === "class" && inBlockContext()) {
+        pendingClassDepths.push({ parenDepth: parenStack.length, bracketDepth });
+      }
       lastCloseParenWasBlock = false;
       lastCloseBraceWasBlock = false;
-      pushTok("punct", punct, lb, stmtStart);
-      i += punct.length;
+      pushTok("ident", word, lb, effectiveStmtStart && !isMember);
+      continue;
     }
+    const three = source.slice(i, i + 3);
+    const two = source.slice(i, i + 2);
+    let punct;
+    if (THREE_CHAR_PUNCT.has(three)) {
+      punct = three;
+    } else if (TWO_CHAR_PUNCT.has(two) && !(two === "?." && source[i + 2] !== void 0 && isAsciiDigit(source[i + 2]))) {
+      punct = two;
+    } else {
+      punct = ch;
+    }
+    if (punct === "[") {
+      bracketDepth += 1;
+    } else if (punct === "]") {
+      if (bracketDepth > 0) bracketDepth -= 1;
+    } else if (punct === ";" && parenStack.length > 0) {
+      const topParen = parenStack[parenStack.length - 1];
+      if (topParen.kind === "for" && braceStack.length === topParen.braceLen) {
+        topParen.kind = "block";
+      }
+    }
+    afterLabelColon = punct === ":" && afterLabelIdent;
+    afterLabelIdent = false;
+    afterExport = false;
+    afterExportDefault = false;
+    lastCloseParenWasBlock = false;
+    lastCloseBraceWasBlock = false;
+    pushTok("punct", punct, lb, stmtStart);
+    i += punct.length;
   }
-  scanCode(false, 0);
+  if (templateStack.length > 0) {
+    pushTok("string", "", templateStack[0].lb, false);
+  }
   for (let k = 0; k + 3 < tokens.length; k += 1) {
     const t02 = tokens[k];
     if (t02.kind !== "ident" || t02.value !== KW_IMPORT) continue;
@@ -19000,6 +19040,17 @@ function findStaticImportsInTokens(tokens) {
   let hasExportFrom = false;
   let hasRequire = false;
   const len = tokens.length;
+  const matchBrace = new Int32Array(len);
+  matchBrace.fill(-1);
+  const braceOpenStack = [];
+  for (let k = 0; k < len; k += 1) {
+    const tok = tokens[k];
+    if (tok.kind === "punct" && tok.value === "{") {
+      braceOpenStack.push(k);
+    } else if (tok.kind === "punct" && tok.value === "}" && braceOpenStack.length > 0) {
+      matchBrace[braceOpenStack.pop()] = k;
+    }
+  }
   for (let k = 0; k < len; k += 1) {
     const tok = tokens[k];
     if (tok.kind !== "ident") continue;
@@ -19023,17 +19074,18 @@ function findStaticImportsInTokens(tokens) {
         continue;
       }
       let j = k + 1;
-      let braceDepth = 0;
       while (j < len) {
         const cur = tokens[j];
         if (cur.kind === "punct" && cur.value === "{") {
-          braceDepth += 1;
-        } else if (cur.kind === "punct" && cur.value === "}") {
-          if (braceDepth === 0) break;
-          braceDepth -= 1;
-        } else if (braceDepth === 0) {
-          if (cur.kind === "punct" && (cur.value === ";" || cur.value === "(" || cur.value === ")")) break;
-          if (cur.kind === "ident" && cur.value === "from" && tokens[j + 1]?.kind === "string") {
+          const close = matchBrace[j];
+          if (close === -1) break;
+          j = close + 1;
+          continue;
+        }
+        if (cur.kind === "punct" && (cur.value === ";" || cur.value === "(" || cur.value === ")" || cur.value === "}")) break;
+        if (cur.kind === "ident") {
+          if (cur.value === KW_IMPORT || cur.value === "export") break;
+          if (cur.value === "from" && tokens[j + 1]?.kind === "string") {
             hasImport = true;
             break;
           }
@@ -19055,15 +19107,8 @@ function findStaticImportsInTokens(tokens) {
           hasExportFrom = true;
         }
       } else if (next.kind === "punct" && next.value === "{") {
-        let j = k + 2;
-        let depth = 1;
-        while (j < len && depth > 0) {
-          const cur = tokens[j];
-          if (cur.kind === "punct" && cur.value === "{") depth += 1;
-          else if (cur.kind === "punct" && cur.value === "}") depth -= 1;
-          j += 1;
-        }
-        if (tokens[j]?.kind === "ident" && tokens[j]?.value === "from" && tokens[j + 1]?.kind === "string") {
+        const close = matchBrace[k + 1];
+        if (close !== -1 && tokens[close + 1]?.kind === "ident" && tokens[close + 1]?.value === "from" && tokens[close + 2]?.kind === "string") {
           hasExportFrom = true;
         }
       }
@@ -19212,7 +19257,7 @@ async function checkLazyStatus(stub, stubRel) {
 async function lazyStubFindings(directory, awakeEntryRel, stubRel = "dist/index.js") {
   const stubCheck = resolveInsideFile(directory, stubRel);
   if (!stubCheck.ok) {
-    if (isInvalidRelPath(stubRel) || pathExistsOrSymlink(resolve3(directory, stubRel))) {
+    if (isInvalidRelPath(stubRel) || pathOrDanglingSymlinkExists(directory, stubRel)) {
       return [
         error("T1.lazy-zero-imports", `${stubRel} is not a valid file inside the plugin directory: ${stubCheck.reason}`, {
           path: stubRel,
@@ -19277,7 +19322,7 @@ async function lazyStubFindings(directory, awakeEntryRel, stubRel = "dist/index.
   }
   const awakeCheck = resolveInsideFile(directory, awakeEntryRel);
   if (!awakeCheck.ok) {
-    if (isInvalidRelPath(awakeEntryRel) || pathExistsOrSymlink(resolve3(directory, awakeEntryRel))) {
+    if (isInvalidRelPath(awakeEntryRel) || pathOrDanglingSymlinkExists(directory, awakeEntryRel)) {
       findings.push(
         error("T1.lazy-oauth-parity", `${awakeEntryRel} is not a valid file inside the plugin directory: ${awakeCheck.reason}`, {
           path: awakeEntryRel,

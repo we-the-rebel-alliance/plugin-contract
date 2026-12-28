@@ -384,9 +384,9 @@ function validateMcpOAuthConfig(
       out[key] = value
       continue
     }
-    if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
+    if (typeof value !== "string" || value.length === 0 || value.trim() !== value || /[\x00-\x1f\x7f]/.test(value)) {
       throw new Error(
-        `LazyPluginSpec.mcpOAuthConfig.${key} must be a non-empty string with no leading or trailing whitespace (got ${JSON.stringify(value)}).`,
+        `LazyPluginSpec.mcpOAuthConfig.${key} must be a non-empty string with no leading or trailing whitespace or control characters (got ${JSON.stringify(value)}).`,
       )
     }
     out[key] = value
