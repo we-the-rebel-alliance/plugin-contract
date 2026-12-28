@@ -23,6 +23,7 @@ export {
   DYNAMIC_OAUTH_FIELDS,
   dynamicAccountProfileProblems,
   dynamicAccountProfileSchemaProblems,
+  inheritDynamicAccountRights,
 } from "./accounts/dynamic-policy.ts"
 export type { DynamicAccountPolicyContext } from "./accounts/dynamic-policy.ts"
 export {

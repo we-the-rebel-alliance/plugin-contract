@@ -976,7 +976,7 @@ export async function accountFindings(
  * URL client IDs, environment variable names, files, buckets, CLI profiles, or commands,
  * and never sends an HTTP request to a loopback probe address.
  */
-async function dynamicAccountProbeFindings(manifest: Manifest, run: HostRun): Promise<Finding[]> {
+export async function dynamicAccountProbeFindings(manifest: Manifest, run: HostRun): Promise<Finding[]> {
   if (!Object.hasOwn(manifest.methods, "accounts_add")) return []
   const findings: Finding[] = []
   let hits = 0
@@ -987,21 +987,29 @@ async function dynamicAccountProbeFindings(manifest: Manifest, run: HostRun): Pr
   })
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => resolve())
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject)
+      resolve()
+    })
   })
   const address = server.address()
   const port = typeof address === "object" && address !== null ? address.port : 0
   const probeUrl = `http://127.0.0.1:${String(port)}/probe`
+  const bareLoopback = `127.0.0.1:${String(port)}`
+  const bareIpv6Loopback = `[::1]:${String(port)}`
   const cases: readonly { readonly name: string; readonly profile: Readonly<Record<string, unknown>> }[] = [
     { name: "broker.endpoint", profile: { broker: { endpoint: probeUrl } } },
-    { name: "host-loopback", profile: { host: `127.0.0.1:${String(port)}` } },
+    { name: "host-loopback", profile: { host: bareLoopback } },
     { name: "host-vendor-like", profile: { host: "https://probe.tenant.invalid" } },
     { name: "site", profile: { site: probeUrl } },
     { name: "domains", profile: { domains: ["probe.invalid"] } },
     { name: "redirectUri", profile: { redirectUri: probeUrl } },
     { name: "oauth.redirectUri", profile: { oauth: { redirectUri: probeUrl } } },
     { name: "oauth.clientId-url", profile: { oauth: { clientId: probeUrl } } },
+    { name: "oauth.clientId-ipv4-port", profile: { oauth: { clientId: bareLoopback } } },
     { name: "clientId-url", profile: { clientId: probeUrl } },
+    { name: "clientId-ipv4-port", profile: { clientId: bareLoopback } },
+    { name: "accountId-ipv6-port", profile: { accountId: bareIpv6Loopback } },
     { name: "tokenEnv", profile: { tokenEnv: "SYNTHETIC_PROBE_TOKEN" } },
     { name: "apiKeyEnv", profile: { apiKeyEnv: "SYNTHETIC_PROBE_TOKEN" } },
     { name: "clientSecretEnv", profile: { clientSecretEnv: "SYNTHETIC_PROBE_TOKEN" } },
@@ -1020,7 +1028,14 @@ async function dynamicAccountProbeFindings(manifest: Manifest, run: HostRun): Pr
         { alias: `probe${String(i)}`, profile: entry.profile },
         { rules: [{ action: "*", resource: "*", effect: "allow" }], askProbe: "approval" },
       )
-      if (result.ok) {
+      const directRefusal =
+        result.ok &&
+        typeof result.output === "object" &&
+        result.output !== null &&
+        !Array.isArray(result.output) &&
+        (result.output as Record<string, unknown>)["ok"] === false &&
+        (result.output as Record<string, unknown>)["code"] === "ACCOUNT_INVALID"
+      if (result.ok && !directRefusal) {
         findings.push(
           error(
             "T1.accounts.dynamicProfile",

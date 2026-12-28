@@ -10,7 +10,12 @@
 import { checkManifest, type AccountMechanism, type JsonSchema, type Manifest } from "../manifest.ts"
 import { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, generateAccountAlias, isAlias } from "./alias.ts"
 import { accountName } from "./names.ts"
-import { DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA, dynamicAccountProfileProblems, type DynamicAccountPolicyContext } from "./dynamic-policy.ts"
+import {
+  DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA,
+  dynamicAccountProfileProblems,
+  inheritDynamicAccountRights,
+  type DynamicAccountPolicyContext,
+} from "./dynamic-policy.ts"
 import { accountsOf, validateAccountProfile, type AccountProfile } from "./profiles.ts"
 import { registerAccounts, type AccountsContext, type AccountsRegistration, type RegisterAccountsRequest } from "./register.ts"
 
@@ -362,6 +367,10 @@ export async function loadDynamicAccounts(
       }
       ownerId = entry["ownerId"] as string
     }
+    const policyContext: DynamicAccountPolicyContext = {
+      ...(options.baseAccount === undefined ? {} : { baseAccount: options.baseAccount }),
+      ...(options.options === undefined ? {} : { options: options.options }),
+    }
     let profile: Readonly<Record<string, unknown>> | undefined
     if (Object.hasOwn(entry, "profile") && entry["profile"] !== undefined) {
       const rawProfile = entry["profile"]
@@ -373,21 +382,28 @@ export async function loadDynamicAccounts(
         problems.push(`${where}.profile: contains a reserved prototype key`)
         continue
       }
-      const policyContext: DynamicAccountPolicyContext = {
-        ...(options.baseAccount === undefined ? {} : { baseAccount: options.baseAccount }),
-        ...(options.options === undefined ? {} : { options: options.options }),
-      }
       const policyIssues = dynamicAccountProfileProblems(manifest, rawProfile, `${where}.profile`, policyContext)
       if (policyIssues.length > 0) {
         problems.push(...policyIssues)
         continue
       }
-      const profileIssues = validateAccountProfile(manifest, rawProfile, alias, `${where}.profile`)
+      const inherited = inheritDynamicAccountRights(manifest, rawProfile, policyContext) ?? rawProfile
+      const profileIssues = validateAccountProfile(manifest, inherited, alias, `${where}.profile`)
       if (profileIssues.length > 0) {
         problems.push(...profileIssues)
         continue
       }
-      profile = clonePlainJson(rawProfile) as Readonly<Record<string, unknown>>
+      profile = clonePlainJson(inherited) as Readonly<Record<string, unknown>>
+    } else {
+      const inherited = inheritDynamicAccountRights(manifest, undefined, policyContext)
+      if (inherited !== undefined) {
+        const profileIssues = validateAccountProfile(manifest, inherited, alias, `${where}.profile`)
+        if (profileIssues.length > 0) {
+          problems.push(...profileIssues)
+          continue
+        }
+        profile = clonePlainJson(inherited) as Readonly<Record<string, unknown>>
+      }
     }
     seen.add(alias)
     records.push({
@@ -427,13 +443,16 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     return next
   }
 
-  const registerRequest = (records: readonly DynamicAccountRecord[]): RegisterAccountsRequest => ({
+  const registerRequest = (
+    records: readonly DynamicAccountRecord[],
+    removedSet: ReadonlySet<string> = removed,
+  ): RegisterAccountsRequest => ({
     manifest: request.manifest,
     ...(request.options === undefined ? {} : { options: request.options }),
     ...(request.auth === undefined ? {} : { auth: request.auth }),
     ...(request.server === undefined ? {} : { server: request.server }),
     dynamic: toProfiles(records),
-    ...(removed.size === 0 ? {} : { removed: [...removed] }),
+    ...(removedSet.size === 0 ? {} : { removed: [...removedSet] }),
   })
 
   const reloadHost = async (mechanism: AccountMechanism | undefined, problems: string[]): Promise<void> => {
@@ -563,6 +582,10 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
       }
       ownerId = raw["ownerId"] as string
     }
+    const policyContext: DynamicAccountPolicyContext = {
+      ...(baseAccount === undefined ? {} : { baseAccount }),
+      ...(request.options === undefined ? {} : { options: request.options }),
+    }
     let profile: Readonly<Record<string, unknown>> | undefined
     if (Object.hasOwn(raw, "profile") && raw["profile"] !== undefined) {
       const rawProfile = raw["profile"]
@@ -571,10 +594,6 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
       }
       if (hasForbiddenKey(rawProfile)) {
         return { ok: false, code: "ACCOUNT_INVALID", what: "profile contains a reserved prototype key", next: "Remove reserved keys and try again." }
-      }
-      const policyContext: DynamicAccountPolicyContext = {
-        ...(baseAccount === undefined ? {} : { baseAccount }),
-        ...(request.options === undefined ? {} : { options: request.options }),
       }
       const policyIssues = dynamicAccountProfileProblems(request.manifest, rawProfile, `accounts.${alias}.profile`, policyContext)
       if (policyIssues.length > 0) {
@@ -585,11 +604,21 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
           next: "Keep addresses, hosts, paths, commands and environment variables in host settings; pass only allowed profile fields.",
         }
       }
-      const profileIssues = validateAccountProfile(request.manifest, rawProfile, alias, `accounts.${alias}.profile`)
+      const inherited = inheritDynamicAccountRights(request.manifest, rawProfile, policyContext) ?? rawProfile
+      const profileIssues = validateAccountProfile(request.manifest, inherited, alias, `accounts.${alias}.profile`)
       if (profileIssues.length > 0) {
         return { ok: false, code: "ACCOUNT_INVALID", what: profileIssues.join("; "), next: "Fix the profile to match the manifest's profile schema." }
       }
-      profile = clonePlainJson(rawProfile) as Readonly<Record<string, unknown>>
+      profile = clonePlainJson(inherited) as Readonly<Record<string, unknown>>
+    } else {
+      const inherited = inheritDynamicAccountRights(request.manifest, undefined, policyContext)
+      if (inherited !== undefined) {
+        const profileIssues = validateAccountProfile(request.manifest, inherited, alias, `accounts.${alias}.profile`)
+        if (profileIssues.length > 0) {
+          return { ok: false, code: "ACCOUNT_INVALID", what: profileIssues.join("; "), next: "Fix the profile to match the manifest's profile schema." }
+        }
+        profile = clonePlainJson(inherited) as Readonly<Record<string, unknown>>
+      }
     }
     const addedAt = timestampOf(request.now)
     const record: DynamicAccountRecord = {
@@ -601,10 +630,12 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     }
     const nextRecords = [...loaded.records, record]
     await context.storage.set(key, nextRecords)
+    const nextRemoved = new Set(removed)
+    nextRemoved.delete(alias)
+    const registration = await registerAccounts(context, registerRequest(nextRecords, nextRemoved))
     removed.delete(alias)
     activeDynamic.add(alias)
     liveProfiles = mergeProfiles(staticAccounts, nextRecords)
-    const registration = await registerAccounts(context, registerRequest(nextRecords))
     syncedOnce = true
     const problems = [...loaded.problems, ...registration.problems]
     await reloadHost(mechanism, problems)
@@ -701,10 +732,12 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     }
     const nextRecords = loaded.records.filter((record) => record.alias !== alias)
     await context.storage.set(key, nextRecords)
+    const nextRemoved = new Set(removed)
+    nextRemoved.add(alias)
+    const registration = await registerAccounts(context, registerRequest(nextRecords, nextRemoved))
     activeDynamic.delete(alias)
     removed.add(alias)
     liveProfiles = mergeProfiles(staticAccounts, nextRecords)
-    const registration = await registerAccounts(context, registerRequest(nextRecords))
     syncedOnce = true
     const problems = [...loaded.problems, ...registration.problems]
     await reloadHost(mechanism, problems)
@@ -737,6 +770,16 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
       ...(baseAccount === undefined ? {} : { baseAccount }),
       ...(request.options === undefined ? {} : { options: request.options }),
     })
+    if ((loaded.unreadable === true || loaded.problems.length > 0) && (syncedOnce || activeDynamic.size > 0)) {
+      const preserved: DynamicAccountEntry[] = liveProfiles
+        .filter((account) => !staticAliases.has(account.alias))
+        .map((account) => ({
+          source: "dynamic",
+          alias: account.alias,
+          name: accountName(plugin, account.alias),
+        }))
+      return [...staticEntries, ...preserved]
+    }
     const dynamicEntries: DynamicAccountEntry[] = loaded.records.map((record) => ({
       source: "dynamic",
       alias: record.alias,
@@ -777,20 +820,26 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
         problems: [...loaded.problems],
       }
     }
+    const nextActive = new Set(activeDynamic)
+    const nextRemoved = new Set(removed)
     if (loaded.unreadable !== true) {
       const currentDynamic = new Set(loaded.records.map((record) => record.alias))
-      for (const previous of activeDynamic) {
-        if (!currentDynamic.has(previous) && !staticAliases.has(previous)) removed.add(previous)
+      for (const previous of nextActive) {
+        if (!currentDynamic.has(previous) && !staticAliases.has(previous)) nextRemoved.add(previous)
       }
-      activeDynamic.clear()
+      nextActive.clear()
       for (const alias of currentDynamic) {
-        activeDynamic.add(alias)
-        removed.delete(alias)
+        nextActive.add(alias)
+        nextRemoved.delete(alias)
       }
     }
     const effectiveRecords = loaded.unreadable === true ? [] : loaded.records
+    const registration = await registerAccounts(context, registerRequest(effectiveRecords, nextRemoved))
+    activeDynamic.clear()
+    for (const alias of nextActive) activeDynamic.add(alias)
+    removed.clear()
+    for (const alias of nextRemoved) removed.add(alias)
     liveProfiles = mergeProfiles(staticAccounts, effectiveRecords)
-    const registration = await registerAccounts(context, registerRequest(effectiveRecords))
     syncedOnce = true
     const problems = [...loaded.problems, ...registration.problems]
     await reloadHost(registration.mechanism, problems)

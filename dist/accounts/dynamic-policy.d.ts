@@ -19,6 +19,12 @@ export interface DynamicAccountPolicyContext {
     readonly options?: Readonly<Record<string, unknown>> | undefined;
 }
 /**
+ * Copy omitted rights fields (`access`, `features`, `scopes`) from the first configured account
+ * (falling back to global `options` or static schema defaults, never a plugin's broader dynamic default)
+ * onto a dynamically added account profile. Only sets fields declared by the effective profile schema.
+ */
+export declare function inheritDynamicAccountRights(manifest: Manifest, profile: Readonly<Record<string, unknown>> | undefined, context?: DynamicAccountPolicyContext): Readonly<Record<string, unknown>> | undefined;
+/**
  * Validate a runtime-added account `profile` against the contract's closed allow-list
  * and ensure it does not ask for broader rights than the first configured account.
  */

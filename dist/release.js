@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.2. Built by scripts/build.mjs; do not edit.
 import {
   BETA_TAG_PATTERN,
   BETA_VERSION_PATTERN,
@@ -40,8 +40,8 @@ import {
   sha256Hex,
   stagedLockFromDirectory,
   verifyStagedDirectory
-} from "./chunks/chunk-XDLOQYE4.js";
-import "./chunks/chunk-KFRRSU5C.js";
+} from "./chunks/chunk-2TPGSNMY.js";
+import "./chunks/chunk-3Z6MKD2P.js";
 export {
   BETA_TAG_PATTERN,
   BETA_VERSION_PATTERN,

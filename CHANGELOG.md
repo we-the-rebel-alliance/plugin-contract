@@ -4,6 +4,21 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.8.2] - 2026-12-28
+
+**Page/manifest field changes:** adds optional `disabledSources?: string[]` to `STATUS_SCHEMA.properties.accounts.items` (per-account declared `source.id` values turned off for that alias, omitted when empty).
+
+- **Credentials (`credentials`):**
+  - Added the optional host-neutral `serviceRead` contract (`DEFAULT_SERVICE_READ_SYMBOL`, `SERVICE_READ_URL_ENV`, `SERVICE_READ_AUTH_ENV`, `hasServiceRead`, `serviceRead`, `createServiceReadAccessor`) matching `POST /v1/auth/service-read` (strict request allow-list with no `orgId`, URL, headers, or HTTP verb; `RATE_LIMITED` + clamped `retryAfterSeconds`; `omittedCount`, `credentialID`, `credentialRevision`, and `scopes` support).
+  - Forwarded `account` in `resolveConnectorFromEndpoint`'s JSON POST body (matching `resolveConnectorFromBridge`).
+  - Preserved `body.error` alongside `body.message` on HTTP error responses in `resolveConnectorFromEndpoint`, and preserved explicit `what` on `NOT_CONFIGURED` refusals in `classifyConnectorError` and HTTP `401` `NOT_CONFIGURED` responses.
+- **Accounts & status (`accounts`, `conformance`):**
+  - Added optional `disabledSources` to `AccountSignal`, `AccountStatus`, `accountStatus()`, and `STATUS_SCHEMA`.
+  - Added `inheritDynamicAccountRights()` and applied it in `createDynamicAccountsManager().add()` and `loadDynamicAccounts()` so dynamically added accounts that omit `access`, `features`, or `scopes` inherit the first configured account's effective value (taking the stricter rank when `options.access` and the first account's `access` differ, never falling back to a broader dynamic default).
+  - Rejected bare IPv4/IPv6 literals (with or without `:port`) and trailing `:port` in `identifierProblem` and bare URL schemes in `enumValueProblem`, and expanded nested schema checks, default checks, format deny-lists, URL pattern probes, and `maxProperties: 64` in `dynamic-policy.ts`.
+  - Updated `T1.accounts.dynamicProfile` to probe bare `127.0.0.1:<port>` / `[::1]:<port>` identifiers, accept direct `{ ok: false, code: "ACCOUNT_INVALID" }` refusals, and detach the `error` listener after `listen`.
+  - Updated `runAdd`/`runRemove`/`runSync` to update in-memory state after `registerAccounts()` resolves, and updated `runList` to preserve active dynamic accounts on transient read errors after `syncedOnce`.
+
 ## [0.8.1] - 2026-12-28
 
 **Page/manifest field changes:** tightens `ACCOUNTS_ADD_SCHEMA.properties.profile` to a closed allow-list (`additionalProperties: false`) and adds optional `capabilities.accounts.dynamicProfile` so plugins with operator-only static `options.accounts` fields can declare a separate closed schema for `accounts_add`.

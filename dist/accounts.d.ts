@@ -17,7 +17,7 @@ export type { SignInBrand } from "./accounts/brand.js";
 export { signInPage } from "./accounts/sign-in-page.js";
 export type { SignInPageInput } from "./accounts/sign-in-page.js";
 export { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, generateAccountAlias, isAlias } from "./accounts/alias.js";
-export { DYNAMIC_ACCOUNT_PROFILE_FIELDS, DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA, DYNAMIC_OAUTH_FIELDS, dynamicAccountProfileProblems, dynamicAccountProfileSchemaProblems, } from "./accounts/dynamic-policy.js";
+export { DYNAMIC_ACCOUNT_PROFILE_FIELDS, DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA, DYNAMIC_OAUTH_FIELDS, dynamicAccountProfileProblems, dynamicAccountProfileSchemaProblems, inheritDynamicAccountRights, } from "./accounts/dynamic-policy.js";
 export type { DynamicAccountPolicyContext } from "./accounts/dynamic-policy.js";
 export { ACCOUNTS_ADD_SCHEMA, ACCOUNTS_REMOVE_SCHEMA, DYNAMIC_ACCOUNTS_STORAGE_KEY, createDynamicAccountsManager, loadDynamicAccounts, } from "./accounts/dynamic.js";
 export type { AccountStorage, DynamicAccountAddInput, DynamicAccountAddOutput, DynamicAccountEntry, DynamicAccountErrorCode, DynamicAccountRecord, DynamicAccountRemoveInput, DynamicAccountRemoveOutput, DynamicAccountResult, DynamicAccountsContext, DynamicAccountsManager, DynamicAccountsRequest, LoadDynamicAccountsOptions, LoadedDynamicAccounts, } from "./accounts/dynamic.js";
