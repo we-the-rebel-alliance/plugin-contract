@@ -218,37 +218,34 @@ describe("lazy-split plugin-kit check helpers", () => {
       assert.deepEqual(ok, [])
 
       // Drift on oauth.scope fails with T1.lazy-oauth-parity naming oauth.scope.
-      await writeFile(
-        join(dir, "dist", "plugin.js"),
-        `export default {
-          id: "notes",
-          async setup(ctx) {
-            await ctx.mcp.transform((ed) => {
-              ed.set("notes", { type: "remote", url: "https://mcp.notes.example.test/v1/mcp", oauth: { scope: "read write delete" }, disabled: true });
-            });
-          },
-        };\n`,
-        "utf8",
-      )
-      const drift = await lazyStubFindings(dir, "dist/plugin.js", "dist/index.js", TEST_MANIFEST)
-      assert.ok(
-        drift.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error" && f.message.includes("oauth.scope")),
-        `expected T1.lazy-oauth-parity oauth.scope error, got: ${JSON.stringify(drift)}`,
-      )
+      // Use a separate temp directory because Bun ignores query-string cache busters on file:// imports.
+      const driftDir = await mkdtemp(join(tmpdir(), "pc-lazy-drift-"))
+      try {
+        await mkdir(join(driftDir, "dist"), { recursive: true })
+        await writeFile(join(driftDir, "package.json"), JSON.stringify({ name: "notes-plugin", version: "0.1.0" }), "utf8")
+        await writeFile(join(driftDir, "dist", "index.js"), buildLazyStubSource(BASE_SPEC), "utf8")
+        await writeFile(
+          join(driftDir, "dist", "plugin.js"),
+          `export default {
+            id: "notes",
+            async setup(ctx) {
+              await ctx.mcp.transform((ed) => {
+                ed.set("notes", { type: "remote", url: "https://mcp.notes.example.test/v1/mcp", oauth: { scope: "read write delete" }, disabled: true });
+              });
+            },
+          };\n`,
+          "utf8",
+        )
+        const drift = await lazyStubFindings(driftDir, "dist/plugin.js", "dist/index.js", TEST_MANIFEST)
+        assert.ok(
+          drift.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error" && f.message.includes("oauth.scope")),
+          `expected T1.lazy-oauth-parity oauth.scope error, got: ${JSON.stringify(drift)}`,
+        )
+      } finally {
+        await rm(driftDir, { recursive: true, force: true })
+      }
 
-      // Restore matching plugin.js and verify SPEC metadata mismatches fail closed.
-      await writeFile(
-        join(dir, "dist", "plugin.js"),
-        `export default {
-          id: "notes",
-          async setup(ctx) {
-            await ctx.mcp.transform((ed) => {
-              ed.set("notes", { type: "remote", url: "https://mcp.notes.example.test/v1/mcp", oauth: { scope: "read write" }, disabled: true });
-            });
-          },
-        };\n`,
-        "utf8",
-      )
+      // Verify SPEC metadata mismatches fail closed.
       await writeFile(join(dir, "dist", "other.js"), `export default { id: "notes", async setup() {} };\n`, "utf8")
       const metaCases: Array<[string, LazyPluginSpec]> = [
         ["name", { ...BASE_SPEC, name: "other" }],
