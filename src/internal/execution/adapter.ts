@@ -179,7 +179,7 @@ function postDispatchFailure(declared: { readonly id: string }, error?: unknown)
   return failure("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT)
 }
 
-const POST_DISPATCH_RETRY_WORDING = /try again|re-?try|resubmit|reattempt/i
+const POST_DISPATCH_RETRY_WORDING = /\b(?:try|send|run|call|submit)\s+again\b|\bre-?(?:try|submit|attempt)\b|\brepeat\b/i
 
 function isAlreadyDispatchedText(what: string, dispatched: string): boolean {
   if (what.startsWith(dispatched)) return true
@@ -188,9 +188,11 @@ function isAlreadyDispatchedText(what: string, dispatched: string): boolean {
 }
 
 function formatPostDispatchWhat(dispatched: string, what: string, fallback: string = dispatched): string {
-  if (what === "" || POST_DISPATCH_RETRY_WORDING.test(what)) return fallback
+  const safeDispatched = dispatched.slice(0, 160)
+  const safeFallback = fallback.slice(0, 160)
+  if (what === "" || POST_DISPATCH_RETRY_WORDING.test(what)) return safeFallback
   if (isAlreadyDispatchedText(what, dispatched)) return what.slice(0, 160)
-  return dispatched.length >= 160 ? dispatched : `${dispatched}: ${what}`.slice(0, 160)
+  return safeDispatched.length >= 160 ? safeDispatched : `${safeDispatched}: ${what}`.slice(0, 160)
 }
 
 function postDispatchCompletedFailure(

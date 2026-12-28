@@ -22,10 +22,10 @@ function hasControlChar(value: string): boolean {
 }
 
 function normalizeConnectionId(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined
+  if (typeof raw !== "string" || hasControlChar(raw)) return undefined
   const trimmed = raw.trim()
   if (trimmed.length === 0 || trimmed.length > MAX_CONNECTION_ID_LENGTH) return undefined
-  return hasControlChar(trimmed) ? undefined : trimmed
+  return trimmed
 }
 
 async function withTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promise<T | undefined> {
@@ -126,6 +126,7 @@ export async function resolveActiveConnectionId(
   const deadline = Date.now() + totalTimeoutMs
   const remainingMs = (): number => deadline - Date.now()
 
+  if (options.aliases !== undefined && !Array.isArray(options.aliases)) return undefined
   const declaredAliases =
     options.aliases !== undefined
       ? options.aliases

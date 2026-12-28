@@ -1917,10 +1917,10 @@ function hasControlChar(value) {
   return false;
 }
 function normalizeConnectionId(raw) {
-  if (typeof raw !== "string") return void 0;
+  if (typeof raw !== "string" || hasControlChar(raw)) return void 0;
   const trimmed = raw.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_CONNECTION_ID_LENGTH) return void 0;
-  return hasControlChar(trimmed) ? void 0 : trimmed;
+  return trimmed;
 }
 async function withTimeout(work, timeoutMs) {
   const effectiveMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 1 ? Math.min(Math.floor(timeoutMs), MAX_CONNECTION_ID_TIMEOUT_MS) : DEFAULT_CONNECTION_ID_TIMEOUT_MS;
@@ -1976,6 +1976,7 @@ async function resolveActiveConnectionId(host, pluginName, account, options = {}
   const totalTimeoutMs = typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 1 ? Math.min(Math.floor(rawTimeoutMs), MAX_CONNECTION_ID_TIMEOUT_MS) : DEFAULT_CONNECTION_ID_TIMEOUT_MS;
   const deadline = Date.now() + totalTimeoutMs;
   const remainingMs = () => deadline - Date.now();
+  if (options.aliases !== void 0 && !Array.isArray(options.aliases)) return void 0;
   const declaredAliases = options.aliases !== void 0 ? options.aliases.filter((entry) => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "") : [cleanAccount];
   if (!declaredAliases.includes(cleanAccount)) return void 0;
   const derived = serverOf(cleanPlugin, cleanAccount, declaredAliases);

@@ -866,6 +866,20 @@ describe("bounded scans, validator limits and redaction", () => {
     const retryCompleted = postDispatchFailure(entry, undefined, undefined, { code: "TIMEOUT", what: "please re-try or resubmit later" })
     assert.equal(retryCompleted.code, "TIMEOUT")
     assert.equal(retryCompleted.what, "send_note was dispatched, but its outcome could not be confirmed")
+
+    // Own typed refusal whose text or next mentions retry wording must emit dispatched wording + RECONCILIATION_NEXT.
+    const ownSendAgain = postDispatchFailure(entry, new RegisterError(refusal("RATE_LIMITED", "Wait 60 seconds and send again.", "Check status.")))
+    assert.equal(ownSendAgain.what, "send_note was dispatched, but its outcome could not be confirmed")
+    assert.match(ownSendAgain.next, /Do not retry automatically/)
+
+    const ownRetryNext = postDispatchFailure(entry, new RegisterError(refusal("RATE_LIMITED", "upstream stalled", "Re-submit later.")))
+    assert.equal(ownRetryNext.what, "send_note was dispatched, but its outcome could not be confirmed: upstream stalled")
+    assert.match(ownRetryNext.next, /Do not retry automatically/)
+
+    // Long method names are still capped at 160 chars.
+    const longEntry = { name: "m".repeat(180) } as never
+    const longFailure = postDispatchFailure(longEntry, new Error("boom"))
+    assert.equal(longFailure.what.length, 160)
   })
 
   test("wrapped MCP guard decision overrides shortened metadata summary, locked journal has distinct message, and trailing text/account/intent are preserved", async () => {

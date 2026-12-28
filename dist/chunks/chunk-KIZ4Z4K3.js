@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-UOUV3ZMK.js";
+} from "./chunk-BCR6O7ZD.js";
 import {
   verifyGrantProof
 } from "./chunk-4NELY6VY.js";
@@ -15,10 +15,10 @@ import {
   RECONCILIATION_NEXT,
   failure,
   shortfallOf
-} from "./chunk-QVENTXI5.js";
+} from "./chunk-X3WDZ6DS.js";
 import {
   redactReason
-} from "./chunk-T6AGORIZ.js";
+} from "./chunk-3I6WT4AK.js";
 import {
   findAction
 } from "./chunk-P5RZU5T7.js";
@@ -2072,16 +2072,18 @@ function postDispatchFailure(declared, error) {
   }
   return failure("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT);
 }
-var POST_DISPATCH_RETRY_WORDING = /try again|re-?try|resubmit|reattempt/i;
+var POST_DISPATCH_RETRY_WORDING = /\b(?:try|send|run|call|submit)\s+again\b|\bre-?(?:try|submit|attempt)\b|\brepeat\b/i;
 function isAlreadyDispatchedText(what, dispatched) {
   if (what.startsWith(dispatched)) return true;
   if (/\b(?:not|never)\s+dispatched\b/i.test(what)) return false;
   return /\bwas dispatched\b/i.test(what);
 }
 function formatPostDispatchWhat(dispatched, what, fallback = dispatched) {
-  if (what === "" || POST_DISPATCH_RETRY_WORDING.test(what)) return fallback;
+  const safeDispatched = dispatched.slice(0, 160);
+  const safeFallback = fallback.slice(0, 160);
+  if (what === "" || POST_DISPATCH_RETRY_WORDING.test(what)) return safeFallback;
   if (isAlreadyDispatchedText(what, dispatched)) return what.slice(0, 160);
-  return dispatched.length >= 160 ? dispatched : `${dispatched}: ${what}`.slice(0, 160);
+  return safeDispatched.length >= 160 ? safeDispatched : `${safeDispatched}: ${what}`.slice(0, 160);
 }
 function postDispatchCompletedFailure(declared, completed) {
   const dispatched = `${declared.id} was dispatched, but its outcome could not be confirmed`;

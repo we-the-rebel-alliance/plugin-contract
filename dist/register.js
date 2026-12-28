@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-EFXOSB5C.js";
+} from "./chunks/chunk-KIZ4Z4K3.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-UOUV3ZMK.js";
+} from "./chunks/chunk-BCR6O7ZD.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -39,12 +39,12 @@ import {
   verifyGrantProof
 } from "./chunks/chunk-4NELY6VY.js";
 import "./chunks/chunk-WHNTIDMV.js";
-import "./chunks/chunk-U4D3EEM7.js";
+import "./chunks/chunk-VHUYJACQ.js";
 import "./chunks/chunk-LH6RKXRG.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-QVENTXI5.js";
+} from "./chunks/chunk-X3WDZ6DS.js";
 import "./chunks/chunk-HK5DQ7BS.js";
 import {
   SHORTFALL_FIXES,
@@ -69,7 +69,7 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-T6AGORIZ.js";
+} from "./chunks/chunk-3I6WT4AK.js";
 import {
   createEvent,
   createEventLog
@@ -1541,19 +1541,22 @@ function boundedPostDispatchText(value, secret) {
   if (secret !== void 0 && secret !== "") what = what.split(secret).join("redacted");
   return what.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160);
 }
-var RETRY_WORDING = /try again|re-?try|resubmit|reattempt/i;
+var RETRY_WORDING = /\b(?:try|send|run|call|submit)\s+again\b|\bre-?(?:try|submit|attempt)\b|\brepeat\b/i;
 function isAlreadyDispatchedText(what, dispatched) {
   if (what.startsWith(dispatched)) return true;
   if (/\b(?:not|never)\s+dispatched\b/i.test(what)) return false;
   return /\bwas dispatched\b/i.test(what);
 }
 function formatPostDispatchWhat(dispatched, what, fallback = dispatched) {
-  if (what === "" || RETRY_WORDING.test(what)) return fallback;
+  const safeDispatched = dispatched.slice(0, 160);
+  const safeFallback = fallback.slice(0, 160);
+  if (what === "" || RETRY_WORDING.test(what)) return safeFallback;
   if (isAlreadyDispatchedText(what, dispatched)) return what.slice(0, 160);
-  return dispatched.length >= 160 ? dispatched : `${dispatched}: ${what}`.slice(0, 160);
+  return safeDispatched.length >= 160 ? safeDispatched : `${safeDispatched}: ${what}`.slice(0, 160);
 }
 function postDispatchFailure(entry, error, secret, completed) {
   const dispatched = `${entry.name} was dispatched, but its outcome could not be confirmed`;
+  const safeDispatched = dispatched.slice(0, 160);
   if (completed !== void 0) {
     if (completed.code === "TOO_LARGE") {
       const what = boundedPostDispatchText(completed.what, secret);
@@ -1572,9 +1575,10 @@ function postDispatchFailure(entry, error, secret, completed) {
     const own = refusalOf(error);
     if (own !== void 0 && (own.code !== "UNAVAILABLE" || isNothingWritten(own))) {
       const scrubbedWhat = redactReason(secret !== void 0 && secret !== "" ? own.what.split(secret).join("redacted") : own.what);
-      const safeWhat = !isNothingWritten(own) && RETRY_WORDING.test(scrubbedWhat) ? dispatched : scrubbedWhat.slice(0, 160);
       const scrubbedNext = redactReason(secret !== void 0 && secret !== "" ? own.next.split(secret).join("redacted") : own.next);
-      const safeNext = !isNothingWritten(own) && RETRY_WORDING.test(scrubbedNext) ? RECONCILIATION_NEXT : scrubbedNext;
+      const hasRetry = !isNothingWritten(own) && (RETRY_WORDING.test(scrubbedWhat) || RETRY_WORDING.test(scrubbedNext));
+      const safeWhat = hasRetry ? formatPostDispatchWhat(dispatched, scrubbedWhat) : scrubbedWhat.slice(0, 160);
+      const safeNext = hasRetry ? RECONCILIATION_NEXT : scrubbedNext;
       return refusal(
         own.code,
         safeWhat,
@@ -1586,9 +1590,9 @@ function postDispatchFailure(entry, error, secret, completed) {
     const scrubbed = secret !== void 0 && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason;
     const safeReason = redactReason(scrubbed);
     const suffix = safeReason === "" || safeReason === "No reason was given." || RETRY_WORDING.test(safeReason) ? "" : `: ${safeReason}`;
-    return refusal("UNAVAILABLE", suffix === "" || dispatched.length >= 160 ? dispatched : `${dispatched}${suffix}`.slice(0, 160), RECONCILIATION_NEXT);
+    return refusal("UNAVAILABLE", suffix === "" || safeDispatched.length >= 160 ? safeDispatched : `${safeDispatched}${suffix}`.slice(0, 160), RECONCILIATION_NEXT);
   }
-  return refusal("UNAVAILABLE", dispatched, RECONCILIATION_NEXT);
+  return refusal("UNAVAILABLE", safeDispatched, RECONCILIATION_NEXT);
 }
 function attributionSatisfied(principal) {
   if (principal === void 0) return false;

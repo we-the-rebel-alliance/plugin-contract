@@ -749,5 +749,11 @@ describe("resolveActiveConnectionId", () => {
       await resolveActiveConnectionId(fallbackHost, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 1e20 }),
       "conn_fb",
     )
+    assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture\n", "default", { manifestAuthId: "auth-fixture" }), undefined)
+    assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture", "default\n", { manifestAuthId: "auth-fixture" }), undefined)
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: "default" as unknown as readonly string[], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
   })
 })
