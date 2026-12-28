@@ -47,6 +47,12 @@ describe("lazy-split plugin-kit check helpers", () => {
     const specs: Record<string, LazyPluginSpec> = {
       client: BASE_SPEC,
       headers: { ...BASE_SPEC, mcpHeaders: { "x-a": "b" }, dynamicStorageKey: "other.v2", pluginEntry: "./plugin.js" },
+      beta9: {
+        ...BASE_SPEC,
+        timeout: { startup: 30_000, catalog: 60_000, execution: 900_000 },
+        mcpOAuthEnv: { redirectUri: "EXAMPLE_REDIRECT_URI", callbackPort: "EXAMPLE_CALLBACK_PORT" },
+        websearchDefault: "notes-search",
+      },
       integration: {
         name: "notes",
         title: "Notes",
@@ -358,6 +364,75 @@ describe("lazy-split plugin-kit check helpers", () => {
     const badAccountsRpc = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, accountsRpc: "false" })};`)
     assert.equal(verifyGeneratedLazyStub(badAccountsRpc).ok, false)
 
+    const badTimeout = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, timeout: { execution: -1 } })};`)
+    assert.equal(verifyGeneratedLazyStub(badTimeout).ok, false)
+
+    const emptyTimeout = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, timeout: {} })};`)
+    assert.equal(verifyGeneratedLazyStub(emptyTimeout).ok, false)
+
+    const badOAuthEnv = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, mcpOAuthEnv: { redirectUri: "lowercase" } })};`)
+    assert.equal(verifyGeneratedLazyStub(badOAuthEnv).ok, false)
+
+    const emptyOAuthEnv = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, mcpOAuthEnv: {} })};`)
+    assert.equal(verifyGeneratedLazyStub(emptyOAuthEnv).ok, false)
+
+    const badWebsearch = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, websearchDefault: "Bad!" })};`)
+    assert.equal(verifyGeneratedLazyStub(badWebsearch).ok, false)
+
     assert.throws(() => buildLazyStubSource({ ...BASE_SPEC, pluginEntry: "./plugin.js " }), /pluginEntry/)
+  })
+
+  test("lazyStubFindings passes matching timeout and websearchDefault and catches drift", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pc-lazy-b9-ok-"))
+    const driftDir = await mkdtemp(join(tmpdir(), "pc-lazy-b9-drift-"))
+    try {
+      const spec: LazyPluginSpec = {
+        ...BASE_SPEC,
+        timeout: { execution: 900_000 },
+        mcpOAuthEnv: { redirectUri: "EXAMPLE_REDIRECT_URI", callbackPort: "EXAMPLE_CALLBACK_PORT" },
+        websearchDefault: "notes",
+      }
+      await mkdir(join(dir, "dist"), { recursive: true })
+      await writeFile(join(dir, "package.json"), JSON.stringify({ name: "notes-plugin", version: "0.1.0" }), "utf8")
+      await writeFile(join(dir, "dist", "index.js"), buildLazyStubSource(spec), "utf8")
+      await writeFile(
+        join(dir, "dist", "plugin.js"),
+        `export default {
+          id: "notes",
+          async setup(ctx) {
+            await ctx.mcp.transform((ed) => {
+              ed.set("notes", { type: "remote", url: "https://mcp.notes.example.test/v1/mcp", oauth: { scope: "read write" }, timeout: { execution: 900000 }, disabled: true });
+            });
+            await ctx.websearch.transform((ed) => {
+              if (ed.default.get() === undefined) ed.default.set("notes");
+            });
+          },
+        };\n`,
+        "utf8",
+      )
+      assert.deepEqual(await lazyStubFindings(dir, "dist/plugin.js", "dist/index.js", TEST_MANIFEST), [])
+
+      await mkdir(join(driftDir, "dist"), { recursive: true })
+      await writeFile(join(driftDir, "package.json"), JSON.stringify({ name: "notes-plugin", version: "0.1.0" }), "utf8")
+      await writeFile(join(driftDir, "dist", "index.js"), buildLazyStubSource(spec), "utf8")
+      await writeFile(
+        join(driftDir, "dist", "plugin.js"),
+        `export default {
+          id: "notes",
+          async setup(ctx) {
+            await ctx.mcp.transform((ed) => {
+              ed.set("notes", { type: "remote", url: "https://mcp.notes.example.test/v1/mcp", oauth: { scope: "read write" }, timeout: { execution: 120000 }, disabled: true });
+            });
+          },
+        };\n`,
+        "utf8",
+      )
+      const drift = await lazyStubFindings(driftDir, "dist/plugin.js", "dist/index.js", TEST_MANIFEST)
+      assert.ok(drift.some((f) => f.id === "T1.lazy-oauth-parity" && f.message.includes("timeout.execution")))
+      assert.ok(drift.some((f) => f.id === "T1.lazy-oauth-parity" && f.message.includes("websearch.default")))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+      await rm(driftDir, { recursive: true, force: true })
+    }
   })
 })

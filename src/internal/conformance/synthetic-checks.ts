@@ -1249,3 +1249,156 @@ export async function mcpMutationFindings(
   }
   return { findings, checks: [...checks] }
 }
+
+/**
+ * Cursor portability across processes: a cursor returned by an events source read in one plugin process must be
+ * accepted (not rejected as invalid/in-memory-only) when passed back in a fresh process / plugin instance.
+ */
+/** One captured initial cursor ready for fresh-process replay. */
+export interface CapturedEventCursor {
+  readonly source: Extract<Manifest["sources"][number], { kind: "events" }>
+  readonly method: string
+  readonly input: Record<string, unknown>
+  readonly cursor: string
+}
+
+/** Capture initial unscoped cursors from an open `HostRun` for every eligible non-MCP `events` source. */
+export async function captureEventCursors(
+  manifest: Manifest,
+  first: HostRun,
+  inputs: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+  options: { readonly hasFixture?: boolean | undefined; readonly unproven?: UnprovenCheck[] | undefined } = {},
+): Promise<{ readonly captured: CapturedEventCursor[]; readonly findings: Finding[]; readonly checks: readonly string[] }> {
+  const findings: Finding[] = []
+  const checks = new Set<string>()
+  const hasFixture = options.hasFixture === true
+  const unproven = options.unproven
+  const sources = manifest.sources.filter(
+    (source): source is Extract<Manifest["sources"][number], { kind: "events" }> =>
+      source.kind === "events" &&
+      !source.method.startsWith("mcp:") &&
+      manifest.methods[source.method] !== undefined &&
+      manifest.methods[source.method]?.effect !== "deny",
+  )
+  const captured: CapturedEventCursor[] = []
+  if (sources.length === 0) return { captured, findings, checks: [] }
+  if (first.failure !== undefined || first.refusal !== undefined) {
+    findings.push(
+      error("T1.cursor-persistence", `${manifest.plugin.name} failed to start for cursor persistence check: ${first.failure ?? first.refusal}`, {
+        path: first.entry ?? "package.json",
+        fix: "Ensure the plugin starts cleanly so events source cursors can be read and replayed.",
+      }),
+    )
+    return { captured, findings, checks: ["T1.cursor-persistence"] }
+  }
+  if (first.rpc === undefined) return { captured, findings, checks: [] }
+  checks.add("T1.cursor-persistence")
+  for (const source of sources) {
+    const method = source.method
+    const methodItem = manifest.methods[method]
+    const rawBase = plain(inputs[method]) ? (structuredClone(inputs[method]) as Record<string, unknown>) : {}
+    delete rawBase["cursor"]
+    delete rawBase["scope"]
+    const input: Record<string, unknown> = { ...rawBase, ...(source.input ?? {}) }
+    if (methodItem?.accounts === "none") delete input["account"]
+    else if (aliases[0] !== undefined && input["account"] === undefined) input["account"] = aliases[0]
+    const answer = await first.call(method, input, { rules: ALLOW_ALL, askProbe: "approval" })
+    if (!answer.ok) {
+      const message = `${source.id}: initial ${method} read for cursor persistence failed (${failureOf(answer)})`
+      if (!hasFixture && isUnprovenCode(answer)) {
+        if (unproven !== undefined) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${method}`, reason: message })
+        findings.push(
+          warning("T1.cursor-persistence", message, {
+            path: `capabilities.methods.${method}`,
+            fix: "Pass a trusted syntheticProviderFixture so events cursors can be tested across fresh processes.",
+          }),
+        )
+      } else {
+        findings.push(
+          error("T1.cursor-persistence", message, {
+            path: `capabilities.methods.${method}`,
+            fix: "Make the events source read succeed without scope and return a durable cursor.",
+          }),
+        )
+      }
+      continue
+    }
+    const cursor = plain(answer.output) ? answer.output["cursor"] : undefined
+    if (typeof cursor === "string" && cursor.length > 0) {
+      captured.push({ source, method, input, cursor })
+    }
+  }
+  return { captured, findings, checks: [...checks] }
+}
+
+/** Replay captured cursors in a fresh process / plugin instance and report any rejection. */
+export async function replayEventCursors(
+  manifest: Manifest,
+  captured: readonly CapturedEventCursor[],
+  createFresh: () => Promise<HostRun>,
+  options: { readonly hasFixture?: boolean | undefined; readonly unproven?: UnprovenCheck[] | undefined } = {},
+): Promise<{ readonly findings: Finding[] }> {
+  const findings: Finding[] = []
+  if (captured.length === 0) return { findings }
+  const hasFixture = options.hasFixture === true
+  const unproven = options.unproven
+  const fresh = await createFresh()
+  try {
+    if (fresh.failure !== undefined || fresh.refusal !== undefined) {
+      findings.push(
+        error("T1.cursor-persistence", `${manifest.plugin.name} failed to start in a fresh process for cursor persistence check: ${fresh.failure ?? fresh.refusal}`, {
+          path: fresh.entry ?? "package.json",
+          fix: "Ensure the plugin starts cleanly in a fresh process.",
+        }),
+      )
+      return { findings }
+    }
+    for (const entry of captured) {
+      const resumed = await fresh.call(entry.method, { ...entry.input, cursor: entry.cursor }, { rules: ALLOW_ALL, askProbe: "approval" })
+      if (!resumed.ok) {
+        const message = `${entry.source.id}: cursor returned by ${entry.method} was rejected in a fresh process (${failureOf(resumed)}); cursors must survive process restarts and never depend on in-memory state`
+        if (!hasFixture && resumed.code !== "CURSOR_INVALID" && isUnprovenCode(resumed)) {
+          if (unproven !== undefined) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${entry.method}`, reason: message })
+          findings.push(
+            warning("T1.cursor-persistence", message, {
+              path: `capabilities.methods.${entry.method}`,
+              fix: "Pass a trusted syntheticProviderFixture so cursor replay can be verified in a fresh process.",
+            }),
+          )
+        } else {
+          findings.push(
+            error("T1.cursor-persistence", message, {
+              path: `capabilities.methods.${entry.method}`,
+              fix: "Encode cursor state durably (self-contained encoded/signed token or persisted storage), never in process memory.",
+            }),
+          )
+        }
+      }
+    }
+  } finally {
+    await fresh.close()
+  }
+  return { findings }
+}
+
+export async function cursorPersistenceFindings(
+  manifest: Manifest,
+  firstSource: HostRun | (() => Promise<HostRun>),
+  createFresh: () => Promise<HostRun>,
+  inputs: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+  options: { readonly hasFixture?: boolean | undefined; readonly unproven?: UnprovenCheck[] | undefined } = {},
+): Promise<{ readonly findings: Finding[]; readonly checks: readonly string[] }> {
+  const ownsFirst = typeof firstSource === "function"
+  const first = ownsFirst ? await firstSource() : firstSource
+  let initial: { readonly captured: CapturedEventCursor[]; readonly findings: Finding[]; readonly checks: readonly string[] }
+  try {
+    initial = await captureEventCursors(manifest, first, inputs, aliases, options)
+  } finally {
+    if (ownsFirst) await first.close()
+  }
+  if (initial.captured.length === 0) return { findings: initial.findings, checks: initial.checks }
+  const replay = await replayEventCursors(manifest, initial.captured, createFresh, options)
+  return { findings: [...initial.findings, ...replay.findings], checks: initial.checks }
+}

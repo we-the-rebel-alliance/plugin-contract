@@ -242,16 +242,27 @@ function signInNext(manifest: Manifest, accounts: readonly AccountStatus[]): str
 /**
  * The whole `status` answer from what the handler knows: the manifest, the installed and host versions, every alias's
  * state, the problems setup recorded, and what `call.unguardedAgents()` answered. `state` is `error` when there is a
- * problem, else `needs_sign_in` when an account is, else `ready`; a failed agent list is one more problem, and its
- * list is empty rather than a zero it did not read. `nextStep` is the first redacted problem, the sign-in step for the
- * first waiting alias, or null. A handler needs no state of its own: it passes the values it has and answers this.
+ * problem or an account is in `error`, else `needs_sign_in` when an account is, else `ready`; a failed agent list is
+ * one more problem, and its list is empty rather than a zero it did not read. `nextStep` is the first redacted problem,
+ * the first error account's redacted reason (or a fallback naming its alias), the sign-in step for the first waiting
+ * alias, or null. A handler needs no state of its own: it passes the values it has and answers this.
  */
 export function statusAnswer(input: StatusInput): StatusAnswer {
   const problems = [...(input.problems ?? [])]
   const unguarded = input.unguardedAgents
   if (!unguarded.ok) problems.push(unguarded.error)
   const needsSignIn = input.accounts.some((account) => account.state === "needs_sign_in")
+  const errorAccount = input.accounts.find((account) => account.state === "error")
+  const hasError = problems.length > 0 || errorAccount !== undefined
   const hostStatus = hostTestStatus({ app: { version: input.hostVersion } }, input.manifest)
+  const errorNext =
+    problems.length > 0
+      ? redactReason(problems[0])
+      : errorAccount === undefined
+        ? null
+        : errorAccount.reason !== undefined
+          ? redactReason(errorAccount.reason)
+          : redactReason(`Account "${errorAccount.alias}" reported an error.`)
   return {
     name: input.manifest.plugin.name,
     version: input.version,
@@ -261,10 +272,10 @@ export function statusAnswer(input: StatusInput): StatusAnswer {
       tested: [...input.manifest.plugin.host.tested],
       ...(hostStatus.note === undefined ? {} : { note: hostStatus.note }),
     },
-    state: problems.length > 0 ? "error" : needsSignIn ? "needs_sign_in" : "ready",
+    state: hasError ? "error" : needsSignIn ? "needs_sign_in" : "ready",
     accounts: [...input.accounts],
     unguardedAgents: unguarded.ok ? [...unguarded.agents] : [],
-    nextStep: problems.length > 0 ? redactReason(problems[0]) : needsSignIn ? signInNext(input.manifest, input.accounts) : null,
+    nextStep: hasError ? errorNext : needsSignIn ? signInNext(input.manifest, input.accounts) : null,
   }
 }
 

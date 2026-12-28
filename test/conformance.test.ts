@@ -15,7 +15,8 @@ import type { AssertResult, HostRun } from "../src/internal/host/index.ts"
 import { declarationFindings, optionsFindings } from "../src/internal/conformance/declaration.ts"
 import { accountFindings } from "../src/internal/conformance/accounts.ts"
 import { actionFindings } from "../src/internal/conformance/actions.ts"
-import { busFindings, statusFindings } from "../src/internal/conformance/status.ts"
+import { busFindings, ownerConsistencyFindings, statusFindings } from "../src/internal/conformance/status.ts"
+import { cursorPersistenceFindings } from "../src/internal/conformance/synthetic-checks.ts"
 import { refusalFindings } from "../src/internal/conformance/shortfalls.ts"
 import { grantFindings, rpcConfirmationFindings } from "../src/internal/conformance/grants.ts"
 import { detailFindings, eventsFindings, probeFindings, suggestFindings } from "../src/internal/events-conformance.ts"
@@ -1406,5 +1407,190 @@ describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never 
     })
     assert.deepEqual(await grantAliasFindings(manifest, run, ["work"]), [])
     assert.equal(asserted, 0)
+  })
+})
+
+describe("beta.9 conformance checks", () => {
+  const stubRpcRun = (call: HostRun["call"], onClose: () => void = () => {}): HostRun => ({
+    host: "embedded-sdk",
+    version: "2.6.7",
+    tools: [],
+    rpc: { id: "fixture", methods: ["events_list"], events: [] },
+    agents: [],
+    asks: [],
+    promptedAsks: [],
+    providerRefusals: [],
+    calls: [],
+    call,
+    invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no tool" }),
+    session: async () => "ses_cursor",
+    assert: async () => ({ ok: true }),
+    close: async () => {
+      onClose()
+    },
+  })
+
+  test("eventsFindings reports missing or invalid input.source as a pages.source error", () => {
+    const { manifest, recorded } = fixture()
+    const entry = recorded.sources["fixture.messages"]
+    const plugin = "@we-the-rebel-alliance/fixture-plugin"
+    for (const input of [undefined, {}, { source: "Messages" }, { source: "1bad" }, { source: 42 }]) {
+      const source = clone(manifest.sources[0]) as Extract<Manifest["sources"][number], { kind: "events" }>
+      if (input === undefined) delete (source as { input?: unknown }).input
+      else (source as { input?: unknown }).input = input
+      const found = eventsFindings({ plugin, source, recorded: entry })
+      const hit = found.find((finding) => finding.id === "pages.source" && finding.level === "error")
+      assert.ok(hit, JSON.stringify(input))
+      assert.equal(hit.path, `capabilities.sources.${source.id}.input`)
+    }
+    // Missing input.source is still reported when no cases are recorded yet.
+    const noInput = clone(manifest.sources[0]) as Extract<Manifest["sources"][number], { kind: "events" }>
+    delete (noInput as { input?: unknown }).input
+    const emptyFound = eventsFindings({ plugin, source: noInput, recorded: { cases: [] } })
+    assert.ok(emptyFound.some((finding) => finding.id === "pages.source" && finding.level === "error"))
+  })
+
+  test("eventsFindings requires at least one accepted case without scope", () => {
+    const { manifest, recorded } = fixture()
+    const source = manifest.sources[0]!
+    assert.ok(source.kind === "events")
+    const plugin = "@we-the-rebel-alliance/fixture-plugin"
+    const scopedOnly = clone(recorded.sources["fixture.messages"])
+    for (const item of scopedOnly.cases) {
+      item.input = { ...item.input, scope: { channels: ["C1"] } }
+    }
+    const found = eventsFindings({ plugin, source, recorded: scopedOnly })
+    assert.ok(found.some((finding) => finding.id === "pages.unscoped" && finding.level === "error"))
+
+    // A refusal without scope does not prove the source answers unscoped reads.
+    const refusedUnscoped = clone(scopedOnly)
+    refusedUnscoped.cases.push({ name: "refused", input: { source: "messages", account: "work" }, expect: "INPUT_INVALID", refuses: "INPUT_INVALID: scope required. Next step: pass scope." })
+    assert.ok(eventsFindings({ plugin, source, recorded: refusedUnscoped }).some((finding) => finding.id === "pages.unscoped" && finding.level === "error"))
+
+    // An accepted unscoped page alongside scoped pages passes cleanly.
+    const mixed = clone(recorded.sources["fixture.messages"])
+    mixed.cases[0].input = { ...mixed.cases[0].input, scope: { channels: ["C1"] } }
+    assert.equal(eventsFindings({ plugin, source, recorded: mixed }).some((finding) => finding.id === "pages.unscoped"), false)
+  })
+
+  test("ownerConsistencyFindings catches owner.id mismatches across status, probe and event pages", () => {
+    const { recorded } = fixture()
+    assert.deepEqual(ownerConsistencyFindings(recorded.events.status, recorded.sources), [])
+
+    // The databricks.runs mismatch: status reports mailto:... while probe and pages report another owner scheme.
+    const databricksLike = clone(recorded)
+    databricksLike.sources["fixture.messages"].probe.answer.owner.id = "databricks:workspaceOwner"
+    databricksLike.sources["fixture.messages"].cases[0].answer.owner.id = "databricks:workspaceOwner"
+    const mismatch = ownerConsistencyFindings(databricksLike.events.status, databricksLike.sources)
+    assert.ok(mismatch.length >= 2)
+    assert.ok(mismatch.every((finding) => finding.id === "owner.consistent" && finding.level === "error"))
+    assert.ok(mismatch.some((finding) => finding.message.includes("probe(work)")))
+    assert.ok(mismatch.some((finding) => finding.message.includes("events_list")))
+
+    // Probe vs page mismatch is caught even when status is omitted.
+    const probeVsPage = clone(recorded.sources)
+    probeVsPage["fixture.messages"].probe.answer.owner.id = "fixture:other"
+    const noStatusFindings = ownerConsistencyFindings(undefined, probeVsPage)
+    assert.ok(noStatusFindings.some((finding) => finding.id === "owner.consistent" && finding.level === "error" && finding.message.includes("probe(work)")))
+
+    // Two pages for the same account disagreeing on owner.id are caught.
+    const pageVsPage = clone(recorded.sources)
+    pageVsPage["fixture.messages"].cases.push({
+      ...clone(pageVsPage["fixture.messages"].cases[0]),
+      name: "second work page",
+      answer: {
+        ...clone(pageVsPage["fixture.messages"].cases[0].answer),
+        owner: { id: "mailto:different@example.test", label: "Different" },
+      },
+    })
+    assert.ok(ownerConsistencyFindings(undefined, pageVsPage).some((finding) => finding.id === "owner.consistent" && finding.level === "error"))
+  })
+
+  test("cursorPersistenceFindings verifies cursors survive a fresh plugin instance", async () => {
+    const { manifest } = fixture()
+    const seenInputs: unknown[] = []
+    let firstClosed = 0
+    let freshClosed = 0
+
+    // Stateless cursor accepted in a fresh instance passes, and strips input.scope and input.cursor first.
+    const durable = await cursorPersistenceFindings(
+      manifest,
+      () =>
+        Promise.resolve(
+          stubRpcRun(async (_method, input) => {
+            seenInputs.push(input)
+            return { ok: true, output: { cursor: "cur_durable_1", events: [], more: false } }
+          }, () => firstClosed++),
+        ),
+      () =>
+        Promise.resolve(
+          stubRpcRun(async (_method, input) => {
+            const payload = input as Record<string, unknown>
+            return payload["cursor"] === "cur_durable_1"
+              ? { ok: true, output: { cursor: "cur_durable_2", events: [], more: false } }
+              : { ok: false, code: "CURSOR_INVALID", message: "missing cursor" }
+          }, () => freshClosed++),
+        ),
+      { events_list: { source: "wrong", scope: { channels: ["C1"] }, cursor: "stale" } },
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.deepEqual(durable.findings, [])
+    assert.ok(durable.checks.includes("T1.cursor-persistence"))
+    assert.equal(firstClosed, 1)
+    assert.equal(freshClosed, 1)
+    assert.deepEqual(seenInputs[0], { source: "messages", account: "work" })
+
+    // In-memory-only cursor rejected with CURSOR_INVALID in a fresh instance fails even without hasFixture.
+    const callerRun = stubRpcRun(async () => ({ ok: true, output: { cursor: "cur_mem_1", events: [], more: false } }), () => firstClosed++)
+    const inMemory = await cursorPersistenceFindings(
+      manifest,
+      callerRun,
+      () =>
+        Promise.resolve(
+          stubRpcRun(async () => ({ ok: false, code: "CURSOR_INVALID", message: "unknown cursor" }), () => freshClosed++),
+        ),
+      {},
+      ["work", "personal"],
+    )
+    assert.ok(inMemory.findings.some((finding) => finding.id === "T1.cursor-persistence" && finding.level === "error"))
+    assert.equal(firstClosed, 1, "caller-owned first run must not be closed by cursorPersistenceFindings")
+    assert.equal(freshClosed, 2)
+
+    // UNAVAILABLE without a synthetic fixture records an unproven warning instead of failing falsely.
+    const unproven: { id: string; reason: string; path?: string }[] = []
+    const unavailable = await cursorPersistenceFindings(
+      manifest,
+      stubRpcRun(async () => ({ ok: false, code: "UNAVAILABLE", message: "no fixture" })),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: {} }))),
+      {},
+      ["work", "personal"],
+      { unproven },
+    )
+    assert.equal(errors(unavailable.findings).length, 0)
+    assert.ok(unavailable.findings.some((finding) => finding.id === "T1.cursor-persistence" && finding.level === "warning"))
+    assert.ok(unproven.some((entry) => entry.id === "T1.cursor-persistence"))
+  })
+
+  test("runConformance and t1 validate explicit entry paths instead of ignoring them", async () => {
+    const directory = copy()
+    // Missing explicit --entry dist/index.js is reported even with hosts: [].
+    const missing = await runConformance(directory, { entry: "dist/index.js", hosts: [] })
+    assert.equal(missing.ok, false)
+    assert.ok(missing.findings.some((finding) => finding.id === "T1.entry" && finding.level === "error"))
+
+    const t1Missing = await t1(directory, "2.6.7", { entry: "dist/index.js" })
+    assert.ok(t1Missing.some((finding) => finding.id === "T1.entry" && finding.level === "error"))
+
+    for (const bad of ["", "   ", "../outside.js", "index.js\n", join(directory, "index.js")]) {
+      const report = await runConformance(directory, { entry: bad, hosts: [] })
+      assert.equal(report.ok, false, JSON.stringify(bad))
+      assert.ok(report.findings.some((finding) => finding.id === "T1.entry" && finding.level === "error"), JSON.stringify(bad))
+    }
+
+    // An explicit entry pointing to an existing regular file inside the plugin directory passes validation.
+    const valid = await runConformance(directory, { entry: "index.js", hosts: [] })
+    assert.equal(valid.ok, true)
+    assert.equal(valid.findings.some((finding) => finding.id === "T1.entry"), false)
   })
 })

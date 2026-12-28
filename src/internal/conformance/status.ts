@@ -12,6 +12,7 @@ import { BUS_EVENTS, OPENCODE_RANGE, ownerProblems, type Manifest } from "../../
 import { ERROR_CODES, secretKinds } from "../events.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { shortfallProblems } from "./shortfalls.ts"
+import type { RecordedSource } from "../events-conformance.ts"
 
 /** What a plugin records about its bus and status. */
 export interface RecordedEvents {
@@ -163,5 +164,103 @@ export function statusFindings(manifest: Manifest, version: string, answer: unkn
   }
   const secrets = secretKinds(JSON.stringify(answer))
   if (secrets.length > 0) findings.push(error("status.secret", `status carries a secret (${secrets.join(", ")}): status and logs never carry credentials`, { path: "fixtures/conformance.json" }))
+  return findings
+}
+
+/**
+ * An account's `owner.id` agrees across `status.accounts`, `probe(source).owner` and recorded event pages
+ * (`cases[].answer.owner`) for the same account and source. A mismatch catches plugins where status reports one owner
+ * scheme (such as `mailto:...`) while probe and pages report another.
+ */
+export function ownerConsistencyFindings(
+  status: unknown,
+  sources: Readonly<Record<string, RecordedSource>> | undefined,
+): Finding[] {
+  if (sources === undefined) return []
+  const findings: Finding[] = []
+  const statusOwners = new Map<string, string>()
+  if (plain(status) && Array.isArray(status["accounts"])) {
+    for (const entry of status["accounts"]) {
+      if (!plain(entry)) continue
+      const alias = entry["alias"]
+      const owner = entry["owner"]
+      if (typeof alias !== "string" || alias === "") continue
+      if (plain(owner) && typeof owner["id"] === "string" && owner["id"] !== "") {
+        statusOwners.set(alias, owner["id"])
+      }
+    }
+  }
+  const ownerIdOf = (answer: unknown): { readonly account: string; readonly ownerId: string } | undefined => {
+    if (!plain(answer)) return undefined
+    const account = answer["account"]
+    const owner = answer["owner"]
+    if (typeof account !== "string" || account === "") return undefined
+    if (!plain(owner) || typeof owner["id"] !== "string" || owner["id"] === "") return undefined
+    return { account, ownerId: owner["id"] }
+  }
+  for (const [sourceId, recorded] of Object.entries(sources)) {
+    if (typeof recorded !== "object" || recorded === null || Array.isArray(recorded)) continue
+    const probeOwner = ownerIdOf(recorded.probe?.answer)
+    const statusForProbe = probeOwner === undefined ? undefined : statusOwners.get(probeOwner.account)
+    if (probeOwner !== undefined && statusForProbe !== undefined && probeOwner.ownerId !== statusForProbe) {
+      findings.push(
+        error(
+          "owner.consistent",
+          `${sourceId} probe(${probeOwner.account}).owner.id is ${JSON.stringify(probeOwner.ownerId)}, but status.accounts[${probeOwner.account}].owner.id is ${JSON.stringify(statusForProbe)}`,
+          {
+            path: "fixtures/conformance.json",
+            fix: "Return the same scheme-qualified owner.id from status, probe and events_list for each account.",
+          },
+        ),
+      )
+    }
+    const pageOwners = new Map<string, { readonly ownerId: string; readonly where: string }>()
+    for (const [index, item] of (recorded.cases ?? []).entries()) {
+      if (!plain(item) || item.answer === undefined) continue
+      const pageOwner = ownerIdOf(item.answer)
+      if (pageOwner === undefined) continue
+      const where = `events_list(${item.name ?? `case ${index + 1}`})`
+      const statusOwner = statusOwners.get(pageOwner.account)
+      if (statusOwner !== undefined && pageOwner.ownerId !== statusOwner) {
+        findings.push(
+          error(
+            "owner.consistent",
+            `${sourceId} ${where} (${pageOwner.account}) owner.id is ${JSON.stringify(pageOwner.ownerId)}, but status.accounts[${pageOwner.account}].owner.id is ${JSON.stringify(statusOwner)}`,
+            {
+              path: "fixtures/conformance.json",
+              fix: "Return the same scheme-qualified owner.id from status, probe and events_list for each account.",
+            },
+          ),
+        )
+      }
+      if (probeOwner !== undefined && probeOwner.account === pageOwner.account && pageOwner.ownerId !== probeOwner.ownerId) {
+        findings.push(
+          error(
+            "owner.consistent",
+            `${sourceId} ${where} (${pageOwner.account}) owner.id is ${JSON.stringify(pageOwner.ownerId)}, but probe(${probeOwner.account}).owner.id is ${JSON.stringify(probeOwner.ownerId)}`,
+            {
+              path: "fixtures/conformance.json",
+              fix: "Return the same scheme-qualified owner.id from status, probe and events_list for each account.",
+            },
+          ),
+        )
+      }
+      const prior = pageOwners.get(pageOwner.account)
+      if (prior !== undefined && prior.ownerId !== pageOwner.ownerId) {
+        findings.push(
+          error(
+            "owner.consistent",
+            `${sourceId} ${where} (${pageOwner.account}) owner.id is ${JSON.stringify(pageOwner.ownerId)}, which disagrees with ${prior.where} (${JSON.stringify(prior.ownerId)})`,
+            {
+              path: "fixtures/conformance.json",
+              fix: "Return the same scheme-qualified owner.id across every page for the same account.",
+            },
+          ),
+        )
+      } else if (prior === undefined) {
+        pageOwners.set(pageOwner.account, { ownerId: pageOwner.ownerId, where })
+      }
+    }
+  }
   return findings
 }

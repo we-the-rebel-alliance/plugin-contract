@@ -311,6 +311,10 @@ export function acceptAnswer(source: SourceItem, account: string, answer: unknow
     if (problems.length > 0) {
       return { ok: false, failure: failure("SCHEMA_VIOLATION", `${source.id}'s page breaks the events contract: ${problems.slice(0, 3).join("; ")}`, "Report it to the plugin's maintainers.") }
     }
+    const expectedSource = source.input?.["source"]
+    if (typeof expectedSource === "string" && value["source"] !== expectedSource) {
+      return { ok: false, failure: failure("SCHEMA_VIOLATION", `${source.id}'s page names source ${JSON.stringify(value["source"])} instead of ${expectedSource}`, "Report it to the plugin's maintainers.") }
+    }
     return { ok: true, kind: "events", page: value as EventsPage }
   }
   if (isOutputName(source.output) || source.outputSchema !== undefined) {

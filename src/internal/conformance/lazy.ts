@@ -35,7 +35,10 @@ const EMBEDDED_SPEC_KEYS = new Set([
   "mcpUrl",
   "mcpOAuth",
   "mcpOAuthConfig",
+  "mcpOAuthEnv",
   "mcpHeaders",
+  "timeout",
+  "websearchDefault",
   "integrationMethods",
   "storageKey",
   "pluginEntry",
@@ -295,6 +298,10 @@ async function checkLazyStatus(stub: LazyPluginModule, stubRel: string): Promise
     },
     integration: {
       transform: async () => noopHandle,
+    },
+    websearch: {
+      transform: async () => noopHandle,
+      reload: async () => undefined,
     },
     event: {
       subscribe: () => ({

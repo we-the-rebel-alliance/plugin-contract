@@ -881,27 +881,45 @@ export function postDispatchFailure(
   secret?: string | undefined,
   completed?: { readonly code: string; readonly what: string },
 ): Refusal {
+  const dispatched = `${entry.name} was dispatched, but its outcome could not be confirmed`
   if (completed !== undefined) {
     if (completed.code === "TOO_LARGE") {
       const what = boundedPostDispatchText(completed.what, secret)
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} answered over the execution result bound` : what
+      const safeWhat =
+        what === "" || /try again|retry/i.test(what)
+          ? `${dispatched} (result exceeded bound)`
+          : /dispatched/i.test(what)
+            ? what
+            : `${dispatched}: ${what}`.slice(0, 160)
       return refusal("TOO_LARGE", safeWhat, RECONCILIATION_NEXT)
     }
     if (completed.code !== "UNAVAILABLE") {
       const what = boundedPostDispatchText(completed.what, secret)
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} was dispatched, but its outcome could not be confirmed` : what
+      const safeWhat =
+        what === "" || /try again|retry/i.test(what)
+          ? dispatched
+          : /dispatched/i.test(what)
+            ? what
+            : `${dispatched}: ${what}`.slice(0, 160)
       return refusal(completed.code as Refusal["code"], safeWhat, RECONCILIATION_NEXT)
     }
   }
   if (completed === undefined && error instanceof RegisterError && validationRefusals.has(error)) {
     const what = boundedPostDispatchText(error.refusal.what, secret)
-    return refusal(error.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT)
+    const safeWhat =
+      what === "" || /try again|retry/i.test(what)
+        ? `${dispatched} (invalid output)`
+        : /dispatched/i.test(what)
+          ? what
+          : `${dispatched}: ${what}`.slice(0, 160)
+    return refusal(error.refusal.code, safeWhat, RECONCILIATION_NEXT)
   }
   if (completed === undefined && error !== undefined) {
     const own = refusalOf(error)
     if (own !== undefined && (own.code !== "UNAVAILABLE" || isNothingWritten(own))) {
       const safeWhat = redactReason(secret !== undefined && secret !== "" ? own.what.split(secret).join("redacted") : own.what)
-      const safeNext = redactReason(secret !== undefined && secret !== "" ? own.next.split(secret).join("redacted") : own.next)
+      const scrubbedNext = redactReason(secret !== undefined && secret !== "" ? own.next.split(secret).join("redacted") : own.next)
+      const safeNext = !isNothingWritten(own) && /try again|retry/i.test(scrubbedNext) ? RECONCILIATION_NEXT : scrubbedNext
       return refusal(
         own.code,
         safeWhat,
@@ -912,14 +930,10 @@ export function postDispatchFailure(
     const rawReason = own !== undefined ? own.what : reasonOf(error)
     const scrubbed = secret !== undefined && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason
     const safeReason = redactReason(scrubbed)
-    const suffix = safeReason === "" || safeReason === "No reason was given." ? "" : `: ${safeReason}`
-    return refusal("UNAVAILABLE", `${entry.name} was dispatched, but its outcome could not be confirmed${suffix}`, RECONCILIATION_NEXT)
+    const suffix = safeReason === "" || safeReason === "No reason was given." || /try again|retry/i.test(safeReason) ? "" : `: ${safeReason}`
+    return refusal("UNAVAILABLE", `${dispatched}${suffix}`, RECONCILIATION_NEXT)
   }
-  return refusal(
-    "UNAVAILABLE",
-    `${entry.name} was dispatched, but its outcome could not be confirmed`,
-    RECONCILIATION_NEXT,
-  )
+  return refusal("UNAVAILABLE", dispatched, RECONCILIATION_NEXT)
 }
 
 /**

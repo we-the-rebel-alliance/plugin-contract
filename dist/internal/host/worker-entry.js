@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.8. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.9. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -10725,6 +10725,7 @@ var init_events = __esm({
       "TOO_LARGE",
       "INPUT_INVALID",
       "SOURCE_UNKNOWN",
+      "NOT_FOUND",
       "SCHEMA_VIOLATION",
       "PERMISSION_DENIED",
       "PLAN_INVALID",
@@ -15456,6 +15457,15 @@ var init_quiet = __esm({
   }
 });
 
+// src/accounts/connection.ts
+var init_connection = __esm({
+  "src/accounts/connection.ts"() {
+    "use strict";
+    init_access();
+    init_names();
+  }
+});
+
 // src/accounts.ts
 var init_accounts = __esm({
   "src/accounts.ts"() {
@@ -15472,6 +15482,7 @@ var init_accounts = __esm({
     init_credentials();
     init_oauth();
     init_quiet();
+    init_connection();
   }
 });
 
@@ -15530,6 +15541,7 @@ var DENY_ALL, ACCOUNT_PATTERN, WILDCARD, allow, wildcard;
 var init_fences = __esm({
   "src/access/fences.ts"() {
     "use strict";
+    init_alias();
     init_manifest();
     init_rules();
     DENY_ALL = { action: "*", resource: "*", effect: "deny" };
@@ -16346,8 +16358,7 @@ function confirmationRule(manifest, method) {
   const item2 = manifest.methods[method];
   if (item2 === void 0) return "required";
   if (item2.effect === "ask" || item2.effect === "deny") return "required";
-  const source2 = manifest.sources.find((entry) => entry.method === method);
-  if (source2 !== void 0 && (source2.cost.class === "metered" || source2.cost.class === "billed")) return "required";
+  if (manifest.sources.some((entry) => entry.method === method && (entry.cost.class === "metered" || entry.cost.class === "billed"))) return "required";
   if (item2.class !== "read") return "required";
   if (item2.commits !== void 0) return "required";
   if (manifest.actions.some((entry) => entry.commit === method)) return "required";
@@ -18961,15 +18972,15 @@ function postDispatchFailure(declared, error2) {
   return failure2("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT);
 }
 function postDispatchCompletedFailure(declared, completed) {
+  const dispatched = `${declared.id} was dispatched, but its outcome could not be confirmed`;
   if (completed.code === "TOO_LARGE") {
-    const what2 = boundedText(completed.what ?? `${declared.id} answered over the execution result bound`);
-    const safeWhat2 = what2 === "" || /try again|retry/i.test(what2) ? `${declared.id} answered over the execution result bound` : what2;
+    const what2 = boundedText(completed.what ?? "");
+    const safeWhat2 = what2 === "" || /try again|retry/i.test(what2) ? `${dispatched} (result exceeded bound)` : /dispatched/i.test(what2) ? what2 : `${dispatched}: ${what2}`.slice(0, 160);
     return failure2("TOO_LARGE", safeWhat2, RECONCILIATION_NEXT);
   }
   if (completed.code === "UNAVAILABLE") return postDispatchFailure(declared);
   const what = boundedText(completed.what ?? "");
-  const fallback = `${declared.id} was dispatched, but its outcome could not be confirmed`;
-  const safeWhat = what === "" || /try again|retry/i.test(what) ? fallback : what;
+  const safeWhat = what === "" || /try again|retry/i.test(what) ? dispatched : /dispatched/i.test(what) ? what : `${dispatched}: ${what}`.slice(0, 160);
   return failure2(completed.code, safeWhat, RECONCILIATION_NEXT);
 }
 function contextOf(binding) {
@@ -20440,13 +20451,17 @@ function currentMethodAllowance() {
 function methodAllowanceCovers(scope2, call) {
   if (scope2 === void 0 || !scope2.active) return false;
   if (call.plugin !== scope2.plugin) return false;
-  if (call.vendorActionSpending === true) return false;
   if (typeof call.sessionID !== "string" || call.sessionID !== scope2.sessionID) return false;
   if (typeof call.agent !== "string" || call.agent !== scope2.agent) return false;
+  if (call.vendorActionSpending === true) {
+    if (call.vendorSourceSpending !== true || scope2.methodClass !== "read" || call.vendorClass !== "read" || call.vendorClassifierForced === true || typeof call.vendorToolName !== "string" || scope2.declaredOperations.size === 0 || !scope2.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)))) {
+      return false;
+    }
+  }
   if (call.vendorSpending === true) {
     if (call.vendorClass !== "read" || call.vendorClassifierForced === true) return false;
     if (scope2.asked) {
-      if (scope2.hasAccounts === true) {
+      if (scope2.hasAccounts !== false) {
         if (scope2.account === void 0 || call.account !== scope2.account) return false;
       } else if (scope2.account !== void 0 && call.account !== scope2.account) {
         return false;
@@ -21091,27 +21106,30 @@ function boundedPostDispatchText(value, secret) {
   return what.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160);
 }
 function postDispatchFailure2(entry, error2, secret, completed) {
+  const dispatched = `${entry.name} was dispatched, but its outcome could not be confirmed`;
   if (completed !== void 0) {
     if (completed.code === "TOO_LARGE") {
       const what = boundedPostDispatchText(completed.what, secret);
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} answered over the execution result bound` : what;
+      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${dispatched} (result exceeded bound)` : /dispatched/i.test(what) ? what : `${dispatched}: ${what}`.slice(0, 160);
       return refusal("TOO_LARGE", safeWhat, RECONCILIATION_NEXT);
     }
     if (completed.code !== "UNAVAILABLE") {
       const what = boundedPostDispatchText(completed.what, secret);
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} was dispatched, but its outcome could not be confirmed` : what;
+      const safeWhat = what === "" || /try again|retry/i.test(what) ? dispatched : /dispatched/i.test(what) ? what : `${dispatched}: ${what}`.slice(0, 160);
       return refusal(completed.code, safeWhat, RECONCILIATION_NEXT);
     }
   }
   if (completed === void 0 && error2 instanceof RegisterError && validationRefusals.has(error2)) {
     const what = boundedPostDispatchText(error2.refusal.what, secret);
-    return refusal(error2.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT);
+    const safeWhat = what === "" || /try again|retry/i.test(what) ? `${dispatched} (invalid output)` : /dispatched/i.test(what) ? what : `${dispatched}: ${what}`.slice(0, 160);
+    return refusal(error2.refusal.code, safeWhat, RECONCILIATION_NEXT);
   }
   if (completed === void 0 && error2 !== void 0) {
     const own2 = refusalOf(error2);
     if (own2 !== void 0 && (own2.code !== "UNAVAILABLE" || isNothingWritten(own2))) {
       const safeWhat = redactReason(secret !== void 0 && secret !== "" ? own2.what.split(secret).join("redacted") : own2.what);
-      const safeNext = redactReason(secret !== void 0 && secret !== "" ? own2.next.split(secret).join("redacted") : own2.next);
+      const scrubbedNext = redactReason(secret !== void 0 && secret !== "" ? own2.next.split(secret).join("redacted") : own2.next);
+      const safeNext = !isNothingWritten(own2) && /try again|retry/i.test(scrubbedNext) ? RECONCILIATION_NEXT : scrubbedNext;
       return refusal(
         own2.code,
         safeWhat,
@@ -21122,14 +21140,10 @@ function postDispatchFailure2(entry, error2, secret, completed) {
     const rawReason = own2 !== void 0 ? own2.what : reasonOf(error2);
     const scrubbed = secret !== void 0 && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason;
     const safeReason = redactReason(scrubbed);
-    const suffix = safeReason === "" || safeReason === "No reason was given." ? "" : `: ${safeReason}`;
-    return refusal("UNAVAILABLE", `${entry.name} was dispatched, but its outcome could not be confirmed${suffix}`, RECONCILIATION_NEXT);
+    const suffix = safeReason === "" || safeReason === "No reason was given." || /try again|retry/i.test(safeReason) ? "" : `: ${safeReason}`;
+    return refusal("UNAVAILABLE", `${dispatched}${suffix}`, RECONCILIATION_NEXT);
   }
-  return refusal(
-    "UNAVAILABLE",
-    `${entry.name} was dispatched, but its outcome could not be confirmed`,
-    RECONCILIATION_NEXT
-  );
+  return refusal("UNAVAILABLE", dispatched, RECONCILIATION_NEXT);
 }
 function attributionSatisfied(principal) {
   if (principal === void 0) return false;
@@ -22055,7 +22069,16 @@ function matchSourceForCall(manifest, methodName2, input) {
     }
     return true;
   });
-  return matched.length === 1 ? matched[0] : void 0;
+  if (matched.length <= 1) return matched[0];
+  const keySetOf = (source2) => source2.input === void 0 ? [] : Object.keys(source2.input);
+  const isStrictSuperset = (more, less) => {
+    const moreKeys = new Set(keySetOf(more));
+    const lessKeys = keySetOf(less);
+    if (moreKeys.size <= lessKeys.length) return false;
+    return lessKeys.every((key) => moreKeys.has(key));
+  };
+  const winners = matched.filter((candidate) => matched.every((other) => other === candidate || isStrictSuperset(candidate, other)));
+  return winners.length === 1 ? winners[0] : void 0;
 }
 function isFencedSourceSession(environment, source2, account, sessionRules2) {
   if (sessionRules2.length < 2) return false;
@@ -22106,6 +22129,7 @@ function isConfiguredLimitValue(value) {
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed.length === 0) return false;
+    if (SPECIAL_NUMERIC_STRING.test(trimmed)) return false;
     if (NUMERIC_STRING.test(trimmed)) {
       const parsed = Number(trimmed);
       return Number.isFinite(parsed) && parsed > 0;
@@ -22269,6 +22293,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     let granted = false;
     let grantClaims;
     let readAllowedBy = "rule";
+    let policyEffect;
     if (needsConfirmation) {
       if (mutating && level === "read-only") {
         throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`));
@@ -22294,6 +22319,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         trace.account = prepared.account;
         if (prepared.intent !== void 0) trace.intent = prepared.intent;
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
+        policyEffect = effect;
         if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
         fresh = mutating || sensitiveRead || effect === "ask" || effectAsk;
       }
@@ -22302,6 +22328,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       trace.account = prepared.account;
       if (prepared.intent !== void 0) trace.intent = prepared.intent;
       const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
+      policyEffect = effect;
       readAllowedBy = effect === "ask" || effectAsk ? "ask" : "rule";
       fresh = effectAsk;
     }
@@ -22312,7 +22339,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
         if (matchedSource.cost.class === "free") {
           fresh = false;
-          readAllowedBy = "rule";
+          readAllowedBy = policyEffect === "ask" ? "ask" : "rule";
         } else if (matchedSource.dailyLimit === void 0) {
           throw new RegisterError(
             refusal(
@@ -22343,11 +22370,11 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
           }
           fresh = false;
           fencedSourceOperations = (matchedSource.operations ?? []).map(String);
-          readAllowedBy = "rule";
+          readAllowedBy = policyEffect === "ask" ? "ask" : "rule";
         } else {
           fresh = false;
           fencedSourceOperations = (matchedSource.operations ?? []).map(String);
-          readAllowedBy = "rule";
+          readAllowedBy = policyEffect === "ask" ? "ask" : "rule";
         }
       }
     }
@@ -22479,7 +22506,7 @@ async function installRpc(context, environment, level, wiring, bus) {
     }
   };
 }
-var FAILED, plain16, RULE_WILDCARD, NUMERIC_STRING;
+var FAILED, plain16, RULE_WILDCARD, NUMERIC_STRING, SPECIAL_NUMERIC_STRING;
 var init_rpc = __esm({
   "src/register/rpc.ts"() {
     "use strict";
@@ -22519,6 +22546,7 @@ var init_rpc = __esm({
     plain16 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     RULE_WILDCARD = /[*?]/;
     NUMERIC_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+    SPECIAL_NUMERIC_STRING = /^(?:[+-]?(?:infinity|nan)|[+-]?0[xbo][0-9a-f]+)$/i;
   }
 });
 
@@ -22865,6 +22893,7 @@ function buildModel(manifest, accounts, options) {
       actionBacked,
       plans,
       spending: actionSpending || sourceSpending,
+      sourceSpending,
       actionSpending
     };
   };
@@ -22900,6 +22929,7 @@ function buildModel(manifest, accounts, options) {
         actionBacked: false,
         plans: [],
         spending: false,
+        sourceSpending: false,
         actionSpending: false
       };
       cache2.set(action2, result);
@@ -23070,6 +23100,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
       vendorForced: decision.forced,
       vendorExplicitAskOnly: decision.explicitAskOnly,
       vendorSpending: matched.spending,
+      vendorSourceSpending: matched.sourceSpending,
       vendorActionSpending: matched.actionSpending,
       vendorClassifierForced: decision.classifierForced
     })) {

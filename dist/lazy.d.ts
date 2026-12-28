@@ -39,6 +39,17 @@ export interface LazyMcpOAuthConfig {
     readonly redirect_uri?: string | undefined;
     readonly auth_server_metadata_url?: string | undefined;
 }
+/** Subset of OpenCode 2.6.7 `Mcp.TimeoutConfig` allowed in a sleeping `via: "mcp"` stub (positive safe integers). */
+export interface LazyMcpTimeoutConfig {
+    readonly startup?: number | undefined;
+    readonly catalog?: number | undefined;
+    readonly execution?: number | undefined;
+}
+/** Optional environment variable names read as fallbacks for sleeping `via: "mcp"` OAuth fields. */
+export interface LazyMcpOAuthEnv {
+    readonly redirectUri?: string | undefined;
+    readonly callbackPort?: string | undefined;
+}
 /** Static integration method descriptor registered while a `via: "integration"` plugin sleeps (OpenCode 2.6.7 shape). */
 export type LazyIntegrationMethod = {
     readonly id: string;
@@ -73,6 +84,15 @@ export interface LazyPluginSpec {
     readonly mcpOAuthConfig?: LazyMcpOAuthConfig | false | undefined;
     /** Optional static headers for `via: "mcp"` plugins (never secrets). */
     readonly mcpHeaders?: Readonly<Record<string, string>> | undefined;
+    /**
+     * Optional environment variable names (`redirectUri`, `callbackPort`) read as fallbacks when absent in
+     * `options.accounts.<alias>.oauth` and `options.oauth` for `via: "mcp"` plugins.
+     */
+    readonly mcpOAuthEnv?: LazyMcpOAuthEnv | undefined;
+    /** Optional MCP timeout config (`startup`, `catalog`, `execution`, positive safe integers) for `via: "mcp"` plugins. */
+    readonly timeout?: LazyMcpTimeoutConfig | undefined;
+    /** Optional default websearch provider ID set while sleeping only when `editor.default.get() === undefined`. */
+    readonly websearchDefault?: string | undefined;
     /** Optional static auth methods for `via: "integration"` plugins. */
     readonly integrationMethods?: readonly LazyIntegrationMethod[] | undefined;
     /** Relative path to the real bundled plugin module (default `"./plugin.js"`). */
@@ -136,6 +156,12 @@ export interface LazyEntryContext {
             dispose?(): Promise<void> | void;
         } | unknown>;
     } | undefined;
+    readonly websearch?: {
+        transform?(callback: (editor: unknown) => void): Promise<{
+            dispose?(): Promise<void> | void;
+        } | unknown>;
+        reload?(): Promise<unknown> | unknown;
+    } | undefined;
     readonly event?: {
         subscribe?(options?: {
             readonly types?: readonly ("credential.updated" | "credential.switched" | "integration.updated" | "mcp.status.changed")[];
@@ -178,13 +204,14 @@ export interface LazySignInParityInput {
     /** When true, require the awake MCP config not to set `disabled: true` (use with connected storage). */
     readonly expectAwakeEnabled?: boolean | undefined;
 }
-/** Captured MCP and integration registrations from one plugin `setup()` call. */
+/** Captured MCP, integration, and optional default websearch registrations from one plugin `setup()` call. */
 export interface LazySignInSnapshot {
     readonly mcp: Readonly<Record<string, Record<string, unknown>>>;
     readonly integrations: Readonly<Record<string, {
         readonly name?: string | undefined;
         readonly methods: readonly Record<string, unknown>[];
     }>>;
+    readonly websearchDefault?: string | false | undefined;
 }
 /**
  * Compare the sign-in surface registered by a sleeping entry against its awake plugin with identical `options`.

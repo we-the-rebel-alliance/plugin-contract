@@ -13,7 +13,7 @@
  * against `probeResultProblems`; a detail read only with the event fields it declares; a suggest answer against the
  * values a person may confirm.
  */
-import { REFUSAL_REASONS, GAP_REASONS, PAGE, eventHash, isEventKindIn, removalProblems, secretKinds, sourceNamespace, type EventsListResult, type SourceEvent } from "./events.ts"
+import { REFUSAL_REASONS, GAP_REASONS, PAGE, SOURCE_PATTERN, eventHash, isEventKindIn, removalProblems, secretKinds, sourceNamespace, type EventsListResult, type SourceEvent } from "./events.ts"
 import { checkOutput } from "../outputs.ts"
 import { acceptAnswer } from "../read.ts"
 import { maxBytesOf, ownerProblems, thumbnailUrlProblems, type Detail, type SourceItem } from "../manifest.ts"
@@ -89,6 +89,19 @@ export function eventsFindings(options: {
   const cases = recorded.cases ?? []
   const service = source.identityService
   const findings: Finding[] = []
+  const declaredSource = source.input?.["source"]
+  if (typeof declaredSource !== "string" || !SOURCE_PATTERN.test(declaredSource)) {
+    findings.push(
+      error(
+        "pages.source",
+        `${source.id} declares no valid input.source matching /^[a-z][a-z0-9-]*$/ (got ${declaredSource === undefined ? "missing" : JSON.stringify(declaredSource)})`,
+        {
+          path: `capabilities.sources.${source.id}.input`,
+          fix: `Set input.source to a lowercase source name matching /^[a-z][a-z0-9-]*$/, such as "${source.id.split(".").at(-1) ?? source.id}".`,
+        },
+      ),
+    )
+  }
   if (cases.length === 0) {
     findings.push(
       options.record === true
@@ -104,6 +117,7 @@ export function eventsFindings(options: {
   const hashes = new Map<string, string>()
   let sawThumbnail = false
   let sawService = false
+  let sawUnscoped = false
   const invalidSubjects: string[] = []
   for (const [index, item] of cases.entries()) {
     const where = `events_list(${item.name ?? `case ${index + 1}`})`
@@ -140,6 +154,7 @@ export function eventsFindings(options: {
       findings.push(error("pages.shape", `${where}: ${accepted.failure.message}`, { path: "fixtures/conformance.json", fix: "Fix the page the method answers, then record it again." }))
       continue
     }
+    if (item.expect !== "expired" && input["scope"] === undefined) sawUnscoped = true
     if (!plain(answer)) continue
     const page = answer as unknown as EventsListResult
     if (service !== undefined && page.events.some((event) => carriesProviderSubject(event, service))) sawService = true
@@ -179,6 +194,18 @@ export function eventsFindings(options: {
         findings.push(...thumbnailFindings(where, event as unknown as SourceEvent, source))
       }
     }
+  }
+  if (!sawUnscoped) {
+    findings.push(
+      error(
+        "pages.unscoped",
+        `${source.id} records no accepted page read without scope: every events source must answer when scope is omitted`,
+        {
+          path: "fixtures/conformance.json",
+          fix: `Record at least one events_list case for ${source.id} with input.scope omitted and a valid page answer.`,
+        },
+      ),
+    )
   }
   if (source.thumbnails === true && !sawThumbnail) {
     findings.push(warning("pages.thumbnail", `${source.id} declares thumbnails, and no recorded page carries one`, { path: "fixtures/conformance.json", fix: "Record one page with thumbnails: true, or stop declaring them." }))

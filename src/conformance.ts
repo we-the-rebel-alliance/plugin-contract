@@ -19,9 +19,11 @@
  * (`grants.ts`), and T1 (`host.ts`). Generated docs are rendered by `docs.ts`; `renderGeneratedDocs` is exported so
  * `plugin-kit docs` writes exactly what T0 compares.
  */
-import { resolve } from "node:path"
-import { readInstalledManifest } from "./manifest.ts"
-import type { SyntheticProviderFixture } from "./internal/synthetic.ts"
+import { realpathSync, statSync } from "node:fs"
+import { isAbsolute, relative, resolve, sep } from "node:path"
+import { hostInRange, readInstalledManifest } from "./manifest.ts"
+import { createHost } from "./internal/host/index.ts"
+import { syntheticFixtureSpec, type SyntheticProviderFixture } from "./internal/synthetic.ts"
 import { accountFindings } from "./internal/conformance/accounts.ts"
 import { actionFindings } from "./internal/conformance/actions.ts"
 import { declarationFindings, optionsFindings } from "./internal/conformance/declaration.ts"
@@ -31,7 +33,8 @@ import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./i
 import { detectLazyDistEntry, lazyStubFindings } from "./internal/conformance/lazy.ts"
 import { error, isOk, recordUnproven, warning, type ConformanceReport, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
-import { busFindings, statusFindings } from "./internal/conformance/status.ts"
+import { busFindings, ownerConsistencyFindings, statusFindings } from "./internal/conformance/status.ts"
+import { captureEventCursors, replayEventCursors, type CapturedEventCursor } from "./internal/conformance/synthetic-checks.ts"
 import { refusalFindings } from "./internal/conformance/shortfalls.ts"
 import { resourceTokenFindings, serviceDeclarationFindings } from "./internal/conformance/tokens.ts"
 import { detailFindings, eventsFindings, missingServiceFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
@@ -95,6 +98,47 @@ export async function t0(pluginDir: string): Promise<Finding[]> {
   return staticFindings(directory, installed.value.manifest, { ...(namespace === undefined ? {} : { namespace }) })
 }
 
+/** Validate an explicit `entry` option so missing, escaping, or invalid paths are never silently ignored. */
+function entryOptionProblem(directory: string, entry: string): Finding | undefined {
+  if (
+    entry.length === 0 ||
+    entry.trim() !== entry ||
+    /[\x00-\x1f\x7f]/.test(entry) ||
+    isAbsolute(entry) ||
+    entry.split(/[\\/]+/).some((part) => part === "..")
+  ) {
+    return error("T1.entry", `entry ${JSON.stringify(entry)} must be a relative file path inside ${directory}`, {
+      path: entry,
+      fix: "Pass a relative path inside the plugin directory, such as dist/index.js or dist/plugin.js.",
+    })
+  }
+  let realDir: string
+  let realTarget: string
+  try {
+    realDir = realpathSync(directory)
+    realTarget = realpathSync(resolve(realDir, entry))
+  } catch {
+    return error("T1.entry", `entry ${JSON.stringify(entry)} does not exist inside ${directory}`, {
+      path: entry,
+      fix: "Build the plugin first, or pass the path to an existing built entry file.",
+    })
+  }
+  const rel = relative(realDir, realTarget)
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return error("T1.entry", `entry ${JSON.stringify(entry)} resolves outside ${directory}`, {
+      path: entry,
+      fix: "Pass a relative path to a regular file inside the plugin directory.",
+    })
+  }
+  if (!statSync(realTarget).isFile()) {
+    return error("T1.entry", `entry ${JSON.stringify(entry)} is not a regular file`, {
+      path: entry,
+      fix: "Pass a relative path to a regular file inside the plugin directory.",
+    })
+  }
+  return undefined
+}
+
 /**
  * T1, the host gate: the plugin loads on `host`, every method is a tool and an RPC method with permission
  * `<name>.<method>`, the access levels hold, a non-read method over RPC without an answered ask is refused, and the
@@ -105,6 +149,10 @@ export async function t1(pluginDir: string, host: string, options: { readonly fi
   const directory = resolve(pluginDir)
   const installed = readInstalledManifest(directory)
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }))
+  if (options.entry !== undefined) {
+    const entryProblem = entryOptionProblem(directory, options.entry)
+    if (entryProblem !== undefined) return [entryProblem]
+  }
   const read = readFixture(directory).fixture
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
   const lazyFindings =
@@ -218,6 +266,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   } else {
     findings.push(...statusFindings(manifest, version, fixture.events.status, aliases))
   }
+  findings.push(...ownerConsistencyFindings(fixture?.events?.status, fixture?.sources))
   findings.push(...actionFindings(manifest, fixture?.actions, { record }))
   findings.push(...(await grantFindings(manifest, fixture?.grants, { record })))
   findings.push(...rpcConfirmationFindings(manifest, fixture?.rpc, { record }))
@@ -228,41 +277,109 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   if (manifest.service !== undefined || fixture?.service !== undefined) checks.add("T1.service-declarations")
 
   const hosts = options.hosts ?? [SUPPORTED_HOST]
-  const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
-  if (effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")) {
-    findings.push(...(await lazyStubFindings(directory, effectiveEntry, "dist/index.js", manifest)))
-    checks.add("T1.lazy-stub")
-  }
-  if (hosts.length === 0) {
-    findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.6.7\"], or run plugin-kit hosts." }))
-  }
-  const identityRefused = findings.some((finding) => finding.level === "error" && finding.id === "sources.service")
+  const entryProblem = options.entry !== undefined ? entryOptionProblem(directory, options.entry) : undefined
   let namespace: string | undefined
-  if (!identityRefused) {
-    for (const host of hosts) {
-      const inspection = await inspectHost(directory, manifest, host, {
-        ...(aliases.length === 0 ? {} : { accounts: aliases }),
-        ...(fixture?.accounts?.real === true ? { realAccounts: true } : {}),
-        ...(typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {}),
-        ...(fixture?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: fixture.accounts.cursors[0] }),
-        ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
-        ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
-        ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
-        ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
-      })
-      findings.push(...inspection.findings)
-      for (const entry of inspection.unproven ?? []) recordUnproven(unproven, entry)
-      for (const check of inspection.checks ?? []) checks.add(check)
-      if (namespace === undefined && inspection.run?.namespace !== undefined) namespace = inspection.run.namespace.description
+  if (entryProblem !== undefined) {
+    findings.push(entryProblem)
+  } else {
+    const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
+    if (effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")) {
+      findings.push(...(await lazyStubFindings(directory, effectiveEntry, "dist/index.js", manifest)))
+      checks.add("T1.lazy-stub")
     }
-    if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) {
-      findings.push(
-        ...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, {
+    if (hosts.length === 0) {
+      findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.6.7\"], or run plugin-kit hosts." }))
+    }
+    const identityRefused = findings.some((finding) => finding.level === "error" && finding.id === "sources.service")
+    const cursorEligible =
+      !identityRefused &&
+      manifest.sources.some(
+        (source) =>
+          source.kind === "events" &&
+          !source.method.startsWith("mcp:") &&
+          manifest.methods[source.method] !== undefined &&
+          manifest.methods[source.method]?.effect !== "deny",
+      )
+    let cursorChecked = false
+    if (!identityRefused) {
+      for (const host of hosts) {
+        let capturedCursors: {
+          readonly captured: readonly CapturedEventCursor[]
+          readonly findings: readonly Finding[]
+          readonly checks: readonly string[]
+        } | undefined
+        const spec = options.fixture === undefined ? undefined : syntheticFixtureSpec(options.fixture)
+        const hostAliases = options.fixture !== undefined ? (spec?.accounts ?? []).map((entry) => entry.alias) : aliases
+        const hostInputs = options.fixture !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (fixture?.rpc?.inputs ?? {})
+        const inspection = await inspectHost(directory, manifest, host, {
           ...(aliases.length === 0 ? {} : { accounts: aliases }),
+          ...(fixture?.accounts?.real === true ? { realAccounts: true } : {}),
+          ...(typeof fixture?.accounts?.required?.method === "string" ? { accountMethod: fixture.accounts.required.method } : {}),
+          ...(fixture?.accounts?.cursors?.[0] === undefined ? {} : { accountCursor: fixture.accounts.cursors[0] }),
+          ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
+          ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
           ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
           ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
-        })),
-      )
+          beforeClose: async (run, runFindings) => {
+            if (
+              cursorChecked ||
+              !cursorEligible ||
+              !hostInRange(host) ||
+              run.failure !== undefined ||
+              run.refusal !== undefined ||
+              run.rpc === undefined ||
+              runFindings.some((finding) => finding.level === "error")
+            ) {
+              return
+            }
+            cursorChecked = true
+            capturedCursors = await captureEventCursors(manifest, run, hostInputs, hostAliases, {
+              hasFixture: options.fixture !== undefined,
+              unproven,
+            })
+          },
+        })
+        findings.push(...inspection.findings)
+        for (const entry of inspection.unproven ?? []) recordUnproven(unproven, entry)
+        for (const check of inspection.checks ?? []) checks.add(check)
+        if (namespace === undefined && inspection.run?.namespace !== undefined) namespace = inspection.run.namespace.description
+        if (capturedCursors !== undefined) {
+          findings.push(...capturedCursors.findings)
+          for (const check of capturedCursors.checks) checks.add(check)
+          if (capturedCursors.captured.length > 0) {
+            const hostProfiles =
+              options.fixture !== undefined
+                ? Object.fromEntries((spec?.accounts ?? []).map((entry) => [entry.alias, entry.profile ?? {}]))
+                : Object.fromEntries(hostAliases.map((alias) => [alias, {}]))
+            const hostPluginOptions = { access: "all", ...(hostAliases.length === 0 ? {} : { accounts: hostProfiles }) }
+            const replay = await replayEventCursors(
+              manifest,
+              capturedCursors.captured,
+              () =>
+                createHost({
+                  directory,
+                  ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
+                  version: host,
+                  pluginId: manifest.plugin.name,
+                  manifest,
+                  ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+                  options: hostPluginOptions,
+                }),
+              { hasFixture: options.fixture !== undefined, unproven },
+            )
+            findings.push(...replay.findings)
+          }
+        }
+      }
+      if (hosts.length > 0 && !hosts.includes(UNSUPPORTED_HOST)) {
+        findings.push(
+          ...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, {
+            ...(aliases.length === 0 ? {} : { accounts: aliases }),
+            ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+            ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
+          })),
+        )
+      }
     }
   }
   const recordedNamespace = namespace ?? fixture?.namespace

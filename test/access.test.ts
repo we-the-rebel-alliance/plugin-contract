@@ -15,6 +15,7 @@ import {
   rulesFor,
   serverOf,
   sessionRules,
+  statusRules,
   toolAction,
   unguardedAgents,
   withRules,
@@ -446,6 +447,98 @@ describe("detail and probe rules", () => {
     assert.equal(evaluate(rules.value, "demo.read", `${ana}:demo.users.get`), "allow")
     assert.equal(evaluate(rules.value, "demo.read", `${ana}:demo.users.delete`), "deny")
     assert.equal(probeRules(messages, "*", [], "demo.probe", [ana]).ok, false)
+  })
+})
+
+describe("statusRules", () => {
+  test("allows status and declared MCP tool operations across every alias, with DENY_ALL first", () => {
+    const docusign = value((m) => {
+      m.plugin.name = "docusign"
+      m.sources[0].id = "docusign.envelopes"
+      m.sources[1].id = "docusign.templates"
+      m.actions[0].id = "docusign.envelopes.send"
+      m.methods["status"] = { class: "read", accounts: "none", operations: ["getUserInfo"] }
+    })
+    const rules = rulesOf(statusRules(docusign, ["default", "work"]))
+    assert.deepEqual(rules, [
+      DENY_ALL,
+      { action: "docusign.status", resource: "*", effect: "allow" },
+      { action: "docusign_getUserInfo", resource: "*", effect: "allow" },
+      { action: "docusign-work_getUserInfo", resource: "*", effect: "allow" },
+    ])
+    assert.equal(evaluate(rules, "docusign.status"), "allow")
+    assert.equal(evaluate(rules, "docusign_getUserInfo"), "allow")
+    assert.equal(evaluate(rules, "docusign-work_getUserInfo"), "allow")
+    assert.equal(evaluate(rules, "docusign-other_getUserInfo"), "deny")
+    assert.equal(evaluate(rules, "docusign_listEnvelopes"), "deny")
+  })
+
+  test("allows dotted status operations per alias and handles single/default alias and accountless plugins", () => {
+    const dotted = value((m) => {
+      m.methods["status"] = { class: "read", accounts: "none", operations: ["demo.health.get"] }
+    })
+    assert.deepEqual(rulesOf(statusRules(dotted, [ana, "ben@example.com"])), [
+      DENY_ALL,
+      { action: "demo.status", resource: "*", effect: "allow" },
+      { action: "demo.read", resource: `${ana}:demo.health.get`, effect: "allow" },
+      { action: "demo.read", resource: "ben@example.com:demo.health.get", effect: "allow" },
+    ])
+    assert.deepEqual(rulesOf(statusRules(dotted, ["default"])), [
+      DENY_ALL,
+      { action: "demo.status", resource: "*", effect: "allow" },
+      { action: "demo.read", resource: "default:demo.health.get", effect: "allow" },
+    ])
+    // Account-scoped plugin with no status operations compiles with empty aliases.
+    assert.deepEqual(rulesOf(statusRules(demo)), [
+      DENY_ALL,
+      { action: "demo.status", resource: "*", effect: "allow" },
+    ])
+    // Account-scoped plugin WITH status operations refuses an empty alias list.
+    assert.equal(statusRules(dotted).ok, false)
+    // Accountless plugin with status operations uses DEFAULT_ALIAS when aliases is empty.
+    const accountless = value((m) => {
+      delete m.accounts
+      delete m.options.properties.accounts
+      m.events = {}
+      m.sources = []
+      m.actions = []
+      m.methods = { status: { class: "read", accounts: "none", operations: ["ping"] } }
+    })
+    assert.deepEqual(rulesOf(statusRules(accountless)), [
+      DENY_ALL,
+      { action: "demo.status", resource: "*", effect: "allow" },
+      { action: "demo_ping", resource: "*", effect: "allow" },
+    ])
+    const accountlessBare = value((m) => {
+      delete m.accounts
+      delete m.options.properties.accounts
+      m.events = {}
+      m.sources = []
+      m.actions = []
+      m.methods = { status: { class: "read", accounts: "none" } }
+    })
+    assert.deepEqual(rulesOf(statusRules(accountlessBare)), [
+      DENY_ALL,
+      { action: "demo.status", resource: "*", effect: "allow" },
+    ])
+  })
+
+  test("refuses a missing status method, invalid aliases, and wildcard operations", () => {
+    const missing = { ...demo, methods: { ...demo.methods } } as unknown as { methods: Record<string, unknown> }
+    delete missing.methods["status"]
+    assert.match(problemsIn(statusRules(missing as unknown as Manifest, ["default"]))[0]!, /no method status/)
+
+    const withOp = value((m) => {
+      m.methods["status"] = { class: "read", accounts: "none", operations: ["getUserInfo"] }
+    })
+    for (const bad of ["*", "work*", "a?b", "a:b", "a b", "", "x".repeat(321)]) {
+      assert.equal(statusRules(withOp, [bad]).ok, false, bad)
+    }
+    // Non-alias email form is refused for bare MCP tool operations.
+    assert.equal(statusRules(withOp, [ana]).ok, false)
+
+    const wild = { ...demo, methods: { ...demo.methods, status: { class: "read", accounts: "none", operations: ["demo.*"] } } } as Manifest
+    assert.match(problemsIn(statusRules(wild, ["default"]))[0]!, /wildcard/)
   })
 })
 

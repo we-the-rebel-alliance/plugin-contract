@@ -148,6 +148,7 @@ interface MatchedRow {
   readonly actionBacked: boolean
   readonly plans: readonly ManifestActionPlan[]
   readonly spending: boolean
+  readonly sourceSpending: boolean
   readonly actionSpending: boolean
 }
 
@@ -407,6 +408,7 @@ function buildModel(
       actionBacked,
       plans,
       spending: actionSpending || sourceSpending,
+      sourceSpending,
       actionSpending,
     }
   }
@@ -443,6 +445,7 @@ function buildModel(
         actionBacked: false,
         plans: [],
         spending: false,
+        sourceSpending: false,
         actionSpending: false,
       }
       cache.set(action, result)
@@ -669,6 +672,7 @@ export async function installMcpGuard(
         vendorForced: decision.forced,
         vendorExplicitAskOnly: decision.explicitAskOnly,
         vendorSpending: matched.spending,
+        vendorSourceSpending: matched.sourceSpending,
         vendorActionSpending: matched.actionSpending,
         vendorClassifierForced: decision.classifierForced,
       })

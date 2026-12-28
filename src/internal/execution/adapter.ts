@@ -183,15 +183,25 @@ function postDispatchCompletedFailure(
   declared: { readonly id: string },
   completed: { readonly code: string; readonly what?: string | undefined },
 ): ReadFailure {
+  const dispatched = `${declared.id} was dispatched, but its outcome could not be confirmed`
   if (completed.code === "TOO_LARGE") {
-    const what = boundedText(completed.what ?? `${declared.id} answered over the execution result bound`)
-    const safeWhat = what === "" || /try again|retry/i.test(what) ? `${declared.id} answered over the execution result bound` : what
+    const what = boundedText(completed.what ?? "")
+    const safeWhat =
+      what === "" || /try again|retry/i.test(what)
+        ? `${dispatched} (result exceeded bound)`
+        : /dispatched/i.test(what)
+          ? what
+          : `${dispatched}: ${what}`.slice(0, 160)
     return failure("TOO_LARGE", safeWhat, RECONCILIATION_NEXT)
   }
   if (completed.code === "UNAVAILABLE") return postDispatchFailure(declared)
   const what = boundedText(completed.what ?? "")
-  const fallback = `${declared.id} was dispatched, but its outcome could not be confirmed`
-  const safeWhat = what === "" || /try again|retry/i.test(what) ? fallback : what
+  const safeWhat =
+    what === "" || /try again|retry/i.test(what)
+      ? dispatched
+      : /dispatched/i.test(what)
+        ? what
+        : `${dispatched}: ${what}`.slice(0, 160)
   return failure(completed.code as ReadFailure["code"], safeWhat, RECONCILIATION_NEXT)
 }
 
