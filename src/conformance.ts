@@ -28,6 +28,7 @@ import { declarationFindings, optionsFindings } from "./internal/conformance/dec
 import { readFixture } from "./internal/conformance/fixture.ts"
 import { grantFindings, rpcConfirmationFindings } from "./internal/conformance/grants.ts"
 import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
+import { detectLazyDistEntry, lazyStubFindings } from "./internal/conformance/lazy.ts"
 import { error, isOk, recordUnproven, warning, type ConformanceReport, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
@@ -70,6 +71,12 @@ export interface ConformanceOptions {
   /** While recording: a missing recording is a warning, not an error. */
   readonly record?: boolean | undefined
   /**
+   * Optional entry file relative to the plugin directory for T1 (for example `dist/plugin.js` when `dist/index.js` is
+   * a lazy sleeping stub). When omitted and `dist/plugin.js` sits beside a lazy `dist/index.js`, conformance selects
+   * `dist/plugin.js` automatically and also checks `dist/index.js`.
+   */
+  readonly entry?: string | undefined
+  /**
    * The trusted programmatic synthetic provider fixture created by `syntheticProviderFixture`. The CLI cannot supply
    * this and never imports a fixture path; a provider-dependent plugin without it fails T1 clearly.
    */
@@ -94,12 +101,18 @@ export async function t0(pluginDir: string): Promise<Finding[]> {
  * events the run wrote pass the catalogue test. An unsupported `host` is expected to refuse cleanly with
  * `HOST_UNTESTED`.
  */
-export async function t1(pluginDir: string, host: string, options: { readonly fixture?: SyntheticProviderFixture | undefined } = {}): Promise<Finding[]> {
+export async function t1(pluginDir: string, host: string, options: { readonly fixture?: SyntheticProviderFixture | undefined; readonly entry?: string | undefined } = {}): Promise<Finding[]> {
   const directory = resolve(pluginDir)
   const installed = readInstalledManifest(directory)
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }))
   const read = readFixture(directory).fixture
+  const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
+  const lazyFindings =
+    effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")
+      ? await lazyStubFindings(directory, effectiveEntry, "dist/index.js", installed.value.manifest)
+      : []
   return [
+    ...lazyFindings,
     ...(await hostFindings(directory, installed.value.manifest, host, {
       ...(read?.accounts?.aliases === undefined ? {} : { accounts: read.accounts.aliases }),
       ...(read?.accounts?.real === true ? { realAccounts: true } : {}),
@@ -108,6 +121,7 @@ export async function t1(pluginDir: string, host: string, options: { readonly fi
       ...(read?.rpc?.inputs === undefined ? {} : { inputs: read.rpc.inputs }),
       ...(read?.principals === undefined ? {} : { principals: read.principals }),
       ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+      ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
     })),
     ...(await resourceTokenFindings(installed.value.manifest, read?.resourceToken, {})),
     ...(await serviceDeclarationFindings(installed.value.manifest, read?.service, {})),
@@ -214,6 +228,11 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   if (manifest.service !== undefined || fixture?.service !== undefined) checks.add("T1.service-declarations")
 
   const hosts = options.hosts ?? [SUPPORTED_HOST]
+  const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
+  if (effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")) {
+    findings.push(...(await lazyStubFindings(directory, effectiveEntry, "dist/index.js", manifest)))
+    checks.add("T1.lazy-stub")
+  }
   if (hosts.length === 0) {
     findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.6.7\"], or run plugin-kit hosts." }))
   }
@@ -229,6 +248,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
         ...(fixture?.rpc?.inputs === undefined ? {} : { inputs: fixture.rpc.inputs }),
         ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
         ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+        ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
       })
       findings.push(...inspection.findings)
       for (const entry of inspection.unproven ?? []) recordUnproven(unproven, entry)
@@ -240,6 +260,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
         ...(await hostFindings(directory, manifest, UNSUPPORTED_HOST, {
           ...(aliases.length === 0 ? {} : { accounts: aliases }),
           ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+          ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
         })),
       )
     }

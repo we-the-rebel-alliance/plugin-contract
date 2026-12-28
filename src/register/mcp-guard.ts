@@ -154,6 +154,7 @@ interface CallDecision {
   readonly denied: boolean
   readonly forced: boolean
   readonly effectiveClass: MethodClass
+  readonly explicitAskOnly?: boolean | undefined
   readonly message?: string | undefined
 }
 
@@ -382,8 +383,7 @@ function buildModel(
   const spendingFor = (item: MethodItem, toolName: string): boolean => {
     const normalized = normalizeToolName(toolName)
     return (
-      item.class !== "read" &&
-      (spendOps.has(normalized) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))))
+      spendOps.has(normalized) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation)))))
     )
   }
 
@@ -461,11 +461,11 @@ function buildModel(
       const classified = classifyMcpCall(matched.toolName, input)
       if (typeof classified === "string" && (METHOD_CLASSES as readonly string[]).includes(classified)) {
         cls = classified as MethodClass
-        classOverridden = true
+        classOverridden = cls !== item.class
       } else if (isRecord(classified)) {
         if (typeof classified["class"] === "string" && (METHOD_CLASSES as readonly string[]).includes(classified["class"])) {
           cls = classified["class"] as MethodClass
-          classOverridden = true
+          classOverridden = cls !== item.class
         }
         if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"]
       }
@@ -477,6 +477,7 @@ function buildModel(
     const spending = matched.spending
     const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending
     let forced = false
+    let explicitAskOnly = false
     if (matched.actionBacked || (accessLevel === "ask-changes" && mutating)) {
       forced = true
     } else if (localMachine) {
@@ -486,8 +487,9 @@ function buildModel(
       const explicitAsk = item.effect === "ask" && !classOverridden && cls !== "write"
       const baseForced = strict || spending || explicitAsk
       forced = strict || spending || (forcedOverride !== undefined ? forcedOverride : baseForced)
+      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true
     }
-    return { denied: false, forced, effectiveClass: cls }
+    return { denied: false, forced, effectiveClass: cls, ...(explicitAskOnly ? { explicitAskOnly: true } : {}) }
   }
 
   const canWrap = (matched: MatchedRow): boolean => {
@@ -642,12 +644,16 @@ export async function installMcpGuard(
     }
     if (
       !matched.actionBacked &&
+      !matched.undeclared &&
       methodAllowanceCovers(currentMethodAllowance(), {
         plugin: model.plugin,
         sessionID: event.sessionID,
         agent: event.agent,
+        account: row.alias,
+        vendorToolName: matched.toolName,
         vendorClass: decision.effectiveClass,
         vendorForced: decision.forced,
+        vendorExplicitAskOnly: decision.explicitAskOnly,
         vendorSpending: matched.spending,
       })
     ) {

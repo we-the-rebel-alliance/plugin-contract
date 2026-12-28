@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.7. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -4947,7 +4947,7 @@ function isRef(value) {
 function cloneIssues(issues) {
   return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
 }
-function isRecursive(inst, stack, resolve3) {
+function isRecursive(inst, stack, resolve4) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -4957,7 +4957,7 @@ function isRecursive(inst, stack, resolve3) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve3);
+      const answer = isRecursive(child, stack, resolve4);
       if (answer > result)
         result = answer;
     }
@@ -4968,7 +4968,7 @@ function isRecursive(inst, stack, resolve3) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve4) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -5032,7 +5032,7 @@ function isRecursive(inst, stack, resolve3) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve4 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -15346,7 +15346,7 @@ var init_credentials = __esm({
 });
 
 // src/accounts/oauth.ts
-var OAUTH_CLIENT_OPTIONS_SCHEMA;
+var OAUTH_CLIENT_OPTIONS_SCHEMA, UTF8_ENCODER;
 var init_oauth = __esm({
   "src/accounts/oauth.ts"() {
     "use strict";
@@ -15369,6 +15369,7 @@ var init_oauth = __esm({
       },
       required: ["redirectUri"]
     });
+    UTF8_ENCODER = new TextEncoder();
   }
 });
 
@@ -18272,7 +18273,7 @@ var init_json = __esm({
 
 // src/grant/token.ts
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { TextDecoder } from "node:util";
+import { TextDecoder as TextDecoder2 } from "node:util";
 function decodeSegment(segment) {
   if (segment.length === 0 || !BASE64URL.test(segment)) return void 0;
   const bytes2 = Buffer.from(segment, "base64url");
@@ -18427,7 +18428,7 @@ var init_token = __esm({
     PRIVATE_PEM = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
     HEADER_KEYS = ["alg", "kid", "typ"];
     CLAIM_KEYS = ["account", "act", "aud", "capability", "consumer", "digest", "exp", "iat", "jti", "manifest", "scope"];
-    decoder = new TextDecoder("utf-8", { fatal: true });
+    decoder = new TextDecoder2("utf-8", { fatal: true });
   }
 });
 
@@ -20394,7 +20395,11 @@ var init_handlers = __esm({
 // src/register/method-allowance.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 async function runWithMethodAllowance(scope2, run2) {
-  const live = { ...scope2, active: true };
+  const declaredOperations = /* @__PURE__ */ new Set();
+  for (const operation of scope2.methodOperations ?? []) {
+    declaredOperations.add(normalizeToolName(stripMcp(operation)));
+  }
+  const live = { ...scope2, active: true, declaredOperations };
   try {
     return await scopeStorage.run(live, run2);
   } finally {
@@ -20408,15 +20413,22 @@ function methodAllowanceCovers(scope2, call) {
   if (scope2 === void 0 || !scope2.active) return false;
   if (call.plugin !== scope2.plugin) return false;
   if (call.vendorSpending === true) return false;
-  if (typeof call.sessionID === "string" && call.sessionID !== scope2.sessionID) return false;
-  if (typeof call.agent === "string" && call.agent !== scope2.agent) return false;
+  if (typeof call.sessionID !== "string" || call.sessionID !== scope2.sessionID) return false;
+  if (typeof call.agent !== "string" || call.agent !== scope2.agent) return false;
   if (scope2.asked) return call.vendorClass === "read" || call.vendorClass === scope2.methodClass;
-  return call.vendorClass === "read" && !call.vendorForced;
+  if (call.vendorClass !== "read") return false;
+  if (!call.vendorForced) return true;
+  if (call.vendorExplicitAskOnly !== true) return false;
+  if (scope2.account === void 0 || call.account !== scope2.account) return false;
+  if (typeof call.vendorToolName !== "string" || scope2.declaredOperations.size === 0) return false;
+  return scope2.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)));
 }
-var scopeStorage;
+var stripMcp, scopeStorage;
 var init_method_allowance = __esm({
   "src/register/method-allowance.ts"() {
     "use strict";
+    init_access();
+    stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
     scopeStorage = new AsyncLocalStorage();
   }
 });
@@ -21287,7 +21299,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         asked: options?.asked === true,
         sessionID: call.sessionID,
         agent: call.agent,
-        messageID: call.messageID
+        messageID: call.messageID,
+        account: entry.item.accounts === "none" && environment.manifest.accounts !== void 0 ? void 0 : prepared.account,
+        methodOperations: entry.item.operations
       },
       () => entry.handler.run(prepared.input, handlerCall)
     );
@@ -22622,11 +22636,11 @@ function buildModel(manifest, accounts, options) {
   for (const action2 of manifest.actions) {
     if (!action2.effects.includes("spend")) continue;
     const held = manifest.methods[action2.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   for (const source2 of manifest.sources) {
     if (source2.cost.class !== "metered" && source2.cost.class !== "billed") continue;
-    for (const operation of source2.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of source2.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action2 of manifest.actions) {
@@ -22634,7 +22648,7 @@ function buildModel(manifest, accounts, options) {
     for (const methodName2 of [action2.preview, action2.commit]) {
       const held = manifest.methods[methodName2];
       for (const operation of held?.operations ?? []) {
-        const bare = normalizeToolName(stripMcp(String(operation)));
+        const bare = normalizeToolName(stripMcp2(String(operation)));
         const list2 = actionPlans.get(bare) ?? [];
         if (!list2.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list2.push(plan);
         actionPlans.set(bare, list2);
@@ -22643,7 +22657,7 @@ function buildModel(manifest, accounts, options) {
   }
   const spendingFor = (item2, toolName) => {
     const normalized2 = normalizeToolName(toolName);
-    return item2.class !== "read" && (spendOps.has(normalized2) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))));
+    return spendOps.has(normalized2) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation)))));
   };
   const classifyRow = (row, toolName, action2) => {
     const normalized2 = normalizeToolName(toolName);
@@ -22717,11 +22731,11 @@ function buildModel(manifest, accounts, options) {
       const classified = classifyMcpCall(matched.toolName, input);
       if (typeof classified === "string" && METHOD_CLASSES.includes(classified)) {
         cls = classified;
-        classOverridden = true;
+        classOverridden = cls !== item2.class;
       } else if (isRecord3(classified)) {
         if (typeof classified["class"] === "string" && METHOD_CLASSES.includes(classified["class"])) {
           cls = classified["class"];
-          classOverridden = true;
+          classOverridden = cls !== item2.class;
         }
         if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"];
       }
@@ -22733,6 +22747,7 @@ function buildModel(manifest, accounts, options) {
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending;
     let forced = false;
+    let explicitAskOnly = false;
     if (matched.actionBacked || accessLevel2 === "ask-changes" && mutating) {
       forced = true;
     } else if (localMachine) {
@@ -22742,8 +22757,9 @@ function buildModel(manifest, accounts, options) {
       const explicitAsk = item2.effect === "ask" && !classOverridden && cls !== "write";
       const baseForced = strict || spending || explicitAsk;
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
+      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true;
     }
-    return { denied: false, forced, effectiveClass: cls };
+    return { denied: false, forced, effectiveClass: cls, ...explicitAskOnly ? { explicitAskOnly: true } : {} };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -22844,12 +22860,15 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (!matched.actionBacked && methodAllowanceCovers(currentMethodAllowance(), {
+    if (!matched.actionBacked && !matched.undeclared && methodAllowanceCovers(currentMethodAllowance(), {
       plugin: model.plugin,
       sessionID: event.sessionID,
       agent: event.agent,
+      account: row.alias,
+      vendorToolName: matched.toolName,
       vendorClass: decision.effectiveClass,
       vendorForced: decision.forced,
+      vendorExplicitAskOnly: decision.explicitAskOnly,
       vendorSpending: matched.spending
     })) {
       event.effect = "allow";
@@ -22929,7 +22948,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
     }
   };
 }
-var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord3, stripMcp, cleanSentence, SHARED_ALLOWANCES, isAllowance;
+var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord3, stripMcp2, cleanSentence, SHARED_ALLOWANCES, isAllowance;
 var init_mcp_guard = __esm({
   "src/register/mcp-guard.ts"() {
     "use strict";
@@ -22941,7 +22960,7 @@ var init_mcp_guard = __esm({
     RESOURCES = ["*"];
     UNDECLARED_ITEM = { class: "write", accounts: "none" };
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
+    stripMcp2 = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
     cleanSentence = (value) => value.trim().replace(/[.\s]+$/, "");
     SHARED_ALLOWANCES = /* @__PURE__ */ Symbol.for("opencode.plugin-contract.mcp-allowances");
     isAllowance = (value) => typeof value === "object" && value !== null && typeof value.allows === "function" && typeof value.dispatch === "function";
@@ -23761,9 +23780,9 @@ function bodyText(body) {
 }
 
 // src/internal/host/index.ts
-import { existsSync as existsSync4, mkdirSync as mkdirSync3, mkdtempSync, rmSync as rmSync2 } from "node:fs";
+import { existsSync as existsSync4, mkdirSync as mkdirSync3, mkdtempSync, realpathSync, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname as dirname3, join as join2, relative, sep } from "node:path";
+import { dirname as dirname3, isAbsolute, join as join2, relative, resolve as resolve3, sep } from "node:path";
 init_access();
 init_manifest();
 init_secrets();
@@ -23781,7 +23800,7 @@ var HostError = class extends Error {
 };
 
 // src/internal/host/activation.ts
-var sleepFor = (ms) => new Promise((resolve3) => setTimeout(resolve3, ms));
+var sleepFor = (ms) => new Promise((resolve4) => setTimeout(resolve4, ms));
 async function waitForActivation(options) {
   const timeoutMs = options.timeoutMs ?? 1e4;
   const pollMs = options.pollMs ?? 25;
@@ -23845,9 +23864,30 @@ async function load(specifier) {
     return void 0;
   }
 }
-async function pluginEntry(directory) {
+async function pluginEntry(directory, overrideEntry) {
   const host2 = await load(PLUGIN_HOST);
   if (host2 === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.7 as a devDependency, and run T1 again");
+  if (overrideEntry !== void 0) {
+    if (overrideEntry.length === 0 || overrideEntry.trim() !== overrideEntry || /[\x00-\x1f\x7f]/.test(overrideEntry) || isAbsolute(overrideEntry)) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" must be a relative file path inside ${directory}`, "pass a relative path inside the plugin directory, such as dist/plugin.js");
+    }
+    let realDir;
+    let realTarget;
+    try {
+      realDir = realpathSync(directory);
+      realTarget = realpathSync(resolve3(realDir, overrideEntry));
+    } catch {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" does not exist inside ${directory}`, "build the plugin first, or pass the path to its built entry");
+    }
+    const rel = relative(realDir, realTarget);
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" must resolve to a file inside ${directory}`, "pass a relative path inside the plugin directory, such as dist/plugin.js");
+    }
+    if (!statSync2(realTarget).isFile()) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" is not a regular file at ${realTarget}`, "build the plugin first, or pass the path to its built entry file");
+    }
+    return { entry: realTarget, module: await host2.load(realTarget) };
+  }
   const resolved = host2.resolve({ directory });
   if (resolved.server === void 0) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, 'add an exports["./server"] entry or an index.js to the plugin');
   return { entry: resolved.server, module: await host2.load(resolved.server) };
@@ -23934,7 +23974,7 @@ async function createHostCore(options, synthetic) {
   };
   let loaded;
   try {
-    loaded = await pluginEntry(options.directory);
+    loaded = await pluginEntry(options.directory, options.entry);
   } catch (cause) {
     return failRun(void 0, cause instanceof Error ? cause.message : String(cause));
   }
@@ -24253,7 +24293,7 @@ async function createHostCore(options, synthetic) {
           } catch {
           }
         }
-        if (!done) await new Promise((resolve3) => setTimeout(resolve3, 2));
+        if (!done) await new Promise((resolve4) => setTimeout(resolve4, 2));
       }
     })();
     try {
@@ -24487,8 +24527,8 @@ var nextAdapterID = 0;
 var adapterPending = /* @__PURE__ */ new Map();
 function callParent(kind, payload) {
   const id = ++nextAdapterID;
-  return new Promise((resolve3, reject3) => {
-    adapterPending.set(id, { resolve: resolve3, reject: reject3 });
+  return new Promise((resolve4, reject3) => {
+    adapterPending.set(id, { resolve: resolve4, reject: reject3 });
     send({ type: "adapter-request", id, kind, payload });
   });
 }
@@ -24497,8 +24537,8 @@ var run;
 var startupFailure;
 var initialised = false;
 var initResolve;
-var initPromise = new Promise((resolve3) => {
-  initResolve = resolve3;
+var initPromise = new Promise((resolve4) => {
+  initResolve = resolve4;
 });
 var queue = Promise.resolve();
 var enqueue = (task) => {

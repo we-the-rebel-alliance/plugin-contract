@@ -40,6 +40,44 @@ export type LazyMcpOAuthMode = "none" | "redirect" | "client"
 
 const VALID_MCP_OAUTH_MODES: readonly LazyMcpOAuthMode[] = ["none", "redirect", "client"]
 
+/**
+ * Subset of OpenCode 2.6.7 `Mcp.OAuthConfig` allowed in a sleeping `via: "mcp"` stub's static `oauth` block.
+ * `client_secret` is intentionally disallowed so secrets are never embedded in generated stubs.
+ * Any unknown field throws immediately during `createLazyEntry` and `buildLazyStubSource`, naming the field.
+ */
+export interface LazyMcpOAuthConfig {
+  readonly client_id?: string | undefined
+  readonly scope?: string | undefined
+  readonly callback_port?: number | undefined
+  readonly redirect_uri?: string | undefined
+  readonly auth_server_metadata_url?: string | undefined
+}
+
+const KNOWN_MCP_OAUTH_KEYS = new Set([
+  "client_id",
+  "scope",
+  "callback_port",
+  "redirect_uri",
+  "auth_server_metadata_url",
+])
+
+const KNOWN_LAZY_SPEC_KEYS = new Set([
+  "name",
+  "title",
+  "version",
+  "hostRange",
+  "testedHosts",
+  "via",
+  "mcpUrl",
+  "mcpOAuth",
+  "mcpOAuthConfig",
+  "mcpHeaders",
+  "integrationMethods",
+  "pluginEntry",
+  "dynamicStorageKey",
+  "accountsRpc",
+])
+
 /** Static integration method descriptor registered while a `via: "integration"` plugin sleeps (OpenCode 2.6.7 shape). */
 export type LazyIntegrationMethod =
   | {
@@ -69,6 +107,12 @@ export interface LazyPluginSpec {
    * `"redirect"`, or `"client"`). No silent default: omitting it throws in `createLazyEntry` and `buildLazyStubSource`.
    */
   readonly mcpOAuth?: LazyMcpOAuthMode | undefined
+  /**
+   * Optional static `oauth` block forwarded by sleeping `via: "mcp"` stubs (matching OpenCode 2.6.7 `Mcp.OAuthConfig`,
+   * or `false` to disable OAuth). Runtime values derived from `options.oauth` via `mcpOAuth` fill `redirect_uri` and
+   * `client_id` when not already pinned here. Unknown fields and `client_secret` throw immediately, naming the field.
+   */
+  readonly mcpOAuthConfig?: LazyMcpOAuthConfig | false | undefined
   /** Optional static headers for `via: "mcp"` plugins (never secrets). */
   readonly mcpHeaders?: Readonly<Record<string, string>> | undefined
   /** Optional static auth methods for `via: "integration"` plugins. */
@@ -84,7 +128,7 @@ export interface LazyPluginSpec {
 /** Minimal plugin module shape loaded when a lazy entry wakes. */
 export interface LazyPluginModule {
   readonly id?: string | undefined
-  setup(context: unknown): Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void) | void
+  setup(context: unknown, ...extraArgs: unknown[]): Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void) | void
 }
 
 /**
@@ -166,8 +210,14 @@ const FAILED_ERROR_SCHEMA = Object.freeze({
   additionalProperties: false,
 })
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+function isObjectLike(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!isObjectLike(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
 }
 
 function withStandardValidator(
@@ -278,26 +328,145 @@ function validateMcpOAuthMode(spec: LazyPluginSpec): LazyMcpOAuthMode | undefine
   return spec.mcpOAuth
 }
 
+const UNSAFE_SPEC_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
+function assertSafeNestedObject(value: unknown, label: string): void {
+  if (!isPlainRecord(value)) {
+    throw new Error(`${label} must be a plain object.`)
+  }
+  const check = (node: unknown, path: string): void => {
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) check(node[i], `${path}[${i}]`)
+      return
+    }
+    if (!isPlainRecord(node)) return
+    for (const key of Object.keys(node)) {
+      if (UNSAFE_SPEC_KEYS.has(key)) {
+        throw new Error(`${path} does not allow key ${JSON.stringify(key)}.`)
+      }
+      check(node[key], `${path}.${key}`)
+    }
+  }
+  check(value, label)
+}
+
+function validateLazySpecKeys(spec: LazyPluginSpec): void {
+  if (!isPlainRecord(spec)) {
+    throw new Error("LazyPluginSpec must be a plain object.")
+  }
+  for (const key of Object.keys(spec)) {
+    if (!KNOWN_LAZY_SPEC_KEYS.has(key)) {
+      throw new Error(
+        `LazyPluginSpec contains unsupported field ${JSON.stringify(key)}. Add support to plugin-contract/lazy before sleeping this plugin.`,
+      )
+    }
+  }
+  if (spec.via !== "mcp" && spec.via !== "integration") {
+    throw new Error(`LazyPluginSpec.via must be "mcp" or "integration" (got ${JSON.stringify(spec.via)}).`)
+  }
+  if (spec.accountsRpc !== undefined && typeof spec.accountsRpc !== "boolean") {
+    throw new Error(`LazyPluginSpec.accountsRpc must be a boolean when provided (got ${JSON.stringify(spec.accountsRpc)}).`)
+  }
+  if (spec.mcpHeaders !== undefined) {
+    assertSafeNestedObject(spec.mcpHeaders, "LazyPluginSpec.mcpHeaders")
+    for (const [k, v] of Object.entries(spec.mcpHeaders)) {
+      if (typeof v !== "string") {
+        throw new Error(`LazyPluginSpec.mcpHeaders.${k} must be a string (got ${JSON.stringify(v)}).`)
+      }
+    }
+  }
+  if (spec.integrationMethods !== undefined) {
+    if (!Array.isArray(spec.integrationMethods)) {
+      throw new Error("LazyPluginSpec.integrationMethods must be an array.")
+    }
+    for (let i = 0; i < spec.integrationMethods.length; i += 1) {
+      assertSafeNestedObject(spec.integrationMethods[i], `LazyPluginSpec.integrationMethods[${i}]`)
+    }
+  }
+}
+
+function validateMcpOAuthConfig(
+  spec: LazyPluginSpec,
+  mcpOAuth: LazyMcpOAuthMode | undefined,
+): LazyMcpOAuthConfig | false | undefined {
+  const cfg = spec.mcpOAuthConfig
+  if (cfg === undefined) return undefined
+  if (spec.via !== "mcp") {
+    throw new Error(`LazyPluginSpec.mcpOAuthConfig is only valid for via: "mcp" plugins (got via: ${JSON.stringify(spec.via)}).`)
+  }
+  if (cfg === false) {
+    if (mcpOAuth !== "none") {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig: false requires mcpOAuth: "none" (got ${JSON.stringify(mcpOAuth)}).`,
+      )
+    }
+    return false
+  }
+  if (!isPlainRecord(cfg)) {
+    throw new Error("LazyPluginSpec.mcpOAuthConfig must be a plain object or false.")
+  }
+  const out: Record<string, string | number> = {}
+  for (const key of Object.keys(cfg)) {
+    if (key === "client_secret") {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig does not allow field "client_secret" because sleeping stubs must never embed secrets.`,
+      )
+    }
+    if (!KNOWN_MCP_OAUTH_KEYS.has(key)) {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig contains unsupported field ${JSON.stringify(key)}. Add support to plugin-contract/lazy before sleeping this plugin.`,
+      )
+    }
+    const value = cfg[key]
+    if (value === undefined) continue
+    if (key === "callback_port") {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 65535) {
+        throw new Error(
+          `LazyPluginSpec.mcpOAuthConfig.callback_port must be an integer between 1 and 65535 (got ${JSON.stringify(value)}).`,
+        )
+      }
+      out[key] = value
+      continue
+    }
+    if (typeof value !== "string" || value.length === 0 || value.trim() !== value || /[\x00-\x1f\x7f]/.test(value)) {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig.${key} must be a non-empty string with no leading or trailing whitespace or control characters (got ${JSON.stringify(value)}).`,
+      )
+    }
+    out[key] = value
+  }
+  return out as LazyMcpOAuthConfig
+}
+
 function oauthFromOptions(
   options: Readonly<Record<string, unknown>> | undefined,
   mode: LazyMcpOAuthMode | undefined,
-): Record<string, string> {
-  if (mode === "none" || mode === undefined) return {}
-  const raw = options?.["oauth"]
-  if (!isPlainRecord(raw)) return {}
-  const out: Record<string, string> = {}
-  const redirectUri = raw["redirectUri"]
-  if (typeof redirectUri === "string" && redirectUri.startsWith("https://")) out["redirect_uri"] = redirectUri
-  if (mode === "client") {
-    const clientId = raw["clientId"]
-    if (typeof clientId === "string" && clientId.startsWith("https://")) out["client_id"] = clientId
+  staticConfig: LazyMcpOAuthConfig | false | undefined,
+): Record<string, string | number> | false {
+  if (staticConfig === false) return false
+  const out: Record<string, string | number> = {}
+  if (mode !== "none" && mode !== undefined) {
+    const raw = options?.["oauth"]
+    if (isPlainRecord(raw)) {
+      const redirectUri = raw["redirectUri"]
+      if (typeof redirectUri === "string" && redirectUri.startsWith("https://")) out["redirect_uri"] = redirectUri
+      if (mode === "client") {
+        const clientId = raw["clientId"]
+        if (typeof clientId === "string" && clientId.startsWith("https://")) out["client_id"] = clientId
+      }
+    }
+  }
+  if (staticConfig !== undefined) {
+    for (const [k, v] of Object.entries(staticConfig)) {
+      if (v !== undefined) out[k] = v
+    }
   }
   return out
 }
 
 function unwrapList(raw: unknown): readonly Record<string, unknown>[] {
   if (Array.isArray(raw)) return raw as readonly Record<string, unknown>[]
-  if (isPlainRecord(raw) && Array.isArray(raw["data"])) return raw["data"] as readonly Record<string, unknown>[]
+  if (isObjectLike(raw) && Array.isArray(raw["data"])) return raw["data"] as readonly Record<string, unknown>[]
   return []
 }
 
@@ -398,11 +567,12 @@ function validateRelativePluginEntry(entry: string): string {
   if (
     !entry.startsWith("./") ||
     entry.length <= 2 ||
+    entry.trim() !== entry ||
     entry.startsWith(".//") ||
     entry.includes("://") ||
     entry.includes("\\") ||
-    entry.includes("\0") ||
-    /[\t\r\n]/.test(entry) ||
+    // eslint-disable-next-line no-control-regex
+    /[\x00-\x1f\x7f]/.test(entry) ||
     entry.includes("%") ||
     entry.includes("?") ||
     entry.includes("#")
@@ -519,7 +689,7 @@ function createWakeContext(
                   const editor = rawEditor as Record<string, unknown>
                   const proxyEditor = new Proxy(editor, {
                     get(edTarget, edProp) {
-                      if (edProp === "method" && isPlainRecord(edTarget["method"])) {
+                      if (edProp === "method" && isObjectLike(edTarget["method"])) {
                         const methodObj = edTarget["method"]
                         return new Proxy(methodObj, {
                           get(mt, mk) {
@@ -626,7 +796,7 @@ function createWakeContext(
 }
 
 function rpcFailedError(rawContext: unknown, code: string, message: string, next: string): unknown {
-  const errFn = isPlainRecord(rawContext) ? rawContext["error"] : undefined
+  const errFn = isObjectLike(rawContext) ? rawContext["error"] : undefined
   if (typeof errFn === "function") {
     return (errFn as Function).call(rawContext, "failed", message, { code, next })
   }
@@ -642,12 +812,14 @@ export function createLazyEntry(
   spec: LazyPluginSpec,
   load: () => Promise<LazyPluginModule | { readonly default: LazyPluginModule }>,
 ): LazyPluginModule {
+  validateLazySpecKeys(spec)
   const mcpOAuth = validateMcpOAuthMode(spec)
+  const mcpOAuthConfig = validateMcpOAuthConfig(spec, mcpOAuth)
   const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY
   const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local"
   return {
     id: spec.name,
-    async setup(rawContext: unknown) {
+    async setup(rawContext: unknown, ...extraArgs: unknown[]) {
       const ctx = rawContext as LazyEntryContext
       const aliases = await activeAliases(ctx, storageKey)
       let realDispose: (() => Promise<void> | void) | undefined
@@ -675,7 +847,7 @@ export function createLazyEntry(
         }
         try {
           if (spec.via === "mcp" && spec.mcpUrl && ctx.mcp) {
-            const oauth = oauthFromOptions(ctx.options, mcpOAuth)
+            const oauth = oauthFromOptions(ctx.options, mcpOAuth, mcpOAuthConfig)
             const handle = await ctx.mcp.transform((rawEditor) => {
               const editor = rawEditor as { set(name: string, config: Record<string, unknown>): void }
               for (const alias of aliases) {
@@ -860,7 +1032,7 @@ export function createLazyEntry(
             },
           )
           try {
-            const stop = await real.setup(guard.wakeCtx)
+            const stop = await real.setup(guard.wakeCtx, ...extraArgs)
             if (typeof stop === "function") guard.trackDispose(stop)
             if (disposed) {
               await guard.rollback()
@@ -920,7 +1092,9 @@ export function createLazyEntry(
  * (with its original bundle moved to `dist/plugin.js`).
  */
 export function buildLazyStubSource(spec: LazyPluginSpec): string {
+  validateLazySpecKeys(spec)
   const mcpOAuth = validateMcpOAuthMode(spec)
+  const mcpOAuthConfig = validateMcpOAuthConfig(spec, mcpOAuth)
   const entry = validateRelativePluginEntry(spec.pluginEntry ?? "./plugin.js")
   const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY
   const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local"
@@ -934,11 +1108,14 @@ export function buildLazyStubSource(spec: LazyPluginSpec): string {
     accountsRpc: exposeAccountsRpc,
     ...(spec.mcpUrl === undefined ? {} : { mcpUrl: spec.mcpUrl }),
     ...(mcpOAuth === undefined ? {} : { mcpOAuth }),
+    ...(mcpOAuthConfig === undefined ? {} : { mcpOAuthConfig }),
     ...(spec.mcpHeaders === undefined ? {} : { mcpHeaders: spec.mcpHeaders }),
     ...(spec.integrationMethods === undefined ? {} : { integrationMethods: spec.integrationMethods }),
     storageKey,
+    pluginEntry: entry,
   }
-  return `// Zero-dependency lazy entry generated by @we-the-rebel-alliance/plugin-contract/lazy.
+  return `// @plugin-contract/lazy-entry
+// Zero-dependency lazy entry generated by @we-the-rebel-alliance/plugin-contract/lazy.
 const SPEC = ${JSON.stringify(embedded)};
 const ALIAS_RE = /^[a-z][a-z0-9]{0,31}$/;
 const ENV_OPT = ["grant", "consumer", "traceparent", "tracestate"];
@@ -964,7 +1141,8 @@ const FAILED = {
   required: ["code", "next"],
   additionalProperties: false,
 };
-const isRec = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+const isRec = (v) => isObj(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 function withStd(schema, validate) {
   const out = { ...schema };
   Object.defineProperty(out, "~standard", { enumerable: false, value: { version: 1, vendor: "plugin-contract", validate } });
@@ -988,16 +1166,24 @@ function rpcFail(rctx, code, message, next) {
 }
 const targetName = (alias) => alias === "default" ? SPEC.name : SPEC.name + "-" + alias;
 const labelFor = (alias) => alias === "default" ? SPEC.title : SPEC.title + " (" + alias + ")";
-function oauthFromOptions(options, mode) {
-  if (mode === "none" || !mode) return {};
-  const raw = options && options.oauth;
-  if (!isRec(raw)) return {};
+function oauthFromOptions(options, mode, staticCfg) {
+  if (staticCfg === false) return false;
   const out = {};
-  if (typeof raw.redirectUri === "string" && raw.redirectUri.startsWith("https://")) out.redirect_uri = raw.redirectUri;
-  if (mode === "client" && typeof raw.clientId === "string" && raw.clientId.startsWith("https://")) out.client_id = raw.clientId;
+  if (mode !== "none" && mode) {
+    const raw = options && options.oauth;
+    if (isRec(raw)) {
+      if (typeof raw.redirectUri === "string" && raw.redirectUri.startsWith("https://")) out.redirect_uri = raw.redirectUri;
+      if (mode === "client" && typeof raw.clientId === "string" && raw.clientId.startsWith("https://")) out.client_id = raw.clientId;
+    }
+  }
+  if (isRec(staticCfg)) {
+    for (const [k, v] of Object.entries(staticCfg)) {
+      if (v !== undefined) out[k] = v;
+    }
+  }
   return out;
 }
-const unwrapList = (raw) => Array.isArray(raw) ? raw : isRec(raw) && Array.isArray(raw.data) ? raw.data : [];
+const unwrapList = (raw) => Array.isArray(raw) ? raw : isObj(raw) && Array.isArray(raw.data) ? raw.data : [];
 async function activeAliases(ctx) {
   const found = new Set();
   const opts = ctx.options && ctx.options.accounts;
@@ -1070,7 +1256,7 @@ function createWakeCtx(ctx, onRpcHandlers, onAuthorize) {
         if (waking) integReload = true;
         return track(t.transform((ed) => cb(new Proxy(ed, {
         get(et, ek) {
-          if (ek === "method" && isRec(et.method)) return new Proxy(et.method, {
+          if (ek === "method" && isObj(et.method)) return new Proxy(et.method, {
             get(mt, mk) {
               if (mk === "update" && typeof mt.update === "function") return (inp) => {
                 if (isRec(inp) && typeof inp.integrationID === "string" && isRec(inp.method) && inp.method.type === "oauth" && typeof inp.method.id === "string" && typeof inp.authorize === "function") {
@@ -1107,9 +1293,9 @@ function createWakeCtx(ctx, onRpcHandlers, onAuthorize) {
     },
   };
 }
-export default {
+${["exp", "ort"].join("")} default {
   id: SPEC.name,
-  async setup(ctx) {
+  async setup(ctx, ...extraArgs) {
     const aliases = await activeAliases(ctx);
     const stubs = [];
     let realDispose;
@@ -1123,7 +1309,7 @@ export default {
       const pushOrDispose = async (h) => { if (disposed) { await disposeOne(h); return false; } stubs.push(h); return true; };
       try {
         if (SPEC.via === "mcp" && SPEC.mcpUrl && ctx.mcp) {
-          const oauth = oauthFromOptions(ctx.options, SPEC.mcpOAuth);
+          const oauth = oauthFromOptions(ctx.options, SPEC.mcpOAuth, SPEC.mcpOAuthConfig);
           const h = await ctx.mcp.transform((editor) => {
             for (const alias of aliases) {
               const cfg = { type: "remote", url: SPEC.mcpUrl, oauth, disabled: true };
@@ -1245,7 +1431,7 @@ export default {
         realAuthorize.clear();
         const guard = createWakeCtx(ctx, (h) => { realRpcHandlers = h; }, (k, fn) => { realAuthorize.set(k, fn); });
         try {
-          const stop = await real.setup(guard.wakeCtx);
+          const stop = await real.setup(guard.wakeCtx, ...extraArgs);
           if (typeof stop === "function") guard.trackDispose(stop);
           if (disposed) { await guard.rollback(); realRpcHandlers = undefined; realAuthorize.clear(); return; }
           await guard.finalize();
@@ -1279,4 +1465,227 @@ export default {
   },
 };
 `
+}
+
+/** Input for {@link assertLazySignInParity}. */
+export interface LazySignInParityInput {
+  /** The sleeping plugin entry (typically default export of `dist/index.js`). */
+  readonly asleepEntry: LazyPluginModule
+  /** The awake plugin entry (typically default export of `dist/plugin.js`). */
+  readonly awakeEntry: LazyPluginModule
+  /** Exact plugin `options` passed to both entries (e.g. `{ oauth: { redirectUri, clientId } }`). */
+  readonly options?: Readonly<Record<string, unknown>> | undefined
+  /** Optional storage entries keyed by storage key. */
+  readonly storage?: Readonly<Record<string, unknown>> | undefined
+  /** Optional label shown in assertion errors. */
+  readonly label?: string | undefined
+  /** When true, require the awake MCP config not to set `disabled: true` (use with connected storage). */
+  readonly expectAwakeEnabled?: boolean | undefined
+}
+
+/** Captured MCP and integration registrations from one plugin `setup()` call. */
+export interface LazySignInSnapshot {
+  readonly mcp: Readonly<Record<string, Record<string, unknown>>>
+  readonly integrations: Readonly<Record<string, { readonly name?: string | undefined; readonly methods: readonly Record<string, unknown>[] }>>
+}
+
+function collectParityDiffs(asleep: unknown, awake: unknown, path: string, diffs: string[]): void {
+  if (Object.is(asleep, awake)) return
+  if (Array.isArray(asleep) && Array.isArray(awake)) {
+    const len = Math.max(asleep.length, awake.length)
+    for (let i = 0; i < len; i += 1) {
+      if (i >= asleep.length) {
+        diffs.push(`${path}[${i}]: asleep=<missing> vs awake=${JSON.stringify(awake[i])}`)
+      } else if (i >= awake.length) {
+        diffs.push(`${path}[${i}]: asleep=${JSON.stringify(asleep[i])} vs awake=<missing>`)
+      } else {
+        collectParityDiffs(asleep[i], awake[i], `${path}[${i}]`, diffs)
+      }
+    }
+    return
+  }
+  if (isPlainRecord(asleep) && isPlainRecord(awake)) {
+    const keys = new Set([...Object.keys(asleep), ...Object.keys(awake)])
+    for (const key of [...keys].sort()) {
+      const hasA = Object.hasOwn(asleep, key) && asleep[key] !== undefined
+      const hasB = Object.hasOwn(awake, key) && awake[key] !== undefined
+      if (hasA !== hasB) {
+        diffs.push(
+          `${path}.${key}: asleep=${hasA ? JSON.stringify(asleep[key]) : "<missing>"} vs awake=${hasB ? JSON.stringify(awake[key]) : "<missing>"}`,
+        )
+      } else if (hasA && hasB) {
+        collectParityDiffs(asleep[key], awake[key], `${path}.${key}`, diffs)
+      }
+    }
+    return
+  }
+  diffs.push(`${path}: asleep=${JSON.stringify(asleep)} vs awake=${JSON.stringify(awake)}`)
+}
+
+function methodSortKey(method: Record<string, unknown>): string {
+  const type = typeof method["type"] === "string" ? method["type"] : ""
+  const id = typeof method["id"] === "string" ? method["id"] : ""
+  return `${type}:${id}`
+}
+
+async function captureSignInSnapshot(
+  entry: LazyPluginModule,
+  options: Readonly<Record<string, unknown>> | undefined,
+  storage: Readonly<Record<string, unknown>> | undefined,
+): Promise<LazySignInSnapshot> {
+  const mcp = new Map<string, Record<string, unknown>>()
+  const integNames = new Map<string, string | undefined>()
+  const integMethods = new Map<string, Map<string, Record<string, unknown>>>()
+  const store = new Map<string, unknown>(Object.entries(storage ?? {}))
+  const noopHandle = { dispose: async () => undefined }
+  const ctx = {
+    options,
+    storage: {
+      get: async (key: string) => store.get(key),
+      set: async (key: string, value: unknown) => {
+        store.set(key, value)
+      },
+      remove: async (key: string) => {
+        store.delete(key)
+      },
+    },
+    mcp: {
+      transform: async (fn: (editor: unknown) => void) => {
+        fn({
+          set: (name: string, cfg: Record<string, unknown>) => {
+            mcp.set(name, structuredClone(cfg))
+          },
+          remove: (name: string) => {
+            mcp.delete(name)
+          },
+        })
+        return noopHandle
+      },
+      list: async () => ({ data: [] }),
+      reload: async () => undefined,
+    },
+    integration: {
+      transform: async (fn: (editor: unknown) => void) => {
+        fn({
+          update: (id: string, mutate: (item: { id: string; name?: string | undefined }) => void) => {
+            const item: { id: string; name?: string | undefined } = { id, name: integNames.get(id) }
+            mutate(item)
+            integNames.set(id, item.name)
+            if (!integMethods.has(id)) integMethods.set(id, new Map())
+          },
+          remove: (id: string) => {
+            integNames.delete(id)
+            integMethods.delete(id)
+          },
+          method: {
+            update: (input: { integrationID: string; method: Record<string, unknown> }) => {
+              const id = input.integrationID
+              let map = integMethods.get(id)
+              if (!map) {
+                map = new Map()
+                integMethods.set(id, map)
+              }
+              const cloned = structuredClone(input.method)
+              map.set(methodSortKey(cloned), cloned)
+            },
+          },
+        })
+        return noopHandle
+      },
+      list: async () => ({ data: [] }),
+      reload: async () => undefined,
+      connection: { active: async () => undefined },
+    },
+    rpc: { register: async () => noopHandle },
+    tool: { transform: async () => noopHandle },
+    skill: { transform: async () => noopHandle },
+    agent: { transform: async () => noopHandle },
+    permission: { hook: async () => noopHandle },
+    session: { hook: async () => noopHandle },
+    event: {
+      subscribe: () => ({
+        async *[Symbol.asyncIterator]() {
+          // Never yields during parity capture.
+        },
+      }),
+    },
+  }
+  const stop = await entry.setup(ctx)
+  try {
+    const mcpOut: Record<string, Record<string, unknown>> = {}
+    for (const [name, cfg] of [...mcp.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      mcpOut[name] = cfg
+    }
+    const integIds = new Set([...integNames.keys(), ...integMethods.keys()])
+    const integOut: Record<string, { name?: string | undefined; methods: Record<string, unknown>[] }> = {}
+    for (const id of [...integIds].sort()) {
+      const methods = [...(integMethods.get(id)?.values() ?? [])].sort((a, b) =>
+        methodSortKey(a).localeCompare(methodSortKey(b)),
+      )
+      integOut[id] = { ...(integNames.get(id) === undefined ? {} : { name: integNames.get(id) }), methods }
+    }
+    return { mcp: mcpOut, integrations: integOut }
+  } finally {
+    await disposeHandle(stop)
+  }
+}
+
+/**
+ * Compare the sign-in surface registered by a sleeping entry against its awake plugin with identical `options`.
+ * Returns a list of exact field-path diffs (empty when identical). For sleeping MCP entries, `disabled: true` is
+ * required and ignored during the field-by-field comparison against the awake config (pass `expectAwakeEnabled: true`
+ * when testing with connected storage to also reject `disabled: true` on the awake entry).
+ */
+export async function diffLazySignIn(input: LazySignInParityInput): Promise<readonly string[]> {
+  const asleep = await captureSignInSnapshot(input.asleepEntry, input.options, input.storage)
+  const awake = await captureSignInSnapshot(input.awakeEntry, input.options, input.storage)
+  const diffs: string[] = []
+  const mcpNames = new Set([...Object.keys(asleep.mcp), ...Object.keys(awake.mcp)])
+  for (const name of [...mcpNames].sort()) {
+    const a = asleep.mcp[name]
+    const b = awake.mcp[name]
+    if (a === undefined) {
+      diffs.push(`mcp[${JSON.stringify(name)}]: missing while asleep`)
+      continue
+    }
+    if (b === undefined) {
+      diffs.push(`mcp[${JSON.stringify(name)}]: extra while asleep`)
+      continue
+    }
+    if (a["disabled"] !== true) {
+      diffs.push(`mcp[${JSON.stringify(name)}].disabled: expected true while asleep, got ${JSON.stringify(a["disabled"])}`)
+    }
+    const aNormalized = { ...a }
+    delete aNormalized["disabled"]
+    const bNormalized = { ...b }
+    if (input.expectAwakeEnabled !== true || bNormalized["disabled"] !== true) delete bNormalized["disabled"]
+    collectParityDiffs(aNormalized, bNormalized, `mcp[${JSON.stringify(name)}]`, diffs)
+  }
+  const integIds = new Set([...Object.keys(asleep.integrations), ...Object.keys(awake.integrations)])
+  for (const id of [...integIds].sort()) {
+    const a = asleep.integrations[id]
+    const b = awake.integrations[id]
+    if (a === undefined) {
+      diffs.push(`integrations[${JSON.stringify(id)}]: missing while asleep`)
+      continue
+    }
+    if (b === undefined) {
+      diffs.push(`integrations[${JSON.stringify(id)}]: extra while asleep`)
+      continue
+    }
+    collectParityDiffs(a, b, `integrations[${JSON.stringify(id)}]`, diffs)
+  }
+  return diffs
+}
+
+/**
+ * Assert that a sleeping entry registers the exact same MCP and integration sign-in fields as the awake plugin
+ * for the same `options`. Throws with every differing field path when they diverge.
+ */
+export async function assertLazySignInParity(input: LazySignInParityInput): Promise<void> {
+  const diffs = await diffLazySignIn(input)
+  if (diffs.length > 0) {
+    const prefix = input.label ? `${input.label}: ` : ""
+    throw new Error(`${prefix}sleeping sign-in differs from awake registration:\n${diffs.map((d) => `  - ${d}`).join("\n")}`)
+  }
 }

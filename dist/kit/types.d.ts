@@ -37,6 +37,8 @@ export interface ConformanceOptions {
     hosts?: string[] | undefined;
     /** Record the provider fixtures again, from the signed-in accounts this machine holds. */
     record?: boolean | undefined;
+    /** Optional entry file relative to the plugin directory for T1 (e.g. `dist/plugin.js` beside a lazy `dist/index.js`). */
+    entry?: string | undefined;
     /** Programmatic trusted synthetic provider fixture; the CLI never accepts or imports a fixture path. */
     fixture?: SyntheticProviderFixture | undefined;
 }
@@ -51,6 +53,7 @@ export interface ConformanceRunner {
     /** The plugin loaded on one real OpenCode host (contract §16, T1). */
     t1(pluginDir: string, host: string, options?: {
         readonly fixture?: SyntheticProviderFixture | undefined;
+        readonly entry?: string | undefined;
     }): Promise<Finding[]>;
 }
 /** Where a command writes. The tests capture both. */

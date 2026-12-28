@@ -11,5 +11,6 @@ export declare function loadConformance(importModule?: () => Promise<unknown>): 
 /** `plugin-kit conformance`: run every check the conformance module has, and print its report. */
 export declare function runConformance(context: CommandContext, options?: {
     readonly hosts?: string[] | undefined;
+    readonly entry?: string | undefined;
     readonly record?: boolean | undefined;
 }): Promise<number>;

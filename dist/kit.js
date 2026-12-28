@@ -1,12 +1,12 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.7. Built by scripts/build.mjs; do not edit.
 import {
   betaTagOf,
   isBetaVersion
-} from "./chunks/chunk-UCVDUQJX.js";
+} from "./chunks/chunk-6FV67BLO.js";
 import {
   parsePresentation
-} from "./chunks/chunk-BS7J5KUP.js";
-import "./chunks/chunk-VE2ACLNK.js";
+} from "./chunks/chunk-4E35R47R.js";
+import "./chunks/chunk-SBSJNEAY.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -22,45 +22,46 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-YOANLHCB.js";
-import "./chunks/chunk-G26WWWJM.js";
-import "./chunks/chunk-SNAAG5SY.js";
-import "./chunks/chunk-PLXRR2VW.js";
-import "./chunks/chunk-EBJXBDFT.js";
-import "./chunks/chunk-6ECRIH6J.js";
-import "./chunks/chunk-UWRGF7OG.js";
-import "./chunks/chunk-735XDPJF.js";
-import "./chunks/chunk-5SLIR2MW.js";
-import "./chunks/chunk-IP6LDDBV.js";
+} from "./chunks/chunk-W747DIXV.js";
+import "./chunks/chunk-ICUC4EBJ.js";
+import "./chunks/chunk-GI7JRR3G.js";
+import "./chunks/chunk-KJQR2FT2.js";
+import "./chunks/chunk-SU2V7YTT.js";
+import "./chunks/chunk-K4U2YAK7.js";
+import "./chunks/chunk-W5GP3YIJ.js";
+import "./chunks/chunk-PERGDJN7.js";
+import "./chunks/chunk-6RJ2CGCN.js";
+import "./chunks/chunk-MJOUHKUN.js";
+import "./chunks/chunk-U5ANLSOW.js";
 import {
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-E3BPKO2A.js";
+} from "./chunks/chunk-JIHNFHOA.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-GFRFN3M7.js";
-import "./chunks/chunk-XQTZHKHV.js";
-import "./chunks/chunk-UKZP6TXW.js";
-import "./chunks/chunk-WORTZBIJ.js";
-import "./chunks/chunk-ZGS4E5BT.js";
-import "./chunks/chunk-HNW7R52W.js";
+} from "./chunks/chunk-EYQ3ES6H.js";
+import "./chunks/chunk-MBOISVE3.js";
+import "./chunks/chunk-CCAJWFXS.js";
+import "./chunks/chunk-UDGINCEK.js";
+import "./chunks/chunk-VQY7U5CB.js";
+import "./chunks/chunk-5NCAFGDD.js";
 import {
   eventHash
-} from "./chunks/chunk-6EWCSAB7.js";
+} from "./chunks/chunk-I4YWFD4K.js";
 import {
   TESTED_OPENCODE
-} from "./chunks/chunk-3YTF3ZS6.js";
+} from "./chunks/chunk-H2QBSH25.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-WTH22FDZ.js";
-import "./chunks/chunk-YASJDPWP.js";
+} from "./chunks/chunk-5V4PAK6V.js";
+import "./chunks/chunk-RMWT4FOP.js";
 import {
   manifestHash
-} from "./chunks/chunk-X3DDMYU7.js";
-import "./chunks/chunk-YQ36ZOGB.js";
-import "./chunks/chunk-MECR7HOO.js";
-import "./chunks/chunk-TQTWWZSW.js";
+} from "./chunks/chunk-4POW5ETC.js";
+import "./chunks/chunk-J66ECIF7.js";
+import "./chunks/chunk-PJKF65IU.js";
+import "./chunks/chunk-DI2KXSJK.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
@@ -1097,6 +1098,7 @@ async function checkPluginDetailed(context, options = {}) {
     const runner = await context.conformance();
     const report = await runner.runConformance(context.dir, {
       ...hosts2.length === 0 ? {} : { hosts: hosts2 },
+      ...options.entry === void 0 ? {} : { entry: options.entry },
       ...options.fixture === void 0 ? {} : { fixture: options.fixture }
     });
     findings.push(...report.findings);
@@ -1152,6 +1154,7 @@ async function runConformance(context, options = {}) {
   const runner = await context.conformance();
   const report = await runner.runConformance(context.dir, {
     ...options.hosts === void 0 || options.hosts.length === 0 ? {} : { hosts: options.hosts },
+    ...options.entry === void 0 ? {} : { entry: options.entry },
     ...options.record === true ? { record: true } : {}
   });
   if (context.json) {
@@ -1740,6 +1743,7 @@ Options:
   --json                    print one JSON object instead of a report
   --help                    this text, or a command's options
   --host <release>          a host for check or conformance (repeatable)
+  --entry <path>            entry file for T1 (default: auto-detect dist/plugin.js beside a lazy dist/index.js)
   --check                   report drift only (docs, record)
   --account <alias>         the account a recording belongs to
   --record                  record while running conformance
@@ -1747,7 +1751,7 @@ Options:
   --wave <name>             the SUPPORTED.md wave cell
   --status <state>          the SUPPORTED.md status cell
 `;
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "account", "wave", "status"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "entry", "account", "wave", "status"]);
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["json", "check", "record", "dry-run", "help"]);
 function parse(argv) {
   if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) return "help";
@@ -1783,7 +1787,9 @@ function parse(argv) {
     }
     if (!VALUE_FLAGS.has(name)) throw usage(`--${name} is not an option`);
     const value = inline ?? argv[++index];
-    if (value === void 0 || value.startsWith("--")) throw usage(`--${name} needs a value`);
+    if (value === void 0 || value.trim() === "" || name === "entry" && value.trim() !== value || /[\x00-\x1f\x7f]/.test(value) || value.startsWith("--")) {
+      throw usage(`--${name} needs a value`);
+    }
     set(name, value);
   }
   if (command === void 0) return "help";
@@ -1833,13 +1839,13 @@ async function main(argv, options = {}) {
     if (command !== "release" && parsed.positionals.length > 0) throw usage(`${command} takes no positional arguments`);
     switch (command) {
       case "check":
-        return await runCheck(context, { hosts: hosts(parsed) });
+        return await runCheck(context, { hosts: hosts(parsed), entry: flag(parsed, "entry") });
       case "docs":
         return await runDocs(context, { check: bool(parsed, "check") });
       case "record":
         return await runRecord(context, { account: flag(parsed, "account"), check: bool(parsed, "check") });
       case "conformance":
-        return await runConformance(context, { hosts: hosts(parsed), record: bool(parsed, "record") });
+        return await runConformance(context, { hosts: hosts(parsed), entry: flag(parsed, "entry"), record: bool(parsed, "record") });
       case "hosts":
         return await runHosts(context);
       case "release": {

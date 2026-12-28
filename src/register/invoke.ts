@@ -1175,6 +1175,8 @@ export async function execute(
         sessionID: call.sessionID,
         agent: call.agent,
         messageID: call.messageID,
+        account: entry.item.accounts === "none" && environment.manifest.accounts !== undefined ? undefined : prepared.account,
+        methodOperations: entry.item.operations,
       },
       () => entry.handler.run(prepared.input, handlerCall),
     )

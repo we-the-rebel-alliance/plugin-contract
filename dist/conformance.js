@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.7. Built by scripts/build.mjs; do not edit.
 import {
   isTrustedSyntheticFixture,
   renderGeneratedDocs,
@@ -6,31 +6,32 @@ import {
   syntheticProviderFixture,
   t0,
   t1
-} from "./chunks/chunk-YOANLHCB.js";
-import "./chunks/chunk-G26WWWJM.js";
-import "./chunks/chunk-SNAAG5SY.js";
-import "./chunks/chunk-PLXRR2VW.js";
-import "./chunks/chunk-EBJXBDFT.js";
-import "./chunks/chunk-6ECRIH6J.js";
-import "./chunks/chunk-UWRGF7OG.js";
-import "./chunks/chunk-735XDPJF.js";
-import "./chunks/chunk-5SLIR2MW.js";
-import "./chunks/chunk-IP6LDDBV.js";
-import "./chunks/chunk-E3BPKO2A.js";
-import "./chunks/chunk-GFRFN3M7.js";
-import "./chunks/chunk-XQTZHKHV.js";
-import "./chunks/chunk-UKZP6TXW.js";
-import "./chunks/chunk-WORTZBIJ.js";
-import "./chunks/chunk-ZGS4E5BT.js";
-import "./chunks/chunk-HNW7R52W.js";
-import "./chunks/chunk-6EWCSAB7.js";
-import "./chunks/chunk-3YTF3ZS6.js";
-import "./chunks/chunk-WTH22FDZ.js";
-import "./chunks/chunk-YASJDPWP.js";
-import "./chunks/chunk-X3DDMYU7.js";
-import "./chunks/chunk-YQ36ZOGB.js";
-import "./chunks/chunk-MECR7HOO.js";
-import "./chunks/chunk-TQTWWZSW.js";
+} from "./chunks/chunk-W747DIXV.js";
+import "./chunks/chunk-ICUC4EBJ.js";
+import "./chunks/chunk-GI7JRR3G.js";
+import "./chunks/chunk-KJQR2FT2.js";
+import "./chunks/chunk-SU2V7YTT.js";
+import "./chunks/chunk-K4U2YAK7.js";
+import "./chunks/chunk-W5GP3YIJ.js";
+import "./chunks/chunk-PERGDJN7.js";
+import "./chunks/chunk-6RJ2CGCN.js";
+import "./chunks/chunk-MJOUHKUN.js";
+import "./chunks/chunk-U5ANLSOW.js";
+import "./chunks/chunk-JIHNFHOA.js";
+import "./chunks/chunk-EYQ3ES6H.js";
+import "./chunks/chunk-MBOISVE3.js";
+import "./chunks/chunk-CCAJWFXS.js";
+import "./chunks/chunk-UDGINCEK.js";
+import "./chunks/chunk-VQY7U5CB.js";
+import "./chunks/chunk-5NCAFGDD.js";
+import "./chunks/chunk-I4YWFD4K.js";
+import "./chunks/chunk-H2QBSH25.js";
+import "./chunks/chunk-5V4PAK6V.js";
+import "./chunks/chunk-RMWT4FOP.js";
+import "./chunks/chunk-4POW5ETC.js";
+import "./chunks/chunk-J66ECIF7.js";
+import "./chunks/chunk-PJKF65IU.js";
+import "./chunks/chunk-DI2KXSJK.js";
 export {
   isTrustedSyntheticFixture,
   renderGeneratedDocs,

@@ -27,6 +27,18 @@ export type LazyAccountVia = "mcp" | "integration" | "local";
  * - `"client"`: forward `{ redirect_uri, client_id }` (Client ID Metadata Document URL + return address).
  */
 export type LazyMcpOAuthMode = "none" | "redirect" | "client";
+/**
+ * Subset of OpenCode 2.6.7 `Mcp.OAuthConfig` allowed in a sleeping `via: "mcp"` stub's static `oauth` block.
+ * `client_secret` is intentionally disallowed so secrets are never embedded in generated stubs.
+ * Any unknown field throws immediately during `createLazyEntry` and `buildLazyStubSource`, naming the field.
+ */
+export interface LazyMcpOAuthConfig {
+    readonly client_id?: string | undefined;
+    readonly scope?: string | undefined;
+    readonly callback_port?: number | undefined;
+    readonly redirect_uri?: string | undefined;
+    readonly auth_server_metadata_url?: string | undefined;
+}
 /** Static integration method descriptor registered while a `via: "integration"` plugin sleeps (OpenCode 2.6.7 shape). */
 export type LazyIntegrationMethod = {
     readonly id: string;
@@ -53,6 +65,12 @@ export interface LazyPluginSpec {
      * `"redirect"`, or `"client"`). No silent default: omitting it throws in `createLazyEntry` and `buildLazyStubSource`.
      */
     readonly mcpOAuth?: LazyMcpOAuthMode | undefined;
+    /**
+     * Optional static `oauth` block forwarded by sleeping `via: "mcp"` stubs (matching OpenCode 2.6.7 `Mcp.OAuthConfig`,
+     * or `false` to disable OAuth). Runtime values derived from `options.oauth` via `mcpOAuth` fill `redirect_uri` and
+     * `client_id` when not already pinned here. Unknown fields and `client_secret` throw immediately, naming the field.
+     */
+    readonly mcpOAuthConfig?: LazyMcpOAuthConfig | false | undefined;
     /** Optional static headers for `via: "mcp"` plugins (never secrets). */
     readonly mcpHeaders?: Readonly<Record<string, string>> | undefined;
     /** Optional static auth methods for `via: "integration"` plugins. */
@@ -67,7 +85,7 @@ export interface LazyPluginSpec {
 /** Minimal plugin module shape loaded when a lazy entry wakes. */
 export interface LazyPluginModule {
     readonly id?: string | undefined;
-    setup(context: unknown): Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void) | void;
+    setup(context: unknown, ...extraArgs: unknown[]): Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void) | void;
 }
 /**
  * Host context shape read by the lazy entry, checked at compile time against `@opencode/plugin` 2.6.7's
@@ -145,3 +163,38 @@ export declare function createLazyEntry(spec: LazyPluginSpec, load: () => Promis
  * (with its original bundle moved to `dist/plugin.js`).
  */
 export declare function buildLazyStubSource(spec: LazyPluginSpec): string;
+/** Input for {@link assertLazySignInParity}. */
+export interface LazySignInParityInput {
+    /** The sleeping plugin entry (typically default export of `dist/index.js`). */
+    readonly asleepEntry: LazyPluginModule;
+    /** The awake plugin entry (typically default export of `dist/plugin.js`). */
+    readonly awakeEntry: LazyPluginModule;
+    /** Exact plugin `options` passed to both entries (e.g. `{ oauth: { redirectUri, clientId } }`). */
+    readonly options?: Readonly<Record<string, unknown>> | undefined;
+    /** Optional storage entries keyed by storage key. */
+    readonly storage?: Readonly<Record<string, unknown>> | undefined;
+    /** Optional label shown in assertion errors. */
+    readonly label?: string | undefined;
+    /** When true, require the awake MCP config not to set `disabled: true` (use with connected storage). */
+    readonly expectAwakeEnabled?: boolean | undefined;
+}
+/** Captured MCP and integration registrations from one plugin `setup()` call. */
+export interface LazySignInSnapshot {
+    readonly mcp: Readonly<Record<string, Record<string, unknown>>>;
+    readonly integrations: Readonly<Record<string, {
+        readonly name?: string | undefined;
+        readonly methods: readonly Record<string, unknown>[];
+    }>>;
+}
+/**
+ * Compare the sign-in surface registered by a sleeping entry against its awake plugin with identical `options`.
+ * Returns a list of exact field-path diffs (empty when identical). For sleeping MCP entries, `disabled: true` is
+ * required and ignored during the field-by-field comparison against the awake config (pass `expectAwakeEnabled: true`
+ * when testing with connected storage to also reject `disabled: true` on the awake entry).
+ */
+export declare function diffLazySignIn(input: LazySignInParityInput): Promise<readonly string[]>;
+/**
+ * Assert that a sleeping entry registers the exact same MCP and integration sign-in fields as the awake plugin
+ * for the same `options`. Throws with every differing field path when they diverge.
+ */
+export declare function assertLazySignInParity(input: LazySignInParityInput): Promise<void>;

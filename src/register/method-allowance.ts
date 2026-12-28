@@ -8,7 +8,10 @@
  * ordinary vendor reads and other non-action calls the method makes.
  */
 import { AsyncLocalStorage } from "node:async_hooks"
+import { normalizeToolName } from "../access.ts"
 import type { MethodClass } from "../manifest.ts"
+
+const stripMcp = (operation: string): string => (operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation)
 
 /** The running method whose handler may cover inner vendor calls. */
 export interface MethodAllowanceScope {
@@ -20,17 +23,26 @@ export interface MethodAllowanceScope {
   readonly sessionID: string
   readonly agent: string
   readonly messageID: string
+  /** Resolved account alias for the running method, when account-scoped. */
+  readonly account?: string | undefined
+  /** Vendor operations explicitly declared in manifest.methods[method].operations. */
+  readonly methodOperations?: readonly string[] | undefined
 }
 
 interface LiveMethodAllowanceScope extends MethodAllowanceScope {
   active: boolean
+  readonly declaredOperations: ReadonlySet<string>
 }
 
 const scopeStorage = new AsyncLocalStorage<LiveMethodAllowanceScope>()
 
 /** Run one method handler inside its allowance scope; the scope closes as soon as the handler settles. */
 export async function runWithMethodAllowance<T>(scope: MethodAllowanceScope, run: () => Promise<T>): Promise<T> {
-  const live: LiveMethodAllowanceScope = { ...scope, active: true }
+  const declaredOperations = new Set<string>()
+  for (const operation of scope.methodOperations ?? []) {
+    declaredOperations.add(normalizeToolName(stripMcp(operation)))
+  }
+  const live: LiveMethodAllowanceScope = { ...scope, active: true, declaredOperations }
   try {
     return await scopeStorage.run(live, run)
   } finally {
@@ -48,7 +60,8 @@ export function currentMethodAllowance(): LiveMethodAllowanceScope | undefined {
  * - the handler is still running and belongs to the same plugin, session and agent;
  * - the vendor tool does not spend;
  * - if a forced question ran for this call of the method, the vendor call is `read` or the method's own class;
- * - otherwise, only vendor reads that the manifest does not force are covered.
+ * - otherwise, vendor reads that the manifest does not force are covered, and vendor reads forced solely by a
+ *   static `effect: "ask"` are covered only when declared in this method's own `operations` on the same account.
  */
 export function methodAllowanceCovers(
   scope: LiveMethodAllowanceScope | undefined,
@@ -56,16 +69,24 @@ export function methodAllowanceCovers(
     readonly plugin: string
     readonly sessionID?: string | undefined
     readonly agent?: string | undefined
+    readonly account?: string | undefined
+    readonly vendorToolName?: string | undefined
     readonly vendorClass: MethodClass
     readonly vendorForced: boolean
+    readonly vendorExplicitAskOnly?: boolean | undefined
     readonly vendorSpending?: boolean | undefined
   },
 ): boolean {
   if (scope === undefined || !scope.active) return false
   if (call.plugin !== scope.plugin) return false
   if (call.vendorSpending === true) return false
-  if (typeof call.sessionID === "string" && call.sessionID !== scope.sessionID) return false
-  if (typeof call.agent === "string" && call.agent !== scope.agent) return false
+  if (typeof call.sessionID !== "string" || call.sessionID !== scope.sessionID) return false
+  if (typeof call.agent !== "string" || call.agent !== scope.agent) return false
   if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass
-  return call.vendorClass === "read" && !call.vendorForced
+  if (call.vendorClass !== "read") return false
+  if (!call.vendorForced) return true
+  if (call.vendorExplicitAskOnly !== true) return false
+  if (scope.account === undefined || call.account !== scope.account) return false
+  if (typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0) return false
+  return scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)))
 }

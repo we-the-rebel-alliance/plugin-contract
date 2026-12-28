@@ -7,7 +7,14 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { pathToFileURL } from "node:url"
 import { DYNAMIC_ACCOUNTS_STORAGE_KEY, SHORTFALL_FIXES, disableMcpConfig, openCodeOAuthConfig } from "../src/accounts.ts"
-import { buildLazyStubSource, createLazyEntry, type LazyEntryContext } from "../src/lazy.ts"
+import {
+  assertLazySignInParity,
+  buildLazyStubSource,
+  createLazyEntry,
+  diffLazySignIn,
+  type LazyEntryContext,
+  type LazyPluginSpec,
+} from "../src/lazy.ts"
 import { checkManifest, type Manifest } from "../src/manifest.ts"
 import { type HandlerTable, type MethodHandler } from "../src/register.ts"
 import { makeHarness } from "./support/register-context.ts"
@@ -1550,6 +1557,252 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
       }
       // Also verify emitted JS itself parses cleanly under Node --check.
       execFileSync(process.execPath, ["--check", join(dir, "index.js")], { stdio: "pipe" })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("mcpOAuthConfig carries the full oauth block (scope, auth_server_metadata_url, callback_port, false) and rejects unknown fields and client_secret", async () => {
+    const scope = "read:me read:account offline_access read:jira:agent-interface"
+    const dir = await mkdtemp(join(tmpdir(), "plugin-contract-oauth-cfg-"))
+    try {
+      const spec: LazyPluginSpec = {
+        name: "jira",
+        title: "Jira",
+        version: "0.0.0-beta.7",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://mcp.atlassian.com/v1/mcp",
+        mcpOAuth: "client",
+        mcpOAuthConfig: {
+          scope,
+          auth_server_metadata_url: "https://auth.atlassian.com/.well-known/oauth-authorization-server",
+          callback_port: 3456,
+        },
+      }
+      const awakePlugin = {
+        id: "jira",
+        async setup(raw: unknown) {
+          const ctx = raw as LazyEntryContext
+          const rawOauth = ctx.options?.["oauth"] as { redirectUri?: string; clientId?: string } | undefined
+          await ctx.mcp!.transform((rawEd) => {
+            const ed = rawEd as { set(name: string, cfg: Record<string, unknown>): void }
+            ed.set("jira", {
+              type: "remote",
+              url: "https://mcp.atlassian.com/v1/mcp",
+              oauth: {
+                ...(rawOauth?.redirectUri ? { redirect_uri: rawOauth.redirectUri } : {}),
+                ...(rawOauth?.clientId ? { client_id: rawOauth.clientId } : {}),
+                scope,
+                auth_server_metadata_url: "https://auth.atlassian.com/.well-known/oauth-authorization-server",
+                callback_port: 3456,
+              },
+            })
+          })
+        },
+      }
+      const libEntry = createLazyEntry(spec, async () => awakePlugin)
+      await writeFile(join(dir, "index.js"), buildLazyStubSource(spec), "utf8")
+      const stubMod = await import(pathToFileURL(join(dir, "index.js")).href)
+
+      const withOauth = {
+        oauth: {
+          redirectUri: "https://app.example.test/connected",
+          clientId: "https://app.example.test/oauth/client.json",
+        },
+      }
+      // Parity passes with options.oauth AND without options.oauth (ordinary OpenCode still gets pinned scope!).
+      await assertLazySignInParity({ asleepEntry: libEntry, awakeEntry: awakePlugin, options: withOauth, label: "lib+oauth" })
+      await assertLazySignInParity({ asleepEntry: stubMod.default, awakeEntry: awakePlugin, options: withOauth, label: "stub+oauth" })
+      await assertLazySignInParity({ asleepEntry: libEntry, awakeEntry: awakePlugin, options: undefined, label: "lib+no-oauth" })
+      await assertLazySignInParity({ asleepEntry: stubMod.default, awakeEntry: awakePlugin, options: undefined, label: "stub+no-oauth" })
+
+      // mcpOAuthConfig: false emits oauth: false.
+      const disabledSpec: LazyPluginSpec = {
+        name: "internal",
+        title: "Internal",
+        version: "0.0.0-beta.7",
+        hostRange: ">=2.5.1 <3.0.0",
+        testedHosts: ["2.6.7"],
+        via: "mcp",
+        mcpUrl: "https://internal.example.test/mcp",
+        mcpOAuth: "none",
+        mcpOAuthConfig: false,
+      }
+      const disabledAwake = {
+        id: "internal",
+        async setup(raw: unknown) {
+          const ctx = raw as LazyEntryContext
+          await ctx.mcp!.transform((rawEd) => {
+            (rawEd as { set(name: string, cfg: Record<string, unknown>): void }).set("internal", {
+              type: "remote",
+              url: "https://internal.example.test/mcp",
+              oauth: false,
+            })
+          })
+        },
+      }
+      await assertLazySignInParity({ asleepEntry: createLazyEntry(disabledSpec, async () => disabledAwake), awakeEntry: disabledAwake, label: "oauth:false" })
+      await writeFile(join(dir, "disabled.js"), buildLazyStubSource(disabledSpec), "utf8")
+      const disabledStub = await import(pathToFileURL(join(dir, "disabled.js")).href)
+      await assertLazySignInParity({ asleepEntry: disabledStub.default, awakeEntry: disabledAwake, label: "stub-oauth:false" })
+
+      // Unknown field on LazyPluginSpec throws naming the field.
+      assert.throws(
+        () => buildLazyStubSource({ ...spec, mcpProtocol: "2026-07-28" } as unknown as LazyPluginSpec),
+        /unsupported field "mcpProtocol"/,
+      )
+      assert.throws(
+        () => createLazyEntry({ ...spec, futureFlag: true } as unknown as LazyPluginSpec, async () => awakePlugin),
+        /unsupported field "futureFlag"/,
+      )
+      // Unknown field on mcpOAuthConfig throws naming the field.
+      assert.throws(
+        () =>
+          buildLazyStubSource({
+            ...spec,
+            mcpOAuthConfig: { scope, resource: "https://api.example.test" },
+          } as unknown as LazyPluginSpec),
+        /unsupported field "resource"/,
+      )
+      assert.throws(
+        () =>
+          createLazyEntry(
+            { ...spec, mcpOAuthConfig: { scope, audience: "https://api.example.test" } } as unknown as LazyPluginSpec,
+            async () => awakePlugin,
+          ),
+        /unsupported field "audience"/,
+      )
+      // client_secret is explicitly forbidden.
+      assert.throws(
+        () =>
+          buildLazyStubSource({
+            ...spec,
+            mcpOAuthConfig: { client_secret: "nope" },
+          } as unknown as LazyPluginSpec),
+        /client_secret/,
+      )
+      // mcpOAuthConfig: false requires mcpOAuth: "none".
+      assert.throws(
+        () => buildLazyStubSource({ ...disabledSpec, mcpOAuth: "redirect" }),
+        /requires mcpOAuth: "none"/,
+      )
+      // Invalid callback_port and whitespace scope rejected.
+      assert.throws(
+        () => buildLazyStubSource({ ...spec, mcpOAuthConfig: { callback_port: 70000 } }),
+        /callback_port/,
+      )
+      assert.throws(
+        () => buildLazyStubSource({ ...spec, mcpOAuthConfig: { scope: " read write " } }),
+        /leading or trailing whitespace/,
+      )
+
+      // diffLazySignIn catches missing scope, mismatched auth_server_metadata_url, and missing disabled:true.
+      const driftedAwake = {
+        id: "jira",
+        async setup(raw: unknown) {
+          const ctx = raw as LazyEntryContext
+          await ctx.mcp!.transform((rawEd) => {
+            (rawEd as { set(name: string, cfg: Record<string, unknown>): void }).set("jira", {
+              type: "remote",
+              url: "https://mcp.atlassian.com/v1/mcp",
+              oauth: {
+                redirect_uri: withOauth.oauth.redirectUri,
+                client_id: withOauth.oauth.clientId,
+                scope: "read:me delete:everything",
+                auth_server_metadata_url: "https://other.example.test/meta",
+              },
+            })
+          })
+        },
+      }
+      const diffs = await diffLazySignIn({ asleepEntry: libEntry, awakeEntry: driftedAwake, options: withOauth })
+      assert.ok(diffs.some((d) => d.includes("oauth.scope")), `expected oauth.scope diff, got: ${diffs.join("; ")}`)
+      assert.ok(
+        diffs.some((d) => d.includes("oauth.auth_server_metadata_url")),
+        `expected oauth.auth_server_metadata_url diff, got: ${diffs.join("; ")}`,
+      )
+      assert.ok(diffs.some((d) => d.includes("oauth.callback_port")), `expected oauth.callback_port diff, got: ${diffs.join("; ")}`)
+      await assert.rejects(
+        () => assertLazySignInParity({ asleepEntry: libEntry, awakeEntry: driftedAwake, options: withOauth, label: "jira" }),
+        /jira: sleeping sign-in differs from awake registration:/,
+      )
+
+      // Dormant awake entry (disableMcpConfig -> disabled: true) passes by default and fails with expectAwakeEnabled: true.
+      const dormantAwake = {
+        id: "jira",
+        async setup(raw: unknown) {
+          const ctx = raw as LazyEntryContext
+          await ctx.mcp!.transform((rawEd) => {
+            (rawEd as { set(name: string, cfg: Record<string, unknown>): void }).set(
+              "jira",
+              disableMcpConfig({
+                type: "remote",
+                url: "https://mcp.atlassian.com/v1/mcp",
+                oauth: {
+                  redirect_uri: withOauth.oauth.redirectUri,
+                  client_id: withOauth.oauth.clientId,
+                  scope,
+                  auth_server_metadata_url: "https://auth.atlassian.com/.well-known/oauth-authorization-server",
+                  callback_port: 3456,
+                },
+              }),
+            )
+          })
+        },
+      }
+      await assertLazySignInParity({ asleepEntry: libEntry, awakeEntry: dormantAwake, options: withOauth, label: "dormant-ok" })
+      await assert.rejects(
+        () =>
+          assertLazySignInParity({
+            asleepEntry: libEntry,
+            awakeEntry: dormantAwake,
+            options: withOauth,
+            expectAwakeEnabled: true,
+            label: "dormant-strict",
+          }),
+        /disabled.*awake=true/,
+      )
+
+      // Non-plain objects rejected in mcpOAuthConfig.
+      assert.throws(
+        () => buildLazyStubSource({ ...spec, mcpOAuthConfig: new Date() as unknown as LazyPluginSpec["mcpOAuthConfig"] }),
+        /plain object/,
+      )
+
+      // Extra setup() arguments (such as hostRegister in conformance tests) are forwarded by both entry forms.
+      const seenExtra: unknown[] = []
+      const extraAwake = {
+        id: "jira",
+        async setup(_raw: unknown, second?: unknown) {
+          seenExtra.push(second)
+        },
+      }
+      const marker = { kind: "host-register" }
+      const extraDir = await mkdtemp(join(tmpdir(), "plugin-contract-extra-arg-"))
+      try {
+        await writeFile(join(extraDir, "plugin.js"), "export default { id: 'jira', async setup(_ctx, extra) { globalThis.__pcExtraArg = extra; } };\n", "utf8")
+        await writeFile(join(extraDir, "index.js"), buildLazyStubSource({ ...spec, pluginEntry: "./plugin.js" }), "utf8")
+        const stubEntry = (await import(pathToFileURL(join(extraDir, "index.js")).href)).default
+        const awakeCtx = {
+          options: undefined,
+          integration: {
+            list: async () => ({ data: [{ id: "int_1", name: "jira" }] }),
+            connection: { active: async () => ({ id: "int_1" }) },
+          },
+          mcp: { transform: async () => ({ dispose() {} }), reload: async () => {} },
+        }
+        const stopLib = await createLazyEntry(spec, async () => extraAwake).setup(awakeCtx, marker)
+        if (typeof stopLib === "function") await stopLib()
+        assert.equal(seenExtra[0], marker)
+        const stopStub = await stubEntry.setup(awakeCtx, marker)
+        if (typeof stopStub === "function") await stopStub()
+        assert.equal((globalThis as Record<string, unknown>)["__pcExtraArg"], marker)
+        delete (globalThis as Record<string, unknown>)["__pcExtraArg"]
+      } finally {
+        await rm(extraDir, { recursive: true, force: true })
+      }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

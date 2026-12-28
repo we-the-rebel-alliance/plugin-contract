@@ -185,6 +185,47 @@ export interface OAuthClientRegistrationRequest {
 }
 
 const DEFAULT_DCR_TIMEOUT_MS = 10_000
+const MAX_DCR_RESPONSE_BYTES = 1_048_576
+const UTF8_ENCODER = new TextEncoder()
+
+async function readResponseTextBounded(res: Response, label: string, next: string): Promise<string> {
+  if (res.body === null) {
+    const text = await res.text()
+    if (UTF8_ENCODER.encode(text).byteLength > MAX_DCR_RESPONSE_BYTES) {
+      throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_BYTES} bytes. Next step: ${next}`)
+    }
+    return text
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ""
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > MAX_DCR_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_BYTES} bytes. Next step: ${next}`)
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+    text += decoder.decode()
+    return text
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+async function readJsonResponse(res: Response, label: string, next: string): Promise<unknown> {
+  const text = await readResponseTextBounded(res, label, next)
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new Error(`UNAVAILABLE: ${label} response was not valid JSON. Next step: ${next}`)
+  }
+}
 
 function combineTimeoutSignal(signal: AbortSignal | undefined): AbortSignal {
   const timeout = AbortSignal.timeout(DEFAULT_DCR_TIMEOUT_MS)
@@ -214,7 +255,7 @@ function matchesStoredRegistration(
   if (!isPlainObject(raw)) return false
   return (
     typeof raw["clientId"] === "string" &&
-    raw["clientId"].length > 0 &&
+    raw["clientId"].trim().length > 0 &&
     raw["registrationEndpoint"] === expected.registrationEndpoint &&
     raw["clientMetadataUrl"] === expected.clientMetadataUrl &&
     raw["redirectUri"] === expected.redirectUri
@@ -247,18 +288,23 @@ export async function registerOAuthClientFromMetadata(request: OAuthClientRegist
   const key = request.storageKey ?? `oauth.dcr.v1:${request.registrationEndpoint}`
   const existing = await request.storage.get(key)
   if (matchesStoredRegistration(existing, { registrationEndpoint: request.registrationEndpoint, clientMetadataUrl, redirectUri })) {
-    return { client_id: existing.clientId, redirect_uri: redirectUri }
+    return { client_id: existing.clientId.trim(), redirect_uri: redirectUri }
   }
 
   const fetchImpl = request.fetch ?? globalThis.fetch
   const metaRes = await fetchImpl(clientMetadataUrl, {
     headers: { accept: "application/json" },
+    redirect: "error",
     signal: combineTimeoutSignal(request.signal),
   })
   if (!metaRes.ok) {
     throw new Error(`UNAVAILABLE: could not fetch OAuth client metadata document (HTTP ${metaRes.status}). Next step: verify options.oauth.clientId is reachable and returns JSON.`)
   }
-  const metaBody = await metaRes.json()
+  const metaBody = await readJsonResponse(
+    metaRes,
+    "OAuth client metadata document",
+    "verify options.oauth.clientId returns valid JSON.",
+  )
   if (!isPlainObject(metaBody)) {
     throw new Error("INPUT_INVALID: OAuth client metadata document must be a JSON object. Next step: return a valid metadata document from options.oauth.clientId.")
   }
@@ -282,12 +328,17 @@ export async function registerOAuthClientFromMetadata(request: OAuthClientRegist
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify(registrationBody),
+    redirect: "error",
     signal: combineTimeoutSignal(request.signal),
   })
   if (!regRes.ok) {
     throw new Error(`UNAVAILABLE: OAuth dynamic client registration failed (HTTP ${regRes.status}). Next step: check the service's registration endpoint and redirect URI policy.`)
   }
-  const regData = await regRes.json()
+  const regData = await readJsonResponse(
+    regRes,
+    "OAuth dynamic client registration",
+    "check the authorization server's RFC 7591 response.",
+  )
   if (!isPlainObject(regData) || typeof regData["client_id"] !== "string" || regData["client_id"].trim().length === 0) {
     throw new Error("UNAVAILABLE: OAuth dynamic client registration response omitted client_id. Next step: check the authorization server's RFC 7591 response.")
   }
