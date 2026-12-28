@@ -13,6 +13,12 @@ export declare const DEFAULT_CONNECTOR_TOKEN_SYMBOL: "opencode.plugin.connectorT
 export declare const CONNECTOR_TOKEN_URL_ENV: "OPENCODE_CONNECTOR_TOKEN_URL";
 /** Host-neutral environment variable carrying an optional short-lived engine token for the connector broker. */
 export declare const CONNECTOR_TOKEN_AUTH_ENV: "OPENCODE_CONNECTOR_TOKEN_AUTH";
+/** The host-neutral `globalThis` symbol name a managed host bridge registers read proxy calls under. */
+export declare const DEFAULT_SERVICE_READ_SYMBOL: "opencode.plugin.serviceRead";
+/** Host-neutral environment variable naming a local host read proxy HTTP endpoint. */
+export declare const SERVICE_READ_URL_ENV: "OPENCODE_SERVICE_READ_URL";
+/** Host-neutral environment variable carrying an optional short-lived engine token for the local read proxy. */
+export declare const SERVICE_READ_AUTH_ENV: "OPENCODE_SERVICE_READ_AUTH";
 /** Error codes `resourceToken` returns in `CODE: What happened. Next step: What to do.` form. */
 export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "RATE_LIMITED" | "UNAVAILABLE";
 /** Which backend supplied the token. */
@@ -307,3 +313,96 @@ export interface AccountCredentialValue {
  * Returns `undefined` when the profile declares no hosted workspace credential.
  */
 export declare function resolveCredential(profile: AccountProfile, env?: Readonly<Record<string, string | undefined>>): Checked<AccountCredentialValue | undefined>;
+/** Error codes `serviceRead` returns in `CODE: What happened. Next step: What to do.` form. */
+export type ServiceReadCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "RATE_LIMITED" | "UNAVAILABLE";
+/** Success value returned by `serviceRead(service, method, options)`. */
+export interface ServiceReadValue {
+    readonly ok: true;
+    readonly status: number;
+    readonly body: unknown;
+    readonly contentType?: string | undefined;
+    readonly credentialID?: string | undefined;
+    readonly credentialRevision?: string | undefined;
+    readonly omittedCount?: number | undefined;
+    readonly retryAfterSeconds?: number | undefined;
+    readonly rateLimit?: unknown;
+    readonly scopes?: string | undefined;
+}
+/** Refusal returned by `serviceRead(service, method, options)`. */
+export interface ServiceReadRefusal {
+    readonly ok: false;
+    readonly code: ServiceReadCode;
+    readonly status?: number | undefined;
+    readonly retryAfterSeconds?: number | undefined;
+    readonly what: string;
+    readonly next: string;
+    readonly message: string;
+}
+/** Result of `serviceRead(service, method, options)`. Never throws for refusals or transport errors. */
+export type ServiceReadResult = ServiceReadValue | ServiceReadRefusal;
+/** Strict host-neutral request payload passed to a `serviceRead` host bridge or endpoint. */
+export interface ServiceReadRequest {
+    readonly service: string;
+    readonly method: string;
+    readonly params?: Readonly<Record<string, string>> | undefined;
+    readonly account?: string | undefined;
+    readonly sessionID?: string | undefined;
+    readonly timeoutMs?: number | undefined;
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+}
+/** Shape a host-injected `globalThis` `serviceRead` bridge implements. */
+export interface HostServiceReadBridge {
+    serviceRead?(request: ServiceReadRequest): Promise<unknown>;
+}
+/** Per-call overrides accepted by `serviceRead`, `ServiceReadAccessor`, or bound helpers. */
+export interface ServiceReadCallOptions {
+    readonly params?: Readonly<Record<string, string>> | undefined;
+    readonly account?: string | undefined;
+    readonly sessionID?: string | undefined;
+    readonly timeoutMs?: number | undefined;
+    readonly traceparent?: string | undefined;
+    readonly tracestate?: string | undefined;
+    readonly signal?: AbortSignal | undefined;
+}
+/** Options for `serviceRead(service, method, options)` and `createServiceReadAccessor(defaults)`. */
+export interface ServiceReadOptions extends ServiceReadCallOptions {
+    /** Plugin options from `ctx.options` (reads `serviceReadEndpoint` and `serviceReadAccessor`). */
+    readonly options?: Readonly<Record<string, unknown>> | undefined;
+    /** Explicit host-neutral read proxy HTTP endpoint URL (overrides `options.serviceReadEndpoint` and `OPENCODE_SERVICE_READ_URL`). */
+    readonly endpoint?: string | undefined;
+    /** Optional local bearer token for the host read proxy endpoint (overrides `OPENCODE_SERVICE_READ_AUTH`). */
+    readonly brokerToken?: string | undefined;
+    /** Explicit `globalThis` symbol name for a host-injected neutral bridge (defaults to `DEFAULT_SERVICE_READ_SYMBOL`). */
+    readonly accessorSymbol?: string | undefined;
+    /** Custom `fetch` implementation for tests or embedded proxies. */
+    readonly fetch?: typeof fetch | undefined;
+    /** Environment variables map (defaults to `process.env`). */
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+}
+/** Reusable bound accessor created by `createServiceReadAccessor`. */
+export interface ServiceReadAccessor {
+    read(service: string, method: string, callOptions?: ServiceReadCallOptions): Promise<ServiceReadResult>;
+}
+/**
+ * Return true when an optional host-side `serviceRead` endpoint or bridge is configured.
+ *
+ * When absent, a plugin keeps its existing path. Once present, any refusal or failure from
+ * `serviceRead` is final and must not fall back to raw credentials.
+ */
+export declare function hasServiceRead(options?: ServiceReadOptions): boolean;
+/**
+ * Perform a host-proxied read for an unnarrowable connector without placing the raw token in the engine process.
+ *
+ * The request payload is strictly vendor-neutral (`service`, `method`, optional `params`, `account`, `sessionID`,
+ * `timeoutMs`, `traceparent`, `tracestate`) and never includes `orgId`, URLs, headers, or HTTP verbs.
+ *
+ * Until OpenCode tells the host which plugin is calling, every plugin on the same host can ask for the host's
+ * allow-listed read methods. That is still strictly narrower than obtaining the full connector token.
+ *
+ * Call `hasServiceRead(options)` before choosing a fallback path: once a host `serviceRead` endpoint or bridge
+ * is configured, any refusal or failure returned here is final and must not fall back to raw credentials.
+ */
+export declare function serviceRead(service: string, method: string, options?: ServiceReadOptions): Promise<ServiceReadResult>;
+/** Create a reusable `serviceRead` accessor bound to setup-time defaults. */
+export declare function createServiceReadAccessor(defaults?: ServiceReadOptions): ServiceReadAccessor;

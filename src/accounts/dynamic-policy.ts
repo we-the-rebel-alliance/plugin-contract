@@ -48,6 +48,11 @@ const FORBIDDEN_SCHEMA_KEYWORDS = [
   "$ref",
   "$defs",
   "definitions",
+  "$dynamicRef",
+  "$dynamicAnchor",
+  "$recursiveRef",
+  "$recursiveAnchor",
+  "dependencies",
   "allOf",
   "anyOf",
   "oneOf",
@@ -59,11 +64,37 @@ const FORBIDDEN_SCHEMA_KEYWORDS = [
 ] as const
 
 const RESERVED_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"])
+const FORBIDDEN_IDENTIFIER_FORMATS: ReadonlySet<string> = new Set([
+  "uri",
+  "uri-reference",
+  "iri",
+  "iri-reference",
+  "url",
+  "hostname",
+  "idn-hostname",
+  "ipv4",
+  "ipv6",
+  "uri-template",
+])
+const URL_PATTERN_PROBES = [
+  "https://example.invalid/client.json",
+  "https://attacker.example/client.json",
+  "http://127.0.0.1:8080/client.json",
+  "ftp://example.invalid/file",
+  "file:///etc/passwd",
+  "http:foo",
+  "127.0.0.1:8080",
+  "[::1]:8080",
+] as const
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
 const ENV_TEMPLATE_RE = /\{env:|\$\{/i
 const IDENTIFIER_BAD_RE = /[/\\?#@\s]/
+const BRACKETED_IPV6_RE = /^\[[0-9a-fA-F:.]+(?:%[A-Za-z0-9_.-]+)?\](?::\d{1,5})?$/
+const BARE_IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?$/
+const BARE_IPV6_RE = /^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*:[0-9a-fA-F:.]*$/
+const TRAILING_PORT_RE = /:\d{1,5}$/
 const SCOPE_BAD_RE = /[/\\?#@\s]|^[a-z][a-z0-9+.-]*:\/\//i
 const MAX_IDENTIFIER_LEN = 256
 const MAX_SCOPE_LEN = 256
@@ -114,13 +145,67 @@ function schemaStringDefault(manifest: Manifest, key: string): string | undefine
   return undefined
 }
 
+function schemaStringArrayDefault(manifest: Manifest, key: string): readonly string[] | undefined {
+  const staticSchema = staticProfileSchemaOf(manifest)
+  if (isPlain(staticSchema) && isPlain(staticSchema["properties"])) {
+    const field = staticSchema["properties"][key]
+    if (isPlain(field) && Array.isArray(field["default"]) && field["default"].every((item) => typeof item === "string")) {
+      return [...(field["default"] as string[])]
+    }
+  }
+  const topProps = manifest.options["properties"]
+  if (isPlain(topProps)) {
+    const topField = topProps[key]
+    if (isPlain(topField) && Array.isArray(topField["default"]) && topField["default"].every((item) => typeof item === "string")) {
+      return [...(topField["default"] as string[])]
+    }
+  }
+  return undefined
+}
+
+function schemaFeaturesDefault(manifest: Manifest): readonly string[] | Readonly<Record<string, boolean>> | undefined {
+  const pick = (field: unknown): readonly string[] | Readonly<Record<string, boolean>> | undefined => {
+    if (!isPlain(field)) return undefined
+    const def = field["default"]
+    if (Array.isArray(def) && def.every((item) => typeof item === "string")) return [...def]
+    if (isPlain(def)) {
+      const out: Record<string, boolean> = {}
+      for (const [k, v] of Object.entries(def)) {
+        if (RESERVED_KEYS.has(k)) continue
+        if (typeof v === "boolean") out[k] = v
+      }
+      return out
+    }
+    return undefined
+  }
+  const staticSchema = staticProfileSchemaOf(manifest)
+  if (isPlain(staticSchema) && isPlain(staticSchema["properties"])) {
+    const fromStatic = pick(staticSchema["properties"]["features"])
+    if (fromStatic !== undefined) return fromStatic
+  }
+  const topProps = manifest.options["properties"]
+  if (isPlain(topProps)) {
+    return pick(topProps["features"])
+  }
+  return undefined
+}
+
+function isAddressLiteral(value: string): boolean {
+  return (
+    BRACKETED_IPV6_RE.test(value) ||
+    BARE_IPV4_RE.test(value) ||
+    BARE_IPV6_RE.test(value) ||
+    TRAILING_PORT_RE.test(value)
+  )
+}
+
 function identifierProblem(value: unknown, where: string): string | undefined {
   if (typeof value !== "string") return `${where}: must be a string identifier`
   if (value.trim().length === 0) return `${where}: must not be empty`
   if (value.length > MAX_IDENTIFIER_LEN) return `${where}: must be at most ${MAX_IDENTIFIER_LEN} characters`
   if (CONTROL_CHARS.test(value)) return `${where}: must not contain control characters`
   if (ENV_TEMPLATE_RE.test(value)) return `${where}: must not reference an environment variable`
-  if (URL_SCHEME_RE.test(value) || value.includes("://") || IDENTIFIER_BAD_RE.test(value)) {
+  if (URL_SCHEME_RE.test(value) || value.includes("://") || IDENTIFIER_BAD_RE.test(value) || isAddressLiteral(value)) {
     return `${where}: must be a plain identifier, not a URL, host, path or address`
   }
   return undefined
@@ -131,7 +216,7 @@ function enumValueProblem(value: unknown, where: string): string | undefined {
   if (value.trim().length === 0) return `${where}: must not be empty`
   if (CONTROL_CHARS.test(value)) return `${where}: must not contain control characters`
   if (ENV_TEMPLATE_RE.test(value)) return `${where}: must not reference an environment variable`
-  if (value.includes("://") || value.includes("/") || value.includes("\\")) {
+  if (URL_SCHEME_RE.test(value) || value.includes("://") || value.includes("/") || value.includes("\\")) {
     return `${where}: must be a fixed option name, not a URL or path`
   }
   return undefined
@@ -147,9 +232,50 @@ function scopeValueProblem(value: unknown, where: string): string | undefined {
   return undefined
 }
 
-function baseEnabledFeatures(context: DynamicAccountPolicyContext | undefined): ReadonlySet<string> | undefined {
-  const raw = context?.baseAccount?.profile?.["features"] ?? context?.options?.["features"]
-  if (Array.isArray(raw) && raw.every((item) => typeof item === "string")) {
+function effectiveBaseAccessValues(
+  manifest: Manifest,
+  context: DynamicAccountPolicyContext | undefined,
+): { readonly effective: string | undefined; readonly ceiling: readonly string[] } {
+  const fromAccount = context?.baseAccount?.profile?.["access"]
+  const fromOptions = context?.options?.["access"]
+  const acctStr = typeof fromAccount === "string" ? fromAccount : undefined
+  const optsStr = typeof fromOptions === "string" ? fromOptions : undefined
+  if (acctStr !== undefined && optsStr !== undefined) {
+    if (acctStr === optsStr) return { effective: acctStr, ceiling: [acctStr] }
+    const acctRank = ACCESS_RANK.get(acctStr)
+    const optsRank = ACCESS_RANK.get(optsStr)
+    if (acctRank !== undefined && optsRank !== undefined) {
+      const stricter = acctRank <= optsRank ? acctStr : optsStr
+      return { effective: stricter, ceiling: [stricter] }
+    }
+    if (optsRank !== undefined) return { effective: optsStr, ceiling: [acctStr, optsStr] }
+    if (acctRank !== undefined) return { effective: acctStr, ceiling: [acctStr, optsStr] }
+    return { effective: acctStr, ceiling: [acctStr, optsStr] }
+  }
+  const single = acctStr ?? optsStr ?? schemaStringDefault(manifest, "access")
+  return { effective: single, ceiling: single === undefined ? [] : [single] }
+}
+
+function baseRawFeatures(
+  manifest: Manifest,
+  context: DynamicAccountPolicyContext | undefined,
+): unknown {
+  const fromAccount = context?.baseAccount?.profile?.["features"]
+  if (fromAccount !== undefined) return fromAccount
+  const fromOptions = context?.options?.["features"]
+  if (fromOptions !== undefined) return fromOptions
+  return schemaFeaturesDefault(manifest)
+}
+
+function baseEnabledFeatures(
+  manifest: Manifest,
+  context: DynamicAccountPolicyContext | undefined,
+): ReadonlySet<string> | undefined {
+  const raw = baseRawFeatures(manifest, context)
+  if (raw === undefined) return undefined
+  if (Array.isArray(raw)) {
+    // Fail closed if a mixed-type invalid array is supplied directly.
+    if (!raw.every((item) => typeof item === "string")) return new Set()
     return new Set(raw)
   }
   if (isPlain(raw)) {
@@ -159,7 +285,7 @@ function baseEnabledFeatures(context: DynamicAccountPolicyContext | undefined): 
     }
     return enabled
   }
-  return undefined
+  return new Set()
 }
 
 function checkForbiddenSchemaKeywords(schema: Record<string, unknown>, at: string, problems: string[]): void {
@@ -170,12 +296,96 @@ function checkForbiddenSchemaKeywords(schema: Record<string, unknown>, at: strin
   }
 }
 
-function baseStringArray(context: DynamicAccountPolicyContext | undefined, key: string): readonly string[] | undefined {
+function baseStringArray(
+  manifest: Manifest,
+  context: DynamicAccountPolicyContext | undefined,
+  key: string,
+): readonly string[] | undefined {
   const fromAccount = context?.baseAccount?.profile?.[key]
-  if (Array.isArray(fromAccount) && fromAccount.every((item) => typeof item === "string")) return fromAccount
+  if (fromAccount !== undefined) {
+    return Array.isArray(fromAccount) && fromAccount.every((item) => typeof item === "string") ? fromAccount : []
+  }
   const fromOptions = context?.options?.[key]
-  if (Array.isArray(fromOptions) && fromOptions.every((item) => typeof item === "string")) return fromOptions
+  if (fromOptions !== undefined) {
+    return Array.isArray(fromOptions) && fromOptions.every((item) => typeof item === "string") ? fromOptions : []
+  }
+  return schemaStringArrayDefault(manifest, key)
+}
+
+function cloneFeaturesForSchema(
+  raw: unknown,
+  fieldSchema: unknown,
+): readonly string[] | Readonly<Record<string, boolean>> | undefined {
+  const wantType = isPlain(fieldSchema) ? fieldSchema["type"] : undefined
+  if (Array.isArray(raw)) {
+    if (!raw.every((item) => typeof item === "string")) return undefined
+    const items = raw as string[]
+    if (wantType === "object") {
+      const out: Record<string, boolean> = {}
+      for (const item of items) {
+        if (!RESERVED_KEYS.has(item)) out[item] = true
+      }
+      return out
+    }
+    return [...items]
+  }
+  if (isPlain(raw)) {
+    if (wantType === "array") {
+      return Object.entries(raw)
+        .filter(([k, v]) => !RESERVED_KEYS.has(k) && v === true)
+        .map(([k]) => k)
+    }
+    const out: Record<string, boolean> = {}
+    for (const [k, v] of Object.entries(raw)) {
+      if (RESERVED_KEYS.has(k)) continue
+      if (typeof v === "boolean") out[k] = v
+    }
+    return out
+  }
   return undefined
+}
+
+/**
+ * Copy omitted rights fields (`access`, `features`, `scopes`) from the first configured account
+ * (falling back to global `options` or static schema defaults, never a plugin's broader dynamic default)
+ * onto a dynamically added account profile. Only sets fields declared by the effective profile schema.
+ */
+export function inheritDynamicAccountRights(
+  manifest: Manifest,
+  profile: Readonly<Record<string, unknown>> | undefined,
+  context?: DynamicAccountPolicyContext,
+): Readonly<Record<string, unknown>> | undefined {
+  const schema = profileSchemaOf(manifest)
+  const props = isPlain(schema) && isPlain(schema["properties"]) ? (schema["properties"] as Record<string, unknown>) : undefined
+  if (props === undefined) return profile
+
+  const next: Record<string, unknown> = profile === undefined ? {} : { ...profile }
+  let changed = false
+
+  if (Object.hasOwn(props, "access") && (!Object.hasOwn(next, "access") || next["access"] === undefined)) {
+    const { effective } = effectiveBaseAccessValues(manifest, context)
+    if (effective !== undefined) {
+      next["access"] = effective
+      changed = true
+    }
+  }
+  if (Object.hasOwn(props, "features") && (!Object.hasOwn(next, "features") || next["features"] === undefined)) {
+    const cloned = cloneFeaturesForSchema(baseRawFeatures(manifest, context), props["features"])
+    if (cloned !== undefined) {
+      next["features"] = cloned
+      changed = true
+    }
+  }
+  if (Object.hasOwn(props, "scopes") && (!Object.hasOwn(next, "scopes") || next["scopes"] === undefined)) {
+    const baseScopes = baseStringArray(manifest, context, "scopes")
+    if (baseScopes !== undefined) {
+      next["scopes"] = [...baseScopes]
+      changed = true
+    }
+  }
+
+  if (profile === undefined) return changed ? next : undefined
+  return changed ? next : profile
 }
 
 /**
@@ -229,7 +439,7 @@ export function dynamicAccountProfileProblems(
       continue
     }
     if (key === "features") {
-      const allowedFeatures = baseEnabledFeatures(context)
+      const allowedFeatures = baseEnabledFeatures(manifest, context)
       if (Array.isArray(value)) {
         if (value.length > MAX_LIST_ITEMS) {
           problems.push(`${prefix}.features: must contain at most ${MAX_LIST_ITEMS} items`)
@@ -288,7 +498,7 @@ export function dynamicAccountProfileProblems(
         const issue = scopeValueProblem(value[i], `${prefix}.scopes[${i}]`)
         if (issue !== undefined) problems.push(issue)
       }
-      const baseScopes = baseStringArray(context, "scopes")
+      const baseScopes = baseStringArray(manifest, context, "scopes")
       if (baseScopes !== undefined) {
         const allowed = new Set(baseScopes)
         for (const item of value) {
@@ -300,26 +510,21 @@ export function dynamicAccountProfileProblems(
     }
   }
 
-  // Enforce rights ceiling on `access` relative to the first account (or plugin default).
+  // Enforce rights ceiling on `access` relative to the first account / global options (stricter wins) or static default.
   const requestedAccess = profile["access"]
   if (typeof requestedAccess === "string") {
-    const fromAccount = context?.baseAccount?.profile?.["access"]
-    const fromOptions = context?.options?.["access"]
-    const baseAccess =
-      typeof fromAccount === "string"
-        ? fromAccount
-        : typeof fromOptions === "string"
-          ? fromOptions
-          : schemaStringDefault(manifest, "access")
-    if (baseAccess !== undefined) {
+    const { ceiling } = effectiveBaseAccessValues(manifest, context)
+    for (const baseAccess of ceiling) {
       const requestedRank = ACCESS_RANK.get(requestedAccess)
       const baseRank = ACCESS_RANK.get(baseAccess)
       if (requestedRank !== undefined && baseRank !== undefined) {
         if (requestedRank > baseRank) {
           problems.push(`${prefix}.access: "${requestedAccess}" exceeds the rights of the first account ("${baseAccess}")`)
+          break
         }
       } else if (requestedAccess !== baseAccess) {
         problems.push(`${prefix}.access: "${requestedAccess}" exceeds the rights of the first account ("${baseAccess}")`)
+        break
       }
     }
   }
@@ -369,6 +574,9 @@ export function dynamicAccountProfileSchemaProblems(manifest: Manifest): string[
     }
     checkForbiddenSchemaKeywords(fieldSchema, at, problems)
     if (key === "oauth") {
+      if (fieldSchema["type"] !== "object") {
+        problems.push(`${at}.type: must be "object"`)
+      }
       if (fieldSchema["additionalProperties"] !== false) {
         problems.push(`${at}.additionalProperties: must be false`)
       }
@@ -389,18 +597,47 @@ export function dynamicAccountProfileSchemaProblems(manifest: Manifest): string[
       continue
     }
     if (ENUM_REQUIRED_FIELDS.has(key)) {
+      if (fieldSchema["type"] !== "string") {
+        problems.push(`${at}.type: must be "string"`)
+      }
+      const hasEnum = Object.hasOwn(fieldSchema, "enum")
+      const hasConst = Object.hasOwn(fieldSchema, "const")
       const enumValues = fieldSchema["enum"]
       const constValue = fieldSchema["const"]
-      if (Array.isArray(enumValues) && enumValues.length > 0 && enumValues.every((item) => typeof item === "string")) {
+      const validEnum = Array.isArray(enumValues) && enumValues.length > 0 && enumValues.every((item) => typeof item === "string")
+      const validConst = typeof constValue === "string"
+      if (hasEnum && hasConst) {
+        if (!validEnum || !validConst || !(enumValues as string[]).every((item) => item === constValue)) {
+          problems.push(`${at}: enum and const conflict on a dynamically added account profile`)
+        }
+      }
+      if (validEnum) {
         for (const item of enumValues) {
           const issue = enumValueProblem(item, `${at}.enum`)
           if (issue !== undefined) problems.push(issue)
         }
-      } else if (typeof constValue === "string") {
+      } else if (validConst) {
         const issue = enumValueProblem(constValue, `${at}.const`)
         if (issue !== undefined) problems.push(issue)
       } else {
         problems.push(`${at}: must declare a fixed string enum or const`)
+      }
+      if (Object.hasOwn(fieldSchema, "default")) {
+        const def = fieldSchema["default"]
+        if (typeof def !== "string") {
+          problems.push(`${at}.default: must be a string`)
+        } else if (validEnum && !(enumValues as string[]).includes(def)) {
+          problems.push(`${at}.default: must be one of the declared enum values`)
+        } else if (validConst && def !== constValue) {
+          problems.push(`${at}.default: must match the declared const value`)
+        } else if (key === "access" && manifest.accounts?.dynamicProfile !== undefined) {
+          const staticDef = schemaStringDefault(manifest, "access")
+          const defRank = ACCESS_RANK.get(def)
+          const staticRank = staticDef === undefined ? undefined : ACCESS_RANK.get(staticDef)
+          if (staticDef !== undefined && ((defRank !== undefined && staticRank !== undefined && defRank > staticRank) || ((defRank === undefined || staticRank === undefined) && def !== staticDef))) {
+            problems.push(`${at}.default: "${def}" exceeds the static default "${staticDef}"`)
+          }
+        }
       }
       continue
     }
@@ -421,10 +658,24 @@ export function dynamicAccountProfileSchemaProblems(manifest: Manifest): string[
         const items = fieldSchema["items"]
         if (!isPlain(items) || items["type"] !== "string") {
           problems.push(`${at}.items: must declare string items`)
-        } else if (Array.isArray(items["enum"])) {
-          for (const item of items["enum"]) {
-            const issue = identifierProblem(item, `${at}.items.enum`)
-            if (issue !== undefined) problems.push(issue)
+        } else {
+          checkForbiddenSchemaKeywords(items, `${at}.items`, problems)
+          if (Array.isArray(items["enum"])) {
+            for (const item of items["enum"]) {
+              const issue = identifierProblem(item, `${at}.items.enum`)
+              if (issue !== undefined) problems.push(issue)
+            }
+          }
+        }
+        if (Object.hasOwn(fieldSchema, "default")) {
+          const def = fieldSchema["default"]
+          if (!Array.isArray(def)) {
+            problems.push(`${at}.default: must be an array of feature names`)
+          } else {
+            for (let i = 0; i < def.length; i += 1) {
+              const issue = identifierProblem(def[i], `${at}.default[${i}]`)
+              if (issue !== undefined) problems.push(issue)
+            }
           }
         }
       } else if (fieldSchema["type"] === "object") {
@@ -434,8 +685,35 @@ export function dynamicAccountProfileSchemaProblems(manifest: Manifest): string[
         const fProps = fieldSchema["properties"]
         if (isPlain(fProps)) {
           for (const [fKey, fSchema] of Object.entries(fProps)) {
+            const fAt = `${at}.properties.${fKey}`
+            if (RESERVED_KEYS.has(fKey)) {
+              problems.push(`${fAt}: is a reserved key`)
+              continue
+            }
+            const keyIssue = identifierProblem(fKey, fAt)
+            if (keyIssue !== undefined) problems.push(keyIssue)
             if (!isPlain(fSchema) || fSchema["type"] !== "boolean") {
-              problems.push(`${at}.properties.${fKey}: must have type "boolean"`)
+              problems.push(`${fAt}: must have type "boolean"`)
+            } else {
+              checkForbiddenSchemaKeywords(fSchema, fAt, problems)
+            }
+          }
+        }
+        if (Object.hasOwn(fieldSchema, "default")) {
+          const def = fieldSchema["default"]
+          if (!isPlain(def)) {
+            problems.push(`${at}.default: must be a plain object of booleans`)
+          } else {
+            for (const [fKey, fVal] of Object.entries(def)) {
+              if (RESERVED_KEYS.has(fKey)) {
+                problems.push(`${at}.default.${fKey}: is a reserved key`)
+              } else {
+                const keyIssue = identifierProblem(fKey, `${at}.default.${fKey}`)
+                if (keyIssue !== undefined) problems.push(keyIssue)
+              }
+              if (typeof fVal !== "boolean") {
+                problems.push(`${at}.default.${fKey}: must be a boolean`)
+              }
             }
           }
         }
@@ -448,10 +726,24 @@ export function dynamicAccountProfileSchemaProblems(manifest: Manifest): string[
       const items = fieldSchema["items"]
       if (fieldSchema["type"] !== "array" || !isPlain(items) || items["type"] !== "string") {
         problems.push(`${at}: must be an array of strings`)
-      } else if (Array.isArray(items["enum"])) {
-        for (const item of items["enum"]) {
-          const issue = scopeValueProblem(item, `${at}.items.enum`)
-          if (issue !== undefined) problems.push(issue)
+      } else {
+        checkForbiddenSchemaKeywords(items, `${at}.items`, problems)
+        if (Array.isArray(items["enum"])) {
+          for (const item of items["enum"]) {
+            const issue = scopeValueProblem(item, `${at}.items.enum`)
+            if (issue !== undefined) problems.push(issue)
+          }
+        }
+      }
+      if (Object.hasOwn(fieldSchema, "default")) {
+        const def = fieldSchema["default"]
+        if (!Array.isArray(def)) {
+          problems.push(`${at}.default: must be an array of scope names`)
+        } else {
+          for (let i = 0; i < def.length; i += 1) {
+            const issue = scopeValueProblem(def[i], `${at}.default[${i}]`)
+            if (issue !== undefined) problems.push(issue)
+          }
         }
       }
     }
@@ -464,9 +756,12 @@ function checkIdentifierSchema(fieldSchema: unknown, at: string, requireUrlRejec
     problems.push(`${at}: must be a JSON Schema object`)
     return
   }
+  if (fieldSchema["type"] !== "string") {
+    problems.push(`${at}.type: must be "string"`)
+  }
   const format = fieldSchema["format"]
-  if (format === "uri" || format === "uri-reference" || format === "iri" || format === "url" || format === "hostname") {
-    problems.push(`${at}.format: "${String(format)}" is not allowed on a dynamically added account profile`)
+  if (typeof format === "string" && FORBIDDEN_IDENTIFIER_FORMATS.has(format)) {
+    problems.push(`${at}.format: "${format}" is not allowed on a dynamically added account profile`)
   }
   const pattern = fieldSchema["pattern"]
   if (pattern !== undefined && typeof pattern !== "string") {
@@ -474,8 +769,9 @@ function checkIdentifierSchema(fieldSchema: unknown, at: string, requireUrlRejec
   } else if (typeof pattern === "string") {
     try {
       const re = new RegExp(pattern)
-      if (re.test("https://example.invalid/client.json") || re.test("http://127.0.0.1:8080/client.json")) {
-        problems.push(`${at}.pattern: must not match URLs`)
+      const allowsLiteralScheme = pattern.includes("://") && !pattern.startsWith("^(?!")
+      if (allowsLiteralScheme || URL_PATTERN_PROBES.some((probe) => re.test(probe))) {
+        problems.push(`${at}.pattern: must not match URLs or addresses`)
       }
     } catch {
       problems.push(`${at}.pattern: is not a valid regular expression`)
@@ -501,7 +797,7 @@ export const DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA: JsonSchema = {
     features: {
       oneOf: [
         { type: "array", maxItems: MAX_LIST_ITEMS, items: { type: "string", minLength: 1, maxLength: MAX_IDENTIFIER_LEN } },
-        { type: "object", additionalProperties: { type: "boolean" } },
+        { type: "object", maxProperties: MAX_LIST_ITEMS, additionalProperties: { type: "boolean" } },
       ],
     },
     scopes: { type: "array", maxItems: MAX_LIST_ITEMS, items: { type: "string", minLength: 1, maxLength: MAX_SCOPE_LEN } },

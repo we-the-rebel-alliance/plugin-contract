@@ -42,6 +42,15 @@ export const CONNECTOR_TOKEN_URL_ENV = "OPENCODE_CONNECTOR_TOKEN_URL" as const
 /** Host-neutral environment variable carrying an optional short-lived engine token for the connector broker. */
 export const CONNECTOR_TOKEN_AUTH_ENV = "OPENCODE_CONNECTOR_TOKEN_AUTH" as const
 
+/** The host-neutral `globalThis` symbol name a managed host bridge registers read proxy calls under. */
+export const DEFAULT_SERVICE_READ_SYMBOL = "opencode.plugin.serviceRead" as const
+
+/** Host-neutral environment variable naming a local host read proxy HTTP endpoint. */
+export const SERVICE_READ_URL_ENV = "OPENCODE_SERVICE_READ_URL" as const
+
+/** Host-neutral environment variable carrying an optional short-lived engine token for the local read proxy. */
+export const SERVICE_READ_AUTH_ENV = "OPENCODE_SERVICE_READ_AUTH" as const
+
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_ERROR_TEXT = 200
 const CONNECTOR_KIND = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -50,6 +59,32 @@ const PROJECT_ID = /^prj_[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 const plain = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
+
+const strictPlain = (value: unknown): value is Record<string, unknown> => {
+  if (!plain(value) || value instanceof Error) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function sameOriginBrokerToken(
+  env: Readonly<Record<string, string | undefined>>,
+  urlEnvKey: string,
+  authEnvKey: string,
+  targetUrl: URL,
+  explicitBrokerToken: string | undefined,
+  isExplicitOverride: boolean,
+): string | undefined {
+  const direct = nonEmptyString(explicitBrokerToken)
+  if (direct !== undefined) return direct
+  if (!isExplicitOverride) return nonEmptyString(env[authEnvKey])
+  const envEndpoint = nonEmptyString(env[urlEnvKey])
+  if (envEndpoint === undefined) return undefined
+  try {
+    return new URL(envEndpoint).origin === targetUrl.origin ? nonEmptyString(env[authEnvKey]) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** Error codes `resourceToken` returns in `CODE: What happened. Next step: What to do.` form. */
 export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "RATE_LIMITED" | "UNAVAILABLE"
@@ -980,12 +1015,35 @@ function readConnectorBridge(name: string): CallableConnectorBridge | undefined 
   }
 }
 
+function endpointErrorDetail(body: unknown): string {
+  if (plain(body)) {
+    const err = safeDetail(body["error"])
+    const msg = safeDetail(body["message"])
+    if (err !== "" && msg !== "" && !msg.toLowerCase().includes(err.toLowerCase())) {
+      return safeDetail(`${err}: ${msg}`)
+    }
+    if (msg !== "") return msg
+    if (err !== "") return err
+    return safeDetail(body["what"])
+  }
+  return safeDetail(body)
+}
+
 function classifyConnectorError(error: unknown, kind: string, structuredDetail = "", structuredNext = ""): ConnectorTokenResult {
   const status = plain(error) && typeof error["status"] === "number" ? error["status"] : undefined
   const codeField = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : undefined
   const upperCode = codeField?.toUpperCase()
   const lowerCode = codeField?.toLowerCase()
-  const rawDetail = structuredDetail !== "" ? structuredDetail : safeDetail(error)
+  const notConfiguredWhat =
+    upperCode === "NOT_CONFIGURED" && strictPlain(error) && structuredDetail === ""
+      ? safeDetail(
+          nonEmptyString(error["what"]) ??
+            nonEmptyString(error["message"]) ??
+            nonEmptyString(error["error"]),
+        )
+      : ""
+  const effectiveStructured = structuredDetail !== "" ? structuredDetail : notConfiguredWhat
+  const rawDetail = effectiveStructured !== "" ? effectiveStructured : safeDetail(error)
   const lower = rawDetail.toLowerCase()
   const isDeniedCode =
     upperCode === "PERMISSION_DENIED" ||
@@ -1033,8 +1091,8 @@ function classifyConnectorError(error: unknown, kind: string, structuredDetail =
                                           : lower.includes("rate_limited") || lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("overloaded") || /(?:status|http)\s*[:=]?\s*429\b|\b429\s+too\s+many\s+requests\b/.test(lower)
                                             ? "RATE_LIMITED"
                                             : "NEEDS_SIGN_IN"
-  // Echo only explicit structured ok: false details; never echo arbitrary thrown bridge error text (mirrors resolveFromBridge).
-  const safeWhat = structuredDetail
+  // Echo only explicit structured ok: false details (or NOT_CONFIGURED what); never echo arbitrary thrown bridge error text.
+  const safeWhat = effectiveStructured
   switch (prefix) {
     case "RATE_LIMITED":
       return fail(
@@ -1074,6 +1132,7 @@ async function resolveConnectorFromEndpoint(
   kind: string,
   account: string,
   options: ConnectorTokenOptions,
+  isExplicitOverride = false,
 ): Promise<ConnectorTokenResult> {
   let url: URL
   try {
@@ -1095,7 +1154,14 @@ async function resolveConnectorFromEndpoint(
       : AbortSignal.any([options.signal, timeoutController.signal])
 
   const env = options.env ?? process.env
-  const brokerToken = options.brokerToken ?? nonEmptyString(env[CONNECTOR_TOKEN_AUTH_ENV])
+  const brokerToken = sameOriginBrokerToken(
+    env,
+    CONNECTOR_TOKEN_URL_ENV,
+    CONNECTOR_TOKEN_AUTH_ENV,
+    url,
+    options.brokerToken,
+    isExplicitOverride,
+  )
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json",
@@ -1110,6 +1176,7 @@ async function resolveConnectorFromEndpoint(
       headers,
       body: JSON.stringify({
         kind,
+        account,
         ...(options.orgId === undefined ? {} : { orgId: options.orgId }),
         ...(scope === undefined ? {} : { scope }),
         ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
@@ -1128,10 +1195,24 @@ async function resolveConnectorFromEndpoint(
       }
     }
     if (response.status === 401) {
+      if (
+        plain(body) &&
+        typeof body["code"] === "string" &&
+        body["code"].trim().toUpperCase() === "NOT_CONFIGURED"
+      ) {
+        const detail = safeDetail(body["what"] ?? body["message"] ?? body["error"])
+        if (detail !== "") {
+          return fail(
+            "NEEDS_SIGN_IN",
+            detail,
+            safeDetail(body["next"]) || `Ask your workspace administrator to configure ${kind}, then try again.`,
+          )
+        }
+      }
       return fail("NEEDS_SIGN_IN", `the host could not authenticate the connector request for ${kind}`, `Authorize ${kind} in your workspace connector settings, then try again.`)
     }
     if (response.status === 403) {
-      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      const detail = endpointErrorDetail(body)
       return fail(
         "PERMISSION_DENIED",
         detail === "" ? `the host denied a connector token for ${kind}` : `the host denied a connector token for ${kind}: ${detail}`,
@@ -1139,7 +1220,7 @@ async function resolveConnectorFromEndpoint(
       )
     }
     if (response.status === 400 || response.status === 422) {
-      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      const detail = endpointErrorDetail(body)
       return fail("INPUT_INVALID", detail === "" ? `the host rejected the connector token request for ${kind}` : detail, "Check the connector kind and requested scopes.")
     }
     if (response.status === 429) {
@@ -1150,7 +1231,7 @@ async function resolveConnectorFromEndpoint(
       )
     }
     if (response.status < 200 || response.status >= 300) {
-      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      const detail = endpointErrorDetail(body)
       return fail(
         "UNAVAILABLE",
         detail === "" ? `the host connector token endpoint answered ${response.status}` : `the host connector token endpoint answered ${response.status}: ${detail}`,
@@ -1248,12 +1329,12 @@ export async function connectorToken(kind: string, options: ConnectorTokenOption
   const env = options.env ?? process.env
 
   // 1. Managed host backend (neutral HTTP connector-token broker).
-  const endpoint =
+  const explicitEndpoint =
     nonEmptyString(options.endpoint) ??
-    connectorBrokerEndpoint(options.options, account) ??
-    nonEmptyString(env[CONNECTOR_TOKEN_URL_ENV])
+    connectorBrokerEndpoint(options.options, account)
+  const endpoint = explicitEndpoint ?? nonEmptyString(env[CONNECTOR_TOKEN_URL_ENV])
   if (endpoint !== undefined) {
-    return resolveConnectorFromEndpoint(endpoint, kind, account, options)
+    return resolveConnectorFromEndpoint(endpoint, kind, account, options, explicitEndpoint !== undefined)
   }
 
   // 2. Managed host backend (neutral globalThis symbol bridge).
@@ -1435,4 +1516,469 @@ export function resolveCredential(
     return { ok: true, value: { alias: profile.alias, secret, source: { kind: "pasted" } } }
   }
   return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] }
+}
+
+/** Error codes `serviceRead` returns in `CODE: What happened. Next step: What to do.` form. */
+export type ServiceReadCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "RATE_LIMITED" | "UNAVAILABLE"
+
+/** Success value returned by `serviceRead(service, method, options)`. */
+export interface ServiceReadValue {
+  readonly ok: true
+  readonly status: number
+  readonly body: unknown
+  readonly contentType?: string | undefined
+  readonly credentialID?: string | undefined
+  readonly credentialRevision?: string | undefined
+  readonly omittedCount?: number | undefined
+  readonly retryAfterSeconds?: number | undefined
+  readonly rateLimit?: unknown
+  readonly scopes?: string | undefined
+}
+
+/** Refusal returned by `serviceRead(service, method, options)`. */
+export interface ServiceReadRefusal {
+  readonly ok: false
+  readonly code: ServiceReadCode
+  readonly status?: number | undefined
+  readonly retryAfterSeconds?: number | undefined
+  readonly what: string
+  readonly next: string
+  readonly message: string
+}
+
+/** Result of `serviceRead(service, method, options)`. Never throws for refusals or transport errors. */
+export type ServiceReadResult = ServiceReadValue | ServiceReadRefusal
+
+/** Strict host-neutral request payload passed to a `serviceRead` host bridge or endpoint. */
+export interface ServiceReadRequest {
+  readonly service: string
+  readonly method: string
+  readonly params?: Readonly<Record<string, string>> | undefined
+  readonly account?: string | undefined
+  readonly sessionID?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly traceparent?: string | undefined
+  readonly tracestate?: string | undefined
+}
+
+/** Shape a host-injected `globalThis` `serviceRead` bridge implements. */
+export interface HostServiceReadBridge {
+  serviceRead?(request: ServiceReadRequest): Promise<unknown>
+}
+
+/** Per-call overrides accepted by `serviceRead`, `ServiceReadAccessor`, or bound helpers. */
+export interface ServiceReadCallOptions {
+  readonly params?: Readonly<Record<string, string>> | undefined
+  readonly account?: string | undefined
+  readonly sessionID?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly traceparent?: string | undefined
+  readonly tracestate?: string | undefined
+  readonly signal?: AbortSignal | undefined
+}
+
+/** Options for `serviceRead(service, method, options)` and `createServiceReadAccessor(defaults)`. */
+export interface ServiceReadOptions extends ServiceReadCallOptions {
+  /** Plugin options from `ctx.options` (reads `serviceReadEndpoint` and `serviceReadAccessor`). */
+  readonly options?: Readonly<Record<string, unknown>> | undefined
+  /** Explicit host-neutral read proxy HTTP endpoint URL (overrides `options.serviceReadEndpoint` and `OPENCODE_SERVICE_READ_URL`). */
+  readonly endpoint?: string | undefined
+  /** Optional local bearer token for the host read proxy endpoint (overrides `OPENCODE_SERVICE_READ_AUTH`). */
+  readonly brokerToken?: string | undefined
+  /** Explicit `globalThis` symbol name for a host-injected neutral bridge (defaults to `DEFAULT_SERVICE_READ_SYMBOL`). */
+  readonly accessorSymbol?: string | undefined
+  /** Custom `fetch` implementation for tests or embedded proxies. */
+  readonly fetch?: typeof fetch | undefined
+  /** Environment variables map (defaults to `process.env`). */
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+}
+
+/** Reusable bound accessor created by `createServiceReadAccessor`. */
+export interface ServiceReadAccessor {
+  read(service: string, method: string, callOptions?: ServiceReadCallOptions): Promise<ServiceReadResult>
+}
+
+type CallableServiceReadBridge = HostServiceReadBridge | ((request: ServiceReadRequest) => Promise<unknown>)
+
+const SERVICE_READ_METHOD_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const SERVICE_READ_MAX_TIMEOUT_MS = 15_000
+const SERVICE_READ_DEFAULT_TIMEOUT_MS = 15_000
+const SERVICE_READ_MAX_PARAM_COUNT = 16
+const SERVICE_READ_MAX_PARAM_KEY = 64
+const SERVICE_READ_MAX_PARAM_VALUE = 1024
+const SERVICE_READ_MAX_RETRY_AFTER = 300
+const SERVICE_READ_RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
+function serviceReadFail(
+  code: ServiceReadCode,
+  what: string,
+  next: string,
+  extra?: { readonly status?: number | undefined; readonly retryAfterSeconds?: number | undefined },
+): ServiceReadRefusal {
+  const cleanWhat = what.replace(/[.\s]+$/u, "")
+  return {
+    ok: false,
+    code,
+    ...(extra?.status === undefined ? {} : { status: extra.status }),
+    ...(extra?.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: extra.retryAfterSeconds }),
+    what: cleanWhat,
+    next,
+    message: `${code}: ${cleanWhat}. Next step: ${next}`,
+  }
+}
+
+function clampRetryAfter(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return Math.min(SERVICE_READ_MAX_RETRY_AFTER, Math.max(1, Math.ceil(raw)))
+  }
+  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    const parsed = Number.parseInt(raw.trim(), 10)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(SERVICE_READ_MAX_RETRY_AFTER, Math.max(1, parsed))
+    }
+  }
+  return undefined
+}
+
+function readServiceReadBridge(symbolName: string): CallableServiceReadBridge | undefined {
+  try {
+    const found = (globalThis as Record<PropertyKey, unknown>)[Symbol.for(symbolName)]
+    if (typeof found === "function") return found as (request: ServiceReadRequest) => Promise<unknown>
+    if (plain(found) && typeof found["serviceRead"] === "function") {
+      return found as unknown as HostServiceReadBridge
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+function serviceReadExplicitEndpointOf(options: ServiceReadOptions, account: string): string | undefined {
+  return (
+    nonEmptyString(options.endpoint) ??
+    optionValue(options.options, account, "serviceReadEndpoint")
+  )
+}
+
+function serviceReadEndpointOf(options: ServiceReadOptions, account: string): string | undefined {
+  const env = options.env ?? process.env
+  return serviceReadExplicitEndpointOf(options, account) ?? nonEmptyString(env[SERVICE_READ_URL_ENV])
+}
+
+function serviceReadSymbolOf(options: ServiceReadOptions, account: string): string | undefined {
+  return nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "serviceReadAccessor")
+}
+
+/**
+ * Return true when an optional host-side `serviceRead` endpoint or bridge is configured.
+ *
+ * When absent, a plugin keeps its existing path. Once present, any refusal or failure from
+ * `serviceRead` is final and must not fall back to raw credentials.
+ */
+export function hasServiceRead(options: ServiceReadOptions = {}): boolean {
+  const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS
+  if (serviceReadEndpointOf(options, account) !== undefined) return true
+  const configuredSymbol = serviceReadSymbolOf(options, account)
+  if (configuredSymbol !== undefined) return true
+  if (readServiceReadBridge(DEFAULT_SERVICE_READ_SYMBOL) !== undefined) return true
+  const shared = readServiceReadBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL)
+  return shared !== undefined && typeof shared !== "function" && typeof shared.serviceRead === "function"
+}
+
+function parseServiceReadParams(raw: unknown): { readonly ok: true; readonly value: Record<string, string> | undefined } | ServiceReadRefusal {
+  if (raw === undefined) return { ok: true, value: undefined }
+  if (!strictPlain(raw)) {
+    return serviceReadFail("INPUT_INVALID", "serviceRead params must be a plain object of string values", "Pass a flat map of string parameters.")
+  }
+  const entries = Object.entries(raw)
+  if (entries.length > SERVICE_READ_MAX_PARAM_COUNT) {
+    return serviceReadFail(
+      "INPUT_INVALID",
+      `serviceRead accepts at most ${SERVICE_READ_MAX_PARAM_COUNT} parameters`,
+      "Remove unused parameters and try again.",
+    )
+  }
+  for (const ownKey of Object.getOwnPropertyNames(raw)) {
+    if (SERVICE_READ_RESERVED_KEYS.has(ownKey)) {
+      return serviceReadFail("INPUT_INVALID", "serviceRead parameter key is not valid", "Use short plain parameter names.")
+    }
+  }
+  const clean: Record<string, string> = {}
+  for (const [key, value] of entries) {
+    if (SERVICE_READ_RESERVED_KEYS.has(key) || key.length === 0 || key.length > SERVICE_READ_MAX_PARAM_KEY) {
+      return serviceReadFail("INPUT_INVALID", "serviceRead parameter key is not valid", "Use short plain parameter names.")
+    }
+    if (typeof value !== "string" || value.length > SERVICE_READ_MAX_PARAM_VALUE) {
+      return serviceReadFail("INPUT_INVALID", `serviceRead parameter "${key}" must be a bounded string`, "Pass string parameter values within the limit.")
+    }
+    clean[key] = value
+  }
+  return { ok: true, value: clean }
+}
+
+function classifyServiceReadCode(rawCode: unknown, status: number | undefined): ServiceReadCode {
+  const upper = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : undefined
+  if (upper === "PERMISSION_DENIED" || upper === "FORBIDDEN" || upper === "ACCESS_DENIED" || status === 403 || status === 404) {
+    return "PERMISSION_DENIED"
+  }
+  if (upper === "INPUT_INVALID" || upper === "INVALID_REQUEST" || status === 400 || status === 422) {
+    return "INPUT_INVALID"
+  }
+  if (upper === "NEEDS_SIGN_IN" || status === 401) {
+    return "NEEDS_SIGN_IN"
+  }
+  if (upper === "RATE_LIMITED" || upper === "OVERLOADED" || status === 429) {
+    return "RATE_LIMITED"
+  }
+  if (upper === "UNAVAILABLE" || (status !== undefined && status >= 500)) {
+    return "UNAVAILABLE"
+  }
+  return "UNAVAILABLE"
+}
+
+function parseServiceReadPayload(
+  payload: unknown,
+  service: string,
+  method: string,
+  fallbackStatus?: number,
+  fallbackRetryAfter?: number,
+): ServiceReadResult {
+  if (plain(payload) && payload["ok"] === true && typeof payload["status"] === "number" && Object.hasOwn(payload, "body")) {
+    const retryAfterSeconds = clampRetryAfter(payload["retryAfterSeconds"]) ?? fallbackRetryAfter
+    return {
+      ok: true,
+      status: payload["status"],
+      body: payload["body"],
+      ...(typeof payload["contentType"] === "string" ? { contentType: payload["contentType"] } : {}),
+      ...(typeof payload["credentialID"] === "string" ? { credentialID: payload["credentialID"] } : {}),
+      ...(typeof payload["credentialRevision"] === "string" ? { credentialRevision: payload["credentialRevision"] } : {}),
+      ...(typeof payload["omittedCount"] === "number" && Number.isFinite(payload["omittedCount"]) && payload["omittedCount"] >= 0
+        ? { omittedCount: Math.trunc(payload["omittedCount"]) }
+        : {}),
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+      ...(Object.hasOwn(payload, "rateLimit") && payload["rateLimit"] !== undefined ? { rateLimit: payload["rateLimit"] } : {}),
+      ...(typeof payload["scopes"] === "string" ? { scopes: payload["scopes"] } : {}),
+    }
+  }
+  if (plain(payload) && payload["ok"] === false) {
+    const status = typeof payload["status"] === "number" ? payload["status"] : fallbackStatus
+    const code = classifyServiceReadCode(payload["code"], status)
+    const retryAfterSeconds = clampRetryAfter(payload["retryAfterSeconds"]) ?? fallbackRetryAfter
+    const what =
+      safeDetail(payload["what"] ?? payload["message"] ?? payload["error"]) ||
+      `host read proxy refused ${service}.${method}`
+    const next =
+      safeDetail(payload["next"]) ||
+      (code === "RATE_LIMITED"
+        ? "Retry after retryAfterSeconds."
+        : code === "PERMISSION_DENIED"
+          ? "Check the service read policy and allowed operations."
+          : code === "NEEDS_SIGN_IN"
+            ? `Authorize ${service} in your workspace connector settings, then try again.`
+            : code === "INPUT_INVALID"
+              ? "Check the service, method and parameters."
+              : "Check the host read proxy and try again.")
+    return serviceReadFail(code, what, next, { status, retryAfterSeconds })
+  }
+  if (fallbackStatus !== undefined && (fallbackStatus < 200 || fallbackStatus >= 300)) {
+    const code = classifyServiceReadCode(undefined, fallbackStatus)
+    const detail = endpointErrorDetail(payload)
+    return serviceReadFail(
+      code,
+      detail === "" ? `host read proxy answered ${fallbackStatus} for ${service}.${method}` : detail,
+      code === "RATE_LIMITED" ? "Retry after retryAfterSeconds." : "Check the host read proxy and try again.",
+      { status: fallbackStatus, retryAfterSeconds: fallbackRetryAfter },
+    )
+  }
+  return serviceReadFail(
+    "UNAVAILABLE",
+    `host read proxy returned an invalid response for ${service}.${method}`,
+    "Check the host read proxy response format and try again.",
+    { status: fallbackStatus },
+  )
+}
+
+async function callServiceReadEndpoint(
+  endpoint: string,
+  request: ServiceReadRequest,
+  options: ServiceReadOptions,
+  isExplicitOverride = false,
+): Promise<ServiceReadResult> {
+  let url: URL
+  try {
+    url = new URL(endpoint)
+  } catch {
+    return serviceReadFail("UNAVAILABLE", "the host read proxy endpoint is not a valid URL", "Configure a valid http:// or https:// read proxy URL.")
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return serviceReadFail("UNAVAILABLE", `the host read proxy endpoint uses unsupported scheme ${url.protocol}`, "Use http:// or https:// for the read proxy endpoint.")
+  }
+  const fetchImpl = options.fetch ?? globalThis.fetch
+  const timeoutMs = request.timeoutMs ?? SERVICE_READ_DEFAULT_TIMEOUT_MS
+  const timeoutController = new AbortController()
+  const timer = setTimeout(() => timeoutController.abort(new Error("timeout")), timeoutMs)
+  const signal =
+    options.signal === undefined
+      ? timeoutController.signal
+      : AbortSignal.any([options.signal, timeoutController.signal])
+  const env = options.env ?? process.env
+  const brokerToken = sameOriginBrokerToken(
+    env,
+    SERVICE_READ_URL_ENV,
+    SERVICE_READ_AUTH_ENV,
+    url,
+    options.brokerToken,
+    isExplicitOverride,
+  )
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "application/json",
+    ...traceHeaders(options),
+  }
+  if (brokerToken !== undefined) headers["authorization"] = `Bearer ${brokerToken}`
+  try {
+    const response = await fetchImpl(url.toString(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(request),
+      redirect: "error",
+      signal,
+    })
+    const retryAfterHeader = clampRetryAfter(response.headers.get("retry-after") ?? undefined)
+    const text = await response.text().catch(() => "")
+    let body: unknown = undefined
+    if (text.trim() !== "") {
+      try {
+        body = JSON.parse(text) as unknown
+      } catch {
+        body = text
+      }
+    }
+    return parseServiceReadPayload(body, request.service, request.method, response.status, retryAfterHeader)
+  } catch (error) {
+    if (options.signal?.aborted) {
+      return serviceReadFail("UNAVAILABLE", `the serviceRead request for ${request.service}.${request.method} was cancelled`, "Try again.")
+    }
+    const detail = safeDetail(error)
+    return serviceReadFail(
+      "UNAVAILABLE",
+      detail === "" ? "the host read proxy endpoint could not be reached" : `the host read proxy endpoint could not be reached: ${detail}`,
+      "Check that the host read proxy is running, then try again.",
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function callServiceReadBridge(
+  bridge: CallableServiceReadBridge,
+  request: ServiceReadRequest,
+): Promise<ServiceReadResult> {
+  try {
+    const raw = typeof bridge === "function" ? await bridge(request) : await bridge.serviceRead?.(request)
+    return parseServiceReadPayload(raw, request.service, request.method)
+  } catch (error) {
+    const status = plain(error) && typeof error["status"] === "number" ? error["status"] : undefined
+    const rawCode = plain(error) ? error["code"] : undefined
+    const retryAfterSeconds = plain(error) ? clampRetryAfter(error["retryAfterSeconds"]) : undefined
+    const code = classifyServiceReadCode(rawCode, status)
+    return serviceReadFail(
+      code,
+      `host read proxy call failed for ${request.service}.${request.method}`,
+      code === "RATE_LIMITED" ? "Retry after retryAfterSeconds." : "Check the host read proxy and try again.",
+      { status, retryAfterSeconds },
+    )
+  }
+}
+
+/**
+ * Perform a host-proxied read for an unnarrowable connector without placing the raw token in the engine process.
+ *
+ * The request payload is strictly vendor-neutral (`service`, `method`, optional `params`, `account`, `sessionID`,
+ * `timeoutMs`, `traceparent`, `tracestate`) and never includes `orgId`, URLs, headers, or HTTP verbs.
+ *
+ * Until OpenCode tells the host which plugin is calling, every plugin on the same host can ask for the host's
+ * allow-listed read methods. That is still strictly narrower than obtaining the full connector token.
+ *
+ * Call `hasServiceRead(options)` before choosing a fallback path: once a host `serviceRead` endpoint or bridge
+ * is configured, any refusal or failure returned here is final and must not fall back to raw credentials.
+ */
+export async function serviceRead(
+  service: string,
+  method: string,
+  options: ServiceReadOptions = {},
+): Promise<ServiceReadResult> {
+  if (typeof service !== "string" || !CONNECTOR_KIND.test(service)) {
+    return serviceReadFail("INPUT_INVALID", `service ${JSON.stringify(service)} is not valid`, "Pass a lowercase service identifier.")
+  }
+  if (typeof method !== "string" || !SERVICE_READ_METHOD_RE.test(method) || method.includes("..")) {
+    return serviceReadFail("INPUT_INVALID", `method ${JSON.stringify(method)} is not valid`, "Pass an allow-listed read method name.")
+  }
+  const account = options.account === undefined ? DEFAULT_ALIAS : nonEmptyString(options.account)
+  if (account === undefined || !isAlias(account)) {
+    return serviceReadFail("INPUT_INVALID", `account ${JSON.stringify(options.account)} is not valid`, "Pass a lowercase account alias such as default or work.")
+  }
+  const checkedParams = parseServiceReadParams(options.params)
+  if (!checkedParams.ok) return checkedParams
+  const timeoutMs =
+    options.timeoutMs === undefined
+      ? undefined
+      : Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? Math.min(SERVICE_READ_MAX_TIMEOUT_MS, Math.max(1, Math.trunc(options.timeoutMs)))
+        : SERVICE_READ_DEFAULT_TIMEOUT_MS
+  const request: ServiceReadRequest = {
+    service,
+    method,
+    ...(checkedParams.value === undefined ? {} : { params: checkedParams.value }),
+    ...(options.account === undefined ? {} : { account }),
+    ...(options.sessionID === undefined ? {} : { sessionID: options.sessionID }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(options.traceparent === undefined ? {} : { traceparent: options.traceparent }),
+    ...(options.tracestate === undefined ? {} : { tracestate: options.tracestate }),
+  }
+
+  // 1. Managed host HTTP read proxy.
+  const explicitEndpoint = serviceReadExplicitEndpointOf(options, account)
+  const env = options.env ?? process.env
+  const endpoint = explicitEndpoint ?? nonEmptyString(env[SERVICE_READ_URL_ENV])
+  if (endpoint !== undefined) {
+    return callServiceReadEndpoint(endpoint, request, options, explicitEndpoint !== undefined)
+  }
+
+  // 2. Managed host neutral globalThis symbol bridge.
+  const configuredSymbol = serviceReadSymbolOf(options, account)
+  if (configuredSymbol !== undefined) {
+    const bridge = readServiceReadBridge(configuredSymbol)
+    if (bridge === undefined) {
+      return serviceReadFail(
+        "UNAVAILABLE",
+        `the configured host serviceRead accessor is unavailable for ${service}`,
+        "Check that the host registered its serviceRead bridge, then try again.",
+      )
+    }
+    return callServiceReadBridge(bridge, request)
+  }
+  const defaultBridge = readServiceReadBridge(DEFAULT_SERVICE_READ_SYMBOL)
+  if (defaultBridge !== undefined) {
+    return callServiceReadBridge(defaultBridge, request)
+  }
+  const sharedBridge = readServiceReadBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL)
+  if (sharedBridge !== undefined && typeof sharedBridge !== "function" && typeof sharedBridge.serviceRead === "function") {
+    return callServiceReadBridge(sharedBridge, request)
+  }
+
+  return serviceReadFail(
+    "UNAVAILABLE",
+    `no host serviceRead capability is configured for ${service}`,
+    "Configure a host serviceRead endpoint or bridge before calling serviceRead.",
+  )
+}
+
+/** Create a reusable `serviceRead` accessor bound to setup-time defaults. */
+export function createServiceReadAccessor(defaults: ServiceReadOptions = {}): ServiceReadAccessor {
+  return {
+    read(service, method, callOptions = {}) {
+      return serviceRead(service, method, { ...defaults, ...callOptions })
+    },
+  }
 }

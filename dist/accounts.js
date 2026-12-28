@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.1. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.2. Built by scripts/build.mjs; do not edit.
 import {
   ACCOUNTS_ADD_SCHEMA,
   ACCOUNTS_REMOVE_SCHEMA,
@@ -25,6 +25,7 @@ import {
   dynamicAccountProfileSchemaProblems,
   hasAccount,
   hasConnectedAccount,
+  inheritDynamicAccountRights,
   loadDynamicAccounts,
   localIdentity,
   oauthClientOptions,
@@ -36,11 +37,11 @@ import {
   resolveActiveConnectionId,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-QXVJCGYA.js";
-import "./chunks/chunk-HE247U2X.js";
-import "./chunks/chunk-O6WZOBU5.js";
-import "./chunks/chunk-S2LSFEXC.js";
-import "./chunks/chunk-5Z7WPNTT.js";
+} from "./chunks/chunk-R5QHXSH4.js";
+import "./chunks/chunk-ZV4TRQE7.js";
+import "./chunks/chunk-PTYDDJRK.js";
+import "./chunks/chunk-BRRPX3KC.js";
+import "./chunks/chunk-6RKXK4Q7.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
@@ -50,17 +51,17 @@ import {
   generateAccountAlias,
   isAlias,
   resolveCredential
-} from "./chunks/chunk-UDMMPCPN.js";
-import "./chunks/chunk-3GXA6EEI.js";
-import "./chunks/chunk-JWQ44YFG.js";
-import "./chunks/chunk-6HHIMZVK.js";
-import "./chunks/chunk-PDZJNHYP.js";
-import "./chunks/chunk-4MOQNNFW.js";
-import "./chunks/chunk-YASOASEL.js";
-import "./chunks/chunk-QOB3SVGX.js";
-import "./chunks/chunk-2ZM6CFJK.js";
-import "./chunks/chunk-UOJDHX52.js";
-import "./chunks/chunk-KFRRSU5C.js";
+} from "./chunks/chunk-7ZOCDK2U.js";
+import "./chunks/chunk-OBEHNZ3C.js";
+import "./chunks/chunk-H25V6FTX.js";
+import "./chunks/chunk-MSASKQFD.js";
+import "./chunks/chunk-2M65I7LO.js";
+import "./chunks/chunk-QHSR2CBL.js";
+import "./chunks/chunk-EFBO5MPJ.js";
+import "./chunks/chunk-JPSEEVGC.js";
+import "./chunks/chunk-RAMM3JUY.js";
+import "./chunks/chunk-TNOQAOUQ.js";
+import "./chunks/chunk-3Z6MKD2P.js";
 export {
   ACCOUNTS_ADD_SCHEMA,
   ACCOUNTS_REMOVE_SCHEMA,
@@ -93,6 +94,7 @@ export {
   generateAccountAlias,
   hasAccount,
   hasConnectedAccount,
+  inheritDynamicAccountRights,
   isAlias,
   loadDynamicAccounts,
   localIdentity,

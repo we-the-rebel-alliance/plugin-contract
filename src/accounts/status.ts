@@ -80,6 +80,8 @@ export interface AccountSignal extends AccountIdentity {
   readonly reason?: string | undefined
   /** What the account cannot do yet, and what would allow each. */
   readonly shortfalls?: readonly Shortfall[] | undefined
+  /** Declared manifest `source.id` values turned off for this account; omit when empty. */
+  readonly disabledSources?: readonly string[] | undefined
 }
 
 /** One alias as status reports it. */
@@ -90,6 +92,8 @@ export interface AccountStatus extends AccountIdentity {
   readonly reason?: string | undefined
   /** What the account cannot do yet, and what would allow each. */
   readonly shortfalls?: readonly Shortfall[] | undefined
+  /** Declared manifest `source.id` values turned off for this account; omit when empty. */
+  readonly disabledSources?: readonly string[] | undefined
 }
 
 /** The most characters a reason takes (contract §11). */
@@ -152,9 +156,24 @@ function statusOwner(owner: Owner): Owner {
   }
 }
 
+/** Clean a list of disabled source IDs: trim non-empty bounded values, deduplicate, and omit when empty. */
+function statusDisabledSources(disabled: readonly string[] | undefined): readonly string[] | undefined {
+  if (disabled === undefined || disabled.length === 0) return undefined
+  const seen = new Set<string>()
+  for (const item of disabled) {
+    if (typeof item !== "string") continue
+    const trimmed = item.trim()
+    if (trimmed.length === 0 || trimmed.length > IDENTITY_MAX) continue
+    if (/[\u0000-\u001f\u007f]/.test(trimmed)) continue
+    seen.add(trimmed)
+  }
+  return seen.size === 0 ? undefined : [...seen]
+}
+
 /** One alias's status: its state, its identity when known, its owner, and a redacted one-line reason when it is not ready. */
 export function accountStatus(alias: string, signal: AccountSignal | undefined): AccountStatus {
   if (signal === undefined) return { alias, state: "needs_sign_in", reason: "Not signed in yet." }
+  const disabledSources = statusDisabledSources(signal.disabledSources)
   return {
     alias,
     state: signal.state,
@@ -174,6 +193,7 @@ export function accountStatus(alias: string, signal: AccountSignal | undefined):
     ...(signal.owner === undefined ? {} : { owner: statusOwner(signal.owner) }),
     ...(signal.state === "ready" || signal.reason === undefined ? {} : { reason: redactReason(signal.reason) }),
     ...(signal.shortfalls === undefined || signal.shortfalls.length === 0 ? {} : { shortfalls: signal.shortfalls.map(statusShortfall) }),
+    ...(disabledSources === undefined ? {} : { disabledSources }),
   }
 }
 
@@ -341,6 +361,12 @@ export const STATUS_SCHEMA: JsonSchema = {
               required: ["what", "fix"],
               additionalProperties: false,
             },
+          },
+          disabledSources: {
+            type: "array",
+            minItems: 1,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1, maxLength: IDENTITY_MAX },
           },
         },
         required: ["alias", "state"],

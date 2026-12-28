@@ -69,6 +69,8 @@ export interface AccountSignal extends AccountIdentity {
     readonly reason?: string | undefined;
     /** What the account cannot do yet, and what would allow each. */
     readonly shortfalls?: readonly Shortfall[] | undefined;
+    /** Declared manifest `source.id` values turned off for this account; omit when empty. */
+    readonly disabledSources?: readonly string[] | undefined;
 }
 /** One alias as status reports it. */
 export interface AccountStatus extends AccountIdentity {
@@ -78,6 +80,8 @@ export interface AccountStatus extends AccountIdentity {
     readonly reason?: string | undefined;
     /** What the account cannot do yet, and what would allow each. */
     readonly shortfalls?: readonly Shortfall[] | undefined;
+    /** Declared manifest `source.id` values turned off for this account; omit when empty. */
+    readonly disabledSources?: readonly string[] | undefined;
 }
 /** The most characters a reason takes (contract §11). */
 export declare const REASON_MAX = 160;

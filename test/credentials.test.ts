@@ -1216,10 +1216,11 @@ describe("connectorToken(kind)", () => {
       assert.equal(seen[0]?.auth, "Bearer engine_auth_1")
       assert.deepEqual(seen[0]?.payload, {
         kind: "gws",
+        account: "corp",
         scope: "https://www.googleapis.com/auth/gmail.readonly",
       })
       assert.equal(Object.hasOwn(seen[0]?.payload as Record<string, unknown>, "connector"), false)
-      assert.equal(Object.hasOwn(seen[0]?.payload as Record<string, unknown>, "account"), false)
+      assert.equal(Object.hasOwn(seen[0]?.payload as Record<string, unknown>, "account"), true)
       assert.equal(Object.hasOwn(seen[0]?.payload as Record<string, unknown>, "scopes"), false)
 
       status = 401
