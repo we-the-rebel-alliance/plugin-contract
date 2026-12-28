@@ -10,7 +10,7 @@ import { jsonSchemaNumberEvaluation, VALIDATOR_STEP_LIMIT } from "../src/interna
 import { checkManifest } from "../src/manifest.ts"
 import { permissionInputSummary } from "../src/register/assertions.ts"
 import { createMcpActionAllowance, installMcpGuard, type McpPermissionEvaluation } from "../src/register/mcp-guard.ts"
-import { methodAllowanceCovers, runWithMethodAllowance } from "../src/register/method-allowance.ts"
+import { currentMethodAllowance, methodAllowanceCovers, runWithMethodAllowance } from "../src/register/method-allowance.ts"
 import { manifest } from "./support/manifest.ts"
 
 describe("bounded scans, validator limits and redaction", () => {
@@ -987,6 +987,172 @@ describe("bounded scans, validator limits and redaction", () => {
           assert.equal(lastEffect, "ask", "classifyMcpCall forced:true must still ask")
         },
       )
+    } finally {
+      await guard.dispose()
+    }
+  })
+
+  test("methodAllowanceCovers fails closed on missing sessionID, agent, or account", async () => {
+    await runWithMethodAllowance(
+      {
+        plugin: "alpha",
+        method: "events_list",
+        methodClass: "read",
+        asked: false,
+        sessionID: "s1",
+        agent: "build",
+        messageID: "m1",
+        account: undefined,
+        methodOperations: ["search_conversations"],
+      },
+      async () => {
+        const live = currentMethodAllowance()
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: undefined,
+            agent: "build",
+            account: "default",
+            vendorToolName: "search_conversations",
+            vendorClass: "read",
+            vendorForced: false,
+          }),
+          false,
+          "missing sessionID must fail closed",
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: undefined,
+            account: "default",
+            vendorToolName: "search_conversations",
+            vendorClass: "read",
+            vendorForced: false,
+          }),
+          false,
+          "missing agent must fail closed",
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "default",
+            vendorToolName: "search_conversations",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorExplicitAskOnly: true,
+          }),
+          false,
+          "missing scope.account must fail closed for effect:ask reads",
+        )
+      },
+    )
+  })
+
+  test("metered read effect:ask and classifyMcpCall returning same read class still ask", async () => {
+    const raw = manifest((value) => {
+      value.plugin.name = "spendask"
+      value.sources = [
+        {
+          id: "spendask.paid",
+          kind: "events",
+          category: "work",
+          private: true,
+          reads: "message",
+          operations: ["expensive_read"],
+          method: "events_list",
+          cost: { class: "metered", units: [{ per: "call", usd: 0.01 }] },
+        },
+      ]
+      value.events = {}
+      value.actions = []
+      value.methods = {
+        status: { class: "read", accounts: "none" },
+        probe: { class: "read", accounts: "optional" },
+        events_list: { class: "read", accounts: "optional", operations: ["expensive_read"] },
+        "mcp:expensive_read": { class: "read", accounts: "none", effect: "ask" },
+        "mcp:cls_same_read": { class: "read", accounts: "none", effect: "ask" },
+      }
+    })
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+
+    let evaluateHook: ((event: McpPermissionEvaluation) => void | Promise<void>) | undefined
+    const wrapped = new Map<string, (input: unknown, call: Record<string, unknown>) => Promise<unknown>>()
+    let lastEffect: string | undefined
+    const guard = await installMcpGuard(
+      {
+        permission: {
+          async assert(req) {
+            const event: McpPermissionEvaluation = {
+              sessionID: req.sessionID,
+              agent: req.agent,
+              action: req.action,
+              resources: req.resources,
+              effect: "allow",
+              metadata: { ...(req.metadata ?? {}) },
+              ...(req.source === undefined ? {} : { source: req.source }),
+            }
+            await evaluateHook?.(event)
+            lastEffect = event.effect
+          },
+          async hook(_name, cb) {
+            evaluateHook = cb
+            return { async dispose() {} }
+          },
+        },
+        tool: {
+          async transform(cb) {
+            const entries = ["spendask-work_expensive_read", "spendask-work_cls_same_read"].map((id) => ({
+              id,
+              options: {},
+              execute: async () => ({ ok: true }),
+            }))
+            cb({
+              list: () => entries,
+              update: (id: string, fn: (tool: (typeof entries)[number]) => void) => {
+                const entry = entries.find((item) => item.id === id)!
+                fn(entry)
+                wrapped.set(id, entry.execute as (input: unknown, call: Record<string, unknown>) => Promise<unknown>)
+              },
+            })
+            return { async dispose() {} }
+          },
+        },
+      },
+      checked.value,
+      [{ alias: "default" }, { alias: "work" }],
+      {
+        accessLevel: "all",
+        localMachine: false,
+        classifyMcpCall: (tool) => (tool === "cls_same_read" ? { class: "read" } : undefined),
+      },
+    )
+    try {
+      await runWithMethodAllowance(
+        {
+          plugin: "spendask",
+          method: "events_list",
+          methodClass: "read",
+          asked: false,
+          sessionID: "s1",
+          agent: "build",
+          messageID: "m1",
+          account: "work",
+          methodOperations: ["expensive_read"],
+        },
+        async () => {
+          lastEffect = undefined
+          await wrapped.get("spendask-work_expensive_read")!({}, { sessionID: "s1", agent: "build", messageID: "m1", id: "c1" })
+          assert.equal(lastEffect, "ask", "metered read with effect:ask must still ask inside events_list")
+        },
+      )
+      lastEffect = undefined
+      await wrapped.get("spendask-work_cls_same_read")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c2" })
+      assert.equal(lastEffect, "ask", "classifyMcpCall returning same read class must preserve effect:ask")
     } finally {
       await guard.dispose()
     }

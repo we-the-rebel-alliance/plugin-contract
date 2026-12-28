@@ -20413,13 +20413,13 @@ function methodAllowanceCovers(scope2, call) {
   if (scope2 === void 0 || !scope2.active) return false;
   if (call.plugin !== scope2.plugin) return false;
   if (call.vendorSpending === true) return false;
-  if (typeof call.sessionID === "string" && call.sessionID !== scope2.sessionID) return false;
-  if (typeof call.agent === "string" && call.agent !== scope2.agent) return false;
+  if (typeof call.sessionID !== "string" || call.sessionID !== scope2.sessionID) return false;
+  if (typeof call.agent !== "string" || call.agent !== scope2.agent) return false;
   if (scope2.asked) return call.vendorClass === "read" || call.vendorClass === scope2.methodClass;
   if (call.vendorClass !== "read") return false;
   if (!call.vendorForced) return true;
   if (call.vendorExplicitAskOnly !== true) return false;
-  if (scope2.account !== void 0 && call.account !== scope2.account) return false;
+  if (scope2.account === void 0 || call.account !== scope2.account) return false;
   if (typeof call.vendorToolName !== "string" || scope2.declaredOperations.size === 0) return false;
   return scope2.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)));
 }
@@ -21300,7 +21300,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         sessionID: call.sessionID,
         agent: call.agent,
         messageID: call.messageID,
-        account: prepared.account,
+        account: entry.item.accounts === "none" && environment.manifest.accounts !== void 0 ? void 0 : prepared.account,
         methodOperations: entry.item.operations
       },
       () => entry.handler.run(prepared.input, handlerCall)
@@ -22657,7 +22657,7 @@ function buildModel(manifest, accounts, options) {
   }
   const spendingFor = (item2, toolName) => {
     const normalized2 = normalizeToolName(toolName);
-    return item2.class !== "read" && (spendOps.has(normalized2) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation))))));
+    return spendOps.has(normalized2) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation)))));
   };
   const classifyRow = (row, toolName, action2) => {
     const normalized2 = normalizeToolName(toolName);
@@ -22731,11 +22731,11 @@ function buildModel(manifest, accounts, options) {
       const classified = classifyMcpCall(matched.toolName, input);
       if (typeof classified === "string" && METHOD_CLASSES.includes(classified)) {
         cls = classified;
-        classOverridden = true;
+        classOverridden = cls !== item2.class;
       } else if (isRecord3(classified)) {
         if (typeof classified["class"] === "string" && METHOD_CLASSES.includes(classified["class"])) {
           cls = classified["class"];
-          classOverridden = true;
+          classOverridden = cls !== item2.class;
         }
         if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"];
       }

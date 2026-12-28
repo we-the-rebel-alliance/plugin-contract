@@ -383,8 +383,7 @@ function buildModel(
   const spendingFor = (item: MethodItem, toolName: string): boolean => {
     const normalized = normalizeToolName(toolName)
     return (
-      item.class !== "read" &&
-      (spendOps.has(normalized) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))))
+      spendOps.has(normalized) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation)))))
     )
   }
 
@@ -462,11 +461,11 @@ function buildModel(
       const classified = classifyMcpCall(matched.toolName, input)
       if (typeof classified === "string" && (METHOD_CLASSES as readonly string[]).includes(classified)) {
         cls = classified as MethodClass
-        classOverridden = true
+        classOverridden = cls !== item.class
       } else if (isRecord(classified)) {
         if (typeof classified["class"] === "string" && (METHOD_CLASSES as readonly string[]).includes(classified["class"])) {
           cls = classified["class"] as MethodClass
-          classOverridden = true
+          classOverridden = cls !== item.class
         }
         if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"]
       }

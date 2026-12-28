@@ -6,7 +6,7 @@ import {
 import {
   buildLazyStubSource,
   diffLazySignIn
-} from "./chunk-5GHZFAL5.js";
+} from "./chunk-JLQTLJRO.js";
 import {
   verifyGrant
 } from "./chunk-KJQR2FT2.js";
@@ -18541,6 +18541,12 @@ function verifyGeneratedLazyStub(source) {
       return { ok: false, reason: `embedded SPEC contains unsupported key ${JSON.stringify(key)}` };
     }
   }
+  if (raw["via"] !== "mcp" && raw["via"] !== "integration") {
+    return { ok: false, reason: `embedded SPEC via must be "mcp" or "integration" (got ${JSON.stringify(raw["via"])})` };
+  }
+  if (raw["accountsRpc"] !== void 0 && typeof raw["accountsRpc"] !== "boolean") {
+    return { ok: false, reason: "embedded SPEC accountsRpc must be a boolean" };
+  }
   const { storageKey, pluginEntry, ...rest } = raw;
   if (storageKey !== void 0 && typeof storageKey !== "string") {
     return { ok: false, reason: "embedded SPEC storageKey must be a string" };
@@ -18675,10 +18681,13 @@ async function checkLazyStatus(stub, stubRel) {
       transform: async () => noopHandle
     },
     integration: {
-      register: async () => noopHandle
+      transform: async () => noopHandle
     },
     event: {
-      subscribe: async () => noopHandle
+      subscribe: () => ({
+        async *[Symbol.asyncIterator]() {
+        }
+      })
     },
     rpc: {
       register: async (_def, handlers) => {

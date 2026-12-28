@@ -80,13 +80,13 @@ export function methodAllowanceCovers(
   if (scope === undefined || !scope.active) return false
   if (call.plugin !== scope.plugin) return false
   if (call.vendorSpending === true) return false
-  if (typeof call.sessionID === "string" && call.sessionID !== scope.sessionID) return false
-  if (typeof call.agent === "string" && call.agent !== scope.agent) return false
+  if (typeof call.sessionID !== "string" || call.sessionID !== scope.sessionID) return false
+  if (typeof call.agent !== "string" || call.agent !== scope.agent) return false
   if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass
   if (call.vendorClass !== "read") return false
   if (!call.vendorForced) return true
   if (call.vendorExplicitAskOnly !== true) return false
-  if (scope.account !== undefined && call.account !== scope.account) return false
+  if (scope.account === undefined || call.account !== scope.account) return false
   if (typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0) return false
   return scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)))
 }

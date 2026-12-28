@@ -130,6 +130,12 @@ export function verifyGeneratedLazyStub(source: string): LazyStubVerification {
       return { ok: false, reason: `embedded SPEC contains unsupported key ${JSON.stringify(key)}` }
     }
   }
+  if (raw["via"] !== "mcp" && raw["via"] !== "integration") {
+    return { ok: false, reason: `embedded SPEC via must be "mcp" or "integration" (got ${JSON.stringify(raw["via"])})` }
+  }
+  if (raw["accountsRpc"] !== undefined && typeof raw["accountsRpc"] !== "boolean") {
+    return { ok: false, reason: "embedded SPEC accountsRpc must be a boolean" }
+  }
   const { storageKey, pluginEntry, ...rest } = raw
   if (storageKey !== undefined && typeof storageKey !== "string") {
     return { ok: false, reason: "embedded SPEC storageKey must be a string" }
@@ -288,10 +294,14 @@ async function checkLazyStatus(stub: LazyPluginModule, stubRel: string): Promise
       transform: async () => noopHandle,
     },
     integration: {
-      register: async () => noopHandle,
+      transform: async () => noopHandle,
     },
     event: {
-      subscribe: async () => noopHandle,
+      subscribe: () => ({
+        async *[Symbol.asyncIterator]() {
+          // Never yields while checking sleeping status.
+        },
+      }),
     },
     rpc: {
       register: async (_def: unknown, handlers: Record<string, unknown>) => {

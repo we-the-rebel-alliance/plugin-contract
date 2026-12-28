@@ -158,6 +158,26 @@ function validateMcpOAuthMode(spec) {
   }
   return spec.mcpOAuth;
 }
+var UNSAFE_SPEC_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+function assertSafeNestedObject(value, label) {
+  if (!isPlainRecord(value)) {
+    throw new Error(`${label} must be a plain object.`);
+  }
+  const check = (node, path) => {
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) check(node[i], `${path}[${i}]`);
+      return;
+    }
+    if (!isPlainRecord(node)) return;
+    for (const key of Object.keys(node)) {
+      if (UNSAFE_SPEC_KEYS.has(key)) {
+        throw new Error(`${path} does not allow key ${JSON.stringify(key)}.`);
+      }
+      check(node[key], `${path}.${key}`);
+    }
+  };
+  check(value, label);
+}
 function validateLazySpecKeys(spec) {
   if (!isPlainRecord(spec)) {
     throw new Error("LazyPluginSpec must be a plain object.");
@@ -167,6 +187,28 @@ function validateLazySpecKeys(spec) {
       throw new Error(
         `LazyPluginSpec contains unsupported field ${JSON.stringify(key)}. Add support to plugin-contract/lazy before sleeping this plugin.`
       );
+    }
+  }
+  if (spec.via !== "mcp" && spec.via !== "integration") {
+    throw new Error(`LazyPluginSpec.via must be "mcp" or "integration" (got ${JSON.stringify(spec.via)}).`);
+  }
+  if (spec.accountsRpc !== void 0 && typeof spec.accountsRpc !== "boolean") {
+    throw new Error(`LazyPluginSpec.accountsRpc must be a boolean when provided (got ${JSON.stringify(spec.accountsRpc)}).`);
+  }
+  if (spec.mcpHeaders !== void 0) {
+    assertSafeNestedObject(spec.mcpHeaders, "LazyPluginSpec.mcpHeaders");
+    for (const [k, v] of Object.entries(spec.mcpHeaders)) {
+      if (typeof v !== "string") {
+        throw new Error(`LazyPluginSpec.mcpHeaders.${k} must be a string (got ${JSON.stringify(v)}).`);
+      }
+    }
+  }
+  if (spec.integrationMethods !== void 0) {
+    if (!Array.isArray(spec.integrationMethods)) {
+      throw new Error("LazyPluginSpec.integrationMethods must be an array.");
+    }
+    for (let i = 0; i < spec.integrationMethods.length; i += 1) {
+      assertSafeNestedObject(spec.integrationMethods[i], `LazyPluginSpec.integrationMethods[${i}]`);
     }
   }
 }
@@ -329,7 +371,7 @@ function validateRelativePluginEntry(entry) {
   const reject = () => {
     throw new Error(`OPTIONS_INVALID: pluginEntry "${entry}" must be a relative "./" path without traversal, encoding, query, fragment, or URL scheme`);
   };
-  if (!entry.startsWith("./") || entry.length <= 2 || entry.startsWith(".//") || entry.includes("://") || entry.includes("\\") || // eslint-disable-next-line no-control-regex
+  if (!entry.startsWith("./") || entry.length <= 2 || entry.trim() !== entry || entry.startsWith(".//") || entry.includes("://") || entry.includes("\\") || // eslint-disable-next-line no-control-regex
   /[\x00-\x1f\x7f]/.test(entry) || entry.includes("%") || entry.includes("?") || entry.includes("#")) {
     reject();
   }

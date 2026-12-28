@@ -300,4 +300,67 @@ describe("lazy-split plugin-kit check helpers", () => {
       )
     }
   })
+
+  test("lazyStubFindings passes a valid via: integration lazy-split plugin", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pc-lazy-integ-"))
+    try {
+      await mkdir(join(dir, "dist"), { recursive: true })
+      await writeFile(join(dir, "package.json"), JSON.stringify({ name: "notes-plugin", version: "0.1.0" }), "utf8")
+      const integSpec: LazyPluginSpec = {
+        name: "notes",
+        title: "Notes",
+        version: "0.1.0",
+        hostRange: "2.6.7",
+        testedHosts: ["2.6.7"],
+        via: "integration",
+        integrationMethods: [{ id: "oauth", type: "oauth", label: "Sign in" }],
+      }
+      await writeFile(join(dir, "dist", "index.js"), buildLazyStubSource(integSpec), "utf8")
+      await writeFile(
+        join(dir, "dist", "plugin.js"),
+        `export default {
+          id: "notes",
+          async setup(ctx) {
+            await ctx.integration.transform((ed) => {
+              ed.update("notes", (item) => { item.name = "Notes"; });
+              ed.method.update({
+                integrationID: "notes",
+                method: { id: "oauth", type: "oauth", label: "Sign in" },
+                async authorize() { return { ok: true }; },
+              });
+            });
+          },
+        };
+`,
+        "utf8",
+      )
+      const findings = await lazyStubFindings(dir, "dist/plugin.js", "dist/index.js", TEST_MANIFEST)
+      assert.deepEqual(findings, [])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("verifyGeneratedLazyStub and buildLazyStubSource reject unsafe nested keys, invalid via/accountsRpc, and padded pluginEntry", () => {
+    const valid = buildLazyStubSource(BASE_SPEC)
+    const specLine = valid.split("\n").find((l) => l.startsWith("const SPEC = "))!
+    const parsed = JSON.parse(specLine.slice("const SPEC = ".length, -1)) as Record<string, unknown>
+
+    const protoHeaders = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, mcpHeaders: JSON.parse('{"__proto__":{"evil":"1"}}') })};`)
+    assert.equal(verifyGeneratedLazyStub(protoHeaders).ok, false)
+
+    const protoNested = valid.replace(
+      specLine,
+      `const SPEC = ${JSON.stringify({ ...parsed, via: "integration", integrationMethods: [JSON.parse('{"id":"oauth","nested":{"__proto__":{"evil":"1"}}}')] })};`,
+    )
+    assert.equal(verifyGeneratedLazyStub(protoNested).ok, false)
+
+    const badVia = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, via: "bogus" })};`)
+    assert.equal(verifyGeneratedLazyStub(badVia).ok, false)
+
+    const badAccountsRpc = valid.replace(specLine, `const SPEC = ${JSON.stringify({ ...parsed, accountsRpc: "false" })};`)
+    assert.equal(verifyGeneratedLazyStub(badAccountsRpc).ok, false)
+
+    assert.throws(() => buildLazyStubSource({ ...BASE_SPEC, pluginEntry: "./plugin.js " }), /pluginEntry/)
+  })
 })
