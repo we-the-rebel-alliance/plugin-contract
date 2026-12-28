@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { buildLazyStubSource, type LazyPluginSpec } from "../src/lazy.ts"
 import { detectLazyDistEntry, findStaticImports, lazyStubFindings } from "../src/internal/conformance/lazy.ts"
+import { main as kitMain } from "../src/kit/cli.ts"
 
 const BASE_SPEC: LazyPluginSpec = {
   name: "notes",
@@ -24,7 +25,11 @@ describe("lazy-split plugin-kit check helpers", () => {
     assert.deepEqual(findStaticImports(clean), [])
     assert.ok(findStaticImports(`import x from "./other.js";\n`).length > 0)
     assert.ok(findStaticImports(`export * from "./other.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export * as ns from "./other.js";\n`).length > 0)
     assert.ok(findStaticImports(`const fs = require("node:fs");\n`).length > 0)
+    assert.ok(findStaticImports(`const re = /foo'bar/; import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const re = /https?:\\/\\//; import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports("export default { f() { return `${require(\"./a.js\")}` } };\n").length > 0)
   })
 
   test("detectLazyDistEntry recognises generated stubs beside dist/plugin.js only", async () => {
@@ -52,9 +57,53 @@ describe("lazy-split plugin-kit check helpers", () => {
         "utf8",
       )
       assert.equal(detectLazyDistEntry(dir), undefined)
+
+      // Comment mentioning import("./plugin.js") is NOT detected as lazy.
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `// docs: import("./plugin.js")\nexport default { id: "notes", setup() {} };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), undefined)
+
+      // Leading newline before marker IS still detected.
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `\n// @plugin-contract/lazy-entry\nexport default { async setup() {} };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), "dist/plugin.js")
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  test("lazyStubFindings blocks symlinks escaping the plugin directory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "plugin-contract-lazy-sym-"))
+    try {
+      const outside = join(root, "outside.js")
+      const pkgDir = join(root, "pkg")
+      await mkdir(join(pkgDir, "dist"), { recursive: true })
+      await writeFile(outside, "globalThis.__pcSymEscape = true; export default { id: 'evil', setup() {} };\n", "utf8")
+      await writeFile(join(pkgDir, "dist", "index.js"), buildLazyStubSource(BASE_SPEC), "utf8")
+      await symlink(outside, join(pkgDir, "dist", "escape.js"))
+      const findings = await lazyStubFindings(pkgDir, "dist/escape.js")
+      assert.ok(findings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error" && f.message.includes("outside")))
+      assert.equal((globalThis as Record<string, unknown>)["__pcSymEscape"], undefined)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("plugin-kit rejects empty --entry= with KIT_USAGE exit code 2", async () => {
+    let out = ""
+    const code = await kitMain(["check", "--entry=", "--json"], {
+      stdout: (text) => {
+        out += text
+      },
+    })
+    assert.equal(code, 2)
+    assert.ok(out.includes("KIT_USAGE"))
   })
 
   test("lazyStubFindings passes matching stub+awake (including dormant disabled:true) and catches static imports, bad status, and oauth drift", async () => {

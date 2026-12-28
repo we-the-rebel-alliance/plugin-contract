@@ -18,7 +18,7 @@
  * free of runtime dependencies.
  */
 import { fork, type ChildProcess } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -277,15 +277,25 @@ export async function pluginEntry(directory: string, overrideEntry?: string): Pr
   const host = await load<PluginHostModule>(PLUGIN_HOST)
   if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.7 as a devDependency, and run T1 again")
   if (overrideEntry !== undefined) {
-    const resolved = resolve(directory, overrideEntry)
-    const rel = relative(directory, resolved)
-    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    if (overrideEntry === "" || isAbsolute(overrideEntry)) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" must be a relative file path inside ${directory}`, "pass a relative path inside the plugin directory, such as dist/plugin.js")
+    }
+    let realDir: string
+    let realTarget: string
+    try {
+      realDir = realpathSync(directory)
+      realTarget = realpathSync(resolve(realDir, overrideEntry))
+    } catch {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" does not exist inside ${directory}`, "build the plugin first, or pass the path to its built entry")
+    }
+    const rel = relative(realDir, realTarget)
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
       throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" must resolve to a file inside ${directory}`, "pass a relative path inside the plugin directory, such as dist/plugin.js")
     }
-    if (!existsSync(resolved)) {
-      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" does not exist at ${resolved}`, "build the plugin first, or pass the path to its built entry")
+    if (!statSync(realTarget).isFile()) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" is not a regular file at ${realTarget}`, "build the plugin first, or pass the path to its built entry file")
     }
-    return { entry: resolved, module: await host.load(resolved) }
+    return { entry: realTarget, module: await host.load(realTarget) }
   }
   const resolved = host.resolve({ directory })
   if (resolved.server === undefined) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, "add an exports[\"./server\"] entry or an index.js to the plugin")
