@@ -24,11 +24,21 @@ describe("lazy-split plugin-kit check helpers", () => {
     const clean = `// import fs from "node:fs"\nconst title = "import x from 'y'; require('z')";\nexport default { async setup() { return import("./plugin.js"); } };\n`
     assert.deepEqual(findStaticImports(clean), [])
     assert.ok(findStaticImports(`import x from "./other.js";\n`).length > 0)
+    assert.ok(findStaticImports(`import"./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`import{x}from"./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`import/*c*/x/*c*/from'./a.js';\n`).length > 0)
     assert.ok(findStaticImports(`export * from "./other.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export*from"./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export{x}from"./a.js";\n`).length > 0)
     assert.ok(findStaticImports(`export * as ns from "./other.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export * as "foo" from "./other.js";\n`).length > 0)
     assert.ok(findStaticImports(`const fs = require("node:fs");\n`).length > 0)
     assert.ok(findStaticImports(`const re = /foo'bar/; import "./a.js";\n`).length > 0)
     assert.ok(findStaticImports(`const re = /https?:\\/\\//; import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const x = obj.return / 2; const s = "a";\nimport "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const x = a.delete / 2;\nimport "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`if (cond) /a'b/.test(s)\nimport "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`if (x) { foo() } /a'/.test(y); import "./a.js";\n`).length > 0)
     assert.ok(findStaticImports("export default { f() { return `${require(\"./a.js\")}` } };\n").length > 0)
   })
 
@@ -58,10 +68,16 @@ describe("lazy-split plugin-kit check helpers", () => {
       )
       assert.equal(detectLazyDistEntry(dir), undefined)
 
-      // Comment mentioning import("./plugin.js") is NOT detected as lazy.
+      // Comment or string/regex mentioning import("./plugin.js") is NOT detected as lazy.
       await writeFile(
         join(dir, "dist", "index.js"),
         `// docs: import("./plugin.js")\nexport default { id: "notes", setup() {} };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), undefined)
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `const msg = "see import('./plugin.js')";\nconst re = /import("./plugin.js")/;\nexport default { id: "notes", setup() {} };\n`,
         "utf8",
       )
       assert.equal(detectLazyDistEntry(dir), undefined)
@@ -90,20 +106,31 @@ describe("lazy-split plugin-kit check helpers", () => {
       const findings = await lazyStubFindings(pkgDir, "dist/escape.js")
       assert.ok(findings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error" && f.message.includes("outside")))
       assert.equal((globalThis as Record<string, unknown>)["__pcSymEscape"], undefined)
+
+      // Absolute stubRel emits T1.lazy-zero-imports error instead of silently returning [].
+      const absStubFindings = await lazyStubFindings(pkgDir, "dist/plugin.js", join(pkgDir, "dist", "index.js"))
+      assert.ok(absStubFindings.some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
+
+      // Broken symlink awakeEntryRel emits T1.lazy-oauth-parity error instead of silently skipping.
+      await symlink(join(root, "does-not-exist.js"), join(pkgDir, "dist", "broken.js"))
+      const brokenFindings = await lazyStubFindings(pkgDir, "dist/broken.js")
+      assert.ok(brokenFindings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
     } finally {
       await rm(root, { recursive: true, force: true })
     }
   })
 
-  test("plugin-kit rejects empty --entry= with KIT_USAGE exit code 2", async () => {
-    let out = ""
-    const code = await kitMain(["check", "--entry=", "--json"], {
-      stdout: (text) => {
-        out += text
-      },
-    })
-    assert.equal(code, 2)
-    assert.ok(out.includes("KIT_USAGE"))
+  test("plugin-kit rejects empty or whitespace-only --entry values with KIT_USAGE exit code 2", async () => {
+    for (const args of [["check", "--entry=", "--json"], ["check", "--entry", "   ", "--json"]]) {
+      let out = ""
+      const code = await kitMain(args, {
+        stdout: (text) => {
+          out += text
+        },
+      })
+      assert.equal(code, 2)
+      assert.ok(out.includes("KIT_USAGE"))
+    }
   })
 
   test("lazyStubFindings passes matching stub+awake (including dormant disabled:true) and catches static imports, bad status, and oauth drift", async () => {

@@ -7,8 +7,8 @@
  *   - sleeping `status` RPC reports `state: "needs_sign_in"` with no connected account (`T1.lazy-status`);
  *   - sleeping MCP/integration sign-in fields match the awake entry (`T1.lazy-oauth-parity`).
  */
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { readFileSync, realpathSync, statSync, lstatSync } from "node:fs"
+import { isAbsolute, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import { diffLazySignIn, type LazyPluginModule } from "../../lazy.ts"
 import { SUPPORTED_HOST } from "./host.ts"
@@ -36,95 +36,73 @@ const REGEX_PREFIX_KEYWORDS = new Set([
   "do",
 ])
 
+const CONDITION_KEYWORDS = new Set(["if", "while", "for", "with"])
+
 let importCounter = 0
 
-function canStartRegex(prevCode: string): boolean {
+function canStartRegex(prevCode: string, afterConditionParen = false): boolean {
+  if (afterConditionParen) return true
   const trimmed = prevCode.trimEnd()
   if (trimmed.length === 0) return true
   const last = trimmed[trimmed.length - 1]!
   if ("([{:;,?=^!~&|+-*%<>".includes(last)) return true
-  const word = /([A-Za-z_$][\w$]*)$/.exec(trimmed)?.[1]
-  return word !== undefined && REGEX_PREFIX_KEYWORDS.has(word)
+  const match = /([A-Za-z_$][\w$]*)$/.exec(trimmed)
+  if (!match) return false
+  const word = match[1]!
+  if (!REGEX_PREFIX_KEYWORDS.has(word)) return false
+  const before = trimmed.slice(0, match.index).trimEnd()
+  if (before.endsWith(".") && !before.endsWith("..")) return false
+  return true
 }
 
-/** Strip JS comments only (preserving string literals so `import("./plugin.js")` can be detected). */
-function stripComments(source: string): string {
-  let out = ""
-  let i = 0
-  const n = source.length
-  while (i < n) {
-    const ch = source[i]!
-    const next = source[i + 1]
-    if (ch === "/" && next === "/") {
-      i += 2
-      while (i < n && source[i] !== "\n") i += 1
-      continue
-    }
-    if (ch === "/" && next === "*") {
-      i += 2
-      while (i + 1 < n && !(source[i] === "*" && source[i + 1] === "/")) i += 1
-      i += 2
-      out += " "
-      continue
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch
-      out += ch
-      i += 1
-      while (i < n) {
-        const c = source[i]!
-        out += c
-        if (c === "\\" && i + 1 < n) {
-          out += source[i + 1]!
-          i += 2
-          continue
-        }
-        i += 1
-        if (c === quote) break
-      }
-      continue
-    }
-    if (ch === "/" && canStartRegex(out)) {
-      out += ch
-      i += 1
-      let inClass = false
-      while (i < n) {
-        const c = source[i]!
-        out += c
-        if (c === "\\" && i + 1 < n) {
-          out += source[i + 1]!
-          i += 2
-          continue
-        }
-        if (c === "[") inClass = true
-        else if (c === "]") inClass = false
-        else if (c === "/" && !inClass) {
-          i += 1
-          break
-        } else if (c === "\n") {
-          i += 1
-          break
-        }
-        i += 1
-      }
-      continue
-    }
-    out += ch
-    i += 1
+function pathExistsOrSymlink(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
   }
-  return out
 }
 
 /**
  * Blank JS comments, regex literal bodies, and quoted/template string text while preserving `${...}` template
  * expressions so static-import/require checks neither false-positive on metadata nor miss interpolated calls.
+ * When `detectPluginImport` is set, also reports whether code (outside comments/strings/regexes) contains a
+ * dynamic `import("./plugin.js")` call.
  */
-function stripCommentsAndStrings(source: string): string {
+function scanJs(source: string): { readonly code: string; readonly hasPluginImport: boolean } {
   const n = source.length
   let i = 0
   let out = ""
+  let hasPluginImport = false
+  let lastCloseParenWasCondition = false
+  let lastCloseBraceWasBlock = false
+  const parenStack: boolean[] = []
+  const braceStack: boolean[] = []
+
+  function endsWithConditionKeyword(text: string): boolean {
+    const trimmed = text.trimEnd()
+    const match = /([A-Za-z_$][\w$]*)$/.exec(trimmed)
+    if (!match || !CONDITION_KEYWORDS.has(match[1]!)) return false
+    const before = trimmed.slice(0, match.index).trimEnd()
+    return !(before.endsWith(".") && !before.endsWith(".."))
+  }
+
+  function startsBlockBrace(text: string): boolean {
+    const trimmed = text.trimEnd()
+    if (trimmed.length === 0) return true
+    const last = trimmed[trimmed.length - 1]!
+    if (";{}".includes(last)) return true
+    if (last === ")") return lastCloseParenWasCondition
+    const match = /([A-Za-z_$][\w$]*)$/.exec(trimmed)
+    if (!match) return false
+    const word = match[1]!
+    return word === "else" || word === "do" || word === "try" || word === "finally"
+  }
 
   function scanTemplate(): void {
+    lastCloseParenWasCondition = false
+    lastCloseBraceWasBlock = false
     out += "`"
     i += 1
     while (i < n) {
@@ -150,22 +128,40 @@ function stripCommentsAndStrings(source: string): string {
   }
 
   function scanCode(stopAtCloseBrace: boolean): void {
-    let braceDepth = 0
+    let localBraceStart = braceStack.length
     while (i < n) {
       const ch = source[i]!
       const next = source[i + 1]
-      if (stopAtCloseBrace && ch === "}") {
-        if (braceDepth === 0) {
-          i += 1
-          return
-        }
-        braceDepth -= 1
+      if (stopAtCloseBrace && ch === "}" && braceStack.length === localBraceStart) {
+        i += 1
+        return
+      }
+      if (ch === "(") {
+        parenStack.push(endsWithConditionKeyword(out))
+        lastCloseParenWasCondition = false
+        lastCloseBraceWasBlock = false
+        out += ch
+        i += 1
+        continue
+      }
+      if (ch === ")") {
+        lastCloseParenWasCondition = parenStack.pop() ?? false
+        lastCloseBraceWasBlock = false
         out += ch
         i += 1
         continue
       }
       if (ch === "{") {
-        braceDepth += 1
+        braceStack.push(startsBlockBrace(out))
+        lastCloseParenWasCondition = false
+        lastCloseBraceWasBlock = false
+        out += ch
+        i += 1
+        continue
+      }
+      if (ch === "}") {
+        lastCloseBraceWasBlock = braceStack.pop() ?? false
+        lastCloseParenWasCondition = false
         out += ch
         i += 1
         continue
@@ -184,11 +180,14 @@ function stripCommentsAndStrings(source: string): string {
       }
       if (ch === "'" || ch === '"') {
         const quote = ch
+        const afterDynamicImport = /\bimport\s*\(\s*$/.test(out)
+        let raw = ""
         out += quote
         i += 1
         while (i < n) {
           const c = source[i]!
           if (c === "\\") {
+            if (afterDynamicImport && i + 1 < n) raw += source.slice(i, i + 2)
             i += 2
             continue
           }
@@ -197,15 +196,23 @@ function stripCommentsAndStrings(source: string): string {
             i += 1
             break
           }
+          if (afterDynamicImport) raw += c
           i += 1
         }
+        if (afterDynamicImport && raw === "./plugin.js" && source.slice(i).trimStart().startsWith(")")) {
+          hasPluginImport = true
+        }
+        lastCloseParenWasCondition = false
+        lastCloseBraceWasBlock = false
         continue
       }
       if (ch === "`") {
         scanTemplate()
         continue
       }
-      if (ch === "/" && canStartRegex(out)) {
+      if (ch === "/" && canStartRegex(out, lastCloseParenWasCondition || lastCloseBraceWasBlock)) {
+        lastCloseParenWasCondition = false
+        lastCloseBraceWasBlock = false
         out += " /regex/ "
         i += 1
         let inClass = false
@@ -222,6 +229,7 @@ function stripCommentsAndStrings(source: string): string {
             while (i < n && /[a-z]/i.test(source[i]!)) i += 1
             break
           } else if (c === "\n") {
+            out += "\n"
             i += 1
             break
           }
@@ -229,23 +237,30 @@ function stripCommentsAndStrings(source: string): string {
         }
         continue
       }
+      if (!/\s/.test(ch)) {
+        lastCloseParenWasCondition = false
+        lastCloseBraceWasBlock = false
+      }
       out += ch
       i += 1
     }
   }
 
   scanCode(false)
-  return out
+  return { code: out, hasPluginImport }
 }
 
 /** Return human-readable descriptions of any static import, re-export, or `require()` found in `source`. */
 export function findStaticImports(source: string): string[] {
-  const code = stripCommentsAndStrings(source)
+  const { code } = scanJs(source)
   const found: string[] = []
-  if (/(?:^|[;{}\n])\s*import\s+(?:[\s\S]*?\sfrom\s+)?['"]/m.test(code)) {
+  if (
+    /(?:^|[;{}\n])\s*import\s*['"]/m.test(code) ||
+    /(?:^|[;{}\n])\s*import(?:(?:\s+|(?=[{*]))(?:[^{;()'"]|\{[^}]*\})*?\bfrom\s*['"])/m.test(code)
+  ) {
     found.push("static import statement")
   }
-  if (/(?:^|[;{}\n])\s*export\s+(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s*from\s+['"]/m.test(code)) {
+  if (/(?:^|[;{}\n])\s*export\s*(?:\*(?:\s*as\s*(?:[A-Za-z_$][\w$]*|''|""))?|\{[^}]*\})\s*from\s*['"]/m.test(code)) {
     found.push("static export ... from statement")
   }
   if (/\brequire\s*\(/.test(code)) {
@@ -259,7 +274,7 @@ export function isLazyStubSource(source: string): boolean {
   const trimmed = source.trimStart()
   if (LAZY_MARKERS.some((marker) => trimmed.startsWith(marker))) return true
   if (findStaticImports(source).length > 0) return false
-  return /\bimport\s*\(\s*["']\.\/plugin\.js["']\s*\)/.test(stripComments(source))
+  return scanJs(source).hasPluginImport
 }
 
 function resolveInsideFile(directory: string, relEntry: string): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly reason: string } {
@@ -402,7 +417,7 @@ async function checkLazyStatus(stub: LazyPluginModule, stubRel: string): Promise
 export async function lazyStubFindings(directory: string, awakeEntryRel: string, stubRel = "dist/index.js"): Promise<Finding[]> {
   const stubCheck = resolveInsideFile(directory, stubRel)
   if (!stubCheck.ok) {
-    if (existsSync(join(directory, stubRel))) {
+    if (isAbsolute(stubRel) || pathExistsOrSymlink(resolve(directory, stubRel))) {
       return [
         error("T1.lazy-zero-imports", `${stubRel} is not a valid file inside the plugin directory: ${stubCheck.reason}`, {
           path: stubRel,
@@ -470,7 +485,7 @@ export async function lazyStubFindings(directory: string, awakeEntryRel: string,
 
   const awakeCheck = resolveInsideFile(directory, awakeEntryRel)
   if (!awakeCheck.ok) {
-    if (isAbsolute(awakeEntryRel) || existsSync(resolve(directory, awakeEntryRel))) {
+    if (isAbsolute(awakeEntryRel) || pathExistsOrSymlink(resolve(directory, awakeEntryRel))) {
       findings.push(
         error("T1.lazy-oauth-parity", `${awakeEntryRel} is not a valid file inside the plugin directory: ${awakeCheck.reason}`, {
           path: awakeEntryRel,
