@@ -856,9 +856,14 @@ function shapes(name, method, item, handler) {
 
 // src/register/method-allowance.ts
 import { AsyncLocalStorage } from "node:async_hooks";
+var stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
 var scopeStorage = new AsyncLocalStorage();
 async function runWithMethodAllowance(scope, run) {
-  const live = { ...scope, active: true };
+  const declaredOperations = /* @__PURE__ */ new Set();
+  for (const operation of scope.methodOperations ?? []) {
+    declaredOperations.add(normalizeToolName(stripMcp(operation)));
+  }
+  const live = { ...scope, active: true, declaredOperations };
   try {
     return await scopeStorage.run(live, run);
   } finally {
@@ -875,7 +880,12 @@ function methodAllowanceCovers(scope, call) {
   if (typeof call.sessionID === "string" && call.sessionID !== scope.sessionID) return false;
   if (typeof call.agent === "string" && call.agent !== scope.agent) return false;
   if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass;
-  return call.vendorClass === "read" && !call.vendorForced;
+  if (call.vendorClass !== "read") return false;
+  if (!call.vendorForced) return true;
+  if (call.vendorExplicitAskOnly !== true) return false;
+  if (scope.account !== void 0 && call.account !== scope.account) return false;
+  if (typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0) return false;
+  return scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)));
 }
 
 // src/register/invoke.ts
@@ -1751,7 +1761,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         asked: options?.asked === true,
         sessionID: call.sessionID,
         agent: call.agent,
-        messageID: call.messageID
+        messageID: call.messageID,
+        account: prepared.account,
+        methodOperations: entry.item.operations
       },
       () => entry.handler.run(prepared.input, handlerCall)
     );
@@ -2885,7 +2897,7 @@ var STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin"
 var RESOURCES = ["*"];
 var UNDECLARED_ITEM = { class: "write", accounts: "none" };
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
+var stripMcp2 = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
 var cleanSentence = (value) => value.trim().replace(/[.\s]+$/, "");
 function forcedScopeOf(sessionID, action, resources = RESOURCES) {
   return `${sessionID ?? ""}\0${action}\0${[...resources].sort().join("\0")}`;
@@ -3023,11 +3035,11 @@ function buildModel(manifest, accounts, options) {
   for (const action of manifest.actions) {
     if (!action.effects.includes("spend")) continue;
     const held = manifest.methods[action.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   for (const source of manifest.sources) {
     if (source.cost.class !== "metered" && source.cost.class !== "billed") continue;
-    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action of manifest.actions) {
@@ -3035,7 +3047,7 @@ function buildModel(manifest, accounts, options) {
     for (const methodName of [action.preview, action.commit]) {
       const held = manifest.methods[methodName];
       for (const operation of held?.operations ?? []) {
-        const bare = normalizeToolName(stripMcp(String(operation)));
+        const bare = normalizeToolName(stripMcp2(String(operation)));
         const list = actionPlans.get(bare) ?? [];
         if (!list.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list.push(plan);
         actionPlans.set(bare, list);
@@ -3044,7 +3056,7 @@ function buildModel(manifest, accounts, options) {
   }
   const spendingFor = (item, toolName) => {
     const normalized2 = normalizeToolName(toolName);
-    return item.class !== "read" && (spendOps.has(normalized2) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))));
+    return item.class !== "read" && (spendOps.has(normalized2) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation))))));
   };
   const classifyRow = (row, toolName, action) => {
     const normalized2 = normalizeToolName(toolName);
@@ -3134,6 +3146,7 @@ function buildModel(manifest, accounts, options) {
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending;
     let forced = false;
+    let explicitAskOnly = false;
     if (matched.actionBacked || accessLevel === "ask-changes" && mutating) {
       forced = true;
     } else if (localMachine) {
@@ -3143,8 +3156,9 @@ function buildModel(manifest, accounts, options) {
       const explicitAsk = item.effect === "ask" && !classOverridden && cls !== "write";
       const baseForced = strict || spending || explicitAsk;
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
+      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true;
     }
-    return { denied: false, forced, effectiveClass: cls };
+    return { denied: false, forced, effectiveClass: cls, ...explicitAskOnly ? { explicitAskOnly: true } : {} };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -3245,12 +3259,15 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (!matched.actionBacked && methodAllowanceCovers(currentMethodAllowance(), {
+    if (!matched.actionBacked && !matched.undeclared && methodAllowanceCovers(currentMethodAllowance(), {
       plugin: model.plugin,
       sessionID: event.sessionID,
       agent: event.agent,
+      account: row.alias,
+      vendorToolName: matched.toolName,
       vendorClass: decision.effectiveClass,
       vendorForced: decision.forced,
+      vendorExplicitAskOnly: decision.explicitAskOnly,
       vendorSpending: matched.spending
     })) {
       event.effect = "allow";

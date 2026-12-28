@@ -172,6 +172,121 @@ describe("bounded scans, validator limits and redaction", () => {
         assert.equal(methodAllowanceCovers(live, { plugin: "alpha", sessionID: "s1", agent: "build", vendorClass: "read", vendorForced: false, vendorSpending: true }), false)
       },
     )
+
+    // Headless/rule-allowed method covers a static effect: "ask" read ONLY when declared in its own operations on the same account.
+    await runWithMethodAllowance(
+      {
+        plugin: "alpha",
+        method: "events_list",
+        methodClass: "read",
+        asked: false,
+        sessionID: "s1",
+        agent: "build",
+        messageID: "m3",
+        account: "work",
+        methodOperations: ["mcp:search_conversations", "list.items"],
+      },
+      async () => {
+        const { currentMethodAllowance } = await import("../src/register/method-allowance.ts")
+        const live = currentMethodAllowance()
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "search_conversations",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorExplicitAskOnly: true,
+          }),
+          true,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "list_items",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorExplicitAskOnly: true,
+          }),
+          true,
+        )
+        // Wrong account fails.
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "personal",
+            vendorToolName: "search_conversations",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorExplicitAskOnly: true,
+          }),
+          false,
+        )
+        // Undeclared operation fails.
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "other_read",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorExplicitAskOnly: true,
+          }),
+          false,
+        )
+        // Dynamic/non-explicitAskOnly forced read (e.g. classifyMcpCall { forced: true }) fails.
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "search_conversations",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorExplicitAskOnly: false,
+          }),
+          false,
+        )
+        // Spending or non-read fails even if declared.
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "search_conversations",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorExplicitAskOnly: true,
+            vendorSpending: true,
+          }),
+          false,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "search_conversations",
+            vendorClass: "write",
+            vendorForced: true,
+            vendorExplicitAskOnly: true,
+          }),
+          false,
+        )
+      },
+    )
   })
 
   test("mcp-guard normalizes dotted manifest operations against OpenCode tool names under mcp:*", async () => {
@@ -755,6 +870,123 @@ describe("bounded scans, validator limits and redaction", () => {
       }
       assert.equal(asks, 1, "with the dispatch token only the method's single question ran")
       assert.equal(runs, 1)
+    } finally {
+      await guard.dispose()
+    }
+  })
+
+  test("declared effect:ask read runs inside headless events_list scope while raw, undeclared, wrong-account, and classify-forced calls still ask", async () => {
+    const raw = manifest((value) => {
+      value.plugin.name = "readask"
+      value.sources = []
+      value.events = {}
+      value.actions = []
+      value.methods = {
+        status: { class: "read", accounts: "none" },
+        probe: { class: "read", accounts: "optional" },
+        events_list: { class: "read", accounts: "optional", operations: ["search_conversations"] },
+        "mcp:search_conversations": { class: "read", accounts: "none", effect: "ask" },
+        "mcp:other_ask_read": { class: "read", accounts: "none", effect: "ask" },
+      }
+    })
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+
+    let evaluateHook: ((event: McpPermissionEvaluation) => void | Promise<void>) | undefined
+    const wrapped = new Map<string, (input: unknown, call: Record<string, unknown>) => Promise<unknown>>()
+    let lastEffect: string | undefined
+    const guard = await installMcpGuard(
+      {
+        permission: {
+          async assert(req) {
+            const event: McpPermissionEvaluation = {
+              sessionID: req.sessionID,
+              agent: req.agent,
+              action: req.action,
+              resources: req.resources,
+              effect: "allow",
+              metadata: { ...(req.metadata ?? {}) },
+              ...(req.source === undefined ? {} : { source: req.source }),
+            }
+            await evaluateHook?.(event)
+            lastEffect = event.effect
+          },
+          async hook(_name, cb) {
+            evaluateHook = cb
+            return { async dispose() {} }
+          },
+        },
+        tool: {
+          async transform(cb) {
+            const entries = ["readask_search_conversations", "readask-work_search_conversations", "readask-work_other_ask_read"].map((id) => ({
+              id,
+              options: {},
+              execute: async () => ({ ok: true }),
+            }))
+            cb({
+              list: () => entries,
+              update: (id: string, fn: (tool: (typeof entries)[number]) => void) => {
+                const entry = entries.find((item) => item.id === id)!
+                fn(entry)
+                wrapped.set(id, entry.execute as (input: unknown, call: Record<string, unknown>) => Promise<unknown>)
+              },
+            })
+            return { async dispose() {} }
+          },
+        },
+      },
+      checked.value,
+      [{ alias: "default" }, { alias: "work" }],
+      {
+        accessLevel: "all",
+        localMachine: false,
+        classifyMcpCall: (_name, input) => {
+          const rec = input as { ai?: boolean }
+          return rec.ai === true ? { class: "read", forced: true } : undefined
+        },
+      },
+    )
+    try {
+      // 1. Direct raw call outside any method scope STILL asks.
+      lastEffect = undefined
+      await wrapped.get("readask-work_search_conversations")!({}, { sessionID: "s1", agent: "build", messageID: "m1", id: "c1" })
+      assert.equal(lastEffect, "ask", "direct raw effect:ask read must still ask")
+
+      // 2. Inside headless events_list scope on account "work" declaring search_conversations -> allowed.
+      await runWithMethodAllowance(
+        {
+          plugin: "readask",
+          method: "events_list",
+          methodClass: "read",
+          asked: false,
+          sessionID: "s1",
+          agent: "build",
+          messageID: "m2",
+          account: "work",
+          methodOperations: ["search_conversations"],
+        },
+        async () => {
+          lastEffect = undefined
+          await wrapped.get("readask-work_search_conversations")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c2" })
+          assert.equal(lastEffect, "allow", "declared effect:ask read on same account runs inside events_list")
+
+          // 3. Wrong account ("default" instead of "work") STILL asks.
+          lastEffect = undefined
+          await wrapped.get("readask_search_conversations")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c3" })
+          assert.equal(lastEffect, "ask", "different account must still ask")
+
+          // 4. Undeclared effect:ask read STILL asks.
+          lastEffect = undefined
+          await wrapped.get("readask-work_other_ask_read")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c4" })
+          assert.equal(lastEffect, "ask", "undeclared effect:ask read must still ask")
+
+          // 5. Dynamic classifyMcpCall { forced: true } STILL asks.
+          lastEffect = undefined
+          await wrapped.get("readask-work_search_conversations")!({ ai: true }, { sessionID: "s1", agent: "build", messageID: "m2", id: "c5" })
+          assert.equal(lastEffect, "ask", "classifyMcpCall forced:true must still ask")
+        },
+      )
     } finally {
       await guard.dispose()
     }

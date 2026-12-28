@@ -28,7 +28,7 @@ import { declarationFindings, optionsFindings } from "./internal/conformance/dec
 import { readFixture } from "./internal/conformance/fixture.ts"
 import { grantFindings, rpcConfirmationFindings } from "./internal/conformance/grants.ts"
 import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
-import { detectLazyDistEntry, isLazyIndexFile, lazyStubFindings } from "./internal/conformance/lazy.ts"
+import { detectLazyDistEntry, lazyStubFindings } from "./internal/conformance/lazy.ts"
 import { error, isOk, recordUnproven, warning, type ConformanceReport, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, statusFindings } from "./internal/conformance/status.ts"
@@ -108,8 +108,8 @@ export async function t1(pluginDir: string, host: string, options: { readonly fi
   const read = readFixture(directory).fixture
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
   const lazyFindings =
-    effectiveEntry !== undefined && isLazyIndexFile(directory) && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")
-      ? await lazyStubFindings(directory, effectiveEntry)
+    effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")
+      ? await lazyStubFindings(directory, effectiveEntry, "dist/index.js", installed.value.manifest)
       : []
   return [
     ...lazyFindings,
@@ -229,8 +229,8 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
 
   const hosts = options.hosts ?? [SUPPORTED_HOST]
   const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
-  if (effectiveEntry !== undefined && isLazyIndexFile(directory) && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")) {
-    findings.push(...(await lazyStubFindings(directory, effectiveEntry)))
+  if (effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")) {
+    findings.push(...(await lazyStubFindings(directory, effectiveEntry, "dist/index.js", manifest)))
     checks.add("T1.lazy-stub")
   }
   if (hosts.length === 0) {

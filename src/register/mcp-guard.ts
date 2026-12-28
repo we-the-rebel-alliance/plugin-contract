@@ -154,6 +154,7 @@ interface CallDecision {
   readonly denied: boolean
   readonly forced: boolean
   readonly effectiveClass: MethodClass
+  readonly explicitAskOnly?: boolean | undefined
   readonly message?: string | undefined
 }
 
@@ -477,6 +478,7 @@ function buildModel(
     const spending = matched.spending
     const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending
     let forced = false
+    let explicitAskOnly = false
     if (matched.actionBacked || (accessLevel === "ask-changes" && mutating)) {
       forced = true
     } else if (localMachine) {
@@ -486,8 +488,9 @@ function buildModel(
       const explicitAsk = item.effect === "ask" && !classOverridden && cls !== "write"
       const baseForced = strict || spending || explicitAsk
       forced = strict || spending || (forcedOverride !== undefined ? forcedOverride : baseForced)
+      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true
     }
-    return { denied: false, forced, effectiveClass: cls }
+    return { denied: false, forced, effectiveClass: cls, ...(explicitAskOnly ? { explicitAskOnly: true } : {}) }
   }
 
   const canWrap = (matched: MatchedRow): boolean => {
@@ -642,12 +645,16 @@ export async function installMcpGuard(
     }
     if (
       !matched.actionBacked &&
+      !matched.undeclared &&
       methodAllowanceCovers(currentMethodAllowance(), {
         plugin: model.plugin,
         sessionID: event.sessionID,
         agent: event.agent,
+        account: row.alias,
+        vendorToolName: matched.toolName,
         vendorClass: decision.effectiveClass,
         vendorForced: decision.forced,
+        vendorExplicitAskOnly: decision.explicitAskOnly,
         vendorSpending: matched.spending,
       })
     ) {

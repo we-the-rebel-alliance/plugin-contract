@@ -20395,7 +20395,11 @@ var init_handlers = __esm({
 // src/register/method-allowance.ts
 import { AsyncLocalStorage } from "node:async_hooks";
 async function runWithMethodAllowance(scope2, run2) {
-  const live = { ...scope2, active: true };
+  const declaredOperations = /* @__PURE__ */ new Set();
+  for (const operation of scope2.methodOperations ?? []) {
+    declaredOperations.add(normalizeToolName(stripMcp(operation)));
+  }
+  const live = { ...scope2, active: true, declaredOperations };
   try {
     return await scopeStorage.run(live, run2);
   } finally {
@@ -20412,12 +20416,19 @@ function methodAllowanceCovers(scope2, call) {
   if (typeof call.sessionID === "string" && call.sessionID !== scope2.sessionID) return false;
   if (typeof call.agent === "string" && call.agent !== scope2.agent) return false;
   if (scope2.asked) return call.vendorClass === "read" || call.vendorClass === scope2.methodClass;
-  return call.vendorClass === "read" && !call.vendorForced;
+  if (call.vendorClass !== "read") return false;
+  if (!call.vendorForced) return true;
+  if (call.vendorExplicitAskOnly !== true) return false;
+  if (scope2.account !== void 0 && call.account !== scope2.account) return false;
+  if (typeof call.vendorToolName !== "string" || scope2.declaredOperations.size === 0) return false;
+  return scope2.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)));
 }
-var scopeStorage;
+var stripMcp, scopeStorage;
 var init_method_allowance = __esm({
   "src/register/method-allowance.ts"() {
     "use strict";
+    init_access();
+    stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
     scopeStorage = new AsyncLocalStorage();
   }
 });
@@ -21288,7 +21299,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         asked: options?.asked === true,
         sessionID: call.sessionID,
         agent: call.agent,
-        messageID: call.messageID
+        messageID: call.messageID,
+        account: prepared.account,
+        methodOperations: entry.item.operations
       },
       () => entry.handler.run(prepared.input, handlerCall)
     );
@@ -22623,11 +22636,11 @@ function buildModel(manifest, accounts, options) {
   for (const action2 of manifest.actions) {
     if (!action2.effects.includes("spend")) continue;
     const held = manifest.methods[action2.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   for (const source2 of manifest.sources) {
     if (source2.cost.class !== "metered" && source2.cost.class !== "billed") continue;
-    for (const operation of source2.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of source2.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action2 of manifest.actions) {
@@ -22635,7 +22648,7 @@ function buildModel(manifest, accounts, options) {
     for (const methodName2 of [action2.preview, action2.commit]) {
       const held = manifest.methods[methodName2];
       for (const operation of held?.operations ?? []) {
-        const bare = normalizeToolName(stripMcp(String(operation)));
+        const bare = normalizeToolName(stripMcp2(String(operation)));
         const list2 = actionPlans.get(bare) ?? [];
         if (!list2.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list2.push(plan);
         actionPlans.set(bare, list2);
@@ -22644,7 +22657,7 @@ function buildModel(manifest, accounts, options) {
   }
   const spendingFor = (item2, toolName) => {
     const normalized2 = normalizeToolName(toolName);
-    return item2.class !== "read" && (spendOps.has(normalized2) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))));
+    return item2.class !== "read" && (spendOps.has(normalized2) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation))))));
   };
   const classifyRow = (row, toolName, action2) => {
     const normalized2 = normalizeToolName(toolName);
@@ -22734,6 +22747,7 @@ function buildModel(manifest, accounts, options) {
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending;
     let forced = false;
+    let explicitAskOnly = false;
     if (matched.actionBacked || accessLevel2 === "ask-changes" && mutating) {
       forced = true;
     } else if (localMachine) {
@@ -22743,8 +22757,9 @@ function buildModel(manifest, accounts, options) {
       const explicitAsk = item2.effect === "ask" && !classOverridden && cls !== "write";
       const baseForced = strict || spending || explicitAsk;
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
+      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true;
     }
-    return { denied: false, forced, effectiveClass: cls };
+    return { denied: false, forced, effectiveClass: cls, ...explicitAskOnly ? { explicitAskOnly: true } : {} };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -22845,12 +22860,15 @@ async function installMcpGuard(context, manifest, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (!matched.actionBacked && methodAllowanceCovers(currentMethodAllowance(), {
+    if (!matched.actionBacked && !matched.undeclared && methodAllowanceCovers(currentMethodAllowance(), {
       plugin: model.plugin,
       sessionID: event.sessionID,
       agent: event.agent,
+      account: row.alias,
+      vendorToolName: matched.toolName,
       vendorClass: decision.effectiveClass,
       vendorForced: decision.forced,
+      vendorExplicitAskOnly: decision.explicitAskOnly,
       vendorSpending: matched.spending
     })) {
       event.effect = "allow";
@@ -22930,7 +22948,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
     }
   };
 }
-var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord3, stripMcp, cleanSentence, SHARED_ALLOWANCES, isAllowance;
+var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord3, stripMcp2, cleanSentence, SHARED_ALLOWANCES, isAllowance;
 var init_mcp_guard = __esm({
   "src/register/mcp-guard.ts"() {
     "use strict";
@@ -22942,7 +22960,7 @@ var init_mcp_guard = __esm({
     RESOURCES = ["*"];
     UNDECLARED_ITEM = { class: "write", accounts: "none" };
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
+    stripMcp2 = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
     cleanSentence = (value) => value.trim().replace(/[.\s]+$/, "");
     SHARED_ALLOWANCES = /* @__PURE__ */ Symbol.for("opencode.plugin-contract.mcp-allowances");
     isAllowance = (value) => typeof value === "object" && value !== null && typeof value.allows === "function" && typeof value.dispatch === "function";
