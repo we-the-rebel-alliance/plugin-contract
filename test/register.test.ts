@@ -1640,6 +1640,39 @@ describe("register: door 3", () => {
       const wrongPlanId = await mintPlan(hCommitWrongAcct)
       await assert.rejects(hCommitWrongAcct.rpc.call("xread", "commit_action", { sessionID: "s1", input: { planId: wrongPlanId } }), RpcDeclaredFailure)
       assert.equal(ranCommitWrongAcct, 0)
+
+      // 11. Multi-op mcp:overlap_spend_read (or mcp:*) listing an action-only spending op (spend_credits) must NOT get sourceSpending: true.
+      for (const [label, methodOverrides] of [
+        ["mcp:overlap_spend_read", { "mcp:overlap_spend_read": { class: "read" as const, accounts: "optional" as const, operations: ["overlap_spend_read", "spend_credits"] } }],
+        [
+          "mcp:*",
+          {
+            "mcp:*": { class: "read" as const, accounts: "optional" as const, operations: ["spend_credits"] },
+          },
+        ],
+      ] as const) {
+        const baseMethods = { ...mWith.methods }
+        if (label === "mcp:*") delete baseMethods["mcp:overlap_spend_read"]
+        const mPoisoned: Manifest = { ...mWith, methods: { ...baseMethods, ...methodOverrides } }
+        let ranPoisoned = 0
+        const hPoisoned = makeHarness({ answerAsks: false, ...opts })
+        await hPoisoned.register(
+          mPoisoned,
+          paidHandlers({
+            events_list: handler({
+              description: "List mentions.",
+              run: async (_input, call) => {
+                await invokeVendor(hPoisoned, "xread-work_overlap_spend_read", call)
+                ranPoisoned++
+                return { account: call.account }
+              },
+            }),
+          }),
+        )
+        hPoisoned.sessions.get("s1")!.permissions = [...fenceWork(mPoisoned)]
+        await assert.rejects(hPoisoned.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure, label)
+        assert.equal(ranPoisoned, 0, label)
+      }
     })
 
     test("matchSourceForCall picks unique strict-superset source input and fails closed on incomparable ties", async () => {

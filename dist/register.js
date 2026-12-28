@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-HQROIC6H.js";
+} from "./chunks/chunk-EFXOSB5C.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-SRYYRJRM.js";
+} from "./chunks/chunk-UOUV3ZMK.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -39,12 +39,12 @@ import {
   verifyGrantProof
 } from "./chunks/chunk-4NELY6VY.js";
 import "./chunks/chunk-WHNTIDMV.js";
-import "./chunks/chunk-TPKNUYZZ.js";
+import "./chunks/chunk-U4D3EEM7.js";
 import "./chunks/chunk-LH6RKXRG.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-TDI6CIZC.js";
+} from "./chunks/chunk-QVENTXI5.js";
 import "./chunks/chunk-HK5DQ7BS.js";
 import {
   SHORTFALL_FIXES,
@@ -69,7 +69,7 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-HOWRGNXC.js";
+} from "./chunks/chunk-T6AGORIZ.js";
 import {
   createEvent,
   createEventLog
@@ -896,7 +896,7 @@ function methodAllowanceCovers(scope, call) {
       return false;
     }
   }
-  if (call.vendorSpending === true) {
+  if (call.vendorSpending === true || call.vendorActionSpending === true) {
     if (call.vendorClass !== "read" || call.vendorClassifierForced === true) return false;
     if (scope.asked) {
       if (scope.hasAccounts !== false) {
@@ -1541,32 +1541,40 @@ function boundedPostDispatchText(value, secret) {
   if (secret !== void 0 && secret !== "") what = what.split(secret).join("redacted");
   return what.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160);
 }
+var RETRY_WORDING = /try again|re-?try|resubmit|reattempt/i;
+function isAlreadyDispatchedText(what, dispatched) {
+  if (what.startsWith(dispatched)) return true;
+  if (/\b(?:not|never)\s+dispatched\b/i.test(what)) return false;
+  return /\bwas dispatched\b/i.test(what);
+}
+function formatPostDispatchWhat(dispatched, what, fallback = dispatched) {
+  if (what === "" || RETRY_WORDING.test(what)) return fallback;
+  if (isAlreadyDispatchedText(what, dispatched)) return what.slice(0, 160);
+  return dispatched.length >= 160 ? dispatched : `${dispatched}: ${what}`.slice(0, 160);
+}
 function postDispatchFailure(entry, error, secret, completed) {
   const dispatched = `${entry.name} was dispatched, but its outcome could not be confirmed`;
   if (completed !== void 0) {
     if (completed.code === "TOO_LARGE") {
       const what = boundedPostDispatchText(completed.what, secret);
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${dispatched} (result exceeded bound)` : /dispatched/i.test(what) ? what : `${dispatched}: ${what}`.slice(0, 160);
-      return refusal("TOO_LARGE", safeWhat, RECONCILIATION_NEXT);
+      return refusal("TOO_LARGE", formatPostDispatchWhat(dispatched, what, `${dispatched} (result exceeded bound)`), RECONCILIATION_NEXT);
     }
     if (completed.code !== "UNAVAILABLE") {
       const what = boundedPostDispatchText(completed.what, secret);
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? dispatched : /dispatched/i.test(what) ? what : `${dispatched}: ${what}`.slice(0, 160);
-      return refusal(completed.code, safeWhat, RECONCILIATION_NEXT);
+      return refusal(completed.code, formatPostDispatchWhat(dispatched, what), RECONCILIATION_NEXT);
     }
   }
   if (completed === void 0 && error instanceof RegisterError && validationRefusals.has(error)) {
     const what = boundedPostDispatchText(error.refusal.what, secret);
-    const safeWhat = what === "" || /try again|retry/i.test(what) ? `${dispatched} (invalid output)` : /dispatched/i.test(what) ? what : `${dispatched}: ${what}`.slice(0, 160);
-    return refusal(error.refusal.code, safeWhat, RECONCILIATION_NEXT);
+    return refusal(error.refusal.code, formatPostDispatchWhat(dispatched, what, `${dispatched} (invalid output)`), RECONCILIATION_NEXT);
   }
   if (completed === void 0 && error !== void 0) {
     const own = refusalOf(error);
     if (own !== void 0 && (own.code !== "UNAVAILABLE" || isNothingWritten(own))) {
       const scrubbedWhat = redactReason(secret !== void 0 && secret !== "" ? own.what.split(secret).join("redacted") : own.what);
-      const safeWhat = !isNothingWritten(own) && /try again|retry/i.test(scrubbedWhat) ? dispatched : scrubbedWhat;
+      const safeWhat = !isNothingWritten(own) && RETRY_WORDING.test(scrubbedWhat) ? dispatched : scrubbedWhat.slice(0, 160);
       const scrubbedNext = redactReason(secret !== void 0 && secret !== "" ? own.next.split(secret).join("redacted") : own.next);
-      const safeNext = !isNothingWritten(own) && /try again|retry/i.test(scrubbedNext) ? RECONCILIATION_NEXT : scrubbedNext;
+      const safeNext = !isNothingWritten(own) && RETRY_WORDING.test(scrubbedNext) ? RECONCILIATION_NEXT : scrubbedNext;
       return refusal(
         own.code,
         safeWhat,
@@ -1577,8 +1585,8 @@ function postDispatchFailure(entry, error, secret, completed) {
     const rawReason = own !== void 0 ? own.what : reasonOf(error);
     const scrubbed = secret !== void 0 && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason;
     const safeReason = redactReason(scrubbed);
-    const suffix = safeReason === "" || safeReason === "No reason was given." || /try again|retry/i.test(safeReason) ? "" : `: ${safeReason}`;
-    return refusal("UNAVAILABLE", `${dispatched}${suffix}`.slice(0, 160), RECONCILIATION_NEXT);
+    const suffix = safeReason === "" || safeReason === "No reason was given." || RETRY_WORDING.test(safeReason) ? "" : `: ${safeReason}`;
+    return refusal("UNAVAILABLE", suffix === "" || dispatched.length >= 160 ? dispatched : `${dispatched}${suffix}`.slice(0, 160), RECONCILIATION_NEXT);
   }
   return refusal("UNAVAILABLE", dispatched, RECONCILIATION_NEXT);
 }
@@ -3258,7 +3266,11 @@ function buildModel(manifest, accounts, options) {
     const autoActionBacked = row.item.class !== "read" && plans.length > 0;
     const actionBacked = routed !== void 0 || autoActionBacked;
     const actionSpending = matchesOps(actionSpendOps, row.item, toolName);
-    const directSourceSpending = sourceSpendOps.has(normalized2);
+    const hasActionOnlySpendOp = (row.item.operations ?? []).some((operation) => {
+      const op = normalizeToolName(stripMcp2(String(operation)));
+      return actionSpendOps.has(op) && !sourceSpendOps.has(op);
+    });
+    const directSourceSpending = sourceSpendOps.has(normalized2) && !hasActionOnlySpendOp;
     const anySourceSpending = matchesOps(sourceSpendOps, row.item, toolName);
     return {
       row,

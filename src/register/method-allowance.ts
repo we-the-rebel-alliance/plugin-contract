@@ -126,7 +126,7 @@ export function methodAllowanceCovers(
       return false
     }
   }
-  if (call.vendorSpending === true) {
+  if (call.vendorSpending === true || call.vendorActionSpending === true) {
     if (call.vendorClass !== "read" || call.vendorClassifierForced === true) return false
     if (scope.asked) {
       if (scope.hasAccounts !== false) {

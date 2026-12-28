@@ -7,6 +7,7 @@ import { isAlias } from "./alias.ts"
 
 const MAX_CONNECTION_ID_LENGTH = 512
 const DEFAULT_CONNECTION_ID_TIMEOUT_MS = 5_000
+const MAX_CONNECTION_ID_TIMEOUT_MS = 2_147_483_647
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -29,7 +30,9 @@ function normalizeConnectionId(raw: unknown): string | undefined {
 
 async function withTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promise<T | undefined> {
   const effectiveMs =
-    typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 1 ? Math.floor(timeoutMs) : DEFAULT_CONNECTION_ID_TIMEOUT_MS
+    typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 1
+      ? Math.min(Math.floor(timeoutMs), MAX_CONNECTION_ID_TIMEOUT_MS)
+      : DEFAULT_CONNECTION_ID_TIMEOUT_MS
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
   const guard = new Promise<undefined>((resolve) => {
@@ -118,14 +121,17 @@ export async function resolveActiveConnectionId(
   const rawTimeoutMs = options.timeoutMs ?? DEFAULT_CONNECTION_ID_TIMEOUT_MS
   const totalTimeoutMs =
     typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 1
-      ? Math.floor(rawTimeoutMs)
+      ? Math.min(Math.floor(rawTimeoutMs), MAX_CONNECTION_ID_TIMEOUT_MS)
       : DEFAULT_CONNECTION_ID_TIMEOUT_MS
   const deadline = Date.now() + totalTimeoutMs
   const remainingMs = (): number => deadline - Date.now()
 
   const declaredAliases =
-    options.aliases !== undefined && options.aliases.length > 0
-      ? options.aliases.map((entry) => entry.trim()).filter((entry) => entry !== "")
+    options.aliases !== undefined
+      ? options.aliases
+          .filter((entry): entry is string => typeof entry === "string")
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== "")
       : [cleanAccount]
   if (!declaredAliases.includes(cleanAccount)) return undefined
   const derived = serverOf(cleanPlugin, cleanAccount, declaredAliases)

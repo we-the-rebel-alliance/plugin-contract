@@ -1905,6 +1905,7 @@ async function applyAccess(context, request) {
 // src/accounts/connection.ts
 var MAX_CONNECTION_ID_LENGTH = 512;
 var DEFAULT_CONNECTION_ID_TIMEOUT_MS = 5e3;
+var MAX_CONNECTION_ID_TIMEOUT_MS = 2147483647;
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1922,7 +1923,7 @@ function normalizeConnectionId(raw) {
   return hasControlChar(trimmed) ? void 0 : trimmed;
 }
 async function withTimeout(work, timeoutMs) {
-  const effectiveMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 1 ? Math.floor(timeoutMs) : DEFAULT_CONNECTION_ID_TIMEOUT_MS;
+  const effectiveMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 1 ? Math.min(Math.floor(timeoutMs), MAX_CONNECTION_ID_TIMEOUT_MS) : DEFAULT_CONNECTION_ID_TIMEOUT_MS;
   let timer;
   let settled = false;
   const guard = new Promise((resolve) => {
@@ -1972,10 +1973,10 @@ async function resolveActiveConnectionId(host, pluginName, account, options = {}
   if (typeof connectionApi?.active !== "function") return void 0;
   const activeFn = connectionApi.active.bind(connectionApi);
   const rawTimeoutMs = options.timeoutMs ?? DEFAULT_CONNECTION_ID_TIMEOUT_MS;
-  const totalTimeoutMs = typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 1 ? Math.floor(rawTimeoutMs) : DEFAULT_CONNECTION_ID_TIMEOUT_MS;
+  const totalTimeoutMs = typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 1 ? Math.min(Math.floor(rawTimeoutMs), MAX_CONNECTION_ID_TIMEOUT_MS) : DEFAULT_CONNECTION_ID_TIMEOUT_MS;
   const deadline = Date.now() + totalTimeoutMs;
   const remainingMs = () => deadline - Date.now();
-  const declaredAliases = options.aliases !== void 0 && options.aliases.length > 0 ? options.aliases.map((entry) => entry.trim()).filter((entry) => entry !== "") : [cleanAccount];
+  const declaredAliases = options.aliases !== void 0 ? options.aliases.filter((entry) => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "") : [cleanAccount];
   if (!declaredAliases.includes(cleanAccount)) return void 0;
   const derived = serverOf(cleanPlugin, cleanAccount, declaredAliases);
   if (!derived.ok || derived.value === "") return void 0;

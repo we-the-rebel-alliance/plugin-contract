@@ -179,6 +179,20 @@ function postDispatchFailure(declared: { readonly id: string }, error?: unknown)
   return failure("UNAVAILABLE", `${declared.id} was dispatched, but its outcome could not be confirmed`, RECONCILIATION_NEXT)
 }
 
+const POST_DISPATCH_RETRY_WORDING = /try again|re-?try|resubmit|reattempt/i
+
+function isAlreadyDispatchedText(what: string, dispatched: string): boolean {
+  if (what.startsWith(dispatched)) return true
+  if (/\b(?:not|never)\s+dispatched\b/i.test(what)) return false
+  return /\bwas dispatched\b/i.test(what)
+}
+
+function formatPostDispatchWhat(dispatched: string, what: string, fallback: string = dispatched): string {
+  if (what === "" || POST_DISPATCH_RETRY_WORDING.test(what)) return fallback
+  if (isAlreadyDispatchedText(what, dispatched)) return what.slice(0, 160)
+  return dispatched.length >= 160 ? dispatched : `${dispatched}: ${what}`.slice(0, 160)
+}
+
 function postDispatchCompletedFailure(
   declared: { readonly id: string },
   completed: { readonly code: string; readonly what?: string | undefined },
@@ -186,23 +200,11 @@ function postDispatchCompletedFailure(
   const dispatched = `${declared.id} was dispatched, but its outcome could not be confirmed`
   if (completed.code === "TOO_LARGE") {
     const what = boundedText(completed.what ?? "")
-    const safeWhat =
-      what === "" || /try again|retry/i.test(what)
-        ? `${dispatched} (result exceeded bound)`
-        : /dispatched/i.test(what)
-          ? what
-          : `${dispatched}: ${what}`.slice(0, 160)
-    return failure("TOO_LARGE", safeWhat, RECONCILIATION_NEXT)
+    return failure("TOO_LARGE", formatPostDispatchWhat(dispatched, what, `${dispatched} (result exceeded bound)`), RECONCILIATION_NEXT)
   }
   if (completed.code === "UNAVAILABLE") return postDispatchFailure(declared)
   const what = boundedText(completed.what ?? "")
-  const safeWhat =
-    what === "" || /try again|retry/i.test(what)
-      ? dispatched
-      : /dispatched/i.test(what)
-        ? what
-        : `${dispatched}: ${what}`.slice(0, 160)
-  return failure(completed.code as ReadFailure["code"], safeWhat, RECONCILIATION_NEXT)
+  return failure(completed.code as ReadFailure["code"], formatPostDispatchWhat(dispatched, what), RECONCILIATION_NEXT)
 }
 
 function contextOf(binding: ExecutionBinding): ExecutionClaimContext {

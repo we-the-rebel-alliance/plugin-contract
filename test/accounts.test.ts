@@ -731,5 +731,23 @@ describe("resolveActiveConnectionId", () => {
       undefined,
     )
     assert.equal(activeCalls, 0)
+
+    // Non-string alias entries are skipped without throwing; explicit empty aliases returns undefined; huge timeout clamps cleanly.
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: [null as unknown as string, "default"], manifestAuthId: "auth-fixture" }),
+      "conn_fb",
+    )
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: [null as unknown as string], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: [], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 1e20 }),
+      "conn_fb",
+    )
   })
 })

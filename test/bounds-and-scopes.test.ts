@@ -857,6 +857,15 @@ describe("bounded scans, validator limits and redaction", () => {
     assert.equal(unknown.code, "UNAVAILABLE")
     assert.equal(unknown.what, "send_note was dispatched, but its outcome could not be confirmed: socket closed mid-write")
     assert.match(unknown.next, /Do not retry automatically/)
+
+    // Negated "not dispatched" / "never dispatched" in completed failure must not suppress the dispatched prefix.
+    const negatedCompleted = postDispatchFailure(entry, undefined, undefined, { code: "TIMEOUT", what: "request was not dispatched cleanly" })
+    assert.equal(negatedCompleted.code, "TIMEOUT")
+    assert.match(negatedCompleted.what, /^send_note was dispatched, but its outcome could not be confirmed: request was not dispatched cleanly/)
+
+    const retryCompleted = postDispatchFailure(entry, undefined, undefined, { code: "TIMEOUT", what: "please re-try or resubmit later" })
+    assert.equal(retryCompleted.code, "TIMEOUT")
+    assert.equal(retryCompleted.what, "send_note was dispatched, but its outcome could not be confirmed")
   })
 
   test("wrapped MCP guard decision overrides shortened metadata summary, locked journal has distinct message, and trailing text/account/intent are preserved", async () => {
