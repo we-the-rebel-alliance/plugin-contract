@@ -1398,4 +1398,198 @@ describe("connectorToken(kind)", () => {
       clearGlobalBridges()
     }
   })
+
+  test("maps HTTP 429, rate_limited, and overloaded to RATE_LIMITED for resourceToken and connectorToken", async () => {
+    clearGlobalBridges()
+    const store = globalThis as unknown as Record<symbol, unknown>
+    try {
+      const http429Fetch = (async () => new Response(JSON.stringify({ error: "too_many_requests" }), { status: 429, headers: { "content-type": "application/json" } })) as typeof fetch
+      const rtHttp = await resourceToken("models", {
+        manifest: withAudiences(["models"]),
+        endpoint: "http://127.0.0.1:9/resource-token",
+        fetch: http429Fetch,
+      })
+      assert.equal(rtHttp.ok, false)
+      if (!rtHttp.ok) assertEqualsCode(rtHttp.code, "RATE_LIMITED")
+
+      const ctHttp = await connectorToken("svc", {
+        endpoint: "http://127.0.0.1:9/connector-token",
+        fetch: http429Fetch,
+      })
+      assert.equal(ctHttp.ok, false)
+      if (!ctHttp.ok) assertEqualsCode(ctHttp.code, "RATE_LIMITED")
+
+      for (const thrown of [
+        Object.assign(new Error("limit"), { status: 429 }),
+        Object.assign(new Error("overloaded"), { code: "overloaded" }),
+        Object.assign(new Error("slow down"), { code: "rate_limited" }),
+      ]) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+          resourceToken: async () => {
+            throw thrown
+          },
+        }
+        const rtBridge = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtBridge.ok, false)
+        if (!rtBridge.ok) assertEqualsCode(rtBridge.code, "RATE_LIMITED")
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => {
+            throw thrown
+          },
+        }
+        const ctBridge = await connectorToken("svc")
+        assert.equal(ctBridge.ok, false)
+        if (!ctBridge.ok) assertEqualsCode(ctBridge.code, "RATE_LIMITED")
+      }
+
+      for (const payload of [
+        { ok: false, code: "RATE_LIMITED", what: "rate limited" },
+        { ok: false, code: "overloaded", what: "engine busy" },
+        { ok: false, code: "rate_limited", what: "too many calls" },
+        { ok: false, status: 429, what: "throttled" },
+      ]) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+          resourceToken: async () => payload,
+        }
+        const rtStructured = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtStructured.ok, false)
+        if (!rtStructured.ok) {
+          assertEqualsCode(rtStructured.code, "RATE_LIMITED")
+          assert.equal(rtStructured.next, "Wait briefly, then try again.")
+        }
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => payload,
+        }
+        const ctStructured = await connectorToken("svc")
+        assert.equal(ctStructured.ok, false)
+        if (!ctStructured.ok) {
+          assertEqualsCode(ctStructured.code, "RATE_LIMITED")
+          assert.equal(ctStructured.next, "Wait briefly, then try again.")
+        }
+      }
+
+      // Preserve safe explicit `next` on structured rate_limited/RATE_LIMITED responses.
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        resourceToken: async () => ({ ok: false, code: "rate_limited", what: "busy", next: "Retry in 5s." }),
+      }
+      const rtNext = await resourceToken("models", { manifest: withAudiences(["models"]) })
+      assert.equal(rtNext.ok, false)
+      if (!rtNext.ok) {
+        assertEqualsCode(rtNext.code, "RATE_LIMITED")
+        assert.equal(rtNext.next, "Retry in 5s.")
+      }
+
+      // HTTP 429 does not echo arbitrary body text (even unrecognized strings).
+      const noisy429Fetch = (async () => new Response(JSON.stringify({ message: "rawsecret_http429_abcdef" }), { status: 429, headers: { "content-type": "application/json" } })) as typeof fetch
+      const rtNoisy429 = await resourceToken("models", { manifest: withAudiences(["models"]), endpoint: "http://127.0.0.1:9/resource-token", fetch: noisy429Fetch })
+      assert.equal(rtNoisy429.ok, false)
+      if (!rtNoisy429.ok) {
+        assertEqualsCode(rtNoisy429.code, "RATE_LIMITED")
+        assert.equal(rtNoisy429.message.includes("rawsecret_http429_abcdef"), false)
+      }
+      const ctNoisy429 = await connectorToken("svc", { endpoint: "http://127.0.0.1:9/connector-token", fetch: noisy429Fetch })
+      assert.equal(ctNoisy429.ok, false)
+      if (!ctNoisy429.ok) {
+        assertEqualsCode(ctNoisy429.code, "RATE_LIMITED")
+        assert.equal(ctNoisy429.message.includes("rawsecret_http429_abcdef"), false)
+      }
+
+      // Explicit status/code/prefix wins over message heuristics, and thrown connector errors never echo raw text.
+      for (const [thrown, expected] of [
+        [Object.assign(new Error("upstream overloaded"), { status: 403 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("upstream overloaded"), { status: 500 }), "UNAVAILABLE"],
+        [new Error("PERMISSION_DENIED: retry limit 429"), "PERMISSION_DENIED"],
+        [new Error("INPUT_INVALID: overloaded field"), "INPUT_INVALID"],
+        [new Error("request 429-abc failed rawsecret_abcdef123456"), "NEEDS_SIGN_IN"],
+      ] as const) {
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => {
+            throw thrown
+          },
+        }
+        const ctErr = await connectorToken("svc")
+        assert.equal(ctErr.ok, false)
+        if (!ctErr.ok) {
+          assertEqualsCode(ctErr.code, expected)
+          assert.equal(ctErr.message.includes("rawsecret_abcdef123456"), false)
+          assert.equal(ctErr.message.includes("upstream overloaded"), false)
+        }
+      }
+
+      // Structured ok: false with unknown code preserves status classification and `what` detail.
+      store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+        connectorToken: async () => ({ ok: false, code: "FORBIDDEN", status: 403, what: "workspace denied" }),
+      }
+      const ctForbidden = await connectorToken("svc")
+      assert.equal(ctForbidden.ok, false)
+      if (!ctForbidden.ok) {
+        assertEqualsCode(ctForbidden.code, "PERMISSION_DENIED")
+        assert.match(ctForbidden.message, /workspace denied/)
+      }
+
+      // Denial code/status and explicit status/code always win over RATE_LIMITED message prefixes or status 429 (r3).
+      for (const [payload, expected] of [
+        [{ ok: false, code: "  PERMISSION_DENIED  ", status: 429, what: "denied" }, "PERMISSION_DENIED"],
+        [{ ok: false, code: "FORBIDDEN", status: 429, what: "denied" }, "PERMISSION_DENIED"],
+        [{ ok: false, code: "FORBIDDEN", status: 403, what: "RATE_LIMITED: policy" }, "PERMISSION_DENIED"],
+        [{ ok: false, code: "  OVERLOADED  ", what: "busy" }, "RATE_LIMITED"],
+      ] as const) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = { resourceToken: async () => payload }
+        const rtCase = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtCase.ok, false)
+        if (!rtCase.ok) assertEqualsCode(rtCase.code, expected)
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = { connectorToken: async () => payload }
+        const ctCase = await connectorToken("svc")
+        assert.equal(ctCase.ok, false)
+        if (!ctCase.ok) assertEqualsCode(ctCase.code, expected)
+      }
+      for (const [thrown, expected] of [
+        [Object.assign(new Error("RATE_LIMITED: fake"), { status: 403 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("RATE_LIMITED: fake"), { code: "forbidden" }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { status: 403, code: "RATE_LIMITED" }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("auth needed"), { status: 401, code: "rate_limited" }), "NEEDS_SIGN_IN"],
+        [Object.assign(new Error("denied"), { code: "FORBIDDEN", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "Access_Denied", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "principal_disabled", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "SCOPE_NOT_ALLOWED", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("auth"), { code: "NEEDS_SIGN_IN", status: 429 }), "NEEDS_SIGN_IN"],
+        [Object.assign(new Error("bad"), { code: "INVALID_REQUEST", status: 429 }), "INPUT_INVALID"],
+        [Object.assign(new Error("down"), { code: "rate_limited", status: 500 }), "UNAVAILABLE"],
+        [Object.assign(new Error("down"), { code: "OVERLOADED", status: 503 }), "UNAVAILABLE"],
+        [Object.assign(new Error("denied"), { code: "FORBIDDEN" }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "principal_disabled" }), "PERMISSION_DENIED"],
+      ] as const) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+          resourceToken: async () => {
+            throw thrown
+          },
+        }
+        const rtThrown = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtThrown.ok, false)
+        if (!rtThrown.ok) assertEqualsCode(rtThrown.code, expected)
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => {
+            throw thrown
+          },
+        }
+        const ctThrown = await connectorToken("svc")
+        assert.equal(ctThrown.ok, false)
+        if (!ctThrown.ok) assertEqualsCode(ctThrown.code, expected)
+      }
+
+      // Returned ok: false with an unknown code and an accessToken never falls through as ok: true (r4).
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        resourceToken: async () => ({ ok: false, code: "UNKNOWN_NEW_CODE", accessToken: "should_never_be_accepted" }),
+      }
+      const rtUnknownOkFalse = await resourceToken("models", { manifest: withAudiences(["models"]) })
+      assert.equal(rtUnknownOkFalse.ok, false)
+      if (!rtUnknownOkFalse.ok) assertEqualsCode(rtUnknownOkFalse.code, "NEEDS_SIGN_IN")
+    } finally {
+      clearGlobalBridges()
+    }
+  })
 })

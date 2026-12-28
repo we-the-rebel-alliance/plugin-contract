@@ -24,7 +24,7 @@
  * An untested release is no reason to refuse: the plugin starts there and reports it untested (decision 0091).
  * Evaluation and release still prove the exact supported release.
  */
-import { effectForMethod, evaluate, isMutatingMethod, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
+import { effectForMethod, evaluate, isMutatingMethod, normalizeToolName, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
 import { syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
@@ -799,14 +799,36 @@ export async function deniedFindings(manifest: Manifest, run: HostRun, inputs: R
  * of them says the other alias's tool is fenced off. Each assert is bounded, so a plugin whose compiled rule asks
  * becomes a finding instead of hanging the kit.
  */
+function stripMcpPrefix(name: string): string {
+  return name.startsWith("mcp:") ? name.slice(4) : name
+}
+
 function grantAliasCandidates(manifest: Manifest): Array<{ readonly source: Manifest["sources"][number]; readonly operation: string; readonly asks: boolean }> {
+  // Mirror `mcp-guard.ts`: metered/billed source operations and spend-action commit operations always force a fresh ask
+  // when invoked directly outside a fenced or asked method scope, even when `mcp:<op>` declares no explicit `effect: "ask"`.
+  const spendingOps = new Set<string>()
+  for (const source of manifest.sources) {
+    if (source.cost.class !== "metered" && source.cost.class !== "billed") continue
+    for (const operation of source.operations ?? []) spendingOps.add(normalizeToolName(stripMcpPrefix(String(operation))))
+  }
+  for (const action of manifest.actions) {
+    if (!action.effects.includes("spend")) continue
+    const commit = manifest.methods[action.commit]
+    for (const operation of commit?.operations ?? []) spendingOps.add(normalizeToolName(stripMcpPrefix(String(operation))))
+  }
   const candidates: Array<{ readonly source: Manifest["sources"][number]; readonly operation: string; readonly asks: boolean }> = []
   for (const source of manifest.sources) {
     for (const operation of source.operations ?? []) {
       if (operation.includes(".")) continue
-      const effect = (manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"])?.effect
+      const stripped = stripMcpPrefix(String(operation))
+      const row = manifest.methods[`mcp:${stripped}`] ?? manifest.methods["mcp:*"]
+      const effect = row?.effect
       if (effect === "deny") continue
-      candidates.push({ source, operation, asks: effect === "ask" })
+      const normalized = normalizeToolName(stripped)
+      const spends =
+        spendingOps.has(normalized) ||
+        (row?.operations ?? []).some((op) => spendingOps.has(normalizeToolName(stripMcpPrefix(String(op)))))
+      candidates.push({ source, operation, asks: effect === "ask" || spends })
     }
   }
   return candidates.sort((left, right) => Number(left.asks) - Number(right.asks))

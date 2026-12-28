@@ -270,6 +270,7 @@ describe("serviceTicket", () => {
         [401, "NEEDS_SIGN_IN"],
         [403, "PERMISSION_DENIED"],
         [404, "PERMISSION_DENIED"],
+        [429, "RATE_LIMITED"],
         [501, "HOST_UNTESTED"],
         [502, "UNAVAILABLE"],
       ] as const) {
@@ -278,6 +279,58 @@ describe("serviceTicket", () => {
         const refused = await serviceTicket(REQUEST, { endpoint, env: {} })
         assert.equal(refused.ok, false)
         if (!refused.ok) assert.equal(refused.code, expected)
+      }
+      const store = globalThis as unknown as Record<symbol, unknown>
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "RATE_LIMITED", what: "too many tickets" }),
+      }
+      const rateLimited = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(rateLimited.ok, false)
+      if (!rateLimited.ok) {
+        assert.equal(rateLimited.code, "RATE_LIMITED")
+        assert.equal(rateLimited.next, "Wait briefly, then try again.")
+      }
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "  OVERLOADED  ", status: 429, what: "busy now", next: "Retry in 5s." }),
+      }
+      const overloaded = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(overloaded.ok, false)
+      if (!overloaded.ok) {
+        assert.equal(overloaded.code, "RATE_LIMITED")
+        assert.match(overloaded.message, /busy now/)
+        assert.equal(overloaded.next, "Retry in 5s.")
+      }
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "FORBIDDEN", status: 429, what: "denied" }),
+      }
+      const deniedOver429 = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(deniedOver429.ok, false)
+      if (!deniedOver429.ok) assert.equal(deniedOver429.code, "PERMISSION_DENIED")
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "RATE_LIMITED", ticket: "st_bad" }),
+      }
+      const okFalseWithTicket = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(okFalseWithTicket.ok, false)
+      if (!okFalseWithTicket.ok) assert.equal(okFalseWithTicket.code, "RATE_LIMITED")
+      for (const thrown of [
+        Object.assign(new Error("rawsecret_svc_abc"), { status: 429 }),
+        Object.assign(new Error("rawsecret_svc_abc"), { code: "rate_limited" }),
+        Object.assign(new Error("rawsecret_svc_abc"), { code: "overloaded" }),
+        { ok: false, code: "rate_limited", what: "rawsecret_svc_abc", next: "rawsecret_svc_next" },
+        Object.assign(new Error("rawsecret_svc_abc"), { ok: false, status: 429, what: "rawsecret_svc_abc", next: "rawsecret_svc_next" }),
+      ]) {
+        store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+          serviceTicket: async () => {
+            throw thrown
+          },
+        }
+        const err = await serviceTicket(REQUEST, { env: {} })
+        assert.equal(err.ok, false)
+        if (!err.ok) {
+          assert.equal(err.code, "RATE_LIMITED")
+          assert.equal(err.message.includes("rawsecret_svc_abc"), false)
+          assert.equal(err.next.includes("rawsecret_svc_next"), false)
+        }
       }
       status = 200
       body = { ticket: "st_unscoped", service: "messaging", name: "assistant", agent: "agt_agent_1" }
