@@ -1,4 +1,4 @@
-import type { SyntheticProviderFixture } from "./internal/synthetic.js";
+import { type SyntheticProviderFixture } from "./internal/synthetic.js";
 import { type ConformanceReport, type Finding } from "./internal/conformance/report.js";
 export type { ConformanceReport, Finding, UnprovenCheck } from "./internal/conformance/report.js";
 export { renderGeneratedDocs } from "./internal/conformance/docs.js";

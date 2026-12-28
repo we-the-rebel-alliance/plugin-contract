@@ -10,7 +10,7 @@
  * allow. An agent that appears later lacks them; `unguardedAgents` names it for status when its own rules are wider,
  * and nothing patches it.
  *
- * The grant side (`sessionRules`, `actSessionRules`, `detailRules`, `probeRules`) is here because it is the same rules
+ * The grant side (`sessionRules`, `actSessionRules`, `detailRules`, `probeRules`, `statusRules`) is here because it is the same rules
  * language: a fenced session denies everything, then allows exactly one grant. `docs/reference/access.md` is the guide.
  */
 export {
@@ -44,5 +44,6 @@ export {
   operationRule,
   probeRules,
   sessionRules,
+  statusRules,
 } from "./access/fences.ts"
 export type { ActGrant, ActPhase, Grant, PermissionRule } from "./access/fences.ts"

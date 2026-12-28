@@ -1,5 +1,5 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.8. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-3DWTOUEQ.js";
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.9. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-7T7Q52MR.js";
 
 // src/index.ts
 var CONTRACT_VERSION = 2;

@@ -185,8 +185,7 @@ export function confirmationRule(manifest: Manifest, method: string): ExecutionC
   // A method's own ask or deny, and a metered or billed source read, apply independently of any action or preview
   // shortcut: neither local effects nor a preview's plans: true bypasses them.
   if (item.effect === "ask" || item.effect === "deny") return "required"
-  const source = manifest.sources.find((entry) => entry.method === method)
-  if (source !== undefined && (source.cost.class === "metered" || source.cost.class === "billed")) return "required"
+  if (manifest.sources.some((entry) => entry.method === method && (entry.cost.class === "metered" || entry.cost.class === "billed"))) return "required"
   // A local action never weakens its method's class or commit confirmation rule. Only a read that neither commits
   // nor carries an independent effect ask/metered source may be optional.
   if (item.class !== "read") return "required"

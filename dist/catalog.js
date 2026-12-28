@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.8. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.9. Built by scripts/build.mjs; do not edit.
 import {
   acceptAnswer,
   preparePolicyRead,
@@ -8,33 +8,32 @@ import {
   snapshotTransportAnswer,
   verifyPolicyCache,
   verifyPolicyCheckpoint
-} from "./chunks/chunk-3R6IDGJF.js";
-import "./chunks/chunk-YKYBAH5F.js";
+} from "./chunks/chunk-VHUYJACQ.js";
+import "./chunks/chunk-LH6RKXRG.js";
 import {
   failure,
   failureFromError,
   noRetryPaidFailure
-} from "./chunks/chunk-5YUVJVRV.js";
-import "./chunks/chunk-TFKYFD57.js";
-import "./chunks/chunk-2R2XMDNJ.js";
-import "./chunks/chunk-NHY7AQWJ.js";
-import "./chunks/chunk-MHLCUBN5.js";
+} from "./chunks/chunk-X3WDZ6DS.js";
+import "./chunks/chunk-HK5DQ7BS.js";
+import "./chunks/chunk-3I6WT4AK.js";
+import "./chunks/chunk-3O2EYLES.js";
 import {
   readInstalledManifest
-} from "./chunks/chunk-R4PCEOTV.js";
-import "./chunks/chunk-4JLD3FVS.js";
-import "./chunks/chunk-GETY47YE.js";
-import "./chunks/chunk-4TEF5YJA.js";
-import "./chunks/chunk-JDAFY3YL.js";
-import "./chunks/chunk-E5KJQ32R.js";
-import "./chunks/chunk-4BULQCSK.js";
-import "./chunks/chunk-EPOOE753.js";
-import "./chunks/chunk-47UEJICK.js";
-import "./chunks/chunk-JRBPTQ4V.js";
-import "./chunks/chunk-XEWLUI6B.js";
-import "./chunks/chunk-AKWQZZPT.js";
-import "./chunks/chunk-7F7XXSOO.js";
-import "./chunks/chunk-3DWTOUEQ.js";
+} from "./chunks/chunk-P5RZU5T7.js";
+import "./chunks/chunk-K5XC4CTG.js";
+import "./chunks/chunk-QY6X6X4M.js";
+import "./chunks/chunk-ZQU4I26V.js";
+import "./chunks/chunk-62OUMTSC.js";
+import "./chunks/chunk-LFWWEA7S.js";
+import "./chunks/chunk-46UIKIBK.js";
+import "./chunks/chunk-OMJNFPQF.js";
+import "./chunks/chunk-4557PJBH.js";
+import "./chunks/chunk-Z2CRGC6Z.js";
+import "./chunks/chunk-XL6N6BMU.js";
+import "./chunks/chunk-L3NE5BTK.js";
+import "./chunks/chunk-74XNO7EZ.js";
+import "./chunks/chunk-7T7Q52MR.js";
 
 // src/catalog/broker.ts
 function brokerRequest(request, context) {

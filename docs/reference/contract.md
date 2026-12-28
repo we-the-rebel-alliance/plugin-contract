@@ -53,6 +53,10 @@ The rest of this page is the contract the package publishes: the contract betwee
 use them. It is greenfield at v0: no compatibility shims, no legacy aliases, nothing deprecated. The repository is
 `we-the-rebel-alliance/plugin-contract`, with `master` as its default branch, and the runtime is OpenCode `2.6.7`.
 
+**Rollout rule (readers first):** any release that adds a new field to a page or a manifest goes to the plugins that
+**read** them first, and only once those readers are published to the plugins that **write** them. Every release note
+states explicitly whether it adds such a field.
+
 ## 1. Principles
 
 1. **Capability, runtime and experience have separate owners.** The plugin owns what a provider can do. OpenCode owns
@@ -568,7 +572,7 @@ Every failure reads `CODE: What happened. Next step: What to do.` One table:
 
 `NEEDS_SIGN_IN`, `SCOPE_MISSING`, `ACCOUNT_REQUIRED`, `ACCOUNT_UNKNOWN`, `ACCOUNT_MISMATCH`, `CURSOR_INVALID`,
 `CURSOR_EXPIRED`, `RATE_LIMITED`, `BUDGET_EXCEEDED`, `SOURCE_DISABLED`, `TOO_LARGE`, `INPUT_INVALID`, `SOURCE_UNKNOWN`,
-`SCHEMA_VIOLATION`, `PERMISSION_DENIED`, `PLAN_INVALID`, `PLAN_USED`, `GRANT_INVALID`, `HOST_UNTESTED`, `OPTIONS_INVALID`, `UNAVAILABLE`.
+`NOT_FOUND`, `SCHEMA_VIOLATION`, `PERMISSION_DENIED`, `PLAN_INVALID`, `PLAN_USED`, `GRANT_INVALID`, `HOST_UNTESTED`, `OPTIONS_INVALID`, `UNAVAILABLE`.
 
 A `PERMISSION_DENIED` for a declined change is final, and its next step is one fixed sentence (P0-4):
 

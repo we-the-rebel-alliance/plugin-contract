@@ -4,6 +4,31 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.9] - 2026-12-28
+
+**Page/manifest field changes:** none. Adds `"NOT_FOUND"` to `ERROR_CODES`; no new field is added to any page or manifest schema.
+
+- **Sleeping-plugin parity (`lazy`, `conformance`):**
+  - `activeAliases` now seeds `"default"` before reading `ctx.storage.get(storageKey)` so dynamic accounts added alongside `options: {}` keep `"default"` on restart.
+  - `installStubs` skips `editor.set(name, cfg)` when `editor.get(name) !== undefined`, preserving adopted (`oauth: false` + header auth) and conflicting MCP entries while sleeping.
+  - Added validated `timeout` (`startup?`, `catalog?`, `execution?`), `mcpOAuthEnv` (`redirectUri?`, `callbackPort?`), and `websearchDefault` + `LazyEntryContext.websearch` across `createLazyEntry`, `buildLazyStubSource`, and `EMBEDDED_SPEC_KEYS`.
+  - `oauthFromOptions` supports per-alias `options.accounts.<alias>.oauth` overrides, legacy `callbackPort` -> `callback_port`, loopback `http:` redirect URIs (`localhost`, `127.0.0.1`, `[::1]`), `clientId`-only configs, and `mcpOAuthEnv` fallback, while refusing `clientSecret`/`client_secret` (even when `mcpOAuth: "none"` or `mcpOAuthConfig: false`).
+  - Static `mcpOAuthConfig` continues to take precedence over runtime options and env vars.
+- **Event page source check & conformance kit checks (`read`, `conformance`, `events`):**
+  - `acceptAnswer` checks `page.source` against `source.input["source"]` only when `typeof source.input?.["source"] === "string"`.
+  - `events-conformance` now reports errors for `events` sources missing a valid `input.source` (`pages.source`) and for sources lacking an accepted unscoped read case (`pages.unscoped`).
+  - Added `ownerConsistencyFindings` (`owner.consistent`: same `owner.id` across `status`, `probe`, and recorded pages), `cursorPersistenceFindings` (`T1.cursor-persistence`: cursors survive a fresh instance/process), and `entryOptionProblem` (`T1.entry`: validates explicit `--entry <path>`).
+- **Accounts, access, errors, and post-dispatch wording (`accounts`, `access`, `events`, `register`):**
+  - Fixed overlapping `read`-class vendor ops shared between a metered/billed source and a `spend` action's commit (such as `x-plugin`'s `get_users_me`): `mcp-guard` sets `sourceSpending` only when the called tool itself is in `sourceSpendOps` (`sourceSpendOps.has(normalized)`, keeping `spending` fail-closed), and `methodAllowanceCovers` allows them when `vendorSourceSpending === true`, `scope.methodClass === "read" || scope.asked === true`, `vendorClass === "read"`, `vendorClassifierForced !== true`, and declared in `method.operations` (plus `source.operations` for fenced `dailyLimit` reads). Action-only spending ops, unasked non-read outer methods, wrong-account calls, write tools, `classifierForced`, and direct raw calls stay blocked/forced.
+  - Added `resolveActiveConnectionId(host, pluginName, account, options?)` (`src/accounts/connection.ts`, exported from `src/accounts.ts`) to read `mcp.list()` (array or `{ data }`) -> `integrationID` -> `integration.connection.active(integrationID)` (string or `{ id }`) with strict alias validation, `Object.hasOwn` payload checks, alias-isolated fallbacks, and a shared 5 s timeout deadline.
+  - `statusAnswer` sets top-level `state: "error"` when accounts are in `error`.
+  - Added `statusRules(manifest, aliases)` (`src/access/fences.ts`, exported from `src/access.ts`).
+  - Added `"NOT_FOUND"` to `ERROR_CODES` (and updated `CODE_MEANING`, docs, and `fixture-plugin/README.md`).
+  - Aligned `postDispatchFailure` wording in `src/register/invoke.ts` and `src/internal/execution/adapter.ts` to state that the call was dispatched and its outcome could not be confirmed, without retry phrasing.
+  - Applied `beta.8` r2/r3 follow-ups (`SPECIAL_NUMERIC_STRING` + `policyEffect` in `src/register/rpc.ts`, `confirmationRule` `.some(...)` in `src/internal/execution/journal.ts`, `scope.hasAccounts !== false` in `src/register/method-allowance.ts`, plus `hasAccounts: false` end-to-end test in `test/register.test.ts`).
+  - Fixed `matchSourceForCall` (`src/register/rpc.ts`) to pick the unique matching source whose `input` keys are a strict superset of every other matching source's `input` keys (failing closed when incomparable or tied), unblocking subset-input sources such as `affinity.meetings` (`{ source }`) alongside `affinity.companies` (`{ source, list }`).
+  - Removed duplicate `js-yaml` block from `NOTICE`.
+
 ## [0.0.0-beta.8] - 2026-12-28
 
 - **Background reads of declared sources with daily limits (`manifest`, `register`):**

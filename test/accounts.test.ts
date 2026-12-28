@@ -17,6 +17,7 @@ import {
   redactReason,
   registerAccounts,
   resolveAccount,
+  resolveActiveConnectionId,
   STATUS_SCHEMA,
   statusAnswer,
 } from "../src/accounts.ts"
@@ -487,6 +488,23 @@ describe("statusAnswer", () => {
     assert.equal(failed.nextStep?.includes("sk_live"), false, "a problem is redacted before it reaches nextStep")
     assert.ok((failed.nextStep?.length ?? 0) <= 160)
     assert.deepEqual(failed.accounts, [], "a plugin with no accounts answers an empty list, never a default")
+
+    const accountErr = statusAnswer({
+      ...base,
+      accounts: accountStatuses([{ alias: "work" }], { work: { state: "error", reason: `token ${token} expired` } }),
+      unguardedAgents: { ok: true, agents: [] },
+    })
+    assert.equal(accountErr.state, "error")
+    assert.equal(accountErr.nextStep?.includes("sk_live"), false)
+    assert.ok(accountErr.nextStep !== null && accountErr.nextStep.length > 0)
+
+    const accountErrNoReason = statusAnswer({
+      ...base,
+      accounts: accountStatuses([{ alias: "work" }], { work: { state: "error" } }),
+      unguardedAgents: { ok: true, agents: [] },
+    })
+    assert.equal(accountErrNoReason.state, "error")
+    assert.match(accountErrNoReason.nextStep ?? "", /work/)
   })
 
   test("needs_sign_in names the first waiting alias's way to sign in, or falls back to the general sentence", () => {
@@ -612,5 +630,130 @@ describe("two accounts, end to end", () => {
     assert.deepEqual(decodeBoundCursor({ plugin: "demo", source: "messages", account: "personal" }, personal), { ok: true, state: { since: 2 } })
     assert.deepEqual(decodeBoundCursor({ plugin: "demo", source: "messages", account: "personal" }, work), { ok: false, reason: "foreign" })
     assert.deepEqual(decodeBoundCursor({ plugin: "demo", source: "messages", account: "work" }, personal), { ok: false, reason: "foreign" })
+  })
+})
+
+describe("resolveActiveConnectionId", () => {
+  test("reads mcp.list() integrationID then integration.connection.active(id)", async () => {
+    const host = {
+      mcp: {
+        list: async () => ({
+          data: [
+            { name: "fixture", integrationID: "int-default" },
+            { name: "fixture-work", integrationID: "int-work" },
+            { name: "fixture-bad", integrationID: "int-bad" },
+          ],
+        }),
+      },
+      integration: {
+        connection: {
+          active: async (id: string) => {
+            if (id === "int-default") return { id: "cred_default" }
+            if (id === "int-work") return { id: "cred_work" }
+            return { id: "bad\u0000id" }
+          },
+        },
+      },
+    }
+    assert.equal(await resolveActiveConnectionId(host, "fixture", "default"), "cred_default")
+    assert.equal(await resolveActiveConnectionId(host, "fixture", "work"), "cred_work")
+    assert.equal(await resolveActiveConnectionId(host, "fixture", "bad"), undefined)
+    assert.equal(await resolveActiveConnectionId(host, "fixture", "missing"), undefined)
+  })
+
+  test("returns undefined on invalid inputs, missing host methods, long IDs, or thrown errors", async () => {
+    assert.equal(await resolveActiveConnectionId({}, "fixture", "default"), undefined)
+    assert.equal(await resolveActiveConnectionId({ mcp: { list: async () => { throw new Error("boom") } }, integration: { connection: { active: async () => ({ id: "c1" }) } } }, "fixture", "default"), "c1")
+    assert.equal(await resolveActiveConnectionId({ mcp: { list: async () => { throw new Error("boom") } }, integration: { connection: { active: async () => { throw new Error("boom") } } } }, "fixture", "default"), undefined)
+    assert.equal(await resolveActiveConnectionId({ mcp: { list: async () => ({ data: [{ name: "fixture", integrationID: "int_1" }] }) }, integration: { connection: { active: async () => ({ id: "x".repeat(513) }) } } }, "fixture", "default"), undefined)
+    assert.equal(await resolveActiveConnectionId({ mcp: { list: async () => ({ data: [{ name: "fixture", integrationID: "int_1" }] }) }, integration: { connection: { active: async () => ({ id: "c1" }) } } }, "fix\u0000ture", "default"), undefined)
+  })
+
+  test("accepts array mcp.list(), string connection.active(), manifestAuthId fallback, and timeout", async () => {
+    const arrayHost = {
+      mcp: { list: async () => [{ name: "fixture-work", integrationID: "int-work" }] },
+      integration: { connection: { active: async (id: string) => (id === "int-work" ? "conn_work" : undefined) } },
+    }
+    assert.equal(await resolveActiveConnectionId(arrayHost, "fixture", "work", { aliases: ["default", "work"] }), "conn_work")
+    const fallbackHost = {
+      mcp: { list: async () => [] },
+      integration: { connection: { active: async (id: string) => (id === "auth-fixture" ? { id: "conn_fb" } : undefined) } },
+    }
+    assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture", "default", { manifestAuthId: "auth-fixture" }), "conn_fb")
+    assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture", "work", { manifestAuthId: "auth-fixture" }), undefined)
+    // Non-default alias must never fall back to the default plugin's integrationID.
+    const isolatedHost = {
+      mcp: { list: async () => [{ name: "fixture", integrationID: "int-default" }] },
+      integration: { connection: { active: async (id: string) => (id === "fixture" || id === "int-default" ? "conn_default" : undefined) } },
+    }
+    assert.equal(await resolveActiveConnectionId(isolatedHost, "fixture", "work", { aliases: ["default", "work"] }), undefined)
+    const slowHost = {
+      mcp: { list: async () => new Promise(() => {}) },
+      integration: { connection: { active: async () => new Promise(() => {}) } },
+    }
+    assert.equal(await resolveActiveConnectionId(slowHost, "fixture", "default", { timeoutMs: 20 }), undefined)
+
+    // Invalid alias strings return undefined instead of throwing via accountName().
+    for (const badAlias of ["ana@example.com", "WORK", "bad_alias", "../x"]) {
+      assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture", badAlias), undefined)
+    }
+
+    // Explicit non-empty options.aliases excludes default from falling back to manifestAuthId/pluginName.
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: ["work"], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
+
+    // Inherited prototype fields on host payloads are ignored.
+    const protoList = Object.create({ data: [{ name: "fixture", integrationID: "int-default" }] })
+    const protoActive = Object.create({ id: "conn_proto" })
+    const protoHost = {
+      mcp: { list: async () => protoList },
+      integration: { connection: { active: async () => protoActive } },
+    }
+    assert.equal(await resolveActiveConnectionId(protoHost, "fixture", "default"), undefined)
+
+    // Shared timeout budget bounds total wall time across list() + fallback active() probes.
+    let activeCalls = 0
+    const budgetHost = {
+      mcp: { list: async () => new Promise<unknown>((resolve) => setTimeout(() => resolve([]), 35)) },
+      integration: {
+        connection: {
+          active: async () => {
+            activeCalls += 1
+            return new Promise<unknown>(() => {})
+          },
+        },
+      },
+    }
+    assert.equal(
+      await resolveActiveConnectionId(budgetHost, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 20 }),
+      undefined,
+    )
+    assert.equal(activeCalls, 0)
+
+    // Non-string alias entries are skipped without throwing; explicit empty aliases returns undefined; huge timeout clamps cleanly.
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: [null as unknown as string, "default"], manifestAuthId: "auth-fixture" }),
+      "conn_fb",
+    )
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: [null as unknown as string], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: [], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 1e20 }),
+      "conn_fb",
+    )
+    assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture\n", "default", { manifestAuthId: "auth-fixture" }), undefined)
+    assert.equal(await resolveActiveConnectionId(fallbackHost, "fixture", "default\n", { manifestAuthId: "auth-fixture" }), undefined)
+    assert.equal(
+      await resolveActiveConnectionId(fallbackHost, "fixture", "default", { aliases: "default" as unknown as readonly string[], manifestAuthId: "auth-fixture" }),
+      undefined,
+    )
   })
 })

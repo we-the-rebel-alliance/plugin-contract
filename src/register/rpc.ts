@@ -206,12 +206,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 const RULE_WILDCARD = /[*?]/
 const NUMERIC_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+const SPECIAL_NUMERIC_STRING = /^(?:[+-]?(?:infinity|nan)|[+-]?0[xbo][0-9a-f]+)$/i
 
 function matchSourceForCall(manifest: Manifest, methodName: string, input: Readonly<Record<string, unknown>>): SourceItem | undefined {
   const candidates = manifest.sources.filter((candidate) => candidate.method === methodName && (candidate.kind === "events" || candidate.kind === "snapshot"))
   const matched = candidates.filter((candidate) => {
     if (candidate.input === undefined) return true
     for (const [key, expected] of Object.entries(candidate.input)) {
+      if (expected === undefined) return false
       if (!Object.hasOwn(input, key) || input[key] === undefined) return false
       try {
         if (canonicalJson(input[key]) !== canonicalJson(expected)) return false
@@ -221,7 +223,16 @@ function matchSourceForCall(manifest: Manifest, methodName: string, input: Reado
     }
     return true
   })
-  return matched.length === 1 ? matched[0] : undefined
+  if (matched.length <= 1) return matched[0]
+  const keySetOf = (source: SourceItem): readonly string[] => (source.input === undefined ? [] : Object.keys(source.input))
+  const isStrictSuperset = (more: SourceItem, less: SourceItem): boolean => {
+    const moreKeys = new Set(keySetOf(more))
+    const lessKeys = keySetOf(less)
+    if (moreKeys.size <= lessKeys.length) return false
+    return lessKeys.every((key) => moreKeys.has(key))
+  }
+  const winners = matched.filter((candidate) => matched.every((other) => other === candidate || isStrictSuperset(candidate, other)))
+  return winners.length === 1 ? winners[0] : undefined
 }
 
 function isFencedSourceSession(
@@ -279,6 +290,7 @@ function isConfiguredLimitValue(value: unknown): boolean {
   if (typeof value === "string") {
     const trimmed = value.trim()
     if (trimmed.length === 0) return false
+    if (SPECIAL_NUMERIC_STRING.test(trimmed)) return false
     if (NUMERIC_STRING.test(trimmed)) {
       const parsed = Number(trimmed)
       return Number.isFinite(parsed) && parsed > 0
@@ -490,6 +502,7 @@ async function invoke(
     let granted = false
     let grantClaims: GrantClaims | undefined
     let readAllowedBy: "ask" | "rule" = "rule"
+    let policyEffect: "allow" | "ask" | "deny" | undefined
     if (needsConfirmation) {
       if (mutating && level === "read-only") {
         throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`))
@@ -520,6 +533,7 @@ async function invoke(
         trace.account = prepared.account
         if (prepared.intent !== undefined) trace.intent = prepared.intent
         const effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
+        policyEffect = effect
         if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
         // Every change over RPC asks afresh in the session named by the call; an allow rule never confirms it.
         fresh = mutating || sensitiveRead || effect === "ask" || effectAsk
@@ -529,6 +543,7 @@ async function invoke(
       trace.account = prepared.account
       if (prepared.intent !== undefined) trace.intent = prepared.intent
       const effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
+      policyEffect = effect
       readAllowedBy = effect === "ask" || effectAsk ? "ask" : "rule"
       // An effect: ask read asks even when the session's last matching rule says allow: a fresh one-call ask is forced
       // through the evaluate hook instead of letting class alone decide.
@@ -544,7 +559,7 @@ async function invoke(
       if (matchedSource !== undefined && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
         if (matchedSource.cost.class === "free") {
           fresh = false
-          readAllowedBy = "rule"
+          readAllowedBy = policyEffect === "ask" ? "ask" : "rule"
         } else if (matchedSource.dailyLimit === undefined) {
           throw new RegisterError(
             refusal(
@@ -575,11 +590,11 @@ async function invoke(
           }
           fresh = false
           fencedSourceOperations = (matchedSource.operations ?? []).map(String)
-          readAllowedBy = "rule"
+          readAllowedBy = policyEffect === "ask" ? "ask" : "rule"
         } else {
           fresh = false
           fencedSourceOperations = (matchedSource.operations ?? []).map(String)
-          readAllowedBy = "rule"
+          readAllowedBy = policyEffect === "ask" ? "ask" : "rule"
         }
       }
     }

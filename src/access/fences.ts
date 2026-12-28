@@ -18,6 +18,7 @@
  *
  * The broker and a project may only narrow these rules, and the plugin's own `access` setting stays final.
  */
+import { DEFAULT_ALIAS } from "../accounts/alias.ts"
 import type { Checked } from "../internal/checked.ts"
 import type { ActionItem, Manifest, SourceItem } from "../manifest.ts"
 import { findMethod } from "../manifest.ts"
@@ -201,6 +202,51 @@ export function probeRules(source: SourceItem, account: string, identityOperatio
   const failed = checked.find((rule) => !rule.ok)
   if (failed && !failed.ok) return { ok: false, problems: failed.problems }
   return fenced([allow(method, "*"), ...checked.flatMap((rule) => (rule.ok ? [rule.value] : []))])
+}
+
+/**
+ * The session rules for calling `status`: deny everything, then allow `<name>.status` on `*` and each operation declared
+ * in `methods.status.operations` for every declared alias. Operations are derived like a source's (`operationRule`): a
+ * bare MCP tool becomes `<server>_<operation>` on `*`, and a dotted operation becomes `<namespace>.read` on
+ * `<alias>:<operation>`.
+ *
+ * When `aliases` is empty and the plugin has no accounts (`manifest.accounts === undefined`), `status` uses
+ * `DEFAULT_ALIAS` so declared operations still compile to the single server or default resource. When `aliases` is
+ * empty for an account-scoped plugin that declares status operations, it returns an error rather than silently dropping
+ * every operation rule.
+ */
+export function statusRules(manifest: Manifest, aliases: readonly string[] = []): Checked<readonly PermissionRule[]> {
+  const declared = findMethod(manifest, "status")
+  if (declared === undefined) return { ok: false, problems: [`${manifest.plugin.name} declares no method status`] }
+  for (const alias of aliases) {
+    const problem = accountProblem(alias)
+    if (problem) return { ok: false, problems: [problem] }
+  }
+  const source = { id: `${manifest.plugin.name}.status` }
+  const action = `${namespaceOf(source)}.status`
+  const operations = declared.operations ?? []
+  const rules: PermissionRule[] = [allow(action, "*")]
+  if (aliases.length === 0) {
+    if (operations.length === 0) return fenced(rules)
+    if (manifest.accounts !== undefined) {
+      return { ok: false, problems: [`${manifest.plugin.name}.status declares operations and needs the plugin's account aliases`] }
+    }
+    const effective = [DEFAULT_ALIAS]
+    for (const operation of operations) {
+      const checked = operationRule(source, operation, DEFAULT_ALIAS, effective)
+      if (!checked.ok) return { ok: false, problems: checked.problems }
+      rules.push(checked.value)
+    }
+    return fenced(rules)
+  }
+  for (const alias of aliases) {
+    for (const operation of operations) {
+      const checked = operationRule(source, operation, alias, aliases)
+      if (!checked.ok) return { ok: false, problems: checked.problems }
+      rules.push(checked.value)
+    }
+  }
+  return fenced(rules)
 }
 
 /**

@@ -66,3 +66,5 @@ export { OAUTH_CLIENT_OPTIONS_SCHEMA, oauthClientOptions, openCodeOAuthConfig, r
 export type { OAuthClientConfig, OAuthClientMetadataStorage, OAuthClientOptions, OAuthClientRegistrationRequest, StoredOAuthClientRegistration } from "./accounts/oauth.ts"
 export { createQuietSurface, hasConnectedAccount } from "./accounts/quiet.ts"
 export type { QuietSurface, QuietSurfaceOptions } from "./accounts/quiet.ts"
+export { resolveActiveConnectionId } from "./accounts/connection.ts"
+export type { ActiveConnectionHost, ResolveActiveConnectionOptions } from "./accounts/connection.ts"

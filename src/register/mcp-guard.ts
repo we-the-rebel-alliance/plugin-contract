@@ -148,6 +148,7 @@ interface MatchedRow {
   readonly actionBacked: boolean
   readonly plans: readonly ManifestActionPlan[]
   readonly spending: boolean
+  readonly sourceSpending: boolean
   readonly actionSpending: boolean
 }
 
@@ -398,7 +399,12 @@ function buildModel(
     const autoActionBacked = row.item.class !== "read" && plans.length > 0
     const actionBacked = routed !== undefined || autoActionBacked
     const actionSpending = matchesOps(actionSpendOps, row.item, toolName)
-    const sourceSpending = matchesOps(sourceSpendOps, row.item, toolName)
+    const hasActionOnlySpendOp = (row.item.operations ?? []).some((operation) => {
+      const op = normalizeToolName(stripMcp(String(operation)))
+      return actionSpendOps.has(op) && !sourceSpendOps.has(op)
+    })
+    const directSourceSpending = sourceSpendOps.has(normalized) && !hasActionOnlySpendOp
+    const anySourceSpending = matchesOps(sourceSpendOps, row.item, toolName)
     return {
       row,
       toolName,
@@ -406,7 +412,8 @@ function buildModel(
       explicitRoute: routed,
       actionBacked,
       plans,
-      spending: actionSpending || sourceSpending,
+      spending: actionSpending || anySourceSpending,
+      sourceSpending: directSourceSpending,
       actionSpending,
     }
   }
@@ -443,6 +450,7 @@ function buildModel(
         actionBacked: false,
         plans: [],
         spending: false,
+        sourceSpending: false,
         actionSpending: false,
       }
       cache.set(action, result)
@@ -669,6 +677,7 @@ export async function installMcpGuard(
         vendorForced: decision.forced,
         vendorExplicitAskOnly: decision.explicitAskOnly,
         vendorSpending: matched.spending,
+        vendorSourceSpending: matched.sourceSpending,
         vendorActionSpending: matched.actionSpending,
         vendorClassifierForced: decision.classifierForced,
       })

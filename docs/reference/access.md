@@ -110,6 +110,6 @@ A refused read or act keeps its own codes (`PERMISSION_DENIED`, `SOURCE_DISABLED
 | `ACCESS_LEVELS`, `DEFAULT_ACCESS`, `AccessLevel` | the three levels, the default, and the level type |
 | `accessLevel`, `rulesFor`, `effectFor`, `effectForMethod`, `methodRequiresAsk`, `isMutatingMethod`, `methodAction`, `isMcpMethod`, `serverOf`, `toolAction`, `normalizeToolName`, `aliasesFrom` | derive the rules from `options.access` and `methods`; `isMutatingMethod` treats a `commits` method as a change even when its class is `read`; `methodRequiresAsk` names Decision 0088 item 6 methods |
 | `applyAccess`, `unguardedAgents`, `withRules`, `AccessContext`, `AccessRegistration`, `AccessRequest`, `AgentEditor`, `AgentLike`, `UnguardedAgentsResult` | install the rules into every agent, name the agents that lack them, and answer a handler's `unguardedAgents()` |
-| `sessionRules`, `detailRules`, `probeRules`, `actSessionRules`, `grantCovers`, `operationRule`, `evaluate`, `namespaceOf`, `accountProblem`, `ACCOUNT_PATTERN`, `DENY_ALL`, `Grant`, `ActGrant`, `ActPhase`, `PermissionRule` | the fenced session a grant compiles to, and its checks |
+| `sessionRules`, `detailRules`, `probeRules`, `statusRules`, `actSessionRules`, `grantCovers`, `operationRule`, `evaluate`, `namespaceOf`, `accountProblem`, `ACCOUNT_PATTERN`, `DENY_ALL`, `Grant`, `ActGrant`, `ActPhase`, `PermissionRule` | the fenced session a grant compiles to, and its checks |
 
 `register` calls `applyAccess`; the fence helpers are the same rule language on the app side.

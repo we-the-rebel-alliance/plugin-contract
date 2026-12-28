@@ -247,7 +247,7 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
     const fake = fakeLazyContext({
       options: {
         accounts: { work: {} },
-        oauth: { redirectUri: "https://app.example/connected", clientId: "https://app.example/oauth/client.json", clientSecret: "must-drop" },
+        oauth: { redirectUri: "https://app.example/connected", clientId: "https://app.example/oauth/client.json" },
       },
       storedDynamic: [{ alias: "personal", addedAt: "2026-12-27T00:00:00Z" }, { alias: "INVALID!" }],
       integrations: [{ id: "mcp_work", name: "granola-work" }, { id: "mcp_personal", name: "granola-personal" }],
@@ -1803,6 +1803,522 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
       } finally {
         await rm(extraDir, { recursive: true, force: true })
       }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("activeAliases keeps default alongside dynamic accounts when options.accounts is empty or omitted", async () => {
+    const spec: LazyPluginSpec = {
+      name: "granola",
+      title: "Granola",
+      version: "0.0.0-beta.9",
+      hostRange: ">=2.6.0 <3",
+      testedHosts: ["2.6.7"],
+      via: "mcp",
+      mcpUrl: "https://mcp.granola.invalid/mcp",
+      mcpOAuth: "client",
+      dynamicStorageKey: "accounts.dynamic.v1",
+    }
+    const dir = await mkdtemp(join(tmpdir(), "plugin-contract-lazy-default-dyn-"))
+    try {
+      await writeFile(join(dir, "plugin.js"), "export default { id: 'granola', async setup() { globalThis.__pcDefaultDynWoke = (globalThis.__pcDefaultDynWoke || 0) + 1; } };\n", "utf8")
+      await writeFile(join(dir, "index.js"), buildLazyStubSource({ ...spec, pluginEntry: "./plugin.js" }), "utf8")
+      const stubEntry = (await import(pathToFileURL(join(dir, "index.js")).href)).default
+      let libWoke = 0
+      const makeCtx = () => {
+        const activeCalls: string[] = []
+        return {
+          activeCalls,
+          ctx: {
+            options: {},
+            storage: {
+              get: async (key: string) => (key === "accounts.dynamic.v1" ? [{ alias: "work", addedAt: "2026-12-28T00:00:00Z" }] : undefined),
+            },
+            integration: {
+              list: async () => ({
+                data: [
+                  { id: "int_default", name: "granola" },
+                  { id: "int_work", name: "granola-work" },
+                ],
+              }),
+              connection: {
+                active: async (id: string) => {
+                  activeCalls.push(id)
+                  // Only `default` is connected; `work` is signed out.
+                  return id === "int_default" ? { id } : undefined
+                },
+              },
+            },
+            mcp: { transform: async () => ({ dispose() {} }), reload: async () => {} },
+          },
+        }
+      }
+
+      const libRun = makeCtx()
+      const stopLib = await createLazyEntry(spec, async () => ({ id: "granola", async setup() { libWoke++ } })).setup(libRun.ctx)
+      if (typeof stopLib === "function") await stopLib()
+      assert.equal(libWoke, 1, "createLazyEntry must wake when default is connected even with dynamic account work signed out")
+      assert.ok(libRun.activeCalls.includes("int_default"), "createLazyEntry must check default integration")
+
+      delete (globalThis as Record<string, unknown>)["__pcDefaultDynWoke"]
+      const stubRun = makeCtx()
+      const stopStub = await stubEntry.setup(stubRun.ctx)
+      if (typeof stopStub === "function") await stopStub()
+      assert.equal((globalThis as Record<string, unknown>)["__pcDefaultDynWoke"], 1, "buildLazyStubSource must wake when default is connected even with dynamic account work signed out")
+      assert.ok(stubRun.activeCalls.includes("int_default"), "buildLazyStubSource must check default integration")
+      delete (globalThis as Record<string, unknown>)["__pcDefaultDynWoke"]
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("installStubs preserves pre-existing MCP server entries returned by editor.get", async () => {
+    const spec: LazyPluginSpec = {
+      name: "notion",
+      title: "Notion",
+      version: "0.0.0-beta.9",
+      hostRange: ">=2.6.0 <3",
+      testedHosts: ["2.6.7"],
+      via: "mcp",
+      mcpUrl: "https://mcp.notion.invalid/mcp",
+      mcpOAuth: "client",
+    }
+    const adopted = { type: "remote", url: "https://adopted.notion.invalid/mcp", oauth: false, headers: { Authorization: "Bearer custom" } }
+    const makeCtx = () => {
+      const servers = new Map<string, Record<string, unknown>>([["notion", { ...adopted }]])
+      return {
+        servers,
+        ctx: {
+          options: { accounts: { default: {}, work: {} } },
+          integration: { list: async () => ({ data: [] }), connection: { active: async () => undefined } },
+          mcp: {
+            async transform(cb: (editor: { get(n: string): unknown; set(n: string, v: Record<string, unknown>): void }) => void) {
+              cb({
+                get: (n) => servers.get(n),
+                set: (n, v) => {
+                  servers.set(n, v)
+                },
+              })
+              return { dispose() {} }
+            },
+            reload: async () => {},
+          },
+        },
+      }
+    }
+    const dir = await mkdtemp(join(tmpdir(), "plugin-contract-lazy-preserve-"))
+    try {
+      await writeFile(join(dir, "plugin.js"), "export default { id: 'notion', async setup() {} };\n", "utf8")
+      await writeFile(join(dir, "index.js"), buildLazyStubSource({ ...spec, pluginEntry: "./plugin.js" }), "utf8")
+      const stubEntry = (await import(pathToFileURL(join(dir, "index.js")).href)).default
+
+      const libRun = makeCtx()
+      const stopLib = await createLazyEntry(spec, async () => ({ id: "notion", async setup() {} })).setup(libRun.ctx)
+      if (typeof stopLib === "function") await stopLib()
+      assert.deepEqual(libRun.servers.get("notion"), adopted)
+      assert.equal(libRun.servers.get("notion-work")?.["disabled"], true)
+
+      const stubRun = makeCtx()
+      const stopStub = await stubEntry.setup(stubRun.ctx)
+      if (typeof stopStub === "function") await stopStub()
+      assert.deepEqual(stubRun.servers.get("notion"), adopted)
+      assert.equal(stubRun.servers.get("notion-work")?.["disabled"], true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("timeout validation, forwarding, cloning, and parity check (createLazyEntry & buildLazyStubSource)", async () => {
+    const base: LazyPluginSpec = {
+      name: "search",
+      title: "Search",
+      version: "0.0.0-beta.9",
+      hostRange: ">=2.6.0 <3",
+      testedHosts: ["2.6.7"],
+      via: "mcp",
+      mcpUrl: "https://mcp.search.invalid/mcp",
+      mcpOAuth: "client",
+      timeout: { startup: 30_000, catalog: 60_000, execution: 900_000 },
+    }
+
+    const badTimeouts: unknown[] = [
+      null,
+      [],
+      new Date(),
+      123,
+      { retry: 3 },
+      { execution: 0 },
+      { execution: -1 },
+      { execution: 1.5 },
+      { execution: Number.NaN },
+      { execution: Number.POSITIVE_INFINITY },
+      { execution: Number.MAX_SAFE_INTEGER + 1 },
+      { execution: "900000" },
+      JSON.parse('{"__proto__": 1}'),
+    ]
+    for (const bad of badTimeouts) {
+      assert.throws(() => createLazyEntry({ ...base, timeout: bad as LazyPluginSpec["timeout"] }, async () => ({ setup() {} })), /timeout/)
+      assert.throws(() => buildLazyStubSource({ ...base, timeout: bad as LazyPluginSpec["timeout"] }), /timeout/)
+    }
+    assert.throws(
+      () => createLazyEntry({ name: "x", title: "X", version: "0.0.0-beta.9", hostRange: ">=2.6.0 <3", testedHosts: ["2.6.7"], via: "integration", timeout: { execution: 1000 } }, async () => ({ setup() {} })),
+      /only valid for via: "mcp"/,
+    )
+    assert.throws(
+      () => buildLazyStubSource({ name: "x", title: "X", version: "0.0.0-beta.9", hostRange: ">=2.6.0 <3", testedHosts: ["2.6.7"], via: "integration", timeout: { execution: 1000 } }),
+      /only valid for via: "mcp"/,
+    )
+
+    const dir = await mkdtemp(join(tmpdir(), "pc-lazy-timeout-"))
+    try {
+      await writeFile(join(dir, "plugin.js"), "export default { id: 'search', async setup() {} };\n", "utf8")
+      await writeFile(join(dir, "index.js"), buildLazyStubSource({ ...base, pluginEntry: "./plugin.js" }), "utf8")
+      const stubEntry = (await import(pathToFileURL(join(dir, "index.js")).href)).default
+      const libEntry = createLazyEntry(base, async () => ({ id: "search", async setup() {} }))
+
+      for (const [label, entry] of [["lib", libEntry], ["stub", stubEntry]] as const) {
+        const fake = fakeLazyContext({ options: { accounts: { default: {}, work: {} } } })
+        const stop = await entry.setup(fake.ctx)
+        const defCfg = fake.mcpSet.get("search")
+        const workCfg = fake.mcpSet.get("search-work")
+        assert.deepEqual(defCfg?.["timeout"], { startup: 30_000, catalog: 60_000, execution: 900_000 }, `${label} default timeout`)
+        assert.deepEqual(workCfg?.["timeout"], { startup: 30_000, catalog: 60_000, execution: 900_000 }, `${label} work timeout`)
+        assert.notEqual(defCfg?.["timeout"], base.timeout, `${label} timeout must be cloned`)
+        assert.notEqual(defCfg?.["timeout"], workCfg?.["timeout"], `${label} timeout must be cloned per alias`)
+        if (typeof stop === "function") await stop()
+      }
+
+      // Empty timeout object omits cfg.timeout in both forms.
+      const emptySpec: LazyPluginSpec = { ...base, timeout: {} }
+      const emptyFake = fakeLazyContext()
+      const emptyStop = await createLazyEntry(emptySpec, async () => ({ setup() {} })).setup(emptyFake.ctx)
+      assert.equal(emptyFake.mcpSet.get("search")?.["timeout"], undefined)
+      if (typeof emptyStop === "function") await emptyStop()
+
+      // diffLazySignIn catches timeout drift.
+      const driftedAwake = {
+        id: "search",
+        async setup(raw: unknown) {
+          await (raw as LazyEntryContext).mcp!.transform((ed) => {
+            ;(ed as { set(n: string, c: Record<string, unknown>): void }).set("search", {
+              type: "remote",
+              url: "https://mcp.search.invalid/mcp",
+              oauth: {},
+              timeout: { startup: 30_000, catalog: 60_000, execution: 120_000 },
+            })
+          })
+        },
+      }
+      const diffs = await diffLazySignIn({ asleepEntry: libEntry, awakeEntry: driftedAwake, options: {} })
+      assert.ok(diffs.some((d) => d.includes("timeout.execution")), `expected timeout.execution diff, got: ${diffs.join("; ")}`)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("OAuth parity: per-alias override, legacy callbackPort, loopback http, clientId-only, mcpOAuthEnv, secret rejection, and static override", async () => {
+    const baseSpec: LazyPluginSpec = {
+      name: "docs",
+      title: "Docs",
+      version: "0.0.0-beta.9",
+      hostRange: ">=2.6.0 <3",
+      testedHosts: ["2.6.7"],
+      via: "mcp",
+      mcpUrl: "https://mcp.docs.invalid/mcp",
+      mcpOAuth: "client",
+      mcpOAuthConfig: { scope: "default" },
+      mcpOAuthEnv: {
+        redirectUri: "PC_TEST_OAUTH_REDIRECT_URI",
+        callbackPort: "PC_TEST_OAUTH_CALLBACK_PORT",
+      },
+    }
+
+    // Validate mcpOAuthEnv strictly in both forms.
+    for (const badEnv of ["lowercase", "HAS-DASH", "1STARTS_DIGIT", "", "HAS SPACE"]) {
+      assert.throws(() => createLazyEntry({ ...baseSpec, mcpOAuthEnv: { redirectUri: badEnv } }, async () => ({ setup() {} })), /mcpOAuthEnv\.redirectUri/)
+      assert.throws(() => buildLazyStubSource({ ...baseSpec, mcpOAuthEnv: { redirectUri: badEnv } }), /mcpOAuthEnv\.redirectUri/)
+    }
+    assert.throws(() => buildLazyStubSource({ ...baseSpec, mcpOAuthEnv: { clientId: "PC_TEST_CID" } as unknown as LazyPluginSpec["mcpOAuthEnv"] }), /unsupported field "clientId"/)
+    assert.throws(
+      () => createLazyEntry({ name: "x", title: "X", version: "0.0.0-beta.9", hostRange: ">=2.6.0 <3", testedHosts: ["2.6.7"], via: "integration", mcpOAuthEnv: { redirectUri: "PC_TEST_R" } }, async () => ({ setup() {} })),
+      /only valid for via: "mcp"/,
+    )
+
+    const dir = await mkdtemp(join(tmpdir(), "pc-lazy-oauth-b9-"))
+    const savedRedirect = process.env["PC_TEST_OAUTH_REDIRECT_URI"]
+    const savedPort = process.env["PC_TEST_OAUTH_CALLBACK_PORT"]
+    try {
+      await writeFile(join(dir, "plugin.js"), "export default { id: 'docs', async setup() {} };\n", "utf8")
+      await writeFile(join(dir, "index.js"), buildLazyStubSource({ ...baseSpec, pluginEntry: "./plugin.js" }), "utf8")
+      const stubEntry = (await import(pathToFileURL(join(dir, "index.js")).href)).default
+      const libEntry = createLazyEntry(baseSpec, async () => ({ id: "docs", async setup() {} }))
+
+      const runBoth = async (spec: LazyPluginSpec, options: Record<string, unknown> | undefined, storedDynamic?: unknown) => {
+        const fakeOpts = {
+          ...(options !== undefined ? { options } : {}),
+          ...(storedDynamic !== undefined ? { storedDynamic } : {}),
+        }
+        const libFake = fakeLazyContext(fakeOpts)
+        const libStop = await createLazyEntry(spec, async () => ({ id: spec.name, async setup() {} })).setup(libFake.ctx)
+        const libSnap = new Map(libFake.mcpSet)
+        if (typeof libStop === "function") await libStop()
+
+        let activeStub = stubEntry
+        if (spec !== baseSpec) {
+          const fname = `stub-${Math.random().toString(36).slice(2)}.js`
+          await writeFile(join(dir, fname), buildLazyStubSource({ ...spec, pluginEntry: "./plugin.js" }), "utf8")
+          activeStub = (await import(pathToFileURL(join(dir, fname)).href)).default
+        }
+        const stubFake = fakeLazyContext(fakeOpts)
+        const stubStop = await activeStub.setup(stubFake.ctx)
+        const stubSnap = new Map(stubFake.mcpSet)
+        if (typeof stubStop === "function") await stubStop()
+        return { lib: libSnap, stub: stubSnap }
+      }
+
+      // 1. Per-alias override + legacy callbackPort + loopback http + field merge + env fallback.
+      process.env["PC_TEST_OAUTH_REDIRECT_URI"] = "http://[::1]:4321/cb"
+      process.env["PC_TEST_OAUTH_CALLBACK_PORT"] = "4321"
+      const merged = await runBoth(baseSpec, {
+        oauth: {
+          redirectUri: "https://app.example/connected",
+          clientId: "https://app.example/client.json",
+          callbackPort: 3000,
+        },
+        accounts: {
+          default: {},
+          work: { oauth: { redirectUri: "http://127.0.0.1:4100/callback", callbackPort: 4100 } },
+          home: { oauth: { redirectUri: "http://localhost:4200/callback" } },
+        },
+      })
+      for (const [label, set] of [["lib", merged.lib], ["stub", merged.stub]] as const) {
+        assert.deepEqual(set.get("docs")?.["oauth"], {
+          redirect_uri: "https://app.example/connected",
+          client_id: "https://app.example/client.json",
+          callback_port: 3000,
+          scope: "default",
+        }, `${label} default`)
+        assert.deepEqual(set.get("docs-work")?.["oauth"], {
+          redirect_uri: "http://127.0.0.1:4100/callback",
+          client_id: "https://app.example/client.json",
+          callback_port: 4100,
+          scope: "default",
+        }, `${label} work`)
+        assert.deepEqual(set.get("docs-home")?.["oauth"], {
+          redirect_uri: "http://localhost:4200/callback",
+          client_id: "https://app.example/client.json",
+          callback_port: 3000,
+          scope: "default",
+        }, `${label} home`)
+      }
+
+      // 2. Env fallback when options.oauth is absent (including IPv6 loopback http://[::1]).
+      const envOnly = await runBoth(baseSpec, {})
+      for (const [label, set] of [["lib", envOnly.lib], ["stub", envOnly.stub]] as const) {
+        assert.deepEqual(set.get("docs")?.["oauth"], {
+          redirect_uri: "http://[::1]:4321/cb",
+          callback_port: 4321,
+          scope: "default",
+        }, `${label} env fallback`)
+      }
+
+      // 3. Invalid env redirect URI & port ignored.
+      for (const badUri of ["http://evil.example/cb", "http://localhost.evil.example/cb", "http://127.0.0.2/cb", "http://user:pass@localhost:3000/cb", "http://localhost:3000/cb?x=1", "http://localhost:3000/cb#frag"]) {
+        process.env["PC_TEST_OAUTH_REDIRECT_URI"] = badUri
+        process.env["PC_TEST_OAUTH_CALLBACK_PORT"] = "70000"
+        const res = await runBoth(baseSpec, {})
+        for (const [label, set] of [["lib", res.lib], ["stub", res.stub]] as const) {
+          assert.deepEqual(set.get("docs")?.["oauth"], { scope: "default" }, `${label} must reject ${badUri} and port 70000`)
+        }
+      }
+
+      // 4. Invalid explicit options redirectUri/callbackPort do NOT fall through to valid env vars.
+      process.env["PC_TEST_OAUTH_REDIRECT_URI"] = "https://good.example/cb"
+      process.env["PC_TEST_OAUTH_CALLBACK_PORT"] = "3456"
+      const badExplicit = await runBoth(baseSpec, {
+        oauth: { redirectUri: "http://evil.example/cb", callbackPort: 0 },
+      })
+      for (const [label, set] of [["lib", badExplicit.lib], ["stub", badExplicit.stub]] as const) {
+        assert.deepEqual(set.get("docs")?.["oauth"], { scope: "default" }, `${label} invalid explicit values must not fall through to env`)
+      }
+
+      // 5. clientId alone works with mcpOAuth: "client" when redirectUri and env are absent.
+      delete process.env["PC_TEST_OAUTH_REDIRECT_URI"]
+      delete process.env["PC_TEST_OAUTH_CALLBACK_PORT"]
+      const cidOnly = await runBoth(baseSpec, {
+        oauth: { clientId: "https://app.example/client.json" },
+      })
+      for (const [label, set] of [["lib", cidOnly.lib], ["stub", cidOnly.stub]] as const) {
+        assert.deepEqual(set.get("docs")?.["oauth"], {
+          client_id: "https://app.example/client.json",
+          scope: "default",
+        }, `${label} clientId-only`)
+      }
+
+      // 6. Static mcpOAuthConfig overrides runtime options and env vars (pinned scope / redirect_uri / callback_port).
+      process.env["PC_TEST_OAUTH_REDIRECT_URI"] = "http://localhost:9999/env"
+      process.env["PC_TEST_OAUTH_CALLBACK_PORT"] = "9999"
+      const pinnedSpec: LazyPluginSpec = {
+        ...baseSpec,
+        mcpOAuthConfig: {
+          scope: "default",
+          redirect_uri: "https://pinned.example/cb",
+          callback_port: 1234,
+        },
+      }
+      const pinned = await runBoth(pinnedSpec, {
+        oauth: {
+          redirectUri: "https://override.example/cb",
+          callbackPort: 5678,
+          clientId: "https://app.example/client.json",
+        },
+      })
+      for (const [label, set] of [["lib", pinned.lib], ["stub", pinned.stub]] as const) {
+        assert.deepEqual(set.get("docs")?.["oauth"], {
+          client_id: "https://app.example/client.json",
+          scope: "default",
+          redirect_uri: "https://pinned.example/cb",
+          callback_port: 1234,
+        }, `${label} static config must win`)
+      }
+
+      // 7. clientSecret and client_secret throw in top-level and per-alias options (including dynamic alias & mcpOAuthConfig: false).
+      const secretCases: readonly [string, Record<string, unknown>, unknown?][] = [
+        ["top clientSecret", { oauth: { clientSecret: "s" } }],
+        ["top client_secret", { oauth: { client_secret: "s" } }],
+        ["alias clientSecret", { accounts: { work: { oauth: { clientSecret: "s" } } } }],
+        ["alias client_secret", { accounts: { work: { oauth: { client_secret: "s" } } } }],
+        ["dynamic alias client_secret", { accounts: { dyn: { oauth: { client_secret: "s" } } } }, [{ alias: "dyn", addedAt: "2026-12-28T00:00:00Z" }]],
+      ]
+      for (const [label, opts, stored] of secretCases) {
+        const expectedRe = label.includes("client_secret") ? /client_secret/ : /clientSecret/
+        await assert.rejects(async () => await libEntry.setup(fakeLazyContext({ options: opts, storedDynamic: stored }).ctx), expectedRe, `lib ${label}`)
+        await assert.rejects(async () => await stubEntry.setup(fakeLazyContext({ options: opts, storedDynamic: stored }).ctx), expectedRe, `stub ${label}`)
+      }
+      const noOAuthSpec: LazyPluginSpec = { ...baseSpec, mcpOAuth: "none", mcpOAuthConfig: false, mcpOAuthEnv: undefined }
+      await assert.rejects(
+        async () => await createLazyEntry(noOAuthSpec, async () => ({ setup() {} })).setup(fakeLazyContext({ options: { oauth: { clientSecret: "s" } } }).ctx),
+        /clientSecret/,
+      )
+      await writeFile(join(dir, "nooauth.js"), buildLazyStubSource({ ...noOAuthSpec, pluginEntry: "./plugin.js" }), "utf8")
+      const noOAuthStub = (await import(pathToFileURL(join(dir, "nooauth.js")).href)).default
+      await assert.rejects(
+        () => noOAuthStub.setup(fakeLazyContext({ options: { oauth: { client_secret: "s" } } }).ctx),
+        /client_secret/,
+      )
+    } finally {
+      if (savedRedirect === undefined) delete process.env["PC_TEST_OAUTH_REDIRECT_URI"]
+      else process.env["PC_TEST_OAUTH_REDIRECT_URI"] = savedRedirect
+      if (savedPort === undefined) delete process.env["PC_TEST_OAUTH_CALLBACK_PORT"]
+      else process.env["PC_TEST_OAUTH_CALLBACK_PORT"] = savedPort
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("websearchDefault validates, sets only when unset, preserves false/existing, disposes on wake, and checks parity", async () => {
+    const baseSpec: LazyPluginSpec = {
+      name: "search",
+      title: "Search",
+      version: "0.0.0-beta.9",
+      hostRange: ">=2.6.0 <3",
+      testedHosts: ["2.6.7"],
+      via: "mcp",
+      mcpUrl: "https://mcp.search.invalid/mcp",
+      mcpOAuth: "client",
+      websearchDefault: "search",
+    }
+
+    for (const bad of ["", "Upper", "1num", "bad_name", "a".repeat(65)]) {
+      assert.throws(() => createLazyEntry({ ...baseSpec, websearchDefault: bad }, async () => ({ setup() {} })), /websearchDefault/)
+      assert.throws(() => buildLazyStubSource({ ...baseSpec, websearchDefault: bad }), /websearchDefault/)
+    }
+
+    const dir = await mkdtemp(join(tmpdir(), "pc-lazy-ws-"))
+    try {
+      await writeFile(join(dir, "plugin.js"), "export default { id: 'search', async setup() {} };\n", "utf8")
+      await writeFile(join(dir, "index.js"), buildLazyStubSource({ ...baseSpec, pluginEntry: "./plugin.js" }), "utf8")
+      const stubEntry = (await import(pathToFileURL(join(dir, "index.js")).href)).default
+      const libEntry = createLazyEntry(baseSpec, async () => ({ id: "search", async setup() {} }))
+
+      const makeWsCtx = (initial: string | false | undefined) => {
+        let current = initial
+        let wsDisposed = 0
+        const fake = fakeLazyContext()
+        const ctx: LazyEntryContext = {
+          ...fake.ctx,
+          websearch: {
+            async transform(cb) {
+              cb({
+                default: {
+                  get: () => current,
+                  set: (selection: string | false) => {
+                    current = selection
+                  },
+                },
+              })
+              return {
+                dispose() {
+                  wsDisposed += 1
+                },
+              }
+            },
+            async reload() {},
+          },
+        }
+        return { fake, ctx, getCurrent: () => current, getDisposed: () => wsDisposed }
+      }
+
+      for (const [label, entry] of [["lib", libEntry], ["stub", stubEntry]] as const) {
+        // Unset -> sets default, then disposed on wake/stop.
+        const unset = makeWsCtx(undefined)
+        const stopUnset = await entry.setup(unset.ctx)
+        assert.equal(unset.getCurrent(), "search", `${label} sets default when undefined`)
+        if (typeof stopUnset === "function") await stopUnset()
+        assert.equal(unset.getDisposed(), 1, `${label} disposes websearch handle`)
+
+        // Explicitly disabled (false) -> preserved.
+        const disabled = makeWsCtx(false)
+        const stopDisabled = await entry.setup(disabled.ctx)
+        assert.equal(disabled.getCurrent(), false, `${label} preserves false`)
+        if (typeof stopDisabled === "function") await stopDisabled()
+
+        // Existing provider -> preserved.
+        const existing = makeWsCtx("other")
+        const stopExisting = await entry.setup(existing.ctx)
+        assert.equal(existing.getCurrent(), "other", `${label} preserves existing provider`)
+        if (typeof stopExisting === "function") await stopExisting()
+      }
+
+      // Disposes websearch stub handle on wake via accounts_add.
+      const wakeWs = makeWsCtx(undefined)
+      const wakeEntry = createLazyEntry(baseSpec, async () => ({
+        id: "search",
+        async setup(raw) {
+          await (raw as LazyEntryContext).rpc!.register({ id: "search", methods: {}, events: {} }, { accounts_add: async () => ({ ok: true }) })
+        },
+      }))
+      const wakeStop = await wakeEntry.setup(wakeWs.ctx)
+      assert.equal(wakeWs.getCurrent(), "search")
+      await (wakeWs.fake.getRpc()["accounts_add"] as (i: unknown) => Promise<unknown>)({ sessionID: "s1", input: {} })
+      assert.equal(wakeWs.getDisposed(), 1, "websearch stub disposed on wake")
+      if (typeof wakeStop === "function") await wakeStop()
+
+      // diffLazySignIn catches websearch.default drift.
+      const missingWsAwake = {
+        id: "search",
+        async setup(raw: unknown) {
+          await (raw as LazyEntryContext).mcp!.transform((ed) => {
+            ;(ed as { set(n: string, c: Record<string, unknown>): void }).set("search", {
+              type: "remote",
+              url: "https://mcp.search.invalid/mcp",
+              oauth: {},
+            })
+          })
+        },
+      }
+      const wsDiffs = await diffLazySignIn({ asleepEntry: libEntry, awakeEntry: missingWsAwake, options: {} })
+      assert.ok(wsDiffs.some((d) => d.includes("websearch.default")), `expected websearch.default diff, got: ${wsDiffs.join("; ")}`)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

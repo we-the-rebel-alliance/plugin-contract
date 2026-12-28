@@ -61,6 +61,28 @@ const KNOWN_MCP_OAUTH_KEYS = new Set([
   "auth_server_metadata_url",
 ])
 
+/** Subset of OpenCode 2.6.7 `Mcp.TimeoutConfig` allowed in a sleeping `via: "mcp"` stub (positive safe integers). */
+export interface LazyMcpTimeoutConfig {
+  readonly startup?: number | undefined
+  readonly catalog?: number | undefined
+  readonly execution?: number | undefined
+}
+
+const KNOWN_MCP_TIMEOUT_KEYS = new Set(["startup", "catalog", "execution"])
+
+/** Optional environment variable names read as fallbacks for sleeping `via: "mcp"` OAuth fields. */
+export interface LazyMcpOAuthEnv {
+  readonly redirectUri?: string | undefined
+  readonly callbackPort?: string | undefined
+}
+
+const KNOWN_MCP_OAUTH_ENV_KEYS = new Set(["redirectUri", "callbackPort"])
+const ENV_VAR_NAME_RE = /^[A-Z_][A-Z0-9_]*$/
+const WEBSEARCH_DEFAULT_RE = /^[a-z][a-z0-9-]{0,63}$/
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
+const CONTROL_OR_SPACE_RE = /[\u0000-\u0020\u007f-\u009f]/
+const FORBIDDEN_OAUTH_SECRET_KEYS = ["clientSecret", "client_secret"] as const
+
 const KNOWN_LAZY_SPEC_KEYS = new Set([
   "name",
   "title",
@@ -71,7 +93,10 @@ const KNOWN_LAZY_SPEC_KEYS = new Set([
   "mcpUrl",
   "mcpOAuth",
   "mcpOAuthConfig",
+  "mcpOAuthEnv",
   "mcpHeaders",
+  "timeout",
+  "websearchDefault",
   "integrationMethods",
   "pluginEntry",
   "dynamicStorageKey",
@@ -115,6 +140,15 @@ export interface LazyPluginSpec {
   readonly mcpOAuthConfig?: LazyMcpOAuthConfig | false | undefined
   /** Optional static headers for `via: "mcp"` plugins (never secrets). */
   readonly mcpHeaders?: Readonly<Record<string, string>> | undefined
+  /**
+   * Optional environment variable names (`redirectUri`, `callbackPort`) read as fallbacks when absent in
+   * `options.accounts.<alias>.oauth` and `options.oauth` for `via: "mcp"` plugins.
+   */
+  readonly mcpOAuthEnv?: LazyMcpOAuthEnv | undefined
+  /** Optional MCP timeout config (`startup`, `catalog`, `execution`, positive safe integers) for `via: "mcp"` plugins. */
+  readonly timeout?: LazyMcpTimeoutConfig | undefined
+  /** Optional default websearch provider ID set while sleeping only when `editor.default.get() === undefined`. */
+  readonly websearchDefault?: string | undefined
   /** Optional static auth methods for `via: "integration"` plugins. */
   readonly integrationMethods?: readonly LazyIntegrationMethod[] | undefined
   /** Relative path to the real bundled plugin module (default `"./plugin.js"`). */
@@ -163,6 +197,10 @@ export interface LazyEntryContext {
   } | undefined
   readonly permission?: {
     hook?(name: string, callback: unknown): Promise<{ dispose?(): Promise<void> | void } | unknown>
+  } | undefined
+  readonly websearch?: {
+    transform?(callback: (editor: unknown) => void): Promise<{ dispose?(): Promise<void> | void } | unknown>
+    reload?(): Promise<unknown> | unknown
   } | undefined
   readonly event?: {
     subscribe?(options?: {
@@ -438,22 +476,148 @@ function validateMcpOAuthConfig(
   return out as LazyMcpOAuthConfig
 }
 
+function validateMcpTimeout(spec: LazyPluginSpec): LazyMcpTimeoutConfig | undefined {
+  const timeout = spec.timeout
+  if (timeout === undefined) return undefined
+  if (spec.via !== "mcp") {
+    throw new Error(`LazyPluginSpec.timeout is only valid for via: "mcp" plugins (got via: ${JSON.stringify(spec.via)}).`)
+  }
+  if (!isPlainRecord(timeout)) {
+    throw new Error("LazyPluginSpec.timeout must be a plain object.")
+  }
+  const out: Record<string, number> = {}
+  for (const key of Object.keys(timeout)) {
+    if (!KNOWN_MCP_TIMEOUT_KEYS.has(key)) {
+      throw new Error(`LazyPluginSpec.timeout contains unsupported field ${JSON.stringify(key)}.`)
+    }
+    const value = timeout[key]
+    if (value === undefined) continue
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`LazyPluginSpec.timeout.${key} must be a positive safe integer (got ${JSON.stringify(value)}).`)
+    }
+    out[key] = value
+  }
+  return Object.keys(out).length > 0 ? (out as LazyMcpTimeoutConfig) : undefined
+}
+
+function validateMcpOAuthEnv(spec: LazyPluginSpec): LazyMcpOAuthEnv | undefined {
+  const envSpec = spec.mcpOAuthEnv
+  if (envSpec === undefined) return undefined
+  if (spec.via !== "mcp") {
+    throw new Error(`LazyPluginSpec.mcpOAuthEnv is only valid for via: "mcp" plugins (got via: ${JSON.stringify(spec.via)}).`)
+  }
+  if (!isPlainRecord(envSpec)) {
+    throw new Error("LazyPluginSpec.mcpOAuthEnv must be a plain object.")
+  }
+  const out: Record<string, string> = {}
+  for (const key of Object.keys(envSpec)) {
+    if (!KNOWN_MCP_OAUTH_ENV_KEYS.has(key)) {
+      throw new Error(`LazyPluginSpec.mcpOAuthEnv contains unsupported field ${JSON.stringify(key)}.`)
+    }
+    const value = envSpec[key]
+    if (value === undefined) continue
+    if (typeof value !== "string" || !ENV_VAR_NAME_RE.test(value)) {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthEnv.${key} must be a valid environment variable name matching /^[A-Z_][A-Z0-9_]*$/ (got ${JSON.stringify(value)}).`,
+      )
+    }
+    out[key] = value
+  }
+  return Object.keys(out).length > 0 ? (out as LazyMcpOAuthEnv) : undefined
+}
+
+function validateWebsearchDefault(spec: LazyPluginSpec): string | undefined {
+  const value = spec.websearchDefault
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || !WEBSEARCH_DEFAULT_RE.test(value)) {
+    throw new Error(
+      `LazyPluginSpec.websearchDefault must match /^[a-z][a-z0-9-]{0,63}$/ (got ${JSON.stringify(value)}).`,
+    )
+  }
+  return value
+}
+
+function assertNoOAuthSecret(raw: unknown, label: string): void {
+  if (!isPlainRecord(raw)) return
+  for (const key of FORBIDDEN_OAUTH_SECRET_KEYS) {
+    if (Object.hasOwn(raw, key) && raw[key] !== undefined) {
+      throw new Error(
+        `OPTIONS_INVALID: ${label}.${key} is forbidden in sleeping stubs because secrets must never be forwarded.`,
+      )
+    }
+  }
+}
+
+function isValidRedirectUri(raw: string): boolean {
+  if (raw.length === 0 || raw.trim() !== raw) return false
+  if (CONTROL_OR_SPACE_RE.test(raw) || raw.includes("\\") || raw.includes("@") || raw.includes("?") || raw.includes("#")) {
+    return false
+  }
+  if (!/^https?:\/\/[^/]/i.test(raw)) return false
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return false
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "" || parsed.hostname === "") {
+    return false
+  }
+  if (parsed.protocol === "https:") return true
+  if (parsed.protocol === "http:") return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+  return false
+}
+
+function readEnvString(name: string | undefined): string | undefined {
+  if (name === undefined) return undefined
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+  if (!env) return undefined
+  const raw = env[name]
+  return typeof raw === "string" && raw.length > 0 ? raw : undefined
+}
+
+function parseEnvPort(raw: string | undefined): number | undefined {
+  if (raw === undefined || !/^\d+$/.test(raw)) return undefined
+  const port = Number(raw)
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined
+}
+
 function oauthFromOptions(
   options: Readonly<Record<string, unknown>> | undefined,
+  alias: string,
   mode: LazyMcpOAuthMode | undefined,
   staticConfig: LazyMcpOAuthConfig | false | undefined,
+  envSpec: LazyMcpOAuthEnv | undefined,
 ): Record<string, string | number> | false {
+  const topOauth = options?.["oauth"]
+  assertNoOAuthSecret(topOauth, "options.oauth")
+  const accounts = options?.["accounts"]
+  const aliasEntry = isPlainRecord(accounts) && Object.hasOwn(accounts, alias) ? accounts[alias] : undefined
+  const aliasOauth = isPlainRecord(aliasEntry) ? aliasEntry["oauth"] : undefined
+  assertNoOAuthSecret(aliasOauth, `options.accounts.${alias}.oauth`)
   if (staticConfig === false) return false
   const out: Record<string, string | number> = {}
+  const pickField = (key: string): unknown => {
+    if (isPlainRecord(aliasOauth) && Object.hasOwn(aliasOauth, key) && aliasOauth[key] !== undefined) {
+      return aliasOauth[key]
+    }
+    if (isPlainRecord(topOauth) && Object.hasOwn(topOauth, key) && topOauth[key] !== undefined) {
+      return topOauth[key]
+    }
+    return undefined
+  }
   if (mode !== "none" && mode !== undefined) {
-    const raw = options?.["oauth"]
-    if (isPlainRecord(raw)) {
-      const redirectUri = raw["redirectUri"]
-      if (typeof redirectUri === "string" && redirectUri.startsWith("https://")) out["redirect_uri"] = redirectUri
-      if (mode === "client") {
-        const clientId = raw["clientId"]
-        if (typeof clientId === "string" && clientId.startsWith("https://")) out["client_id"] = clientId
-      }
+    const redirectCandidate = pickField("redirectUri")
+    const redirectUri = redirectCandidate !== undefined ? redirectCandidate : readEnvString(envSpec?.redirectUri)
+    if (typeof redirectUri === "string" && isValidRedirectUri(redirectUri)) out["redirect_uri"] = redirectUri
+    const portCandidate = pickField("callbackPort")
+    const port = portCandidate !== undefined ? portCandidate : parseEnvPort(readEnvString(envSpec?.callbackPort))
+    if (typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535) {
+      out["callback_port"] = port
+    }
+    if (mode === "client") {
+      const clientId = pickField("clientId")
+      if (typeof clientId === "string" && clientId.startsWith("https://")) out["client_id"] = clientId
     }
   }
   if (staticConfig !== undefined) {
@@ -478,6 +642,7 @@ async function activeAliases(ctx: LazyEntryContext, storageKey: string): Promise
       if (ALIAS_RE.test(key)) found.add(key)
     }
   }
+  if (found.size === 0) found.add("default")
   try {
     const stored = await ctx.storage?.get(storageKey)
     if (Array.isArray(stored)) {
@@ -489,7 +654,6 @@ async function activeAliases(ctx: LazyEntryContext, storageKey: string): Promise
   } catch {
     // Missing or unreadable storage falls back to static/default aliases.
   }
-  if (found.size === 0) found.add("default")
   return [...found]
 }
 
@@ -734,6 +898,7 @@ function createWakeContext(
   const wrappedTool = wrapMethod(ctx.tool, "transform")
   const wrappedSkill = wrapMethod(ctx.skill, "transform")
   const wrappedPermission = wrapMethod(ctx.permission, "hook")
+  const wrappedWebsearch = wrapMethod(ctx.websearch, "transform")
   const wrappedRpc = wrapMethod(
     ctx.rpc,
     "register",
@@ -755,6 +920,7 @@ function createWakeContext(
       if (prop === "tool") return wrappedTool
       if (prop === "skill") return wrappedSkill
       if (prop === "permission") return wrappedPermission
+      if (prop === "websearch") return wrappedWebsearch
       if (prop === "rpc") return wrappedRpc
       const value = Reflect.get(target, prop, target)
       return typeof value === "function" ? value.bind(target) : value
@@ -815,6 +981,9 @@ export function createLazyEntry(
   validateLazySpecKeys(spec)
   const mcpOAuth = validateMcpOAuthMode(spec)
   const mcpOAuthConfig = validateMcpOAuthConfig(spec, mcpOAuth)
+  const mcpOAuthEnv = validateMcpOAuthEnv(spec)
+  const timeout = validateMcpTimeout(spec)
+  const websearchDefault = validateWebsearchDefault(spec)
   const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY
   const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local"
   return {
@@ -847,18 +1016,28 @@ export function createLazyEntry(
         }
         try {
           if (spec.via === "mcp" && spec.mcpUrl && ctx.mcp) {
-            const oauth = oauthFromOptions(ctx.options, mcpOAuth, mcpOAuthConfig)
+            const oauthByAlias = new Map<string, Record<string, string | number> | false>()
+            for (const alias of aliases) {
+              oauthByAlias.set(alias, oauthFromOptions(ctx.options, alias, mcpOAuth, mcpOAuthConfig, mcpOAuthEnv))
+            }
             const handle = await ctx.mcp.transform((rawEditor) => {
-              const editor = rawEditor as { set(name: string, config: Record<string, unknown>): void }
+              const editor = rawEditor as {
+                get?(name: string): unknown
+                set(name: string, config: Record<string, unknown>): void
+              }
               for (const alias of aliases) {
+                const name = serverOrIntegrationName(spec.name, alias)
+                // Preserve pre-existing adopted or conflicting MCP entries while sleeping.
+                if (typeof editor.get === "function" && editor.get(name) !== undefined) continue
                 const cfg: Record<string, unknown> = {
                   type: "remote",
                   url: spec.mcpUrl,
-                  oauth,
+                  oauth: oauthByAlias.get(alias),
                   disabled: true,
                   ...(spec.mcpHeaders ? { headers: spec.mcpHeaders } : {}),
+                  ...(timeout !== undefined ? { timeout: { ...timeout } } : {}),
                 }
-                editor.set(serverOrIntegrationName(spec.name, alias), cfg)
+                editor.set(name, cfg)
               }
             })
             if (!(await pushOrDispose(handle))) return
@@ -911,6 +1090,16 @@ export function createLazyEntry(
               }
             })
             if (!(await pushOrDispose(handle))) return
+          }
+
+          if (websearchDefault !== undefined && typeof ctx.websearch?.transform === "function") {
+            const wsHandle = await ctx.websearch.transform((rawEditor) => {
+              const editor = rawEditor as { default?: { get?(): unknown; set?(selection: string | false): void } }
+              if (typeof editor.default?.get === "function" && typeof editor.default?.set === "function") {
+                if (editor.default.get() === undefined) editor.default.set(websearchDefault)
+              }
+            })
+            if (!(await pushOrDispose(wsHandle))) return
           }
 
           if (ctx.rpc) {
@@ -1095,6 +1284,9 @@ export function buildLazyStubSource(spec: LazyPluginSpec): string {
   validateLazySpecKeys(spec)
   const mcpOAuth = validateMcpOAuthMode(spec)
   const mcpOAuthConfig = validateMcpOAuthConfig(spec, mcpOAuth)
+  const mcpOAuthEnv = validateMcpOAuthEnv(spec)
+  const timeout = validateMcpTimeout(spec)
+  const websearchDefault = validateWebsearchDefault(spec)
   const entry = validateRelativePluginEntry(spec.pluginEntry ?? "./plugin.js")
   const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY
   const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local"
@@ -1109,7 +1301,10 @@ export function buildLazyStubSource(spec: LazyPluginSpec): string {
     ...(spec.mcpUrl === undefined ? {} : { mcpUrl: spec.mcpUrl }),
     ...(mcpOAuth === undefined ? {} : { mcpOAuth }),
     ...(mcpOAuthConfig === undefined ? {} : { mcpOAuthConfig }),
+    ...(mcpOAuthEnv === undefined ? {} : { mcpOAuthEnv }),
     ...(spec.mcpHeaders === undefined ? {} : { mcpHeaders: spec.mcpHeaders }),
+    ...(timeout === undefined ? {} : { timeout }),
+    ...(websearchDefault === undefined ? {} : { websearchDefault }),
     ...(spec.integrationMethods === undefined ? {} : { integrationMethods: spec.integrationMethods }),
     storageKey,
     pluginEntry: entry,
@@ -1157,8 +1352,7 @@ function checkEnv(v, empty) {
   if (empty && Object.keys(v.input).length) return { issues: [{ message: "status input must be empty" }] };
   return { value: v };
 }
-const statusEnvelope = () => withStd({ type: "object", properties: { sessionID: { type: "string", minLength: 1 }, input: { type: "object", properties: {}, additionalProperties: false }, grant: { type: "string", minLength: 1 }, consumer: { type: "string", minLength: 1 }, traceparent: { type: "string", minLength: 1 }, tracestate: { type: "string", minLength: 1 } }, required: ["sessionID", "input"], additionalProperties: false }, (v) => checkEnv(v, true));
-const accountEnvelope = () => withStd({ type: "object", properties: { sessionID: { type: "string", minLength: 1 }, input: { type: "object", additionalProperties: true }, grant: { type: "string", minLength: 1 }, consumer: { type: "string", minLength: 1 }, traceparent: { type: "string", minLength: 1 }, tracestate: { type: "string", minLength: 1 } }, required: ["sessionID", "input"], additionalProperties: false }, (v) => checkEnv(v, false));
+const mkEnv=(empty)=>withStd({type:"object",properties:{sessionID:{type:"string",minLength:1},input:empty?{type:"object",properties:{},additionalProperties:false}:{type:"object",additionalProperties:true},grant:{type:"string",minLength:1},consumer:{type:"string",minLength:1},traceparent:{type:"string",minLength:1},tracestate:{type:"string",minLength:1}},required:["sessionID","input"],additionalProperties:false},(v)=>checkEnv(v,empty));
 const objectOut = () => withStd({ type: "object" }, (v) => isRec(v) ? { value: v } : { issues: [{ message: "expected object output" }] });
 function rpcFail(rctx, code, message, next) {
   if (rctx && typeof rctx.error === "function") return rctx.error("failed", message, { code, next });
@@ -1166,14 +1360,61 @@ function rpcFail(rctx, code, message, next) {
 }
 const targetName = (alias) => alias === "default" ? SPEC.name : SPEC.name + "-" + alias;
 const labelFor = (alias) => alias === "default" ? SPEC.title : SPEC.title + " (" + alias + ")";
-function oauthFromOptions(options, mode, staticCfg) {
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const CTRL_SP = /[\\u0000-\\u0020\\u007f-\\u009f]/;
+const BAD_SECRET = ["clientSecret", "client_secret"];
+function assertNoSecret(raw, label) {
+  if (!isRec(raw)) return;
+  for (const k of BAD_SECRET) {
+    if (Object.hasOwn(raw, k) && raw[k] !== undefined) {
+      throw new Error("OPTIONS_INVALID: " + label + "." + k + " is forbidden in sleeping stubs because secrets must never be forwarded.");
+    }
+  }
+}
+function isValidRedirect(raw) {
+  if (!raw || raw.trim() !== raw || CTRL_SP.test(raw) || raw.includes("\\\\") || raw.includes("@") || raw.includes("?") || raw.includes("#")) return false;
+  if (!/^https?:\\/\\/[^/]/i.test(raw)) return false;
+  let u;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.username || u.password || u.search || u.hash || !u.hostname) return false;
+  if (u.protocol === "https:") return true;
+  return u.protocol === "http:" && LOOPBACK.has(u.hostname.toLowerCase());
+}
+function readEnv(name) {
+  if (!name) return undefined;
+  const p = globalThis.process;
+  const v = p && p.env ? p.env[name] : undefined;
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function parseEnvPort(raw) {
+  if (raw === undefined || !/^\\d+$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : undefined;
+}
+function oauthFromOptions(options, alias, mode, staticCfg, envSpec) {
+  const topOauth = options && options.oauth;
+  assertNoSecret(topOauth, "options.oauth");
+  const accts = options && options.accounts;
+  const entry = isRec(accts) && Object.hasOwn(accts, alias) ? accts[alias] : undefined;
+  const aliasOauth = isRec(entry) ? entry.oauth : undefined;
+  assertNoSecret(aliasOauth, "options.accounts." + alias + ".oauth");
   if (staticCfg === false) return false;
   const out = {};
+  const pick = (k) => {
+    if (isRec(aliasOauth) && Object.hasOwn(aliasOauth, k) && aliasOauth[k] !== undefined) return aliasOauth[k];
+    if (isRec(topOauth) && Object.hasOwn(topOauth, k) && topOauth[k] !== undefined) return topOauth[k];
+    return undefined;
+  };
   if (mode !== "none" && mode) {
-    const raw = options && options.oauth;
-    if (isRec(raw)) {
-      if (typeof raw.redirectUri === "string" && raw.redirectUri.startsWith("https://")) out.redirect_uri = raw.redirectUri;
-      if (mode === "client" && typeof raw.clientId === "string" && raw.clientId.startsWith("https://")) out.client_id = raw.clientId;
+    const rCand = pick("redirectUri");
+    const rUri = rCand !== undefined ? rCand : readEnv(envSpec && envSpec.redirectUri);
+    if (typeof rUri === "string" && isValidRedirect(rUri)) out.redirect_uri = rUri;
+    const pCand = pick("callbackPort");
+    const port = pCand !== undefined ? pCand : parseEnvPort(readEnv(envSpec && envSpec.callbackPort));
+    if (typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535) out.callback_port = port;
+    if (mode === "client") {
+      const cid = pick("clientId");
+      if (typeof cid === "string" && cid.startsWith("https://")) out.client_id = cid;
     }
   }
   if (isRec(staticCfg)) {
@@ -1188,11 +1429,11 @@ async function activeAliases(ctx) {
   const found = new Set();
   const opts = ctx.options && ctx.options.accounts;
   if (isRec(opts)) for (const k of Object.keys(opts)) if (ALIAS_RE.test(k)) found.add(k);
+  if (!found.size) found.add("default");
   try {
     const stored = await ctx.storage?.get(SPEC.storageKey);
     if (Array.isArray(stored)) for (const r of stored) if (isRec(r) && typeof r.alias === "string" && ALIAS_RE.test(r.alias)) found.add(r.alias);
   } catch {}
-  if (!found.size) found.add("default");
   return [...found];
 }
 async function isActive(ctx, id) {
@@ -1277,7 +1518,7 @@ function createWakeCtx(ctx, onRpcHandlers, onAuthorize) {
   const rpc = ctx.rpc && typeof ctx.rpc.register === "function"
     ? new Proxy(ctx.rpc, { get(t, k) { if (k === "register") return async (d, h) => { const out = await track(t.register(d, h)); if (isRec(d) && d.id === SPEC.name && isRec(h)) onRpcHandlers(h); return out; }; const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v; } })
     : ctx.rpc;
-  const overrides = { mcp, integration, agent: wrap(ctx.agent, "transform"), tool: wrap(ctx.tool, "transform"), skill: wrap(ctx.skill, "transform"), permission: wrap(ctx.permission, "hook"), rpc };
+  const overrides = { mcp, integration, agent: wrap(ctx.agent, "transform"), tool: wrap(ctx.tool, "transform"), skill: wrap(ctx.skill, "transform"), permission: wrap(ctx.permission, "hook"), websearch: wrap(ctx.websearch, "transform"), rpc };
   return {
     wakeCtx: new Proxy(ctx, { get(t, k) { if (Object.hasOwn(overrides, k)) return overrides[k]; const v = Reflect.get(t, k, t); return typeof v === "function" ? v.bind(t) : v; } }),
     trackDispose: (h) => handles.push(h),
@@ -1309,12 +1550,18 @@ ${["exp", "ort"].join("")} default {
       const pushOrDispose = async (h) => { if (disposed) { await disposeOne(h); return false; } stubs.push(h); return true; };
       try {
         if (SPEC.via === "mcp" && SPEC.mcpUrl && ctx.mcp) {
-          const oauth = oauthFromOptions(ctx.options, SPEC.mcpOAuth, SPEC.mcpOAuthConfig);
+          const oauthByAlias = new Map();
+          for (const alias of aliases) {
+            oauthByAlias.set(alias, oauthFromOptions(ctx.options, alias, SPEC.mcpOAuth, SPEC.mcpOAuthConfig, SPEC.mcpOAuthEnv));
+          }
           const h = await ctx.mcp.transform((editor) => {
             for (const alias of aliases) {
-              const cfg = { type: "remote", url: SPEC.mcpUrl, oauth, disabled: true };
+              const name = targetName(alias);
+              if (typeof editor.get === "function" && editor.get(name) !== undefined) continue;
+              const cfg = { type: "remote", url: SPEC.mcpUrl, oauth: oauthByAlias.get(alias), disabled: true };
               if (SPEC.mcpHeaders) cfg.headers = SPEC.mcpHeaders;
-              editor.set(targetName(alias), cfg);
+              if (SPEC.timeout !== undefined) cfg.timeout = { ...SPEC.timeout };
+              editor.set(name, cfg);
             }
           });
           if (!(await pushOrDispose(h))) return;
@@ -1351,6 +1598,14 @@ ${["exp", "ort"].join("")} default {
           });
           if (!(await pushOrDispose(h))) return;
         }
+        if (SPEC.websearchDefault !== undefined && ctx.websearch && typeof ctx.websearch.transform === "function") {
+          const wsHandle = await ctx.websearch.transform((editor) => {
+            if (editor && editor.default && typeof editor.default.get === "function" && typeof editor.default.set === "function") {
+              if (editor.default.get() === undefined) editor.default.set(SPEC.websearchDefault);
+            }
+          });
+          if (!(await pushOrDispose(wsHandle))) return;
+        }
         if (ctx.rpc) {
           const version = (ctx.app && ctx.app.version) || "unknown";
           const tested = SPEC.testedHosts.includes(version) ? [version] : [];
@@ -1367,7 +1622,7 @@ ${["exp", "ort"].join("")} default {
             }
             return fn(inp, rctx);
           };
-          const methods = { status: { input: statusEnvelope(), output: objectOut(), errors: { failed: FAILED } } };
+          const methods = { status: { input: mkEnv(true), output: objectOut(), errors: { failed: FAILED } } };
           const handlers = {
             status: async () => ({
               name: SPEC.name, version: SPEC.version, state: "needs_sign_in",
@@ -1383,7 +1638,7 @@ ${["exp", "ort"].join("")} default {
             }),
           };
           if (SPEC.accountsRpc) {
-            const def = { input: accountEnvelope(), output: objectOut(), errors: { failed: FAILED } };
+            const def = { input: mkEnv(false), output: objectOut(), errors: { failed: FAILED } };
             methods.accounts_add = def;
             methods.accounts_remove = def;
             handlers.accounts_add = forward("accounts_add");
@@ -1464,7 +1719,7 @@ ${["exp", "ort"].join("")} default {
     };
   },
 };
-`
+`.replace(/^[ \t]+/gm, "")
 }
 
 /** Input for {@link assertLazySignInParity}. */
@@ -1483,10 +1738,11 @@ export interface LazySignInParityInput {
   readonly expectAwakeEnabled?: boolean | undefined
 }
 
-/** Captured MCP and integration registrations from one plugin `setup()` call. */
+/** Captured MCP, integration, and optional default websearch registrations from one plugin `setup()` call. */
 export interface LazySignInSnapshot {
   readonly mcp: Readonly<Record<string, Record<string, unknown>>>
   readonly integrations: Readonly<Record<string, { readonly name?: string | undefined; readonly methods: readonly Record<string, unknown>[] }>>
+  readonly websearchDefault?: string | false | undefined
 }
 
 function collectParityDiffs(asleep: unknown, awake: unknown, path: string, diffs: string[]): void {
@@ -1536,6 +1792,7 @@ async function captureSignInSnapshot(
   const mcp = new Map<string, Record<string, unknown>>()
   const integNames = new Map<string, string | undefined>()
   const integMethods = new Map<string, Map<string, Record<string, unknown>>>()
+  let websearchDefault: string | false | undefined
   const store = new Map<string, unknown>(Object.entries(storage ?? {}))
   const noopHandle = { dispose: async () => undefined }
   const ctx = {
@@ -1552,6 +1809,7 @@ async function captureSignInSnapshot(
     mcp: {
       transform: async (fn: (editor: unknown) => void) => {
         fn({
+          get: (name: string) => mcp.get(name),
           set: (name: string, cfg: Record<string, unknown>) => {
             mcp.set(name, structuredClone(cfg))
           },
@@ -1601,6 +1859,21 @@ async function captureSignInSnapshot(
     skill: { transform: async () => noopHandle },
     agent: { transform: async () => noopHandle },
     permission: { hook: async () => noopHandle },
+    websearch: {
+      transform: async (fn: (editor: unknown) => void) => {
+        fn({
+          add: () => undefined,
+          default: {
+            get: () => websearchDefault,
+            set: (selection: string | false) => {
+              websearchDefault = selection
+            },
+          },
+        })
+        return noopHandle
+      },
+      reload: async () => undefined,
+    },
     session: { hook: async () => noopHandle },
     event: {
       subscribe: () => ({
@@ -1624,7 +1897,11 @@ async function captureSignInSnapshot(
       )
       integOut[id] = { ...(integNames.get(id) === undefined ? {} : { name: integNames.get(id) }), methods }
     }
-    return { mcp: mcpOut, integrations: integOut }
+    return {
+      mcp: mcpOut,
+      integrations: integOut,
+      ...(websearchDefault === undefined ? {} : { websearchDefault }),
+    }
   } finally {
     await disposeHandle(stop)
   }
@@ -1674,6 +1951,11 @@ export async function diffLazySignIn(input: LazySignInParityInput): Promise<read
       continue
     }
     collectParityDiffs(a, b, `integrations[${JSON.stringify(id)}]`, diffs)
+  }
+  if (asleep.websearchDefault !== awake.websearchDefault) {
+    diffs.push(
+      `websearch.default: asleep=${JSON.stringify(asleep.websearchDefault)} vs awake=${JSON.stringify(awake.websearchDefault)}`,
+    )
   }
   return diffs
 }

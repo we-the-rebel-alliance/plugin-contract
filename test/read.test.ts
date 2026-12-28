@@ -495,6 +495,26 @@ describe("read events", () => {
     assert.equal(refused.ok ? "ok" : refused.failure.code, "SCHEMA_VIOLATION")
   })
 
+  test("acceptAnswer checks page.source only when input.source is set", () => {
+    const withInput = checkManifest(manifest())
+    assert.equal(withInput.ok, true)
+    if (!withInput.ok) return
+    const srcWithInput = withInput.value.sources.find((source) => source.id === "demo.messages")!
+    assert.equal(acceptAnswer(srcWithInput, ana, page).ok, true)
+    const foreignWithInput = acceptAnswer(srcWithInput, ana, { ...page, source: "other" })
+    assert.equal(foreignWithInput.ok ? "ok" : foreignWithInput.failure.code, "SCHEMA_VIOLATION")
+    assert.match(foreignWithInput.ok ? "" : foreignWithInput.failure.message, /instead of messages/)
+
+    const withoutInput = checkManifest(manifest((m) => {
+      delete m.sources[0].input
+    }))
+    assert.equal(withoutInput.ok, true)
+    if (!withoutInput.ok) return
+    const srcWithoutInput = withoutInput.value.sources.find((source) => source.id === "demo.messages")!
+    const shortName = acceptAnswer(srcWithoutInput, ana, page)
+    assert.equal(shortName.ok, true, shortName.ok ? "" : shortName.failure.message)
+  })
+
   test("asks for thumbnails only from a source that declares them, and checks the field (#42)", async () => {
     const event = {
       source: "messages",

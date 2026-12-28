@@ -95,6 +95,7 @@ export interface HostInspectOptions {
   readonly principals?: readonly RecordedPrincipalCase[] | undefined
   readonly fixture?: unknown
   readonly entry?: string | undefined
+  readonly beforeClose?: ((run: HostRun, findings: readonly Finding[]) => Promise<void> | void) | undefined
 }
 
 /** Every T1 finding for one host, and the real run when it happened. */
@@ -262,6 +263,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
         }),
       )
     }
+    await options.beforeClose?.(run, findings)
     return { run, findings, unproven, checks }
   } finally {
     await run.close()

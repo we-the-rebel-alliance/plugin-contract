@@ -58,4 +58,4 @@ import {
 |---|---|
 | `createLazyEntry`, `buildLazyStubSource` | build a lightweight lazy plugin entry or emit a zero-import ESM stub source for `dist/index.js` |
 | `assertLazySignInParity`, `diffLazySignIn` | fail with exact field paths whenever a sleeping entry's MCP or integration sign-in differs from the awake plugin |
-| `LazyAccountVia`, `LazyEntryContext`, `LazyIntegrationMethod`, `LazyMcpOAuthConfig`, `LazyMcpOAuthMode`, `LazyPluginModule`, `LazyPluginSpec`, `LazySignInParityInput`, `LazySignInSnapshot` | types describing the static lazy entry metadata, whole `oauth` block, parity check, and host context |
+| `LazyAccountVia`, `LazyEntryContext`, `LazyIntegrationMethod`, `LazyMcpOAuthConfig`, `LazyMcpOAuthEnv`, `LazyMcpOAuthMode`, `LazyMcpTimeoutConfig`, `LazyPluginModule`, `LazyPluginSpec`, `LazySignInParityInput`, `LazySignInSnapshot` | types describing the static lazy entry metadata, whole `oauth` block, env var fallback names, MCP timeout config, parity check, and host context |

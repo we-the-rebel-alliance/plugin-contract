@@ -78,9 +78,12 @@ export function currentMethodAllowance(): LiveMethodAllowanceScope | undefined {
 /**
  * True only when a vendor call is covered by the currently running method scope:
  * - the handler is still running and belongs to the same plugin, session and agent;
- * - the vendor tool does not belong to a spending action's commit (`vendorActionSpending`);
- * - for a metered/billed source read tool (`vendorSpending` without `vendorActionSpending`), only when `vendorClass`
- *   is `read`, `classifyMcpCall` did not explicitly force it (`vendorClassifierForced !== true`), AND either:
+ * - the vendor tool does not belong to a spending action's commit (`vendorActionSpending`), except when it is ALSO
+ *   declared directly on a metered/billed source (`vendorSourceSpending === true`), is `read`-class and not explicitly
+ *   forced by `classifyMcpCall`, runs inside either an outer `read` method (`scope.methodClass === "read"`) or a
+ *   freshly asked call (`scope.asked === true`), and is explicitly declared in `scope.declaredOperations`;
+ * - for a metered/billed source read tool (`vendorSpending`), only when `vendorClass` is `read`, `classifyMcpCall`
+ *   did not explicitly force it (`vendorClassifierForced !== true`), AND either:
  *   - a forced question ran for this outer method (matching account; on account-scoped plugins an `accounts: "none"`
  *     method with `account: undefined` is refused), OR
  *   - a fenced `dailyLimit`-covered RPC background read authorized this method (matching account and declared in BOTH
@@ -101,19 +104,32 @@ export function methodAllowanceCovers(
     readonly vendorForced: boolean
     readonly vendorExplicitAskOnly?: boolean | undefined
     readonly vendorSpending?: boolean | undefined
+    readonly vendorSourceSpending?: boolean | undefined
     readonly vendorActionSpending?: boolean | undefined
     readonly vendorClassifierForced?: boolean | undefined
   },
 ): boolean {
   if (scope === undefined || !scope.active) return false
   if (call.plugin !== scope.plugin) return false
-  if (call.vendorActionSpending === true) return false
   if (typeof call.sessionID !== "string" || call.sessionID !== scope.sessionID) return false
   if (typeof call.agent !== "string" || call.agent !== scope.agent) return false
-  if (call.vendorSpending === true) {
+  if (call.vendorActionSpending === true) {
+    if (
+      call.vendorSourceSpending !== true ||
+      (scope.methodClass !== "read" && !scope.asked) ||
+      call.vendorClass !== "read" ||
+      call.vendorClassifierForced === true ||
+      typeof call.vendorToolName !== "string" ||
+      scope.declaredOperations.size === 0 ||
+      !scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)))
+    ) {
+      return false
+    }
+  }
+  if (call.vendorSpending === true || call.vendorActionSpending === true) {
     if (call.vendorClass !== "read" || call.vendorClassifierForced === true) return false
     if (scope.asked) {
-      if (scope.hasAccounts === true) {
+      if (scope.hasAccounts !== false) {
         if (scope.account === undefined || call.account !== scope.account) return false
       } else if (scope.account !== undefined && call.account !== scope.account) {
         return false

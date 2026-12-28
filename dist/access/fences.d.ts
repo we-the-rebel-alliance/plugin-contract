@@ -1,23 +1,3 @@
-/**
- * The fenced session rules a grant compiles to (contract §6 and §13), kept beside the access levels that decide what
- * an agent may call in the first place.
- *
- * Every read or act runs in a session limited to these rules. OpenCode checks each inner tool call a plugin makes
- * against the calling session's rules, and the last matching rule wins, so the rules are a deny of everything, then one
- * allow per action and resource the source declares:
- *
- *   [{ action: "*", resource: "*", effect: "deny" },
- *    { action: "gws.events_list", resource: "*", effect: "allow" },
- *    { action: "gws.read", resource: "ana@example.com:gmail.users.messages.list", effect: "allow" }, …]
- *
- * The method's action is allowed on `*`, because a grant resolves a method before dispatch on `*`. Each operation is
- * allowed as the conformance kit reads it (`operationRule`): a dotted operation as `<namespace>.read` on
- * `<account>:<operation>`, and a bare one, an MCP tool, as `<server>_<operation>` on `*`, where the server is the
- * plugin's name for the `default` account and `<plugin>-<alias>` for any other (§5: MCP tools are
- * `<name>-<alias>_<tool>`). The namespace is the source id's first segment.
- *
- * The broker and a project may only narrow these rules, and the plugin's own `access` setting stays final.
- */
 import type { Checked } from "../internal/checked.js";
 import type { ActionItem, Manifest, SourceItem } from "../manifest.js";
 /** One OpenCode permission rule, as a session or an agent holds it. */
@@ -104,6 +84,18 @@ export declare function detailRules(source: SourceItem, detailId: string, grant:
  * identity operations. That a probe reads no content is the kit's check of its answer.
  */
 export declare function probeRules(source: SourceItem, account: string, identityOperations: readonly string[], probeAction?: string, aliases?: readonly string[]): Checked<readonly PermissionRule[]>;
+/**
+ * The session rules for calling `status`: deny everything, then allow `<name>.status` on `*` and each operation declared
+ * in `methods.status.operations` for every declared alias. Operations are derived like a source's (`operationRule`): a
+ * bare MCP tool becomes `<server>_<operation>` on `*`, and a dotted operation becomes `<namespace>.read` on
+ * `<alias>:<operation>`.
+ *
+ * When `aliases` is empty and the plugin has no accounts (`manifest.accounts === undefined`), `status` uses
+ * `DEFAULT_ALIAS` so declared operations still compile to the single server or default resource. When `aliases` is
+ * empty for an account-scoped plugin that declares status operations, it returns an error rather than silently dropping
+ * every operation rule.
+ */
+export declare function statusRules(manifest: Manifest, aliases?: readonly string[]): Checked<readonly PermissionRule[]>;
 /**
  * How OpenCode decides an action on a resource under `rules`: the last rule whose action and resource match wins (`*`
  * matches any run of characters and `?` one), and no match asks. The same evaluation the register and the RPC door run.

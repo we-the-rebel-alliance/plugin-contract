@@ -875,33 +875,53 @@ function boundedPostDispatchText(value: string, secret?: string | undefined): st
   return what.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 160)
 }
 
+const RETRY_WORDING = /\b(?:try|send|run|call|submit)\s+again\b|\bre-?(?:try|submit|attempt)\b|\brepeat\b/i
+
+function isAlreadyDispatchedText(what: string, dispatched: string): boolean {
+  if (what.startsWith(dispatched)) return true
+  if (/\b(?:not|never)\s+dispatched\b/i.test(what)) return false
+  return /\bwas dispatched\b/i.test(what)
+}
+
+function formatPostDispatchWhat(dispatched: string, what: string, fallback: string = dispatched): string {
+  const safeDispatched = dispatched.slice(0, 160)
+  const safeFallback = fallback.slice(0, 160)
+  if (what === "" || RETRY_WORDING.test(what)) return safeFallback
+  if (isAlreadyDispatchedText(what, dispatched)) return what.slice(0, 160)
+  return safeDispatched.length >= 160 ? safeDispatched : `${safeDispatched}: ${what}`.slice(0, 160)
+}
+
 export function postDispatchFailure(
   entry: MethodEntry,
   error?: unknown,
   secret?: string | undefined,
   completed?: { readonly code: string; readonly what: string },
 ): Refusal {
+  const dispatched = `${entry.name} was dispatched, but its outcome could not be confirmed`
+  const safeDispatched = dispatched.slice(0, 160)
+
   if (completed !== undefined) {
     if (completed.code === "TOO_LARGE") {
       const what = boundedPostDispatchText(completed.what, secret)
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} answered over the execution result bound` : what
-      return refusal("TOO_LARGE", safeWhat, RECONCILIATION_NEXT)
+      return refusal("TOO_LARGE", formatPostDispatchWhat(dispatched, what, `${dispatched} (result exceeded bound)`), RECONCILIATION_NEXT)
     }
     if (completed.code !== "UNAVAILABLE") {
       const what = boundedPostDispatchText(completed.what, secret)
-      const safeWhat = what === "" || /try again|retry/i.test(what) ? `${entry.name} was dispatched, but its outcome could not be confirmed` : what
-      return refusal(completed.code as Refusal["code"], safeWhat, RECONCILIATION_NEXT)
+      return refusal(completed.code as Refusal["code"], formatPostDispatchWhat(dispatched, what), RECONCILIATION_NEXT)
     }
   }
   if (completed === undefined && error instanceof RegisterError && validationRefusals.has(error)) {
     const what = boundedPostDispatchText(error.refusal.what, secret)
-    return refusal(error.refusal.code, what === "" ? `${entry.name} answered a value its output schema does not describe` : what, RECONCILIATION_NEXT)
+    return refusal(error.refusal.code, formatPostDispatchWhat(dispatched, what, `${dispatched} (invalid output)`), RECONCILIATION_NEXT)
   }
   if (completed === undefined && error !== undefined) {
     const own = refusalOf(error)
     if (own !== undefined && (own.code !== "UNAVAILABLE" || isNothingWritten(own))) {
-      const safeWhat = redactReason(secret !== undefined && secret !== "" ? own.what.split(secret).join("redacted") : own.what)
-      const safeNext = redactReason(secret !== undefined && secret !== "" ? own.next.split(secret).join("redacted") : own.next)
+      const scrubbedWhat = redactReason(secret !== undefined && secret !== "" ? own.what.split(secret).join("redacted") : own.what)
+      const scrubbedNext = redactReason(secret !== undefined && secret !== "" ? own.next.split(secret).join("redacted") : own.next)
+      const hasRetry = !isNothingWritten(own) && (RETRY_WORDING.test(scrubbedWhat) || RETRY_WORDING.test(scrubbedNext))
+      const safeWhat = hasRetry ? formatPostDispatchWhat(dispatched, scrubbedWhat) : scrubbedWhat.slice(0, 160)
+      const safeNext = hasRetry ? RECONCILIATION_NEXT : scrubbedNext
       return refusal(
         own.code,
         safeWhat,
@@ -912,14 +932,10 @@ export function postDispatchFailure(
     const rawReason = own !== undefined ? own.what : reasonOf(error)
     const scrubbed = secret !== undefined && secret !== "" ? rawReason.split(secret).join("redacted") : rawReason
     const safeReason = redactReason(scrubbed)
-    const suffix = safeReason === "" || safeReason === "No reason was given." ? "" : `: ${safeReason}`
-    return refusal("UNAVAILABLE", `${entry.name} was dispatched, but its outcome could not be confirmed${suffix}`, RECONCILIATION_NEXT)
+    const suffix = safeReason === "" || safeReason === "No reason was given." || RETRY_WORDING.test(safeReason) ? "" : `: ${safeReason}`
+    return refusal("UNAVAILABLE", suffix === "" || safeDispatched.length >= 160 ? safeDispatched : `${safeDispatched}${suffix}`.slice(0, 160), RECONCILIATION_NEXT)
   }
-  return refusal(
-    "UNAVAILABLE",
-    `${entry.name} was dispatched, but its outcome could not be confirmed`,
-    RECONCILIATION_NEXT,
-  )
+  return refusal("UNAVAILABLE", safeDispatched, RECONCILIATION_NEXT)
 }
 
 /**
@@ -1177,7 +1193,7 @@ export async function execute(
         sessionID: call.sessionID,
         agent: call.agent,
         messageID: call.messageID,
-        account: entry.item.accounts === "none" && environment.manifest.accounts !== undefined ? undefined : prepared.account,
+        account: entry.item.accounts === "none" && entry.item.commits === undefined && environment.manifest.accounts !== undefined ? undefined : prepared.account,
         methodOperations: entry.item.operations,
       },
       () => entry.handler.run(prepared.input, handlerCall),
