@@ -4,6 +4,15 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.8.1] - 2026-12-28
+
+**Page/manifest field changes:** tightens `ACCOUNTS_ADD_SCHEMA.properties.profile` to a closed allow-list (`additionalProperties: false`) and adds optional `capabilities.accounts.dynamicProfile` so plugins with operator-only static `options.accounts` fields can declare a separate closed schema for `accounts_add`.
+
+- **Dynamic accounts (`accounts`, `conformance`):**
+  - Added a closed allow-list policy (`src/accounts/dynamic-policy.ts`) for runtime-added account profiles (`access`, `mode`, `method`, `auth`, `environment`, `region`, `accountId`, `clientId`, `attribution`, `features`, `scopes`, and `oauth.clientId` only). Addresses, hosts, sites, domains, callback URIs, URL-form client IDs, paths, buckets, external CLI profiles, commands, and environment variable references are refused on `accounts_add` and skipped on load without deleting stored records. Dynamic accounts also cannot request broader `access`, `features`, or `scopes` than the first configured account.
+  - Fixed `createDynamicAccountsManager().sync()` (`runSync`) so unreadable storage or invalid stored entries no longer skip registering healthy static accounts (and valid sibling dynamic records when storage is readable); storage is never overwritten or deleted on sync.
+  - Added static conformance validation (`accounts.dynamicProfile`) and a live T1 loopback probe (`T1.accounts.dynamicProfile`) for plugins declaring `accounts_add`.
+
 ## [0.0.0-beta.10] - 2026-12-28
 
 **Page/manifest field changes:** none. No new field is added to any page or manifest schema.

@@ -36,6 +36,10 @@ export interface LoadedDynamicAccounts {
 export interface LoadDynamicAccountsOptions {
     readonly key?: string | undefined;
     readonly staticAliases?: ReadonlySet<string> | readonly string[] | undefined;
+    /** First configured account, used to cap rights on dynamically added accounts. */
+    readonly baseAccount?: AccountProfile | undefined;
+    /** Plugin options, used to resolve fallback rights defaults when `baseAccount` omits them. */
+    readonly options?: Readonly<Record<string, unknown>> | undefined;
 }
 /** Context required by `createDynamicAccountsManager`. */
 export interface DynamicAccountsContext extends AccountsContext {

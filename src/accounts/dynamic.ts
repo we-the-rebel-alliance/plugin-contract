@@ -10,6 +10,7 @@
 import { checkManifest, type AccountMechanism, type JsonSchema, type Manifest } from "../manifest.ts"
 import { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, generateAccountAlias, isAlias } from "./alias.ts"
 import { accountName } from "./names.ts"
+import { DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA, dynamicAccountProfileProblems, type DynamicAccountPolicyContext } from "./dynamic-policy.ts"
 import { accountsOf, validateAccountProfile, type AccountProfile } from "./profiles.ts"
 import { registerAccounts, type AccountsContext, type AccountsRegistration, type RegisterAccountsRequest } from "./register.ts"
 
@@ -43,6 +44,10 @@ export interface LoadedDynamicAccounts {
 export interface LoadDynamicAccountsOptions {
   readonly key?: string | undefined
   readonly staticAliases?: ReadonlySet<string> | readonly string[] | undefined
+  /** First configured account, used to cap rights on dynamically added accounts. */
+  readonly baseAccount?: AccountProfile | undefined
+  /** Plugin options, used to resolve fallback rights defaults when `baseAccount` omits them. */
+  readonly options?: Readonly<Record<string, unknown>> | undefined
 }
 
 /** Context required by `createDynamicAccountsManager`. */
@@ -124,9 +129,8 @@ export const ACCOUNTS_ADD_SCHEMA: JsonSchema = {
       description: "Optional account alias: one lowercase letter, then up to 31 lowercase letters or digits (never default).",
     },
     profile: {
-      type: "object",
-      additionalProperties: true,
-      description: "Optional account profile matching the manifest's profile schema.",
+      ...DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA,
+      description: "Optional account profile matching the contract's closed allow-list and the manifest's profile schema.",
     },
     label: {
       type: "string",
@@ -369,6 +373,15 @@ export async function loadDynamicAccounts(
         problems.push(`${where}.profile: contains a reserved prototype key`)
         continue
       }
+      const policyContext: DynamicAccountPolicyContext = {
+        ...(options.baseAccount === undefined ? {} : { baseAccount: options.baseAccount }),
+        ...(options.options === undefined ? {} : { options: options.options }),
+      }
+      const policyIssues = dynamicAccountProfileProblems(manifest, rawProfile, `${where}.profile`, policyContext)
+      if (policyIssues.length > 0) {
+        problems.push(...policyIssues)
+        continue
+      }
       const profileIssues = validateAccountProfile(manifest, rawProfile, alias, `${where}.profile`)
       if (profileIssues.length > 0) {
         problems.push(...profileIssues)
@@ -402,6 +415,7 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     const plan = accountsOf(request.manifest, request.options ?? {})
     return plan.ok ? plan.value.accounts : []
   })()
+  let syncedOnce = false
   let queue: Promise<void> = Promise.resolve()
 
   const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
@@ -477,7 +491,13 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
       }
     }
     const staticAliases = new Set(staticAccounts.map((account) => account.alias))
-    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases })
+    const baseAccount = staticAccounts[0]
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, {
+      key,
+      staticAliases,
+      ...(baseAccount === undefined ? {} : { baseAccount }),
+      ...(request.options === undefined ? {} : { options: request.options }),
+    })
     if (loaded.unreadable === true || loaded.problems.length > 0) {
       return {
         ok: false,
@@ -552,6 +572,19 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
       if (hasForbiddenKey(rawProfile)) {
         return { ok: false, code: "ACCOUNT_INVALID", what: "profile contains a reserved prototype key", next: "Remove reserved keys and try again." }
       }
+      const policyContext: DynamicAccountPolicyContext = {
+        ...(baseAccount === undefined ? {} : { baseAccount }),
+        ...(request.options === undefined ? {} : { options: request.options }),
+      }
+      const policyIssues = dynamicAccountProfileProblems(request.manifest, rawProfile, `accounts.${alias}.profile`, policyContext)
+      if (policyIssues.length > 0) {
+        return {
+          ok: false,
+          code: "ACCOUNT_INVALID",
+          what: policyIssues.join("; "),
+          next: "Keep addresses, hosts, paths, commands and environment variables in host settings; pass only allowed profile fields.",
+        }
+      }
       const profileIssues = validateAccountProfile(request.manifest, rawProfile, alias, `accounts.${alias}.profile`)
       if (profileIssues.length > 0) {
         return { ok: false, code: "ACCOUNT_INVALID", what: profileIssues.join("; "), next: "Fix the profile to match the manifest's profile schema." }
@@ -572,6 +605,7 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     activeDynamic.add(alias)
     liveProfiles = mergeProfiles(staticAccounts, nextRecords)
     const registration = await registerAccounts(context, registerRequest(nextRecords))
+    syncedOnce = true
     const problems = [...loaded.problems, ...registration.problems]
     await reloadHost(mechanism, problems)
     const name = accountName(plugin, alias)
@@ -642,7 +676,13 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
         next: "Remove it from plugin configuration (options.accounts) instead.",
       }
     }
-    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases })
+    const baseAccount = staticAccounts[0]
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, {
+      key,
+      staticAliases,
+      ...(baseAccount === undefined ? {} : { baseAccount }),
+      ...(request.options === undefined ? {} : { options: request.options }),
+    })
     if (loaded.unreadable === true || loaded.problems.length > 0) {
       return {
         ok: false,
@@ -665,6 +705,7 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     removed.add(alias)
     liveProfiles = mergeProfiles(staticAccounts, nextRecords)
     const registration = await registerAccounts(context, registerRequest(nextRecords))
+    syncedOnce = true
     const problems = [...loaded.problems, ...registration.problems]
     await reloadHost(mechanism, problems)
     return {
@@ -689,7 +730,13 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
     }))
     if (mechanism === "local") return staticEntries
     const staticAliases = new Set(staticAccounts.map((account) => account.alias))
-    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases })
+    const baseAccount = staticAccounts[0]
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, {
+      key,
+      staticAliases,
+      ...(baseAccount === undefined ? {} : { baseAccount }),
+      ...(request.options === undefined ? {} : { options: request.options }),
+    })
     const dynamicEntries: DynamicAccountEntry[] = loaded.records.map((record) => ({
       source: "dynamic",
       alias: record.alias,
@@ -716,25 +763,35 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
       })
     }
     const staticAliases = new Set(staticAccounts.map((account) => account.alias))
-    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases })
-    if (loaded.unreadable === true || loaded.problems.length > 0) {
+    const baseAccount = staticAccounts[0]
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, {
+      key,
+      staticAliases,
+      ...(baseAccount === undefined ? {} : { baseAccount }),
+      ...(request.options === undefined ? {} : { options: request.options }),
+    })
+    if ((loaded.unreadable === true || loaded.problems.length > 0) && (syncedOnce || activeDynamic.size > 0)) {
       return {
         mechanism,
         accounts: liveProfiles.map((account) => ({ alias: account.alias, name: accountName(plan.value.plugin, account.alias) })),
         problems: [...loaded.problems],
       }
     }
-    const currentDynamic = new Set(loaded.records.map((record) => record.alias))
-    for (const previous of activeDynamic) {
-      if (!currentDynamic.has(previous) && !staticAliases.has(previous)) removed.add(previous)
+    if (loaded.unreadable !== true) {
+      const currentDynamic = new Set(loaded.records.map((record) => record.alias))
+      for (const previous of activeDynamic) {
+        if (!currentDynamic.has(previous) && !staticAliases.has(previous)) removed.add(previous)
+      }
+      activeDynamic.clear()
+      for (const alias of currentDynamic) {
+        activeDynamic.add(alias)
+        removed.delete(alias)
+      }
     }
-    activeDynamic.clear()
-    for (const alias of currentDynamic) {
-      activeDynamic.add(alias)
-      removed.delete(alias)
-    }
-    liveProfiles = mergeProfiles(staticAccounts, loaded.records)
-    const registration = await registerAccounts(context, registerRequest(loaded.records))
+    const effectiveRecords = loaded.unreadable === true ? [] : loaded.records
+    liveProfiles = mergeProfiles(staticAccounts, effectiveRecords)
+    const registration = await registerAccounts(context, registerRequest(effectiveRecords))
+    syncedOnce = true
     const problems = [...loaded.problems, ...registration.problems]
     await reloadHost(registration.mechanism, problems)
     return {

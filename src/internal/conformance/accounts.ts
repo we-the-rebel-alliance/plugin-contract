@@ -6,7 +6,7 @@
  * one cursor that another account may not use. This module checks that the recording names valid aliases and the
  * contract's codes, and that the manifest agrees with it.
  */
-import { aliasProblem, isAlias } from "../../accounts.ts"
+import { aliasProblem, dynamicAccountProfileSchemaProblems, isAlias } from "../../accounts.ts"
 import { serverOf } from "../../access.ts"
 import { methodAccounts, type Manifest } from "../../manifest.ts"
 import { error, warning, type Finding } from "./report.ts"
@@ -55,6 +55,17 @@ const nonEmptyOwner = (value: unknown): value is string => typeof value === "str
 export function accountFindings(manifest: Manifest, recorded: RecordedAccounts | undefined, options: { readonly record?: boolean | undefined } = {}): Finding[] {
   const findings: Finding[] = []
   const name = manifest.plugin.name
+  for (const problem of dynamicAccountProfileSchemaProblems(manifest)) {
+    const path = manifest.accounts?.dynamicProfile !== undefined
+      ? "capabilities.accounts.dynamicProfile"
+      : "capabilities.options.properties.accounts.additionalProperties"
+    findings.push(
+      error("accounts.dynamicProfile", problem, {
+        path,
+        fix: "Restrict runtime-added account profiles to the contract's closed allow-list with additionalProperties: false (or declare a separate closed capabilities.accounts.dynamicProfile); keep hosts, endpoints, paths, commands and env vars in host settings.",
+      }),
+    )
+  }
   const aliases = recorded?.aliases ?? []
   // Cursors are the contract's page boundary for an events source (contract §7). A snapshot read returns the latest
   // state, and a plugin with no source has nothing to page, so only an events source requires one.

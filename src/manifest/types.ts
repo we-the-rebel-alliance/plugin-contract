@@ -223,6 +223,8 @@ export interface AccountsInfo {
   readonly via: AccountMechanism
   /** A JSON-Schema `$ref` to the profile schema in `options` (§5). */
   readonly profile?: { readonly $ref: string } | undefined
+  /** Optional closed JSON Schema governing runtime-added account profiles (`accounts_add`), separate from static `options.accounts`. */
+  readonly dynamicProfile?: Readonly<Record<string, unknown>> | undefined
   /** The scheme a probe's owner id uses, such as `mailto`. */
   readonly owner: string
   /** Optional per-user attribution requirement, satisfied strictly by the host-asserted principal. */
