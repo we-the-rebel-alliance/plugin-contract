@@ -1522,7 +1522,7 @@ describe("register: door 3", () => {
         methods: {
           ...mWith.methods,
           plan_action: { class: "read", plans: true, accounts: "optional", operations: ["overlap_spend_read"] },
-          commit_action: { class: "write", effect: "ask", commits: "plan_action", accounts: "optional", operations: ["spend_credits", "overlap_spend_read"] },
+          commit_action: { class: "write", effect: "ask", commits: "plan_action", accounts: "none", operations: ["spend_credits", "overlap_spend_read"] },
         },
       }
       const mintPlan = async (h: ReturnType<typeof makeHarness>): Promise<string> => {
