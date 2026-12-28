@@ -1,4 +1,4 @@
-import { type AccessLevel } from "../access.js";
+import { type AccessLevel, type PermissionRule } from "../access.js";
 import { type GrantKeys, type GrantScope } from "../grant.js";
 import { type BusReader, type CallEnvironment } from "./invoke.js";
 import type { McpPermissionEvaluation } from "./mcp-guard.js";
@@ -98,12 +98,11 @@ export interface RulesContext {
     readonly session: RpcContext["session"];
     readonly agent: RpcContext["agent"];
 }
-export declare function rulesOf(context: RulesContext, sessionID: string): Promise<{
+export interface ResolvedRules {
     readonly agent: string;
-    readonly rules: readonly {
-        readonly action: string;
-        readonly resource: string;
-        readonly effect: "allow" | "deny" | "ask";
-    }[];
-}>;
+    readonly rules: readonly PermissionRule[];
+    /** The session's own rules (without agent rules), used to verify a fenced background source session. */
+    readonly sessionRules: readonly PermissionRule[];
+}
+export declare function rulesOf(context: RulesContext, sessionID: string): Promise<ResolvedRules>;
 export declare function installRpc(context: RpcContext, environment: CallEnvironment, level: AccessLevel, wiring: GrantWiring | undefined, bus: BusReader): Promise<RpcRegistration>;

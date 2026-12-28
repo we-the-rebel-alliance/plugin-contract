@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.7. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.8. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -10198,7 +10198,7 @@ function usdMicrosOf(value) {
   if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return void 0;
   return Number(micros);
 }
-var PRICE_PER, USD_MICRO_USD, MAX_USD_MICROS, MAX_USD, USD_NUMBER_CONTRACT, positiveExactMicros, priceSchema, costSchema;
+var PRICE_PER, USD_MICRO_USD, MAX_USD_MICROS, MAX_USD, USD_NUMBER_CONTRACT, positiveExactMicros, priceSchema, UNSAFE_FIELD_NAMES, dailyLimitFieldName, dailyLimitSchema, costSchema;
 var init_cost = __esm({
   "src/internal/cost.ts"() {
     "use strict";
@@ -10217,6 +10217,19 @@ var init_cost = __esm({
       per: string2().regex(PRICE_PER, { error: "must be a lowercase word such as post or call" }),
       usd: number2().finite().positive().max(MAX_USD, { error: `must be at most ${MAX_USD} USD, the largest exact safe USD micro price` }).refine(positiveExactMicros, { error: "must convert exactly to a whole positive USD micro amount" }).meta({ multipleOf: USD_MICRO_USD }).describe(`Positive USD price per unit. ${USD_NUMBER_CONTRACT}`)
     }).describe("One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule.");
+    UNSAFE_FIELD_NAMES = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+    dailyLimitFieldName = string2().min(1).max(64).regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/, { error: "must be a plugin setting field name" }).refine((name) => !UNSAFE_FIELD_NAMES.has(name), { error: "must not be an unsafe object key" });
+    dailyLimitSchema = union([
+      strictObject({
+        limit: number2().int().positive().max(Number.MAX_SAFE_INTEGER),
+        unit: string2().regex(PRICE_PER, { error: "must be a lowercase word such as post, call, credit, or gib" })
+      }).describe("A configurable default daily limit per account and UTC day."),
+      strictObject({
+        required: literal(true),
+        unit: string2().regex(PRICE_PER, { error: "must be a lowercase word such as read, call, or gib" }),
+        fields: array(dailyLimitFieldName).min(1).refine((fields) => new Set(fields).size === fields.length, "must not repeat a field name").meta({ uniqueItems: true }).optional().describe("Plugin option field names the person must set before background reads run.")
+      }).describe("No safe default: the person must configure the daily limit before background reads run.")
+    ]).describe("Daily limit per account and UTC day beside cost: either a configurable default or required user configuration.");
     costSchema = discriminatedUnion("class", [
       strictObject({ class: literal("free") }).describe("A source with no provider charge. It states no price units."),
       strictObject({ class: literal("billed"), units: array(priceSchema).min(1) }).describe("A source with a known provider charge. It states exact nonempty price units."),
@@ -12266,6 +12279,7 @@ var init_schema = __esm({
       signals: array(_enum(SOURCE_SIGNALS)).min(1).optional(),
       private: boolean2(),
       cost,
+      dailyLimit: dailyLimitSchema.optional(),
       maxBytes: number2().int().positive().max(MAX_BYTES_LIMIT, { error: `must be at most ${MAX_BYTES_LIMIT} (1 MB)` }).optional(),
       details: array(detail).min(1).optional(),
       facts: array(_enum(FACT_TYPES)).min(1).optional(),
@@ -21988,7 +22002,89 @@ async function rulesOf(context, sessionID) {
   } catch {
     throw new RegisterError(refusal("PERMISSION_DENIED", `session '${sessionID}' names the agent '${info.agent}', which does not exist in this location`, "Use a session whose agent exists."));
   }
-  return { agent: info.agent, rules: [...agent.data.permissions, ...info.permissions ?? []] };
+  const sessionRules2 = [...info.permissions ?? []];
+  return { agent: info.agent, rules: [...agent.data.permissions, ...sessionRules2], sessionRules: sessionRules2 };
+}
+function isPlainObject3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function matchSourceForCall(manifest, methodName2, input) {
+  const candidates = manifest.sources.filter((candidate) => candidate.method === methodName2 && (candidate.kind === "events" || candidate.kind === "snapshot"));
+  const matched = candidates.filter((candidate) => {
+    if (candidate.input === void 0) return true;
+    for (const [key, expected] of Object.entries(candidate.input)) {
+      if (!Object.hasOwn(input, key)) return false;
+      try {
+        if (canonicalJson(input[key]) !== canonicalJson(expected)) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  });
+  return matched.length === 1 ? matched[0] : void 0;
+}
+function isFencedSourceSession(environment, source2, account, sessionRules2) {
+  if (sessionRules2.length < 2) return false;
+  const first = sessionRules2[0];
+  if (first.action !== "*" || first.resource !== "*" || first.effect !== "deny") return false;
+  const liveAccounts = environment.getAccounts?.() ?? environment.accounts;
+  const aliasSet = new Set(liveAccounts.map((profile) => profile.alias));
+  if (environment.manifest.accounts === void 0 && aliasSet.size === 0) aliasSet.add(DEFAULT_ALIAS);
+  if (!aliasSet.has(account)) return false;
+  const aliases = [...aliasSet];
+  const expectedAction = methodAction(environment.name, source2.method);
+  const allowedOpKeys = /* @__PURE__ */ new Set();
+  for (const operation of source2.operations ?? []) {
+    const rule = operationRule(source2, operation, account, aliases);
+    if (!rule.ok) return false;
+    allowedOpKeys.add(`${rule.value.action}\0${rule.value.resource}`);
+  }
+  let sawMethod = false;
+  let sawAccountBound = false;
+  for (const rule of sessionRules2.slice(1)) {
+    if (rule.effect !== "allow") return false;
+    if (rule.action.includes("*")) return false;
+    if (rule.action === expectedAction) {
+      if (rule.resource === "*") {
+        sawMethod = true;
+        continue;
+      }
+      if (rule.resource === `${account}:*` || rule.resource === account) {
+        sawMethod = true;
+        sawAccountBound = true;
+        continue;
+      }
+      return false;
+    }
+    if (allowedOpKeys.has(`${rule.action}\0${rule.resource}`)) {
+      sawAccountBound = true;
+      continue;
+    }
+    return false;
+  }
+  return sawMethod && sawAccountBound;
+}
+function isConfiguredLimitValue(value) {
+  if (typeof value === "number") return Number.isFinite(value) && value > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  return false;
+}
+function missingUserDailyLimitFields(options, account, limit) {
+  const fields = limit.fields;
+  if (fields === void 0 || fields.length === 0) return [];
+  const accountsOpt = isPlainObject3(options?.["accounts"]) ? options["accounts"] : void 0;
+  const acctOpt = accountsOpt !== void 0 && Object.hasOwn(accountsOpt, account) && isPlainObject3(accountsOpt[account]) ? accountsOpt[account] : void 0;
+  const missing = [];
+  for (const field of fields) {
+    if (acctOpt !== void 0 && Object.hasOwn(acctOpt, field)) {
+      if (!isConfiguredLimitValue(acctOpt[field])) missing.push(field);
+      continue;
+    }
+    const hasTop = options !== void 0 && Object.hasOwn(options, field) && isConfiguredLimitValue(options[field]);
+    if (!hasTop) missing.push(field);
+  }
+  return missing;
 }
 async function verify2(environment, wiring, request, entry, account, consumer) {
   const token = request["grant"];
@@ -22166,6 +22262,46 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
+    if (!mutating && !actionCommit && entry.item.commits === void 0 && raw["grant"] === void 0) {
+      const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
+      if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
+        if (matchedSource.cost.class === "free") {
+          fresh = false;
+          readAllowedBy = "rule";
+        } else if (matchedSource.dailyLimit === void 0) {
+          throw new RegisterError(
+            declined(
+              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`
+            )
+          );
+        } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
+          if (matchedSource.dailyLimit.fields === void 0 || matchedSource.dailyLimit.fields.length === 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires a user-configured daily limit before background reads run.`,
+                "Declare dailyLimit.fields and have the person configure those settings before enabling background reads."
+              )
+            );
+          }
+          const missing = missingUserDailyLimitFields(environment.options, prepared.account, matchedSource.dailyLimit);
+          if (missing.length > 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires ${missing.join(", ")} to be set by the person first.`,
+                `Set ${missing.join(", ")} in plugin settings for this account before enabling background reads.`
+              )
+            );
+          }
+          fresh = false;
+          readAllowedBy = "rule";
+        } else {
+          fresh = false;
+          readAllowedBy = "rule";
+        }
+      }
+    }
     if (!gated) {
       const source2 = { type: "tool", messageID, id: callID };
       const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
@@ -22303,6 +22439,7 @@ var init_rpc = __esm({
     init_bus();
     init_grant();
     init_execution();
+    init_manifest();
     init_assertions();
     init_errors3();
     init_failure();

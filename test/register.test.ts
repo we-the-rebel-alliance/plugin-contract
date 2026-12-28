@@ -538,6 +538,7 @@ describe("register: door 3", () => {
 
     test("free source with effect: ask runs in fenced session without asking, while non-fenced RPC still asks", async () => {
       const own = value((m) => {
+        delete m.sources[0]!.input
         m.methods["events_list"].effect = "ask"
       })
       const h = makeHarness({ holdAsks: true })
@@ -548,15 +549,17 @@ describe("register: door 3", () => {
       assert.equal(h.pending().length, 0, "free source in fenced session opens no question")
       // Non-fenced session: still forces a fresh ask.
       h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const askFree = h.waitForAsk()
       const pending = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await askFree
       assert.equal(h.pending().length, 1, "non-fenced RPC call to effect: ask read must still ask")
-      await h.answer(h.pending()[0]!.id, "once")
+      h.releaseAsks()
       await pending
     })
 
     test("metered source without dailyLimit is refused immediately in fenced session (0 asks), while non-fenced still asks", async () => {
       const own = value((m) => {
+        delete m.sources[0]!.input
         m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
       })
       const h = makeHarness({ holdAsks: true })
@@ -572,15 +575,17 @@ describe("register: door 3", () => {
 
       // Non-fenced session still asks interactively as before.
       h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const askMetered = h.waitForAsk()
       const pending = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await askMetered
       assert.equal(h.pending().length, 1, "non-fenced metered read must still ask")
-      await h.answer(h.pending()[0]!.id, "once")
+      h.releaseAsks()
       await pending
     })
 
     test("metered/billed source with default dailyLimit runs in fenced session without asking (events and snapshot)", async () => {
       const own = value((m) => {
+        delete m.sources[0]!.input
         m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
         m.sources[0]!.dailyLimit = { limit: 60, unit: "post" }
       })
@@ -594,28 +599,46 @@ describe("register: door 3", () => {
       const snap = value((m) => {
         m.methods["snap_read"] = { class: "read", accounts: "optional", operations: ["demo.snap.read"] }
         m.sources.push({
+          ...structuredClone(m.sources[1]!),
           id: "demo.snap",
-          kind: "snapshot",
-          category: "database",
-          private: true,
           operations: ["demo.snap.read"],
           method: "snap_read",
-          output: { type: "object", additionalProperties: true },
           cost: { class: "billed", units: [{ per: "gib", usd: 0.00625 }] },
           dailyLimit: { limit: 16, unit: "gib" },
         })
       })
       const h2 = makeHarness({ holdAsks: true })
       await h2.register(snap, handlers({ snap_read: handler({ description: "Snapshot.", output: { type: "object", additionalProperties: true }, run: async () => ({ rows: 1 }) }) }))
-      const snapFence = sessionRules(snap.sources[1]!, { source: "demo.snap", account: "default" }, ["default"])
+      const snapFence = sessionRules(snap.sources[2]!, { source: "demo.snap", account: "default" }, ["default"])
       assert.equal(snapFence.ok, true)
       h2.sessions.get("s1")!.permissions = snapFence.ok ? [...snapFence.value] : []
       assert.deepEqual(await h2.rpc.call("demo", "snap_read", { sessionID: "s1", input: { account: "default" } }), { rows: 1 })
       assert.equal(h2.pending().length, 0)
     })
 
-    test("required user dailyLimit refuses immediately when missing or overridden to 0, and runs once set", async () => {
+    test("required user dailyLimit refuses immediately when missing, lacks fields, or is overridden to 0, and runs once set", async () => {
+      const ownNoFields = value((m) => {
+        delete m.sources[0]!.input
+        m.sources[0]!.cost = { class: "billed", units: [{ per: "read", usd: 0.1 }] }
+        m.sources[0]!.dailyLimit = { required: true, unit: "read" }
+      })
+      const hNoFields = makeHarness({ holdAsks: true })
+      await hNoFields.register(ownNoFields, handlers())
+      hNoFields.sessions.get("s1")!.permissions = [...fence(ownNoFields)]
+      await assert.rejects(hNoFields.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        assert.match(error.message, /user-configured daily limit/i)
+        return true
+      })
+      assert.equal(hNoFields.pending().length, 0)
+
       const own = value((m) => {
+        delete m.sources[0]!.input
+        m.options.properties.readsPerDay = { type: "number" }
+        m.options.properties.maxWarehouseSize = { type: "string" }
+        m.options.properties.accounts.additionalProperties.properties.readsPerDay = { type: "number" }
+        m.options.properties.accounts.additionalProperties.properties.maxWarehouseSize = { type: "string" }
         m.sources[0]!.cost = { class: "billed", units: [{ per: "read", usd: 0.1 }] }
         m.sources[0]!.dailyLimit = { required: true, unit: "read", fields: ["readsPerDay", "maxWarehouseSize"] }
       })
@@ -660,14 +683,13 @@ describe("register: door 3", () => {
         m.sources[0]!.input = { source: "mentions" }
         m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
         m.sources[0]!.dailyLimit = { limit: 60, unit: "post" }
-        m.sources.push({
-          ...structuredClone(m.sources[0]!),
-          id: "demo.unbounded",
-          input: { source: "unbounded" },
-        })
-        delete m.sources[1]!.dailyLimit
+        const unbounded = structuredClone(m.sources[0]!)
+        unbounded.id = "demo.unbounded"
+        unbounded.input = { source: "unbounded" }
+        delete unbounded.dailyLimit
+        m.sources.push(unbounded)
       })
-      const h = makeHarness({ holdAsks: true, accounts: ["default", "work"] })
+      const h = makeHarness({ holdAsks: true, options: { accounts: { default: {}, work: {} } } })
       await h.register(own, handlers({
         events_list: handler({
           description: "List events.",
@@ -695,10 +717,11 @@ describe("register: door 3", () => {
         ...(mentionsFence.ok ? mentionsFence.value : []),
         { action: "demo.other_method", resource: "*", effect: "allow" },
       ]
+      const askExtra = h.waitForAsk()
       const pExtra = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await askExtra
       assert.equal(h.pending().length, 1, "session allowing extra method must still ask")
-      await h.answer(h.pending()[0]!.id, "once")
+      h.releaseAsks()
       await pExtra
 
       // Unscoped method rule without account-bound op rule -> still asks.
@@ -706,10 +729,11 @@ describe("register: door 3", () => {
         { action: "*", resource: "*", effect: "deny" },
         { action: "demo.events_list", resource: "*", effect: "allow" },
       ]
+      const askUnscoped = h.waitForAsk()
       const pUnscoped = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await askUnscoped
       assert.equal(h.pending().length, 1, "session missing account binding must still ask")
-      await h.answer(h.pending()[0]!.id, "once")
+      h.releaseAsks()
       await pUnscoped
     })
 
@@ -734,10 +758,12 @@ describe("register: door 3", () => {
         { required: true, unit: "read", fields: ["__proto__"] },
         { required: true, unit: "read", fields: ["a", "a"] },
       ]) {
-        const broken = value((m) => {
-          ;(m.sources[0] as unknown as Record<string, unknown>)["dailyLimit"] = bad
-        })
-        assert.equal(checkManifest(broken).ok, false, `expected dailyLimit ${JSON.stringify(bad)} to be rejected`)
+        const broken = checkManifest(
+          manifest((m) => {
+            ;(m.sources[0] as unknown as Record<string, unknown>)["dailyLimit"] = bad
+          }),
+        )
+        assert.equal(broken.ok, false, `expected dailyLimit ${JSON.stringify(bad)} to be rejected`)
       }
     })
   })

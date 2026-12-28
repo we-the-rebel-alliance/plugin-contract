@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.7. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.8. Built by scripts/build.mjs; do not edit.
 import {
   DECLINED_NEXT_STEP,
   PLAN_MAX_BYTES,
@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-W4S23JAG.js";
+} from "./chunks/chunk-LBEQPAK6.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-KMKARJCT.js";
+} from "./chunks/chunk-O47KSQRZ.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,23 +34,24 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-AUJPH6MS.js";
+} from "./chunks/chunk-FG2DLH46.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-KJQR2FT2.js";
-import "./chunks/chunk-SU2V7YTT.js";
-import "./chunks/chunk-K4U2YAK7.js";
-import "./chunks/chunk-W5GP3YIJ.js";
+} from "./chunks/chunk-ARUU5UGD.js";
+import "./chunks/chunk-FEEFWFVZ.js";
+import "./chunks/chunk-MBDHN4X7.js";
+import "./chunks/chunk-3HYG4P33.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-PERGDJN7.js";
-import "./chunks/chunk-6RJ2CGCN.js";
+} from "./chunks/chunk-Y6RH44XT.js";
+import "./chunks/chunk-TFKYFD57.js";
 import {
   applyAccess,
   evaluate,
+  operationRule,
   unguardedAgents
-} from "./chunks/chunk-MJOUHKUN.js";
+} from "./chunks/chunk-I447SB7L.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -69,41 +70,41 @@ import {
   resolveAccount,
   serverOf,
   toolAction
-} from "./chunks/chunk-U5ANLSOW.js";
+} from "./chunks/chunk-RHJ7YSA4.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-JIHNFHOA.js";
+} from "./chunks/chunk-MHLCUBN5.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-EYQ3ES6H.js";
-import "./chunks/chunk-MBOISVE3.js";
-import "./chunks/chunk-CCAJWFXS.js";
+} from "./chunks/chunk-KA5TPQNZ.js";
+import "./chunks/chunk-4JLD3FVS.js";
+import "./chunks/chunk-O7XUJF4K.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-UDGINCEK.js";
+} from "./chunks/chunk-4TEF5YJA.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-VQY7U5CB.js";
-import "./chunks/chunk-5NCAFGDD.js";
-import "./chunks/chunk-I4YWFD4K.js";
+} from "./chunks/chunk-JDAFY3YL.js";
+import "./chunks/chunk-E5KJQ32R.js";
+import "./chunks/chunk-2CD446BI.js";
 import {
   METHOD_CLASSES,
   hostInRange
-} from "./chunks/chunk-H2QBSH25.js";
+} from "./chunks/chunk-EPOOE753.js";
 import {
   SECRET_SCAN_LIMIT,
   boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-5V4PAK6V.js";
-import "./chunks/chunk-RMWT4FOP.js";
+} from "./chunks/chunk-47UEJICK.js";
+import "./chunks/chunk-JRBPTQ4V.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -111,10 +112,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-4POW5ETC.js";
+} from "./chunks/chunk-XEWLUI6B.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-J66ECIF7.js";
+} from "./chunks/chunk-AKWQZZPT.js";
 import {
   array,
   literal,
@@ -122,8 +123,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-PJKF65IU.js";
-import "./chunks/chunk-DI2KXSJK.js";
+} from "./chunks/chunk-7F7XXSOO.js";
+import "./chunks/chunk-3DWTOUEQ.js";
 
 // src/register/register.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -2430,7 +2431,89 @@ async function rulesOf(context, sessionID) {
   } catch {
     throw new RegisterError(refusal("PERMISSION_DENIED", `session '${sessionID}' names the agent '${info.agent}', which does not exist in this location`, "Use a session whose agent exists."));
   }
-  return { agent: info.agent, rules: [...agent.data.permissions, ...info.permissions ?? []] };
+  const sessionRules = [...info.permissions ?? []];
+  return { agent: info.agent, rules: [...agent.data.permissions, ...sessionRules], sessionRules };
+}
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function matchSourceForCall(manifest, methodName, input) {
+  const candidates = manifest.sources.filter((candidate) => candidate.method === methodName && (candidate.kind === "events" || candidate.kind === "snapshot"));
+  const matched = candidates.filter((candidate) => {
+    if (candidate.input === void 0) return true;
+    for (const [key, expected] of Object.entries(candidate.input)) {
+      if (!Object.hasOwn(input, key)) return false;
+      try {
+        if (canonicalJson(input[key]) !== canonicalJson(expected)) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  });
+  return matched.length === 1 ? matched[0] : void 0;
+}
+function isFencedSourceSession(environment, source, account, sessionRules) {
+  if (sessionRules.length < 2) return false;
+  const first = sessionRules[0];
+  if (first.action !== "*" || first.resource !== "*" || first.effect !== "deny") return false;
+  const liveAccounts = environment.getAccounts?.() ?? environment.accounts;
+  const aliasSet = new Set(liveAccounts.map((profile) => profile.alias));
+  if (environment.manifest.accounts === void 0 && aliasSet.size === 0) aliasSet.add(DEFAULT_ALIAS);
+  if (!aliasSet.has(account)) return false;
+  const aliases = [...aliasSet];
+  const expectedAction = methodAction(environment.name, source.method);
+  const allowedOpKeys = /* @__PURE__ */ new Set();
+  for (const operation of source.operations ?? []) {
+    const rule = operationRule(source, operation, account, aliases);
+    if (!rule.ok) return false;
+    allowedOpKeys.add(`${rule.value.action}\0${rule.value.resource}`);
+  }
+  let sawMethod = false;
+  let sawAccountBound = false;
+  for (const rule of sessionRules.slice(1)) {
+    if (rule.effect !== "allow") return false;
+    if (rule.action.includes("*")) return false;
+    if (rule.action === expectedAction) {
+      if (rule.resource === "*") {
+        sawMethod = true;
+        continue;
+      }
+      if (rule.resource === `${account}:*` || rule.resource === account) {
+        sawMethod = true;
+        sawAccountBound = true;
+        continue;
+      }
+      return false;
+    }
+    if (allowedOpKeys.has(`${rule.action}\0${rule.resource}`)) {
+      sawAccountBound = true;
+      continue;
+    }
+    return false;
+  }
+  return sawMethod && sawAccountBound;
+}
+function isConfiguredLimitValue(value) {
+  if (typeof value === "number") return Number.isFinite(value) && value > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  return false;
+}
+function missingUserDailyLimitFields(options, account, limit) {
+  const fields = limit.fields;
+  if (fields === void 0 || fields.length === 0) return [];
+  const accountsOpt = isPlainObject(options?.["accounts"]) ? options["accounts"] : void 0;
+  const acctOpt = accountsOpt !== void 0 && Object.hasOwn(accountsOpt, account) && isPlainObject(accountsOpt[account]) ? accountsOpt[account] : void 0;
+  const missing = [];
+  for (const field of fields) {
+    if (acctOpt !== void 0 && Object.hasOwn(acctOpt, field)) {
+      if (!isConfiguredLimitValue(acctOpt[field])) missing.push(field);
+      continue;
+    }
+    const hasTop = options !== void 0 && Object.hasOwn(options, field) && isConfiguredLimitValue(options[field]);
+    if (!hasTop) missing.push(field);
+  }
+  return missing;
 }
 async function verify(environment, wiring, request, entry, account, consumer) {
   const token = request["grant"];
@@ -2608,6 +2691,46 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
+    if (!mutating && !actionCommit && entry.item.commits === void 0 && raw["grant"] === void 0) {
+      const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
+      if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
+        if (matchedSource.cost.class === "free") {
+          fresh = false;
+          readAllowedBy = "rule";
+        } else if (matchedSource.dailyLimit === void 0) {
+          throw new RegisterError(
+            declined(
+              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`
+            )
+          );
+        } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
+          if (matchedSource.dailyLimit.fields === void 0 || matchedSource.dailyLimit.fields.length === 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires a user-configured daily limit before background reads run.`,
+                "Declare dailyLimit.fields and have the person configure those settings before enabling background reads."
+              )
+            );
+          }
+          const missing = missingUserDailyLimitFields(environment.options, prepared.account, matchedSource.dailyLimit);
+          if (missing.length > 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires ${missing.join(", ")} to be set by the person first.`,
+                `Set ${missing.join(", ")} in plugin settings for this account before enabling background reads.`
+              )
+            );
+          }
+          fresh = false;
+          readAllowedBy = "rule";
+        } else {
+          fresh = false;
+          readAllowedBy = "rule";
+        }
+      }
+    }
     if (!gated) {
       const source = { type: "tool", messageID, id: callID };
       const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));

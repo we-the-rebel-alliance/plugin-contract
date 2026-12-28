@@ -367,6 +367,26 @@ export interface ParamSpec {
     readonly describe?: string | undefined;
     readonly [keyword: string]: unknown;
 }
+/**
+ * Per-account, per-UTC-day usage/spending limit declared beside a source's `cost`.
+ * Two forms:
+ * - A configurable default (`limit` + `unit`) the person can adjust in plugin settings.
+ * - Required user configuration (`required: true`, `unit`, optional `fields`) where background reads are refused
+ *   immediately until the person configures the required settings (e.g., `databricks.saved`).
+ */
+export type SourceDailyLimit = {
+    /** Positive integer default daily cap per account and UTC day. */
+    readonly limit: number;
+    /** Unit name (such as `post`, `call`, `credit`, `gib`). */
+    readonly unit: string;
+} | {
+    /** True when there is no safe default and the person must set the limit first. */
+    readonly required: true;
+    /** Unit name (such as `read`, `call`, `gib`). */
+    readonly unit: string;
+    /** Optional plugin option field names that must be set before background reads run. */
+    readonly fields?: readonly string[] | undefined;
+};
 /** A source item's fields, whichever kind it is (§7). */
 export interface SourceCommon {
     /** `<name>.<capability>`, such as `gws.gmail`. */
@@ -392,6 +412,8 @@ export interface SourceCommon {
     readonly private: boolean;
     /** What one read costs. */
     readonly cost: Cost;
+    /** Optional daily cap per account and UTC day, beside `cost`. Required for background reads of metered/billed sources. */
+    readonly dailyLimit?: SourceDailyLimit | undefined;
     /** The most bytes one answer may take: default 64 KB, at most 1 MB. */
     readonly maxBytes?: number | undefined;
     /** The follow-up reads of one event's detail. */

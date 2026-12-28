@@ -523,7 +523,7 @@ async function invoke(
     // Fenced background source reads (RPC session whose own rules deny `*` and allow only this method for this account):
     // free sources run without a fresh question; metered/billed sources run only when `dailyLimit` is declared (and any
     // required user fields are configured), and otherwise fail immediately instead of opening an unanswered 12h ask.
-    if (!mutating && !actionCommit && entry.item.commits === undefined && raw["grant"] === undefined && entry.item.effect !== "deny") {
+    if (!mutating && !actionCommit && entry.item.commits === undefined && raw["grant"] === undefined) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input)
       if (matchedSource !== undefined && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
         if (matchedSource.cost.class === "free") {
@@ -536,6 +536,15 @@ async function invoke(
             ),
           )
         } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
+          if (matchedSource.dailyLimit.fields === undefined || matchedSource.dailyLimit.fields.length === 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires a user-configured daily limit before background reads run.`,
+                "Declare dailyLimit.fields and have the person configure those settings before enabling background reads.",
+              ),
+            )
+          }
           const missing = missingUserDailyLimitFields(environment.options, prepared.account, matchedSource.dailyLimit)
           if (missing.length > 0) {
             throw new RegisterError(

@@ -57,6 +57,7 @@ export declare function consentProjection(capabilities: unknown): {
         signals?: readonly import("./types.js").SourceSignal[] | undefined;
         private: boolean;
         cost: import("./types.js").Cost;
+        dailyLimit?: import("./types.js").SourceDailyLimit | undefined;
         maxBytes?: number | undefined;
         details?: readonly import("./types.js").Detail[] | undefined;
         facts?: readonly string[] | undefined;
@@ -81,6 +82,7 @@ export declare function consentProjection(capabilities: unknown): {
         signals?: readonly import("./types.js").SourceSignal[] | undefined;
         private: boolean;
         cost: import("./types.js").Cost;
+        dailyLimit?: import("./types.js").SourceDailyLimit | undefined;
         maxBytes?: number | undefined;
         details?: readonly import("./types.js").Detail[] | undefined;
         facts?: readonly string[] | undefined;
@@ -107,6 +109,7 @@ export declare function consentProjection(capabilities: unknown): {
         signals?: readonly import("./types.js").SourceSignal[] | undefined;
         private: boolean;
         cost: import("./types.js").Cost;
+        dailyLimit?: import("./types.js").SourceDailyLimit | undefined;
         maxBytes?: number | undefined;
         details?: readonly import("./types.js").Detail[] | undefined;
         facts?: readonly string[] | undefined;
@@ -134,6 +137,7 @@ export declare function consentProjection(capabilities: unknown): {
         signals?: readonly import("./types.js").SourceSignal[] | undefined;
         private: boolean;
         cost: import("./types.js").Cost;
+        dailyLimit?: import("./types.js").SourceDailyLimit | undefined;
         maxBytes?: number | undefined;
         details?: readonly import("./types.js").Detail[] | undefined;
         facts?: readonly string[] | undefined;
