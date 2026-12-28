@@ -18,6 +18,14 @@ export { signInPage } from "./accounts/sign-in-page.ts"
 export type { SignInPageInput } from "./accounts/sign-in-page.ts"
 export { ALIAS_PATTERN, DEFAULT_ALIAS, aliasProblem, generateAccountAlias, isAlias } from "./accounts/alias.ts"
 export {
+  DYNAMIC_ACCOUNT_PROFILE_FIELDS,
+  DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA,
+  DYNAMIC_OAUTH_FIELDS,
+  dynamicAccountProfileProblems,
+  dynamicAccountProfileSchemaProblems,
+} from "./accounts/dynamic-policy.ts"
+export type { DynamicAccountPolicyContext } from "./accounts/dynamic-policy.ts"
+export {
   ACCOUNTS_ADD_SCHEMA,
   ACCOUNTS_REMOVE_SCHEMA,
   DYNAMIC_ACCOUNTS_STORAGE_KEY,

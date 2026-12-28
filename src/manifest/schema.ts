@@ -168,6 +168,10 @@ const accountsInfo = z
       .strictObject({ $ref: z.literal(PROFILE_REF, { error: `must be { "$ref": "${PROFILE_REF}" }` }) })
       .describe("A JSON-Schema $ref to the profile schema in options.")
       .optional(),
+    dynamicProfile: z
+      .record(z.string(), z.unknown())
+      .describe("Optional closed JSON Schema governing runtime-added account profiles (accounts_add), separate from static options.accounts.")
+      .optional(),
     owner: z.string().regex(SCHEME, { error: "must be a scheme such as mailto" }),
     attribution: accountsAttribution.optional(),
   })

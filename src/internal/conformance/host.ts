@@ -24,6 +24,7 @@
  * An untested release is no reason to refuse: the plugin starts there and reports it untested (decision 0091).
  * Evaluation and release still prove the exact supported release.
  */
+import { createServer } from "node:http"
 import { effectForMethod, evaluate, isMutatingMethod, normalizeToolName, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
@@ -231,6 +232,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
       effectChecks = [...effectChecks, ...mcp.checks]
     }
     if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor, hasFixture, unproven)))
+    if (Object.hasOwn(manifest.methods, "accounts_add")) findings.push(...(await dynamicAccountProbeFindings(manifest, run)))
     if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry, directory)))
     if ((options.principals ?? []).length > 0) findings.push(...(await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture, entry)))
     if (!hasFixture && !missingFixtureRecorded && run.providerRefusals.length > 0) {
@@ -252,6 +254,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     if (fixture !== undefined) checks.push("T1.synthetic-fixture")
     if (grantAliasApplies(manifest, aliases)) checks.push("T1.grant-alias")
     if ((options.realAccounts === true && manifest.accounts !== undefined && aliases.length >= 2) || (fixture !== undefined && effectChecks.includes("T1.accounts"))) checks.push("T1.accounts")
+    if (Object.hasOwn(manifest.methods, "accounts_add")) checks.push("T1.accounts.dynamicProfile")
     if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims")
     await new Promise((resolve) => setTimeout(resolve, 1_000))
     const stillAlive = await run.session([])
@@ -964,6 +967,83 @@ export async function accountFindings(
       const crossed = await run.call(cursorMethod, { ...(inputs[cursorMethod] ?? {}), account: second, cursor: token }, {})
       if (crossed.ok || crossed.code !== "CURSOR_INVALID") findings.push(error("T1.accounts", `${first}'s cursor read under ${second} answered ${crossed.ok ? "a page" : crossed.code}, not CURSOR_INVALID`, { path: `capabilities.methods.${cursorMethod}.accounts` }))
     }
+  }
+  return findings
+}
+
+/**
+ * Verify that `accounts_add` refuses profiles naming addresses, hosts, callback URIs,
+ * URL client IDs, environment variable names, files, buckets, CLI profiles, or commands,
+ * and never sends an HTTP request to a loopback probe address.
+ */
+async function dynamicAccountProbeFindings(manifest: Manifest, run: HostRun): Promise<Finding[]> {
+  if (!Object.hasOwn(manifest.methods, "accounts_add")) return []
+  const findings: Finding[] = []
+  let hits = 0
+  const server = createServer((_req, res) => {
+    hits += 1
+    res.writeHead(403, { "content-type": "application/json" })
+    res.end(JSON.stringify({ error: "probe_refused" }))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address()
+  const port = typeof address === "object" && address !== null ? address.port : 0
+  const probeUrl = `http://127.0.0.1:${String(port)}/probe`
+  const cases: readonly { readonly name: string; readonly profile: Readonly<Record<string, unknown>> }[] = [
+    { name: "broker.endpoint", profile: { broker: { endpoint: probeUrl } } },
+    { name: "host-loopback", profile: { host: `127.0.0.1:${String(port)}` } },
+    { name: "host-vendor-like", profile: { host: "https://probe.tenant.invalid" } },
+    { name: "site", profile: { site: probeUrl } },
+    { name: "domains", profile: { domains: ["probe.invalid"] } },
+    { name: "redirectUri", profile: { redirectUri: probeUrl } },
+    { name: "oauth.redirectUri", profile: { oauth: { redirectUri: probeUrl } } },
+    { name: "oauth.clientId-url", profile: { oauth: { clientId: probeUrl } } },
+    { name: "clientId-url", profile: { clientId: probeUrl } },
+    { name: "tokenEnv", profile: { tokenEnv: "SYNTHETIC_PROBE_TOKEN" } },
+    { name: "apiKeyEnv", profile: { apiKeyEnv: "SYNTHETIC_PROBE_TOKEN" } },
+    { name: "clientSecretEnv", profile: { clientSecretEnv: "SYNTHETIC_PROBE_TOKEN" } },
+    { name: "credentialsFileEnv", profile: { credentialsFileEnv: "SYNTHETIC_PROBE_CRED" } },
+    { name: "credential.env", profile: { credential: { kind: "env", name: "SYNTHETIC_PROBE_TOKEN" } } },
+    { name: "outputBucket", profile: { outputBucket: "gs://synthetic-probe-bucket" } },
+    { name: "profile", profile: { profile: "DEFAULT" } },
+    { name: "path", profile: { path: "/tmp/synthetic-probe" } },
+    { name: "command", profile: { command: "echo" } },
+  ]
+  try {
+    for (let i = 0; i < cases.length; i += 1) {
+      const entry = cases[i]!
+      const result = await run.call(
+        "accounts_add",
+        { alias: `probe${String(i)}`, profile: entry.profile },
+        { rules: [{ action: "*", resource: "*", effect: "allow" }], askProbe: "approval" },
+      )
+      if (result.ok) {
+        findings.push(
+          error(
+            "T1.accounts.dynamicProfile",
+            `accounts_add accepted disallowed profile field "${entry.name}"`,
+            {
+              path: "capabilities.methods.accounts_add",
+              fix: "Validate runtime-added account profiles with the contract's closed allow-list and refuse all addresses, hosts, paths, buckets, profiles, commands and env var names.",
+            },
+          ),
+        )
+      }
+    }
+    if (hits > 0) {
+      findings.push(
+        error(
+          "T1.accounts.dynamicProfile",
+          `accounts_add probe triggered ${String(hits)} HTTP request(s) to a loopback probe endpoint`,
+          {
+            path: "capabilities.methods.accounts_add",
+            fix: "Never send credentials or requests to endpoints supplied through runtime-added account profiles.",
+          },
+        ),
+      )
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
   return findings
 }

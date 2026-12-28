@@ -89,9 +89,10 @@ function profileProblems(schema: unknown, profile: Readonly<Record<string, unkno
   })
 }
 
-/** Validate one dynamic account profile against the manifest's profile schema. */
+/** Validate one dynamic account profile against `accounts.dynamicProfile` when declared, else the manifest's profile schema. */
 export function validateAccountProfile(manifest: Manifest, profile: Readonly<Record<string, unknown>>, alias: string, prefix?: string): string[] {
-  return profileProblems(profileSchema(manifest), profile, alias, prefix)
+  const schema = manifest.accounts?.dynamicProfile ?? profileSchema(manifest)
+  return profileProblems(schema, profile, alias, prefix)
 }
 
 /**

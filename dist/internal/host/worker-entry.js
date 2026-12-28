@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.10. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.1. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -340,6 +340,63 @@ var init_rules = __esm({
 var init_sign_in_page = __esm({
   "src/accounts/sign-in-page.ts"() {
     "use strict";
+  }
+});
+
+// src/accounts/dynamic-policy.ts
+var DYNAMIC_ACCOUNT_PROFILE_FIELDS, DYNAMIC_OAUTH_FIELDS, ALLOWED_PROFILE_FIELD_SET, ALLOWED_OAUTH_FIELD_SET, MAX_IDENTIFIER_LEN, MAX_SCOPE_LEN, MAX_LIST_ITEMS, DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA;
+var init_dynamic_policy = __esm({
+  "src/accounts/dynamic-policy.ts"() {
+    "use strict";
+    DYNAMIC_ACCOUNT_PROFILE_FIELDS = [
+      "access",
+      "mode",
+      "method",
+      "auth",
+      "environment",
+      "region",
+      "accountId",
+      "clientId",
+      "attribution",
+      "features",
+      "scopes",
+      "oauth"
+    ];
+    DYNAMIC_OAUTH_FIELDS = ["clientId"];
+    ALLOWED_PROFILE_FIELD_SET = new Set(DYNAMIC_ACCOUNT_PROFILE_FIELDS);
+    ALLOWED_OAUTH_FIELD_SET = new Set(DYNAMIC_OAUTH_FIELDS);
+    MAX_IDENTIFIER_LEN = 256;
+    MAX_SCOPE_LEN = 256;
+    MAX_LIST_ITEMS = 64;
+    DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA = {
+      type: "object",
+      properties: {
+        access: { type: "string", enum: ["read", "read-only", "ask-changes", "write", "all"] },
+        mode: { type: "string", minLength: 1, maxLength: 64 },
+        method: { type: "string", minLength: 1, maxLength: 64 },
+        auth: { type: "string", minLength: 1, maxLength: 64 },
+        environment: { type: "string", minLength: 1, maxLength: 64 },
+        region: { type: "string", minLength: 1, maxLength: 64 },
+        accountId: { type: "string", minLength: 1, maxLength: MAX_IDENTIFIER_LEN },
+        clientId: { type: "string", minLength: 1, maxLength: MAX_IDENTIFIER_LEN },
+        attribution: { type: "boolean" },
+        features: {
+          oneOf: [
+            { type: "array", maxItems: MAX_LIST_ITEMS, items: { type: "string", minLength: 1, maxLength: MAX_IDENTIFIER_LEN } },
+            { type: "object", additionalProperties: { type: "boolean" } }
+          ]
+        },
+        scopes: { type: "array", maxItems: MAX_LIST_ITEMS, items: { type: "string", minLength: 1, maxLength: MAX_SCOPE_LEN } },
+        oauth: {
+          type: "object",
+          properties: {
+            clientId: { type: "string", minLength: 1, maxLength: MAX_IDENTIFIER_LEN }
+          },
+          additionalProperties: false
+        }
+      },
+      additionalProperties: false
+    };
   }
 });
 
@@ -12130,6 +12187,7 @@ var init_schema = __esm({
     accountsInfo = strictObject({
       via: _enum(ACCOUNT_MECHANISMS),
       profile: strictObject({ $ref: literal(PROFILE_REF, { error: `must be { "$ref": "${PROFILE_REF}" }` }) }).describe("A JSON-Schema $ref to the profile schema in options.").optional(),
+      dynamicProfile: record(string2(), unknown()).describe("Optional closed JSON Schema governing runtime-added account profiles (accounts_add), separate from static options.accounts.").optional(),
       owner: string2().regex(SCHEME, { error: "must be a scheme such as mailto" }),
       attribution: accountsAttribution.optional()
     }).describe("How accounts work. Absent: the plugin signs in to nothing.");
@@ -12685,6 +12743,7 @@ var init_dynamic = __esm({
     init_manifest();
     init_alias();
     init_names();
+    init_dynamic_policy();
     init_profiles();
     init_register();
     ACCOUNTS_ADD_SCHEMA = {
@@ -12696,9 +12755,8 @@ var init_dynamic = __esm({
           description: "Optional account alias: one lowercase letter, then up to 31 lowercase letters or digits (never default)."
         },
         profile: {
-          type: "object",
-          additionalProperties: true,
-          description: "Optional account profile matching the manifest's profile schema."
+          ...DYNAMIC_ACCOUNT_PROFILE_JSON_SCHEMA,
+          description: "Optional account profile matching the contract's closed allow-list and the manifest's profile schema."
         },
         label: {
           type: "string",
@@ -15537,6 +15595,7 @@ var init_accounts = __esm({
     "use strict";
     init_sign_in_page();
     init_alias();
+    init_dynamic_policy();
     init_dynamic();
     init_names();
     init_profiles();

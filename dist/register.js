@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.10. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.1. Built by scripts/build.mjs; do not edit.
 import {
   DECLINED_NEXT_STEP,
   PLAN_MAX_BYTES,
@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-4TSXLQ73.js";
+} from "./chunks/chunk-C535NGXK.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-JHFJRI22.js";
+} from "./chunks/chunk-JGDAPSJW.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,18 +34,18 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-6KQXR35Z.js";
+} from "./chunks/chunk-ZETLDRVU.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-C63Z4NOR.js";
-import "./chunks/chunk-VMBCAYXK.js";
-import "./chunks/chunk-WLFTFKG5.js";
-import "./chunks/chunk-CWGU7PGK.js";
+} from "./chunks/chunk-LTFPDQB2.js";
+import "./chunks/chunk-QLZBQIOU.js";
+import "./chunks/chunk-VBDKZIHB.js";
+import "./chunks/chunk-VX3I2NKA.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-JQW2Z4K4.js";
-import "./chunks/chunk-HYNFJDLO.js";
+} from "./chunks/chunk-JYCN37J7.js";
+import "./chunks/chunk-F2SBTNYG.js";
 import {
   SHORTFALL_FIXES,
   accountProblem,
@@ -69,41 +69,41 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-ID3XQSNE.js";
+} from "./chunks/chunk-AKX2HAFM.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-BXSSRW4T.js";
+} from "./chunks/chunk-HE247U2X.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-YRTEZMKR.js";
-import "./chunks/chunk-JLE2Q2RH.js";
-import "./chunks/chunk-KDN7VCF5.js";
+} from "./chunks/chunk-O6WZOBU5.js";
+import "./chunks/chunk-S2LSFEXC.js";
+import "./chunks/chunk-5Z7WPNTT.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-4O2PKFRK.js";
+} from "./chunks/chunk-UDMMPCPN.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-ALI2RBX3.js";
-import "./chunks/chunk-JWHPR5YH.js";
-import "./chunks/chunk-2KAKQU5A.js";
+} from "./chunks/chunk-3GXA6EEI.js";
+import "./chunks/chunk-JWQ44YFG.js";
+import "./chunks/chunk-6HHIMZVK.js";
 import {
   METHOD_CLASSES,
   hostInRange
-} from "./chunks/chunk-PU4HC2UY.js";
+} from "./chunks/chunk-PDZJNHYP.js";
 import {
   SECRET_SCAN_LIMIT,
   boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-BSCEQHFQ.js";
-import "./chunks/chunk-A2E56JNN.js";
+} from "./chunks/chunk-4MOQNNFW.js";
+import "./chunks/chunk-YASOASEL.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -111,10 +111,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-7EOJZZGQ.js";
+} from "./chunks/chunk-QOB3SVGX.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-LLPJXQ7V.js";
+} from "./chunks/chunk-2ZM6CFJK.js";
 import {
   array,
   literal,
@@ -122,8 +122,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-TC7K63WA.js";
-import "./chunks/chunk-C5DS65IR.js";
+} from "./chunks/chunk-UOJDHX52.js";
+import "./chunks/chunk-KFRRSU5C.js";
 
 // src/register/register.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
