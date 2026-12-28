@@ -184,6 +184,64 @@ describe("dynamic account closed allow-list policy", () => {
     const mapBase = { alias: "work", profile: { features: { a: true, b: false } } }
     assert.deepEqual(dynamicAccountProfileProblems(mapManifest, { features: { a: true, b: false } }, "profile", { baseAccount: mapBase }), [])
     assert.ok(dynamicAccountProfileProblems(mapManifest, { features: { b: true } }, "profile", { baseAccount: mapBase }).some((p) => p.includes("exceeds")))
+    // Cross-shape features ceiling (array base vs boolean-map dynamic, and vice versa).
+    assert.ok(dynamicAccountProfileProblems(mapManifest, { features: { b: true } }, "profile", { baseAccount: base }).some((p) => p.includes("exceeds")))
+    assert.ok(dynamicAccountProfileProblems(m, { features: ["b"] }, "profile", { baseAccount: mapBase }).some((p) => p.includes("exceeds")))
+    assert.deepEqual(dynamicAccountProfileProblems(m, { features: ["a"] }, "profile", { baseAccount: mapBase }), [])
+
+    // Prototype keys must not bypass ACCESS_RANK.
+    assert.ok(dynamicAccountProfileProblems(m, { access: "toString" }, "profile", { baseAccount: base }).some((p) => p.includes("exceeds")))
+    assert.ok(dynamicAccountProfileProblems(m, { access: "constructor" }, "profile", { baseAccount: base }).some((p) => p.includes("exceeds")))
+    assert.ok(dynamicAccountProfileProblems(m, { access: "all" }, "profile", { baseAccount: { alias: "work", profile: { access: "constructor" } } }).some((p) => p.includes("exceeds")))
+
+    // Fallback default access must come from static account schema, not dynamicProfile.
+    const splitDefaultManifest = checked((value) => {
+      value.options.properties.accounts.additionalProperties = {
+        type: "object",
+        properties: { access: { type: "string", enum: ["read-only", "ask-changes", "all"], default: "read-only" } },
+        additionalProperties: false,
+      }
+      value.accounts.dynamicProfile = {
+        type: "object",
+        properties: { access: { type: "string", enum: ["read-only", "ask-changes", "all"], default: "all" } },
+        additionalProperties: false,
+      }
+      value.methods.accounts_add = { class: "admin", effect: "ask", accounts: "none" }
+    })
+    assert.ok(
+      dynamicAccountProfileProblems(splitDefaultManifest, { access: "all" }, "profile", { baseAccount: { alias: "work", profile: {} } })
+        .some((p) => p.includes("exceeds")),
+    )
+  })
+
+  test("runRemove enforces rights ceiling and never activates an escalated sibling record", async () => {
+    const m = checked((value) => {
+      value.options.properties.accounts.additionalProperties = {
+        type: "object",
+        properties: { access: { type: "string", enum: ["read-only", "ask-changes", "all"], default: "read-only" } },
+        additionalProperties: false,
+      }
+      value.methods.accounts_add = { class: "admin", effect: "ask", accounts: "none" }
+    })
+    const storage = makeStorage([
+      { alias: "good", profile: { access: "read-only" }, addedAt: "2026-12-28T00:00:00.000Z" },
+      { alias: "escalated", profile: { access: "all" }, addedAt: "2026-12-28T00:00:00.000Z" },
+    ])
+    const { context, registered } = makeContext(storage)
+    const manager = createDynamicAccountsManager(context, {
+      manifest: m,
+      options: { accounts: { work: { access: "read-only" } } },
+      auth: (_account, id) => [{ integrationID: id, type: "oauth" }],
+    })
+    const synced = await manager.sync()
+    assert.deepEqual(synced.accounts.map((a) => a.alias), ["work", "good"])
+    assert.ok(synced.problems.some((p) => p.includes("exceeds")))
+
+    const removed = await manager.remove({ alias: "good" })
+    assert.equal(removed.ok, false)
+    assert.equal(registered.includes("demo-escalated"), false)
+    assert.deepEqual(manager.profiles().map((a) => a.alias), ["work", "good"])
+    assert.equal(storage.setCalls, 0)
   })
 
   test("refuses disallowed stored records without deleting them, and runSync still registers healthy accounts", async () => {
@@ -308,5 +366,41 @@ describe("dynamic account closed allow-list policy", () => {
     assert.deepEqual(dynamicAccountProfileSchemaProblems(separated), [])
     assert.ok(dynamicAccountProfileProblems(separated, { host: "https://example.invalid" }).length > 0)
     assert.deepEqual(dynamicAccountProfileProblems(separated, { region: "us" }), [])
+
+    // JSON Schema bypass keywords are rejected even when additionalProperties is false.
+    const bypassSchema = checked((value) => {
+      value.options.properties.accounts.additionalProperties = {
+        type: "object",
+        properties: {
+          accountId: { type: "string", pattern: 123 },
+          oauth: {
+            type: "object",
+            properties: { clientId: { type: "string", pattern: "^[a-f0-9-]+$" } },
+            patternProperties: { ".*": { type: "string" } },
+            additionalProperties: false,
+          },
+        },
+        patternProperties: { ".*": { type: "string" } },
+        allOf: [{ properties: { host: { type: "string" } } }],
+        additionalProperties: false,
+      }
+      value.methods.accounts_add = { class: "admin", effect: "ask", accounts: "none" }
+    })
+    const bypassProblems = dynamicAccountProfileSchemaProblems(bypassSchema)
+    assert.ok(bypassProblems.some((p) => p.includes(".patternProperties")))
+    assert.ok(bypassProblems.some((p) => p.includes(".allOf")))
+    assert.ok(bypassProblems.some((p) => p.includes(".oauth.patternProperties")))
+    assert.ok(bypassProblems.some((p) => p.includes(".accountId.pattern")))
+
+    const dynamicUnevaluated = checked((value) => {
+      value.accounts.dynamicProfile = {
+        type: "object",
+        properties: { region: { type: "string", enum: ["us", "eu"] } },
+        unevaluatedProperties: false,
+        additionalProperties: false,
+      }
+      value.methods.accounts_add = { class: "admin", effect: "ask", accounts: "none" }
+    })
+    assert.ok(dynamicAccountProfileSchemaProblems(dynamicUnevaluated).some((p) => p.includes(".unevaluatedProperties")))
   })
 })

@@ -982,10 +982,13 @@ async function dynamicAccountProbeFindings(manifest: Manifest, run: HostRun): Pr
   let hits = 0
   const server = createServer((_req, res) => {
     hits += 1
-    res.writeHead(403, { "content-type": "application/json" })
+    res.writeHead(403, { "content-type": "application/json", connection: "close" })
     res.end(JSON.stringify({ error: "probe_refused" }))
   })
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => resolve())
+  })
   const address = server.address()
   const port = typeof address === "object" && address !== null ? address.port : 0
   const probeUrl = `http://127.0.0.1:${String(port)}/probe`
@@ -1043,6 +1046,7 @@ async function dynamicAccountProbeFindings(manifest: Manifest, run: HostRun): Pr
       )
     }
   } finally {
+    server.closeAllConnections?.()
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
   return findings

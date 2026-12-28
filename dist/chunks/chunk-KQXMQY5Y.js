@@ -12,7 +12,7 @@ import {
 } from "./chunk-LTFPDQB2.js";
 import {
   acceptAnswer
-} from "./chunk-VBDKZIHB.js";
+} from "./chunk-O7TVNNVW.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -28,7 +28,7 @@ import {
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-AKX2HAFM.js";
+} from "./chunk-QXVJCGYA.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -18591,10 +18591,13 @@ async function dynamicAccountProbeFindings(manifest, run) {
   let hits = 0;
   const server = createServer((_req, res) => {
     hits += 1;
-    res.writeHead(403, { "content-type": "application/json" });
+    res.writeHead(403, { "content-type": "application/json", connection: "close" });
     res.end(JSON.stringify({ error: "probe_refused" }));
   });
-  await new Promise((resolve5) => server.listen(0, "127.0.0.1", () => resolve5()));
+  await new Promise((resolve5, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve5());
+  });
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : 0;
   const probeUrl = `http://127.0.0.1:${String(port)}/probe`;
@@ -18652,6 +18655,7 @@ async function dynamicAccountProbeFindings(manifest, run) {
       );
     }
   } finally {
+    server.closeAllConnections?.();
     await new Promise((resolve5) => server.close(() => resolve5()));
   }
   return findings;

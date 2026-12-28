@@ -109,13 +109,29 @@ var ALLOWED_PROFILE_FIELD_SET = new Set(DYNAMIC_ACCOUNT_PROFILE_FIELDS);
 var ALLOWED_OAUTH_FIELD_SET = new Set(DYNAMIC_OAUTH_FIELDS);
 var ENUM_REQUIRED_FIELDS = /* @__PURE__ */ new Set(["access", "mode", "method", "auth", "environment", "region"]);
 var IDENTIFIER_FIELDS = /* @__PURE__ */ new Set(["accountId", "clientId"]);
-var ACCESS_RANK = {
-  read: 1,
-  "read-only": 1,
-  "ask-changes": 2,
-  write: 3,
-  all: 3
-};
+var ACCESS_RANK = /* @__PURE__ */ new Map([
+  ["read", 1],
+  ["read-only", 1],
+  ["ask-changes", 2],
+  ["write", 3],
+  ["all", 3]
+]);
+var FORBIDDEN_SCHEMA_KEYWORDS = [
+  "patternProperties",
+  "unevaluatedProperties",
+  "$ref",
+  "$defs",
+  "definitions",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "if",
+  "then",
+  "else",
+  "dependentSchemas",
+  "not"
+];
+var RESERVED_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
 var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 var URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 var ENV_TEMPLATE_RE = /\{env:|\$\{/i;
@@ -129,21 +145,24 @@ var isPlain = (value) => {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 };
-function profileSchemaOf(manifest) {
-  if (manifest.accounts?.dynamicProfile !== void 0) return manifest.accounts.dynamicProfile;
+function staticProfileSchemaOf(manifest) {
   const properties = manifest.options["properties"];
   if (!isPlain(properties)) return void 0;
   const accounts = properties["accounts"];
   if (!isPlain(accounts)) return void 0;
   return accounts["additionalProperties"];
 }
+function profileSchemaOf(manifest) {
+  if (manifest.accounts?.dynamicProfile !== void 0) return manifest.accounts.dynamicProfile;
+  return staticProfileSchemaOf(manifest);
+}
 function profileSchemaPathOf(manifest) {
   return manifest.accounts?.dynamicProfile !== void 0 ? "accounts.dynamicProfile" : "options.properties.accounts.additionalProperties";
 }
 function schemaStringDefault(manifest, key) {
-  const schema = profileSchemaOf(manifest);
-  if (isPlain(schema) && isPlain(schema["properties"])) {
-    const field = schema["properties"][key];
+  const staticSchema = staticProfileSchemaOf(manifest);
+  if (isPlain(staticSchema) && isPlain(staticSchema["properties"])) {
+    const field = staticSchema["properties"][key];
     if (isPlain(field) && typeof field["default"] === "string") return field["default"];
   }
   const topProps = manifest.options["properties"];
@@ -182,6 +201,27 @@ function scopeValueProblem(value, where) {
   if (ENV_TEMPLATE_RE.test(value)) return `${where}: must not reference an environment variable`;
   if (SCOPE_BAD_RE.test(value)) return `${where}: must be a plain scope name, not a URL or path`;
   return void 0;
+}
+function baseEnabledFeatures(context) {
+  const raw = context?.baseAccount?.profile?.["features"] ?? context?.options?.["features"];
+  if (Array.isArray(raw) && raw.every((item) => typeof item === "string")) {
+    return new Set(raw);
+  }
+  if (isPlain(raw)) {
+    const enabled = /* @__PURE__ */ new Set();
+    for (const [key, val] of Object.entries(raw)) {
+      if (val === true) enabled.add(key);
+    }
+    return enabled;
+  }
+  return void 0;
+}
+function checkForbiddenSchemaKeywords(schema, at, problems) {
+  for (const keyword of FORBIDDEN_SCHEMA_KEYWORDS) {
+    if (Object.hasOwn(schema, keyword)) {
+      problems.push(`${at}.${keyword}: is not allowed on a dynamically added account profile schema`);
+    }
+  }
 }
 function baseStringArray(context, key) {
   const fromAccount = context?.baseAccount?.profile?.[key];
@@ -232,6 +272,7 @@ function dynamicAccountProfileProblems(manifest, profile, prefix = "profile", co
       continue;
     }
     if (key === "features") {
+      const allowedFeatures = baseEnabledFeatures(context);
       if (Array.isArray(value)) {
         if (value.length > MAX_LIST_ITEMS) {
           problems.push(`${prefix}.features: must contain at most ${MAX_LIST_ITEMS} items`);
@@ -241,19 +282,24 @@ function dynamicAccountProfileProblems(manifest, profile, prefix = "profile", co
           const issue = identifierProblem(value[i], `${prefix}.features[${i}]`);
           if (issue !== void 0) problems.push(issue);
         }
-        const baseFeatures = baseStringArray(context, "features");
-        if (baseFeatures !== void 0) {
-          const allowed = new Set(baseFeatures);
+        if (allowedFeatures !== void 0) {
           for (const item of value) {
-            if (typeof item === "string" && !allowed.has(item)) {
+            if (typeof item === "string" && !allowedFeatures.has(item)) {
               problems.push(`${prefix}.features: "${item}" exceeds the features allowed on the first account`);
             }
           }
         }
       } else if (isPlain(value)) {
-        const baseFeaturesObj = context?.baseAccount?.profile?.["features"];
-        const baseMap = isPlain(baseFeaturesObj) ? baseFeaturesObj : isPlain(context?.options?.["features"]) ? context?.options?.["features"] : void 0;
-        for (const [featureKey, featureVal] of Object.entries(value)) {
+        const entries = Object.entries(value);
+        if (entries.length > MAX_LIST_ITEMS) {
+          problems.push(`${prefix}.features: must contain at most ${MAX_LIST_ITEMS} entries`);
+          continue;
+        }
+        for (const [featureKey, featureVal] of entries) {
+          if (RESERVED_KEYS.has(featureKey)) {
+            problems.push(`${prefix}.features.${featureKey}: is a reserved key`);
+            continue;
+          }
           const keyIssue = identifierProblem(featureKey, `${prefix}.features.${featureKey}`);
           if (keyIssue !== void 0) {
             problems.push(keyIssue);
@@ -263,7 +309,7 @@ function dynamicAccountProfileProblems(manifest, profile, prefix = "profile", co
             problems.push(`${prefix}.features.${featureKey}: must be a boolean`);
             continue;
           }
-          if (featureVal && baseMap !== void 0 && baseMap[featureKey] !== true) {
+          if (featureVal && allowedFeatures !== void 0 && !allowedFeatures.has(featureKey)) {
             problems.push(`${prefix}.features.${featureKey}: exceeds the features allowed on the first account`);
           }
         }
@@ -302,8 +348,8 @@ function dynamicAccountProfileProblems(manifest, profile, prefix = "profile", co
     const fromOptions = context?.options?.["access"];
     const baseAccess = typeof fromAccount === "string" ? fromAccount : typeof fromOptions === "string" ? fromOptions : schemaStringDefault(manifest, "access");
     if (baseAccess !== void 0) {
-      const requestedRank = ACCESS_RANK[requestedAccess];
-      const baseRank = ACCESS_RANK[baseAccess];
+      const requestedRank = ACCESS_RANK.get(requestedAccess);
+      const baseRank = ACCESS_RANK.get(baseAccess);
       if (requestedRank !== void 0 && baseRank !== void 0) {
         if (requestedRank > baseRank) {
           problems.push(`${prefix}.access: "${requestedAccess}" exceeds the rights of the first account ("${baseAccess}")`);
@@ -333,6 +379,7 @@ function dynamicAccountProfileSchemaProblems(manifest) {
   if (schema["additionalProperties"] !== false) {
     problems.push(`${schemaPath}.additionalProperties: must be false`);
   }
+  checkForbiddenSchemaKeywords(schema, schemaPath, problems);
   const props = schema["properties"];
   if (props !== void 0 && !isPlain(props)) {
     problems.push(`${schemaPath}.properties: must be an object`);
@@ -349,6 +396,7 @@ function dynamicAccountProfileSchemaProblems(manifest) {
       problems.push(`${at}: must be a JSON Schema object`);
       continue;
     }
+    checkForbiddenSchemaKeywords(fieldSchema, at, problems);
     if (key === "oauth") {
       if (fieldSchema["additionalProperties"] !== false) {
         problems.push(`${at}.additionalProperties: must be false`);
@@ -364,6 +412,7 @@ function dynamicAccountProfileSchemaProblems(manifest) {
           problems.push(`${oauthAt}: is not allowed on a dynamically added account profile`);
           continue;
         }
+        if (isPlain(oauthField)) checkForbiddenSchemaKeywords(oauthField, oauthAt, problems);
         checkIdentifierSchema(oauthField, oauthAt, true, problems);
       }
       continue;
@@ -448,7 +497,9 @@ function checkIdentifierSchema(fieldSchema, at, requireUrlRejectingPattern, prob
     problems.push(`${at}.format: "${String(format)}" is not allowed on a dynamically added account profile`);
   }
   const pattern = fieldSchema["pattern"];
-  if (typeof pattern === "string") {
+  if (pattern !== void 0 && typeof pattern !== "string") {
+    problems.push(`${at}.pattern: must be a string regular expression`);
+  } else if (typeof pattern === "string") {
     try {
       const re = new RegExp(pattern);
       if (re.test("https://example.invalid/client.json") || re.test("http://127.0.0.1:8080/client.json")) {
@@ -1207,7 +1258,13 @@ function createDynamicAccountsManager(context, request) {
         next: "Remove it from plugin configuration (options.accounts) instead."
       };
     }
-    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases });
+    const baseAccount = staticAccounts[0];
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, {
+      key,
+      staticAliases,
+      ...baseAccount === void 0 ? {} : { baseAccount },
+      ...request.options === void 0 ? {} : { options: request.options }
+    });
     if (loaded.unreadable === true || loaded.problems.length > 0) {
       return {
         ok: false,

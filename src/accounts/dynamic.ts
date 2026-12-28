@@ -676,7 +676,13 @@ export function createDynamicAccountsManager(context: DynamicAccountsContext, re
         next: "Remove it from plugin configuration (options.accounts) instead.",
       }
     }
-    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases })
+    const baseAccount = staticAccounts[0]
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, {
+      key,
+      staticAliases,
+      ...(baseAccount === undefined ? {} : { baseAccount }),
+      ...(request.options === undefined ? {} : { options: request.options }),
+    })
     if (loaded.unreadable === true || loaded.problems.length > 0) {
       return {
         ok: false,
