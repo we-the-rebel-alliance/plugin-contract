@@ -29,11 +29,12 @@ export async function loadConformance(importModule: () => Promise<unknown> = () 
 /** `plugin-kit conformance`: run every check the conformance module has, and print its report. */
 export async function runConformance(
   context: CommandContext,
-  options: { readonly hosts?: string[] | undefined; readonly record?: boolean | undefined } = {},
+  options: { readonly hosts?: string[] | undefined; readonly entry?: string | undefined; readonly record?: boolean | undefined } = {},
 ): Promise<number> {
   const runner = await context.conformance()
   const report = await runner.runConformance(context.dir, {
     ...(options.hosts === undefined || options.hosts.length === 0 ? {} : { hosts: options.hosts }),
+    ...(options.entry === undefined ? {} : { entry: options.entry }),
     ...(options.record === true ? { record: true } : {}),
   })
   if (context.json) {

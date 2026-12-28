@@ -20,7 +20,7 @@
 import { fork, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, relative, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { toolAction, type PermissionRule } from "../../access.ts"
 import type { HostPrincipal } from "../../credentials.ts"
@@ -213,7 +213,10 @@ export function assertFailure(error: unknown): AssertResult {
 
 /** What `createHost` needs. */
 export interface HostOptions {
+  /** The plugin directory on disk. */
   readonly directory: string
+  /** Optional entry file relative to `directory` (for example `dist/plugin.js` when `dist/index.js` is a lazy stub). */
+  readonly entry?: string | undefined
   readonly version: string
   readonly pluginId: string
   /** The plugin's options, as a person's configuration would give them. */
@@ -269,10 +272,21 @@ interface PluginHostModule {
   load(entrypoint: string): Promise<unknown>
 }
 
-/** The entry the real OpenCode resolver names, or a refusal: `./server` then `.`, never `main` or `dist/index.js`. */
-export async function pluginEntry(directory: string): Promise<{ readonly entry: string; readonly module: unknown }> {
+/** The entry the real OpenCode resolver names, or an explicit `overrideEntry` inside `directory` for lazy-split plugins. */
+export async function pluginEntry(directory: string, overrideEntry?: string): Promise<{ readonly entry: string; readonly module: unknown }> {
   const host = await load<PluginHostModule>(PLUGIN_HOST)
   if (host === undefined) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.7 as a devDependency, and run T1 again")
+  if (overrideEntry !== undefined) {
+    const resolved = resolve(directory, overrideEntry)
+    const rel = relative(directory, resolved)
+    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" must resolve to a file inside ${directory}`, "pass a relative path inside the plugin directory, such as dist/plugin.js")
+    }
+    if (!existsSync(resolved)) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" does not exist at ${resolved}`, "build the plugin first, or pass the path to its built entry")
+    }
+    return { entry: resolved, module: await host.load(resolved) }
+  }
   const resolved = host.resolve({ directory })
   if (resolved.server === undefined) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, "add an exports[\"./server\"] entry or an index.js to the plugin")
   return { entry: resolved.server, module: await host.load(resolved.server) }
@@ -376,7 +390,7 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
 
   let loaded: { readonly entry: string; readonly module: unknown }
   try {
-    loaded = await pluginEntry(options.directory)
+    loaded = await pluginEntry(options.directory, options.entry)
   } catch (cause) {
     return failRun(undefined, cause instanceof Error ? cause.message : String(cause))
   }

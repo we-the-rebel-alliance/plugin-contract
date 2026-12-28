@@ -1728,6 +1728,81 @@ describe("light start: disableMcpConfig, lazy execution journal, quiet tools, an
         () => assertLazySignInParity({ asleepEntry: libEntry, awakeEntry: driftedAwake, options: withOauth, label: "jira" }),
         /jira: sleeping sign-in differs from awake registration:/,
       )
+
+      // Dormant awake entry (disableMcpConfig -> disabled: true) passes by default and fails with expectAwakeEnabled: true.
+      const dormantAwake = {
+        id: "jira",
+        async setup(raw: unknown) {
+          const ctx = raw as LazyEntryContext
+          await ctx.mcp!.transform((rawEd) => {
+            (rawEd as { set(name: string, cfg: Record<string, unknown>): void }).set(
+              "jira",
+              disableMcpConfig({
+                type: "remote",
+                url: "https://mcp.atlassian.com/v1/mcp",
+                oauth: {
+                  redirect_uri: withOauth.oauth.redirectUri,
+                  client_id: withOauth.oauth.clientId,
+                  scope,
+                  auth_server_metadata_url: "https://auth.atlassian.com/.well-known/oauth-authorization-server",
+                  callback_port: 3456,
+                },
+              }),
+            )
+          })
+        },
+      }
+      await assertLazySignInParity({ asleepEntry: libEntry, awakeEntry: dormantAwake, options: withOauth, label: "dormant-ok" })
+      await assert.rejects(
+        () =>
+          assertLazySignInParity({
+            asleepEntry: libEntry,
+            awakeEntry: dormantAwake,
+            options: withOauth,
+            expectAwakeEnabled: true,
+            label: "dormant-strict",
+          }),
+        /disabled.*awake=true/,
+      )
+
+      // Non-plain objects rejected in mcpOAuthConfig.
+      assert.throws(
+        () => buildLazyStubSource({ ...spec, mcpOAuthConfig: new Date() as unknown as LazyPluginSpec["mcpOAuthConfig"] }),
+        /plain object/,
+      )
+
+      // Extra setup() arguments (such as hostRegister in conformance tests) are forwarded by both entry forms.
+      const seenExtra: unknown[] = []
+      const extraAwake = {
+        id: "jira",
+        async setup(_raw: unknown, second?: unknown) {
+          seenExtra.push(second)
+        },
+      }
+      const marker = { kind: "host-register" }
+      const extraDir = await mkdtemp(join(tmpdir(), "plugin-contract-extra-arg-"))
+      try {
+        await writeFile(join(extraDir, "plugin.js"), "export default { id: 'jira', async setup(_ctx, extra) { globalThis.__pcExtraArg = extra; } };\n", "utf8")
+        await writeFile(join(extraDir, "index.js"), buildLazyStubSource({ ...spec, pluginEntry: "./plugin.js" }), "utf8")
+        const stubEntry = (await import(pathToFileURL(join(extraDir, "index.js")).href)).default
+        const awakeCtx = {
+          options: undefined,
+          integration: {
+            list: async () => ({ data: [{ id: "int_1", name: "jira" }] }),
+            connection: { active: async () => ({ id: "int_1" }) },
+          },
+          mcp: { transform: async () => ({ dispose() {} }), reload: async () => {} },
+        }
+        const stopLib = await createLazyEntry(spec, async () => extraAwake).setup(awakeCtx, marker)
+        if (typeof stopLib === "function") await stopLib()
+        assert.equal(seenExtra[0], marker)
+        const stopStub = await stubEntry.setup(awakeCtx, marker)
+        if (typeof stopStub === "function") await stopStub()
+        assert.equal((globalThis as Record<string, unknown>)["__pcExtraArg"], marker)
+        delete (globalThis as Record<string, unknown>)["__pcExtraArg"]
+      } finally {
+        await rm(extraDir, { recursive: true, force: true })
+      }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

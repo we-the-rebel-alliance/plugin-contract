@@ -1442,12 +1442,40 @@ function openCodeOAuthConfig(oauth) {
   return checked.value.clientId === void 0 ? { redirect_uri: checked.value.redirectUri } : { client_id: checked.value.clientId, redirect_uri: checked.value.redirectUri };
 }
 var DEFAULT_DCR_TIMEOUT_MS = 1e4;
-var MAX_DCR_RESPONSE_CHARS = 1048576;
-async function readJsonResponse(res, label, next) {
-  const text = await res.text();
-  if (text.length > MAX_DCR_RESPONSE_CHARS) {
-    throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_CHARS} bytes. Next step: ${next}`);
+var MAX_DCR_RESPONSE_BYTES = 1048576;
+var UTF8_ENCODER = new TextEncoder();
+async function readResponseTextBounded(res, label, next) {
+  if (res.body === null) {
+    const text2 = await res.text();
+    if (UTF8_ENCODER.encode(text2).byteLength > MAX_DCR_RESPONSE_BYTES) {
+      throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_BYTES} bytes. Next step: ${next}`);
+    }
+    return text2;
   }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_DCR_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {
+        });
+        throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_BYTES} bytes. Next step: ${next}`);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
+async function readJsonResponse(res, label, next) {
+  const text = await readResponseTextBounded(res, label, next);
   try {
     return JSON.parse(text);
   } catch {
@@ -1493,7 +1521,7 @@ async function registerOAuthClientFromMetadata(request) {
   const key = request.storageKey ?? `oauth.dcr.v1:${request.registrationEndpoint}`;
   const existing = await request.storage.get(key);
   if (matchesStoredRegistration(existing, { registrationEndpoint: request.registrationEndpoint, clientMetadataUrl, redirectUri })) {
-    return { client_id: existing.clientId, redirect_uri: redirectUri };
+    return { client_id: existing.clientId.trim(), redirect_uri: redirectUri };
   }
   const fetchImpl = request.fetch ?? globalThis.fetch;
   const metaRes = await fetchImpl(clientMetadataUrl, {

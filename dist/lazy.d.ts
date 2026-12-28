@@ -85,7 +85,7 @@ export interface LazyPluginSpec {
 /** Minimal plugin module shape loaded when a lazy entry wakes. */
 export interface LazyPluginModule {
     readonly id?: string | undefined;
-    setup(context: unknown): Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void) | void;
+    setup(context: unknown, ...extraArgs: unknown[]): Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void) | void;
 }
 /**
  * Host context shape read by the lazy entry, checked at compile time against `@opencode/plugin` 2.6.7's
@@ -175,6 +175,8 @@ export interface LazySignInParityInput {
     readonly storage?: Readonly<Record<string, unknown>> | undefined;
     /** Optional label shown in assertion errors. */
     readonly label?: string | undefined;
+    /** When true, require the awake MCP config not to set `disabled: true` (use with connected storage). */
+    readonly expectAwakeEnabled?: boolean | undefined;
 }
 /** Captured MCP and integration registrations from one plugin `setup()` call. */
 export interface LazySignInSnapshot {
@@ -187,7 +189,8 @@ export interface LazySignInSnapshot {
 /**
  * Compare the sign-in surface registered by a sleeping entry against its awake plugin with identical `options`.
  * Returns a list of exact field-path diffs (empty when identical). For sleeping MCP entries, `disabled: true` is
- * required and ignored during the field-by-field comparison against the awake config.
+ * required and ignored during the field-by-field comparison against the awake config (pass `expectAwakeEnabled: true`
+ * when testing with connected storage to also reject `disabled: true` on the awake entry).
  */
 export declare function diffLazySignIn(input: LazySignInParityInput): Promise<readonly string[]>;
 /**

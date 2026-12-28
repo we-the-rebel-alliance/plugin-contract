@@ -185,13 +185,41 @@ export interface OAuthClientRegistrationRequest {
 }
 
 const DEFAULT_DCR_TIMEOUT_MS = 10_000
-const MAX_DCR_RESPONSE_CHARS = 1_048_576
+const MAX_DCR_RESPONSE_BYTES = 1_048_576
+const UTF8_ENCODER = new TextEncoder()
+
+async function readResponseTextBounded(res: Response, label: string, next: string): Promise<string> {
+  if (res.body === null) {
+    const text = await res.text()
+    if (UTF8_ENCODER.encode(text).byteLength > MAX_DCR_RESPONSE_BYTES) {
+      throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_BYTES} bytes. Next step: ${next}`)
+    }
+    return text
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ""
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > MAX_DCR_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_BYTES} bytes. Next step: ${next}`)
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+    text += decoder.decode()
+    return text
+  } finally {
+    reader.releaseLock()
+  }
+}
 
 async function readJsonResponse(res: Response, label: string, next: string): Promise<unknown> {
-  const text = await res.text()
-  if (text.length > MAX_DCR_RESPONSE_CHARS) {
-    throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_CHARS} bytes. Next step: ${next}`)
-  }
+  const text = await readResponseTextBounded(res, label, next)
   try {
     return JSON.parse(text) as unknown
   } catch {
@@ -260,7 +288,7 @@ export async function registerOAuthClientFromMetadata(request: OAuthClientRegist
   const key = request.storageKey ?? `oauth.dcr.v1:${request.registrationEndpoint}`
   const existing = await request.storage.get(key)
   if (matchesStoredRegistration(existing, { registrationEndpoint: request.registrationEndpoint, clientMetadataUrl, redirectUri })) {
-    return { client_id: existing.clientId, redirect_uri: redirectUri }
+    return { client_id: existing.clientId.trim(), redirect_uri: redirectUri }
   }
 
   const fetchImpl = request.fetch ?? globalThis.fetch

@@ -150,7 +150,10 @@ export type AssertResult = {
 export declare function assertFailure(error: unknown): AssertResult;
 /** What `createHost` needs. */
 export interface HostOptions {
+    /** The plugin directory on disk. */
     readonly directory: string;
+    /** Optional entry file relative to `directory` (for example `dist/plugin.js` when `dist/index.js` is a lazy stub). */
+    readonly entry?: string | undefined;
     readonly version: string;
     readonly pluginId: string;
     /** The plugin's options, as a person's configuration would give them. */
@@ -173,8 +176,8 @@ export interface HostOptions {
     readonly fixture?: SyntheticProviderFixture | undefined;
     readonly timeoutMs?: number | undefined;
 }
-/** The entry the real OpenCode resolver names, or a refusal: `./server` then `.`, never `main` or `dist/index.js`. */
-export declare function pluginEntry(directory: string): Promise<{
+/** The entry the real OpenCode resolver names, or an explicit `overrideEntry` inside `directory` for lazy-split plugins. */
+export declare function pluginEntry(directory: string, overrideEntry?: string): Promise<{
     readonly entry: string;
     readonly module: unknown;
 }>;

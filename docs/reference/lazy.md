@@ -28,7 +28,10 @@ import {
   (secrets like `client_secret` and any unknown field on `LazyPluginSpec` or `mcpOAuthConfig` throw immediately,
   naming the field).
 - Every sleeping plugin should call `assertLazySignInParity({ asleepEntry, awakeEntry, options })` in its tests so any
-  field difference between the sleeping stub and the awake registration fails with the exact field path.
+  field difference between the sleeping stub and the awake registration fails with the exact field path. When
+  `dist/plugin.js` sits beside a lazy `dist/index.js`, `plugin-kit check` automatically runs T1 against `dist/plugin.js`
+  (or pass `--entry <path>`) and checks `dist/index.js` for zero static imports, sleeping `status: "needs_sign_in"`,
+  and sign-in parity.
 - `via: "integration"` entries register OpenCode 2.6.7 `{ integrationID, method, authorize }` methods (with optional
   `form`). When `authorize(answer)` runs, the stub wakes `./plugin.js`, captures the real plugin's `authorize`
   callback, and forwards `answer` so the first sign-in click returns the real `{ url, instructions, mode, callback }`.

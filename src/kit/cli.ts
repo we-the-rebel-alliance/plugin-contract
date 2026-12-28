@@ -73,6 +73,7 @@ Options:
   --json                    print one JSON object instead of a report
   --help                    this text, or a command's options
   --host <release>          a host for check or conformance (repeatable)
+  --entry <path>            entry file for T1 (default: auto-detect dist/plugin.js beside a lazy dist/index.js)
   --check                   report drift only (docs, record)
   --account <alias>         the account a recording belongs to
   --record                  record while running conformance
@@ -87,7 +88,7 @@ interface Parsed {
   readonly flags: ReadonlyMap<string, string | true | readonly string[]>
 }
 
-const VALUE_FLAGS = new Set(["dir", "host", "account", "wave", "status"])
+const VALUE_FLAGS = new Set(["dir", "host", "entry", "account", "wave", "status"])
 const BOOLEAN_FLAGS = new Set(["json", "check", "record", "dry-run", "help"])
 
 function parse(argv: readonly string[]): Parsed | "help" {
@@ -178,13 +179,13 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
     if (command !== "release" && parsed.positionals.length > 0) throw usage(`${command} takes no positional arguments`)
     switch (command) {
       case "check":
-        return await runCheck(context, { hosts: hosts(parsed) })
+        return await runCheck(context, { hosts: hosts(parsed), entry: flag(parsed, "entry") })
       case "docs":
         return await runDocs(context, { check: bool(parsed, "check") })
       case "record":
         return await runRecord(context, { account: flag(parsed, "account"), check: bool(parsed, "check") })
       case "conformance":
-        return await runConformance(context, { hosts: hosts(parsed), record: bool(parsed, "record") })
+        return await runConformance(context, { hosts: hosts(parsed), entry: flag(parsed, "entry"), record: bool(parsed, "record") })
       case "hosts":
         return await runHosts(context)
       case "release": {

@@ -4947,7 +4947,7 @@ function isRef(value) {
 function cloneIssues(issues) {
   return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
 }
-function isRecursive(inst, stack, resolve3) {
+function isRecursive(inst, stack, resolve4) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -4957,7 +4957,7 @@ function isRecursive(inst, stack, resolve3) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve3);
+      const answer = isRecursive(child, stack, resolve4);
       if (answer > result)
         result = answer;
     }
@@ -4968,7 +4968,7 @@ function isRecursive(inst, stack, resolve3) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve4) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -5032,7 +5032,7 @@ function isRecursive(inst, stack, resolve3) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve4 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -15346,7 +15346,7 @@ var init_credentials = __esm({
 });
 
 // src/accounts/oauth.ts
-var OAUTH_CLIENT_OPTIONS_SCHEMA;
+var OAUTH_CLIENT_OPTIONS_SCHEMA, UTF8_ENCODER;
 var init_oauth = __esm({
   "src/accounts/oauth.ts"() {
     "use strict";
@@ -15369,6 +15369,7 @@ var init_oauth = __esm({
       },
       required: ["redirectUri"]
     });
+    UTF8_ENCODER = new TextEncoder();
   }
 });
 
@@ -18272,7 +18273,7 @@ var init_json = __esm({
 
 // src/grant/token.ts
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { TextDecoder } from "node:util";
+import { TextDecoder as TextDecoder2 } from "node:util";
 function decodeSegment(segment) {
   if (segment.length === 0 || !BASE64URL.test(segment)) return void 0;
   const bytes2 = Buffer.from(segment, "base64url");
@@ -18427,7 +18428,7 @@ var init_token = __esm({
     PRIVATE_PEM = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
     HEADER_KEYS = ["alg", "kid", "typ"];
     CLAIM_KEYS = ["account", "act", "aud", "capability", "consumer", "digest", "exp", "iat", "jti", "manifest", "scope"];
-    decoder = new TextDecoder("utf-8", { fatal: true });
+    decoder = new TextDecoder2("utf-8", { fatal: true });
   }
 });
 
@@ -23763,7 +23764,7 @@ function bodyText(body) {
 // src/internal/host/index.ts
 import { existsSync as existsSync4, mkdirSync as mkdirSync3, mkdtempSync, rmSync as rmSync2 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname as dirname3, join as join2, relative, sep } from "node:path";
+import { dirname as dirname3, isAbsolute, join as join2, relative, resolve as resolve3, sep } from "node:path";
 init_access();
 init_manifest();
 init_secrets();
@@ -23781,7 +23782,7 @@ var HostError = class extends Error {
 };
 
 // src/internal/host/activation.ts
-var sleepFor = (ms) => new Promise((resolve3) => setTimeout(resolve3, ms));
+var sleepFor = (ms) => new Promise((resolve4) => setTimeout(resolve4, ms));
 async function waitForActivation(options) {
   const timeoutMs = options.timeoutMs ?? 1e4;
   const pollMs = options.pollMs ?? 25;
@@ -23845,9 +23846,20 @@ async function load(specifier) {
     return void 0;
   }
 }
-async function pluginEntry(directory) {
+async function pluginEntry(directory, overrideEntry) {
   const host2 = await load(PLUGIN_HOST);
   if (host2 === void 0) throw new HostError("HOST_DEPENDENCY", "the conformance host cannot load @opencode/plugin", "install @opencode/plugin 2.6.7 as a devDependency, and run T1 again");
+  if (overrideEntry !== void 0) {
+    const resolved2 = resolve3(directory, overrideEntry);
+    const rel = relative(directory, resolved2);
+    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" must resolve to a file inside ${directory}`, "pass a relative path inside the plugin directory, such as dist/plugin.js");
+    }
+    if (!existsSync4(resolved2)) {
+      throw new HostError("HOST_ENTRY", `entry "${overrideEntry}" does not exist at ${resolved2}`, "build the plugin first, or pass the path to its built entry");
+    }
+    return { entry: resolved2, module: await host2.load(resolved2) };
+  }
   const resolved = host2.resolve({ directory });
   if (resolved.server === void 0) throw new HostError("HOST_ENTRY", `${directory} has no server entry: package.json maps no ./server or ., and there is no index file`, 'add an exports["./server"] entry or an index.js to the plugin');
   return { entry: resolved.server, module: await host2.load(resolved.server) };
@@ -23934,7 +23946,7 @@ async function createHostCore(options, synthetic) {
   };
   let loaded;
   try {
-    loaded = await pluginEntry(options.directory);
+    loaded = await pluginEntry(options.directory, options.entry);
   } catch (cause) {
     return failRun(void 0, cause instanceof Error ? cause.message : String(cause));
   }
@@ -24253,7 +24265,7 @@ async function createHostCore(options, synthetic) {
           } catch {
           }
         }
-        if (!done) await new Promise((resolve3) => setTimeout(resolve3, 2));
+        if (!done) await new Promise((resolve4) => setTimeout(resolve4, 2));
       }
     })();
     try {
@@ -24487,8 +24499,8 @@ var nextAdapterID = 0;
 var adapterPending = /* @__PURE__ */ new Map();
 function callParent(kind, payload) {
   const id = ++nextAdapterID;
-  return new Promise((resolve3, reject3) => {
-    adapterPending.set(id, { resolve: resolve3, reject: reject3 });
+  return new Promise((resolve4, reject3) => {
+    adapterPending.set(id, { resolve: resolve4, reject: reject3 });
     send({ type: "adapter-request", id, kind, payload });
   });
 }
@@ -24497,8 +24509,8 @@ var run;
 var startupFailure;
 var initialised = false;
 var initResolve;
-var initPromise = new Promise((resolve3) => {
-  initResolve = resolve3;
+var initPromise = new Promise((resolve4) => {
+  initResolve = resolve4;
 });
 var queue = Promise.resolve();
 var enqueue = (task) => {

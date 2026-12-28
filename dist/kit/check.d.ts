@@ -14,6 +14,7 @@ import type { CommandContext, Finding, UnprovenCheck } from "./types.js";
 /** Run the conformance gate and the kit's repository checks: docs, contract links, forbidden text, package rules, sums and bundle. */
 export declare function checkPluginDetailed(context: CommandContext, options?: {
     readonly hosts?: readonly string[] | undefined;
+    readonly entry?: string | undefined;
     readonly fixture?: SyntheticProviderFixture | undefined;
 }): Promise<{
     readonly findings: Finding[];
@@ -22,10 +23,12 @@ export declare function checkPluginDetailed(context: CommandContext, options?: {
 /** Run the conformance gate and the kit's repository checks, returning findings only. */
 export declare function checkPlugin(context: CommandContext, options?: {
     readonly hosts?: readonly string[] | undefined;
+    readonly entry?: string | undefined;
     readonly fixture?: SyntheticProviderFixture | undefined;
 }): Promise<Finding[]>;
 /** `plugin-kit check`: run the gates and print one report. */
 export declare function runCheck(context: CommandContext, options?: {
     readonly hosts?: readonly string[] | undefined;
+    readonly entry?: string | undefined;
     readonly fixture?: SyntheticProviderFixture | undefined;
 }): Promise<number>;

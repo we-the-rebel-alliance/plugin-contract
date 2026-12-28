@@ -376,4 +376,48 @@ describe("registerOAuthClientFromMetadata", () => {
       /UNAVAILABLE.*not valid JSON.*Next step:/,
     )
   })
+
+  test("trims cached clientId on cache hit and enforces streaming UTF-8 byte cap", async () => {
+    const store = new Map<string, unknown>([
+      [
+        "oauth.dcr.v1:https://vendor.example.test/register",
+        {
+          clientId: "  cached-id  ",
+          registrationEndpoint: "https://vendor.example.test/register",
+          clientMetadataUrl: "https://app.example.test/oauth/client.json",
+          redirectUri: "https://app.example.test/connected",
+          registeredAt: "2026-12-27T23:30:00.000Z",
+        },
+      ],
+    ])
+    const hit = await registerOAuthClientFromMetadata({
+      oauth: {
+        clientId: "https://app.example.test/oauth/client.json",
+        redirectUri: "https://app.example.test/connected",
+      },
+      registrationEndpoint: "https://vendor.example.test/register",
+      storage: { async get(k: string) { return store.get(k) }, async set(k: string, v: unknown) { store.set(k, v) } },
+      fetch: async () => {
+        throw new Error("should not fetch on cache hit")
+      },
+    })
+    assert.deepEqual(hit, { client_id: "cached-id", redirect_uri: "https://app.example.test/connected" })
+
+    // 400,000 3-byte CJK chars = 400k UTF-16 code units (< 1 MiB) but 1,200,000 UTF-8 bytes (> 1 MiB).
+    const cjkPayload = JSON.stringify({ client_name: "あ".repeat(400_000) })
+    assert.ok(cjkPayload.length < 1_048_576)
+    await assert.rejects(
+      () =>
+        registerOAuthClientFromMetadata({
+          oauth: {
+            clientId: "https://app.example.test/oauth/client.json",
+            redirectUri: "https://app.example.test/connected",
+          },
+          registrationEndpoint: "https://vendor.example.test/register",
+          storage: { async get() { return undefined }, async set() {} },
+          fetch: async () => new Response(cjkPayload, { status: 200 }),
+        }),
+      /UNAVAILABLE.*exceeded 1048576 bytes.*Next step:/,
+    )
+  })
 })

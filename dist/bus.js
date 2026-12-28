@@ -10,7 +10,7 @@ import {
   isPluginName,
   readBusEvent
 } from "./chunks/chunk-AUJPH6MS.js";
-import "./chunks/chunk-JZTEG67D.js";
+import "./chunks/chunk-U5ANLSOW.js";
 import "./chunks/chunk-JIHNFHOA.js";
 import "./chunks/chunk-EYQ3ES6H.js";
 import "./chunks/chunk-MBOISVE3.js";

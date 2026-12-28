@@ -4,15 +4,18 @@ import {
   serviceTicket
 } from "./chunk-ICUC4EBJ.js";
 import {
+  diffLazySignIn
+} from "./chunk-ADPXPEX5.js";
+import {
   verifyGrant
 } from "./chunk-KJQR2FT2.js";
 import {
   acceptAnswer
-} from "./chunk-4LDIR7H7.js";
+} from "./chunk-K4U2YAK7.js";
 import {
   evaluate,
   sessionRules
-} from "./chunk-D346NL4K.js";
+} from "./chunk-MJOUHKUN.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -24,7 +27,7 @@ import {
   methodRequiresAsk,
   serverOf,
   toolAction
-} from "./chunk-JZTEG67D.js";
+} from "./chunk-U5ANLSOW.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -2952,7 +2955,7 @@ var require_js_yaml2 = __commonJS({
 });
 
 // src/conformance.ts
-import { resolve as resolve2 } from "node:path";
+import { resolve as resolve4 } from "node:path";
 
 // src/internal/conformance/report.ts
 function recordUnproven(list2, entry) {
@@ -14223,7 +14226,7 @@ function rpcConfirmationFindings(manifest, recorded, options = {}) {
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join as join2, relative, sep } from "node:path";
+import { dirname, isAbsolute, join as join2, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/internal/synthetic.ts
@@ -14527,7 +14530,7 @@ var HostError = class extends Error {
 };
 
 // src/internal/host/activation.ts
-var sleepFor = (ms) => new Promise((resolve3) => setTimeout(resolve3, ms));
+var sleepFor = (ms) => new Promise((resolve5) => setTimeout(resolve5, ms));
 async function waitForActivation(options) {
   const timeoutMs = options.timeoutMs ?? 1e4;
   const pollMs = options.pollMs ?? 25;
@@ -14932,8 +14935,8 @@ async function createHost(options) {
   let closed = false;
   let exited = false;
   let resolveExit;
-  const exitPromise = new Promise((resolve3) => {
-    resolveExit = resolve3;
+  const exitPromise = new Promise((resolve5) => {
+    resolveExit = resolve5;
   });
   const markExited = () => {
     if (exited) return;
@@ -14967,9 +14970,9 @@ async function createHost(options) {
   };
   const sendCommand = (name, args) => {
     const next = tail.then(
-      () => new Promise((resolve3, reject) => {
+      () => new Promise((resolve5, reject) => {
         if (dead) {
-          resolve3(unavailableCommand(name));
+          resolve5(unavailableCommand(name));
           return;
         }
         const id = ++commandID;
@@ -14991,7 +14994,7 @@ async function createHost(options) {
           );
         };
         pending.set(id, {
-          resolve: (value) => resolve3(value),
+          resolve: (value) => resolve5(value),
           reject,
           timer
         });
@@ -15012,13 +15015,13 @@ async function createHost(options) {
     return next;
   };
   const control = (name, args) => sendCommand(name, args);
-  return await new Promise((resolve3) => {
+  return await new Promise((resolve5) => {
     let settled = false;
     const finishStartup = (run) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve3(run);
+      resolve5(run);
     };
     const timer = setTimeout(() => {
       if (settled) return;
@@ -15305,7 +15308,7 @@ function emptyRun(options, entry, failure) {
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { existsSync as existsSync2, lstatSync, readFileSync as readFileSync3, realpathSync, readdirSync } from "node:fs";
-import { basename, join as join4, relative as relative2, resolve, sep as sep2 } from "node:path";
+import { basename, join as join4, relative as relative2, resolve as resolve2, sep as sep2 } from "node:path";
 
 // src/internal/conformance/docs.ts
 import { readFileSync as readFileSync2 } from "node:fs";
@@ -15999,7 +16002,7 @@ function loadPluginTelemetryCatalogue(directory, manifest) {
   if (telemetry === void 0) return { findings };
   const path = telemetry.catalogue;
   const rootReal = realpathSync(directory);
-  const target = resolve(rootReal, path);
+  const target = resolve2(rootReal, path);
   if (target !== rootReal && !target.startsWith(`${rootReal}${sep2}`)) {
     findings.push(error("T0.telemetry-catalogue", `capabilities.telemetry.catalogue (${path}) escapes the package directory`, { path: "capabilities.telemetry.catalogue" }));
     return { findings };
@@ -16597,7 +16600,7 @@ async function telemetryFindings(manifest, run, start, directory) {
 
 // src/internal/conformance/principals.ts
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-async function principalCaseFindings(directory, manifest, host, pluginOptions, cases, fixture) {
+async function principalCaseFindings(directory, manifest, host, pluginOptions, cases, fixture, pluginEntryPath) {
   const findings = [];
   const catalogues = [...CONTRACT_CATALOGUES];
   const pluginCatalogue = loadPluginTelemetryCatalogue(directory, manifest);
@@ -16612,6 +16615,7 @@ async function principalCaseFindings(directory, manifest, host, pluginOptions, c
     const principal = entry.principal;
     const run = await createHost({
       directory,
+      ...pluginEntryPath === void 0 ? {} : { entry: pluginEntryPath },
       version: host,
       pluginId: manifest.plugin.name,
       manifest,
@@ -17774,6 +17778,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const inputs = fixture !== void 0 ? spec?.inputs ?? {} : options.inputs ?? {};
   const dependency = providerDependency(manifest);
   const hasFixture = fixture !== void 0;
+  const entry = options.entry;
   const unproven = [];
   const preFindings = [];
   const supported = hostInRange(host);
@@ -17801,6 +17806,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
   if (!supported) {
     const untested = await createHost({
       directory,
+      ...entry === void 0 ? {} : { entry },
       version: host,
       pluginId: manifest.plugin.name,
       manifest,
@@ -17833,6 +17839,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
   }
   const run = await createHost({
     directory,
+    ...entry === void 0 ? {} : { entry },
     version: host,
     pluginId: manifest.plugin.name,
     manifest,
@@ -17866,8 +17873,8 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...methodFindings(manifest, run));
     findings.push(...eventFindings(manifest, run));
     findings.push(...pinnedFindings(manifest, run));
-    findings.push(...await permissionFindings(directory, manifest, host, run, pluginOptions, aliases, fixture));
-    findings.push(...await policyFindings(directory, manifest, host, pluginOptions, aliases, fixture));
+    findings.push(...await permissionFindings(directory, manifest, host, run, pluginOptions, aliases, fixture, entry));
+    findings.push(...await policyFindings(directory, manifest, host, pluginOptions, aliases, fixture, entry));
     findings.push(...await rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven));
     findings.push(...await deniedRouteFindings(manifest, run, inputs, aliases));
     findings.push(...await replayFindings(manifest, run, inputs, aliases, hasFixture, unproven));
@@ -17885,7 +17892,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
     }
     if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor, hasFixture, unproven));
     if (run.rpc !== void 0) findings.push(...await telemetryFindings(manifest, run, telemetry, directory));
-    if ((options.principals ?? []).length > 0) findings.push(...await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture));
+    if ((options.principals ?? []).length > 0) findings.push(...await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture, entry));
     if (!hasFixture && !missingFixtureRecorded && run.providerRefusals.length > 0) {
       const message = `${manifest.plugin.name} called a provider during T1 without a trusted synthetic provider fixture (${run.providerRefusals.slice(0, 3).join(", ")}); plugin-kit never calls the real network or imports a fixture path`;
       recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", reason: message });
@@ -17906,7 +17913,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
     if (grantAliasApplies(manifest, aliases)) checks.push("T1.grant-alias");
     if (options.realAccounts === true && manifest.accounts !== void 0 && aliases.length >= 2 || fixture !== void 0 && effectChecks.includes("T1.accounts")) checks.push("T1.accounts");
     if ((options.principals ?? []).length > 0) checks.push("T1.principal-claims");
-    await new Promise((resolve3) => setTimeout(resolve3, 1e3));
+    await new Promise((resolve5) => setTimeout(resolve5, 1e3));
     const stillAlive = await run.session([]);
     if (stillAlive === "") {
       findings.push(
@@ -18024,7 +18031,7 @@ function mcpActions(name, tool, aliases) {
     return server.ok ? [toolAction(server.value, tool)] : [];
   });
 }
-async function permissionFindings(directory, manifest, host, all, options, aliases, fixture) {
+async function permissionFindings(directory, manifest, host, all, options, aliases, fixture, entry) {
   const findings = [];
   if (all.agents.every((agent) => agent.permissions.length === 0)) {
     return [error("T1.permissions", `${manifest.plugin.name} installs no permission rules, so an agent keeps its own defaults`, { path: "src/index.ts", fix: "Generate the access rules into every agent with ctx.agent.transform, as contract \xA76 requires." })];
@@ -18033,6 +18040,7 @@ async function permissionFindings(directory, manifest, host, all, options, alias
   for (const level of levels) {
     const run = level === "all" ? all : await createHost({
       directory,
+      ...entry === void 0 ? {} : { entry },
       version: host,
       pluginId: manifest.plugin.name,
       manifest,
@@ -18067,9 +18075,10 @@ async function permissionFindings(directory, manifest, host, all, options, alias
   }
   return findings;
 }
-async function policyFindings(directory, manifest, host, options, aliases, fixture) {
+async function policyFindings(directory, manifest, host, options, aliases, fixture, entry) {
   const run = await createHost({
     directory,
+    ...entry === void 0 ? {} : { entry },
     version: host,
     pluginId: manifest.plugin.name,
     manifest,
@@ -18337,8 +18346,8 @@ function grantAliasApplies(manifest, aliases) {
 var GRANT_ASSERT_TIMEOUT_MS = 1500;
 async function assertWithin(run, input) {
   let timer;
-  const late = new Promise((resolve3) => {
-    timer = setTimeout(() => resolve3({ ok: false, code: "TIMEOUT", message: `the host did not answer the assert for ${input.action} within ${GRANT_ASSERT_TIMEOUT_MS} ms` }), GRANT_ASSERT_TIMEOUT_MS);
+  const late = new Promise((resolve5) => {
+    timer = setTimeout(() => resolve5({ ok: false, code: "TIMEOUT", message: `the host did not answer the assert for ${input.action} within ${GRANT_ASSERT_TIMEOUT_MS} ms` }), GRANT_ASSERT_TIMEOUT_MS);
   });
   const asked = Promise.resolve(run.assert(input)).catch(() => ({ ok: false, code: "UNAVAILABLE", message: "the host's assert threw instead of answering; a host failure is reported as UNAVAILABLE" }));
   try {
@@ -18434,6 +18443,286 @@ async function accountFindings3(manifest, run, aliases, inputs, preferred, curso
     if (typeof token === "string") {
       const crossed = await run.call(cursorMethod, { ...inputs[cursorMethod] ?? {}, account: second, cursor: token }, {});
       if (crossed.ok || crossed.code !== "CURSOR_INVALID") findings.push(error("T1.accounts", `${first}'s cursor read under ${second} answered ${crossed.ok ? "a page" : crossed.code}, not CURSOR_INVALID`, { path: `capabilities.methods.${cursorMethod}.accounts` }));
+    }
+  }
+  return findings;
+}
+
+// src/internal/conformance/lazy.ts
+import { existsSync as existsSync3, readFileSync as readFileSync5, statSync } from "node:fs";
+import { isAbsolute as isAbsolute2, join as join6, relative as relative3, resolve as resolve3 } from "node:path";
+import { pathToFileURL } from "node:url";
+var LAZY_MARKERS = [
+  "// @plugin-contract/lazy-entry",
+  "// Zero-dependency lazy entry generated by @we-the-rebel-alliance/plugin-contract/lazy."
+];
+function stripCommentsAndStrings(source) {
+  let out = "";
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i + 1 < n && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+      i += 2;
+      out += " ";
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out += quote;
+      i += 1;
+      while (i < n) {
+        const c = source[i];
+        if (c === "\\") {
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          out += quote;
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+function findStaticImports(source) {
+  const code = stripCommentsAndStrings(source);
+  const found = [];
+  if (/(?:^|[;{}\n])\s*import\s+(?:[\s\S]*?\sfrom\s+)?['"]/m.test(code)) {
+    found.push("static import statement");
+  }
+  if (/(?:^|[;{}\n])\s*export\s+(?:\*|\{[^}]*\})\s*from\s+['"]/m.test(code)) {
+    found.push("static export ... from statement");
+  }
+  if (/\brequire\s*\(/.test(code)) {
+    found.push("require() call");
+  }
+  return found;
+}
+function isLazyStubSource(source) {
+  if (LAZY_MARKERS.some((marker) => source.startsWith(marker))) return true;
+  if (findStaticImports(source).length > 0) return false;
+  return /\bimport\s*\(\s*["']\.\/plugin\.js["']\s*\)/.test(source);
+}
+function detectLazyDistEntry(directory) {
+  const indexPath = join6(directory, "dist", "index.js");
+  const pluginPath = join6(directory, "dist", "plugin.js");
+  if (!existsSync3(indexPath) || !existsSync3(pluginPath)) return void 0;
+  if (!statSync(indexPath).isFile() || !statSync(pluginPath).isFile()) return void 0;
+  try {
+    const source = readFileSync5(indexPath, "utf8");
+    return isLazyStubSource(source) ? "dist/plugin.js" : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function isLazyIndexFile(directory) {
+  const indexPath = join6(directory, "dist", "index.js");
+  if (!existsSync3(indexPath)) return false;
+  try {
+    if (!statSync(indexPath).isFile()) return false;
+    return isLazyStubSource(readFileSync5(indexPath, "utf8"));
+  } catch {
+    return false;
+  }
+}
+function resolveInside(directory, relOrAbs) {
+  const resolved = resolve3(directory, relOrAbs);
+  const rel = relative3(directory, resolved);
+  if (rel === "" || rel.startsWith("..") || isAbsolute2(rel)) return void 0;
+  return resolved;
+}
+function unwrapDefault(mod) {
+  if (mod === null || typeof mod !== "object") return void 0;
+  const record = mod;
+  const candidate = record["default"] ?? record["plugin"] ?? record;
+  if (candidate === null || typeof candidate !== "object") return void 0;
+  if (typeof candidate.setup !== "function") return void 0;
+  return candidate;
+}
+async function importFresh(filePath) {
+  const mtime = statSync(filePath).mtimeMs;
+  return import(`${pathToFileURL(filePath).href}?v=${mtime}`);
+}
+async function checkLazyStatus(stub, stubRel) {
+  let statusHandler;
+  const noopHandle = { dispose: async () => void 0 };
+  const ctx = {
+    app: { version: SUPPORTED_HOST },
+    options: void 0,
+    storage: {
+      get: async () => void 0,
+      set: async () => void 0,
+      remove: async () => void 0
+    },
+    mcp: {
+      transform: async () => noopHandle,
+      list: async () => ({ data: [] }),
+      reload: async () => void 0
+    },
+    integration: {
+      transform: async () => noopHandle,
+      list: async () => ({ data: [] }),
+      reload: async () => void 0,
+      connection: { active: async () => void 0 }
+    },
+    rpc: {
+      register: async (_spec, handlers) => {
+        if (typeof handlers["status"] === "function") {
+          statusHandler = handlers["status"];
+        }
+        return noopHandle;
+      }
+    },
+    tool: { transform: async () => noopHandle },
+    skill: { transform: async () => noopHandle },
+    agent: { transform: async () => noopHandle },
+    permission: { hook: async () => noopHandle },
+    session: { hook: async () => noopHandle },
+    event: {
+      subscribe: () => ({
+        async *[Symbol.asyncIterator]() {
+        }
+      })
+    }
+  };
+  const stop = await stub.setup(ctx);
+  try {
+    if (statusHandler === void 0) {
+      return [
+        error("T1.lazy-status", `${stubRel} did not register a sleeping status RPC handler`, {
+          path: stubRel,
+          fix: "Generate dist/index.js with buildLazyStubSource so status answers needs_sign_in before waking."
+        })
+      ];
+    }
+    const result = await statusHandler({ sessionID: "lazy-check", input: {} }, {});
+    const state = typeof result === "object" && result !== null ? result["state"] : void 0;
+    if (state !== "needs_sign_in") {
+      return [
+        error("T1.lazy-status", `${stubRel} sleeping status returned state ${JSON.stringify(state)}, expected "needs_sign_in"`, {
+          path: stubRel,
+          fix: 'Ensure the sleeping stub reports state: "needs_sign_in" when no account is connected.'
+        })
+      ];
+    }
+    return [];
+  } finally {
+    if (typeof stop === "function") await stop();
+    else if (stop !== null && typeof stop === "object" && typeof stop.dispose === "function") {
+      await stop.dispose();
+    }
+  }
+}
+async function lazyStubFindings(directory, awakeEntryRel, stubRel = "dist/index.js") {
+  const stubPath = resolveInside(directory, stubRel);
+  const awakePath = resolveInside(directory, awakeEntryRel);
+  if (stubPath === void 0 || !existsSync3(stubPath)) return [];
+  const findings = [];
+  let source = "";
+  try {
+    source = readFileSync5(stubPath, "utf8");
+  } catch (cause) {
+    return [
+      error("T1.lazy-zero-imports", `could not read ${stubRel}: ${cause instanceof Error ? cause.message : String(cause)}`, {
+        path: stubRel,
+        fix: "Build the plugin before running plugin-kit check."
+      })
+    ];
+  }
+  const staticImports = findStaticImports(source);
+  if (staticImports.length > 0) {
+    findings.push(
+      error("T1.lazy-zero-imports", `${stubRel} must stay zero-import while asleep, found ${staticImports.join(", ")}`, {
+        path: stubRel,
+        fix: "Generate dist/index.js with buildLazyStubSource so the awake bundle loads only after sign-in."
+      })
+    );
+  }
+  let stubModule;
+  try {
+    stubModule = unwrapDefault(await importFresh(stubPath));
+  } catch (cause) {
+    findings.push(
+      error("T1.lazy-status", `${stubRel} failed to import: ${cause instanceof Error ? cause.message : String(cause)}`, {
+        path: stubRel,
+        fix: "Rebuild dist/index.js as a valid zero-import ESM module exporting default { id, setup }."
+      })
+    );
+    return findings;
+  }
+  if (stubModule === void 0) {
+    findings.push(
+      error("T1.lazy-status", `${stubRel} exports no { setup } plugin entry`, {
+        path: stubRel,
+        fix: "Generate dist/index.js with buildLazyStubSource."
+      })
+    );
+    return findings;
+  }
+  try {
+    findings.push(...await checkLazyStatus(stubModule, stubRel));
+  } catch (cause) {
+    findings.push(
+      error("T1.lazy-status", `${stubRel} sleeping setup/status threw: ${cause instanceof Error ? cause.message : String(cause)}`, {
+        path: stubRel,
+        fix: "Fix the sleeping stub so setup() and status succeed with no connected account."
+      })
+    );
+  }
+  if (awakePath !== void 0 && existsSync3(awakePath)) {
+    let awakeModule;
+    try {
+      awakeModule = unwrapDefault(await importFresh(awakePath));
+    } catch (cause) {
+      findings.push(
+        warning("T1.lazy-oauth-parity", `could not import ${awakeEntryRel} for sleeping parity check: ${cause instanceof Error ? cause.message : String(cause)}`, {
+          path: awakeEntryRel,
+          fix: "Run assertLazySignInParity in the plugin's own test suite to verify sleeping vs awake sign-in parity."
+        })
+      );
+      return findings;
+    }
+    if (awakeModule === void 0) {
+      findings.push(
+        error("T1.lazy-oauth-parity", `${awakeEntryRel} exports no { setup } plugin entry`, {
+          path: awakeEntryRel,
+          fix: "Build the awake bundle with default { id, setup } export."
+        })
+      );
+      return findings;
+    }
+    try {
+      const diffs = await diffLazySignIn({ asleepEntry: stubModule, awakeEntry: awakeModule, options: void 0 });
+      for (const diff of diffs) {
+        findings.push(
+          error("T1.lazy-oauth-parity", `sleeping sign-in differs from ${awakeEntryRel}: ${diff}`, {
+            path: stubRel,
+            fix: "Pass the exact awake oauth/method fields (for example mcpOAuthConfig) to buildLazyStubSource and assert parity with assertLazySignInParity."
+          })
+        );
+      }
+    } catch (cause) {
+      findings.push(
+        warning("T1.lazy-oauth-parity", `could not run sleeping sign-in parity against ${awakeEntryRel} with empty options: ${cause instanceof Error ? cause.message : String(cause)}`, {
+          path: stubRel,
+          fix: "Call assertLazySignInParity({ asleepEntry, awakeEntry, options }) in the plugin's own test suite with the plugin's options."
+        })
+      );
     }
   }
   return findings;
@@ -19371,18 +19660,21 @@ function snapshotFindings(source, answer, account) {
 
 // src/conformance.ts
 async function t0(pluginDir) {
-  const directory = resolve2(pluginDir);
+  const directory = resolve4(pluginDir);
   const installed = readInstalledManifest(directory);
   if (!installed.ok) return installed.problems.map((problem) => error("T0.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T0 again." }));
   const namespace = readFixture(directory).fixture?.namespace;
   return staticFindings(directory, installed.value.manifest, { ...namespace === void 0 ? {} : { namespace } });
 }
 async function t1(pluginDir, host, options = {}) {
-  const directory = resolve2(pluginDir);
+  const directory = resolve4(pluginDir);
   const installed = readInstalledManifest(directory);
   if (!installed.ok) return installed.problems.map((problem) => error("T1.manifest", problem, { path: "package.json", fix: "Fix capabilities in package.json, then run T1 again." }));
   const read = readFixture(directory).fixture;
+  const effectiveEntry = options.entry ?? detectLazyDistEntry(directory);
+  const lazyFindings = effectiveEntry !== void 0 && isLazyIndexFile(directory) && resolve4(directory, effectiveEntry) !== resolve4(directory, "dist", "index.js") ? await lazyStubFindings(directory, effectiveEntry) : [];
   return [
+    ...lazyFindings,
     ...await hostFindings(directory, installed.value.manifest, host, {
       ...read?.accounts?.aliases === void 0 ? {} : { accounts: read.accounts.aliases },
       ...read?.accounts?.real === true ? { realAccounts: true } : {},
@@ -19390,14 +19682,15 @@ async function t1(pluginDir, host, options = {}) {
       ...read?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: read.accounts.cursors[0] },
       ...read?.rpc?.inputs === void 0 ? {} : { inputs: read.rpc.inputs },
       ...read?.principals === void 0 ? {} : { principals: read.principals },
-      ...options.fixture === void 0 ? {} : { fixture: options.fixture }
+      ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+      ...effectiveEntry === void 0 ? {} : { entry: effectiveEntry }
     }),
     ...await resourceTokenFindings(installed.value.manifest, read?.resourceToken, {}),
     ...await serviceDeclarationFindings(installed.value.manifest, read?.service, {})
   ];
 }
 async function runConformance(pluginDir, options = {}) {
-  const directory = resolve2(pluginDir);
+  const directory = resolve4(pluginDir);
   const installed = readInstalledManifest(directory);
   if (!installed.ok) {
     return { ok: false, findings: installed.problems.map((problem) => error("manifest.invalid", problem, { path: "package.json", fix: "Fix capabilities in package.json." })) };
@@ -19481,6 +19774,11 @@ async function runConformance(pluginDir, options = {}) {
   if (manifest.audiences !== void 0 || fixture?.resourceToken !== void 0) checks.add("T1.resource-token-project");
   if (manifest.service !== void 0 || fixture?.service !== void 0) checks.add("T1.service-declarations");
   const hosts = options.hosts ?? [SUPPORTED_HOST];
+  const effectiveEntry = options.entry ?? detectLazyDistEntry(directory);
+  if (effectiveEntry !== void 0 && isLazyIndexFile(directory) && resolve4(directory, effectiveEntry) !== resolve4(directory, "dist", "index.js")) {
+    findings.push(...await lazyStubFindings(directory, effectiveEntry));
+    checks.add("T1.lazy-stub");
+  }
   if (hosts.length === 0) {
     findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.6.7"], or run plugin-kit hosts.' }));
   }
@@ -19495,7 +19793,8 @@ async function runConformance(pluginDir, options = {}) {
         ...fixture?.accounts?.cursors?.[0] === void 0 ? {} : { accountCursor: fixture.accounts.cursors[0] },
         ...fixture?.rpc?.inputs === void 0 ? {} : { inputs: fixture.rpc.inputs },
         ...fixture?.principals === void 0 ? {} : { principals: fixture.principals },
-        ...options.fixture === void 0 ? {} : { fixture: options.fixture }
+        ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+        ...effectiveEntry === void 0 ? {} : { entry: effectiveEntry }
       });
       findings.push(...inspection.findings);
       for (const entry of inspection.unproven ?? []) recordUnproven(unproven, entry);
@@ -19506,7 +19805,8 @@ async function runConformance(pluginDir, options = {}) {
       findings.push(
         ...await hostFindings(directory, manifest, UNSUPPORTED_HOST, {
           ...aliases.length === 0 ? {} : { accounts: aliases },
-          ...options.fixture === void 0 ? {} : { fixture: options.fixture }
+          ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+          ...effectiveEntry === void 0 ? {} : { entry: effectiveEntry }
         })
       );
     }

@@ -25,6 +25,7 @@ export async function principalCaseFindings(
   pluginOptions: Readonly<Record<string, unknown>>,
   cases: readonly RecordedPrincipalCase[],
   fixture?: SyntheticProviderFixture,
+  pluginEntryPath?: string,
 ): Promise<Finding[]> {
   const findings: Finding[] = []
   const catalogues: BrickCatalogue[] = [...CONTRACT_CATALOGUES]
@@ -40,6 +41,7 @@ export async function principalCaseFindings(
     const principal = entry.principal as HostPrincipal
     const run = await createHost({
       directory,
+      ...(pluginEntryPath === undefined ? {} : { entry: pluginEntryPath }),
       version: host,
       pluginId: manifest.plugin.name,
       manifest,

@@ -22,16 +22,17 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-3DJL2J6L.js";
+} from "./chunks/chunk-SIBWC4I2.js";
 import "./chunks/chunk-ICUC4EBJ.js";
+import "./chunks/chunk-ADPXPEX5.js";
 import "./chunks/chunk-KJQR2FT2.js";
 import "./chunks/chunk-SU2V7YTT.js";
-import "./chunks/chunk-4LDIR7H7.js";
+import "./chunks/chunk-K4U2YAK7.js";
 import "./chunks/chunk-W5GP3YIJ.js";
-import "./chunks/chunk-N25P4KDW.js";
+import "./chunks/chunk-PERGDJN7.js";
 import "./chunks/chunk-6RJ2CGCN.js";
-import "./chunks/chunk-D346NL4K.js";
-import "./chunks/chunk-JZTEG67D.js";
+import "./chunks/chunk-MJOUHKUN.js";
+import "./chunks/chunk-U5ANLSOW.js";
 import {
   TELEMETRY_EVENT_SCHEMA
 } from "./chunks/chunk-JIHNFHOA.js";
@@ -1097,6 +1098,7 @@ async function checkPluginDetailed(context, options = {}) {
     const runner = await context.conformance();
     const report = await runner.runConformance(context.dir, {
       ...hosts2.length === 0 ? {} : { hosts: hosts2 },
+      ...options.entry === void 0 ? {} : { entry: options.entry },
       ...options.fixture === void 0 ? {} : { fixture: options.fixture }
     });
     findings.push(...report.findings);
@@ -1152,6 +1154,7 @@ async function runConformance(context, options = {}) {
   const runner = await context.conformance();
   const report = await runner.runConformance(context.dir, {
     ...options.hosts === void 0 || options.hosts.length === 0 ? {} : { hosts: options.hosts },
+    ...options.entry === void 0 ? {} : { entry: options.entry },
     ...options.record === true ? { record: true } : {}
   });
   if (context.json) {
@@ -1740,6 +1743,7 @@ Options:
   --json                    print one JSON object instead of a report
   --help                    this text, or a command's options
   --host <release>          a host for check or conformance (repeatable)
+  --entry <path>            entry file for T1 (default: auto-detect dist/plugin.js beside a lazy dist/index.js)
   --check                   report drift only (docs, record)
   --account <alias>         the account a recording belongs to
   --record                  record while running conformance
@@ -1747,7 +1751,7 @@ Options:
   --wave <name>             the SUPPORTED.md wave cell
   --status <state>          the SUPPORTED.md status cell
 `;
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "account", "wave", "status"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "entry", "account", "wave", "status"]);
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["json", "check", "record", "dry-run", "help"]);
 function parse(argv) {
   if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) return "help";
@@ -1833,13 +1837,13 @@ async function main(argv, options = {}) {
     if (command !== "release" && parsed.positionals.length > 0) throw usage(`${command} takes no positional arguments`);
     switch (command) {
       case "check":
-        return await runCheck(context, { hosts: hosts(parsed) });
+        return await runCheck(context, { hosts: hosts(parsed), entry: flag(parsed, "entry") });
       case "docs":
         return await runDocs(context, { check: bool(parsed, "check") });
       case "record":
         return await runRecord(context, { account: flag(parsed, "account"), check: bool(parsed, "check") });
       case "conformance":
-        return await runConformance(context, { hosts: hosts(parsed), record: bool(parsed, "record") });
+        return await runConformance(context, { hosts: hosts(parsed), entry: flag(parsed, "entry"), record: bool(parsed, "record") });
       case "hosts":
         return await runHosts(context);
       case "release": {

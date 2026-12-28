@@ -9,9 +9,13 @@ as it applies before 1.0: while `0.x`, a minor release may break, so plugins and
 - **Whole `mcpOAuthConfig` block, unknown-field rejection, and parity test helper (`lazy`):**
   - Added `mcpOAuthConfig?: LazyMcpOAuthConfig | false` to `LazyPluginSpec` covering OpenCode 2.6.7 `Mcp.OAuthConfig` fields (`client_id`, `scope`, `callback_port`, `redirect_uri`, `auth_server_metadata_url`, or `false`), merged with runtime `options.oauth` (`redirect_uri`, `client_id`) in both `createLazyEntry` and `buildLazyStubSource` even when `options.oauth` is absent. Preserves exact `oauth` boundaries for sleeping MCP plugins (`jira`, `notion`, `linear`, `elevenlabs`, `affinity`, `x`).
   - Passing `client_secret` or **any unknown field** on `LazyPluginSpec` or `mcpOAuthConfig` throws immediately during build/setup, naming the field.
-  - Exported `assertLazySignInParity` and `diffLazySignIn` so every sleeping plugin tests exact field-by-field parity between `dist/index.js` and `dist/plugin.js` under identical `options`.
+  - Exported `assertLazySignInParity` and `diffLazySignIn` so every sleeping plugin tests exact field-by-field parity between `dist/index.js` and `dist/plugin.js` under identical `options` (dormant `disabled: true` on awake entries is allowed by default; pass `expectAwakeEnabled: true` when connected).
+  - Forwarded extra `setup(ctx, ...extraArgs)` arguments (such as `hostRegister`) in both `createLazyEntry` and `buildLazyStubSource`, and restricted `isPlainRecord` to plain objects / null-prototype objects.
+- **Lazy-split plugin support in `plugin-kit check` (`conformance`, `kit`):**
+  - Added `--entry <path>` to `plugin-kit check` / `conformance` (`ConformanceOptions.entry`, `t1(..., { entry })`).
+  - When `dist/plugin.js` sits beside a lazy sleeping stub `dist/index.js`, `runConformance` / `t1` automatically runs T1 against `dist/plugin.js` and verifies `dist/index.js` (`T1.lazy-zero-imports`, `T1.lazy-status` returning `needs_sign_in`, and `T1.lazy-oauth-parity` against `dist/plugin.js`).
 - **Tightened `pluginEntry` validation (`lazy`):** reject all ASCII control characters (`0x00`–`0x1f`, `0x7f`) in relative plugin entry paths.
-- **Response and cache validation (`accounts`):** `registerOAuthClientFromMetadata` trims cached `clientId` before reusing it, disables HTTP redirects (`redirect: "error"`), caps response text at 1 MiB, and wraps invalid JSON responses as `UNAVAILABLE` with a `Next step:` hint.
+- **Response and cache validation (`accounts`):** `registerOAuthClientFromMetadata` trims cached `clientId` before reusing **and returning** it, disables HTTP redirects (`redirect: "error"`), streams and caps response payloads at 1 MiB UTF-8 bytes, and wraps invalid JSON responses as `UNAVAILABLE` with a `Next step:` hint.
 
 ## [0.0.0-beta.6] - 2026-12-27
 

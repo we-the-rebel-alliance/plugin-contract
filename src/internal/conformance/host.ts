@@ -94,6 +94,7 @@ export interface HostInspectOptions {
   readonly inputs?: Readonly<Record<string, unknown>>
   readonly principals?: readonly RecordedPrincipalCase[] | undefined
   readonly fixture?: unknown
+  readonly entry?: string | undefined
 }
 
 /** Every T1 finding for one host, and the real run when it happened. */
@@ -111,6 +112,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
   const inputs = fixture !== undefined ? ((spec?.inputs ?? {}) as Readonly<Record<string, unknown>>) : (options.inputs ?? {})
   const dependency = providerDependency(manifest)
   const hasFixture = fixture !== undefined
+  const entry = options.entry
   const unproven: UnprovenCheck[] = []
   const preFindings: Finding[] = []
   const supported = hostInRange(host)
@@ -139,6 +141,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
   if (!supported) {
     const untested = await createHost({
       directory,
+      ...(entry === undefined ? {} : { entry }),
       version: host,
       pluginId: manifest.plugin.name,
       manifest,
@@ -172,6 +175,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
 
   const run = await createHost({
     directory,
+    ...(entry === undefined ? {} : { entry }),
     version: host,
     pluginId: manifest.plugin.name,
     manifest,
@@ -208,8 +212,8 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     findings.push(...methodFindings(manifest, run))
     findings.push(...eventFindings(manifest, run))
     findings.push(...pinnedFindings(manifest, run))
-    findings.push(...(await permissionFindings(directory, manifest, host, run, pluginOptions, aliases, fixture)))
-    findings.push(...(await policyFindings(directory, manifest, host, pluginOptions, aliases, fixture)))
+    findings.push(...(await permissionFindings(directory, manifest, host, run, pluginOptions, aliases, fixture, entry)))
+    findings.push(...(await policyFindings(directory, manifest, host, pluginOptions, aliases, fixture, entry)))
     findings.push(...(await rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven)))
     findings.push(...(await deniedRouteFindings(manifest, run, inputs, aliases)))
     findings.push(...(await replayFindings(manifest, run, inputs, aliases, hasFixture, unproven)))
@@ -227,7 +231,7 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
     }
     if (options.realAccounts === true) findings.push(...(await accountFindings(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor, hasFixture, unproven)))
     if (run.rpc !== undefined) findings.push(...(await telemetryFindings(manifest, run, telemetry, directory)))
-    if ((options.principals ?? []).length > 0) findings.push(...(await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture)))
+    if ((options.principals ?? []).length > 0) findings.push(...(await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture, entry)))
     if (!hasFixture && !missingFixtureRecorded && run.providerRefusals.length > 0) {
       const message = `${manifest.plugin.name} called a provider during T1 without a trusted synthetic provider fixture (${run.providerRefusals.slice(0, 3).join(", ")}); plugin-kit never calls the real network or imports a fixture path`
       recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", reason: message })
@@ -410,6 +414,7 @@ async function permissionFindings(
   options: Readonly<Record<string, unknown>>,
   aliases: readonly string[],
   fixture?: SyntheticProviderFixture,
+  entry?: string,
 ): Promise<Finding[]> {
   const findings: Finding[] = []
   if (all.agents.every((agent) => agent.permissions.length === 0)) {
@@ -419,6 +424,7 @@ async function permissionFindings(
   for (const level of levels) {
     const run = level === "all" ? all : await createHost({
       directory,
+      ...(entry === undefined ? {} : { entry }),
       version: host,
       pluginId: manifest.plugin.name,
       manifest,
@@ -467,9 +473,11 @@ async function policyFindings(
   options: Readonly<Record<string, unknown>>,
   aliases: readonly string[],
   fixture?: SyntheticProviderFixture,
+  entry?: string,
 ): Promise<Finding[]> {
   const run = await createHost({
     directory,
+    ...(entry === undefined ? {} : { entry }),
     version: host,
     pluginId: manifest.plugin.name,
     manifest,

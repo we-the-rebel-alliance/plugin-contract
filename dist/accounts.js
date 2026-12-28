@@ -30,7 +30,7 @@ import {
   resolveAccount,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-JZTEG67D.js";
+} from "./chunks/chunk-U5ANLSOW.js";
 import "./chunks/chunk-JIHNFHOA.js";
 import "./chunks/chunk-EYQ3ES6H.js";
 import "./chunks/chunk-MBOISVE3.js";
