@@ -24079,17 +24079,19 @@ function isOutsideDir(realDir, realTarget) {
 }
 function pathOrDanglingSymlinkExists(directory, relEntry) {
   if (CONTROL_CHAR_RE.test(relEntry)) return true;
+  const rawParts = relEntry.split(/[\\/]+/);
+  if (rawParts.some((part) => part === "..")) return true;
+  const segments = rawParts.filter((part) => part.length > 0 && part !== ".");
+  if (segments.length === 0) return true;
   let realDir;
   try {
     realDir = realpathSync3(directory);
   } catch {
     return false;
   }
-  const segments = relEntry.split(/[\\/]+/).filter((part) => part.length > 0 && part !== ".");
   let cur = realDir;
   for (let idx = 0; idx < segments.length; idx += 1) {
     const part = segments[idx];
-    if (part === "..") return true;
     cur = resolve3(cur, part);
     let ls;
     try {
@@ -24115,45 +24117,100 @@ function parseJs(source) {
       ok: true,
       ast: parse3(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true })
     };
-  } catch (err) {
-    if (err instanceof RangeError) return { ok: false };
-  }
-  try {
-    return {
-      ok: true,
-      ast: parse3(source, {
-        ecmaVersion: "latest",
-        sourceType: "script",
-        allowHashBang: true,
-        allowReturnOutsideFunction: true
-      })
-    };
   } catch {
     return { ok: false };
   }
 }
-function unwrapCallee(node) {
-  let cur = node;
-  for (; ; ) {
-    if (cur.type === "ChainExpression" && cur["expression"] !== null && typeof cur["expression"] === "object") {
-      cur = cur["expression"];
+function staticStringValue(root) {
+  if (root === null || typeof root !== "object") return void 0;
+  const stack = [{ node: root, phase: 0 }];
+  const vals = [];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    const n = frame.node;
+    if (n.type === "SequenceExpression" && Array.isArray(n["expressions"]) && n["expressions"].length > 0) {
+      const last = n["expressions"][n["expressions"].length - 1];
+      if (last !== null && typeof last === "object") {
+        stack.push({ node: last, phase: 0 });
+        continue;
+      }
+      vals.push(void 0);
       continue;
     }
-    if (cur.type === "SequenceExpression" && Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
-      cur = cur["expressions"][cur["expressions"].length - 1];
+    if (n.type === "Literal") {
+      vals.push(typeof n["value"] === "string" ? n["value"] : void 0);
       continue;
     }
-    return cur;
+    if (n.type === "TemplateLiteral" && Array.isArray(n["expressions"]) && n["expressions"].length === 0 && Array.isArray(n["quasis"]) && n["quasis"].length === 1) {
+      const quasi = n["quasis"][0];
+      vals.push(typeof quasi.value?.cooked === "string" ? quasi.value.cooked : void 0);
+      continue;
+    }
+    if (n.type === "BinaryExpression" && n["operator"] === "+") {
+      if (frame.phase === 0) {
+        const left = n["left"];
+        const right = n["right"];
+        if (left === null || typeof left !== "object" || right === null || typeof right !== "object") {
+          vals.push(void 0);
+          continue;
+        }
+        stack.push({ node: n, phase: 1 });
+        stack.push({ node: right, phase: 0 });
+        stack.push({ node: left, phase: 0 });
+        continue;
+      }
+      const rightVal = vals.pop();
+      const leftVal = vals.pop();
+      vals.push(leftVal !== void 0 && rightVal !== void 0 ? leftVal + rightVal : void 0);
+      continue;
+    }
+    vals.push(void 0);
   }
+  return vals.length === 1 ? vals[0] : void 0;
 }
 function isRequireCallee(node) {
   if (node === null || typeof node !== "object") return false;
-  const cur = unwrapCallee(node);
-  if (cur.type === "Identifier" && cur["name"] === "require") return true;
-  if (cur.type === "MemberExpression" && cur["property"] !== null && typeof cur["property"] === "object") {
-    const prop = cur["property"];
-    if (!cur["computed"] && prop.type === "Identifier" && prop["name"] === "require") return true;
-    if (cur["computed"] && prop.type === "Literal" && prop["value"] === "require") return true;
+  const stack = [node];
+  const seen = /* @__PURE__ */ new Set();
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    switch (cur.type) {
+      case "Identifier":
+        if (cur["name"] === "require") return true;
+        break;
+      case "MemberExpression": {
+        const prop = cur["property"];
+        if (prop !== null && typeof prop === "object") {
+          if (!cur["computed"] && prop.type === "Identifier" && prop["name"] === "require") return true;
+          if (cur["computed"] && staticStringValue(prop) === "require") return true;
+        }
+        break;
+      }
+      case "ChainExpression":
+        if (cur["expression"] !== null && typeof cur["expression"] === "object") {
+          stack.push(cur["expression"]);
+        }
+        break;
+      case "SequenceExpression":
+        if (Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
+          const last = cur["expressions"][cur["expressions"].length - 1];
+          if (last !== null && typeof last === "object") stack.push(last);
+        }
+        break;
+      case "ConditionalExpression":
+        if (cur["consequent"] !== null && typeof cur["consequent"] === "object") stack.push(cur["consequent"]);
+        if (cur["alternate"] !== null && typeof cur["alternate"] === "object") stack.push(cur["alternate"]);
+        break;
+      case "LogicalExpression":
+        if (cur["left"] !== null && typeof cur["left"] === "object") stack.push(cur["left"]);
+        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"]);
+        break;
+      case "AssignmentExpression":
+        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"]);
+        break;
+    }
   }
   return false;
 }
@@ -24190,6 +24247,7 @@ function scanAst(source) {
         if (node["source"] !== null && node["source"] !== void 0) hasExportFrom = true;
         break;
       case "CallExpression":
+      case "NewExpression":
         if (isRequireCallee(node["callee"])) hasRequire = true;
         break;
       case "TaggedTemplateExpression":

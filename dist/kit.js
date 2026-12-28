@@ -22,7 +22,7 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-G323B3PT.js";
+} from "./chunks/chunk-PMAU3BOV.js";
 import "./chunks/chunk-ICUC4EBJ.js";
 import "./chunks/chunk-V7A62WYV.js";
 import "./chunks/chunk-KJQR2FT2.js";
@@ -1787,7 +1787,9 @@ function parse(argv) {
     }
     if (!VALUE_FLAGS.has(name)) throw usage(`--${name} is not an option`);
     const value = inline ?? argv[++index];
-    if (value === void 0 || value.trim() === "" || /[\x00-\x1f\x7f]/.test(value) || value.startsWith("--")) throw usage(`--${name} needs a value`);
+    if (value === void 0 || value.trim() === "" || name === "entry" && value.trim() !== value || /[\x00-\x1f\x7f]/.test(value) || value.startsWith("--")) {
+      throw usage(`--${name} needs a value`);
+    }
     set(name, value);
   }
   if (command === void 0) return "help";

@@ -125,7 +125,15 @@ function parse(argv: readonly string[]): Parsed | "help" {
     }
     if (!VALUE_FLAGS.has(name)) throw usage(`--${name} is not an option`)
     const value = inline ?? argv[++index]
-    if (value === undefined || value.trim() === "" || /[\x00-\x1f\x7f]/.test(value) || value.startsWith("--")) throw usage(`--${name} needs a value`)
+    if (
+      value === undefined ||
+      value.trim() === "" ||
+      (name === "entry" && value.trim() !== value) ||
+      /[\x00-\x1f\x7f]/.test(value) ||
+      value.startsWith("--")
+    ) {
+      throw usage(`--${name} needs a value`)
+    }
     set(name, value)
   }
   if (command === undefined) return "help"

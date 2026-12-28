@@ -42,17 +42,19 @@ function isOutsideDir(realDir: string, realTarget: string): boolean {
 
 function pathOrDanglingSymlinkExists(directory: string, relEntry: string): boolean {
   if (CONTROL_CHAR_RE.test(relEntry)) return true
+  const rawParts = relEntry.split(/[\\/]+/)
+  if (rawParts.some((part) => part === "..")) return true
+  const segments = rawParts.filter((part) => part.length > 0 && part !== ".")
+  if (segments.length === 0) return true
   let realDir: string
   try {
     realDir = realpathSync(directory)
   } catch {
     return false
   }
-  const segments = relEntry.split(/[\\/]+/).filter((part) => part.length > 0 && part !== ".")
   let cur = realDir
   for (let idx = 0; idx < segments.length; idx += 1) {
     const part = segments[idx]!
-    if (part === "..") return true
     cur = resolve(cur, part)
     let ls: ReturnType<typeof lstatSync>
     try {
@@ -80,47 +82,108 @@ function parseJs(source: string): { readonly ok: true; readonly ast: AstNode } |
       ok: true,
       ast: parse(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true }) as unknown as AstNode,
     }
-  } catch (err) {
-    if (err instanceof RangeError) return { ok: false }
-  }
-  try {
-    return {
-      ok: true,
-      ast: parse(source, {
-        ecmaVersion: "latest",
-        sourceType: "script",
-        allowHashBang: true,
-        allowReturnOutsideFunction: true,
-      }) as unknown as AstNode,
-    }
   } catch {
     return { ok: false }
   }
 }
 
-function unwrapCallee(node: AstNode): AstNode {
-  let cur = node
-  for (;;) {
-    if (cur.type === "ChainExpression" && cur["expression"] !== null && typeof cur["expression"] === "object") {
-      cur = cur["expression"] as AstNode
+function staticStringValue(root: unknown): string | undefined {
+  if (root === null || typeof root !== "object") return undefined
+  const stack: Array<{ readonly node: AstNode; readonly phase: 0 | 1 }> = [{ node: root as AstNode, phase: 0 }]
+  const vals: Array<string | undefined> = []
+  while (stack.length > 0) {
+    const frame = stack.pop()!
+    const n = frame.node
+    if (n.type === "SequenceExpression" && Array.isArray(n["expressions"]) && n["expressions"].length > 0) {
+      const last = n["expressions"][n["expressions"].length - 1]
+      if (last !== null && typeof last === "object") {
+        stack.push({ node: last as AstNode, phase: 0 })
+        continue
+      }
+      vals.push(undefined)
       continue
     }
-    if (cur.type === "SequenceExpression" && Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
-      cur = cur["expressions"][cur["expressions"].length - 1] as AstNode
+    if (n.type === "Literal") {
+      vals.push(typeof n["value"] === "string" ? n["value"] : undefined)
       continue
     }
-    return cur
+    if (
+      n.type === "TemplateLiteral" &&
+      Array.isArray(n["expressions"]) &&
+      n["expressions"].length === 0 &&
+      Array.isArray(n["quasis"]) &&
+      n["quasis"].length === 1
+    ) {
+      const quasi = n["quasis"][0] as { readonly value?: { readonly cooked?: unknown } }
+      vals.push(typeof quasi.value?.cooked === "string" ? quasi.value.cooked : undefined)
+      continue
+    }
+    if (n.type === "BinaryExpression" && n["operator"] === "+") {
+      if (frame.phase === 0) {
+        const left = n["left"]
+        const right = n["right"]
+        if (left === null || typeof left !== "object" || right === null || typeof right !== "object") {
+          vals.push(undefined)
+          continue
+        }
+        stack.push({ node: n, phase: 1 })
+        stack.push({ node: right as AstNode, phase: 0 })
+        stack.push({ node: left as AstNode, phase: 0 })
+        continue
+      }
+      const rightVal = vals.pop()
+      const leftVal = vals.pop()
+      vals.push(leftVal !== undefined && rightVal !== undefined ? leftVal + rightVal : undefined)
+      continue
+    }
+    vals.push(undefined)
   }
+  return vals.length === 1 ? vals[0] : undefined
 }
 
 function isRequireCallee(node: unknown): boolean {
   if (node === null || typeof node !== "object") return false
-  const cur = unwrapCallee(node as AstNode)
-  if (cur.type === "Identifier" && cur["name"] === "require") return true
-  if (cur.type === "MemberExpression" && cur["property"] !== null && typeof cur["property"] === "object") {
-    const prop = cur["property"] as AstNode
-    if (!cur["computed"] && prop.type === "Identifier" && prop["name"] === "require") return true
-    if (cur["computed"] && prop.type === "Literal" && prop["value"] === "require") return true
+  const stack: AstNode[] = [node as AstNode]
+  const seen = new Set<AstNode>()
+  while (stack.length > 0) {
+    const cur = stack.pop()!
+    if (seen.has(cur)) continue
+    seen.add(cur)
+    switch (cur.type) {
+      case "Identifier":
+        if (cur["name"] === "require") return true
+        break
+      case "MemberExpression": {
+        const prop = cur["property"] as AstNode | null | undefined
+        if (prop !== null && typeof prop === "object") {
+          if (!cur["computed"] && prop.type === "Identifier" && prop["name"] === "require") return true
+          if (cur["computed"] && staticStringValue(prop) === "require") return true
+        }
+        break
+      }
+      case "ChainExpression":
+        if (cur["expression"] !== null && typeof cur["expression"] === "object") {
+          stack.push(cur["expression"] as AstNode)
+        }
+        break
+      case "SequenceExpression":
+        if (Array.isArray(cur["expressions"]) && cur["expressions"].length > 0) {
+          const last = cur["expressions"][cur["expressions"].length - 1]
+          if (last !== null && typeof last === "object") stack.push(last as AstNode)
+        }
+        break
+      case "ConditionalExpression":
+        if (cur["consequent"] !== null && typeof cur["consequent"] === "object") stack.push(cur["consequent"] as AstNode)
+        if (cur["alternate"] !== null && typeof cur["alternate"] === "object") stack.push(cur["alternate"] as AstNode)
+        break
+      case "LogicalExpression":
+        if (cur["left"] !== null && typeof cur["left"] === "object") stack.push(cur["left"] as AstNode)
+        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"] as AstNode)
+        break
+      case "AssignmentExpression":
+        if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"] as AstNode)
+        break
+    }
   }
   return false
 }
@@ -161,6 +224,7 @@ function scanAst(source: string): ScanResult {
         if (node["source"] !== null && node["source"] !== undefined) hasExportFrom = true
         break
       case "CallExpression":
+      case "NewExpression":
         if (isRequireCallee(node["callee"])) hasRequire = true
         break
       case "TaggedTemplateExpression":

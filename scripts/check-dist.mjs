@@ -39,6 +39,94 @@ for (const entry of entries) {
   for (const file of [entry.js, entry.types]) if (!existsSync(join(root, file))) problems.push(`${file} is missing: run npm run build`)
 }
 
+function staticStringValue(root) {
+  if (!root || typeof root !== "object") return undefined
+  const stack = [{ node: root, phase: 0 }]
+  const vals = []
+  while (stack.length > 0) {
+    const frame = stack.pop()
+    const n = frame.node
+    if (n.type === "SequenceExpression" && Array.isArray(n.expressions) && n.expressions.length > 0) {
+      const last = n.expressions[n.expressions.length - 1]
+      if (last && typeof last === "object") {
+        stack.push({ node: last, phase: 0 })
+        continue
+      }
+      vals.push(undefined)
+      continue
+    }
+    if (n.type === "Literal") {
+      vals.push(typeof n.value === "string" ? n.value : undefined)
+      continue
+    }
+    if (n.type === "TemplateLiteral" && Array.isArray(n.expressions) && n.expressions.length === 0 && Array.isArray(n.quasis) && n.quasis.length === 1) {
+      vals.push(typeof n.quasis[0]?.value?.cooked === "string" ? n.quasis[0].value.cooked : undefined)
+      continue
+    }
+    if (n.type === "BinaryExpression" && n.operator === "+") {
+      if (frame.phase === 0) {
+        if (!n.left || typeof n.left !== "object" || !n.right || typeof n.right !== "object") {
+          vals.push(undefined)
+          continue
+        }
+        stack.push({ node: n, phase: 1 })
+        stack.push({ node: n.right, phase: 0 })
+        stack.push({ node: n.left, phase: 0 })
+        continue
+      }
+      const rightVal = vals.pop()
+      const leftVal = vals.pop()
+      vals.push(leftVal !== undefined && rightVal !== undefined ? leftVal + rightVal : undefined)
+      continue
+    }
+    vals.push(undefined)
+  }
+  return vals.length === 1 ? vals[0] : undefined
+}
+
+function isRequireCallee(node) {
+  if (!node || typeof node !== "object") return false
+  const stack = [node]
+  const seen = new Set()
+  while (stack.length > 0) {
+    const cur = stack.pop()
+    if (seen.has(cur)) continue
+    seen.add(cur)
+    switch (cur.type) {
+      case "Identifier":
+        if (cur.name === "require") return true
+        break
+      case "MemberExpression":
+        if (cur.property && typeof cur.property === "object") {
+          if (!cur.computed && cur.property.type === "Identifier" && cur.property.name === "require") return true
+          if (cur.computed && staticStringValue(cur.property) === "require") return true
+        }
+        break
+      case "ChainExpression":
+        if (cur.expression && typeof cur.expression === "object") stack.push(cur.expression)
+        break
+      case "SequenceExpression":
+        if (Array.isArray(cur.expressions) && cur.expressions.length > 0) {
+          const last = cur.expressions[cur.expressions.length - 1]
+          if (last && typeof last === "object") stack.push(last)
+        }
+        break
+      case "ConditionalExpression":
+        if (cur.consequent && typeof cur.consequent === "object") stack.push(cur.consequent)
+        if (cur.alternate && typeof cur.alternate === "object") stack.push(cur.alternate)
+        break
+      case "LogicalExpression":
+        if (cur.left && typeof cur.left === "object") stack.push(cur.left)
+        if (cur.right && typeof cur.right === "object") stack.push(cur.right)
+        break
+      case "AssignmentExpression":
+        if (cur.right && typeof cur.right === "object") stack.push(cur.right)
+        break
+    }
+  }
+  return false
+}
+
 /** Extract real JS module specifiers via acorn so string literals inside bundled code (e.g. acorn itself) never false-match. */
 function jsSpecifiers(text) {
   const found = []
@@ -49,9 +137,14 @@ function jsSpecifiers(text) {
     if (node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration" || node.type === "ExportNamedDeclaration") {
       if (node.source && typeof node.source.value === "string") found.push(node.source.value)
     } else if (node.type === "ImportExpression") {
-      if (node.source?.type === "Literal" && typeof node.source.value === "string") found.push(node.source.value)
-    } else if (node.type === "CallExpression" && node.callee?.type === "Identifier" && node.callee.name === "require") {
-      if (node.arguments?.[0]?.type === "Literal" && typeof node.arguments[0].value === "string") found.push(node.arguments[0].value)
+      const spec = staticStringValue(node.source)
+      if (spec !== undefined) found.push(spec)
+    } else if ((node.type === "CallExpression" || node.type === "NewExpression") && isRequireCallee(node.callee)) {
+      const spec = staticStringValue(node.arguments?.[0])
+      if (spec !== undefined) found.push(spec)
+    } else if (node.type === "TaggedTemplateExpression" && isRequireCallee(node.tag)) {
+      const spec = staticStringValue(node.quasi)
+      if (spec !== undefined) found.push(spec)
     }
     for (const key of Object.keys(node)) {
       if (key === "type" || key === "start" || key === "end") continue

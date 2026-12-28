@@ -205,22 +205,28 @@ describe("lazy-split plugin-kit check helpers", () => {
       const liveOutsideFindings = await lazyStubFindings(pkgDir, "dist/live-outside-dir/missing.js")
       assert.ok(liveOutsideFindings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
 
-      // Whitespace-only, leading/trailing whitespace, and control-char paths emit explicit error findings instead of returning [].
+      // Whitespace-only, leading/trailing whitespace, control-char, `.`, `./`, and `..` paths emit explicit error findings.
       assert.ok((await lazyStubFindings(pkgDir, "   ")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, " dist/plugin.js ")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js", "   ")).some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js\0.js")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js", "dist/index.js\0.js")).some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
       assert.ok((await lazyStubFindings(pkgDir, "dist/plugin\n.js")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, ".")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "./")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js", ".")).some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "missing/../outside/evil.js")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "missing/..")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
     } finally {
       await rm(root, { recursive: true, force: true })
     }
   })
 
-  test("plugin-kit rejects empty, whitespace-only, or control-char --entry values with KIT_USAGE exit code 2", async () => {
+  test("plugin-kit rejects empty, whitespace-only, surrounding-whitespace, or control-char --entry values with KIT_USAGE exit code 2", async () => {
     for (const args of [
       ["check", "--entry=", "--json"],
       ["check", "--entry", "   ", "--json"],
+      ["check", "--entry", " dist/plugin.js ", "--json"],
       ["check", "--entry", "a\nb.js", "--json"],
       ["conformance", "--entry", "a\0b.js", "--json"],
     ]) {
@@ -394,16 +400,34 @@ describe("lazy-split plugin-kit check helpers", () => {
       `const a = {}; for (a.of of /'/) {}\nimport "__probe_evil__"; // '`,
       `const a = {}; for (a.delete of /'/) {}\nimport "__probe_evil__"; // '`,
       `const a = {}; for (a.in of /'/) { require("__probe_evil__"); } // '`,
-      // Tagged template, parenthesized, comma-sequence, computed member, and long Unicode-escaped require.
+      // Tagged template, parenthesized, comma-sequence, computed member, template prop, concat, new, conditional/logical/assignment, and long Unicode-escaped require.
       `require\`evil\``,
       `(require)("__probe_evil__")`,
       `(0, require)("__probe_evil__")`,
       `globalThis["require"]("__probe_evil__")`,
+      `globalThis[\`require\`]("__probe_evil__")`,
+      `globalThis[\`\\u0072equire\`]("__probe_evil__")`,
+      `module[\`require\`]("__probe_evil__")`,
+      `globalThis[\`require\`]\`__probe_evil__\``,
+      `globalThis["req" + "uire"]("__probe_evil__")`,
+      `new require("__probe_evil__")`,
+      `new globalThis.require("__probe_evil__")`,
+      `new (0, require)("__probe_evil__")`,
+      `(true ? require : null)("__probe_evil__")`,
+      `(0 || require)("__probe_evil__")`,
+      `(null ?? require)("__probe_evil__")`,
+      `(true && require)("__probe_evil__")`,
+      `(r = require)("__probe_evil__")`,
       `\\u{${"0".repeat(70)}72}equire("__probe_evil__");`,
+      // Invalid ESM must fail closed rather than falling back to script mode.
+      `return import("./plugin.js")`,
+      `with ({}) { import("./plugin.js") }`,
     ]
     for (const src of mustCatch) {
       assert.ok(findStaticImports(src).length > 0, `expected static import finding for: ${src}`)
     }
+    assert.equal(isLazyStubSource(`return import("./plugin.js")`), false)
+    assert.equal(isLazyStubSource(`with ({}) { import("./plugin.js") }`), false)
 
     // Valid `for (const x of /a/)` keeps regex mode so `import` inside the regex is NOT a false positive.
     assert.deepEqual(findStaticImports(`for (const x of /a"import '.\\/x';/) {} const y = "z";`), [])
