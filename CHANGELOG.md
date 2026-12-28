@@ -4,6 +4,27 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.8] - 2026-12-28
+
+- **Background reads of declared sources with daily limits (`manifest`, `register`):**
+  - Added optional `dailyLimit` (`SourceDailyLimit`) beside `cost` on `sources[]` with two forms: a configurable default (`{ limit, unit }`, per account and UTC day) or required user configuration (`{ required: true, unit, fields? }`).
+  - Over RPC in a fenced source session (whose **own** rules start with `{ action: "*", resource: "*", effect: "deny" }` and allow only the source's method and account-scoped operations for that exact account; rejects mixing `resource: "*"` with account-bound method rules, `?`/`*` wildcards in action or non-`*` resource rules, and invalid account aliases):
+    - A `free` source (`events` or `snapshot`) runs without a fresh question even when its method has `effect: "ask"` (e.g., `engineering`), leaving interactive/agent calls asking as before.
+    - A `metered` or `billed` source runs without a fresh question only when `dailyLimit` is declared (and, when `required: true` specifies `fields`, every required option field is configured for that account; omitting `fields` on `required: true`, `0`, numeric string `"0"`/`"-1"`, or `""` overrides refuse immediately and disable fallback to top-level options).
+    - Without a `dailyLimit` (or when required fields are unset), the fenced background read is refused immediately with `PERMISSION_DENIED` instead of opening an unanswered 12-hour question.
+  - Hardened `requiresExplicitConfirmation` to check `.some(...)` across all sources sharing a method (not just the first) and excluded `plans: true` methods from the fenced background-read bypass.
+  - Non-fenced sessions, agent calls, spending MCP tools, actions/commits, `effect: "deny"`, and wrong-account/multi-method sessions keep their existing checks unchanged.
+  - JSON Schema for `dailyLimit.fields` excludes `__proto__`, `constructor`, and `prototype`.
+- **Cursor-tracked failed items and `unreadable` refusals (`events`):**
+  - Added optional `kept?: true` on `FailedEvent` (`PAGE_SCHEMA.properties.failed.items.properties.kept = { const: true }`). When every entry in `failed` sets `kept: true`, the page's cursor remembers those failed items and the source retries them on its own, so the consumer may advance its cursor. Without `kept: true`, behaviour is unchanged (any failure holds the cursor back).
+  - Added `"unreadable"` to `REFUSAL_REASONS` (`["instruction", "secret", "owner", "unreadable"]`) for items given up for good.
+  - **Compatibility note:** Apps built on an older `plugin-contract` version reject pages containing `failed[].kept` or `refused[].reason === "unreadable"`. Move plugins and apps together.
+- **Permission precedence fix (`register`):**
+  - `callEffect` now returns `"deny"` immediately when the method's action on `"*"` evaluates to `"deny"`, instead of letting an `"ask"` on an operation resource overwrite it.
+- **Paid-source vendor MCP read allowance (`register`):**
+  - Split `actionSpendOps` (commit operations of `effects: ["spend"]` actions) from `sourceSpendOps` (operations of `metered`/`billed` sources) in `mcp-guard`, `method-allowance`, `invoke`, and `rpc`. Direct calls to both still force a fresh ask, and `actionSpendOps` stay closed unconditionally. Read-class `sourceSpendOps` (unless explicitly forced by `classifyMcpCall`) are now covered inside (a) an explicitly approved fresh ask on the outer method (`scope.asked === true`, matching account; `accounts: "none"` methods on account-scoped plugins are refused) or (b) a fenced `dailyLimit`-covered background RPC read (matching account and declared in **both** `method.operations` and the matched source's `operations` via `fencedSourceOperations`). Non-fenced unasked calls, other accounts, cross-source or undeclared operations in fenced reads, write tools, and classifier-forced tools stay blocked.
+  - Added `SourceDailyLimit` to the `docs/reference/manifest.md` exports table.
+
 ## [0.0.0-beta.7] - 2026-12-28
 
 - **Whole `mcpOAuthConfig` block, unknown-field rejection, and parity test helper (`lazy`):**

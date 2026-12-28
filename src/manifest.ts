@@ -108,6 +108,7 @@ export type {
   SourceCategory,
   SourceCategoryResolution,
   SourceCategoryVia,
+  SourceDailyLimit,
   SourceEvents,
   SourceItem,
   SourceKind,

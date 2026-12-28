@@ -434,8 +434,8 @@ function ownerOf(owner: EventsOwner): EventsOwner {
 
 // ── The page result's optional parts ──────────────────────────────────────
 
-/** Why an event is refused for good: instruction-shaped text from someone else, a secret, or not the owner's. */
-export const REFUSAL_REASONS = ["instruction", "secret", "owner"] as const
+/** Why an event is refused for good: instruction-shaped text from someone else, a secret, not the owner's, or permanently unreadable. */
+export const REFUSAL_REASONS = ["instruction", "secret", "owner", "unreadable"] as const
 export type RefusalReason = (typeof REFUSAL_REASONS)[number]
 
 /** An event the source will never deliver. The consumer may advance its cursor past it. */
@@ -446,12 +446,18 @@ export interface RefusedEvent {
   readonly detail?: string
 }
 
-/** An event the source could not read this time. Any entry holds the consumer's cursor back. */
+/**
+ * An event the source could not read this time. By default any entry holds the consumer's cursor back.
+ * When `kept: true` is set, this page's cursor remembers the failed item and the source retries it by itself, so the
+ * consumer may advance its cursor when every entry in `failed` sets `kept: true`.
+ */
 export interface FailedEvent {
   readonly external_id: string
   /** An error code (`RATE_LIMITED`, `UNAVAILABLE`, …). */
   readonly code: string
   readonly retryAfterSec?: number
+  /** True when the page's cursor remembers this failed item and retries it later on its own. */
+  readonly kept?: true
 }
 
 /**
@@ -874,6 +880,7 @@ export const PAGE_SCHEMA: JsonSchema = {
           external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
           code: { type: "string", pattern: "^[A-Z][A-Z0-9_]*$" },
           retryAfterSec: { type: "integer", minimum: 0 },
+          kept: { const: true },
         },
         required: ["external_id", "code"],
         additionalProperties: true,
@@ -2080,11 +2087,12 @@ function extraProblems(result: Record<string, unknown>, ids: ReadonlySet<string>
     ...(entry["detail"] === undefined || line(entry["detail"], EVENT_LIMITS.detail) ? [] : [`${at}.detail must be one line of at most ${EVENT_LIMITS.detail} characters`]),
   ])
   entries("failed", EVENT_LIMITS.failed, (entry, at) => [
-    ...Object.keys(entry).filter((key) => !["external_id", "code", "retryAfterSec"].includes(key)).map((key) => `${at} has the field "${key}", which the contract does not define`),
+    ...Object.keys(entry).filter((key) => !["external_id", "code", "retryAfterSec", "kept"].includes(key)).map((key) => `${at} has the field "${key}", which the contract does not define`),
     ...(typeof entry["code"] === "string" && CODE.test(entry["code"]) ? [] : [`${at}.code must be an error code such as RATE_LIMITED`]),
     ...(entry["retryAfterSec"] === undefined || (typeof entry["retryAfterSec"] === "number" && Number.isInteger(entry["retryAfterSec"]) && entry["retryAfterSec"] >= 0)
       ? []
       : [`${at}.retryAfterSec must be a whole number of seconds`]),
+    ...(entry["kept"] === undefined || entry["kept"] === true ? [] : [`${at}.kept must be true when present`]),
   ])
   for (const name of ["refused", "failed"] as const) {
     const list = result[name]

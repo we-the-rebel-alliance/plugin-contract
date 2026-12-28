@@ -958,7 +958,7 @@ export async function execute(
   hostPrincipal: HostPrincipal | undefined,
   authorization: CallAuthorization,
   grantClaims?: GrantClaims | undefined,
-  options?: { readonly asked?: boolean | undefined },
+  options?: { readonly asked?: boolean | undefined; readonly fencedSourceOperations?: readonly string[] | undefined },
 ): Promise<ExecuteResult> {
   if (prepared.executionBinding !== undefined && prepared.executionBinding.authoritySource !== "plugin-local") {
     try {
@@ -1172,6 +1172,8 @@ export async function execute(
         method: entry.name,
         methodClass: entry.item.class,
         asked: options?.asked === true,
+        ...(options?.fencedSourceOperations === undefined ? {} : { fencedSourceOperations: options.fencedSourceOperations }),
+        hasAccounts: environment.manifest.accounts !== undefined,
         sessionID: call.sessionID,
         agent: call.agent,
         messageID: call.messageID,

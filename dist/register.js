@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.7. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.8. Built by scripts/build.mjs; do not edit.
 import {
   DECLINED_NEXT_STEP,
   PLAN_MAX_BYTES,
@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-W4S23JAG.js";
+} from "./chunks/chunk-WUX6HZKS.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-KMKARJCT.js";
+} from "./chunks/chunk-723JZLQG.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,23 +34,25 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-AUJPH6MS.js";
+} from "./chunks/chunk-FG2DLH46.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-KJQR2FT2.js";
-import "./chunks/chunk-SU2V7YTT.js";
-import "./chunks/chunk-K4U2YAK7.js";
-import "./chunks/chunk-W5GP3YIJ.js";
+} from "./chunks/chunk-ARUU5UGD.js";
+import "./chunks/chunk-FEEFWFVZ.js";
+import "./chunks/chunk-3R6IDGJF.js";
+import "./chunks/chunk-YKYBAH5F.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-PERGDJN7.js";
-import "./chunks/chunk-6RJ2CGCN.js";
+} from "./chunks/chunk-5YUVJVRV.js";
+import "./chunks/chunk-TFKYFD57.js";
 import {
+  accountProblem,
   applyAccess,
   evaluate,
+  operationRule,
   unguardedAgents
-} from "./chunks/chunk-MJOUHKUN.js";
+} from "./chunks/chunk-2R2XMDNJ.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -69,41 +71,41 @@ import {
   resolveAccount,
   serverOf,
   toolAction
-} from "./chunks/chunk-U5ANLSOW.js";
+} from "./chunks/chunk-NHY7AQWJ.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-JIHNFHOA.js";
+} from "./chunks/chunk-MHLCUBN5.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-EYQ3ES6H.js";
-import "./chunks/chunk-MBOISVE3.js";
-import "./chunks/chunk-CCAJWFXS.js";
+} from "./chunks/chunk-R4PCEOTV.js";
+import "./chunks/chunk-4JLD3FVS.js";
+import "./chunks/chunk-GETY47YE.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-UDGINCEK.js";
+} from "./chunks/chunk-4TEF5YJA.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-VQY7U5CB.js";
-import "./chunks/chunk-5NCAFGDD.js";
-import "./chunks/chunk-I4YWFD4K.js";
+} from "./chunks/chunk-JDAFY3YL.js";
+import "./chunks/chunk-E5KJQ32R.js";
+import "./chunks/chunk-4BULQCSK.js";
 import {
   METHOD_CLASSES,
   hostInRange
-} from "./chunks/chunk-H2QBSH25.js";
+} from "./chunks/chunk-EPOOE753.js";
 import {
   SECRET_SCAN_LIMIT,
   boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-5V4PAK6V.js";
-import "./chunks/chunk-RMWT4FOP.js";
+} from "./chunks/chunk-47UEJICK.js";
+import "./chunks/chunk-JRBPTQ4V.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -111,10 +113,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-4POW5ETC.js";
+} from "./chunks/chunk-XEWLUI6B.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-J66ECIF7.js";
+} from "./chunks/chunk-AKWQZZPT.js";
 import {
   array,
   literal,
@@ -122,8 +124,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-PJKF65IU.js";
-import "./chunks/chunk-DI2KXSJK.js";
+} from "./chunks/chunk-7F7XXSOO.js";
+import "./chunks/chunk-3DWTOUEQ.js";
 
 // src/register/register.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -151,6 +153,7 @@ function resourcesFor(entry, account) {
 function callEffect(name, entry, account, rules) {
   const action = methodAction(name, entry.name);
   let effect = evaluate(rules, action, "*");
+  if (effect === "deny") return "deny";
   for (const resource of resourcesFor(entry, account)) {
     const found = evaluate(rules, action, resource);
     if (found === "deny") return "deny";
@@ -863,7 +866,19 @@ async function runWithMethodAllowance(scope, run) {
   for (const operation of scope.methodOperations ?? []) {
     declaredOperations.add(normalizeToolName(stripMcp(operation)));
   }
-  const live = { ...scope, active: true, declaredOperations };
+  let fencedOperations;
+  if (scope.fencedSourceOperations !== void 0) {
+    fencedOperations = /* @__PURE__ */ new Set();
+    for (const operation of scope.fencedSourceOperations) {
+      fencedOperations.add(normalizeToolName(stripMcp(operation)));
+    }
+  }
+  const live = {
+    ...scope,
+    active: true,
+    declaredOperations,
+    ...fencedOperations === void 0 ? {} : { fencedOperations }
+  };
   try {
     return await scopeStorage.run(live, run);
   } finally {
@@ -876,9 +891,25 @@ function currentMethodAllowance() {
 function methodAllowanceCovers(scope, call) {
   if (scope === void 0 || !scope.active) return false;
   if (call.plugin !== scope.plugin) return false;
-  if (call.vendorSpending === true) return false;
+  if (call.vendorActionSpending === true) return false;
   if (typeof call.sessionID !== "string" || call.sessionID !== scope.sessionID) return false;
   if (typeof call.agent !== "string" || call.agent !== scope.agent) return false;
+  if (call.vendorSpending === true) {
+    if (call.vendorClass !== "read" || call.vendorClassifierForced === true) return false;
+    if (scope.asked) {
+      if (scope.hasAccounts === true) {
+        if (scope.account === void 0 || call.account !== scope.account) return false;
+      } else if (scope.account !== void 0 && call.account !== scope.account) {
+        return false;
+      }
+      return true;
+    }
+    if (scope.fencedOperations === void 0) return false;
+    if (scope.account === void 0 || call.account !== scope.account) return false;
+    if (typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0 || scope.fencedOperations.size === 0) return false;
+    const normalizedVendor = normalizeToolName(stripMcp(call.vendorToolName));
+    return scope.declaredOperations.has(normalizedVendor) && scope.fencedOperations.has(normalizedVendor);
+  }
   if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass;
   if (call.vendorClass !== "read") return false;
   if (!call.vendorForced) return true;
@@ -1759,6 +1790,8 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         method: entry.name,
         methodClass: entry.item.class,
         asked: options?.asked === true,
+        ...options?.fencedSourceOperations === void 0 ? {} : { fencedSourceOperations: options.fencedSourceOperations },
+        hasAccounts: environment.manifest.accounts !== void 0,
         sessionID: call.sessionID,
         agent: call.agent,
         messageID: call.messageID,
@@ -2403,8 +2436,9 @@ function grantAct(environment, entry) {
 }
 function requiresExplicitConfirmation(environment, entry) {
   if (entry.item.effect === "ask" || entry.item.effect === "deny") return true;
-  const source = environment.manifest.sources.find((candidate) => candidate.method === entry.name);
-  return source !== void 0 && (source.cost.class === "metered" || source.cost.class === "billed");
+  return environment.manifest.sources.some(
+    (candidate) => candidate.method === entry.name && (candidate.cost.class === "metered" || candidate.cost.class === "billed")
+  );
 }
 function grantActions(environment) {
   const actions = {};
@@ -2430,7 +2464,102 @@ async function rulesOf(context, sessionID) {
   } catch {
     throw new RegisterError(refusal("PERMISSION_DENIED", `session '${sessionID}' names the agent '${info.agent}', which does not exist in this location`, "Use a session whose agent exists."));
   }
-  return { agent: info.agent, rules: [...agent.data.permissions, ...info.permissions ?? []] };
+  const sessionRules = [...info.permissions ?? []];
+  return { agent: info.agent, rules: [...agent.data.permissions, ...sessionRules], sessionRules };
+}
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+var RULE_WILDCARD = /[*?]/;
+var NUMERIC_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+function matchSourceForCall(manifest, methodName, input) {
+  const candidates = manifest.sources.filter((candidate) => candidate.method === methodName && (candidate.kind === "events" || candidate.kind === "snapshot"));
+  const matched = candidates.filter((candidate) => {
+    if (candidate.input === void 0) return true;
+    for (const [key, expected] of Object.entries(candidate.input)) {
+      if (!Object.hasOwn(input, key) || input[key] === void 0) return false;
+      try {
+        if (canonicalJson(input[key]) !== canonicalJson(expected)) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  });
+  return matched.length === 1 ? matched[0] : void 0;
+}
+function isFencedSourceSession(environment, source, account, sessionRules) {
+  if (sessionRules.length < 2) return false;
+  if (accountProblem(account) !== void 0) return false;
+  const first = sessionRules[0];
+  if (first.action !== "*" || first.resource !== "*" || first.effect !== "deny") return false;
+  const liveAccounts = environment.getAccounts?.() ?? environment.accounts;
+  const aliasSet = new Set(liveAccounts.map((profile) => profile.alias));
+  if (environment.manifest.accounts === void 0 && aliasSet.size === 0) aliasSet.add(DEFAULT_ALIAS);
+  if (!aliasSet.has(account)) return false;
+  const aliases = [...aliasSet];
+  const expectedAction = methodAction(environment.name, source.method);
+  const allowedOpKeys = /* @__PURE__ */ new Set();
+  for (const operation of source.operations ?? []) {
+    const rule = operationRule(source, operation, account, aliases);
+    if (!rule.ok) return false;
+    allowedOpKeys.add(`${rule.value.action}\0${rule.value.resource}`);
+  }
+  let sawMethodWildcard = false;
+  let sawMethodAccount = false;
+  let sawOpBound = false;
+  for (const rule of sessionRules.slice(1)) {
+    if (rule.effect !== "allow") return false;
+    if (RULE_WILDCARD.test(rule.action)) return false;
+    if (rule.action === expectedAction) {
+      if (rule.resource === "*") {
+        sawMethodWildcard = true;
+        continue;
+      }
+      if (rule.resource === `${account}:*` || rule.resource === account) {
+        sawMethodAccount = true;
+        continue;
+      }
+      return false;
+    }
+    if (rule.resource !== "*" && RULE_WILDCARD.test(rule.resource)) return false;
+    if (allowedOpKeys.has(`${rule.action}\0${rule.resource}`)) {
+      sawOpBound = true;
+      continue;
+    }
+    return false;
+  }
+  if (sawMethodWildcard && sawMethodAccount) return false;
+  return sawMethodWildcard && sawOpBound || sawMethodAccount;
+}
+function isConfiguredLimitValue(value) {
+  if (typeof value === "number") return Number.isFinite(value) && value > 0;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return false;
+    if (NUMERIC_STRING.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) && parsed > 0;
+    }
+    return true;
+  }
+  return false;
+}
+function missingUserDailyLimitFields(options, account, limit) {
+  const fields = limit.fields;
+  if (fields === void 0 || fields.length === 0) return [];
+  const accountsOpt = isPlainObject(options?.["accounts"]) ? options["accounts"] : void 0;
+  const acctOpt = accountsOpt !== void 0 && Object.hasOwn(accountsOpt, account) && isPlainObject(accountsOpt[account]) ? accountsOpt[account] : void 0;
+  const missing = [];
+  for (const field of fields) {
+    if (acctOpt !== void 0 && Object.hasOwn(acctOpt, field)) {
+      if (!isConfiguredLimitValue(acctOpt[field])) missing.push(field);
+      continue;
+    }
+    const hasTop = options !== void 0 && Object.hasOwn(options, field) && isConfiguredLimitValue(options[field]);
+    if (!hasTop) missing.push(field);
+  }
+  return missing;
 }
 async function verify(environment, wiring, request, entry, account, consumer) {
   const token = request["grant"];
@@ -2608,6 +2737,51 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
+    let fencedSourceOperations;
+    if (!mutating && !actionCommit && entry.item.commits === void 0 && entry.item.plans !== true && raw["grant"] === void 0) {
+      const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
+      if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
+        if (matchedSource.cost.class === "free") {
+          fresh = false;
+          readAllowedBy = "rule";
+        } else if (matchedSource.dailyLimit === void 0) {
+          throw new RegisterError(
+            refusal(
+              "PERMISSION_DENIED",
+              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`,
+              "Declare a dailyLimit beside cost on this source before enabling background reads."
+            )
+          );
+        } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
+          if (matchedSource.dailyLimit.fields === void 0 || matchedSource.dailyLimit.fields.length === 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires a user-configured daily limit before background reads run.`,
+                "Declare dailyLimit.fields and have the person configure those settings before enabling background reads."
+              )
+            );
+          }
+          const missing = missingUserDailyLimitFields(environment.options, prepared.account, matchedSource.dailyLimit);
+          if (missing.length > 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires ${missing.join(", ")} to be set by the person first.`,
+                `Set ${missing.join(", ")} in plugin settings for this account before enabling background reads.`
+              )
+            );
+          }
+          fresh = false;
+          fencedSourceOperations = (matchedSource.operations ?? []).map(String);
+          readAllowedBy = "rule";
+        } else {
+          fresh = false;
+          fencedSourceOperations = (matchedSource.operations ?? []).map(String);
+          readAllowedBy = "rule";
+        }
+      }
+    }
     if (!gated) {
       const source = { type: "tool", messageID, id: callID };
       const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
@@ -2659,7 +2833,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh }
+      { asked: fresh, ...fencedSourceOperations === void 0 ? {} : { fencedSourceOperations } }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -3031,15 +3205,16 @@ function buildModel(manifest, accounts, options) {
       else specific.set(action, row);
     }
   }
-  const spendOps = /* @__PURE__ */ new Set();
+  const actionSpendOps = /* @__PURE__ */ new Set();
   for (const action of manifest.actions) {
     if (!action.effects.includes("spend")) continue;
     const held = manifest.methods[action.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
+    for (const operation of held?.operations ?? []) actionSpendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
+  const sourceSpendOps = /* @__PURE__ */ new Set();
   for (const source of manifest.sources) {
     if (source.cost.class !== "metered" && source.cost.class !== "billed") continue;
-    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
+    for (const operation of source.operations ?? []) sourceSpendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action of manifest.actions) {
@@ -3054,9 +3229,9 @@ function buildModel(manifest, accounts, options) {
       }
     }
   }
-  const spendingFor = (item, toolName) => {
+  const matchesOps = (ops, item, toolName) => {
     const normalized2 = normalizeToolName(toolName);
-    return spendOps.has(normalized2) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation)))));
+    return ops.has(normalized2) || (item.operations ?? []).some((operation) => ops.has(normalizeToolName(stripMcp2(String(operation)))));
   };
   const classifyRow = (row, toolName, action) => {
     const normalized2 = normalizeToolName(toolName);
@@ -3065,6 +3240,8 @@ function buildModel(manifest, accounts, options) {
     const plans = actionPlans.get(normalized2) ?? [];
     const autoActionBacked = row.item.class !== "read" && plans.length > 0;
     const actionBacked = routed !== void 0 || autoActionBacked;
+    const actionSpending = matchesOps(actionSpendOps, row.item, toolName);
+    const sourceSpending = matchesOps(sourceSpendOps, row.item, toolName);
     return {
       row,
       toolName,
@@ -3072,7 +3249,8 @@ function buildModel(manifest, accounts, options) {
       explicitRoute: routed,
       actionBacked,
       plans,
-      spending: spendingFor(row.item, toolName)
+      spending: actionSpending || sourceSpending,
+      actionSpending
     };
   };
   const cache = /* @__PURE__ */ new Map();
@@ -3106,7 +3284,8 @@ function buildModel(manifest, accounts, options) {
         explicitRoute: void 0,
         actionBacked: false,
         plans: [],
-        spending: false
+        spending: false,
+        actionSpending: false
       };
       cache.set(action, result);
       return result;
@@ -3158,7 +3337,14 @@ function buildModel(manifest, accounts, options) {
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
       explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true;
     }
-    return { denied: false, forced, effectiveClass: cls, ...explicitAskOnly ? { explicitAskOnly: true } : {} };
+    const classifierForced = forcedOverride === true;
+    return {
+      denied: false,
+      forced,
+      effectiveClass: cls,
+      ...explicitAskOnly ? { explicitAskOnly: true } : {},
+      ...classifierForced ? { classifierForced: true } : {}
+    };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -3268,7 +3454,9 @@ async function installMcpGuard(context, manifest, accounts, options) {
       vendorClass: decision.effectiveClass,
       vendorForced: decision.forced,
       vendorExplicitAskOnly: decision.explicitAskOnly,
-      vendorSpending: matched.spending
+      vendorSpending: matched.spending,
+      vendorActionSpending: matched.actionSpending,
+      vendorClassifierForced: decision.classifierForced
     })) {
       event.effect = "allow";
       return;

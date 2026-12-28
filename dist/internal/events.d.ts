@@ -331,8 +331,8 @@ export interface SourceEvent {
 }
 /** The signed-in source account, with the organizations its provider reports (#44 item 2). */
 export type EventsOwner = Owner;
-/** Why an event is refused for good: instruction-shaped text from someone else, a secret, or not the owner's. */
-export declare const REFUSAL_REASONS: readonly ["instruction", "secret", "owner"];
+/** Why an event is refused for good: instruction-shaped text from someone else, a secret, not the owner's, or permanently unreadable. */
+export declare const REFUSAL_REASONS: readonly ["instruction", "secret", "owner", "unreadable"];
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 /** An event the source will never deliver. The consumer may advance its cursor past it. */
 export interface RefusedEvent {
@@ -341,12 +341,18 @@ export interface RefusedEvent {
     /** One line, at most 200 characters, never the event's content: the secret kinds, for example. */
     readonly detail?: string;
 }
-/** An event the source could not read this time. Any entry holds the consumer's cursor back. */
+/**
+ * An event the source could not read this time. By default any entry holds the consumer's cursor back.
+ * When `kept: true` is set, this page's cursor remembers the failed item and the source retries it by itself, so the
+ * consumer may advance its cursor when every entry in `failed` sets `kept: true`.
+ */
 export interface FailedEvent {
     readonly external_id: string;
     /** An error code (`RATE_LIMITED`, `UNAVAILABLE`, …). */
     readonly code: string;
     readonly retryAfterSec?: number;
+    /** True when the page's cursor remembers this failed item and retries it later on its own. */
+    readonly kept?: true;
 }
 /**
  * Why a source no longer stands behind something it listed (#27): `deleted`, the provider's copy is gone; `withheld`,
