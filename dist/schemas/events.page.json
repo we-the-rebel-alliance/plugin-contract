@@ -638,7 +638,8 @@
             "enum": [
               "instruction",
               "secret",
-              "owner"
+              "owner",
+              "unreadable"
             ]
           },
           "detail": {
@@ -672,6 +673,9 @@
           "retryAfterSec": {
             "type": "integer",
             "minimum": 0
+          },
+          "kept": {
+            "const": true
           }
         },
         "required": [

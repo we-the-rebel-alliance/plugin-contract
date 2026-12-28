@@ -71,6 +71,7 @@ export function resourcesFor(entry: MethodEntry, account: string): readonly stri
 export function callEffect(name: string, entry: MethodEntry, account: string, rules: readonly PermissionRule[]): PermissionRule["effect"] {
   const action = methodAction(name, entry.name)
   let effect = evaluate(rules, action, "*")
+  if (effect === "deny") return "deny"
   for (const resource of resourcesFor(entry, account)) {
     const found = evaluate(rules, action, resource)
     if (found === "deny") return "deny"

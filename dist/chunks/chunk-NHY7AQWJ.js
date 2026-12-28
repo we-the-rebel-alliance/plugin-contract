@@ -5,7 +5,7 @@ import {
 } from "./chunk-MHLCUBN5.js";
 import {
   checkManifest
-} from "./chunk-KA5TPQNZ.js";
+} from "./chunk-R4PCEOTV.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,

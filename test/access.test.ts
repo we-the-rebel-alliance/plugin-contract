@@ -476,6 +476,18 @@ describe("withRules", () => {
   })
 })
 
+describe("callEffect wildcard deny precedence", () => {
+  test("a deny on * wins over an ask on an operation resource", async () => {
+    const { callEffect } = await import("../src/register/assertions.ts")
+    const entry = { name: "send", item: { class: "send" as const, operations: ["mail.send"] } }
+    const rules: PermissionRule[] = [
+      { action: "demo.send", resource: "*", effect: "deny" },
+      { action: "demo.send", resource: "default:mail.send", effect: "ask" },
+    ]
+    assert.equal(callEffect("demo", entry as never, "default", rules), "deny")
+  })
+})
+
 
 describe("the package entries", () => {
   test("access and register are exported, and the old permission and tools-rpc entries are gone", () => {

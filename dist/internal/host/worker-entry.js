@@ -10218,7 +10218,7 @@ var init_cost = __esm({
       usd: number2().finite().positive().max(MAX_USD, { error: `must be at most ${MAX_USD} USD, the largest exact safe USD micro price` }).refine(positiveExactMicros, { error: "must convert exactly to a whole positive USD micro amount" }).meta({ multipleOf: USD_MICRO_USD }).describe(`Positive USD price per unit. ${USD_NUMBER_CONTRACT}`)
     }).describe("One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule.");
     UNSAFE_FIELD_NAMES = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
-    dailyLimitFieldName = string2().min(1).max(64).regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/, { error: "must be a plugin setting field name" }).refine((name) => !UNSAFE_FIELD_NAMES.has(name), { error: "must not be an unsafe object key" });
+    dailyLimitFieldName = string2().min(1).max(64).regex(/^(?!(?:constructor|prototype)$)[A-Za-z][A-Za-z0-9_.-]{0,63}$/, { error: "must be a safe plugin setting field name" }).refine((name) => !UNSAFE_FIELD_NAMES.has(name), { error: "must not be an unsafe object key" });
     dailyLimitSchema = union([
       strictObject({
         limit: number2().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -10340,7 +10340,7 @@ var init_events = __esm({
     AUDIENCES = ["dm", "group", "channel", "email", "public"];
     FACT_TYPES = ["commitment", "person.attribute", "meeting.attended"];
     SIGNAL_SEVERITIES = ["info", "watch", "act"];
-    REFUSAL_REASONS = ["instruction", "secret", "owner"];
+    REFUSAL_REASONS = ["instruction", "secret", "owner", "unreadable"];
     REMOVAL_REASONS = ["deleted", "withheld", "expired"];
     GAP_REASONS = ["expired", "window-truncated"];
     FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"].map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
@@ -10676,7 +10676,8 @@ var init_events = __esm({
             properties: {
               external_id: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.externalId },
               code: { type: "string", pattern: "^[A-Z][A-Z0-9_]*$" },
-              retryAfterSec: { type: "integer", minimum: 0 }
+              retryAfterSec: { type: "integer", minimum: 0 },
+              kept: { const: true }
             },
             required: ["external_id", "code"],
             additionalProperties: true
@@ -19678,6 +19679,7 @@ function resourcesFor(entry, account) {
 function callEffect(name, entry, account, rules) {
   const action2 = methodAction(name, entry.name);
   let effect = evaluate(rules, action2, "*");
+  if (effect === "deny") return "deny";
   for (const resource of resourcesFor(entry, account)) {
     const found = evaluate(rules, action2, resource);
     if (found === "deny") return "deny";
@@ -21975,8 +21977,9 @@ function grantAct(environment, entry) {
 }
 function requiresExplicitConfirmation(environment, entry) {
   if (entry.item.effect === "ask" || entry.item.effect === "deny") return true;
-  const source2 = environment.manifest.sources.find((candidate) => candidate.method === entry.name);
-  return source2 !== void 0 && (source2.cost.class === "metered" || source2.cost.class === "billed");
+  return environment.manifest.sources.some(
+    (candidate) => candidate.method === entry.name && (candidate.cost.class === "metered" || candidate.cost.class === "billed")
+  );
 }
 function grantActions(environment) {
   const actions = {};
@@ -22013,7 +22016,7 @@ function matchSourceForCall(manifest, methodName2, input) {
   const matched = candidates.filter((candidate) => {
     if (candidate.input === void 0) return true;
     for (const [key, expected] of Object.entries(candidate.input)) {
-      if (!Object.hasOwn(input, key)) return false;
+      if (!Object.hasOwn(input, key) || input[key] === void 0) return false;
       try {
         if (canonicalJson(input[key]) !== canonicalJson(expected)) return false;
       } catch {
@@ -22026,6 +22029,7 @@ function matchSourceForCall(manifest, methodName2, input) {
 }
 function isFencedSourceSession(environment, source2, account, sessionRules2) {
   if (sessionRules2.length < 2) return false;
+  if (accountProblem2(account) !== void 0) return false;
   const first = sessionRules2[0];
   if (first.action !== "*" || first.resource !== "*" || first.effect !== "deny") return false;
   const liveAccounts = environment.getAccounts?.() ?? environment.accounts;
@@ -22040,34 +22044,44 @@ function isFencedSourceSession(environment, source2, account, sessionRules2) {
     if (!rule.ok) return false;
     allowedOpKeys.add(`${rule.value.action}\0${rule.value.resource}`);
   }
-  let sawMethod = false;
-  let sawAccountBound = false;
+  let sawMethodWildcard = false;
+  let sawMethodAccount = false;
+  let sawOpBound = false;
   for (const rule of sessionRules2.slice(1)) {
     if (rule.effect !== "allow") return false;
-    if (rule.action.includes("*")) return false;
+    if (RULE_WILDCARD.test(rule.action)) return false;
     if (rule.action === expectedAction) {
       if (rule.resource === "*") {
-        sawMethod = true;
+        sawMethodWildcard = true;
         continue;
       }
       if (rule.resource === `${account}:*` || rule.resource === account) {
-        sawMethod = true;
-        sawAccountBound = true;
+        sawMethodAccount = true;
         continue;
       }
       return false;
     }
+    if (rule.resource !== "*" && RULE_WILDCARD.test(rule.resource)) return false;
     if (allowedOpKeys.has(`${rule.action}\0${rule.resource}`)) {
-      sawAccountBound = true;
+      sawOpBound = true;
       continue;
     }
     return false;
   }
-  return sawMethod && sawAccountBound;
+  if (sawMethodWildcard && sawMethodAccount) return false;
+  return sawMethodWildcard && sawOpBound || sawMethodAccount;
 }
 function isConfiguredLimitValue(value) {
   if (typeof value === "number") return Number.isFinite(value) && value > 0;
-  if (typeof value === "string") return value.trim().length > 0;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return false;
+    if (NUMERIC_STRING.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) && parsed > 0;
+    }
+    return true;
+  }
   return false;
 }
 function missingUserDailyLimitFields(options, account, limit) {
@@ -22262,7 +22276,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
-    if (!mutating && !actionCommit && entry.item.commits === void 0 && raw["grant"] === void 0) {
+    if (!mutating && !actionCommit && entry.item.commits === void 0 && entry.item.plans !== true && raw["grant"] === void 0) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
       if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
         if (matchedSource.cost.class === "free") {
@@ -22270,8 +22284,10 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
           readAllowedBy = "rule";
         } else if (matchedSource.dailyLimit === void 0) {
           throw new RegisterError(
-            declined(
-              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`
+            refusal(
+              "PERMISSION_DENIED",
+              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`,
+              "Declare a dailyLimit beside cost on this source before enabling background reads."
             )
           );
         } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
@@ -22430,7 +22446,7 @@ async function installRpc(context, environment, level, wiring, bus) {
     }
   };
 }
-var FAILED, plain16;
+var FAILED, plain16, RULE_WILDCARD, NUMERIC_STRING;
 var init_rpc = __esm({
   "src/register/rpc.ts"() {
     "use strict";
@@ -22468,6 +22484,8 @@ var init_rpc = __esm({
       additionalProperties: false
     };
     plain16 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    RULE_WILDCARD = /[*?]/;
+    NUMERIC_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
   }
 });
 

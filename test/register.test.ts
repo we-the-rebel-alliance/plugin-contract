@@ -735,6 +735,142 @@ describe("register: door 3", () => {
       assert.equal(h.pending().length, 1, "session missing account binding must still ask")
       h.releaseAsks()
       await pUnscoped
+
+      // Combining resource "*" with account-bound method rule (in either order) -> still asks.
+      for (const mixed of [
+        [
+          { action: "*", resource: "*", effect: "deny" as const },
+          { action: "demo.events_list", resource: "*", effect: "allow" as const },
+          { action: "demo.events_list", resource: "work:*", effect: "allow" as const },
+        ],
+        [
+          { action: "*", resource: "*", effect: "deny" as const },
+          { action: "demo.events_list", resource: "work:*", effect: "allow" as const },
+          { action: "demo.events_list", resource: "*", effect: "allow" as const },
+        ],
+      ]) {
+        h.sessions.get("s1")!.permissions = mixed
+        const askMixed = h.waitForAsk()
+        const pMixed = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
+        await askMixed
+        assert.equal(h.pending().length, 1, "combining resource * and account-bound method rule must still ask")
+        h.releaseAsks()
+        await pMixed
+      }
+
+      // Single-char '?' wildcard in action rule -> rejected as non-fenced (asks instead of bypassing).
+      h.sessions.get("s1")!.permissions = [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "demo.events_lis?", resource: "*", effect: "allow" },
+        { action: "demo.read", resource: "work:demo.messages.list", effect: "allow" },
+      ]
+      const askWild = h.waitForAsk()
+      const pWild = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
+      await askWild
+      assert.equal(h.pending().length, 1, "? wildcard in action rule must still ask")
+      h.releaseAsks()
+      await pWild
+    })
+
+    test("shared free+metered method still asks when non-fenced, rejects numeric string '0' overrides, and excludes '?' aliases and plans:true", async () => {
+      // Shared method with free source listed first and metered source listed second.
+      const mixed = value((m) => {
+        m.methods["events_list"].input = {
+          type: "object",
+          properties: { account: { type: "string" }, mode: { type: "string" } },
+          additionalProperties: true,
+        }
+        m.sources[0]!.input = { mode: "free" }
+        const paid = structuredClone(m.sources[0]!)
+        paid.id = "demo.paid"
+        paid.input = { mode: "paid" }
+        paid.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
+        m.sources.push(paid)
+      })
+      const hMixed = makeHarness({ holdAsks: true })
+      await hMixed.register(mixed, handlers({
+        events_list: handler({
+          description: "List events.",
+          input: { type: "object", properties: { mode: { type: "string" } }, required: ["mode"], additionalProperties: false },
+          run: async (input) => ({ mode: (input as { mode: string }).mode }),
+        }),
+      }))
+      hMixed.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const askPaid = hMixed.waitForAsk()
+      const pPaid = hMixed.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default", mode: "paid" } })
+      await askPaid
+      assert.equal(hMixed.pending().length, 1, "metered sibling listed after free source must still ask when non-fenced")
+      hMixed.releaseAsks()
+      await pPaid
+
+      // String numeric override "0" / "-1" on required dailyLimit field must refuse immediately.
+      const reqStr = value((m) => {
+        delete m.sources[0]!.input
+        m.options.properties.accounts.additionalProperties.properties.readsPerDay = { type: "string" }
+        m.sources[0]!.cost = { class: "billed", units: [{ per: "read", usd: 0.1 }] }
+        m.sources[0]!.dailyLimit = { required: true, unit: "read", fields: ["readsPerDay"] }
+      })
+      for (const badStr of ["0", "0.0", "-1", "  "]) {
+        const hStr = makeHarness({ holdAsks: true, options: { accounts: { default: { readsPerDay: badStr } } } })
+        await hStr.register(reqStr, handlers())
+        hStr.sessions.get("s1")!.permissions = [...fence(reqStr)]
+        await assert.rejects(hStr.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), (error: unknown) => {
+          assert.ok(error instanceof RpcDeclaredFailure)
+          assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+          assert.match(error.message, /readsPerDay/)
+          return true
+        })
+        assert.equal(hStr.pending().length, 0)
+      }
+
+      // Account alias containing '?' is rejected at setup, and a '?' wildcard in an op resource rule never qualifies as fenced.
+      const qAlias = value((m) => {
+        delete m.sources[0]!.input
+        m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
+        m.sources[0]!.dailyLimit = { limit: 60, unit: "post" }
+      })
+      const hBadAlias = makeHarness({ holdAsks: true, options: { accounts: { "w?rk": {} } } })
+      await assert.rejects(hBadAlias.register(qAlias, handlers()), /OPTIONS_INVALID/)
+
+      const hQ = makeHarness({ holdAsks: true, options: { accounts: { work: {} } } })
+      await hQ.register(qAlias, handlers())
+      hQ.sessions.get("s1")!.permissions = [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "demo.events_list", resource: "*", effect: "allow" },
+        { action: "demo.read", resource: "w?rk:demo.messages.list", effect: "allow" },
+      ]
+      const askQ = hQ.waitForAsk()
+      const pQ = hQ.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work" } })
+      await askQ
+      assert.equal(hQ.pending().length, 1, "? wildcard in op resource rule must never bypass ask")
+      hQ.releaseAsks()
+      await pQ
+
+      // plans: true source method with effect: ask must still ask in a fenced session.
+      const planSrc = value((m) => {
+        delete m.sources[0]!.input
+        m.methods["events_list"].plans = true
+        m.methods["events_list"].effect = "ask"
+        m.methods["commit_events"] = { class: "write", commits: "events_list", accounts: "optional" }
+        m.actions.push({
+          ...structuredClone(m.actions[0]!),
+          id: "demo.messages.events",
+          preview: "events_list",
+          commit: "commit_events",
+        })
+      })
+      const hPlan = makeHarness({ holdAsks: true })
+      await hPlan.register(planSrc, handlers({
+        events_list: handler({ description: "Plan events.", run: async () => ({ method: "commit_events" }) }),
+        commit_events: handler({ description: "Commit events.", run: async () => ({ ok: true }) }),
+      }))
+      hPlan.sessions.get("s1")!.permissions = [...fence(planSrc)]
+      const askPlan = hPlan.waitForAsk()
+      const pPlan = hPlan.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
+      await askPlan
+      assert.equal(hPlan.pending().length, 1, "plans: true method with effect: ask must still ask")
+      hPlan.releaseAsks()
+      await pPlan
     })
 
     test("dailyLimit schema accepts both valid forms and rejects invalid or unsafe shapes", () => {

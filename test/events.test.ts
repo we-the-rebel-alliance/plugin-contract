@@ -378,11 +378,14 @@ describe("the page result", () => {
 
   test("finds each way an addition breaks the contract", () => {
     expect(ok({ refused: [{ external_id: "item-1", reason: "secret" }] })).toEqual(["refused[0] is also among the result's events"])
-    expect(ok({ refused: [{ external_id: "x", reason: "spam" as never }] })).toEqual([expect.stringContaining("refused[0].reason must be one of instruction, secret, owner")])
+    expect(ok({ refused: [{ external_id: "x", reason: "spam" as never }] })).toEqual([expect.stringContaining("refused[0].reason must be one of instruction, secret, owner, unreadable")])
+    expect(ok({ refused: [{ external_id: "x", reason: "unreadable" }] })).toEqual([])
     expect(ok({ refused: [{ external_id: "x", reason: "secret", detail: "a\nb" }] })).toEqual([expect.stringContaining("detail")])
     expect(ok({ refused: [{ external_id: "x", reason: "secret" }, { external_id: "x", reason: "owner" }] })).toEqual(["the result's refused lists one event twice"])
     expect(ok({ failed: [{ external_id: "x", code: "rate limited" }] })).toEqual([expect.stringContaining("failed[0].code")])
     expect(ok({ failed: [{ external_id: "x", code: "RATE_LIMITED", retryAfterSec: 1.5 }] })).toEqual([expect.stringContaining("retryAfterSec")])
+    expect(ok({ failed: [{ external_id: "x", code: "UNAVAILABLE", kept: true }] })).toEqual([])
+    expect(ok({ failed: [{ external_id: "x", code: "UNAVAILABLE", kept: false as never }] })).toEqual([expect.stringContaining("failed[0].kept must be true when present")])
     expect(ok({ refused: [{ external_id: "x", reason: "owner" }], failed: [{ external_id: "x", code: "UNAVAILABLE" }] })).toEqual(["an event is both refused and failed"])
     expect(ok({ gap: { reason: "sync-token-expired" as never, since: "2026-10-01T00:00:00Z" } })).toEqual([expect.stringContaining("gap")])
     expect(ok({ gap: { reason: "expired", since: "2026-10-01" } })).toEqual([expect.stringContaining("gap")])

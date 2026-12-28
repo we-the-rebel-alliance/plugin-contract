@@ -754,7 +754,7 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 64,
-                          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+                          "pattern": "^(?!(?:constructor|prototype)$)[A-Za-z][A-Za-z0-9_.-]{0,63}$"
                         },
                         "uniqueItems": true
                       }
@@ -1240,7 +1240,7 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 64,
-                          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+                          "pattern": "^(?!(?:constructor|prototype)$)[A-Za-z][A-Za-z0-9_.-]{0,63}$"
                         },
                         "uniqueItems": true
                       }

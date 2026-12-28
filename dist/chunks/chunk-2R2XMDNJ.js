@@ -6,10 +6,10 @@ import {
   rulesFor,
   serverOf,
   toolAction
-} from "./chunk-RHJ7YSA4.js";
+} from "./chunk-NHY7AQWJ.js";
 import {
   findMethod
-} from "./chunk-KA5TPQNZ.js";
+} from "./chunk-R4PCEOTV.js";
 
 // src/access/fences.ts
 var DENY_ALL = { action: "*", resource: "*", effect: "deny" };

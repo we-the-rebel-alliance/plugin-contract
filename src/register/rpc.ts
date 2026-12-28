@@ -3,7 +3,7 @@
  */
 import { randomUUID } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
-import { isMutatingMethod, methodAction, operationRule, type AccessLevel, type PermissionRule } from "../access.ts"
+import { accountProblem, isMutatingMethod, methodAction, operationRule, type AccessLevel, type PermissionRule } from "../access.ts"
 import { DEFAULT_ALIAS, SHORTFALL_FIXES } from "../accounts.ts"
 import { busEvents } from "../bus.ts"
 import { verifyGrantProof, type GrantClaims, type GrantKeys, type GrantScope } from "../grant.ts"
@@ -152,8 +152,9 @@ function grantAct(environment: CallEnvironment, entry: MethodEntry): string {
 
 function requiresExplicitConfirmation(environment: CallEnvironment, entry: MethodEntry): boolean {
   if (entry.item.effect === "ask" || entry.item.effect === "deny") return true
-  const source = environment.manifest.sources.find((candidate) => candidate.method === entry.name)
-  return source !== undefined && (source.cost.class === "metered" || source.cost.class === "billed")
+  return environment.manifest.sources.some(
+    (candidate) => candidate.method === entry.name && (candidate.cost.class === "metered" || candidate.cost.class === "billed"),
+  )
 }
 
 function grantActions(environment: CallEnvironment): Readonly<Record<string, "required" | "optional">> {
@@ -203,12 +204,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+const RULE_WILDCARD = /[*?]/
+const NUMERIC_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+
 function matchSourceForCall(manifest: Manifest, methodName: string, input: Readonly<Record<string, unknown>>): SourceItem | undefined {
   const candidates = manifest.sources.filter((candidate) => candidate.method === methodName && (candidate.kind === "events" || candidate.kind === "snapshot"))
   const matched = candidates.filter((candidate) => {
     if (candidate.input === undefined) return true
     for (const [key, expected] of Object.entries(candidate.input)) {
-      if (!Object.hasOwn(input, key)) return false
+      if (!Object.hasOwn(input, key) || input[key] === undefined) return false
       try {
         if (canonicalJson(input[key]) !== canonicalJson(expected)) return false
       } catch {
@@ -227,6 +231,7 @@ function isFencedSourceSession(
   sessionRules: readonly PermissionRule[],
 ): boolean {
   if (sessionRules.length < 2) return false
+  if (accountProblem(account) !== undefined) return false
   const first = sessionRules[0]!
   if (first.action !== "*" || first.resource !== "*" || first.effect !== "deny") return false
   const liveAccounts = environment.getAccounts?.() ?? environment.accounts
@@ -241,35 +246,45 @@ function isFencedSourceSession(
     if (!rule.ok) return false
     allowedOpKeys.add(`${rule.value.action}\u0000${rule.value.resource}`)
   }
-  let sawMethod = false
-  let sawAccountBound = false
+  let sawMethodWildcard = false
+  let sawMethodAccount = false
+  let sawOpBound = false
   for (const rule of sessionRules.slice(1)) {
     if (rule.effect !== "allow") return false
-    if (rule.action.includes("*")) return false
+    if (RULE_WILDCARD.test(rule.action)) return false
     if (rule.action === expectedAction) {
       if (rule.resource === "*") {
-        sawMethod = true
+        sawMethodWildcard = true
         continue
       }
       if (rule.resource === `${account}:*` || rule.resource === account) {
-        sawMethod = true
-        sawAccountBound = true
+        sawMethodAccount = true
         continue
       }
       return false
     }
+    if (rule.resource !== "*" && RULE_WILDCARD.test(rule.resource)) return false
     if (allowedOpKeys.has(`${rule.action}\u0000${rule.resource}`)) {
-      sawAccountBound = true
+      sawOpBound = true
       continue
     }
     return false
   }
-  return sawMethod && sawAccountBound
+  if (sawMethodWildcard && sawMethodAccount) return false
+  return (sawMethodWildcard && sawOpBound) || sawMethodAccount
 }
 
 function isConfiguredLimitValue(value: unknown): boolean {
   if (typeof value === "number") return Number.isFinite(value) && value > 0
-  if (typeof value === "string") return value.trim().length > 0
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (trimmed.length === 0) return false
+    if (NUMERIC_STRING.test(trimmed)) {
+      const parsed = Number(trimmed)
+      return Number.isFinite(parsed) && parsed > 0
+    }
+    return true
+  }
   return false
 }
 
@@ -523,7 +538,7 @@ async function invoke(
     // Fenced background source reads (RPC session whose own rules deny `*` and allow only this method for this account):
     // free sources run without a fresh question; metered/billed sources run only when `dailyLimit` is declared (and any
     // required user fields are configured), and otherwise fail immediately instead of opening an unanswered 12h ask.
-    if (!mutating && !actionCommit && entry.item.commits === undefined && raw["grant"] === undefined) {
+    if (!mutating && !actionCommit && entry.item.commits === undefined && entry.item.plans !== true && raw["grant"] === undefined) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input)
       if (matchedSource !== undefined && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
         if (matchedSource.cost.class === "free") {
@@ -531,8 +546,10 @@ async function invoke(
           readAllowedBy = "rule"
         } else if (matchedSource.dailyLimit === undefined) {
           throw new RegisterError(
-            declined(
+            refusal(
+              "PERMISSION_DENIED",
               `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`,
+              "Declare a dailyLimit beside cost on this source before enabling background reads.",
             ),
           )
         } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {

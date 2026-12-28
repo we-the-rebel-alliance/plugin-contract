@@ -22,11 +22,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-LBEQPAK6.js";
+} from "./chunks/chunk-WUX6HZKS.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-O47KSQRZ.js";
+} from "./chunks/chunk-723JZLQG.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -39,19 +39,20 @@ import {
   verifyGrantProof
 } from "./chunks/chunk-ARUU5UGD.js";
 import "./chunks/chunk-FEEFWFVZ.js";
-import "./chunks/chunk-MBDHN4X7.js";
-import "./chunks/chunk-3HYG4P33.js";
+import "./chunks/chunk-3R6IDGJF.js";
+import "./chunks/chunk-YKYBAH5F.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-Y6RH44XT.js";
+} from "./chunks/chunk-5YUVJVRV.js";
 import "./chunks/chunk-TFKYFD57.js";
 import {
+  accountProblem,
   applyAccess,
   evaluate,
   operationRule,
   unguardedAgents
-} from "./chunks/chunk-I447SB7L.js";
+} from "./chunks/chunk-2R2XMDNJ.js";
 import {
   SHORTFALL_FIXES,
   accountsOf,
@@ -70,16 +71,16 @@ import {
   resolveAccount,
   serverOf,
   toolAction
-} from "./chunks/chunk-RHJ7YSA4.js";
+} from "./chunks/chunk-NHY7AQWJ.js";
 import {
   createEvent,
   createEventLog
 } from "./chunks/chunk-MHLCUBN5.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-KA5TPQNZ.js";
+} from "./chunks/chunk-R4PCEOTV.js";
 import "./chunks/chunk-4JLD3FVS.js";
-import "./chunks/chunk-O7XUJF4K.js";
+import "./chunks/chunk-GETY47YE.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
@@ -94,7 +95,7 @@ import {
   startTraceparent
 } from "./chunks/chunk-JDAFY3YL.js";
 import "./chunks/chunk-E5KJQ32R.js";
-import "./chunks/chunk-2CD446BI.js";
+import "./chunks/chunk-4BULQCSK.js";
 import {
   METHOD_CLASSES,
   hostInRange
@@ -152,6 +153,7 @@ function resourcesFor(entry, account) {
 function callEffect(name, entry, account, rules) {
   const action = methodAction(name, entry.name);
   let effect = evaluate(rules, action, "*");
+  if (effect === "deny") return "deny";
   for (const resource of resourcesFor(entry, account)) {
     const found = evaluate(rules, action, resource);
     if (found === "deny") return "deny";
@@ -2404,8 +2406,9 @@ function grantAct(environment, entry) {
 }
 function requiresExplicitConfirmation(environment, entry) {
   if (entry.item.effect === "ask" || entry.item.effect === "deny") return true;
-  const source = environment.manifest.sources.find((candidate) => candidate.method === entry.name);
-  return source !== void 0 && (source.cost.class === "metered" || source.cost.class === "billed");
+  return environment.manifest.sources.some(
+    (candidate) => candidate.method === entry.name && (candidate.cost.class === "metered" || candidate.cost.class === "billed")
+  );
 }
 function grantActions(environment) {
   const actions = {};
@@ -2437,12 +2440,14 @@ async function rulesOf(context, sessionID) {
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+var RULE_WILDCARD = /[*?]/;
+var NUMERIC_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 function matchSourceForCall(manifest, methodName, input) {
   const candidates = manifest.sources.filter((candidate) => candidate.method === methodName && (candidate.kind === "events" || candidate.kind === "snapshot"));
   const matched = candidates.filter((candidate) => {
     if (candidate.input === void 0) return true;
     for (const [key, expected] of Object.entries(candidate.input)) {
-      if (!Object.hasOwn(input, key)) return false;
+      if (!Object.hasOwn(input, key) || input[key] === void 0) return false;
       try {
         if (canonicalJson(input[key]) !== canonicalJson(expected)) return false;
       } catch {
@@ -2455,6 +2460,7 @@ function matchSourceForCall(manifest, methodName, input) {
 }
 function isFencedSourceSession(environment, source, account, sessionRules) {
   if (sessionRules.length < 2) return false;
+  if (accountProblem(account) !== void 0) return false;
   const first = sessionRules[0];
   if (first.action !== "*" || first.resource !== "*" || first.effect !== "deny") return false;
   const liveAccounts = environment.getAccounts?.() ?? environment.accounts;
@@ -2469,34 +2475,44 @@ function isFencedSourceSession(environment, source, account, sessionRules) {
     if (!rule.ok) return false;
     allowedOpKeys.add(`${rule.value.action}\0${rule.value.resource}`);
   }
-  let sawMethod = false;
-  let sawAccountBound = false;
+  let sawMethodWildcard = false;
+  let sawMethodAccount = false;
+  let sawOpBound = false;
   for (const rule of sessionRules.slice(1)) {
     if (rule.effect !== "allow") return false;
-    if (rule.action.includes("*")) return false;
+    if (RULE_WILDCARD.test(rule.action)) return false;
     if (rule.action === expectedAction) {
       if (rule.resource === "*") {
-        sawMethod = true;
+        sawMethodWildcard = true;
         continue;
       }
       if (rule.resource === `${account}:*` || rule.resource === account) {
-        sawMethod = true;
-        sawAccountBound = true;
+        sawMethodAccount = true;
         continue;
       }
       return false;
     }
+    if (rule.resource !== "*" && RULE_WILDCARD.test(rule.resource)) return false;
     if (allowedOpKeys.has(`${rule.action}\0${rule.resource}`)) {
-      sawAccountBound = true;
+      sawOpBound = true;
       continue;
     }
     return false;
   }
-  return sawMethod && sawAccountBound;
+  if (sawMethodWildcard && sawMethodAccount) return false;
+  return sawMethodWildcard && sawOpBound || sawMethodAccount;
 }
 function isConfiguredLimitValue(value) {
   if (typeof value === "number") return Number.isFinite(value) && value > 0;
-  if (typeof value === "string") return value.trim().length > 0;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return false;
+    if (NUMERIC_STRING.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) && parsed > 0;
+    }
+    return true;
+  }
   return false;
 }
 function missingUserDailyLimitFields(options, account, limit) {
@@ -2691,7 +2707,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
-    if (!mutating && !actionCommit && entry.item.commits === void 0 && raw["grant"] === void 0) {
+    if (!mutating && !actionCommit && entry.item.commits === void 0 && entry.item.plans !== true && raw["grant"] === void 0) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
       if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
         if (matchedSource.cost.class === "free") {
@@ -2699,8 +2715,10 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
           readAllowedBy = "rule";
         } else if (matchedSource.dailyLimit === void 0) {
           throw new RegisterError(
-            declined(
-              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`
+            refusal(
+              "PERMISSION_DENIED",
+              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`,
+              "Declare a dailyLimit beside cost on this source before enabling background reads."
             )
           );
         } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {

@@ -65,7 +65,7 @@ const dailyLimitFieldName = z
   .string()
   .min(1)
   .max(64)
-  .regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/, { error: "must be a plugin setting field name" })
+  .regex(/^(?!(?:constructor|prototype)$)[A-Za-z][A-Za-z0-9_.-]{0,63}$/, { error: "must be a safe plugin setting field name" })
   .refine((name) => !UNSAFE_FIELD_NAMES.has(name), { error: "must not be an unsafe object key" })
 
 /**
