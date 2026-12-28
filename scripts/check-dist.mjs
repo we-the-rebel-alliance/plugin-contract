@@ -84,6 +84,13 @@ function staticStringValue(root) {
   return vals.length === 1 ? vals[0] : undefined
 }
 
+function memberPropName(node) {
+  if (!node.property || typeof node.property !== "object") return undefined
+  if (!node.computed && node.property.type === "Identifier" && typeof node.property.name === "string") return node.property.name
+  if (node.computed) return staticStringValue(node.property)
+  return undefined
+}
+
 function isRequireCallee(node) {
   if (!node || typeof node !== "object") return false
   const stack = [node]
@@ -96,14 +103,24 @@ function isRequireCallee(node) {
       case "Identifier":
         if (cur.name === "require") return true
         break
-      case "MemberExpression":
-        if (cur.property && typeof cur.property === "object") {
-          if (!cur.computed && cur.property.type === "Identifier" && cur.property.name === "require") return true
-          if (cur.computed && staticStringValue(cur.property) === "require") return true
+      case "MemberExpression": {
+        const name = memberPropName(cur)
+        if (name === "require") return true
+        if ((name === "call" || name === "apply" || name === "bind") && cur.object && typeof cur.object === "object") {
+          stack.push(cur.object)
+        }
+        break
+      }
+      case "CallExpression":
+        if (cur.callee && cur.callee.type === "MemberExpression" && memberPropName(cur.callee) === "bind") {
+          stack.push(cur.callee)
         }
         break
       case "ChainExpression":
         if (cur.expression && typeof cur.expression === "object") stack.push(cur.expression)
+        break
+      case "AwaitExpression":
+        if (cur.argument && typeof cur.argument === "object") stack.push(cur.argument)
         break
       case "SequenceExpression":
         if (Array.isArray(cur.expressions) && cur.expressions.length > 0) {
@@ -120,11 +137,36 @@ function isRequireCallee(node) {
         if (cur.right && typeof cur.right === "object") stack.push(cur.right)
         break
       case "AssignmentExpression":
+        if (cur.operator !== "=" && cur.left && typeof cur.left === "object") stack.push(cur.left)
         if (cur.right && typeof cur.right === "object") stack.push(cur.right)
         break
     }
   }
   return false
+}
+
+/** Extract static specifier string(s) passed to a require-like call (handles call/apply/bind). */
+function requireCallSpecs(node) {
+  const out = []
+  const args = Array.isArray(node.arguments) ? node.arguments : []
+  const unwrapped = node.callee?.type === "ChainExpression" ? node.callee.expression : node.callee
+  const method = unwrapped?.type === "MemberExpression" ? memberPropName(unwrapped) : undefined
+  if (method === "call" || method === "bind") {
+    const spec = staticStringValue(args[1])
+    if (spec !== undefined) out.push(spec)
+    return out
+  }
+  if (method === "apply") {
+    const arr = args[1]
+    if (arr?.type === "ArrayExpression" && Array.isArray(arr.elements)) {
+      const spec = staticStringValue(arr.elements[0])
+      if (spec !== undefined) out.push(spec)
+    }
+    return out
+  }
+  const spec = staticStringValue(args[0])
+  if (spec !== undefined) out.push(spec)
+  return out
 }
 
 /** Extract real JS module specifiers via acorn so string literals inside bundled code (e.g. acorn itself) never false-match. */
@@ -140,8 +182,7 @@ function jsSpecifiers(text) {
       const spec = staticStringValue(node.source)
       if (spec !== undefined) found.push(spec)
     } else if ((node.type === "CallExpression" || node.type === "NewExpression") && isRequireCallee(node.callee)) {
-      const spec = staticStringValue(node.arguments?.[0])
-      if (spec !== undefined) found.push(spec)
+      for (const spec of requireCallSpecs(node)) found.push(spec)
     } else if (node.type === "TaggedTemplateExpression" && isRequireCallee(node.tag)) {
       const spec = staticStringValue(node.quasi)
       if (spec !== undefined) found.push(spec)

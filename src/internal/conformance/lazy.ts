@@ -141,6 +141,14 @@ function staticStringValue(root: unknown): string | undefined {
   return vals.length === 1 ? vals[0] : undefined
 }
 
+function memberPropName(node: AstNode): string | undefined {
+  const prop = node["property"] as AstNode | null | undefined
+  if (prop === null || typeof prop !== "object") return undefined
+  if (!node["computed"] && prop.type === "Identifier" && typeof prop["name"] === "string") return prop["name"]
+  if (node["computed"]) return staticStringValue(prop)
+  return undefined
+}
+
 function isRequireCallee(node: unknown): boolean {
   if (node === null || typeof node !== "object") return false
   const stack: AstNode[] = [node as AstNode]
@@ -154,16 +162,27 @@ function isRequireCallee(node: unknown): boolean {
         if (cur["name"] === "require") return true
         break
       case "MemberExpression": {
-        const prop = cur["property"] as AstNode | null | undefined
-        if (prop !== null && typeof prop === "object") {
-          if (!cur["computed"] && prop.type === "Identifier" && prop["name"] === "require") return true
-          if (cur["computed"] && staticStringValue(prop) === "require") return true
+        const name = memberPropName(cur)
+        if (name === "require") return true
+        if ((name === "call" || name === "apply" || name === "bind") && cur["object"] !== null && typeof cur["object"] === "object") {
+          stack.push(cur["object"] as AstNode)
         }
         break
       }
+      case "CallExpression":
+        if (cur["callee"] !== null && typeof cur["callee"] === "object") {
+          const inner = cur["callee"] as AstNode
+          if (inner.type === "MemberExpression" && memberPropName(inner) === "bind") stack.push(inner)
+        }
+        break
       case "ChainExpression":
         if (cur["expression"] !== null && typeof cur["expression"] === "object") {
           stack.push(cur["expression"] as AstNode)
+        }
+        break
+      case "AwaitExpression":
+        if (cur["argument"] !== null && typeof cur["argument"] === "object") {
+          stack.push(cur["argument"] as AstNode)
         }
         break
       case "SequenceExpression":
@@ -181,6 +200,9 @@ function isRequireCallee(node: unknown): boolean {
         if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"] as AstNode)
         break
       case "AssignmentExpression":
+        if (cur["operator"] !== "=" && cur["left"] !== null && typeof cur["left"] === "object") {
+          stack.push(cur["left"] as AstNode)
+        }
         if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"] as AstNode)
         break
     }

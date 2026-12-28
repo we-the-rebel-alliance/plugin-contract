@@ -24168,6 +24168,13 @@ function staticStringValue(root) {
   }
   return vals.length === 1 ? vals[0] : void 0;
 }
+function memberPropName(node) {
+  const prop = node["property"];
+  if (prop === null || typeof prop !== "object") return void 0;
+  if (!node["computed"] && prop.type === "Identifier" && typeof prop["name"] === "string") return prop["name"];
+  if (node["computed"]) return staticStringValue(prop);
+  return void 0;
+}
 function isRequireCallee(node) {
   if (node === null || typeof node !== "object") return false;
   const stack = [node];
@@ -24181,16 +24188,27 @@ function isRequireCallee(node) {
         if (cur["name"] === "require") return true;
         break;
       case "MemberExpression": {
-        const prop = cur["property"];
-        if (prop !== null && typeof prop === "object") {
-          if (!cur["computed"] && prop.type === "Identifier" && prop["name"] === "require") return true;
-          if (cur["computed"] && staticStringValue(prop) === "require") return true;
+        const name = memberPropName(cur);
+        if (name === "require") return true;
+        if ((name === "call" || name === "apply" || name === "bind") && cur["object"] !== null && typeof cur["object"] === "object") {
+          stack.push(cur["object"]);
         }
         break;
       }
+      case "CallExpression":
+        if (cur["callee"] !== null && typeof cur["callee"] === "object") {
+          const inner = cur["callee"];
+          if (inner.type === "MemberExpression" && memberPropName(inner) === "bind") stack.push(inner);
+        }
+        break;
       case "ChainExpression":
         if (cur["expression"] !== null && typeof cur["expression"] === "object") {
           stack.push(cur["expression"]);
+        }
+        break;
+      case "AwaitExpression":
+        if (cur["argument"] !== null && typeof cur["argument"] === "object") {
+          stack.push(cur["argument"]);
         }
         break;
       case "SequenceExpression":
@@ -24208,6 +24226,9 @@ function isRequireCallee(node) {
         if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"]);
         break;
       case "AssignmentExpression":
+        if (cur["operator"] !== "=" && cur["left"] !== null && typeof cur["left"] === "object") {
+          stack.push(cur["left"]);
+        }
         if (cur["right"] !== null && typeof cur["right"] === "object") stack.push(cur["right"]);
         break;
     }
