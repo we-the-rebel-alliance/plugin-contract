@@ -59,6 +59,44 @@ const priceSchema = z
   })
   .describe("One price unit: its name and exact positive USD price convertible to whole safe USD micros under the canonical IEEE-754 binary64 roundtrip decimal rule.")
 
+const UNSAFE_FIELD_NAMES = new Set(["__proto__", "constructor", "prototype"])
+
+const dailyLimitFieldName = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/, { error: "must be a plugin setting field name" })
+  .refine((name) => !UNSAFE_FIELD_NAMES.has(name), { error: "must not be an unsafe object key" })
+
+/**
+ * Per-account, per-UTC-day limit beside `cost`.
+ * Two forms: a configurable default (`{ limit, unit }`) or required user configuration
+ * (`{ required: true, unit, fields? }`).
+ */
+export const dailyLimitSchema = z
+  .union([
+    z
+      .strictObject({
+        limit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+        unit: z.string().regex(PRICE_PER, { error: "must be a lowercase word such as post, call, credit, or gib" }),
+      })
+      .describe("A configurable default daily limit per account and UTC day."),
+    z
+      .strictObject({
+        required: z.literal(true),
+        unit: z.string().regex(PRICE_PER, { error: "must be a lowercase word such as read, call, or gib" }),
+        fields: z
+          .array(dailyLimitFieldName)
+          .min(1)
+          .refine((fields) => new Set(fields).size === fields.length, "must not repeat a field name")
+          .meta({ uniqueItems: true })
+          .optional()
+          .describe("Plugin option field names the person must set before background reads run."),
+      })
+      .describe("No safe default: the person must configure the daily limit before background reads run."),
+  ])
+  .describe("Daily limit per account and UTC day beside cost: either a configurable default or required user configuration.")
+
 /** The published cost schema: the same conditional for the manifest and the audit report. */
 export const costSchema = z
   .discriminatedUnion("class", [

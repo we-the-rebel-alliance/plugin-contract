@@ -4,6 +4,16 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.8] - 2026-12-28
+
+- **Background reads of declared sources with daily limits (`manifest`, `register`):**
+  - Added optional `dailyLimit` (`SourceDailyLimit`) beside `cost` on `sources[]` with two forms: a configurable default (`{ limit, unit }`, per account and UTC day) or required user configuration (`{ required: true, unit, fields? }`).
+  - Over RPC in a fenced source session (whose **own** rules start with `{ action: "*", resource: "*", effect: "deny" }` and allow only the source's method and account-scoped operations for that exact account):
+    - A `free` source (`events` or `snapshot`) runs without a fresh question even when its method has `effect: "ask"` (e.g., `engineering`), leaving interactive/agent calls asking as before.
+    - A `metered` or `billed` source runs without a fresh question only when `dailyLimit` is declared (and, when `required: true` specifies `fields`, every required option field is configured for that account; an explicit account override such as `0` or `""` disables fallback to top-level options).
+    - Without a `dailyLimit` (or when required fields are unset), the fenced background read is refused immediately with `PERMISSION_DENIED` instead of opening an unanswered 12-hour question.
+  - Non-fenced sessions, agent calls, spending MCP tools, actions/commits, `effect: "deny"`, and wrong-account/multi-method sessions keep their existing checks unchanged.
+
 ## [0.0.0-beta.7] - 2026-12-28
 
 - **Whole `mcpOAuthConfig` block, unknown-field rejection, and parity test helper (`lazy`):**

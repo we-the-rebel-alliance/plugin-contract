@@ -3,12 +3,12 @@
  */
 import { randomUUID } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
-import { isMutatingMethod, methodAction, type AccessLevel } from "../access.ts"
-import { SHORTFALL_FIXES } from "../accounts.ts"
+import { isMutatingMethod, methodAction, operationRule, type AccessLevel, type PermissionRule } from "../access.ts"
+import { DEFAULT_ALIAS, SHORTFALL_FIXES } from "../accounts.ts"
 import { busEvents } from "../bus.ts"
 import { verifyGrantProof, type GrantClaims, type GrantKeys, type GrantScope } from "../grant.ts"
 import { confirmationRule } from "../execution.ts"
-import type { JsonSchema } from "../manifest.ts"
+import { canonicalJson, type JsonSchema, type Manifest, type SourceDailyLimit, type SourceItem } from "../manifest.ts"
 import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
 import { attachInputProblem, declined, inputProblemOf, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
@@ -172,7 +172,14 @@ export interface RulesContext {
   readonly agent: RpcContext["agent"]
 }
 
-export async function rulesOf(context: RulesContext, sessionID: string): Promise<{ readonly agent: string; readonly rules: readonly { readonly action: string; readonly resource: string; readonly effect: "allow" | "deny" | "ask" }[] }> {
+export interface ResolvedRules {
+  readonly agent: string
+  readonly rules: readonly PermissionRule[]
+  /** The session's own rules (without agent rules), used to verify a fenced background source session. */
+  readonly sessionRules: readonly PermissionRule[]
+}
+
+export async function rulesOf(context: RulesContext, sessionID: string): Promise<ResolvedRules> {
   let info: Awaited<ReturnType<RpcContext["session"]["get"]>>
   try {
     info = await context.session.get({ sessionID })
@@ -188,7 +195,105 @@ export async function rulesOf(context: RulesContext, sessionID: string): Promise
   } catch {
     throw new RegisterError(refusal("PERMISSION_DENIED", `session '${sessionID}' names the agent '${info.agent}', which does not exist in this location`, "Use a session whose agent exists."))
   }
-  return { agent: info.agent, rules: [...agent.data.permissions, ...(info.permissions ?? [])] }
+  const sessionRules = [...(info.permissions ?? [])]
+  return { agent: info.agent, rules: [...agent.data.permissions, ...sessionRules], sessionRules }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function matchSourceForCall(manifest: Manifest, methodName: string, input: Readonly<Record<string, unknown>>): SourceItem | undefined {
+  const candidates = manifest.sources.filter((candidate) => candidate.method === methodName && (candidate.kind === "events" || candidate.kind === "snapshot"))
+  const matched = candidates.filter((candidate) => {
+    if (candidate.input === undefined) return true
+    for (const [key, expected] of Object.entries(candidate.input)) {
+      if (!Object.hasOwn(input, key)) return false
+      try {
+        if (canonicalJson(input[key]) !== canonicalJson(expected)) return false
+      } catch {
+        return false
+      }
+    }
+    return true
+  })
+  return matched.length === 1 ? matched[0] : undefined
+}
+
+function isFencedSourceSession(
+  environment: CallEnvironment,
+  source: SourceItem,
+  account: string,
+  sessionRules: readonly PermissionRule[],
+): boolean {
+  if (sessionRules.length < 2) return false
+  const first = sessionRules[0]!
+  if (first.action !== "*" || first.resource !== "*" || first.effect !== "deny") return false
+  const liveAccounts = environment.getAccounts?.() ?? environment.accounts
+  const aliasSet = new Set<string>(liveAccounts.map((profile) => profile.alias))
+  if (environment.manifest.accounts === undefined && aliasSet.size === 0) aliasSet.add(DEFAULT_ALIAS)
+  if (!aliasSet.has(account)) return false
+  const aliases = [...aliasSet]
+  const expectedAction = methodAction(environment.name, source.method)
+  const allowedOpKeys = new Set<string>()
+  for (const operation of source.operations ?? []) {
+    const rule = operationRule(source, operation, account, aliases)
+    if (!rule.ok) return false
+    allowedOpKeys.add(`${rule.value.action}\u0000${rule.value.resource}`)
+  }
+  let sawMethod = false
+  let sawAccountBound = false
+  for (const rule of sessionRules.slice(1)) {
+    if (rule.effect !== "allow") return false
+    if (rule.action.includes("*")) return false
+    if (rule.action === expectedAction) {
+      if (rule.resource === "*") {
+        sawMethod = true
+        continue
+      }
+      if (rule.resource === `${account}:*` || rule.resource === account) {
+        sawMethod = true
+        sawAccountBound = true
+        continue
+      }
+      return false
+    }
+    if (allowedOpKeys.has(`${rule.action}\u0000${rule.resource}`)) {
+      sawAccountBound = true
+      continue
+    }
+    return false
+  }
+  return sawMethod && sawAccountBound
+}
+
+function isConfiguredLimitValue(value: unknown): boolean {
+  if (typeof value === "number") return Number.isFinite(value) && value > 0
+  if (typeof value === "string") return value.trim().length > 0
+  return false
+}
+
+function missingUserDailyLimitFields(
+  options: Readonly<Record<string, unknown>> | undefined,
+  account: string,
+  limit: Extract<SourceDailyLimit, { readonly required: true }>,
+): readonly string[] {
+  const fields = limit.fields
+  if (fields === undefined || fields.length === 0) return []
+  const accountsOpt = isPlainObject(options?.["accounts"]) ? options!["accounts"] : undefined
+  const acctOpt = accountsOpt !== undefined && Object.hasOwn(accountsOpt, account) && isPlainObject(accountsOpt[account])
+    ? (accountsOpt[account] as Record<string, unknown>)
+    : undefined
+  const missing: string[] = []
+  for (const field of fields) {
+    if (acctOpt !== undefined && Object.hasOwn(acctOpt, field)) {
+      if (!isConfiguredLimitValue(acctOpt[field])) missing.push(field)
+      continue
+    }
+    const hasTop = options !== undefined && Object.hasOwn(options, field) && isConfiguredLimitValue(options[field])
+    if (!hasTop) missing.push(field)
+  }
+  return missing
 }
 
 interface Verified {
@@ -415,6 +520,40 @@ async function invoke(
       fresh = effectAsk
     }
     if (prepared === undefined) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."))
+    // Fenced background source reads (RPC session whose own rules deny `*` and allow only this method for this account):
+    // free sources run without a fresh question; metered/billed sources run only when `dailyLimit` is declared (and any
+    // required user fields are configured), and otherwise fail immediately instead of opening an unanswered 12h ask.
+    if (!mutating && !actionCommit && entry.item.commits === undefined && raw["grant"] === undefined && entry.item.effect !== "deny") {
+      const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input)
+      if (matchedSource !== undefined && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
+        if (matchedSource.cost.class === "free") {
+          fresh = false
+          readAllowedBy = "rule"
+        } else if (matchedSource.dailyLimit === undefined) {
+          throw new RegisterError(
+            declined(
+              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`,
+            ),
+          )
+        } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
+          const missing = missingUserDailyLimitFields(environment.options, prepared.account, matchedSource.dailyLimit)
+          if (missing.length > 0) {
+            throw new RegisterError(
+              refusal(
+                "PERMISSION_DENIED",
+                `Background read refused because ${matchedSource.id} requires ${missing.join(", ")} to be set by the person first.`,
+                `Set ${missing.join(", ")} in plugin settings for this account before enabling background reads.`,
+              ),
+            )
+          }
+          fresh = false
+          readAllowedBy = "rule"
+        } else {
+          fresh = false
+          readAllowedBy = "rule"
+        }
+      }
+    }
     if (!gated) {
       const source = { type: "tool" as const, messageID, id: callID }
       const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account))

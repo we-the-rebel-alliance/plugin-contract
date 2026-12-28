@@ -535,6 +535,211 @@ describe("register: door 3", () => {
       assert.equal(ran, false, "the handler never ran")
       assert.equal(h.assertions.length, 0, "the plugin's deny is checked before the session gate")
     })
+
+    test("free source with effect: ask runs in fenced session without asking, while non-fenced RPC still asks", async () => {
+      const own = value((m) => {
+        m.methods["events_list"].effect = "ask"
+      })
+      const h = makeHarness({ holdAsks: true })
+      await h.register(own, handlers())
+      // Fenced session: runs without a forced fresh ask.
+      h.sessions.get("s1")!.permissions = [...fence(own)]
+      assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), { account: "default", cursor: null })
+      assert.equal(h.pending().length, 0, "free source in fenced session opens no question")
+      // Non-fenced session: still forces a fresh ask.
+      h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const pending = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      assert.equal(h.pending().length, 1, "non-fenced RPC call to effect: ask read must still ask")
+      await h.answer(h.pending()[0]!.id, "once")
+      await pending
+    })
+
+    test("metered source without dailyLimit is refused immediately in fenced session (0 asks), while non-fenced still asks", async () => {
+      const own = value((m) => {
+        m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
+      })
+      const h = makeHarness({ holdAsks: true })
+      await h.register(own, handlers())
+      h.sessions.get("s1")!.permissions = [...fence(own)]
+      await assert.rejects(h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        assert.match(error.message, /daily limit/i)
+        return true
+      })
+      assert.equal(h.pending().length, 0, "unbounded metered source in fenced session must never open a 12h question")
+
+      // Non-fenced session still asks interactively as before.
+      h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const pending = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      assert.equal(h.pending().length, 1, "non-fenced metered read must still ask")
+      await h.answer(h.pending()[0]!.id, "once")
+      await pending
+    })
+
+    test("metered/billed source with default dailyLimit runs in fenced session without asking (events and snapshot)", async () => {
+      const own = value((m) => {
+        m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
+        m.sources[0]!.dailyLimit = { limit: 60, unit: "post" }
+      })
+      const h = makeHarness({ holdAsks: true })
+      await h.register(own, handlers())
+      h.sessions.get("s1")!.permissions = [...fence(own)]
+      assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), { account: "default", cursor: null })
+      assert.equal(h.pending().length, 0)
+
+      // Snapshot billed source with dailyLimit (like bigquery.saved).
+      const snap = value((m) => {
+        m.methods["snap_read"] = { class: "read", accounts: "optional", operations: ["demo.snap.read"] }
+        m.sources.push({
+          id: "demo.snap",
+          kind: "snapshot",
+          category: "database",
+          private: true,
+          operations: ["demo.snap.read"],
+          method: "snap_read",
+          output: { type: "object", additionalProperties: true },
+          cost: { class: "billed", units: [{ per: "gib", usd: 0.00625 }] },
+          dailyLimit: { limit: 16, unit: "gib" },
+        })
+      })
+      const h2 = makeHarness({ holdAsks: true })
+      await h2.register(snap, handlers({ snap_read: handler({ description: "Snapshot.", output: { type: "object", additionalProperties: true }, run: async () => ({ rows: 1 }) }) }))
+      const snapFence = sessionRules(snap.sources[1]!, { source: "demo.snap", account: "default" }, ["default"])
+      assert.equal(snapFence.ok, true)
+      h2.sessions.get("s1")!.permissions = snapFence.ok ? [...snapFence.value] : []
+      assert.deepEqual(await h2.rpc.call("demo", "snap_read", { sessionID: "s1", input: { account: "default" } }), { rows: 1 })
+      assert.equal(h2.pending().length, 0)
+    })
+
+    test("required user dailyLimit refuses immediately when missing or overridden to 0, and runs once set", async () => {
+      const own = value((m) => {
+        m.sources[0]!.cost = { class: "billed", units: [{ per: "read", usd: 0.1 }] }
+        m.sources[0]!.dailyLimit = { required: true, unit: "read", fields: ["readsPerDay", "maxWarehouseSize"] }
+      })
+      const hMissing = makeHarness({ holdAsks: true, options: { readsPerDay: 5 } })
+      await hMissing.register(own, handlers())
+      hMissing.sessions.get("s1")!.permissions = [...fence(own)]
+      await assert.rejects(hMissing.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        assert.match(error.message, /maxWarehouseSize/)
+        return true
+      })
+      assert.equal(hMissing.pending().length, 0)
+
+      // Account-level override to 0 blocks even when top-level default is set.
+      const hOverride = makeHarness({ holdAsks: true, options: { readsPerDay: 5, maxWarehouseSize: "2X-Small", accounts: { default: { readsPerDay: 0 } } } })
+      await hOverride.register(own, handlers())
+      hOverride.sessions.get("s1")!.permissions = [...fence(own)]
+      await assert.rejects(hOverride.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        assert.match(error.message, /readsPerDay/)
+        return true
+      })
+      assert.equal(hOverride.pending().length, 0)
+
+      // Configured on the account: runs without asking.
+      const hOk = makeHarness({ holdAsks: true, options: { accounts: { default: { readsPerDay: 5, maxWarehouseSize: "2X-Small" } } } })
+      await hOk.register(own, handlers())
+      hOk.sessions.get("s1")!.permissions = [...fence(own)]
+      assert.deepEqual(await hOk.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), { account: "default", cursor: null })
+      assert.equal(hOk.pending().length, 0)
+    })
+
+    test("shared method matches source.input, and wrong-account/extra-method/unscoped sessions still ask", async () => {
+      const own = value((m) => {
+        m.methods["events_list"].input = {
+          type: "object",
+          properties: { account: { type: "string" }, source: { type: "string" } },
+          additionalProperties: true,
+        }
+        m.sources[0]!.input = { source: "mentions" }
+        m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
+        m.sources[0]!.dailyLimit = { limit: 60, unit: "post" }
+        m.sources.push({
+          ...structuredClone(m.sources[0]!),
+          id: "demo.unbounded",
+          input: { source: "unbounded" },
+        })
+        delete m.sources[1]!.dailyLimit
+      })
+      const h = makeHarness({ holdAsks: true, accounts: ["default", "work"] })
+      await h.register(own, handlers({
+        events_list: handler({
+          description: "List events.",
+          input: { type: "object", properties: { source: { type: "string" } }, required: ["source"], additionalProperties: false },
+          run: async (input) => ({ source: (input as { source: string }).source }),
+        }),
+      }))
+      const mentionsFence = sessionRules(own.sources[0]!, { source: "demo.messages", account: "work" }, ["default", "work"])
+      assert.equal(mentionsFence.ok, true)
+      h.sessions.get("s1")!.permissions = mentionsFence.ok ? [...mentionsFence.value] : []
+      assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } }), { source: "mentions" })
+      assert.equal(h.pending().length, 0)
+
+      // Unbounded sibling source on the same method is refused immediately.
+      await assert.rejects(h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "unbounded" } }), (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        assert.match(error.message, /demo\.unbounded/)
+        return true
+      })
+      assert.equal(h.pending().length, 0)
+
+      // Extra method in session rules -> NOT a fenced single-method session -> still asks.
+      h.sessions.get("s1")!.permissions = [
+        ...(mentionsFence.ok ? mentionsFence.value : []),
+        { action: "demo.other_method", resource: "*", effect: "allow" },
+      ]
+      const pExtra = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      assert.equal(h.pending().length, 1, "session allowing extra method must still ask")
+      await h.answer(h.pending()[0]!.id, "once")
+      await pExtra
+
+      // Unscoped method rule without account-bound op rule -> still asks.
+      h.sessions.get("s1")!.permissions = [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "demo.events_list", resource: "*", effect: "allow" },
+      ]
+      const pUnscoped = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      assert.equal(h.pending().length, 1, "session missing account binding must still ask")
+      await h.answer(h.pending()[0]!.id, "once")
+      await pUnscoped
+    })
+
+    test("dailyLimit schema accepts both valid forms and rejects invalid or unsafe shapes", () => {
+      const okDefault = value((m) => {
+        m.sources[0]!.dailyLimit = { limit: 60, unit: "post" }
+      })
+      assert.equal(checkManifest(okDefault).ok, true)
+
+      const okRequired = value((m) => {
+        m.sources[0]!.dailyLimit = { required: true, unit: "read", fields: ["readsPerDay", "maxWarehouseSize"] }
+      })
+      assert.equal(checkManifest(okRequired).ok, true)
+
+      for (const bad of [
+        { limit: 0, unit: "post" },
+        { limit: -5, unit: "post" },
+        { limit: 1.5, unit: "post" },
+        { limit: 60, unit: "POST" },
+        { limit: 60, unit: "post", extra: true },
+        { required: false, unit: "read" },
+        { required: true, unit: "read", fields: ["__proto__"] },
+        { required: true, unit: "read", fields: ["a", "a"] },
+      ]) {
+        const broken = value((m) => {
+          ;(m.sources[0] as unknown as Record<string, unknown>)["dailyLimit"] = bad
+        })
+        assert.equal(checkManifest(broken).ok, false, `expected dailyLimit ${JSON.stringify(bad)} to be rejected`)
+      }
+    })
   })
 
   test("read-only refuses a non-read over RPC even with a valid grant", async () => {

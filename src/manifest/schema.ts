@@ -13,7 +13,7 @@ import { dirname, join } from "node:path"
 import { ERROR_CODES, EVENT_KINDS, FACT_TYPES, isEventKindIn } from "../internal/events.ts"
 import { inlineOutputSchema, isExtensionOutput, isOutputName } from "../outputs.ts"
 import type { Checked, Validator } from "../internal/checked.ts"
-import { costSchema } from "../internal/cost.ts"
+import { costSchema, dailyLimitSchema } from "../internal/cost.ts"
 import { paramSchemaProblems } from "../internal/param-schema.ts"
 import { surrogateProblem } from "../grant/text.ts"
 import { canonicalJson, manifestHash } from "./canonical.ts"
@@ -382,6 +382,7 @@ const sourceBase = {
   signals: z.array(z.enum(SOURCE_SIGNALS)).min(1).optional(),
   private: z.boolean(),
   cost,
+  dailyLimit: dailyLimitSchema.optional(),
   maxBytes: z.number().int().positive().max(MAX_BYTES_LIMIT, { error: `must be at most ${MAX_BYTES_LIMIT} (1 MB)` }).optional(),
   details: z.array(detail).min(1).optional(),
   facts: z.array(z.enum(FACT_TYPES)).min(1).optional(),
