@@ -10,10 +10,9 @@ as it applies before 1.0: while `0.x`, a minor release may break, so plugins and
 
 - **Conformance (`conformance`):**
   - `T1.grant-alias` (`grantAliasCandidates` in `src/internal/conformance/host.ts`) now marks operations belonging to `metered`/`billed` sources or `spend` action commits as `asks: true`, matching `mcp-guard.ts`, so metered MCP sources without explicit `effect: "ask"` report an unproven warning instead of failing `T1.grant-alias` when no synthetic fixture approves the ask.
-- **Credentials (`credentials`):**
-  - Added `"RATE_LIMITED"` to `ResourceTokenCode` (and `ConnectorTokenCode`). HTTP `429`, bridge `ok: false` `code: "RATE_LIMITED"`, and thrown `status: 429` / `code: "rate_limited"` / `code: "overloaded"` now map to `RATE_LIMITED` instead of `UNAVAILABLE` or `NEEDS_SIGN_IN` across both `resourceToken` and `connectorToken`.
-- **Grants (`register`):**
-  - `src/register/rpc.ts` now passes `asked: fresh || granted` to `execute(...)` so verified grant-authorized calls pass inner `sourceSpending` read checks on the same authorized account.
+- **Credentials (`credentials`, `service`):**
+  - Added `"RATE_LIMITED"` to `ResourceTokenCode` (and `ConnectorTokenCode`, `ServiceTicketCode`). HTTP `429`, structured bridge `ok: false` `code: "RATE_LIMITED"` (or `rate_limited`, `overloaded`, `status: 429`), and thrown `status: 429` / `code: "rate_limited"` / `code: "overloaded"` now map to `RATE_LIMITED` instead of `UNAVAILABLE`, `PERMISSION_DENIED`, or `NEEDS_SIGN_IN` across `resourceToken`, `connectorToken`, and `serviceTicket`.
+  - Tightened `classifyConnectorError` so explicit `status`, `code`, and `CODE:` prefixes take precedence over message heuristics and arbitrary thrown bridge error text is never echoed.
 
 ## [0.0.0-beta.9] - 2026-12-28
 

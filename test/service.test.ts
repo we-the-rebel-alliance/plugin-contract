@@ -270,6 +270,7 @@ describe("serviceTicket", () => {
         [401, "NEEDS_SIGN_IN"],
         [403, "PERMISSION_DENIED"],
         [404, "PERMISSION_DENIED"],
+        [429, "RATE_LIMITED"],
         [501, "HOST_UNTESTED"],
         [502, "UNAVAILABLE"],
       ] as const) {
@@ -279,6 +280,22 @@ describe("serviceTicket", () => {
         assert.equal(refused.ok, false)
         if (!refused.ok) assert.equal(refused.code, expected)
       }
+      const store = globalThis as unknown as Record<symbol, unknown>
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "RATE_LIMITED", what: "too many tickets" }),
+      }
+      const rateLimited = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(rateLimited.ok, false)
+      if (!rateLimited.ok) {
+        assert.equal(rateLimited.code, "RATE_LIMITED")
+        assert.equal(rateLimited.next, "Wait briefly, then try again.")
+      }
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "overloaded", status: 429 }),
+      }
+      const overloaded = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(overloaded.ok, false)
+      if (!overloaded.ok) assert.equal(overloaded.code, "RATE_LIMITED")
       status = 200
       body = { ticket: "st_unscoped", service: "messaging", name: "assistant", agent: "agt_agent_1" }
       const unconfirmed = await serviceTicket({ ...REQUEST, project: "prj_team_1" }, { endpoint, env: {} })

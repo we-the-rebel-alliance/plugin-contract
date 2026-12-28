@@ -1454,14 +1454,79 @@ describe("connectorToken(kind)", () => {
         }
         const rtStructured = await resourceToken("models", { manifest: withAudiences(["models"]) })
         assert.equal(rtStructured.ok, false)
-        if (!rtStructured.ok) assertEqualsCode(rtStructured.code, "RATE_LIMITED")
+        if (!rtStructured.ok) {
+          assertEqualsCode(rtStructured.code, "RATE_LIMITED")
+          assert.equal(rtStructured.next, "Wait briefly, then try again.")
+        }
 
         store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
           connectorToken: async () => payload,
         }
         const ctStructured = await connectorToken("svc")
         assert.equal(ctStructured.ok, false)
-        if (!ctStructured.ok) assertEqualsCode(ctStructured.code, "RATE_LIMITED")
+        if (!ctStructured.ok) {
+          assertEqualsCode(ctStructured.code, "RATE_LIMITED")
+          assert.equal(ctStructured.next, "Wait briefly, then try again.")
+        }
+      }
+
+      // Preserve safe explicit `next` on structured rate_limited/RATE_LIMITED responses.
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        resourceToken: async () => ({ ok: false, code: "rate_limited", what: "busy", next: "Retry in 5s." }),
+      }
+      const rtNext = await resourceToken("models", { manifest: withAudiences(["models"]) })
+      assert.equal(rtNext.ok, false)
+      if (!rtNext.ok) {
+        assertEqualsCode(rtNext.code, "RATE_LIMITED")
+        assert.equal(rtNext.next, "Retry in 5s.")
+      }
+
+      // HTTP 429 does not echo arbitrary body text (even unrecognized strings).
+      const noisy429Fetch = (async () => new Response(JSON.stringify({ message: "rawsecret_http429_abcdef" }), { status: 429, headers: { "content-type": "application/json" } })) as typeof fetch
+      const rtNoisy429 = await resourceToken("models", { manifest: withAudiences(["models"]), endpoint: "http://127.0.0.1:9/resource-token", fetch: noisy429Fetch })
+      assert.equal(rtNoisy429.ok, false)
+      if (!rtNoisy429.ok) {
+        assertEqualsCode(rtNoisy429.code, "RATE_LIMITED")
+        assert.equal(rtNoisy429.message.includes("rawsecret_http429_abcdef"), false)
+      }
+      const ctNoisy429 = await connectorToken("svc", { endpoint: "http://127.0.0.1:9/connector-token", fetch: noisy429Fetch })
+      assert.equal(ctNoisy429.ok, false)
+      if (!ctNoisy429.ok) {
+        assertEqualsCode(ctNoisy429.code, "RATE_LIMITED")
+        assert.equal(ctNoisy429.message.includes("rawsecret_http429_abcdef"), false)
+      }
+
+      // Explicit status/code/prefix wins over message heuristics, and thrown connector errors never echo raw text.
+      for (const [thrown, expected] of [
+        [Object.assign(new Error("upstream overloaded"), { status: 403 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("upstream overloaded"), { status: 500 }), "UNAVAILABLE"],
+        [new Error("PERMISSION_DENIED: retry limit 429"), "PERMISSION_DENIED"],
+        [new Error("INPUT_INVALID: overloaded field"), "INPUT_INVALID"],
+        [new Error("request 429-abc failed rawsecret_abcdef123456"), "NEEDS_SIGN_IN"],
+      ] as const) {
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => {
+            throw thrown
+          },
+        }
+        const ctErr = await connectorToken("svc")
+        assert.equal(ctErr.ok, false)
+        if (!ctErr.ok) {
+          assertEqualsCode(ctErr.code, expected)
+          assert.equal(ctErr.message.includes("rawsecret_abcdef123456"), false)
+          assert.equal(ctErr.message.includes("upstream overloaded"), false)
+        }
+      }
+
+      // Structured ok: false with unknown code preserves status classification and `what` detail.
+      store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+        connectorToken: async () => ({ ok: false, code: "FORBIDDEN", status: 403, what: "workspace denied" }),
+      }
+      const ctForbidden = await connectorToken("svc")
+      assert.equal(ctForbidden.ok, false)
+      if (!ctForbidden.ok) {
+        assertEqualsCode(ctForbidden.code, "PERMISSION_DENIED")
+        assert.match(ctForbidden.message, /workspace denied/)
       }
     } finally {
       clearGlobalBridges()

@@ -5,7 +5,7 @@ import {
   SERVICE_TICKET_URL_ENV,
   createServiceTicketAccessor,
   serviceTicket
-} from "./chunks/chunk-J4Y2JVOX.js";
+} from "./chunks/chunk-OKPMVLNP.js";
 import "./chunks/chunk-ALI2RBX3.js";
 import {
   SERVICE_CAPABILITIES,

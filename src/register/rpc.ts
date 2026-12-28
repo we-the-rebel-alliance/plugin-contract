@@ -648,7 +648,7 @@ async function invoke(
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh || granted, ...(fencedSourceOperations === undefined ? {} : { fencedSourceOperations }) },
+      { asked: fresh, ...(fencedSourceOperations === undefined ? {} : { fencedSourceOperations }) },
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true

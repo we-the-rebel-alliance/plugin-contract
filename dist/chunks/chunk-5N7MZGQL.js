@@ -2,7 +2,7 @@
 import {
   DEFAULT_SERVICE_BRIDGE_SYMBOL,
   serviceTicket
-} from "./chunk-J4Y2JVOX.js";
+} from "./chunk-OKPMVLNP.js";
 import {
   buildLazyStubSource,
   diffLazySignIn
@@ -12,7 +12,7 @@ import {
 } from "./chunk-C63Z4NOR.js";
 import {
   acceptAnswer
-} from "./chunk-OAZMEREW.js";
+} from "./chunk-HHKBMCJS.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -27,7 +27,7 @@ import {
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-DOA5O2OU.js";
+} from "./chunk-MPP3MHCE.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -54,7 +54,7 @@ import {
   aliasProblem,
   isAlias,
   resourceToken
-} from "./chunk-J3UVHDJ5.js";
+} from "./chunk-WAS7AKKJ.js";
 import {
   isTraceparent
 } from "./chunk-ALI2RBX3.js";
@@ -18452,10 +18452,11 @@ function grantAliasCandidates(manifest) {
   for (const source of manifest.sources) {
     for (const operation of source.operations ?? []) {
       if (operation.includes(".")) continue;
-      const row = manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"];
+      const stripped = stripMcpPrefix(String(operation));
+      const row = manifest.methods[`mcp:${stripped}`] ?? manifest.methods["mcp:*"];
       const effect = row?.effect;
       if (effect === "deny") continue;
-      const normalized = normalizeToolName(stripMcpPrefix(String(operation)));
+      const normalized = normalizeToolName(stripped);
       const spends = spendingOps.has(normalized) || (row?.operations ?? []).some((op) => spendingOps.has(normalizeToolName(stripMcpPrefix(String(op)))));
       candidates.push({ source, operation, asks: effect === "ask" || spends });
     }

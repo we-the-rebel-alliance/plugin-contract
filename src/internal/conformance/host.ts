@@ -820,10 +820,11 @@ function grantAliasCandidates(manifest: Manifest): Array<{ readonly source: Mani
   for (const source of manifest.sources) {
     for (const operation of source.operations ?? []) {
       if (operation.includes(".")) continue
-      const row = manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"]
+      const stripped = stripMcpPrefix(String(operation))
+      const row = manifest.methods[`mcp:${stripped}`] ?? manifest.methods["mcp:*"]
       const effect = row?.effect
       if (effect === "deny") continue
-      const normalized = normalizeToolName(stripMcpPrefix(String(operation)))
+      const normalized = normalizeToolName(stripped)
       const spends =
         spendingOps.has(normalized) ||
         (row?.operations ?? []).some((op) => spendingOps.has(normalizeToolName(stripMcpPrefix(String(op)))))
