@@ -21,6 +21,9 @@ as it applies before 1.0: while `0.x`, a minor release may break, so plugins and
   - **Compatibility note:** Apps built on an older `plugin-contract` version reject pages containing `failed[].kept` or `refused[].reason === "unreadable"`. Move plugins and apps together.
 - **Permission precedence fix (`register`):**
   - `callEffect` now returns `"deny"` immediately when the method's action on `"*"` evaluates to `"deny"`, instead of letting an `"ask"` on an operation resource overwrite it.
+- **Paid-source vendor MCP read allowance (`register`):**
+  - Split `actionSpendOps` (commit operations of `effects: ["spend"]` actions) from `sourceSpendOps` (operations of `metered`/`billed` sources) in `mcp-guard`, `method-allowance`, `invoke`, and `rpc`. Direct calls to both still force a fresh ask, and `actionSpendOps` stay closed unconditionally. Read-class `sourceSpendOps` are now covered inside (a) an explicitly approved fresh ask on the outer method (`scope.asked === true`, matching account when account-scoped) or (b) a fenced `dailyLimit`-covered background RPC read (matching account and declared in `method.operations`). Non-fenced unasked calls, other accounts, undeclared operations in fenced reads, and write tools stay blocked.
+  - Added `SourceDailyLimit` to the `docs/reference/manifest.md` exports table.
 
 ## [0.0.0-beta.7] - 2026-12-28
 

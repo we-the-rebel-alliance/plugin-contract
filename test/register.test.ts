@@ -904,6 +904,270 @@ describe("register: door 3", () => {
     })
   })
 
+  describe("paid source calling vendor MCP tools (beta.8)", () => {
+    const makePaidManifest = (withDailyLimit: boolean): Manifest => {
+      const m = value((draft) => {
+        draft.plugin.name = "xread"
+        draft.accounts = {
+          via: "mcp",
+          owner: "self",
+          attribution: { kind: "none" },
+        }
+        draft.sources = [
+          {
+            id: "xread.mentions",
+            kind: "events",
+            category: "social",
+            private: true,
+            reads: "message",
+            method: "events_list",
+            operations: ["get_users_mentions", "other_metered_read"],
+            cost: { class: "metered", units: [{ per: "post", usd: 0.005 }] },
+            ...(withDailyLimit ? { dailyLimit: { limit: 60, unit: "post" } } : {}),
+          },
+        ]
+        draft.actions = [
+          {
+            id: "xread.spend",
+            title: "Spend credits",
+            description: "Calls a spending action op.",
+            reversible: false,
+            effects: ["spend"],
+            preview: "plan_send",
+            commit: "send_message",
+            input: { type: "object", additionalProperties: false, properties: {} },
+            output: { type: "object", additionalProperties: false, properties: { sent: { type: "boolean" } } },
+          },
+        ]
+        draft.methods = {
+          status: { class: "read", accounts: "none" },
+          probe: { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
+          events_list: { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
+          plan_send: { class: "read", plans: true, accounts: "optional", operations: ["spend_credits"] },
+          send_message: { class: "send", effect: "ask", commits: "plan_send", accounts: "optional", operations: ["spend_credits"] },
+          "mcp:get_users_mentions": { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
+          "mcp:other_metered_read": { class: "read", accounts: "optional", operations: ["other_metered_read"] },
+          "mcp:write_note": { class: "write", effect: "ask", accounts: "optional", operations: ["write_note"] },
+          "mcp:spend_credits": { class: "read", accounts: "optional", operations: ["spend_credits"] },
+        }
+      })
+      const checked = checkManifest(m)
+      assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+      return checked.ok ? checked.value : m
+    }
+
+    const opts = { options: { accounts: { work: {}, personal: {} } } }
+    const paidHandlers = (eventsList?: ReturnType<typeof handler>): HandlerTable => ({
+      status: handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
+      probe: handler({ description: "Read the signed-in owner.", run: async (_input, call) => ({ account: call.account, owner: "owner" }) }),
+      events_list: eventsList ?? handler({ description: "List mentions.", run: async (_input, call) => ({ account: call.account }) }),
+      plan_send: handler({ description: "Dry-run a spend.", run: async () => ({ method: "send_message" }) }),
+      send_message: handler({ description: "Spend credits.", output: SENT, run: async () => ({ sent: true }) }),
+    })
+    const fenceWork = (m: Manifest) => {
+      const rules = sessionRules(m.sources[0]!, { source: "xread.mentions", account: "work" }, ["work", "personal"])
+      assert.equal(rules.ok, true)
+      return rules.ok ? rules.value : []
+    }
+
+    // Call the vendor MCP tool through the exact permission.assert + evaluateHooks path the host uses.
+    const invokeVendor = async (
+      h: ReturnType<typeof makeHarness>,
+      action: string,
+      call: { sessionID: string; agent: string; messageID: string; id: string },
+    ): Promise<void> => {
+      await h.ctx.permission.assert({
+        sessionID: call.sessionID,
+        agent: call.agent,
+        action,
+        resources: ["*"],
+        metadata: { input: {} },
+        source: { type: "tool", messageID: call.messageID, id: `vendor_${call.id}` },
+      })
+    }
+
+    test("asked and approved runs inner paid vendor MCP read; asked and refused blocks it", async () => {
+      const m = makePaidManifest(false)
+      let vendorRan = 0
+      const hOk = makeHarness({ answerAsks: true, ...opts })
+      await hOk.register(
+        m,
+        paidHandlers(
+          handler({
+            description: "List mentions.",
+            run: async (_input, call) => {
+              await invokeVendor(hOk, "xread-work_get_users_mentions", call)
+              vendorRan++
+              return { account: call.account, items: 1 }
+            },
+          }),
+        ),
+      )
+      hOk.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      const out = await hOk.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
+      assert.deepEqual(out, { account: "work", items: 1 })
+      assert.equal(vendorRan, 1, "inner paid read runs after outer ask is approved")
+      assert.equal(hOk.assertions[0]?.metadata?.["required"], true, "outer call forced a fresh ask")
+
+      // Refused outer ask: inner vendor MCP read never runs.
+      let vendorRefusedRan = 0
+      const hDeny = makeHarness({ answerAsks: false, ...opts })
+      await hDeny.register(
+        m,
+        paidHandlers(
+          handler({
+            description: "List mentions.",
+            run: async (_input, call) => {
+              await invokeVendor(hDeny, "xread-work_get_users_mentions", call)
+              vendorRefusedRan++
+              return { account: call.account }
+            },
+          }),
+        ),
+      )
+      hDeny.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      await assert.rejects(hDeny.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        return true
+      })
+      assert.equal(vendorRefusedRan, 0)
+      assert.equal(hDeny.assertions.length, 1, "refused at outer ask before any vendor call")
+    })
+
+    test("fenced background read: with dailyLimit runs declared read; without dailyLimit refuses immediately", async () => {
+      // With dailyLimit: skips outer ask AND allows declared inner paid vendor read.
+      const mWith = makePaidManifest(true)
+      let ranWith = 0
+      const hWith = makeHarness({ answerAsks: false, ...opts })
+      await hWith.register(
+        mWith,
+        paidHandlers(
+          handler({
+            description: "List mentions.",
+            run: async (_input, call) => {
+              await invokeVendor(hWith, "xread-work_get_users_mentions", call)
+              ranWith++
+              return { account: call.account, items: 2 }
+            },
+          }),
+        ),
+      )
+      hWith.sessions.get("s1")!.permissions = [...fenceWork(mWith)]
+      const out = await hWith.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
+      assert.deepEqual(out, { account: "work", items: 2 })
+      assert.equal(ranWith, 1, "declared paid read runs in fenced dailyLimit session without asking")
+      assert.equal(hWith.assertions[0]?.metadata?.["required"], undefined, "outer call did not force a fresh ask")
+      assert.equal(hWith.assertions.length, 2, "outer and inner vendor tool both ran through permission.assert")
+
+      // Without dailyLimit: refused immediately at outer gate with 0 asks.
+      const mWithout = makePaidManifest(false)
+      let ranWithout = 0
+      const hWithout = makeHarness({ holdAsks: true, ...opts })
+      await hWithout.register(
+        mWithout,
+        paidHandlers(
+          handler({
+            description: "List mentions.",
+            run: async (_input, call) => {
+              await invokeVendor(hWithout, "xread-work_get_users_mentions", call)
+              ranWithout++
+              return { account: call.account }
+            },
+          }),
+        ),
+      )
+      hWithout.sessions.get("s1")!.permissions = [...fenceWork(mWithout)]
+      await assert.rejects(hWithout.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
+        assert.ok(error instanceof RpcDeclaredFailure)
+        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+        assert.match((error.data as { message?: string }).message ?? error.message, /daily limit/i)
+        return true
+      })
+      assert.equal(ranWithout, 0)
+      assert.equal(hWithout.pending().length, 0)
+      assert.equal(hWithout.assertions.length, 0)
+    })
+
+    test("blocks another account, undeclared paid read, write tool, and spending action op", async () => {
+      const m = makePaidManifest(true)
+      const cases = [
+        { name: "other account (asked)", fenced: false, access: "all", action: "xread-personal_get_users_mentions" },
+        { name: "other account (fenced)", fenced: true, access: "all", action: "xread-personal_get_users_mentions" },
+        { name: "undeclared paid read (fenced)", fenced: true, access: "all", action: "xread-work_other_metered_read" },
+        { name: "write tool (asked, ask-changes)", fenced: false, access: "ask-changes", action: "xread-work_write_note" },
+        { name: "write tool (fenced)", fenced: true, access: "ask-changes", action: "xread-work_write_note" },
+        { name: "spending action op (asked)", fenced: false, access: "all", action: "xread-work_spend_credits" },
+        { name: "spending action op (fenced)", fenced: true, access: "all", action: "xread-work_spend_credits" },
+      ]
+      for (const tc of cases) {
+        let ran = 0
+        // Note: on the outer ask (non-fenced), simulate the user approving ONLY the outer ask; inner vendor calls refuse.
+        const h = makeHarness({ answerAsks: false, options: { access: tc.access, ...opts.options } })
+        if (!tc.fenced) {
+          let first = true
+          const origAssert = h.ctx.permission.assert.bind(h.ctx.permission)
+          h.ctx.permission.assert = async (input) => {
+            if (first && input.action === "xread.events_list") {
+              first = false
+              h.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
+              return
+            }
+            return origAssert(input)
+          }
+        }
+        await h.register(
+          m,
+          paidHandlers(
+            handler({
+              description: "List mentions.",
+              run: async (_input, call) => {
+                await invokeVendor(h, tc.action, call)
+                ran++
+                return { account: call.account }
+              },
+            }),
+          ),
+        )
+        h.sessions.get("s1")!.permissions = tc.fenced
+          ? [...fenceWork(m)]
+          : [{ action: "*", resource: "*", effect: "allow" }]
+        if (tc.fenced) {
+          // Put the vendor op allow on the agent (not the session fence) so isFencedSourceSession passes the outer
+          // call and the inner call actually reaches mcp-guard's evaluate hook and methodAllowanceCovers().
+          h.agents[0]!.permissions.push({ action: tc.action, resource: "*", effect: "allow" })
+        }
+        await assert.rejects(
+          h.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }),
+          (error: unknown) => {
+            assert.ok(error instanceof RpcDeclaredFailure, tc.name)
+            return true
+          },
+          `expected ${tc.name} to be refused`,
+        )
+        assert.equal(ran, 0, `${tc.name} must never execute inner vendor tool`)
+        assert.equal(h.assertions.length, 2, `${tc.name} must pass outer gate and refuse inner vendor tool in mcp-guard`)
+      }
+
+      // Direct raw call to the metered MCP read tool outside any outer method still forces a fresh ask.
+      const hDirect = makeHarness({ answerAsks: false, ...opts })
+      await hDirect.register(m, paidHandlers())
+      hDirect.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      await assert.rejects(
+        hDirect.ctx.permission.assert({
+          sessionID: "s1",
+          agent: "build",
+          action: "xread-work_get_users_mentions",
+          resources: ["*"],
+          metadata: { input: {} },
+        }),
+        /denied|ask|Permission/i,
+        "direct raw call to metered MCP read must still force a fresh ask",
+      )
+      assert.equal(hDirect.assertions[0]?.metadata?.["required"], true)
+    })
+  })
+
   test("read-only refuses a non-read over RPC even with a valid grant", async () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519")
     const now = 1_800_000_000

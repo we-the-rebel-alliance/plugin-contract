@@ -879,9 +879,20 @@ function currentMethodAllowance() {
 function methodAllowanceCovers(scope, call) {
   if (scope === void 0 || !scope.active) return false;
   if (call.plugin !== scope.plugin) return false;
-  if (call.vendorSpending === true) return false;
+  if (call.vendorActionSpending === true) return false;
   if (typeof call.sessionID !== "string" || call.sessionID !== scope.sessionID) return false;
   if (typeof call.agent !== "string" || call.agent !== scope.agent) return false;
+  if (call.vendorSpending === true) {
+    if (call.vendorClass !== "read") return false;
+    if (scope.asked) {
+      if (scope.account !== void 0 && call.account !== scope.account) return false;
+      return true;
+    }
+    if (scope.fencedDailyLimitAllowed !== true) return false;
+    if (scope.account === void 0 || call.account !== scope.account) return false;
+    if (typeof call.vendorToolName !== "string" || scope.declaredOperations.size === 0) return false;
+    return scope.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)));
+  }
   if (scope.asked) return call.vendorClass === "read" || call.vendorClass === scope.methodClass;
   if (call.vendorClass !== "read") return false;
   if (!call.vendorForced) return true;
@@ -1762,6 +1773,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         method: entry.name,
         methodClass: entry.item.class,
         asked: options?.asked === true,
+        ...options?.fencedDailyLimitAllowed === true ? { fencedDailyLimitAllowed: true } : {},
         sessionID: call.sessionID,
         agent: call.agent,
         messageID: call.messageID,
@@ -2707,6 +2719,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       fresh = effectAsk;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
+    let fencedDailyLimitAllowed = false;
     if (!mutating && !actionCommit && entry.item.commits === void 0 && entry.item.plans !== true && raw["grant"] === void 0) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
       if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
@@ -2742,9 +2755,11 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
             );
           }
           fresh = false;
+          fencedDailyLimitAllowed = true;
           readAllowedBy = "rule";
         } else {
           fresh = false;
+          fencedDailyLimitAllowed = true;
           readAllowedBy = "rule";
         }
       }
@@ -2800,7 +2815,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh }
+      { asked: fresh, ...fencedDailyLimitAllowed ? { fencedDailyLimitAllowed: true } : {} }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -3172,15 +3187,16 @@ function buildModel(manifest, accounts, options) {
       else specific.set(action, row);
     }
   }
-  const spendOps = /* @__PURE__ */ new Set();
+  const actionSpendOps = /* @__PURE__ */ new Set();
   for (const action of manifest.actions) {
     if (!action.effects.includes("spend")) continue;
     const held = manifest.methods[action.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
+    for (const operation of held?.operations ?? []) actionSpendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
+  const sourceSpendOps = /* @__PURE__ */ new Set();
   for (const source of manifest.sources) {
     if (source.cost.class !== "metered" && source.cost.class !== "billed") continue;
-    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
+    for (const operation of source.operations ?? []) sourceSpendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action of manifest.actions) {
@@ -3195,9 +3211,9 @@ function buildModel(manifest, accounts, options) {
       }
     }
   }
-  const spendingFor = (item, toolName) => {
+  const matchesOps = (ops, item, toolName) => {
     const normalized2 = normalizeToolName(toolName);
-    return spendOps.has(normalized2) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation)))));
+    return ops.has(normalized2) || (item.operations ?? []).some((operation) => ops.has(normalizeToolName(stripMcp2(String(operation)))));
   };
   const classifyRow = (row, toolName, action) => {
     const normalized2 = normalizeToolName(toolName);
@@ -3206,6 +3222,8 @@ function buildModel(manifest, accounts, options) {
     const plans = actionPlans.get(normalized2) ?? [];
     const autoActionBacked = row.item.class !== "read" && plans.length > 0;
     const actionBacked = routed !== void 0 || autoActionBacked;
+    const actionSpending = matchesOps(actionSpendOps, row.item, toolName);
+    const sourceSpending = matchesOps(sourceSpendOps, row.item, toolName);
     return {
       row,
       toolName,
@@ -3213,7 +3231,8 @@ function buildModel(manifest, accounts, options) {
       explicitRoute: routed,
       actionBacked,
       plans,
-      spending: spendingFor(row.item, toolName)
+      spending: actionSpending || sourceSpending,
+      actionSpending
     };
   };
   const cache = /* @__PURE__ */ new Map();
@@ -3247,7 +3266,8 @@ function buildModel(manifest, accounts, options) {
         explicitRoute: void 0,
         actionBacked: false,
         plans: [],
-        spending: false
+        spending: false,
+        actionSpending: false
       };
       cache.set(action, result);
       return result;
@@ -3409,7 +3429,8 @@ async function installMcpGuard(context, manifest, accounts, options) {
       vendorClass: decision.effectiveClass,
       vendorForced: decision.forced,
       vendorExplicitAskOnly: decision.explicitAskOnly,
-      vendorSpending: matched.spending
+      vendorSpending: matched.spending,
+      vendorActionSpending: matched.actionSpending
     })) {
       event.effect = "allow";
       return;

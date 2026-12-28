@@ -287,6 +287,144 @@ describe("bounded scans, validator limits and redaction", () => {
         )
       },
     )
+
+    // Metered/billed source read tools (vendorSpending: true, vendorActionSpending: false):
+    // allowed inside an explicitly asked outer method (same account) or inside a fenced dailyLimit
+    // background RPC read (same account + declared op); action spending stays blocked unconditionally.
+    await runWithMethodAllowance(
+      {
+        plugin: "alpha",
+        method: "events_list",
+        methodClass: "read",
+        asked: true,
+        sessionID: "s1",
+        agent: "build",
+        messageID: "m4",
+        account: "work",
+        methodOperations: ["mcp:get_users_mentions"],
+      },
+      async () => {
+        const { currentMethodAllowance } = await import("../src/register/method-allowance.ts")
+        const live = currentMethodAllowance()
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+          }),
+          true,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "personal",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+          }),
+          false,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "spend_tool",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: true,
+          }),
+          false,
+        )
+      },
+    )
+
+    await runWithMethodAllowance(
+      {
+        plugin: "alpha",
+        method: "events_list",
+        methodClass: "read",
+        asked: false,
+        fencedDailyLimitAllowed: true,
+        sessionID: "s1",
+        agent: "build",
+        messageID: "m5",
+        account: "work",
+        methodOperations: ["mcp:get_users_mentions"],
+      },
+      async () => {
+        const { currentMethodAllowance } = await import("../src/register/method-allowance.ts")
+        const live = currentMethodAllowance()
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+          }),
+          true,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "other_metered_read",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+          }),
+          false,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "personal",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: false,
+          }),
+          false,
+        )
+        assert.equal(
+          methodAllowanceCovers(live, {
+            plugin: "alpha",
+            sessionID: "s1",
+            agent: "build",
+            account: "work",
+            vendorToolName: "get_users_mentions",
+            vendorClass: "read",
+            vendorForced: true,
+            vendorSpending: true,
+            vendorActionSpending: true,
+          }),
+          false,
+        )
+      },
+    )
   })
 
   test("mcp-guard normalizes dotted manifest operations against OpenCode tool names under mcp:*", async () => {

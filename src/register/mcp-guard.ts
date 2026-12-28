@@ -148,6 +148,7 @@ interface MatchedRow {
   readonly actionBacked: boolean
   readonly plans: readonly ManifestActionPlan[]
   readonly spending: boolean
+  readonly actionSpending: boolean
 }
 
 interface CallDecision {
@@ -352,16 +353,19 @@ function buildModel(
     }
   }
 
-  // Operations that a spending action's commit or a metered or billed source touches, by normalized tool name.
-  const spendOps = new Set<string>()
+  // Operations that a spending action's commit touches (`actionSpendOps`) vs. operations that a metered or billed
+  // source touches (`sourceSpendOps`), by normalized tool name. Both force a fresh ask on direct calls; only
+  // `sourceSpendOps` read tools may run inside an approved outer method ask or a fenced dailyLimit background read.
+  const actionSpendOps = new Set<string>()
   for (const action of manifest.actions) {
     if (!action.effects.includes("spend")) continue
     const held = manifest.methods[action.commit]
-    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))))
+    for (const operation of held?.operations ?? []) actionSpendOps.add(normalizeToolName(stripMcp(String(operation))))
   }
+  const sourceSpendOps = new Set<string>()
   for (const source of manifest.sources) {
     if (source.cost.class !== "metered" && source.cost.class !== "billed") continue
-    for (const operation of source.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))))
+    for (const operation of source.operations ?? []) sourceSpendOps.add(normalizeToolName(stripMcp(String(operation))))
   }
 
   // Operations of action previews and commits: the manifest-derived action-backed raw tools and the preview and commit
@@ -380,11 +384,9 @@ function buildModel(
     }
   }
 
-  const spendingFor = (item: MethodItem, toolName: string): boolean => {
+  const matchesOps = (ops: ReadonlySet<string>, item: MethodItem, toolName: string): boolean => {
     const normalized = normalizeToolName(toolName)
-    return (
-      spendOps.has(normalized) || (item.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation)))))
-    )
+    return ops.has(normalized) || (item.operations ?? []).some((operation) => ops.has(normalizeToolName(stripMcp(String(operation)))))
   }
 
   const classifyRow = (row: DeclaredRow, toolName: string, action: string): MatchedRow => {
@@ -394,6 +396,8 @@ function buildModel(
     const plans = actionPlans.get(normalized) ?? []
     const autoActionBacked = row.item.class !== "read" && plans.length > 0
     const actionBacked = routed !== undefined || autoActionBacked
+    const actionSpending = matchesOps(actionSpendOps, row.item, toolName)
+    const sourceSpending = matchesOps(sourceSpendOps, row.item, toolName)
     return {
       row,
       toolName,
@@ -401,7 +405,8 @@ function buildModel(
       explicitRoute: routed,
       actionBacked,
       plans,
-      spending: spendingFor(row.item, toolName),
+      spending: actionSpending || sourceSpending,
+      actionSpending,
     }
   }
 
@@ -437,6 +442,7 @@ function buildModel(
         actionBacked: false,
         plans: [],
         spending: false,
+        actionSpending: false,
       }
       cache.set(action, result)
       return result
@@ -655,6 +661,7 @@ export async function installMcpGuard(
         vendorForced: decision.forced,
         vendorExplicitAskOnly: decision.explicitAskOnly,
         vendorSpending: matched.spending,
+        vendorActionSpending: matched.actionSpending,
       })
     ) {
       event.effect = "allow"
