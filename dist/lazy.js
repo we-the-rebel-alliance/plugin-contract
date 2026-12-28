@@ -1,10 +1,33 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.6. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-TQTWWZSW.js";
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.7. Built by scripts/build.mjs; do not edit.
+import "./chunks/chunk-DI2KXSJK.js";
 
 // src/lazy.ts
 var DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY = "accounts.dynamic.v1";
 var WAKE_EVENT_TYPES = ["credential.updated", "credential.switched", "integration.updated", "mcp.status.changed"];
 var VALID_MCP_OAUTH_MODES = ["none", "redirect", "client"];
+var KNOWN_MCP_OAUTH_KEYS = /* @__PURE__ */ new Set([
+  "client_id",
+  "scope",
+  "callback_port",
+  "redirect_uri",
+  "auth_server_metadata_url"
+]);
+var KNOWN_LAZY_SPEC_KEYS = /* @__PURE__ */ new Set([
+  "name",
+  "title",
+  "version",
+  "hostRange",
+  "testedHosts",
+  "via",
+  "mcpUrl",
+  "mcpOAuth",
+  "mcpOAuthConfig",
+  "mcpHeaders",
+  "integrationMethods",
+  "pluginEntry",
+  "dynamicStorageKey",
+  "accountsRpc"
+]);
 var ALIAS_RE = /^[a-z][a-z0-9]{0,31}$/;
 var ENVELOPE_OPT_KEYS = ["grant", "consumer", "traceparent", "tracestate"];
 var ALLOWED_ENVELOPE_KEYS = /* @__PURE__ */ new Set(["sessionID", "input", ...ENVELOPE_OPT_KEYS]);
@@ -131,16 +154,85 @@ function validateMcpOAuthMode(spec) {
   }
   return spec.mcpOAuth;
 }
-function oauthFromOptions(options, mode) {
-  if (mode === "none" || mode === void 0) return {};
-  const raw = options?.["oauth"];
-  if (!isPlainRecord(raw)) return {};
+function validateLazySpecKeys(spec) {
+  if (!isPlainRecord(spec)) {
+    throw new Error("LazyPluginSpec must be a plain object.");
+  }
+  for (const key of Object.keys(spec)) {
+    if (!KNOWN_LAZY_SPEC_KEYS.has(key)) {
+      throw new Error(
+        `LazyPluginSpec contains unsupported field ${JSON.stringify(key)}. Add support to plugin-contract/lazy before sleeping this plugin.`
+      );
+    }
+  }
+}
+function validateMcpOAuthConfig(spec, mcpOAuth) {
+  const cfg = spec.mcpOAuthConfig;
+  if (cfg === void 0) return void 0;
+  if (spec.via !== "mcp") {
+    throw new Error(`LazyPluginSpec.mcpOAuthConfig is only valid for via: "mcp" plugins (got via: ${JSON.stringify(spec.via)}).`);
+  }
+  if (cfg === false) {
+    if (mcpOAuth !== "none") {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig: false requires mcpOAuth: "none" (got ${JSON.stringify(mcpOAuth)}).`
+      );
+    }
+    return false;
+  }
+  if (!isPlainRecord(cfg)) {
+    throw new Error("LazyPluginSpec.mcpOAuthConfig must be a plain object or false.");
+  }
   const out = {};
-  const redirectUri = raw["redirectUri"];
-  if (typeof redirectUri === "string" && redirectUri.startsWith("https://")) out["redirect_uri"] = redirectUri;
-  if (mode === "client") {
-    const clientId = raw["clientId"];
-    if (typeof clientId === "string" && clientId.startsWith("https://")) out["client_id"] = clientId;
+  for (const key of Object.keys(cfg)) {
+    if (key === "client_secret") {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig does not allow field "client_secret" because sleeping stubs must never embed secrets.`
+      );
+    }
+    if (!KNOWN_MCP_OAUTH_KEYS.has(key)) {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig contains unsupported field ${JSON.stringify(key)}. Add support to plugin-contract/lazy before sleeping this plugin.`
+      );
+    }
+    const value = cfg[key];
+    if (value === void 0) continue;
+    if (key === "callback_port") {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 65535) {
+        throw new Error(
+          `LazyPluginSpec.mcpOAuthConfig.callback_port must be an integer between 1 and 65535 (got ${JSON.stringify(value)}).`
+        );
+      }
+      out[key] = value;
+      continue;
+    }
+    if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
+      throw new Error(
+        `LazyPluginSpec.mcpOAuthConfig.${key} must be a non-empty string with no leading or trailing whitespace (got ${JSON.stringify(value)}).`
+      );
+    }
+    out[key] = value;
+  }
+  return out;
+}
+function oauthFromOptions(options, mode, staticConfig) {
+  if (staticConfig === false) return false;
+  const out = {};
+  if (mode !== "none" && mode !== void 0) {
+    const raw = options?.["oauth"];
+    if (isPlainRecord(raw)) {
+      const redirectUri = raw["redirectUri"];
+      if (typeof redirectUri === "string" && redirectUri.startsWith("https://")) out["redirect_uri"] = redirectUri;
+      if (mode === "client") {
+        const clientId = raw["clientId"];
+        if (typeof clientId === "string" && clientId.startsWith("https://")) out["client_id"] = clientId;
+      }
+    }
+  }
+  if (staticConfig !== void 0) {
+    for (const [k, v] of Object.entries(staticConfig)) {
+      if (v !== void 0) out[k] = v;
+    }
   }
   return out;
 }
@@ -233,7 +325,8 @@ function validateRelativePluginEntry(entry) {
   const reject = () => {
     throw new Error(`OPTIONS_INVALID: pluginEntry "${entry}" must be a relative "./" path without traversal, encoding, query, fragment, or URL scheme`);
   };
-  if (!entry.startsWith("./") || entry.length <= 2 || entry.startsWith(".//") || entry.includes("://") || entry.includes("\\") || entry.includes("\0") || /[\t\r\n]/.test(entry) || entry.includes("%") || entry.includes("?") || entry.includes("#")) {
+  if (!entry.startsWith("./") || entry.length <= 2 || entry.startsWith(".//") || entry.includes("://") || entry.includes("\\") || // eslint-disable-next-line no-control-regex
+  /[\x00-\x1f\x7f]/.test(entry) || entry.includes("%") || entry.includes("?") || entry.includes("#")) {
     reject();
   }
   const segments = entry.slice(2).split("/");
@@ -422,7 +515,9 @@ function rpcFailedError(rawContext, code, message, next) {
   throw new Error(`${code}: ${message} Next step: ${next}`);
 }
 function createLazyEntry(spec, load) {
+  validateLazySpecKeys(spec);
   const mcpOAuth = validateMcpOAuthMode(spec);
+  const mcpOAuthConfig = validateMcpOAuthConfig(spec, mcpOAuth);
   const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY;
   const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local";
   return {
@@ -453,7 +548,7 @@ function createLazyEntry(spec, load) {
         };
         try {
           if (spec.via === "mcp" && spec.mcpUrl && ctx.mcp) {
-            const oauth = oauthFromOptions(ctx.options, mcpOAuth);
+            const oauth = oauthFromOptions(ctx.options, mcpOAuth, mcpOAuthConfig);
             const handle = await ctx.mcp.transform((rawEditor) => {
               const editor = rawEditor;
               for (const alias of aliases) {
@@ -679,7 +774,9 @@ function createLazyEntry(spec, load) {
   };
 }
 function buildLazyStubSource(spec) {
+  validateLazySpecKeys(spec);
   const mcpOAuth = validateMcpOAuthMode(spec);
+  const mcpOAuthConfig = validateMcpOAuthConfig(spec, mcpOAuth);
   const entry = validateRelativePluginEntry(spec.pluginEntry ?? "./plugin.js");
   const storageKey = spec.dynamicStorageKey ?? DEFAULT_DYNAMIC_ACCOUNTS_STORAGE_KEY;
   const exposeAccountsRpc = spec.accountsRpc ?? spec.via !== "local";
@@ -693,6 +790,7 @@ function buildLazyStubSource(spec) {
     accountsRpc: exposeAccountsRpc,
     ...spec.mcpUrl === void 0 ? {} : { mcpUrl: spec.mcpUrl },
     ...mcpOAuth === void 0 ? {} : { mcpOAuth },
+    ...mcpOAuthConfig === void 0 ? {} : { mcpOAuthConfig },
     ...spec.mcpHeaders === void 0 ? {} : { mcpHeaders: spec.mcpHeaders },
     ...spec.integrationMethods === void 0 ? {} : { integrationMethods: spec.integrationMethods },
     storageKey
@@ -747,13 +845,21 @@ function rpcFail(rctx, code, message, next) {
 }
 const targetName = (alias) => alias === "default" ? SPEC.name : SPEC.name + "-" + alias;
 const labelFor = (alias) => alias === "default" ? SPEC.title : SPEC.title + " (" + alias + ")";
-function oauthFromOptions(options, mode) {
-  if (mode === "none" || !mode) return {};
-  const raw = options && options.oauth;
-  if (!isRec(raw)) return {};
+function oauthFromOptions(options, mode, staticCfg) {
+  if (staticCfg === false) return false;
   const out = {};
-  if (typeof raw.redirectUri === "string" && raw.redirectUri.startsWith("https://")) out.redirect_uri = raw.redirectUri;
-  if (mode === "client" && typeof raw.clientId === "string" && raw.clientId.startsWith("https://")) out.client_id = raw.clientId;
+  if (mode !== "none" && mode) {
+    const raw = options && options.oauth;
+    if (isRec(raw)) {
+      if (typeof raw.redirectUri === "string" && raw.redirectUri.startsWith("https://")) out.redirect_uri = raw.redirectUri;
+      if (mode === "client" && typeof raw.clientId === "string" && raw.clientId.startsWith("https://")) out.client_id = raw.clientId;
+    }
+  }
+  if (isRec(staticCfg)) {
+    for (const [k, v] of Object.entries(staticCfg)) {
+      if (v !== undefined) out[k] = v;
+    }
+  }
   return out;
 }
 const unwrapList = (raw) => Array.isArray(raw) ? raw : isRec(raw) && Array.isArray(raw.data) ? raw.data : [];
@@ -882,7 +988,7 @@ export default {
       const pushOrDispose = async (h) => { if (disposed) { await disposeOne(h); return false; } stubs.push(h); return true; };
       try {
         if (SPEC.via === "mcp" && SPEC.mcpUrl && ctx.mcp) {
-          const oauth = oauthFromOptions(ctx.options, SPEC.mcpOAuth);
+          const oauth = oauthFromOptions(ctx.options, SPEC.mcpOAuth, SPEC.mcpOAuthConfig);
           const h = await ctx.mcp.transform((editor) => {
             for (const alias of aliases) {
               const cfg = { type: "remote", url: SPEC.mcpUrl, oauth, disabled: true };
@@ -1039,7 +1145,191 @@ export default {
 };
 `;
 }
+function collectParityDiffs(asleep, awake, path, diffs) {
+  if (Object.is(asleep, awake)) return;
+  if (Array.isArray(asleep) && Array.isArray(awake)) {
+    const len = Math.max(asleep.length, awake.length);
+    for (let i = 0; i < len; i += 1) {
+      if (i >= asleep.length) {
+        diffs.push(`${path}[${i}]: asleep=<missing> vs awake=${JSON.stringify(awake[i])}`);
+      } else if (i >= awake.length) {
+        diffs.push(`${path}[${i}]: asleep=${JSON.stringify(asleep[i])} vs awake=<missing>`);
+      } else {
+        collectParityDiffs(asleep[i], awake[i], `${path}[${i}]`, diffs);
+      }
+    }
+    return;
+  }
+  if (isPlainRecord(asleep) && isPlainRecord(awake)) {
+    const keys = /* @__PURE__ */ new Set([...Object.keys(asleep), ...Object.keys(awake)]);
+    for (const key of [...keys].sort()) {
+      const hasA = Object.hasOwn(asleep, key) && asleep[key] !== void 0;
+      const hasB = Object.hasOwn(awake, key) && awake[key] !== void 0;
+      if (hasA !== hasB) {
+        diffs.push(
+          `${path}.${key}: asleep=${hasA ? JSON.stringify(asleep[key]) : "<missing>"} vs awake=${hasB ? JSON.stringify(awake[key]) : "<missing>"}`
+        );
+      } else if (hasA && hasB) {
+        collectParityDiffs(asleep[key], awake[key], `${path}.${key}`, diffs);
+      }
+    }
+    return;
+  }
+  diffs.push(`${path}: asleep=${JSON.stringify(asleep)} vs awake=${JSON.stringify(awake)}`);
+}
+function methodSortKey(method) {
+  const type = typeof method["type"] === "string" ? method["type"] : "";
+  const id = typeof method["id"] === "string" ? method["id"] : "";
+  return `${type}:${id}`;
+}
+async function captureSignInSnapshot(entry, options, storage) {
+  const mcp = /* @__PURE__ */ new Map();
+  const integNames = /* @__PURE__ */ new Map();
+  const integMethods = /* @__PURE__ */ new Map();
+  const store = new Map(Object.entries(storage ?? {}));
+  const noopHandle = { dispose: async () => void 0 };
+  const ctx = {
+    options,
+    storage: {
+      get: async (key) => store.get(key),
+      set: async (key, value) => {
+        store.set(key, value);
+      },
+      remove: async (key) => {
+        store.delete(key);
+      }
+    },
+    mcp: {
+      transform: async (fn) => {
+        fn({
+          set: (name, cfg) => {
+            mcp.set(name, structuredClone(cfg));
+          },
+          remove: (name) => {
+            mcp.delete(name);
+          }
+        });
+        return noopHandle;
+      },
+      list: async () => ({ data: [] }),
+      reload: async () => void 0
+    },
+    integration: {
+      transform: async (fn) => {
+        fn({
+          update: (id, mutate) => {
+            const item = { id, name: integNames.get(id) };
+            mutate(item);
+            integNames.set(id, item.name);
+            if (!integMethods.has(id)) integMethods.set(id, /* @__PURE__ */ new Map());
+          },
+          remove: (id) => {
+            integNames.delete(id);
+            integMethods.delete(id);
+          },
+          method: {
+            update: (input) => {
+              const id = input.integrationID;
+              let map = integMethods.get(id);
+              if (!map) {
+                map = /* @__PURE__ */ new Map();
+                integMethods.set(id, map);
+              }
+              const cloned = structuredClone(input.method);
+              map.set(methodSortKey(cloned), cloned);
+            }
+          }
+        });
+        return noopHandle;
+      },
+      list: async () => ({ data: [] }),
+      reload: async () => void 0,
+      connection: { active: async () => void 0 }
+    },
+    rpc: { register: async () => noopHandle },
+    tool: { transform: async () => noopHandle },
+    skill: { transform: async () => noopHandle },
+    agent: { transform: async () => noopHandle },
+    permission: { hook: async () => noopHandle },
+    session: { hook: async () => noopHandle },
+    event: {
+      subscribe: () => ({
+        async *[Symbol.asyncIterator]() {
+        }
+      })
+    }
+  };
+  const stop = await entry.setup(ctx);
+  try {
+    const mcpOut = {};
+    for (const [name, cfg] of [...mcp.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      mcpOut[name] = cfg;
+    }
+    const integIds = /* @__PURE__ */ new Set([...integNames.keys(), ...integMethods.keys()]);
+    const integOut = {};
+    for (const id of [...integIds].sort()) {
+      const methods = [...integMethods.get(id)?.values() ?? []].sort(
+        (a, b) => methodSortKey(a).localeCompare(methodSortKey(b))
+      );
+      integOut[id] = { ...integNames.get(id) === void 0 ? {} : { name: integNames.get(id) }, methods };
+    }
+    return { mcp: mcpOut, integrations: integOut };
+  } finally {
+    await disposeHandle(stop);
+  }
+}
+async function diffLazySignIn(input) {
+  const asleep = await captureSignInSnapshot(input.asleepEntry, input.options, input.storage);
+  const awake = await captureSignInSnapshot(input.awakeEntry, input.options, input.storage);
+  const diffs = [];
+  const mcpNames = /* @__PURE__ */ new Set([...Object.keys(asleep.mcp), ...Object.keys(awake.mcp)]);
+  for (const name of [...mcpNames].sort()) {
+    const a = asleep.mcp[name];
+    const b = awake.mcp[name];
+    if (a === void 0) {
+      diffs.push(`mcp[${JSON.stringify(name)}]: missing while asleep`);
+      continue;
+    }
+    if (b === void 0) {
+      diffs.push(`mcp[${JSON.stringify(name)}]: extra while asleep`);
+      continue;
+    }
+    if (a["disabled"] !== true) {
+      diffs.push(`mcp[${JSON.stringify(name)}].disabled: expected true while asleep, got ${JSON.stringify(a["disabled"])}`);
+    }
+    const aNormalized = { ...a };
+    delete aNormalized["disabled"];
+    const bNormalized = { ...b };
+    if (bNormalized["disabled"] !== true) delete bNormalized["disabled"];
+    collectParityDiffs(aNormalized, bNormalized, `mcp[${JSON.stringify(name)}]`, diffs);
+  }
+  const integIds = /* @__PURE__ */ new Set([...Object.keys(asleep.integrations), ...Object.keys(awake.integrations)]);
+  for (const id of [...integIds].sort()) {
+    const a = asleep.integrations[id];
+    const b = awake.integrations[id];
+    if (a === void 0) {
+      diffs.push(`integrations[${JSON.stringify(id)}]: missing while asleep`);
+      continue;
+    }
+    if (b === void 0) {
+      diffs.push(`integrations[${JSON.stringify(id)}]: extra while asleep`);
+      continue;
+    }
+    collectParityDiffs(a, b, `integrations[${JSON.stringify(id)}]`, diffs);
+  }
+  return diffs;
+}
+async function assertLazySignInParity(input) {
+  const diffs = await diffLazySignIn(input);
+  if (diffs.length > 0) {
+    const prefix = input.label ? `${input.label}: ` : "";
+    throw new Error(`${prefix}sleeping sign-in differs from awake registration:
+${diffs.map((d) => `  - ${d}`).join("\n")}`);
+  }
+}
 export {
+  assertLazySignInParity,
   buildLazyStubSource,
-  createLazyEntry
+  createLazyEntry,
+  diffLazySignIn
 };

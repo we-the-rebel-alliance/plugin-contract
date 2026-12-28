@@ -324,4 +324,56 @@ describe("registerOAuthClientFromMetadata", () => {
       /UNAVAILABLE.*client_id/,
     )
   })
+
+  test("disables redirects, ignores whitespace-only cached clientId, and wraps non-JSON responses as UNAVAILABLE", async () => {
+    const store = new Map<string, unknown>([
+      [
+        "oauth.dcr.v1:https://vendor.example.test/register",
+        {
+          clientId: "   ",
+          registrationEndpoint: "https://vendor.example.test/register",
+          clientMetadataUrl: "https://app.example.test/oauth/client.json",
+          redirectUri: "https://app.example.test/connected",
+          registeredAt: "2026-12-27T23:30:00.000Z",
+        },
+      ],
+    ])
+    const storage = {
+      async get(key: string) { return store.get(key) },
+      async set(key: string, value: unknown) { store.set(key, value) },
+    }
+    const redirects: (RequestRedirect | undefined)[] = []
+    const ok = await registerOAuthClientFromMetadata({
+      oauth: {
+        clientId: "https://app.example.test/oauth/client.json",
+        redirectUri: "https://app.example.test/connected",
+      },
+      registrationEndpoint: "https://vendor.example.test/register",
+      storage,
+      fetch: async (input, init) => {
+        redirects.push(init?.redirect)
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.endsWith("client.json")) {
+          return new Response(JSON.stringify({ client_name: "Example App" }), { status: 200 })
+        }
+        return new Response(JSON.stringify({ client_id: "fresh-id" }), { status: 201 })
+      },
+    })
+    assert.deepEqual(ok, { client_id: "fresh-id", redirect_uri: "https://app.example.test/connected" })
+    assert.deepEqual(redirects, ["error", "error"])
+
+    await assert.rejects(
+      () =>
+        registerOAuthClientFromMetadata({
+          oauth: {
+            clientId: "https://app.example.test/oauth/client.json",
+            redirectUri: "https://app.example.test/connected",
+          },
+          registrationEndpoint: "https://vendor.example.test/register",
+          storage: { async get() { return undefined }, async set() {} },
+          fetch: async () => new Response("<html>not json</html>", { status: 200 }),
+        }),
+      /UNAVAILABLE.*not valid JSON.*Next step:/,
+    )
+  })
 })

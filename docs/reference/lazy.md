@@ -23,6 +23,12 @@ import {
   require explicit `mcpOAuth` (`"none"`, `"redirect"`, or `"client"`) so the sleeping stub forwards the exact same
   `options.oauth` fields as the awake plugin (`{}`, `{ redirect_uri }`, or `{ redirect_uri, client_id }`). Omitting
   `mcpOAuth` for `via: "mcp"` throws immediately in both `createLazyEntry` and `buildLazyStubSource`.
+  Plugins whose awake `oauth` block sets additional OpenCode fields (`scope`, `auth_server_metadata_url`,
+  `callback_port`, static `client_id` / `redirect_uri`, or `false`) pass the whole block via `mcpOAuthConfig`
+  (secrets like `client_secret` and any unknown field on `LazyPluginSpec` or `mcpOAuthConfig` throw immediately,
+  naming the field).
+- Every sleeping plugin should call `assertLazySignInParity({ asleepEntry, awakeEntry, options })` in its tests so any
+  field difference between the sleeping stub and the awake registration fails with the exact field path.
 - `via: "integration"` entries register OpenCode 2.6.7 `{ integrationID, method, authorize }` methods (with optional
   `form`). When `authorize(answer)` runs, the stub wakes `./plugin.js`, captures the real plugin's `authorize`
   callback, and forwards `answer` so the first sign-in click returns the real `{ url, instructions, mode, callback }`.
@@ -48,4 +54,5 @@ import {
 | Export | Does |
 |---|---|
 | `createLazyEntry`, `buildLazyStubSource` | build a lightweight lazy plugin entry or emit a zero-import ESM stub source for `dist/index.js` |
-| `LazyAccountVia`, `LazyEntryContext`, `LazyIntegrationMethod`, `LazyMcpOAuthMode`, `LazyPluginModule`, `LazyPluginSpec` | types describing the static lazy entry metadata and host context |
+| `assertLazySignInParity`, `diffLazySignIn` | fail with exact field paths whenever a sleeping entry's MCP or integration sign-in differs from the awake plugin |
+| `LazyAccountVia`, `LazyEntryContext`, `LazyIntegrationMethod`, `LazyMcpOAuthConfig`, `LazyMcpOAuthMode`, `LazyPluginModule`, `LazyPluginSpec`, `LazySignInParityInput`, `LazySignInSnapshot` | types describing the static lazy entry metadata, whole `oauth` block, parity check, and host context |

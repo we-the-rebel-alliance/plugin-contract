@@ -185,6 +185,19 @@ export interface OAuthClientRegistrationRequest {
 }
 
 const DEFAULT_DCR_TIMEOUT_MS = 10_000
+const MAX_DCR_RESPONSE_CHARS = 1_048_576
+
+async function readJsonResponse(res: Response, label: string, next: string): Promise<unknown> {
+  const text = await res.text()
+  if (text.length > MAX_DCR_RESPONSE_CHARS) {
+    throw new Error(`UNAVAILABLE: ${label} response exceeded ${MAX_DCR_RESPONSE_CHARS} bytes. Next step: ${next}`)
+  }
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new Error(`UNAVAILABLE: ${label} response was not valid JSON. Next step: ${next}`)
+  }
+}
 
 function combineTimeoutSignal(signal: AbortSignal | undefined): AbortSignal {
   const timeout = AbortSignal.timeout(DEFAULT_DCR_TIMEOUT_MS)
@@ -214,7 +227,7 @@ function matchesStoredRegistration(
   if (!isPlainObject(raw)) return false
   return (
     typeof raw["clientId"] === "string" &&
-    raw["clientId"].length > 0 &&
+    raw["clientId"].trim().length > 0 &&
     raw["registrationEndpoint"] === expected.registrationEndpoint &&
     raw["clientMetadataUrl"] === expected.clientMetadataUrl &&
     raw["redirectUri"] === expected.redirectUri
@@ -253,12 +266,17 @@ export async function registerOAuthClientFromMetadata(request: OAuthClientRegist
   const fetchImpl = request.fetch ?? globalThis.fetch
   const metaRes = await fetchImpl(clientMetadataUrl, {
     headers: { accept: "application/json" },
+    redirect: "error",
     signal: combineTimeoutSignal(request.signal),
   })
   if (!metaRes.ok) {
     throw new Error(`UNAVAILABLE: could not fetch OAuth client metadata document (HTTP ${metaRes.status}). Next step: verify options.oauth.clientId is reachable and returns JSON.`)
   }
-  const metaBody = await metaRes.json()
+  const metaBody = await readJsonResponse(
+    metaRes,
+    "OAuth client metadata document",
+    "verify options.oauth.clientId returns valid JSON.",
+  )
   if (!isPlainObject(metaBody)) {
     throw new Error("INPUT_INVALID: OAuth client metadata document must be a JSON object. Next step: return a valid metadata document from options.oauth.clientId.")
   }
@@ -282,12 +300,17 @@ export async function registerOAuthClientFromMetadata(request: OAuthClientRegist
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify(registrationBody),
+    redirect: "error",
     signal: combineTimeoutSignal(request.signal),
   })
   if (!regRes.ok) {
     throw new Error(`UNAVAILABLE: OAuth dynamic client registration failed (HTTP ${regRes.status}). Next step: check the service's registration endpoint and redirect URI policy.`)
   }
-  const regData = await regRes.json()
+  const regData = await readJsonResponse(
+    regRes,
+    "OAuth dynamic client registration",
+    "check the authorization server's RFC 7591 response.",
+  )
   if (!isPlainObject(regData) || typeof regData["client_id"] !== "string" || regData["client_id"].trim().length === 0) {
     throw new Error("UNAVAILABLE: OAuth dynamic client registration response omitted client_id. Next step: check the authorization server's RFC 7591 response.")
   }

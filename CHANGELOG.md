@@ -4,6 +4,15 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.7] - 2026-12-28
+
+- **Whole `mcpOAuthConfig` block, unknown-field rejection, and parity test helper (`lazy`):**
+  - Added `mcpOAuthConfig?: LazyMcpOAuthConfig | false` to `LazyPluginSpec` covering OpenCode 2.6.7 `Mcp.OAuthConfig` fields (`client_id`, `scope`, `callback_port`, `redirect_uri`, `auth_server_metadata_url`, or `false`), merged with runtime `options.oauth` (`redirect_uri`, `client_id`) in both `createLazyEntry` and `buildLazyStubSource` even when `options.oauth` is absent. Preserves exact `oauth` boundaries for sleeping MCP plugins (`jira`, `notion`, `linear`, `elevenlabs`, `affinity`, `x`).
+  - Passing `client_secret` or **any unknown field** on `LazyPluginSpec` or `mcpOAuthConfig` throws immediately during build/setup, naming the field.
+  - Exported `assertLazySignInParity` and `diffLazySignIn` so every sleeping plugin tests exact field-by-field parity between `dist/index.js` and `dist/plugin.js` under identical `options`.
+- **Tightened `pluginEntry` validation (`lazy`):** reject all ASCII control characters (`0x00`–`0x1f`, `0x7f`) in relative plugin entry paths.
+- **Response and cache validation (`accounts`):** `registerOAuthClientFromMetadata` trims cached `clientId` before reusing it, disables HTTP redirects (`redirect: "error"`), caps response text at 1 MiB, and wraps invalid JSON responses as `UNAVAILABLE` with a `Next step:` hint.
+
 ## [0.0.0-beta.6] - 2026-12-27
 
 - **Dynamic client registration from metadata (`accounts`):** added `registerOAuthClientFromMetadata` so services that only support RFC 7591 registration register once using `client_name`, `logo_uri`, and `client_uri` from `options.oauth.clientId` (zero hardcoded app name), persist the issued `client_id` without ever storing a `client_secret`, and return `{ client_id, redirect_uri }`.
