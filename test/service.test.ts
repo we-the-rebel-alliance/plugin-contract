@@ -316,6 +316,8 @@ describe("serviceTicket", () => {
         Object.assign(new Error("rawsecret_svc_abc"), { status: 429 }),
         Object.assign(new Error("rawsecret_svc_abc"), { code: "rate_limited" }),
         Object.assign(new Error("rawsecret_svc_abc"), { code: "overloaded" }),
+        { ok: false, code: "rate_limited", what: "rawsecret_svc_abc", next: "rawsecret_svc_next" },
+        Object.assign(new Error("rawsecret_svc_abc"), { ok: false, status: 429, what: "rawsecret_svc_abc", next: "rawsecret_svc_next" }),
       ]) {
         store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
           serviceTicket: async () => {
@@ -327,6 +329,7 @@ describe("serviceTicket", () => {
         if (!err.ok) {
           assert.equal(err.code, "RATE_LIMITED")
           assert.equal(err.message.includes("rawsecret_svc_abc"), false)
+          assert.equal(err.next.includes("rawsecret_svc_next"), false)
         }
       }
       status = 200

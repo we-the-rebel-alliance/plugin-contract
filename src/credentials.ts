@@ -504,6 +504,7 @@ async function resolveFromBridge(
       if (upperCode === "RATE_LIMITED" || lowerCode === "rate_limited" || upperCode === "OVERLOADED" || lowerCode === "overloaded" || status === 429) {
         return fail("RATE_LIMITED", detail === "" ? `the host rate-limited resource token requests for ${audience}` : detail, rawNext || "Wait briefly, then try again.")
       }
+      return fail("NEEDS_SIGN_IN", detail === "" ? `the host could not issue a resource token for ${audience}` : detail, rawNext || defaultNext)
     }
     const parsed = parseTokenPayload(raw, audience, source, Date.now())
     if (parsed !== undefined) return projectScopedResult(parsed, audience, options.project)
@@ -517,24 +518,35 @@ async function resolveFromBridge(
     const status = plain(error) && typeof error["status"] === "number" ? error["status"] : undefined
     const rawCode = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : ""
     const upper = rawCode.toUpperCase()
-    if (status === 403 || status === 404 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || rawCode === "access_denied" || rawCode === "scope_not_allowed" || upper === "PROJECT_UNBOUND" || upper === "PROJECT_FORBIDDEN") {
+    const lower = rawCode.toLowerCase()
+    if (
+      status === 403 ||
+      status === 404 ||
+      upper === "PERMISSION_DENIED" ||
+      lower === "forbidden" ||
+      lower === "access_denied" ||
+      lower === "scope_not_allowed" ||
+      lower === "principal_disabled" ||
+      upper === "PROJECT_UNBOUND" ||
+      upper === "PROJECT_FORBIDDEN"
+    ) {
       return fail(
         "PERMISSION_DENIED",
         `the host denied a resource token for ${audience}${options.project === undefined ? "" : ` in project ${options.project}`}`,
         options.project === undefined ? "Ask your workspace administrator to allow this resource." : "Ask your workspace administrator to allow this audience and project membership.",
       )
     }
-    if (status === 401) {
-      return fail("NEEDS_SIGN_IN", `the host could not authenticate the resource token request for ${audience}`, "Sign in, then try again.")
-    }
-    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
+    if (status === 400 || status === 422 || upper === "INPUT_INVALID" || lower === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
       return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and project, then try again.")
     }
-    if (status === 429 || upper === "RATE_LIMITED" || rawCode === "rate_limited" || rawCode === "overloaded" || upper === "OVERLOADED") {
-      return fail("RATE_LIMITED", `the host rate-limited resource token requests for ${audience}`, "Wait briefly, then try again.")
+    if (status === 401 || upper === "NEEDS_SIGN_IN") {
+      return fail("NEEDS_SIGN_IN", `the host could not authenticate the resource token request for ${audience}`, "Sign in, then try again.")
     }
-    if ((status !== undefined && status >= 500) || upper === "UNAVAILABLE" || rawCode === "unavailable") {
+    if ((status !== undefined && status >= 500) || upper === "UNAVAILABLE" || lower === "unavailable") {
       return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.")
+    }
+    if (status === 429 || upper === "RATE_LIMITED" || lower === "rate_limited" || upper === "OVERLOADED" || lower === "overloaded") {
+      return fail("RATE_LIMITED", `the host rate-limited resource token requests for ${audience}`, "Wait briefly, then try again.")
     }
     return fail(
       "NEEDS_SIGN_IN",
@@ -987,27 +999,19 @@ function classifyConnectorError(error: unknown, kind: string, structuredDetail =
   const isRateLimitedCode =
     upperCode === "RATE_LIMITED" || lowerCode === "rate_limited" || upperCode === "OVERLOADED" || lowerCode === "overloaded"
   const prefix: ConnectorTokenCode =
-    // Denial always wins (fail closed even if paired with another status or message prefix).
+    // Consistent precedence with resourceToken and serviceTicket: denial > input > auth > unavailable > rate limit.
     isDeniedCode || status === 403 || status === 404
       ? "PERMISSION_DENIED"
-      : status === 401
-        ? "NEEDS_SIGN_IN"
-        : status === 400 || status === 422
-          ? "INPUT_INVALID"
-          : status !== undefined && status >= 500
+      : isInputCode || status === 400 || status === 422
+        ? "INPUT_INVALID"
+        : isNeedsSignInCode || status === 401
+          ? "NEEDS_SIGN_IN"
+          : isUnavailableCode || (status !== undefined && status >= 500)
             ? "UNAVAILABLE"
-            : status === 429
+            : isRateLimitedCode || status === 429
               ? "RATE_LIMITED"
-              : isInputCode
-                ? "INPUT_INVALID"
-                : isNeedsSignInCode
-                  ? "NEEDS_SIGN_IN"
-                  : isUnavailableCode
-                    ? "UNAVAILABLE"
-                    : isRateLimitedCode
-                      ? "RATE_LIMITED"
-                      : status !== undefined
-                        ? "NEEDS_SIGN_IN"
+              : status !== undefined
+                ? "NEEDS_SIGN_IN"
                         : rawDetail.startsWith("PERMISSION_DENIED:")
                           ? "PERMISSION_DENIED"
                           : rawDetail.startsWith("INPUT_INVALID:")

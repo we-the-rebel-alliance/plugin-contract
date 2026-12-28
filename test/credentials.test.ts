@@ -1551,6 +1551,16 @@ describe("connectorToken(kind)", () => {
         [Object.assign(new Error("RATE_LIMITED: fake"), { code: "forbidden" }), "PERMISSION_DENIED"],
         [Object.assign(new Error("denied"), { status: 403, code: "RATE_LIMITED" }), "PERMISSION_DENIED"],
         [Object.assign(new Error("auth needed"), { status: 401, code: "rate_limited" }), "NEEDS_SIGN_IN"],
+        [Object.assign(new Error("denied"), { code: "FORBIDDEN", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "Access_Denied", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "principal_disabled", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "SCOPE_NOT_ALLOWED", status: 429 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("auth"), { code: "NEEDS_SIGN_IN", status: 429 }), "NEEDS_SIGN_IN"],
+        [Object.assign(new Error("bad"), { code: "INVALID_REQUEST", status: 429 }), "INPUT_INVALID"],
+        [Object.assign(new Error("down"), { code: "rate_limited", status: 500 }), "UNAVAILABLE"],
+        [Object.assign(new Error("down"), { code: "OVERLOADED", status: 503 }), "UNAVAILABLE"],
+        [Object.assign(new Error("denied"), { code: "FORBIDDEN" }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { code: "principal_disabled" }), "PERMISSION_DENIED"],
       ] as const) {
         store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
           resourceToken: async () => {
@@ -1570,6 +1580,14 @@ describe("connectorToken(kind)", () => {
         assert.equal(ctThrown.ok, false)
         if (!ctThrown.ok) assertEqualsCode(ctThrown.code, expected)
       }
+
+      // Returned ok: false with an unknown code and an accessToken never falls through as ok: true (r4).
+      store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+        resourceToken: async () => ({ ok: false, code: "UNKNOWN_NEW_CODE", accessToken: "should_never_be_accepted" }),
+      }
+      const rtUnknownOkFalse = await resourceToken("models", { manifest: withAudiences(["models"]) })
+      assert.equal(rtUnknownOkFalse.ok, false)
+      if (!rtUnknownOkFalse.ok) assertEqualsCode(rtUnknownOkFalse.code, "NEEDS_SIGN_IN")
     } finally {
       clearGlobalBridges()
     }

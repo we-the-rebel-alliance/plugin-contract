@@ -154,12 +154,12 @@ function parseBrokerBody(text, contentType) {
     return trimmed;
   }
 }
-function classifyHostError(error, request, fromBridge) {
+function classifyHostError(error, request, fromBridge, allowStructuredDetail = false) {
   const status = plain(error) && typeof error["status"] === "number" ? error["status"] : void 0;
   const rawCode = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : "";
   const upper = rawCode.toUpperCase();
   const lower = rawCode.toLowerCase();
-  const isStructuredFailure = plain(error) && error["ok"] === false;
+  const isStructuredFailure = allowStructuredDetail && plain(error) && error["ok"] === false;
   const detail = isStructuredFailure ? safeDetail(error["what"] ?? error["message"] ?? error["error"]) : "";
   const rawNext = isStructuredFailure ? safeDetail(error["next"]) : "";
   const defaultNext = "Ask the host owner or operator to allow this service ticket.";
@@ -169,6 +169,13 @@ function classifyHostError(error, request, fromBridge) {
       "PERMISSION_DENIED",
       detail === "" ? `the host denied a service ticket for ${request.service}` : detail,
       rawNext || (isStructuredFailure ? defaultNext : "Ask the host owner or operator to allow this service address and project membership.")
+    );
+  }
+  if (status === 400 || status === 422 || upper === "INPUT_INVALID" || lower === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
+    return fail(
+      "INPUT_INVALID",
+      detail === "" ? `the host rejected the service ticket request for ${request.service}` : detail,
+      rawNext || "Check the service, address name, agent principal and project, then try again."
     );
   }
   if (status === 401 || upper === "NEEDS_SIGN_IN") {
@@ -183,13 +190,6 @@ function classifyHostError(error, request, fromBridge) {
       "HOST_UNTESTED",
       detail === "" ? `the host does not support service embedding for ${request.service}` : detail,
       rawNext || "Run this service plugin under a host that embeds it, or use its standalone mode."
-    );
-  }
-  if (status === 400 || status === 422 || upper === "INPUT_INVALID" || lower === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
-    return fail(
-      "INPUT_INVALID",
-      detail === "" ? `the host rejected the service ticket request for ${request.service}` : detail,
-      rawNext || "Check the service, address name, agent principal and project, then try again."
     );
   }
   if (status !== void 0 && status >= 500 || upper === "UNAVAILABLE" || lower === "unavailable") {
@@ -296,12 +296,12 @@ async function resolveFromBridge(bridge, request, options) {
     else if (typeof bridge.serviceTicket === "function") raw = await bridge.serviceTicket(request);
     else if (typeof bridge.ticket === "function") raw = await bridge.ticket(request);
     else return fail("HOST_UNTESTED", "the host service bridge offers neither serviceTicket nor ticket", "Run this service plugin under a host that embeds it, or use its standalone mode.");
-    if (plain(raw) && raw["ok"] === false) return classifyHostError(raw, request, true);
+    if (plain(raw) && raw["ok"] === false) return classifyHostError(raw, request, true, true);
     const parsed = parseTicketPayload(raw, request, Date.now());
-    if (parsed === void 0) return classifyHostError(raw, request, true);
+    if (parsed === void 0) return classifyHostError(raw, request, true, false);
     return confirmTicket(parsed, request);
   } catch (error) {
-    return classifyHostError(error, request, true);
+    return classifyHostError(error, request, true, false);
   }
 }
 function endpointOption(options) {
