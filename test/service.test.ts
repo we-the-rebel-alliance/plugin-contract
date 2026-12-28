@@ -291,11 +291,44 @@ describe("serviceTicket", () => {
         assert.equal(rateLimited.next, "Wait briefly, then try again.")
       }
       store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
-        serviceTicket: async () => ({ ok: false, code: "overloaded", status: 429 }),
+        serviceTicket: async () => ({ ok: false, code: "  OVERLOADED  ", status: 429, what: "busy now", next: "Retry in 5s." }),
       }
       const overloaded = await serviceTicket(REQUEST, { env: {} })
       assert.equal(overloaded.ok, false)
-      if (!overloaded.ok) assert.equal(overloaded.code, "RATE_LIMITED")
+      if (!overloaded.ok) {
+        assert.equal(overloaded.code, "RATE_LIMITED")
+        assert.match(overloaded.message, /busy now/)
+        assert.equal(overloaded.next, "Retry in 5s.")
+      }
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "FORBIDDEN", status: 429, what: "denied" }),
+      }
+      const deniedOver429 = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(deniedOver429.ok, false)
+      if (!deniedOver429.ok) assert.equal(deniedOver429.code, "PERMISSION_DENIED")
+      store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+        serviceTicket: async () => ({ ok: false, code: "RATE_LIMITED", ticket: "st_bad" }),
+      }
+      const okFalseWithTicket = await serviceTicket(REQUEST, { env: {} })
+      assert.equal(okFalseWithTicket.ok, false)
+      if (!okFalseWithTicket.ok) assert.equal(okFalseWithTicket.code, "RATE_LIMITED")
+      for (const thrown of [
+        Object.assign(new Error("rawsecret_svc_abc"), { status: 429 }),
+        Object.assign(new Error("rawsecret_svc_abc"), { code: "rate_limited" }),
+        Object.assign(new Error("rawsecret_svc_abc"), { code: "overloaded" }),
+      ]) {
+        store[Symbol.for(DEFAULT_SERVICE_BRIDGE_SYMBOL)] = {
+          serviceTicket: async () => {
+            throw thrown
+          },
+        }
+        const err = await serviceTicket(REQUEST, { env: {} })
+        assert.equal(err.ok, false)
+        if (!err.ok) {
+          assert.equal(err.code, "RATE_LIMITED")
+          assert.equal(err.message.includes("rawsecret_svc_abc"), false)
+        }
+      }
       status = 200
       body = { ticket: "st_unscoped", service: "messaging", name: "assistant", agent: "agt_agent_1" }
       const unconfirmed = await serviceTicket({ ...REQUEST, project: "prj_team_1" }, { endpoint, env: {} })

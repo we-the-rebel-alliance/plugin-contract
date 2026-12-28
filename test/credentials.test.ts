@@ -1528,6 +1528,48 @@ describe("connectorToken(kind)", () => {
         assertEqualsCode(ctForbidden.code, "PERMISSION_DENIED")
         assert.match(ctForbidden.message, /workspace denied/)
       }
+
+      // Denial code/status and explicit status/code always win over RATE_LIMITED message prefixes or status 429 (r3).
+      for (const [payload, expected] of [
+        [{ ok: false, code: "  PERMISSION_DENIED  ", status: 429, what: "denied" }, "PERMISSION_DENIED"],
+        [{ ok: false, code: "FORBIDDEN", status: 429, what: "denied" }, "PERMISSION_DENIED"],
+        [{ ok: false, code: "FORBIDDEN", status: 403, what: "RATE_LIMITED: policy" }, "PERMISSION_DENIED"],
+        [{ ok: false, code: "  OVERLOADED  ", what: "busy" }, "RATE_LIMITED"],
+      ] as const) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = { resourceToken: async () => payload }
+        const rtCase = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtCase.ok, false)
+        if (!rtCase.ok) assertEqualsCode(rtCase.code, expected)
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = { connectorToken: async () => payload }
+        const ctCase = await connectorToken("svc")
+        assert.equal(ctCase.ok, false)
+        if (!ctCase.ok) assertEqualsCode(ctCase.code, expected)
+      }
+      for (const [thrown, expected] of [
+        [Object.assign(new Error("RATE_LIMITED: fake"), { status: 403 }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("RATE_LIMITED: fake"), { code: "forbidden" }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("denied"), { status: 403, code: "RATE_LIMITED" }), "PERMISSION_DENIED"],
+        [Object.assign(new Error("auth needed"), { status: 401, code: "rate_limited" }), "NEEDS_SIGN_IN"],
+      ] as const) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+          resourceToken: async () => {
+            throw thrown
+          },
+        }
+        const rtThrown = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtThrown.ok, false)
+        if (!rtThrown.ok) assertEqualsCode(rtThrown.code, expected)
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => {
+            throw thrown
+          },
+        }
+        const ctThrown = await connectorToken("svc")
+        assert.equal(ctThrown.ok, false)
+        if (!ctThrown.ok) assertEqualsCode(ctThrown.code, expected)
+      }
     } finally {
       clearGlobalBridges()
     }

@@ -31,7 +31,7 @@ import {
   resolveActiveConnectionId,
   signInPage,
   statusAnswer
-} from "./chunks/chunk-MPP3MHCE.js";
+} from "./chunks/chunk-SHYYFSUD.js";
 import "./chunks/chunk-BXSSRW4T.js";
 import "./chunks/chunk-YRTEZMKR.js";
 import "./chunks/chunk-JLE2Q2RH.js";
@@ -45,7 +45,7 @@ import {
   generateAccountAlias,
   isAlias,
   resolveCredential
-} from "./chunks/chunk-WAS7AKKJ.js";
+} from "./chunks/chunk-FAYCITTX.js";
 import "./chunks/chunk-ALI2RBX3.js";
 import "./chunks/chunk-JWHPR5YH.js";
 import "./chunks/chunk-2KAKQU5A.js";

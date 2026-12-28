@@ -271,36 +271,65 @@ function parseBrokerBody(text: string, contentType: string | null): unknown {
 }
 
 function classifyHostError(error: unknown, request: ServiceTicketRequest, fromBridge: boolean): ServiceTicketResult {
-  if (plain(error) && error["ok"] === false) {
-    const code = error["code"]
-    const detail = safeDetail(error["what"] ?? error["message"] ?? error["error"])
-    const next = safeDetail(error["next"])
-    if (code === "RATE_LIMITED") {
-      return fail("RATE_LIMITED", detail === "" ? `the host rate-limited service ticket requests for ${request.service}` : detail, next || "Wait briefly, then try again.")
-    }
-    if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN" || code === "HOST_UNTESTED") {
-      return fail(code, detail === "" ? `the host could not issue a service ticket for ${request.service}` : detail, next || "Ask the host owner or operator to allow this service ticket.")
-    }
-  }
   const status = plain(error) && typeof error["status"] === "number" ? error["status"] : undefined
   const rawCode = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : ""
   const upper = rawCode.toUpperCase()
   const lower = rawCode.toLowerCase()
-  if (status === 401) return fail("NEEDS_SIGN_IN", `the host could not authenticate the service ticket request for ${request.service}`, "Sign in, then try again.")
-  if (status === 403 || status === 404 || upper === "PERMISSION_DENIED" || rawCode === "forbidden" || upper === "PROJECT_UNBOUND" || upper === "PROJECT_FORBIDDEN") {
-    return fail("PERMISSION_DENIED", `the host denied a service ticket for ${request.service}`, "Ask the host owner or operator to allow this service address and project membership.")
+  const isStructuredFailure = plain(error) && error["ok"] === false
+  const detail = isStructuredFailure ? safeDetail(error["what"] ?? error["message"] ?? error["error"]) : ""
+  const rawNext = isStructuredFailure ? safeDetail(error["next"]) : ""
+  const defaultNext = "Ask the host owner or operator to allow this service ticket."
+  const isDenied =
+    status === 403 ||
+    status === 404 ||
+    upper === "PERMISSION_DENIED" ||
+    lower === "forbidden" ||
+    lower === "access_denied" ||
+    lower === "scope_not_allowed" ||
+    lower === "principal_disabled" ||
+    upper === "PROJECT_UNBOUND" ||
+    upper === "PROJECT_FORBIDDEN"
+  if (isDenied) {
+    return fail(
+      "PERMISSION_DENIED",
+      detail === "" ? `the host denied a service ticket for ${request.service}` : detail,
+      rawNext || (isStructuredFailure ? defaultNext : "Ask the host owner or operator to allow this service address and project membership."),
+    )
+  }
+  if (status === 401 || upper === "NEEDS_SIGN_IN") {
+    return fail(
+      "NEEDS_SIGN_IN",
+      detail === "" ? `the host could not authenticate the service ticket request for ${request.service}` : detail,
+      rawNext || "Sign in, then try again.",
+    )
   }
   if (status === 501 || upper === "HOST_UNTESTED" || upper === "PROTOCOL_UNSUPPORTED") {
-    return fail("HOST_UNTESTED", `the host does not support service embedding for ${request.service}`, "Run this service plugin under a host that embeds it, or use its standalone mode.")
+    return fail(
+      "HOST_UNTESTED",
+      detail === "" ? `the host does not support service embedding for ${request.service}` : detail,
+      rawNext || "Run this service plugin under a host that embeds it, or use its standalone mode.",
+    )
   }
-  if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
-    return fail("INPUT_INVALID", `the host rejected the service ticket request for ${request.service}`, "Check the service, address name, agent principal and project, then try again.")
+  if (status === 400 || status === 422 || upper === "INPUT_INVALID" || lower === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
+    return fail(
+      "INPUT_INVALID",
+      detail === "" ? `the host rejected the service ticket request for ${request.service}` : detail,
+      rawNext || "Check the service, address name, agent principal and project, then try again.",
+    )
+  }
+  if ((status !== undefined && status >= 500) || upper === "UNAVAILABLE" || lower === "unavailable") {
+    return fail(
+      "UNAVAILABLE",
+      detail === "" ? `the host service ticket service is unavailable for ${request.service}` : detail,
+      rawNext || "Check the host service ticket broker and try again.",
+    )
   }
   if (status === 429 || upper === "RATE_LIMITED" || lower === "rate_limited" || upper === "OVERLOADED" || lower === "overloaded") {
-    return fail("RATE_LIMITED", `the host rate-limited service ticket requests for ${request.service}`, "Wait briefly, then try again.")
-  }
-  if ((status !== undefined && status >= 500) || upper === "UNAVAILABLE" || rawCode === "unavailable") {
-    return fail("UNAVAILABLE", `the host service ticket service is unavailable for ${request.service}`, "Check the host service ticket broker and try again.")
+    return fail(
+      "RATE_LIMITED",
+      detail === "" ? `the host rate-limited service ticket requests for ${request.service}` : detail,
+      rawNext || "Wait briefly, then try again.",
+    )
   }
   if (fromBridge) {
     return fail("PERMISSION_DENIED", `the host denied a service ticket for ${request.service}`, "Ask the host owner or operator to allow this service address and project membership.")
@@ -398,6 +427,7 @@ async function resolveFromBridge(bridge: HostServiceBridge, request: ServiceTick
     else if (typeof bridge.serviceTicket === "function") raw = await bridge.serviceTicket(request)
     else if (typeof bridge.ticket === "function") raw = await bridge.ticket(request)
     else return fail("HOST_UNTESTED", "the host service bridge offers neither serviceTicket nor ticket", "Run this service plugin under a host that embeds it, or use its standalone mode.")
+    if (plain(raw) && raw["ok"] === false) return classifyHostError(raw, request, true)
     const parsed = parseTicketPayload(raw, request, Date.now())
     if (parsed === undefined) return classifyHostError(raw, request, true)
     return confirmTicket(parsed, request)

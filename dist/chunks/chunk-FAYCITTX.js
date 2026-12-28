@@ -313,18 +313,27 @@ async function resolveFromBridge(bridge, audience, account, options, source) {
       });
     }
     if (plain(raw) && raw["ok"] === false) {
-      const code = raw["code"];
+      const status = typeof raw["status"] === "number" ? raw["status"] : void 0;
+      const trimmedCode = typeof raw["code"] === "string" ? raw["code"].trim() : "";
+      const upperCode = trimmedCode.toUpperCase();
+      const lowerCode = trimmedCode.toLowerCase();
       const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
       const rawNext = safeDetail(raw["next"]);
       const defaultNext = options.project === void 0 ? "Sign in, or ask the host to grant this session access." : "Ask the host owner or operator to allow this audience and project membership.";
-      if (code === "RATE_LIMITED") {
-        return fail("RATE_LIMITED", detail === "" ? `the host rate-limited resource token requests for ${audience}` : detail, rawNext || "Wait briefly, then try again.");
+      const isDeniedCode = upperCode === "PERMISSION_DENIED" || lowerCode === "forbidden" || lowerCode === "access_denied" || lowerCode === "scope_not_allowed" || lowerCode === "principal_disabled" || upperCode === "PROJECT_UNBOUND" || upperCode === "PROJECT_FORBIDDEN";
+      if (isDeniedCode || status === 403 || status === 404) {
+        return fail("PERMISSION_DENIED", detail === "" ? `the host could not issue a resource token for ${audience}` : detail, rawNext || defaultNext);
       }
-      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
-        return fail(code, detail === "" ? `the host could not issue a resource token for ${audience}` : detail, rawNext || defaultNext);
+      if (upperCode === "INPUT_INVALID" || lowerCode === "invalid_request" || upperCode === "PROJECT_INVALID" || upperCode === "PROJECT_UNKNOWN" || status === 400 || status === 422) {
+        return fail("INPUT_INVALID", detail === "" ? `the host could not issue a resource token for ${audience}` : detail, rawNext || defaultNext);
       }
-      const lowerCode = typeof code === "string" ? code.trim().toLowerCase() : "";
-      if (lowerCode === "rate_limited" || lowerCode === "overloaded" || raw["status"] === 429) {
+      if (upperCode === "NEEDS_SIGN_IN" || status === 401) {
+        return fail("NEEDS_SIGN_IN", detail === "" ? `the host could not issue a resource token for ${audience}` : detail, rawNext || defaultNext);
+      }
+      if (upperCode === "UNAVAILABLE" || lowerCode === "unavailable" || status !== void 0 && status >= 500) {
+        return fail("UNAVAILABLE", detail === "" ? `the host could not issue a resource token for ${audience}` : detail, rawNext || defaultNext);
+      }
+      if (upperCode === "RATE_LIMITED" || lowerCode === "rate_limited" || upperCode === "OVERLOADED" || lowerCode === "overloaded" || status === 429) {
         return fail("RATE_LIMITED", detail === "" ? `the host rate-limited resource token requests for ${audience}` : detail, rawNext || "Wait briefly, then try again.");
       }
     }
@@ -345,6 +354,9 @@ async function resolveFromBridge(bridge, audience, account, options, source) {
         `the host denied a resource token for ${audience}${options.project === void 0 ? "" : ` in project ${options.project}`}`,
         options.project === void 0 ? "Ask your workspace administrator to allow this resource." : "Ask your workspace administrator to allow this audience and project membership."
       );
+    }
+    if (status === 401) {
+      return fail("NEEDS_SIGN_IN", `the host could not authenticate the resource token request for ${audience}`, "Sign in, then try again.");
     }
     if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
       return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and project, then try again.");
@@ -616,8 +628,15 @@ function classifyConnectorError(error, kind, structuredDetail = "", structuredNe
   const lowerCode = codeField?.toLowerCase();
   const rawDetail = structuredDetail !== "" ? structuredDetail : safeDetail(error);
   const lower = rawDetail.toLowerCase();
-  const exactPrefix = codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "RATE_LIMITED" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN" ? codeField : rawDetail.startsWith("PERMISSION_DENIED:") ? "PERMISSION_DENIED" : rawDetail.startsWith("INPUT_INVALID:") ? "INPUT_INVALID" : rawDetail.startsWith("RATE_LIMITED:") ? "RATE_LIMITED" : rawDetail.startsWith("UNAVAILABLE:") ? "UNAVAILABLE" : rawDetail.startsWith("NEEDS_SIGN_IN:") ? "NEEDS_SIGN_IN" : void 0;
-  const prefix = exactPrefix ?? (status === 401 ? "NEEDS_SIGN_IN" : status === 403 || status === 404 || upperCode === "PERMISSION_DENIED" || lowerCode === "forbidden" || lowerCode === "access_denied" || lowerCode === "scope_not_allowed" || lowerCode === "principal_disabled" ? "PERMISSION_DENIED" : status === 400 || status === 422 || upperCode === "INPUT_INVALID" || lowerCode === "invalid_request" ? "INPUT_INVALID" : status === 429 || upperCode === "RATE_LIMITED" || lowerCode === "rate_limited" || upperCode === "OVERLOADED" || lowerCode === "overloaded" ? "RATE_LIMITED" : status !== void 0 && status >= 500 || upperCode === "UNAVAILABLE" || lowerCode === "unavailable" ? "UNAVAILABLE" : status !== void 0 ? "NEEDS_SIGN_IN" : lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || /(?:status|http)\s*[:=]?\s*403\b/.test(lower) ? "PERMISSION_DENIED" : lower.includes("invalid") || /(?:status|http)\s*[:=]?\s*400\b/.test(lower) ? "INPUT_INVALID" : lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || /(?:status|http)\s*[:=]?\s*50[23]\b/.test(lower) ? "UNAVAILABLE" : lower.includes("rate_limited") || lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("overloaded") || /(?:status|http)\s*[:=]?\s*429\b|\b429\s+too\s+many\s+requests\b/.test(lower) ? "RATE_LIMITED" : "NEEDS_SIGN_IN");
+  const isDeniedCode = upperCode === "PERMISSION_DENIED" || lowerCode === "forbidden" || lowerCode === "access_denied" || lowerCode === "scope_not_allowed" || lowerCode === "principal_disabled";
+  const isInputCode = upperCode === "INPUT_INVALID" || lowerCode === "invalid_request";
+  const isUnavailableCode = upperCode === "UNAVAILABLE" || lowerCode === "unavailable";
+  const isNeedsSignInCode = upperCode === "NEEDS_SIGN_IN";
+  const isRateLimitedCode = upperCode === "RATE_LIMITED" || lowerCode === "rate_limited" || upperCode === "OVERLOADED" || lowerCode === "overloaded";
+  const prefix = (
+    // Denial always wins (fail closed even if paired with another status or message prefix).
+    isDeniedCode || status === 403 || status === 404 ? "PERMISSION_DENIED" : status === 401 ? "NEEDS_SIGN_IN" : status === 400 || status === 422 ? "INPUT_INVALID" : status !== void 0 && status >= 500 ? "UNAVAILABLE" : status === 429 ? "RATE_LIMITED" : isInputCode ? "INPUT_INVALID" : isNeedsSignInCode ? "NEEDS_SIGN_IN" : isUnavailableCode ? "UNAVAILABLE" : isRateLimitedCode ? "RATE_LIMITED" : status !== void 0 ? "NEEDS_SIGN_IN" : rawDetail.startsWith("PERMISSION_DENIED:") ? "PERMISSION_DENIED" : rawDetail.startsWith("INPUT_INVALID:") ? "INPUT_INVALID" : rawDetail.startsWith("NEEDS_SIGN_IN:") ? "NEEDS_SIGN_IN" : rawDetail.startsWith("UNAVAILABLE:") ? "UNAVAILABLE" : rawDetail.startsWith("RATE_LIMITED:") ? "RATE_LIMITED" : lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || /(?:status|http)\s*[:=]?\s*403\b/.test(lower) ? "PERMISSION_DENIED" : lower.includes("unauthorized") || /(?:status|http)\s*[:=]?\s*401\b/.test(lower) ? "NEEDS_SIGN_IN" : lower.includes("invalid") || /(?:status|http)\s*[:=]?\s*400\b/.test(lower) ? "INPUT_INVALID" : lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || /(?:status|http)\s*[:=]?\s*50[23]\b/.test(lower) ? "UNAVAILABLE" : lower.includes("rate_limited") || lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("overloaded") || /(?:status|http)\s*[:=]?\s*429\b|\b429\s+too\s+many\s+requests\b/.test(lower) ? "RATE_LIMITED" : "NEEDS_SIGN_IN"
+  );
   const safeWhat = structuredDetail;
   switch (prefix) {
     case "RATE_LIMITED":
@@ -770,16 +789,9 @@ async function resolveConnectorFromBridge(bridge, kind, account, options) {
       raw = await bridge.token(kind, { ...callInput, session: options.sessionID });
     }
     if (plain(raw) && raw["ok"] === false) {
-      const code = raw["code"];
       const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
       const rawNext = safeDetail(raw["next"]);
-      if (code === "RATE_LIMITED") {
-        return fail("RATE_LIMITED", detail === "" ? `the host rate-limited connector token requests for ${kind}` : detail, rawNext || "Wait briefly, then try again.");
-      }
-      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
-        return fail(code, detail === "" ? `the host could not issue a connector token for ${kind}` : detail, rawNext || `Authorize ${kind} in your workspace connector settings, then try again.`);
-      }
-      return classifyConnectorError({ code, status: raw["status"] }, kind, detail, rawNext);
+      return classifyConnectorError({ code: raw["code"], status: raw["status"] }, kind, detail, rawNext);
     }
     const parsed = parseConnectorPayload(raw, kind, "host", Date.now());
     if (parsed !== void 0) return parsed;

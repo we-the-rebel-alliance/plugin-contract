@@ -273,7 +273,7 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(checkedActions[0]?.endsWith("_allowed_op"), true, `expected allowed_op first, got ${checkedActions[0]}`)
   })
 
-  test("grantAliasFindings treats metered/billed source ops and spend-action commit ops as asks (affinity-plugin #83 shape)", async () => {
+  test("grantAliasFindings treats metered source ops and shared free+metered ops as asks (affinity-plugin #83 shape)", async () => {
     const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: { plugin: Record<string, unknown>; sources: Array<Record<string, unknown>>; actions: Array<Record<string, unknown>>; methods: Record<string, Record<string, unknown>> } }
     // Exact shape of affinity-plugin PR #83 (94628a1b): metered source with dailyLimit and mcp:get_current_user omitting effect.
     baseRaw.capabilities.plugin["name"] = "affinity"

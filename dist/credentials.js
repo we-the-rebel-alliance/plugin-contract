@@ -12,7 +12,7 @@ import {
   createResourceTokenAccessor,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-WAS7AKKJ.js";
+} from "./chunks/chunk-FAYCITTX.js";
 import "./chunks/chunk-ALI2RBX3.js";
 import "./chunks/chunk-PU4HC2UY.js";
 import "./chunks/chunk-BSCEQHFQ.js";
