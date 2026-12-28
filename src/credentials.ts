@@ -52,7 +52,7 @@ const plain = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 /** Error codes `resourceToken` returns in `CODE: What happened. Next step: What to do.` form. */
-export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "UNAVAILABLE"
+export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "RATE_LIMITED" | "UNAVAILABLE"
 
 /** Which backend supplied the token. */
 export type ResourceTokenSource = "host" | "opencode"
@@ -409,6 +409,14 @@ async function resolveFromEndpoint(
         "Check the declared audience and project, then try again.",
       )
     }
+    if (response.status === 429) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      return fail(
+        "RATE_LIMITED",
+        detail === "" ? `the host rate-limited resource token requests for ${audience}` : `the host rate-limited resource token requests for ${audience}: ${detail}`,
+        "Wait briefly, then try again.",
+      )
+    }
     if (response.status < 200 || response.status >= 300) {
       const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
       return fail(
@@ -470,8 +478,12 @@ async function resolveFromBridge(
       const code = raw["code"]
       const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"])
       const next = safeDetail(raw["next"]) || (options.project === undefined ? "Sign in, or ask the host to grant this session access." : "Ask the host owner or operator to allow this audience and project membership.")
-      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "RATE_LIMITED" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
         return fail(code, detail === "" ? `the host could not issue a resource token for ${audience}` : detail, next)
+      }
+      const lowerCode = typeof code === "string" ? code.trim().toLowerCase() : ""
+      if (lowerCode === "rate_limited" || lowerCode === "overloaded" || raw["status"] === 429) {
+        return fail("RATE_LIMITED", detail === "" ? `the host rate-limited resource token requests for ${audience}` : detail, "Wait briefly, then try again.")
       }
     }
     const parsed = parseTokenPayload(raw, audience, source, Date.now())
@@ -495,6 +507,9 @@ async function resolveFromBridge(
     }
     if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
       return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and project, then try again.")
+    }
+    if (status === 429 || upper === "RATE_LIMITED" || rawCode === "rate_limited" || rawCode === "overloaded" || upper === "OVERLOADED") {
+      return fail("RATE_LIMITED", `the host rate-limited resource token requests for ${audience}`, "Wait briefly, then try again.")
     }
     if ((status !== undefined && status >= 500) || upper === "UNAVAILABLE" || rawCode === "unavailable") {
       return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.")
@@ -932,20 +947,40 @@ function readConnectorBridge(name: string): CallableConnectorBridge | undefined 
 }
 
 function classifyConnectorError(error: unknown, kind: string): ConnectorTokenResult {
-  const codeField = plain(error) && typeof error["code"] === "string" ? error["code"] : undefined
+  const status = plain(error) && typeof error["status"] === "number" ? error["status"] : undefined
+  const codeField = plain(error) && typeof error["code"] === "string" ? error["code"].trim() : undefined
+  const upperCode = codeField?.toUpperCase()
+  const lowerCode = codeField?.toLowerCase()
   const detail = safeDetail(error)
   const lower = detail.toLowerCase()
   const prefix =
-    codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN"
+    codeField === "PERMISSION_DENIED" ||
+    codeField === "INPUT_INVALID" ||
+    codeField === "RATE_LIMITED" ||
+    codeField === "UNAVAILABLE" ||
+    codeField === "NEEDS_SIGN_IN"
       ? codeField
-      : detail.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403")
-        ? "PERMISSION_DENIED"
-        : detail.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400")
-          ? "INPUT_INVALID"
-          : detail.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503")
-            ? "UNAVAILABLE"
-            : "NEEDS_SIGN_IN"
+      : status === 429 ||
+          upperCode === "RATE_LIMITED" ||
+          lowerCode === "rate_limited" ||
+          lowerCode === "overloaded" ||
+          upperCode === "OVERLOADED" ||
+          detail.startsWith("RATE_LIMITED:") ||
+          lower.includes("rate_limited") ||
+          lower.includes("rate limit") ||
+          lower.includes("overloaded") ||
+          /\b429\b/.test(lower)
+        ? "RATE_LIMITED"
+        : detail.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403")
+          ? "PERMISSION_DENIED"
+          : detail.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400")
+            ? "INPUT_INVALID"
+            : detail.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503")
+              ? "UNAVAILABLE"
+              : "NEEDS_SIGN_IN"
   switch (prefix) {
+    case "RATE_LIMITED":
+      return fail("RATE_LIMITED", detail === "" ? `the host rate-limited connector token requests for ${kind}` : detail, "Wait briefly, then try again.")
     case "PERMISSION_DENIED":
       return fail("PERMISSION_DENIED", detail === "" ? `the host denied a connector token for ${kind}` : detail, "Ask your workspace administrator to allow this connector.")
     case "INPUT_INVALID":
@@ -1034,6 +1069,14 @@ async function resolveConnectorFromEndpoint(
       const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
       return fail("INPUT_INVALID", detail === "" ? `the host rejected the connector token request for ${kind}` : detail, "Check the connector kind and requested scopes.")
     }
+    if (response.status === 429) {
+      const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
+      return fail(
+        "RATE_LIMITED",
+        detail === "" ? `the host rate-limited connector token requests for ${kind}` : `the host rate-limited connector token requests for ${kind}: ${detail}`,
+        "Wait briefly, then try again.",
+      )
+    }
     if (response.status < 200 || response.status >= 300) {
       const detail = safeDetail(plain(body) ? body["message"] ?? body["error"] : body)
       return fail(
@@ -1092,10 +1135,10 @@ async function resolveConnectorFromBridge(
       const code = raw["code"]
       const detail = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"])
       const next = safeDetail(raw["next"]) || `Authorize ${kind} in your workspace connector settings, then try again.`
-      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "RATE_LIMITED" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
         return fail(code, detail === "" ? `the host could not issue a connector token for ${kind}` : detail, next)
       }
-      return classifyConnectorError({ code, message: detail }, kind)
+      return classifyConnectorError({ code, status: raw["status"], message: detail }, kind)
     }
     const parsed = parseConnectorPayload(raw, kind, "host", Date.now())
     if (parsed !== undefined) return parsed

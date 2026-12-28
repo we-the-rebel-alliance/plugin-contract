@@ -14,7 +14,7 @@ export declare const CONNECTOR_TOKEN_URL_ENV: "OPENCODE_CONNECTOR_TOKEN_URL";
 /** Host-neutral environment variable carrying an optional short-lived engine token for the connector broker. */
 export declare const CONNECTOR_TOKEN_AUTH_ENV: "OPENCODE_CONNECTOR_TOKEN_AUTH";
 /** Error codes `resourceToken` returns in `CODE: What happened. Next step: What to do.` form. */
-export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "UNAVAILABLE";
+export type ResourceTokenCode = "INPUT_INVALID" | "PERMISSION_DENIED" | "NEEDS_SIGN_IN" | "RATE_LIMITED" | "UNAVAILABLE";
 /** Which backend supplied the token. */
 export type ResourceTokenSource = "host" | "opencode";
 /** One resolved short-lived or standalone service bearer token. */

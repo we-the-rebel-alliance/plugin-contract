@@ -1398,4 +1398,73 @@ describe("connectorToken(kind)", () => {
       clearGlobalBridges()
     }
   })
+
+  test("maps HTTP 429, rate_limited, and overloaded to RATE_LIMITED for resourceToken and connectorToken", async () => {
+    clearGlobalBridges()
+    const store = globalThis as unknown as Record<symbol, unknown>
+    try {
+      const http429Fetch = (async () => new Response(JSON.stringify({ error: "too_many_requests" }), { status: 429, headers: { "content-type": "application/json" } })) as typeof fetch
+      const rtHttp = await resourceToken("models", {
+        manifest: withAudiences(["models"]),
+        endpoint: "http://127.0.0.1:9/resource-token",
+        fetch: http429Fetch,
+      })
+      assert.equal(rtHttp.ok, false)
+      if (!rtHttp.ok) assertEqualsCode(rtHttp.code, "RATE_LIMITED")
+
+      const ctHttp = await connectorToken("svc", {
+        endpoint: "http://127.0.0.1:9/connector-token",
+        fetch: http429Fetch,
+      })
+      assert.equal(ctHttp.ok, false)
+      if (!ctHttp.ok) assertEqualsCode(ctHttp.code, "RATE_LIMITED")
+
+      for (const thrown of [
+        Object.assign(new Error("limit"), { status: 429 }),
+        Object.assign(new Error("overloaded"), { code: "overloaded" }),
+        Object.assign(new Error("slow down"), { code: "rate_limited" }),
+      ]) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+          resourceToken: async () => {
+            throw thrown
+          },
+        }
+        const rtBridge = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtBridge.ok, false)
+        if (!rtBridge.ok) assertEqualsCode(rtBridge.code, "RATE_LIMITED")
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => {
+            throw thrown
+          },
+        }
+        const ctBridge = await connectorToken("svc")
+        assert.equal(ctBridge.ok, false)
+        if (!ctBridge.ok) assertEqualsCode(ctBridge.code, "RATE_LIMITED")
+      }
+
+      for (const payload of [
+        { ok: false, code: "RATE_LIMITED", what: "rate limited" },
+        { ok: false, code: "overloaded", what: "engine busy" },
+        { ok: false, code: "rate_limited", what: "too many calls" },
+        { ok: false, status: 429, what: "throttled" },
+      ]) {
+        store[Symbol.for(DEFAULT_RESOURCE_TOKEN_SYMBOL)] = {
+          resourceToken: async () => payload,
+        }
+        const rtStructured = await resourceToken("models", { manifest: withAudiences(["models"]) })
+        assert.equal(rtStructured.ok, false)
+        if (!rtStructured.ok) assertEqualsCode(rtStructured.code, "RATE_LIMITED")
+
+        store[Symbol.for(DEFAULT_CONNECTOR_TOKEN_SYMBOL)] = {
+          connectorToken: async () => payload,
+        }
+        const ctStructured = await connectorToken("svc")
+        assert.equal(ctStructured.ok, false)
+        if (!ctStructured.ok) assertEqualsCode(ctStructured.code, "RATE_LIMITED")
+      }
+    } finally {
+      clearGlobalBridges()
+    }
+  })
 })

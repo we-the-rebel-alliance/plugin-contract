@@ -4,6 +4,17 @@ Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-allian
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
 as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
 
+## [0.0.0-beta.10] - 2026-12-28
+
+**Page/manifest field changes:** none. No new field is added to any page or manifest schema.
+
+- **Conformance (`conformance`):**
+  - `T1.grant-alias` (`grantAliasCandidates` in `src/internal/conformance/host.ts`) now marks operations belonging to `metered`/`billed` sources or `spend` action commits as `asks: true`, matching `mcp-guard.ts`, so metered MCP sources without explicit `effect: "ask"` report an unproven warning instead of failing `T1.grant-alias` when no synthetic fixture approves the ask.
+- **Credentials (`credentials`):**
+  - Added `"RATE_LIMITED"` to `ResourceTokenCode` (and `ConnectorTokenCode`). HTTP `429`, bridge `ok: false` `code: "RATE_LIMITED"`, and thrown `status: 429` / `code: "rate_limited"` / `code: "overloaded"` now map to `RATE_LIMITED` instead of `UNAVAILABLE` or `NEEDS_SIGN_IN` across both `resourceToken` and `connectorToken`.
+- **Grants (`register`):**
+  - `src/register/rpc.ts` now passes `asked: fresh || granted` to `execute(...)` so verified grant-authorized calls pass inner `sourceSpending` read checks on the same authorized account.
+
 ## [0.0.0-beta.9] - 2026-12-28
 
 **Page/manifest field changes:** none. Adds `"NOT_FOUND"` to `ERROR_CODES`; no new field is added to any page or manifest schema.

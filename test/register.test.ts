@@ -2227,6 +2227,106 @@ describe("register: door 3", () => {
     assert.deepEqual(await h.rpc.call("demo", "send_message", { sessionID: "s1", input: plan, grant: tokenFor(plan), consumer: "consumer:demo" }), { sent: true })
   })
 
+  test("a verified grant authorizes inner metered-source read checks on the same account (beta.10)", async () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519")
+    const now = 1_800_000_000
+    const metered: Manifest = manifest((draft) => {
+      draft.plugin.name = "gmet"
+      draft.accounts = { via: "mcp", profile: { $ref: "#/options/properties/accounts/additionalProperties" }, owner: "mailto" }
+      draft.events = {}
+      draft.sources = [
+        {
+          id: "gmet.meetings",
+          kind: "events",
+          category: "work",
+          private: true,
+          reads: "meeting",
+          method: "events_list",
+          input: { source: "gmet" },
+          cost: { class: "metered" },
+          dailyLimit: { limit: 60, unit: "call" },
+          operations: ["get_current_user", "list_items"],
+        },
+      ]
+      draft.actions = [
+        {
+          id: "gmet.send",
+          title: "Send",
+          description: "Send item.",
+          reversible: false,
+          effects: ["local"],
+          preview: "plan_send",
+          commit: "commit_send",
+          input: { type: "object", additionalProperties: false, properties: {} },
+          output: { type: "object", additionalProperties: false, properties: { sent: { type: "boolean" } } },
+        },
+      ]
+      draft.methods = {
+        probe: { class: "read", accounts: "optional", operations: ["get_current_user"] },
+        status: { class: "read", accounts: "none" },
+        events_list: { class: "read", accounts: "optional", operations: ["get_current_user", "list_items"] },
+        plan_send: { class: "read", plans: true, accounts: "optional", operations: ["get_current_user"] },
+        commit_send: { class: "send", effect: "ask", commits: "plan_send", accounts: "none", operations: ["get_current_user"] },
+        "mcp:get_current_user": { class: "read", accounts: "none", operations: ["get_current_user"] },
+        "mcp:list_items": { class: "read", accounts: "none", operations: ["list_items"] },
+      }
+    })
+    const wiring = {
+      grant: {
+        keys: { keys: { host_test: publicKey } },
+        audience: "@we-the-rebel-alliance/demo-plugin",
+        store: { consume: async () => true },
+        now: () => now,
+      },
+    }
+    const h = makeHarness({ answerAsks: false })
+    const innerCalls: string[] = []
+    const callInner = async (action: string, call: { sessionID: string; agent: string; messageID: string; id: string }) => {
+      await h.ctx.permission.assert({
+        sessionID: call.sessionID,
+        agent: call.agent,
+        action,
+        resources: ["*"],
+        source: { type: "tool", messageID: call.messageID, id: `${call.id}:inner` },
+      })
+      innerCalls.push(action)
+    }
+    const table: HandlerTable = {
+      probe: handler({ description: "Probe.", run: async () => ({ ok: true }) }),
+      status: handler({ description: "Status.", run: async () => ({ ok: true }) }),
+      events_list: handler({ description: "List.", run: async () => ({ ok: true }) }),
+      plan_send: handler({ description: "Plan.", output: { type: "object", additionalProperties: true, properties: { method: { type: "string" } } }, run: async () => ({ method: "commit_send" }) }),
+      commit_send: handler({
+        description: "Commit.",
+        run: async (_input, call) => {
+          await callInner("gmet_get_current_user", call)
+          return { sent: true }
+        },
+      }),
+    }
+    await h.register(metered, table, wiring)
+    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    const preview = (await h.rpc.call("gmet", "plan_send", { sessionID: "s1", input: { account: "default" }, consumer: "consumer:gmet" })) as { planId: string }
+    const token = signGrant({
+      key: privateKey,
+      kid: "host_test",
+      audience: "@we-the-rebel-alliance/demo-plugin",
+      consumer: "consumer:gmet",
+      capability: "gmet.commit_send",
+      account: "default",
+      act: "gmet.send",
+      manifest: manifestHash(metered),
+      jti: "grant_metered_commit_1",
+      iat: now,
+      exp: now + 60,
+      input: { planId: preview.planId },
+      cfm: true,
+    })
+    const out = await h.rpc.call("gmet", "commit_send", { sessionID: "s1", input: { planId: preview.planId }, grant: token, consumer: "consumer:gmet" })
+    assert.deepEqual(out, { sent: true })
+    assert.deepEqual(innerCalls, ["gmet_get_current_user"])
+  })
+
   test("a grant for another account than the plan is ACCOUNT_MISMATCH", async () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519")
     const now = 1_800_000_000

@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.9. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.0.0-beta.10. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -14763,6 +14763,14 @@ async function resolveFromEndpoint(endpoint, audience, account, options, isExpli
         "Check the declared audience and project, then try again."
       );
     }
+    if (response.status === 429) {
+      const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "RATE_LIMITED",
+        detail2 === "" ? `the host rate-limited resource token requests for ${audience}` : `the host rate-limited resource token requests for ${audience}: ${detail2}`,
+        "Wait briefly, then try again."
+      );
+    }
     if (response.status < 200 || response.status >= 300) {
       const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
       return fail(
@@ -14817,8 +14825,12 @@ async function resolveFromBridge(bridge, audience, account, options, source2) {
       const code = raw["code"];
       const detail2 = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
       const next = safeDetail(raw["next"]) || (options.project === void 0 ? "Sign in, or ask the host to grant this session access." : "Ask the host owner or operator to allow this audience and project membership.");
-      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "RATE_LIMITED" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
         return fail(code, detail2 === "" ? `the host could not issue a resource token for ${audience}` : detail2, next);
+      }
+      const lowerCode = typeof code === "string" ? code.trim().toLowerCase() : "";
+      if (lowerCode === "rate_limited" || lowerCode === "overloaded" || raw["status"] === 429) {
+        return fail("RATE_LIMITED", detail2 === "" ? `the host rate-limited resource token requests for ${audience}` : detail2, "Wait briefly, then try again.");
       }
     }
     const parsed = parseTokenPayload(raw, audience, source2, Date.now());
@@ -14841,6 +14853,9 @@ async function resolveFromBridge(bridge, audience, account, options, source2) {
     }
     if (status === 400 || status === 422 || upper === "INPUT_INVALID" || rawCode === "invalid_request" || upper === "PROJECT_INVALID" || upper === "PROJECT_UNKNOWN") {
       return fail("INPUT_INVALID", `the host rejected the resource token request for ${audience}`, "Check the declared audience and project, then try again.");
+    }
+    if (status === 429 || upper === "RATE_LIMITED" || rawCode === "rate_limited" || rawCode === "overloaded" || upper === "OVERLOADED") {
+      return fail("RATE_LIMITED", `the host rate-limited resource token requests for ${audience}`, "Wait briefly, then try again.");
     }
     if (status !== void 0 && status >= 500 || upper === "UNAVAILABLE" || rawCode === "unavailable") {
       return fail("UNAVAILABLE", `the host resource token service is unavailable for ${audience}`, "Check the host resource token service and try again.");
@@ -15093,11 +15108,16 @@ function readConnectorBridge(name) {
   }
 }
 function classifyConnectorError(error2, kind) {
-  const codeField = plain5(error2) && typeof error2["code"] === "string" ? error2["code"] : void 0;
+  const status = plain5(error2) && typeof error2["status"] === "number" ? error2["status"] : void 0;
+  const codeField = plain5(error2) && typeof error2["code"] === "string" ? error2["code"].trim() : void 0;
+  const upperCode = codeField?.toUpperCase();
+  const lowerCode = codeField?.toLowerCase();
   const detail2 = safeDetail(error2);
   const lower = detail2.toLowerCase();
-  const prefix = codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN" ? codeField : detail2.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403") ? "PERMISSION_DENIED" : detail2.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400") ? "INPUT_INVALID" : detail2.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503") ? "UNAVAILABLE" : "NEEDS_SIGN_IN";
+  const prefix = codeField === "PERMISSION_DENIED" || codeField === "INPUT_INVALID" || codeField === "RATE_LIMITED" || codeField === "UNAVAILABLE" || codeField === "NEEDS_SIGN_IN" ? codeField : status === 429 || upperCode === "RATE_LIMITED" || lowerCode === "rate_limited" || lowerCode === "overloaded" || upperCode === "OVERLOADED" || detail2.startsWith("RATE_LIMITED:") || lower.includes("rate_limited") || lower.includes("rate limit") || lower.includes("overloaded") || /\b429\b/.test(lower) ? "RATE_LIMITED" : detail2.startsWith("PERMISSION_DENIED:") || lower.includes("forbidden") || lower.includes("scope_not_allowed") || lower.includes("principal_disabled") || lower.includes("403") ? "PERMISSION_DENIED" : detail2.startsWith("INPUT_INVALID:") || lower.includes("invalid") || lower.includes("400") ? "INPUT_INVALID" : detail2.startsWith("UNAVAILABLE:") || lower.includes("unavailable") || lower.includes("timeout") || lower.includes("network") || lower.includes("econn") || lower.includes("502") || lower.includes("503") ? "UNAVAILABLE" : "NEEDS_SIGN_IN";
   switch (prefix) {
+    case "RATE_LIMITED":
+      return fail("RATE_LIMITED", detail2 === "" ? `the host rate-limited connector token requests for ${kind}` : detail2, "Wait briefly, then try again.");
     case "PERMISSION_DENIED":
       return fail("PERMISSION_DENIED", detail2 === "" ? `the host denied a connector token for ${kind}` : detail2, "Ask your workspace administrator to allow this connector.");
     case "INPUT_INVALID":
@@ -15174,6 +15194,14 @@ async function resolveConnectorFromEndpoint(endpoint, kind, account, options) {
       const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
       return fail("INPUT_INVALID", detail2 === "" ? `the host rejected the connector token request for ${kind}` : detail2, "Check the connector kind and requested scopes.");
     }
+    if (response.status === 429) {
+      const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
+      return fail(
+        "RATE_LIMITED",
+        detail2 === "" ? `the host rate-limited connector token requests for ${kind}` : `the host rate-limited connector token requests for ${kind}: ${detail2}`,
+        "Wait briefly, then try again."
+      );
+    }
     if (response.status < 200 || response.status >= 300) {
       const detail2 = safeDetail(plain5(body) ? body["message"] ?? body["error"] : body);
       return fail(
@@ -15226,10 +15254,10 @@ async function resolveConnectorFromBridge(bridge, kind, account, options) {
       const code = raw["code"];
       const detail2 = safeDetail(raw["what"] ?? raw["message"] ?? raw["error"]);
       const next = safeDetail(raw["next"]) || `Authorize ${kind} in your workspace connector settings, then try again.`;
-      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
+      if (code === "PERMISSION_DENIED" || code === "INPUT_INVALID" || code === "RATE_LIMITED" || code === "UNAVAILABLE" || code === "NEEDS_SIGN_IN") {
         return fail(code, detail2 === "" ? `the host could not issue a connector token for ${kind}` : detail2, next);
       }
-      return classifyConnectorError({ code, message: detail2 }, kind);
+      return classifyConnectorError({ code, status: raw["status"], message: detail2 }, kind);
     }
     const parsed = parseConnectorPayload(raw, kind, "host", Date.now());
     if (parsed !== void 0) return parsed;
@@ -22455,7 +22483,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh, ...fencedSourceOperations === void 0 ? {} : { fencedSourceOperations } }
+      { asked: fresh || granted, ...fencedSourceOperations === void 0 ? {} : { fencedSourceOperations } }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;

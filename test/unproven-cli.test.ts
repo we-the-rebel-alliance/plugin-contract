@@ -272,4 +272,86 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.deepEqual(await grantAliasFindings(override.value, overrideRun, ["work", "personal"], false, []), [])
     assert.equal(checkedActions[0]?.endsWith("_allowed_op"), true, `expected allowed_op first, got ${checkedActions[0]}`)
   })
+
+  test("grantAliasFindings treats metered/billed source ops and spend-action commit ops as asks (affinity-plugin #83 shape)", async () => {
+    const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: { plugin: Record<string, unknown>; sources: Array<Record<string, unknown>>; actions: Array<Record<string, unknown>>; methods: Record<string, Record<string, unknown>> } }
+    // Exact shape of affinity-plugin PR #83 (94628a1b): metered source with dailyLimit and mcp:get_current_user omitting effect.
+    baseRaw.capabilities.plugin["name"] = "affinity"
+    baseRaw.capabilities.actions = []
+    baseRaw.capabilities.sources = [
+      {
+        ...baseRaw.capabilities.sources[0]!,
+        id: "affinity.meetings",
+        cost: { class: "metered" },
+        dailyLimit: { limit: 60, unit: "call" },
+        operations: ["get_current_user", "get_meetings"],
+        input: { source: "affinity" },
+      },
+      {
+        ...baseRaw.capabilities.sources[0]!,
+        id: "affinity.companies",
+        cost: { class: "metered" },
+        dailyLimit: { limit: 60, unit: "call" },
+        operations: ["get_current_user", "search_all_companies"],
+        input: { source: "affinity", list: "companies" },
+      },
+    ]
+    baseRaw.capabilities.methods["mcp:get_current_user"] = {
+      class: "read",
+      accounts: "none",
+      operations: ["get_current_user"],
+    }
+    baseRaw.capabilities.methods["mcp:get_meetings"] = {
+      class: "read",
+      accounts: "none",
+      operations: ["get_meetings"],
+    }
+    baseRaw.capabilities.methods["mcp:search_all_companies"] = {
+      class: "read",
+      accounts: "none",
+      operations: ["search_all_companies"],
+    }
+    delete baseRaw.capabilities.methods["mcp:*"]
+    const checked = checkManifest(baseRaw.capabilities)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    const unproven: UnprovenCheck[] = []
+    const declinedOwnRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        return input.action.includes("-work_")
+          ? { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
+          : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    const warned = await grantAliasFindings(checked.value, declinedOwnRun, ["work", "personal"], false, unproven)
+    assert.equal(isOk(warned), true, JSON.stringify(warned))
+    assert.ok(unproven.some((u) => u.id === "T1.grant-alias"))
+
+    // Cross-alias leak on the metered source op must still be an error.
+    const leakedRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        return input.action.includes("-personal_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
+      },
+    } as unknown as HostRun
+    const leaked = await grantAliasFindings(checked.value, leakedRun, ["work", "personal"], false, [])
+    assert.equal(isOk(leaked), false)
+    assert.ok(leaked.some((f) => f.id === "T1.grant-alias" && f.level === "error"))
+
+    // Free source sharing an op with a metered source still inherits asks: true.
+    const sharedRaw = structuredClone(baseRaw.capabilities)
+    sharedRaw.sources = [
+      { ...sharedRaw.sources[0]!, id: "affinity.freehint", cost: { class: "free" }, operations: ["get_current_user"], input: { source: "affinity", mode: "free" } },
+      { ...sharedRaw.sources[0]!, id: "affinity.metered", cost: { class: "metered" }, dailyLimit: { limit: 10, unit: "call" }, operations: ["get_current_user"], input: { source: "affinity" } },
+    ]
+    delete sharedRaw.sources[0]!["dailyLimit"]
+    const shared = checkManifest(sharedRaw)
+    assert.equal(shared.ok, true, shared.ok ? "" : shared.problems.join("\n"))
+    if (!shared.ok) return
+    const sharedUnproven: UnprovenCheck[] = []
+    const sharedWarned = await grantAliasFindings(shared.value, declinedOwnRun, ["work", "personal"], false, sharedUnproven)
+    assert.equal(isOk(sharedWarned), true, JSON.stringify(sharedWarned))
+    assert.ok(sharedUnproven.some((u) => u.id === "T1.grant-alias"))
+  })
 })
