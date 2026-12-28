@@ -50,6 +50,25 @@ describe("lazy-split plugin-kit check helpers", () => {
     assert.ok(findStaticImports(`const a = 1; const x = a / /b'c/.source.length; import "./a.js";\n`).length > 0)
     assert.ok(findStaticImports(`const a = { return: 1 }; const x = a.return / /b'c/.source.length; import "./a.js";\n`).length > 0)
     assert.ok(findStaticImports(`const r = /a\\\nimport "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export function f() {}\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export default function f() {}\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export async function f() {}\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`class C extends foo({ a: 1 }) {}\n/a'/.test(s); import "./a.js";\n`).length > 0)
+    assert.ok(findStaticImports(`let x = 2; const y = x++ / 2; import "./evil.js"; const z = 10 / 2;\n`).length > 0)
+    assert.ok(findStaticImports(`let x = 2; const y = x-- / 2; import "./evil.js"; const z = 10 / 2;\n`).length > 0)
+    assert.ok(findStaticImports(`let x = 2; const y = x++ / 2; export * from "./evil.js"; const z = 10 / 2;\n`).length > 0)
+    assert.ok(findStaticImports(`const a = [2]; const x = a[0]++ / 2; import "./evil.js"; const z = 1 / 2;\n`).length > 0)
+    assert.ok(findStaticImports(`// comment\rimport "./evil.js";\n`).length > 0)
+    assert.ok(findStaticImports(`// comment\u2028import "./evil.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const x = 1\rimport "./evil.js";\n`).length > 0)
+    assert.ok(findStaticImports(`const a = 1 /*\n*/ import "./evil.js";\n`).length > 0)
+    assert.ok(findStaticImports("const s = `${{a:1}/2}`; import \"./evil.js\"; const z = 1/2;\n").length > 0)
+    assert.ok(findStaticImports(`export * as café from "./evil.js";\n`).length > 0)
+    assert.ok(findStaticImports(`export * as \\u0061 from "./evil.js";\n`).length > 0)
+    assert.ok(findStaticImports(`\\u0072equire("./evil.js");\n`).length > 0)
+    assert.ok(findStaticImports(`require?.("node:fs");\n`).length > 0)
+    assert.ok(findStaticImports(`globalThis.require?.("node:fs");\n`).length > 0)
+    assert.deepEqual(findStaticImports(`$require("./a.js"); foo$require("./a.js"); érequire("./a.js");\n`), [])
     assert.ok(findStaticImports("export default { f() { return `${require(\"./a.js\")}` } };\n").length > 0)
   })
 
@@ -128,6 +147,24 @@ describe("lazy-split plugin-kit check helpers", () => {
         "utf8",
       )
       assert.equal(detectLazyDistEntry(dir), "dist/plugin.js")
+
+      // Trailing // comment ending in \r IS detected as lazy.
+      await writeFile(
+        join(dir, "dist", "index.js"),
+        `export default { setup() { return import("./plugin.js" // ok\r); } };\n`,
+        "utf8",
+      )
+      assert.equal(detectLazyDistEntry(dir), "dist/plugin.js")
+
+      // $ / non-ASCII identifier prefixes ($import, foo$import, éimport) are NOT detected as lazy.
+      for (const bad of [
+        `export default { setup() { return $import("./plugin.js"); } };\n`,
+        `export default { setup() { return foo$import("./plugin.js"); } };\n`,
+        `export default { setup() { return éimport("./plugin.js"); } };\n`,
+      ]) {
+        await writeFile(join(dir, "dist", "index.js"), bad, "utf8")
+        assert.equal(detectLazyDistEntry(dir), undefined)
+      }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -154,6 +191,12 @@ describe("lazy-split plugin-kit check helpers", () => {
       await symlink(join(root, "does-not-exist.js"), join(pkgDir, "dist", "broken.js"))
       const brokenFindings = await lazyStubFindings(pkgDir, "dist/broken.js")
       assert.ok(brokenFindings.some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+
+      // Whitespace-only and NUL-byte paths emit explicit error findings instead of silently returning [].
+      assert.ok((await lazyStubFindings(pkgDir, "   ")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js", "   ")).some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js\0.js")).some((f) => f.id === "T1.lazy-oauth-parity" && f.level === "error"))
+      assert.ok((await lazyStubFindings(pkgDir, "dist/plugin.js", "dist/index.js\0.js")).some((f) => f.id === "T1.lazy-zero-imports" && f.level === "error"))
     } finally {
       await rm(root, { recursive: true, force: true })
     }

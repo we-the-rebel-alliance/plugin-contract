@@ -125,7 +125,7 @@ function parse(argv: readonly string[]): Parsed | "help" {
     }
     if (!VALUE_FLAGS.has(name)) throw usage(`--${name} is not an option`)
     const value = inline ?? argv[++index]
-    if (value === undefined || value.trim() === "" || value.startsWith("--")) throw usage(`--${name} needs a value`)
+    if (value === undefined || value.trim() === "" || value.includes("\0") || value.startsWith("--")) throw usage(`--${name} needs a value`)
     set(name, value)
   }
   if (command === undefined) return "help"
