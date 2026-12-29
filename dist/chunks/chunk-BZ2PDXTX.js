@@ -1852,14 +1852,13 @@ function isExplicitHumanDecline(error) {
   let foundDecline = false;
   let head = 0;
   while (head < queue.length) {
-    if (visited.size >= MAX_DECLINE_NODES) return false;
     const item = queue[head];
     head += 1;
     const candidate = item.value;
     if (typeof candidate !== "object" || candidate === null) continue;
     if (visited.has(candidate)) continue;
+    if (item.depth > MAX_DECLINE_WRAPPER_DEPTH || visited.size >= MAX_DECLINE_NODES) return false;
     visited.add(candidate);
-    if (candidate instanceof RegisterError) return false;
     const record = candidate;
     let tag;
     let name;
@@ -1867,6 +1866,7 @@ function isExplicitHumanDecline(error) {
     let errorChild;
     let causeChild;
     try {
+      if (candidate instanceof RegisterError) return false;
       tag = record["_tag"];
       name = record["name"];
       hasBadCode = hasStructuredNonDeclineCode(record);
@@ -1885,12 +1885,13 @@ function isExplicitHumanDecline(error) {
         return false;
       }
     }
-    if (item.depth < MAX_DECLINE_WRAPPER_DEPTH) {
-      if (typeof errorChild === "object" && errorChild !== null) queue.push({ value: errorChild, depth: item.depth + 1 });
-      if (typeof causeChild === "object" && causeChild !== null) queue.push({ value: causeChild, depth: item.depth + 1 });
-    }
+    if (typeof errorChild === "object" && errorChild !== null) queue.push({ value: errorChild, depth: item.depth + 1 });
+    if (typeof causeChild === "object" && causeChild !== null) queue.push({ value: causeChild, depth: item.depth + 1 });
   }
   return foundDecline;
+}
+function humanDecline(error, what) {
+  return isExplicitHumanDecline(error) ? declined(`${what} was refused by the person`) : void 0;
 }
 function permissionRefusal(error, what) {
   const own = refusalOf(error);
@@ -2693,7 +2694,7 @@ export {
   declined,
   refuse2 as refuse,
   refusalOf,
-  isExplicitHumanDecline,
+  humanDecline,
   permissionRefusal,
   attachInputProblem,
   inputProblemOf,

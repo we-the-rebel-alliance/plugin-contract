@@ -203,14 +203,15 @@ export function isExplicitHumanDecline(error: unknown): boolean {
   let foundDecline = false
   let head = 0
   while (head < queue.length) {
-    if (visited.size >= MAX_DECLINE_NODES) return false
     const item = queue[head]!
     head += 1
     const candidate = item.value
     if (typeof candidate !== "object" || candidate === null) continue
     if (visited.has(candidate)) continue
+    // Breadth-first traversal sees the shortest path first. A back edge is harmless,
+    // but an unexamined sibling could carry a cancellation or a policy refusal.
+    if (item.depth > MAX_DECLINE_WRAPPER_DEPTH || visited.size >= MAX_DECLINE_NODES) return false
     visited.add(candidate)
-    if (candidate instanceof RegisterError) return false
     const record = candidate as Record<string, unknown>
     let tag: unknown
     let name: unknown
@@ -218,6 +219,7 @@ export function isExplicitHumanDecline(error: unknown): boolean {
     let errorChild: unknown
     let causeChild: unknown
     try {
+      if (candidate instanceof RegisterError) return false
       tag = record["_tag"]
       name = record["name"]
       hasBadCode = hasStructuredNonDeclineCode(record)
@@ -236,15 +238,18 @@ export function isExplicitHumanDecline(error: unknown): boolean {
         return false
       }
     }
-    if (item.depth < MAX_DECLINE_WRAPPER_DEPTH) {
-      if (typeof errorChild === "object" && errorChild !== null) queue.push({ value: errorChild, depth: item.depth + 1 })
-      if (typeof causeChild === "object" && causeChild !== null) queue.push({ value: causeChild, depth: item.depth + 1 })
-    }
+    if (typeof errorChild === "object" && errorChild !== null) queue.push({ value: errorChild, depth: item.depth + 1 })
+    if (typeof causeChild === "object" && causeChild !== null) queue.push({ value: causeChild, depth: item.depth + 1 })
   }
   return foundDecline
 }
 
-/** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */
+/** A correction is free text. Never parse it as a contract error or copy it to the journal. */
+export function humanDecline(error: unknown, what: string): Refusal | undefined {
+  return isExplicitHumanDecline(error) ? declined(`${what} was refused by the person`) : undefined
+}
+
+/** The refusal for a permission error other than a confirmed human decision. */
 export function permissionRefusal(error: unknown, what: string): Refusal {
   const own = refusalOf(error)
   if (own) return own

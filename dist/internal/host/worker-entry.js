@@ -18902,14 +18902,13 @@ function isExplicitHumanDecline(error2) {
   let foundDecline = false;
   let head = 0;
   while (head < queue2.length) {
-    if (visited.size >= MAX_DECLINE_NODES) return false;
     const item2 = queue2[head];
     head += 1;
     const candidate = item2.value;
     if (typeof candidate !== "object" || candidate === null) continue;
     if (visited.has(candidate)) continue;
+    if (item2.depth > MAX_DECLINE_WRAPPER_DEPTH || visited.size >= MAX_DECLINE_NODES) return false;
     visited.add(candidate);
-    if (candidate instanceof RegisterError) return false;
     const record3 = candidate;
     let tag;
     let name;
@@ -18917,6 +18916,7 @@ function isExplicitHumanDecline(error2) {
     let errorChild;
     let causeChild;
     try {
+      if (candidate instanceof RegisterError) return false;
       tag = record3["_tag"];
       name = record3["name"];
       hasBadCode = hasStructuredNonDeclineCode(record3);
@@ -18935,12 +18935,13 @@ function isExplicitHumanDecline(error2) {
         return false;
       }
     }
-    if (item2.depth < MAX_DECLINE_WRAPPER_DEPTH) {
-      if (typeof errorChild === "object" && errorChild !== null) queue2.push({ value: errorChild, depth: item2.depth + 1 });
-      if (typeof causeChild === "object" && causeChild !== null) queue2.push({ value: causeChild, depth: item2.depth + 1 });
-    }
+    if (typeof errorChild === "object" && errorChild !== null) queue2.push({ value: errorChild, depth: item2.depth + 1 });
+    if (typeof causeChild === "object" && causeChild !== null) queue2.push({ value: causeChild, depth: item2.depth + 1 });
   }
   return foundDecline;
+}
+function humanDecline(error2, what) {
+  return isExplicitHumanDecline(error2) ? declined(`${what} was refused by the person`) : void 0;
 }
 function permissionRefusal(error2, what) {
   const own2 = refusalOf(error2);
@@ -22700,13 +22701,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         });
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error2) {
-        const failure4 = permissionRefusal(error2, `${environment.name}.${entry.name}`);
-        if (prepared.reservation !== void 0 && isExplicitHumanDecline(error2)) {
+        const method = `${environment.name}.${entry.name}`;
+        const failure4 = humanDecline(error2, method);
+        if (failure4 && prepared.reservation !== void 0) {
           const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
           declineRecorded = true;
           throw new RegisterError(persistence ?? failure4);
         }
-        throw new RegisterError(failure4);
+        throw new RegisterError(failure4 ?? permissionRefusal(error2, method));
       } finally {
         if (fresh) {
           freshAsks.delete(callID);
@@ -22962,13 +22964,12 @@ function toolRegistrations(environment, context, bus) {
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
         } catch (error2) {
-          if (prepared.reservation !== void 0 && isExplicitHumanDecline(error2)) {
-            const failure4 = permissionRefusal(error2, `${environment.name}.${entry.name}`);
-            const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
-            declineRecorded = true;
-            throw new RegisterError(persistence ?? failure4);
-          }
-          throw error2;
+          const failure4 = humanDecline(error2, `${environment.name}.${entry.name}`);
+          if (!failure4) throw error2;
+          if (prepared.reservation === void 0) throw new RegisterError(failure4);
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure4);
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);

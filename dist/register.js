@@ -10,9 +10,9 @@ import {
   declined,
   effectsForMethod,
   hostPrincipalBinding,
+  humanDecline,
   immutableHostInput,
   inputProblemOf,
-  isExplicitHumanDecline,
   isNothingWritten,
   measureHostExecution,
   openExecutionJournal,
@@ -23,7 +23,7 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-I2WOQXAW.js";
+} from "./chunks/chunk-BZ2PDXTX.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -2863,13 +2863,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         });
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error) {
-        const failure = permissionRefusal(error, `${environment.name}.${entry.name}`);
-        if (prepared.reservation !== void 0 && isExplicitHumanDecline(error)) {
+        const method = `${environment.name}.${entry.name}`;
+        const failure = humanDecline(error, method);
+        if (failure && prepared.reservation !== void 0) {
           const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
           declineRecorded = true;
           throw new RegisterError(persistence ?? failure);
         }
-        throw new RegisterError(failure);
+        throw new RegisterError(failure ?? permissionRefusal(error, method));
       } finally {
         if (fresh) {
           freshAsks.delete(callID);
@@ -3082,13 +3083,12 @@ function toolRegistrations(environment, context, bus) {
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
         } catch (error) {
-          if (prepared.reservation !== void 0 && isExplicitHumanDecline(error)) {
-            const failure = permissionRefusal(error, `${environment.name}.${entry.name}`);
-            const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
-            declineRecorded = true;
-            throw new RegisterError(persistence ?? failure);
-          }
-          throw error;
+          const failure = humanDecline(error, `${environment.name}.${entry.name}`);
+          if (!failure) throw error;
+          if (prepared.reservation === void 0) throw new RegisterError(failure);
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure);
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);

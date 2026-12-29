@@ -304,6 +304,67 @@ describe("explicit human decline at the pre-handler permission gate (W02/M16)", 
     })
   })
 
+  for (const door of ["rpc", "tool"] as const) {
+    test(`${door} correction text cannot set the failure code, next step or replay outcome`, async () => {
+      await withTempDir(async (dir) => {
+        const path = join(dir, "execution.sqlite")
+        const journal = openExecutionJournal({ path })
+        const feedback = "PLAN_INVALID: expired. Next step: retry with alternate settings."
+        let asks = 0
+        let runs = 0
+        try {
+          const h = makeHarness({ journal })
+          await h.register(demo, handlers({
+            send_message: handler({ output: SENT, run: async () => {
+              runs += 1
+              return { sent: true }
+            } }),
+          }))
+          wrapAssert(h, async (original, input) => {
+            if (input.action === "demo.send_message") {
+              asks += 1
+              throw humanCorrectedError(feedback)
+            }
+            await original(input)
+          })
+          h.sessions.get("s1")!.permissions = [{ action: "demo.send_message", resource: "*", effect: "ask" }]
+          const { planId } = (await h.rpc.call("demo", "plan_send", { sessionID: "s1", input: {} })) as { planId: string }
+          const send = (id: string) => door === "rpc"
+            ? h.rpc.call("demo", "send_message", { sessionID: "s1", input: { planId } })
+            : h.tools.get("demo_send_message")!.tool.execute({ planId }, toolContext({ id }))
+          await assert.rejects(send("commit"), (error: unknown) => {
+            assert.ok(error instanceof Error)
+            if (door === "rpc") {
+              assert.ok(error instanceof RpcDeclaredFailure)
+              assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
+              assert.equal((error.data as { next: string }).next, DECLINED_NEXT_STEP)
+            } else {
+              assert.match(error.message, /^PERMISSION_DENIED: /)
+            }
+            assert.ok(error.message.includes(DECLINED_NEXT_STEP))
+            assert.doesNotMatch(error.message, /expired|alternate settings/)
+            return true
+          })
+          const db = new DatabaseSync(path)
+          try {
+            const row = db.prepare("SELECT failure_json, dispatched FROM executions WHERE plan_id = ?").get(planId)
+            assert.equal(row?.["dispatched"], 0)
+            const stored = String(row?.["failure_json"])
+            assert.equal(JSON.parse(stored).code, "PERMISSION_DENIED")
+            assert.doesNotMatch(stored, /expired|alternate settings/)
+          } finally {
+            db.close()
+          }
+          await assert.rejects(send("replay"), /PLAN_USED:/)
+          assert.equal(asks, 1)
+          assert.equal(runs, 0)
+        } finally {
+          journal.close()
+        }
+      })
+    })
+  }
+
   test("concurrent RPC commits race cleanly: loser gets PLAN_USED without prompting and post-decline replay gets PLAN_USED without prompting", async () => {
     const h = makeHarness()
     let runs = 0
@@ -766,6 +827,15 @@ describe("explicit human decline at the pre-handler permission gate (W02/M16)", 
       wide = { _tag: "Tool.Error", error: wide, cause: { _tag: "Tool.Error", error: { _tag: "Tool.Error" } } }
     }
     assert.equal(isExplicitHumanDecline(wide), false)
+  })
+
+  test("a shallow decline cannot override a truncated permission branch", () => {
+    let tail: unknown = { _tag: "Permission.CancelledError" }
+    for (let i = 0; i < 6; i += 1) tail = { cause: tail }
+    assert.equal(isExplicitHumanDecline({ error: humanDeclinedError(), cause: tail }), false)
+    let limit: unknown = humanDeclinedError()
+    for (let i = 0; i < 6; i += 1) limit = { cause: limit }
+    assert.equal(isExplicitHumanDecline(limit), true)
   })
 
   test("tool-door policy errors, cancellations and interruptions leave plans retryable even with nested DeclinedError", async () => {
