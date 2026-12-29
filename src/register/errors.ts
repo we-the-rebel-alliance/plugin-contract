@@ -173,6 +173,20 @@ export function refusalOf(error: unknown): Refusal | undefined {
   })
 }
 
+const HUMAN_DECLINE_TAGS = new Set(["Permission.DeclinedError", "Permission.CorrectedError"])
+
+/** True when a permission gate rejection is an explicit human decline (`Permission.DeclinedError` or `Permission.CorrectedError`). */
+export function isExplicitHumanDecline(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const record = error as { readonly _tag?: unknown; readonly error?: unknown; readonly cause?: unknown }
+  for (const holder of [record, record.error, record.cause]) {
+    if (typeof holder !== "object" || holder === null) continue
+    const tag = (holder as { readonly _tag?: unknown })._tag
+    if (typeof tag === "string" && HUMAN_DECLINE_TAGS.has(tag)) return true
+  }
+  return false
+}
+
 /** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */
 export function permissionRefusal(error: unknown, what: string): Refusal {
   const own = refusalOf(error)

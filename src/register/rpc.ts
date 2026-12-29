@@ -10,10 +10,10 @@ import { verifyGrantProof, type GrantClaims, type GrantKeys, type GrantScope } f
 import { confirmationRule } from "../execution.ts"
 import type { JsonSchema } from "../manifest.ts"
 import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
-import { attachInputProblem, declined, inputProblemOf, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
+import { attachInputProblem, declined, inputProblemOf, isExplicitHumanDecline, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, releaseFreshAskScope, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
+import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, recordPlanDecline, releaseFreshAskScope, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
 import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 import { validate } from "./validate.ts"
 import type { HostInvocationMetadata } from "../internal/execution/host.ts"
@@ -239,6 +239,7 @@ async function invoke(
   bus: BusReader,
 ): Promise<unknown> {
   let prepared: Awaited<ReturnType<typeof prepareCall>> | undefined
+  let declineRecorded = false
   const callUUID = randomUUID()
   const callID = `rpc:${callUUID}`
   const trace = resolveCallTrace(
@@ -435,7 +436,13 @@ async function invoke(
         })
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? (fresh ? "ask" : readAllowedBy) : readAllowedBy
       } catch (error) {
-        throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`))
+        const failure = permissionRefusal(error, `${environment.name}.${entry.name}`)
+        if (prepared.reservation !== undefined && isExplicitHumanDecline(error)) {
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure)
+          declineRecorded = true
+          throw new RegisterError(persistence ?? failure)
+        }
+        throw new RegisterError(failure)
       } finally {
         if (fresh) {
           freshAsks.delete(callID)
@@ -473,7 +480,7 @@ async function invoke(
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed })
     return answer
   } catch (error) {
-    if (prepared?.reservation !== undefined) {
+    if (!declineRecorded && prepared?.reservation !== undefined) {
       try {
         environment.execution.release(prepared.reservation)
       } catch {

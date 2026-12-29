@@ -9,6 +9,12 @@ import type { GrantClaims } from "../grant.js";
 import { type Refusal } from "./errors.js";
 import { type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.js";
 import type { CallTrace, RegisterTelemetry } from "./telemetry.js";
+/**
+ * Durably record an explicit human decline of a reserved plan as a definite non-dispatch failure before returning,
+ * using the journal's existing `claim` and `fail` transitions so same-journal replays never prompt again.
+ * Leaves replay reservations untouched and never calls `release`.
+ */
+export declare function recordPlanDecline(environment: CallEnvironment, reservation: ExecutionReservation, planId: string | undefined, failure: Refusal): Refusal | undefined;
 /** Host-asserted principal or per-call resolver passed on `RegisterContext` by the host. */
 export type HostPrincipalSource = HostPrincipal | ((input: {
     readonly sessionID: string;

@@ -18675,6 +18675,16 @@ function refusalOf(error2) {
     ...nothingWritten ? { nothingWritten: true } : {}
   });
 }
+function isExplicitHumanDecline(error2) {
+  if (typeof error2 !== "object" || error2 === null) return false;
+  const record3 = error2;
+  for (const holder of [record3, record3.error, record3.cause]) {
+    if (typeof holder !== "object" || holder === null) continue;
+    const tag = holder._tag;
+    if (typeof tag === "string" && HUMAN_DECLINE_TAGS.has(tag)) return true;
+  }
+  return false;
+}
 function permissionRefusal(error2, what) {
   const own2 = refusalOf(error2);
   if (own2) return own2;
@@ -18715,7 +18725,7 @@ function withFrictionNudge(target, options = {}) {
 function reasonOf(error2) {
   return redactReason(error2 instanceof Error ? error2.message : String(error2));
 }
-var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
+var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, HUMAN_DECLINE_TAGS, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
 var init_errors3 = __esm({
   "src/register/errors.ts"() {
     "use strict";
@@ -18733,6 +18743,7 @@ var init_errors3 = __esm({
     DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
     NOTHING_WRITTEN = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten");
     plain11 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    HUMAN_DECLINE_TAGS = /* @__PURE__ */ new Set(["Permission.DeclinedError", "Permission.CorrectedError"]);
     inputProblems = /* @__PURE__ */ new WeakMap();
     FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
     FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
@@ -20440,6 +20451,36 @@ function guardedExecutionFail(execution, claim2, error2, dispatched, nothingWrit
     return refusal("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
   }
 }
+function recordPlanDecline(environment, reservation, planId, failure4) {
+  if (reservation.replay) return void 0;
+  let claim2;
+  try {
+    const taken = environment.execution.claim(reservation, {});
+    if (!taken.ok) {
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") {
+        if (planId !== void 0) deletePlanSecret(environment, planId);
+        return void 0;
+      }
+      return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
+    }
+    if (taken.kind === "replayed") return void 0;
+    claim2 = taken.claim;
+  } catch {
+    return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
+  }
+  if (planId !== void 0) deletePlanSecret(environment, planId);
+  try {
+    const outcome = environment.execution.fail(
+      claim2,
+      { code: failure4.code, what: failure4.what, next: failure4.next },
+      { dispatched: false }
+    );
+    if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT);
+  } catch {
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT);
+  }
+}
 function deletePlanSecret(environment, planId) {
   const held = environment.planSecrets.get(planId);
   if (held?.timer !== void 0) clearTimeout(held.timer);
@@ -21412,7 +21453,7 @@ function toolCall(context, door, trace) {
     ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
   };
 }
-var plain14, validRetryAfterSec2, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS;
+var plain14, validRetryAfterSec2, DECLINE_PERSIST_NEXT, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS;
 var init_invoke = __esm({
   "src/register/invoke.ts"() {
     "use strict";
@@ -21434,6 +21475,7 @@ var init_invoke = __esm({
     init_method_allowance();
     plain14 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     validRetryAfterSec2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
+    DECLINE_PERSIST_NEXT = "Nothing ran. Do not retry this plan automatically; tell the person the decline could not be recorded durably and check the execution journal status.";
     PLAN_SECRET_MAX = 1e3;
     MIN_SECRET_SEARCH_LENGTH = 8;
     INPUT_INVALID_TRACK_LIMIT = 1e3;
@@ -21998,6 +22040,7 @@ async function verify2(environment, wiring, request, entry, account, consumer) {
 }
 async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, grantedCalls, bus) {
   let prepared;
+  let declineRecorded = false;
   const callUUID = randomUUID5();
   const callID = `rpc:${callUUID}`;
   const trace = resolveCallTrace(
@@ -22172,7 +22215,13 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         });
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error2) {
-        throw new RegisterError(permissionRefusal(error2, `${environment.name}.${entry.name}`));
+        const failure4 = permissionRefusal(error2, `${environment.name}.${entry.name}`);
+        if (prepared.reservation !== void 0 && isExplicitHumanDecline(error2)) {
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure4);
+        }
+        throw new RegisterError(failure4);
       } finally {
         if (fresh) {
           freshAsks.delete(callID);
@@ -22211,7 +22260,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error2) {
-    if (prepared?.reservation !== void 0) {
+    if (!declineRecorded && prepared?.reservation !== void 0) {
       try {
         environment.execution.release(prepared.reservation);
       } catch {
@@ -22354,6 +22403,7 @@ function toolRegistrations(environment, context, bus) {
     options: { namespace: environment.name, permission: `${environment.name}.${entry.name}`, codemode: codemodeFor(entry) },
     async execute(raw, callContext) {
       let prepared;
+      let declineRecorded = false;
       const door = callContext.codemode === true ? "codemode" : "tool";
       const trace = resolveCallTrace(
         {
@@ -22422,6 +22472,14 @@ function toolRegistrations(environment, context, bus) {
             }),
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
+        } catch (error2) {
+          if (prepared.reservation !== void 0 && isExplicitHumanDecline(error2)) {
+            const failure4 = permissionRefusal(error2, `${environment.name}.${entry.name}`);
+            const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
+            declineRecorded = true;
+            throw new RegisterError(persistence ?? failure4);
+          }
+          throw error2;
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);
@@ -22437,7 +22495,7 @@ function toolRegistrations(environment, context, bus) {
         const text3 = textAnswerOf(value);
         return text3 === void 0 ? { output: value, content: textOf2(value) } : { output: value, content: text3.content, ...text3.metadata === void 0 ? {} : { metadata: text3.metadata } };
       } catch (error2) {
-        if (prepared?.reservation !== void 0) {
+        if (!declineRecorded && prepared?.reservation !== void 0) {
           try {
             environment.execution.release(prepared.reservation);
           } catch {

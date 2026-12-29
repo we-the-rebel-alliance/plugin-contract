@@ -1831,6 +1831,17 @@ function refusalOf(error) {
     ...nothingWritten ? { nothingWritten: true } : {}
   });
 }
+var HUMAN_DECLINE_TAGS = /* @__PURE__ */ new Set(["Permission.DeclinedError", "Permission.CorrectedError"]);
+function isExplicitHumanDecline(error) {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error;
+  for (const holder of [record, record.error, record.cause]) {
+    if (typeof holder !== "object" || holder === null) continue;
+    const tag = holder._tag;
+    if (typeof tag === "string" && HUMAN_DECLINE_TAGS.has(tag)) return true;
+  }
+  return false;
+}
 function permissionRefusal(error, what) {
   const own = refusalOf(error);
   if (own) return own;
@@ -2621,6 +2632,7 @@ export {
   declined,
   refuse2 as refuse,
   refusalOf,
+  isExplicitHumanDecline,
   permissionRefusal,
   attachInputProblem,
   inputProblemOf,

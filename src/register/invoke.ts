@@ -66,6 +66,50 @@ function guardedExecutionFail(
   }
 }
 
+const DECLINE_PERSIST_NEXT =
+  "Nothing ran. Do not retry this plan automatically; tell the person the decline could not be recorded durably and check the execution journal status."
+
+/**
+ * Durably record an explicit human decline of a reserved plan as a definite non-dispatch failure before returning,
+ * using the journal's existing `claim` and `fail` transitions so same-journal replays never prompt again.
+ * Leaves replay reservations untouched and never calls `release`.
+ */
+export function recordPlanDecline(
+  environment: CallEnvironment,
+  reservation: ExecutionReservation,
+  planId: string | undefined,
+  failure: Refusal,
+): Refusal | undefined {
+  if (reservation.replay) return undefined
+  let claim: ExecutionClaim
+  try {
+    const taken = environment.execution.claim(reservation, {})
+    if (!taken.ok) {
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") {
+        if (planId !== undefined) deletePlanSecret(environment, planId)
+        return undefined
+      }
+      return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT)
+    }
+    if (taken.kind === "replayed") return undefined
+    claim = taken.claim
+  } catch {
+    return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT)
+  }
+  if (planId !== undefined) deletePlanSecret(environment, planId)
+  try {
+    const outcome = environment.execution.fail(
+      claim,
+      { code: failure.code, what: failure.what, next: failure.next },
+      { dispatched: false },
+    )
+    if (outcome.ok || outcome.code === "PLAN_USED") return undefined
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT)
+  } catch {
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT)
+  }
+}
+
 /** Host-asserted principal or per-call resolver passed on `RegisterContext` by the host. */
 export type HostPrincipalSource =
   | HostPrincipal
