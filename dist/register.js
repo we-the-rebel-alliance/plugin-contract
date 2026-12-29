@@ -10,6 +10,7 @@ import {
   declined,
   effectsForMethod,
   hostPrincipalBinding,
+  humanDecline,
   immutableHostInput,
   inputProblemOf,
   isNothingWritten,
@@ -22,7 +23,7 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-QTRTCL6F.js";
+} from "./chunks/chunk-BZ2PDXTX.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -940,6 +941,36 @@ function guardedExecutionFail(execution, claim, error, dispatched, nothingWritte
     return refusal("UNAVAILABLE", "the execution failure could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
   } catch {
     return refusal("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
+  }
+}
+var DECLINE_PERSIST_NEXT = "Nothing ran. Do not retry this plan automatically; tell the person the decline could not be recorded durably and check the execution journal status.";
+function recordPlanDecline(environment, reservation, planId, failure) {
+  if (reservation.replay) return void 0;
+  let claim;
+  try {
+    const taken = environment.execution.claim(reservation, {});
+    if (!taken.ok) {
+      if (planId !== void 0) deletePlanSecret(environment, planId);
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") return void 0;
+      return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
+    }
+    if (taken.kind === "replayed") return void 0;
+    if (planId !== void 0) deletePlanSecret(environment, planId);
+    claim = taken.claim;
+  } catch {
+    if (planId !== void 0) deletePlanSecret(environment, planId);
+    return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
+  }
+  try {
+    const outcome = environment.execution.fail(
+      claim,
+      { code: failure.code, what: failure.what, next: failure.next },
+      { dispatched: false }
+    );
+    if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT);
+  } catch {
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT);
   }
 }
 var PLAN_SECRET_MAX = 1e3;
@@ -2609,6 +2640,7 @@ async function verify(environment, wiring, request, entry, account, consumer) {
 }
 async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, grantedCalls, bus) {
   let prepared;
+  let declineRecorded = false;
   const callUUID = randomUUID2();
   const callID = `rpc:${callUUID}`;
   const trace = resolveCallTrace(
@@ -2831,7 +2863,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         });
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error) {
-        throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`));
+        const method = `${environment.name}.${entry.name}`;
+        const failure = humanDecline(error, method);
+        if (failure && prepared.reservation !== void 0) {
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure);
+        }
+        throw new RegisterError(failure ?? permissionRefusal(error, method));
       } finally {
         if (fresh) {
           freshAsks.delete(callID);
@@ -2870,7 +2909,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error) {
-    if (prepared?.reservation !== void 0) {
+    if (!declineRecorded && prepared?.reservation !== void 0) {
       try {
         environment.execution.release(prepared.reservation);
       } catch {
@@ -2974,6 +3013,7 @@ function toolRegistrations(environment, context, bus) {
     options: { namespace: environment.name, permission: `${environment.name}.${entry.name}`, codemode: codemodeFor(entry) },
     async execute(raw, callContext) {
       let prepared;
+      let declineRecorded = false;
       const door = callContext.codemode === true ? "codemode" : "tool";
       const trace = resolveCallTrace(
         {
@@ -3042,6 +3082,13 @@ function toolRegistrations(environment, context, bus) {
             }),
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
+        } catch (error) {
+          const failure = humanDecline(error, `${environment.name}.${entry.name}`);
+          if (!failure) throw error;
+          if (prepared.reservation === void 0) throw new RegisterError(failure);
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure);
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);
@@ -3057,7 +3104,7 @@ function toolRegistrations(environment, context, bus) {
         const text = textAnswerOf(value);
         return text === void 0 ? { output: value, content: textOf(value) } : { output: value, content: text.content, ...text.metadata === void 0 ? {} : { metadata: text.metadata } };
       } catch (error) {
-        if (prepared?.reservation !== void 0) {
+        if (!declineRecorded && prepared?.reservation !== void 0) {
           try {
             environment.execution.release(prepared.reservation);
           } catch {

@@ -173,7 +173,83 @@ export function refusalOf(error: unknown): Refusal | undefined {
   })
 }
 
-/** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */
+const HUMAN_DECLINE_TAGS = new Set(["Permission.DeclinedError", "Permission.CorrectedError"])
+const DECLINE_WRAPPER_TAGS = new Set(["Tool.Error"])
+const INTERRUPTION_NAMES = new Set(["AbortError", "TimeoutError", "InterruptedError"])
+const MAX_DECLINE_WRAPPER_DEPTH = 6
+const MAX_DECLINE_NODES = 32
+
+function hasStructuredNonDeclineCode(record: Record<string, unknown>): boolean {
+  const ownCode = record["code"]
+  if (typeof ownCode === "string" && ownCode !== "") return true
+  const data = record["data"]
+  if (typeof data === "object" && data !== null) {
+    const dataCode = (data as Record<string, unknown>)["code"]
+    if (typeof dataCode === "string" && dataCode !== "") return true
+  }
+  return false
+}
+
+/**
+ * True when a permission gate rejection is an explicit human decline (`Permission.DeclinedError` or
+ * `Permission.CorrectedError`), optionally wrapped inside bounded, cycle-safe `Tool.Error` or untagged
+ * `error`/`cause` wrappers. Authoritative non-decline tags, cancellations, interruptions and structured
+ * policy/contract codes always win over incidental nested data. Never inspects message strings.
+ */
+export function isExplicitHumanDecline(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const visited = new Set<object>()
+  const queue: Array<{ readonly value: unknown; readonly depth: number }> = [{ value: error, depth: 0 }]
+  let foundDecline = false
+  let head = 0
+  while (head < queue.length) {
+    const item = queue[head]!
+    head += 1
+    const candidate = item.value
+    if (typeof candidate !== "object" || candidate === null) continue
+    if (visited.has(candidate)) continue
+    // Breadth-first traversal sees the shortest path first. A back edge is harmless,
+    // but an unexamined sibling could carry a cancellation or a policy refusal.
+    if (item.depth > MAX_DECLINE_WRAPPER_DEPTH || visited.size >= MAX_DECLINE_NODES) return false
+    visited.add(candidate)
+    const record = candidate as Record<string, unknown>
+    let tag: unknown
+    let name: unknown
+    let hasBadCode: boolean
+    let errorChild: unknown
+    let causeChild: unknown
+    try {
+      if (candidate instanceof RegisterError) return false
+      tag = record["_tag"]
+      name = record["name"]
+      hasBadCode = hasStructuredNonDeclineCode(record)
+      errorChild = record["error"]
+      causeChild = record["cause"]
+    } catch {
+      return false
+    }
+    if (typeof name === "string" && INTERRUPTION_NAMES.has(name)) return false
+    if (hasBadCode) return false
+    if (tag !== undefined) {
+      if (typeof tag !== "string") return false
+      if (HUMAN_DECLINE_TAGS.has(tag)) {
+        foundDecline = true
+      } else if (!DECLINE_WRAPPER_TAGS.has(tag)) {
+        return false
+      }
+    }
+    if (typeof errorChild === "object" && errorChild !== null) queue.push({ value: errorChild, depth: item.depth + 1 })
+    if (typeof causeChild === "object" && causeChild !== null) queue.push({ value: causeChild, depth: item.depth + 1 })
+  }
+  return foundDecline
+}
+
+/** A correction is free text. Never parse it as a contract error or copy it to the journal. */
+export function humanDecline(error: unknown, what: string): Refusal | undefined {
+  return isExplicitHumanDecline(error) ? declined(`${what} was refused by the person`) : undefined
+}
+
+/** The refusal for a permission error other than a confirmed human decision. */
 export function permissionRefusal(error: unknown, what: string): Refusal {
   const own = refusalOf(error)
   if (own) return own

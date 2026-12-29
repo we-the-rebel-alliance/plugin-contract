@@ -17044,9 +17044,42 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
     await synthetic.resetState();
     const planId = await measuredPlan(planMethod, input.input, "initial", planItem?.effect === "ask");
     if (planId === void 0) continue;
+    const requireTerminalDeclinedReplay = async (declinedPlanId, label) => {
+      const effectsBeforeReplay = effects();
+      const requestsBeforeReplay = requests();
+      const stateBeforeReplay = state();
+      const replayPromptMark = prompts();
+      const replayed = await run.call(method, { planId: declinedPlanId }, { rules: askRules(action), askProbe: "approval" });
+      const replayDelta = effectSlice(run, effectsBeforeReplay);
+      if (replayed.ok || replayed.code !== "PLAN_USED") {
+        findings.push(
+          error("T1.effect-refusal", `${method} replayed a declined plan (${label}) and answered ${failureOf(replayed)}, not PLAN_USED`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Record explicit human declines durably as definite non-dispatch failures before returning."
+          })
+        );
+      }
+      if (prompts() !== replayPromptMark) {
+        findings.push(
+          error("T1.effect-ask", `${method} prompted again on replay of a declined plan (${label})`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Check durable plan state before opening a permission ask on replay."
+          })
+        );
+      }
+      if (replayDelta.length !== 0 || requests() - requestsBeforeReplay !== 0 || state() !== stateBeforeReplay) {
+        findings.push(
+          error("T1.effect-refusal", `${method} ran provider work on replay of a declined plan (${label}) (${replayDelta.length} effects, ${requests() - requestsBeforeReplay} requests)`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Never execute a declined plan on replay."
+          })
+        );
+      }
+    };
     const effectsBeforeRefusal = effects();
     const requestsBeforeRefusal = requests();
     const stateBeforeRefusal = state();
+    const allowPromptMark = prompts();
     const allowRefused = await run.call(method, { planId }, { rules: ALLOW_ALL, askProbe: "refusal" });
     const allowDelta = effectSlice(run, effectsBeforeRefusal);
     if (allowRefused.ok || allowRefused.code !== "PERMISSION_DENIED") {
@@ -17054,6 +17087,14 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         error("T1.effect-refusal", `${method} over RPC with an allow rule and no grant answered ${failureOf(allowRefused)}, not PERMISSION_DENIED`, {
           path: `capabilities.methods.${method}`,
           fix: "Refuse a commit over RPC without an answered ask or a valid grant, whatever its class."
+        })
+      );
+    }
+    if (!hasPrompt(allowPromptMark, action, "deny")) {
+      findings.push(
+        error("T1.effect-ask", `${method} over RPC with an allow rule and no grant did not prompt the fake person (denied) before refusing`, {
+          path: `capabilities.methods.${method}`,
+          fix: "Force a fresh confirmation ask over RPC even when an allow rule matches."
         })
       );
     }
@@ -17065,11 +17106,17 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    if (!allowRefused.ok && allowRefused.code === "PERMISSION_DENIED" && hasPrompt(allowPromptMark, action, "deny")) {
+      await requireTerminalDeclinedReplay(planId, "allow-rule ask");
+    }
+    await synthetic.resetState();
+    const askDenyPlanId = await measuredPlan(planMethod, input.input, "ask-denied path", planItem?.effect === "ask");
+    if (askDenyPlanId === void 0) continue;
     const effectsBeforeAskDeny = effects();
     const requestsBeforeAskDeny = requests();
     const stateBeforeAskDeny = state();
     const promptMark = prompts();
-    const askRefused = await run.call(method, { planId }, { rules: askRules(action), askProbe: "refusal" });
+    const askRefused = await run.call(method, { planId: askDenyPlanId }, { rules: askRules(action), askProbe: "refusal" });
     const denyDelta = effectSlice(run, effectsBeforeAskDeny);
     if (askRefused.ok || askRefused.code !== "PERMISSION_DENIED") {
       findings.push(
@@ -17094,6 +17141,9 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
           fix: "Run the permission gate before the handler and provider call."
         })
       );
+    }
+    if (!askRefused.ok && askRefused.code === "PERMISSION_DENIED" && hasPrompt(promptMark, action, "deny")) {
+      await requireTerminalDeclinedReplay(askDenyPlanId, "ask-denied");
     }
     await synthetic.resetState();
     const freshPlanId = await measuredPlan(planMethod, input.input, "approved path", planItem?.effect === "ask");

@@ -18885,6 +18885,64 @@ function refusalOf(error2) {
     ...nothingWritten ? { nothingWritten: true } : {}
   });
 }
+function hasStructuredNonDeclineCode(record3) {
+  const ownCode = record3["code"];
+  if (typeof ownCode === "string" && ownCode !== "") return true;
+  const data = record3["data"];
+  if (typeof data === "object" && data !== null) {
+    const dataCode = data["code"];
+    if (typeof dataCode === "string" && dataCode !== "") return true;
+  }
+  return false;
+}
+function isExplicitHumanDecline(error2) {
+  if (typeof error2 !== "object" || error2 === null) return false;
+  const visited = /* @__PURE__ */ new Set();
+  const queue2 = [{ value: error2, depth: 0 }];
+  let foundDecline = false;
+  let head = 0;
+  while (head < queue2.length) {
+    const item2 = queue2[head];
+    head += 1;
+    const candidate = item2.value;
+    if (typeof candidate !== "object" || candidate === null) continue;
+    if (visited.has(candidate)) continue;
+    if (item2.depth > MAX_DECLINE_WRAPPER_DEPTH || visited.size >= MAX_DECLINE_NODES) return false;
+    visited.add(candidate);
+    const record3 = candidate;
+    let tag;
+    let name;
+    let hasBadCode;
+    let errorChild;
+    let causeChild;
+    try {
+      if (candidate instanceof RegisterError) return false;
+      tag = record3["_tag"];
+      name = record3["name"];
+      hasBadCode = hasStructuredNonDeclineCode(record3);
+      errorChild = record3["error"];
+      causeChild = record3["cause"];
+    } catch {
+      return false;
+    }
+    if (typeof name === "string" && INTERRUPTION_NAMES.has(name)) return false;
+    if (hasBadCode) return false;
+    if (tag !== void 0) {
+      if (typeof tag !== "string") return false;
+      if (HUMAN_DECLINE_TAGS.has(tag)) {
+        foundDecline = true;
+      } else if (!DECLINE_WRAPPER_TAGS.has(tag)) {
+        return false;
+      }
+    }
+    if (typeof errorChild === "object" && errorChild !== null) queue2.push({ value: errorChild, depth: item2.depth + 1 });
+    if (typeof causeChild === "object" && causeChild !== null) queue2.push({ value: causeChild, depth: item2.depth + 1 });
+  }
+  return foundDecline;
+}
+function humanDecline(error2, what) {
+  return isExplicitHumanDecline(error2) ? declined(`${what} was refused by the person`) : void 0;
+}
 function permissionRefusal(error2, what) {
   const own2 = refusalOf(error2);
   if (own2) return own2;
@@ -18925,7 +18983,7 @@ function withFrictionNudge(target, options = {}) {
 function reasonOf(error2) {
   return redactReason(error2 instanceof Error ? error2.message : String(error2));
 }
-var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
+var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, HUMAN_DECLINE_TAGS, DECLINE_WRAPPER_TAGS, INTERRUPTION_NAMES, MAX_DECLINE_WRAPPER_DEPTH, MAX_DECLINE_NODES, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
 var init_errors3 = __esm({
   "src/register/errors.ts"() {
     "use strict";
@@ -18943,6 +19001,11 @@ var init_errors3 = __esm({
     DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
     NOTHING_WRITTEN = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten");
     plain11 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    HUMAN_DECLINE_TAGS = /* @__PURE__ */ new Set(["Permission.DeclinedError", "Permission.CorrectedError"]);
+    DECLINE_WRAPPER_TAGS = /* @__PURE__ */ new Set(["Tool.Error"]);
+    INTERRUPTION_NAMES = /* @__PURE__ */ new Set(["AbortError", "TimeoutError", "InterruptedError"]);
+    MAX_DECLINE_WRAPPER_DEPTH = 6;
+    MAX_DECLINE_NODES = 32;
     inputProblems = /* @__PURE__ */ new WeakMap();
     FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
     FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
@@ -20706,6 +20769,35 @@ function guardedExecutionFail(execution, claim2, error2, dispatched, nothingWrit
     return refusal("UNAVAILABLE", "the execution outcome could not be persisted; reconcile the durable execution status before any new attempt", RECONCILIATION_NEXT);
   }
 }
+function recordPlanDecline(environment, reservation, planId, failure4) {
+  if (reservation.replay) return void 0;
+  let claim2;
+  try {
+    const taken = environment.execution.claim(reservation, {});
+    if (!taken.ok) {
+      if (planId !== void 0) deletePlanSecret(environment, planId);
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") return void 0;
+      return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
+    }
+    if (taken.kind === "replayed") return void 0;
+    if (planId !== void 0) deletePlanSecret(environment, planId);
+    claim2 = taken.claim;
+  } catch {
+    if (planId !== void 0) deletePlanSecret(environment, planId);
+    return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
+  }
+  try {
+    const outcome = environment.execution.fail(
+      claim2,
+      { code: failure4.code, what: failure4.what, next: failure4.next },
+      { dispatched: false }
+    );
+    if (outcome.ok || outcome.code === "PLAN_USED") return void 0;
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT);
+  } catch {
+    return refusal("UNAVAILABLE", "the declined plan could not be marked failed durably", DECLINE_PERSIST_NEXT);
+  }
+}
 function deletePlanSecret(environment, planId) {
   const held = environment.planSecrets.get(planId);
   if (held?.timer !== void 0) clearTimeout(held.timer);
@@ -21693,7 +21785,7 @@ function toolCall(context, door, trace) {
     ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
   };
 }
-var plain14, validRetryAfterSec2, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS, RETRY_WORDING;
+var plain14, validRetryAfterSec2, DECLINE_PERSIST_NEXT, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS, RETRY_WORDING;
 var init_invoke = __esm({
   "src/register/invoke.ts"() {
     "use strict";
@@ -21715,6 +21807,7 @@ var init_invoke = __esm({
     init_method_allowance();
     plain14 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     validRetryAfterSec2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
+    DECLINE_PERSIST_NEXT = "Nothing ran. Do not retry this plan automatically; tell the person the decline could not be recorded durably and check the execution journal status.";
     PLAN_SECRET_MAX = 1e3;
     MIN_SECRET_SEARCH_LENGTH = 8;
     INPUT_INVALID_TRACK_LIMIT = 1e3;
@@ -22385,6 +22478,7 @@ async function verify2(environment, wiring, request, entry, account, consumer) {
 }
 async function invoke(context, environment, level, entry, wiring, raw, rpc, freshAsks, grantedCalls, bus) {
   let prepared;
+  let declineRecorded = false;
   const callUUID = randomUUID5();
   const callID = `rpc:${callUUID}`;
   const trace = resolveCallTrace(
@@ -22607,7 +22701,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         });
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error2) {
-        throw new RegisterError(permissionRefusal(error2, `${environment.name}.${entry.name}`));
+        const method = `${environment.name}.${entry.name}`;
+        const failure4 = humanDecline(error2, method);
+        if (failure4 && prepared.reservation !== void 0) {
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure4);
+        }
+        throw new RegisterError(failure4 ?? permissionRefusal(error2, method));
       } finally {
         if (fresh) {
           freshAsks.delete(callID);
@@ -22646,7 +22747,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     environment.telemetry.record({ entry, door: "rpc", trace, outcome: "ok", durationMs: performance.now() - started, value: answer, replayed });
     return answer;
   } catch (error2) {
-    if (prepared?.reservation !== void 0) {
+    if (!declineRecorded && prepared?.reservation !== void 0) {
       try {
         environment.execution.release(prepared.reservation);
       } catch {
@@ -22793,6 +22894,7 @@ function toolRegistrations(environment, context, bus) {
     options: { namespace: environment.name, permission: `${environment.name}.${entry.name}`, codemode: codemodeFor(entry) },
     async execute(raw, callContext) {
       let prepared;
+      let declineRecorded = false;
       const door = callContext.codemode === true ? "codemode" : "tool";
       const trace = resolveCallTrace(
         {
@@ -22861,6 +22963,13 @@ function toolRegistrations(environment, context, bus) {
             }),
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
+        } catch (error2) {
+          const failure4 = humanDecline(error2, `${environment.name}.${entry.name}`);
+          if (!failure4) throw error2;
+          if (prepared.reservation === void 0) throw new RegisterError(failure4);
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure4);
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);
@@ -22876,7 +22985,7 @@ function toolRegistrations(environment, context, bus) {
         const text3 = textAnswerOf(value);
         return text3 === void 0 ? { output: value, content: textOf2(value) } : { output: value, content: text3.content, ...text3.metadata === void 0 ? {} : { metadata: text3.metadata } };
       } catch (error2) {
-        if (prepared?.reservation !== void 0) {
+        if (!declineRecorded && prepared?.reservation !== void 0) {
           try {
             environment.execution.release(prepared.reservation);
           } catch {

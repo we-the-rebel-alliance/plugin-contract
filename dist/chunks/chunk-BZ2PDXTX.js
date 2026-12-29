@@ -1830,6 +1830,69 @@ function refusalOf(error) {
     ...nothingWritten ? { nothingWritten: true } : {}
   });
 }
+var HUMAN_DECLINE_TAGS = /* @__PURE__ */ new Set(["Permission.DeclinedError", "Permission.CorrectedError"]);
+var DECLINE_WRAPPER_TAGS = /* @__PURE__ */ new Set(["Tool.Error"]);
+var INTERRUPTION_NAMES = /* @__PURE__ */ new Set(["AbortError", "TimeoutError", "InterruptedError"]);
+var MAX_DECLINE_WRAPPER_DEPTH = 6;
+var MAX_DECLINE_NODES = 32;
+function hasStructuredNonDeclineCode(record) {
+  const ownCode = record["code"];
+  if (typeof ownCode === "string" && ownCode !== "") return true;
+  const data = record["data"];
+  if (typeof data === "object" && data !== null) {
+    const dataCode = data["code"];
+    if (typeof dataCode === "string" && dataCode !== "") return true;
+  }
+  return false;
+}
+function isExplicitHumanDecline(error) {
+  if (typeof error !== "object" || error === null) return false;
+  const visited = /* @__PURE__ */ new Set();
+  const queue = [{ value: error, depth: 0 }];
+  let foundDecline = false;
+  let head = 0;
+  while (head < queue.length) {
+    const item = queue[head];
+    head += 1;
+    const candidate = item.value;
+    if (typeof candidate !== "object" || candidate === null) continue;
+    if (visited.has(candidate)) continue;
+    if (item.depth > MAX_DECLINE_WRAPPER_DEPTH || visited.size >= MAX_DECLINE_NODES) return false;
+    visited.add(candidate);
+    const record = candidate;
+    let tag;
+    let name;
+    let hasBadCode;
+    let errorChild;
+    let causeChild;
+    try {
+      if (candidate instanceof RegisterError) return false;
+      tag = record["_tag"];
+      name = record["name"];
+      hasBadCode = hasStructuredNonDeclineCode(record);
+      errorChild = record["error"];
+      causeChild = record["cause"];
+    } catch {
+      return false;
+    }
+    if (typeof name === "string" && INTERRUPTION_NAMES.has(name)) return false;
+    if (hasBadCode) return false;
+    if (tag !== void 0) {
+      if (typeof tag !== "string") return false;
+      if (HUMAN_DECLINE_TAGS.has(tag)) {
+        foundDecline = true;
+      } else if (!DECLINE_WRAPPER_TAGS.has(tag)) {
+        return false;
+      }
+    }
+    if (typeof errorChild === "object" && errorChild !== null) queue.push({ value: errorChild, depth: item.depth + 1 });
+    if (typeof causeChild === "object" && causeChild !== null) queue.push({ value: causeChild, depth: item.depth + 1 });
+  }
+  return foundDecline;
+}
+function humanDecline(error, what) {
+  return isExplicitHumanDecline(error) ? declined(`${what} was refused by the person`) : void 0;
+}
 function permissionRefusal(error, what) {
   const own = refusalOf(error);
   if (own) return own;
@@ -2631,6 +2694,7 @@ export {
   declined,
   refuse2 as refuse,
   refusalOf,
+  humanDecline,
   permissionRefusal,
   attachInputProblem,
   inputProblemOf,
