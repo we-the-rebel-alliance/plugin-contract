@@ -3,7 +3,7 @@
  */
 import type { Plugin } from "@opencode/plugin"
 import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
-import { declined, inputProblemOf, isExplicitHumanDecline, permissionRefusal, RegisterError } from "./errors.ts"
+import { declined, humanDecline, inputProblemOf, permissionRefusal, RegisterError } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
 import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, recordPlanDecline, releaseFreshAskScope, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
@@ -182,13 +182,12 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id },
           })
         } catch (error) {
-          if (prepared.reservation !== undefined && isExplicitHumanDecline(error)) {
-            const failure = permissionRefusal(error, `${environment.name}.${entry.name}`)
-            const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure)
-            declineRecorded = true
-            throw new RegisterError(persistence ?? failure)
-          }
-          throw error
+          const failure = humanDecline(error, `${environment.name}.${entry.name}`)
+          if (!failure) throw error
+          if (prepared.reservation === undefined) throw new RegisterError(failure)
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure)
+          declineRecorded = true
+          throw new RegisterError(persistence ?? failure)
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id)

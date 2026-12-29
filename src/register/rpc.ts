@@ -10,7 +10,7 @@ import { verifyGrantProof, type GrantClaims, type GrantKeys, type GrantScope } f
 import { confirmationRule } from "../execution.ts"
 import type { JsonSchema } from "../manifest.ts"
 import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
-import { attachInputProblem, declined, inputProblemOf, isExplicitHumanDecline, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
+import { attachInputProblem, declined, humanDecline, inputProblemOf, permissionRefusal, refusal, refusalOf, RegisterError, type Refusal } from "./errors.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import type { MethodEntry } from "./handlers.ts"
 import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, recordPlanDecline, releaseFreshAskScope, resolveHostPrincipal, type BusReader, type CallEnvironment } from "./invoke.ts"
@@ -436,13 +436,14 @@ async function invoke(
         })
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? (fresh ? "ask" : readAllowedBy) : readAllowedBy
       } catch (error) {
-        const failure = permissionRefusal(error, `${environment.name}.${entry.name}`)
-        if (prepared.reservation !== undefined && isExplicitHumanDecline(error)) {
+        const method = `${environment.name}.${entry.name}`
+        const failure = humanDecline(error, method)
+        if (failure && prepared.reservation !== undefined) {
           const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure)
           declineRecorded = true
           throw new RegisterError(persistence ?? failure)
         }
-        throw new RegisterError(failure)
+        throw new RegisterError(failure ?? permissionRefusal(error, method))
       } finally {
         if (fresh) {
           freshAsks.delete(callID)

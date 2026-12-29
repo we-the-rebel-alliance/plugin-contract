@@ -18675,15 +18675,63 @@ function refusalOf(error2) {
     ...nothingWritten ? { nothingWritten: true } : {}
   });
 }
-function isExplicitHumanDecline(error2) {
-  if (typeof error2 !== "object" || error2 === null) return false;
-  const record3 = error2;
-  for (const holder of [record3, record3.error, record3.cause]) {
-    if (typeof holder !== "object" || holder === null) continue;
-    const tag = holder._tag;
-    if (typeof tag === "string" && HUMAN_DECLINE_TAGS.has(tag)) return true;
+function hasStructuredNonDeclineCode(record3) {
+  const ownCode = record3["code"];
+  if (typeof ownCode === "string" && ownCode !== "") return true;
+  const data = record3["data"];
+  if (typeof data === "object" && data !== null) {
+    const dataCode = data["code"];
+    if (typeof dataCode === "string" && dataCode !== "") return true;
   }
   return false;
+}
+function isExplicitHumanDecline(error2) {
+  if (typeof error2 !== "object" || error2 === null) return false;
+  const visited = /* @__PURE__ */ new Set();
+  const queue2 = [{ value: error2, depth: 0 }];
+  let foundDecline = false;
+  let head = 0;
+  while (head < queue2.length) {
+    const item2 = queue2[head];
+    head += 1;
+    const candidate = item2.value;
+    if (typeof candidate !== "object" || candidate === null) continue;
+    if (visited.has(candidate)) continue;
+    if (item2.depth > MAX_DECLINE_WRAPPER_DEPTH || visited.size >= MAX_DECLINE_NODES) return false;
+    visited.add(candidate);
+    const record3 = candidate;
+    let tag;
+    let name;
+    let hasBadCode;
+    let errorChild;
+    let causeChild;
+    try {
+      if (candidate instanceof RegisterError) return false;
+      tag = record3["_tag"];
+      name = record3["name"];
+      hasBadCode = hasStructuredNonDeclineCode(record3);
+      errorChild = record3["error"];
+      causeChild = record3["cause"];
+    } catch {
+      return false;
+    }
+    if (typeof name === "string" && INTERRUPTION_NAMES.has(name)) return false;
+    if (hasBadCode) return false;
+    if (tag !== void 0) {
+      if (typeof tag !== "string") return false;
+      if (HUMAN_DECLINE_TAGS.has(tag)) {
+        foundDecline = true;
+      } else if (!DECLINE_WRAPPER_TAGS.has(tag)) {
+        return false;
+      }
+    }
+    if (typeof errorChild === "object" && errorChild !== null) queue2.push({ value: errorChild, depth: item2.depth + 1 });
+    if (typeof causeChild === "object" && causeChild !== null) queue2.push({ value: causeChild, depth: item2.depth + 1 });
+  }
+  return foundDecline;
+}
+function humanDecline(error2, what) {
+  return isExplicitHumanDecline(error2) ? declined(`${what} was refused by the person`) : void 0;
 }
 function permissionRefusal(error2, what) {
   const own2 = refusalOf(error2);
@@ -18725,7 +18773,7 @@ function withFrictionNudge(target, options = {}) {
 function reasonOf(error2) {
   return redactReason(error2 instanceof Error ? error2.message : String(error2));
 }
-var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, HUMAN_DECLINE_TAGS, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
+var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, HUMAN_DECLINE_TAGS, DECLINE_WRAPPER_TAGS, INTERRUPTION_NAMES, MAX_DECLINE_WRAPPER_DEPTH, MAX_DECLINE_NODES, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
 var init_errors3 = __esm({
   "src/register/errors.ts"() {
     "use strict";
@@ -18744,6 +18792,10 @@ var init_errors3 = __esm({
     NOTHING_WRITTEN = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten");
     plain11 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     HUMAN_DECLINE_TAGS = /* @__PURE__ */ new Set(["Permission.DeclinedError", "Permission.CorrectedError"]);
+    DECLINE_WRAPPER_TAGS = /* @__PURE__ */ new Set(["Tool.Error"]);
+    INTERRUPTION_NAMES = /* @__PURE__ */ new Set(["AbortError", "TimeoutError", "InterruptedError"]);
+    MAX_DECLINE_WRAPPER_DEPTH = 6;
+    MAX_DECLINE_NODES = 32;
     inputProblems = /* @__PURE__ */ new WeakMap();
     FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
     FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
@@ -20457,18 +20509,17 @@ function recordPlanDecline(environment, reservation, planId, failure4) {
   try {
     const taken = environment.execution.claim(reservation, {});
     if (!taken.ok) {
-      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") {
-        if (planId !== void 0) deletePlanSecret(environment, planId);
-        return void 0;
-      }
+      if (planId !== void 0) deletePlanSecret(environment, planId);
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") return void 0;
       return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
     }
     if (taken.kind === "replayed") return void 0;
+    if (planId !== void 0) deletePlanSecret(environment, planId);
     claim2 = taken.claim;
   } catch {
+    if (planId !== void 0) deletePlanSecret(environment, planId);
     return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
   }
-  if (planId !== void 0) deletePlanSecret(environment, planId);
   try {
     const outcome = environment.execution.fail(
       claim2,
@@ -22215,13 +22266,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         });
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error2) {
-        const failure4 = permissionRefusal(error2, `${environment.name}.${entry.name}`);
-        if (prepared.reservation !== void 0 && isExplicitHumanDecline(error2)) {
+        const method = `${environment.name}.${entry.name}`;
+        const failure4 = humanDecline(error2, method);
+        if (failure4 && prepared.reservation !== void 0) {
           const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
           declineRecorded = true;
           throw new RegisterError(persistence ?? failure4);
         }
-        throw new RegisterError(failure4);
+        throw new RegisterError(failure4 ?? permissionRefusal(error2, method));
       } finally {
         if (fresh) {
           freshAsks.delete(callID);
@@ -22473,13 +22525,12 @@ function toolRegistrations(environment, context, bus) {
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
         } catch (error2) {
-          if (prepared.reservation !== void 0 && isExplicitHumanDecline(error2)) {
-            const failure4 = permissionRefusal(error2, `${environment.name}.${entry.name}`);
-            const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
-            declineRecorded = true;
-            throw new RegisterError(persistence ?? failure4);
-          }
-          throw error2;
+          const failure4 = humanDecline(error2, `${environment.name}.${entry.name}`);
+          if (!failure4) throw error2;
+          if (prepared.reservation === void 0) throw new RegisterError(failure4);
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure4);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure4);
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);

@@ -85,18 +85,17 @@ export function recordPlanDecline(
   try {
     const taken = environment.execution.claim(reservation, {})
     if (!taken.ok) {
-      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") {
-        if (planId !== undefined) deletePlanSecret(environment, planId)
-        return undefined
-      }
+      if (planId !== undefined) deletePlanSecret(environment, planId)
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") return undefined
       return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT)
     }
     if (taken.kind === "replayed") return undefined
+    if (planId !== undefined) deletePlanSecret(environment, planId)
     claim = taken.claim
   } catch {
+    if (planId !== undefined) deletePlanSecret(environment, planId)
     return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT)
   }
-  if (planId !== undefined) deletePlanSecret(environment, planId)
   try {
     const outcome = environment.execution.fail(
       claim,

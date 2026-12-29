@@ -10,9 +10,9 @@ import {
   declined,
   effectsForMethod,
   hostPrincipalBinding,
+  humanDecline,
   immutableHostInput,
   inputProblemOf,
-  isExplicitHumanDecline,
   isNothingWritten,
   measureHostExecution,
   openExecutionJournal,
@@ -23,7 +23,7 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-YBZRSDUR.js";
+} from "./chunks/chunk-OJDSV5AF.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -907,18 +907,17 @@ function recordPlanDecline(environment, reservation, planId, failure) {
   try {
     const taken = environment.execution.claim(reservation, {});
     if (!taken.ok) {
-      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") {
-        if (planId !== void 0) deletePlanSecret(environment, planId);
-        return void 0;
-      }
+      if (planId !== void 0) deletePlanSecret(environment, planId);
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") return void 0;
       return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
     }
     if (taken.kind === "replayed") return void 0;
+    if (planId !== void 0) deletePlanSecret(environment, planId);
     claim = taken.claim;
   } catch {
+    if (planId !== void 0) deletePlanSecret(environment, planId);
     return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
   }
-  if (planId !== void 0) deletePlanSecret(environment, planId);
   try {
     const outcome = environment.execution.fail(
       claim,
@@ -2649,13 +2648,14 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
         });
         if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
       } catch (error) {
-        const failure = permissionRefusal(error, `${environment.name}.${entry.name}`);
-        if (prepared.reservation !== void 0 && isExplicitHumanDecline(error)) {
+        const method = `${environment.name}.${entry.name}`;
+        const failure = humanDecline(error, method);
+        if (failure && prepared.reservation !== void 0) {
           const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
           declineRecorded = true;
           throw new RegisterError(persistence ?? failure);
         }
-        throw new RegisterError(failure);
+        throw new RegisterError(failure ?? permissionRefusal(error, method));
       } finally {
         if (fresh) {
           freshAsks.delete(callID);
@@ -2868,13 +2868,12 @@ function toolRegistrations(environment, context, bus) {
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id }
           });
         } catch (error) {
-          if (prepared.reservation !== void 0 && isExplicitHumanDecline(error)) {
-            const failure = permissionRefusal(error, `${environment.name}.${entry.name}`);
-            const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
-            declineRecorded = true;
-            throw new RegisterError(persistence ?? failure);
-          }
-          throw error;
+          const failure = humanDecline(error, `${environment.name}.${entry.name}`);
+          if (!failure) throw error;
+          if (prepared.reservation === void 0) throw new RegisterError(failure);
+          const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure);
+          declineRecorded = true;
+          throw new RegisterError(persistence ?? failure);
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id);

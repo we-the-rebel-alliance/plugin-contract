@@ -58,9 +58,16 @@ export declare function refuse(code: ErrorCode, what: string, next: string, deta
  * undefined, so the caller's fallback is `UNAVAILABLE`; a sign-in must use the table's `NEEDS_SIGN_IN`.
  */
 export declare function refusalOf(error: unknown): Refusal | undefined;
-/** True when a permission gate rejection is an explicit human decline (`Permission.DeclinedError` or `Permission.CorrectedError`). */
+/**
+ * True when a permission gate rejection is an explicit human decline (`Permission.DeclinedError` or
+ * `Permission.CorrectedError`), optionally wrapped inside bounded, cycle-safe `Tool.Error` or untagged
+ * `error`/`cause` wrappers. Authoritative non-decline tags, cancellations, interruptions and structured
+ * policy/contract codes always win over incidental nested data. Never inspects message strings.
+ */
 export declare function isExplicitHumanDecline(error: unknown): boolean;
-/** The refusal a permission assertion's error maps to: its own contract code, or PERMISSION_DENIED. */
+/** A correction is free text. Never parse it as a contract error or copy it to the journal. */
+export declare function humanDecline(error: unknown, what: string): Refusal | undefined;
+/** The refusal for a permission error other than a confirmed human decision. */
 export declare function permissionRefusal(error: unknown, what: string): Refusal;
 /** Structured input-validation details carried internally on a `Refusal` for `plugin.refused@1` (decision 0060, #206). */
 export interface InputProblem {
