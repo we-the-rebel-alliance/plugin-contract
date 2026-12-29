@@ -3,9 +3,9 @@
  */
 import type { Plugin } from "@opencode/plugin"
 import { callEffect, gate, permissionInputSummary, resourcesFor } from "./assertions.ts"
-import { declined, inputProblemOf, permissionRefusal, RegisterError } from "./errors.ts"
+import { declined, inputProblemOf, isExplicitHumanDecline, permissionRefusal, RegisterError } from "./errors.ts"
 import type { MethodEntry } from "./handlers.ts"
-import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, releaseFreshAskScope, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
+import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, recordPlanDecline, releaseFreshAskScope, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
 import { isMutatingMethod, methodAction, methodRequiresAsk } from "../access.ts"
 import { methodSpends } from "../access/rules.ts"
@@ -109,6 +109,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
     options: { namespace: environment.name, permission: `${environment.name}.${entry.name}`, codemode: codemodeFor(entry) },
     async execute(raw, callContext) {
       let prepared: Awaited<ReturnType<typeof prepareCall>> | undefined
+      let declineRecorded = false
       const door: "tool" | "codemode" = callContext.codemode === true ? "codemode" : "tool"
       const trace = resolveCallTrace(
         {
@@ -180,6 +181,14 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
             }),
             source: { type: "tool", messageID: callContext.messageID, id: callContext.id },
           })
+        } catch (error) {
+          if (prepared.reservation !== undefined && isExplicitHumanDecline(error)) {
+            const failure = permissionRefusal(error, `${environment.name}.${entry.name}`)
+            const persistence = recordPlanDecline(environment, prepared.reservation, prepared.planId, failure)
+            declineRecorded = true
+            throw new RegisterError(persistence ?? failure)
+          }
+          throw error
         } finally {
           if (forceFreshAsk) {
             environment.freshAsks.delete(callContext.id)
@@ -198,7 +207,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
           ? { output: value, content: textOf(value) }
           : { output: value, content: text.content, ...(text.metadata === undefined ? {} : { metadata: text.metadata }) }
       } catch (error) {
-        if (prepared?.reservation !== undefined) {
+        if (!declineRecorded && prepared?.reservation !== undefined) {
           try {
             environment.execution.release(prepared.reservation)
           } catch {
