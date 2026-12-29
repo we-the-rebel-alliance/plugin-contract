@@ -23,7 +23,7 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-KIJRX4GE.js";
+} from "./chunks/chunk-I2WOQXAW.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -950,18 +950,17 @@ function recordPlanDecline(environment, reservation, planId, failure) {
   try {
     const taken = environment.execution.claim(reservation, {});
     if (!taken.ok) {
-      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") {
-        if (planId !== void 0) deletePlanSecret(environment, planId);
-        return void 0;
-      }
+      if (planId !== void 0) deletePlanSecret(environment, planId);
+      if (taken.code === "PLAN_INVALID" || taken.code === "PLAN_USED") return void 0;
       return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
     }
     if (taken.kind === "replayed") return void 0;
+    if (planId !== void 0) deletePlanSecret(environment, planId);
     claim = taken.claim;
   } catch {
+    if (planId !== void 0) deletePlanSecret(environment, planId);
     return refusal("UNAVAILABLE", "the declined plan could not be recorded durably", DECLINE_PERSIST_NEXT);
   }
-  if (planId !== void 0) deletePlanSecret(environment, planId);
   try {
     const outcome = environment.execution.fail(
       claim,

@@ -8,7 +8,9 @@ import { describe, test } from "node:test"
 import { openExecutionJournal, type ExecutionJournal } from "../src/execution.ts"
 import { signGrant } from "../src/grant.ts"
 import { checkManifest, manifestHash, type Manifest } from "../src/manifest.ts"
-import { DECLINED_NEXT_STEP, type HandlerTable, type MethodHandler } from "../src/register.ts"
+import { DECLINED_NEXT_STEP, refusal, RegisterError, type HandlerTable, type MethodHandler } from "../src/register.ts"
+import { isExplicitHumanDecline } from "../src/register/errors.ts"
+import { recordPlanDecline, type CallEnvironment } from "../src/register/invoke.ts"
 import { manifest } from "./support/manifest.ts"
 import { makeHarness } from "./support/register-context.ts"
 import { RpcDeclaredFailure } from "./support/rpc-host.ts"
@@ -682,5 +684,230 @@ describe("explicit human decline at the pre-handler permission gate (W02/M16)", 
       assert.equal(runs, 0)
       journal.close()
     })
+  })
+
+  test("isExplicitHumanDecline unwraps bounded legitimate wrappers and lets policy, cancel, interruption and cycles fail closed", () => {
+    // Genuine direct and multi-level legitimate wrappers (including cause).
+    assert.equal(isExplicitHumanDecline(humanDeclinedError()), true)
+    assert.equal(isExplicitHumanDecline(humanCorrectedError("no thanks")), true)
+    assert.equal(isExplicitHumanDecline(humanCorrectedError("UNAVAILABLE: please stop")), true, "message text is never inspected")
+    const viaCause = new Error("outer", { cause: Object.assign(new Error("tool"), { _tag: "Tool.Error", error: humanDeclinedError() }) })
+    assert.equal(isExplicitHumanDecline(viaCause), true)
+    const nestedCauseAndError = Object.assign(new Error("l0"), {
+      _tag: "Tool.Error",
+      error: new Error("l1", { cause: Object.assign(new Error("l2"), { _tag: "Tool.Error", error: new Error("l3", { cause: humanCorrectedError("stop") }) }) }),
+    })
+    assert.equal(isExplicitHumanDecline(nestedCauseAndError), true)
+
+    const rawBlockedError = (reason = "Permission denied: demo.send_message"): Error =>
+      Object.assign(new Error(reason), {
+        _tag: "Permission.BlockedError",
+        rules: [],
+        permission: "demo.send_message",
+        resources: ["default:*"],
+        reason,
+      })
+    const rawMissingSessionError = (): Error =>
+      Object.assign(new Error("Session not found: s1"), { _tag: "Session.NotFoundError", sessionID: "s1" })
+
+    // Authoritative non-decline tags, cancellations, interruptions and structured codes win over nested declines.
+    const buriedCases: readonly (readonly [string, unknown])[] = [
+      ["BlockedError wrapping DeclinedError", Object.assign(rawBlockedError(), { error: humanDeclinedError() })],
+      ["Tool.Error -> BlockedError -> DeclinedError", { _tag: "Tool.Error", error: Object.assign(rawBlockedError(), { cause: humanDeclinedError() }) }],
+      ["CancelledError wrapping DeclinedError", Object.assign(cancelledError(), { cause: humanDeclinedError() })],
+      ["Session.AbortedError wrapping DeclinedError", { _tag: "Session.AbortedError", error: humanDeclinedError() }],
+      ["Session.NotFoundError wrapping DeclinedError", Object.assign(rawMissingSessionError(), { cause: humanDeclinedError() })],
+      ["AbortError name wrapping DeclinedError", Object.assign(new Error("aborted"), { name: "AbortError", cause: humanDeclinedError() })],
+      ["TimeoutError name wrapping DeclinedError", Object.assign(new Error("timeout"), { name: "TimeoutError", cause: humanDeclinedError() })],
+      ["InterruptedError name wrapping DeclinedError", Object.assign(new Error("interrupted"), { name: "InterruptedError", cause: humanDeclinedError() })],
+      ["RegisterError wrapping DeclinedError", Object.assign(new RegisterError(refusal("UNAVAILABLE", "cancelled", "Retry.")), { cause: humanDeclinedError() })],
+      ["structured code wrapping DeclinedError", Object.assign(new Error("denied"), { code: "PERMISSION_DENIED", cause: humanDeclinedError() })],
+      ["structured data.code wrapping DeclinedError", { _tag: "Tool.Error", data: { code: "UNAVAILABLE" }, error: humanDeclinedError() }],
+      ["sibling conflict error=Declined cause=Blocked", { _tag: "Tool.Error", error: humanDeclinedError(), cause: blockedError() }],
+      ["DeclinedError with contradictory CancelledError cause", Object.assign(humanDeclinedError(), { cause: cancelledError() })],
+      ["non-string _tag wrapping DeclinedError", { _tag: 123, error: humanDeclinedError() }],
+      ["string-only message", new Error("Permission.DeclinedError: user declined")],
+      ["primitive string", "Permission.DeclinedError"],
+    ]
+    for (const [label, candidate] of buriedCases) {
+      assert.equal(isExplicitHumanDecline(candidate), false, label)
+    }
+
+    // Throwing getter fails closed.
+    const hostile: Record<string, unknown> = {}
+    Object.defineProperty(hostile, "_tag", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.equal(isExplicitHumanDecline(hostile), false)
+
+    // Cycles terminate safely.
+    const selfCycle: Record<string, unknown> = { _tag: "Tool.Error" }
+    selfCycle["cause"] = selfCycle
+    assert.equal(isExplicitHumanDecline(selfCycle), false)
+    const mutualA: Record<string, unknown> = { _tag: "Tool.Error" }
+    const mutualB: Record<string, unknown> = { _tag: "Tool.Error", cause: mutualA }
+    mutualA["error"] = mutualB
+    assert.equal(isExplicitHumanDecline(mutualA), false)
+    const cycleWithDecline: Record<string, unknown> = { _tag: "Tool.Error" }
+    cycleWithDecline["cause"] = cycleWithDecline
+    cycleWithDecline["error"] = humanDeclinedError()
+    assert.equal(isExplicitHumanDecline(cycleWithDecline), true)
+
+    // Depth bound stops walking beyond 6 wrapper hops.
+    let deep: unknown = humanDeclinedError()
+    for (let i = 0; i < 8; i += 1) deep = { _tag: "Tool.Error", cause: deep }
+    assert.equal(isExplicitHumanDecline(deep), false)
+
+    // Node cap fails closed on wide graphs with unvisited nodes.
+    let wide: Record<string, unknown> = { _tag: "Tool.Error", error: humanDeclinedError() }
+    for (let i = 0; i < 40; i += 1) {
+      wide = { _tag: "Tool.Error", error: wide, cause: { _tag: "Tool.Error", error: { _tag: "Tool.Error" } } }
+    }
+    assert.equal(isExplicitHumanDecline(wide), false)
+  })
+
+  test("tool-door policy errors, cancellations and interruptions leave plans retryable even with nested DeclinedError", async () => {
+    const rawBlocked = Object.assign(new Error("Permission denied: demo.send_message"), {
+      _tag: "Permission.BlockedError",
+      rules: [],
+      permission: "demo.send_message",
+      resources: ["default:*"],
+      reason: "Permission denied: demo.send_message",
+    })
+    const cases: readonly (readonly [string, Error])[] = [
+      ["BlockedError with nested DeclinedError", Object.assign(rawBlocked, { error: humanDeclinedError() })],
+      ["CancelledError with nested DeclinedError", Object.assign(cancelledError(), { cause: humanDeclinedError() })],
+      ["AbortError with nested DeclinedError", Object.assign(new Error("aborted"), { name: "AbortError", cause: humanDeclinedError() })],
+      ["Session.AbortedError with nested DeclinedError", Object.assign(new Error("interrupted"), { _tag: "Session.AbortedError", error: humanDeclinedError() })],
+      ["Tool.Error -> BlockedError -> DeclinedError", Object.assign(new Error("blocked"), { _tag: "Tool.Error", error: Object.assign(new Error("blocked"), { _tag: "Permission.BlockedError", cause: humanDeclinedError() }) })],
+    ]
+    for (const [label, gateError] of cases) {
+      const h = makeHarness()
+      let runs = 0
+      let failOnce = true
+      await h.register(
+        demo,
+        handlers({
+          send_message: handler({
+            description: "Send a message.",
+            output: SENT,
+            run: async () => {
+              runs += 1
+              return { sent: true }
+            },
+          }),
+        }),
+      )
+      wrapAssert(h, async (original, input) => {
+        if (input.action === "demo.send_message" && failOnce) {
+          failOnce = false
+          throw gateError
+        }
+        await original(input)
+      })
+      h.sessions.get("s1")!.permissions = [{ action: "demo.send_message", resource: "*", effect: "ask" }]
+      const planId = ((await h.tools.get("demo_plan_send")!.tool.execute({}, toolContext())).output as { planId: string }).planId
+      await assert.rejects(h.tools.get("demo_send_message")!.tool.execute({ planId }, toolContext({ id: "call_fail" })), /PERMISSION_DENIED/, label)
+      assert.equal(runs, 0, label)
+      const retried = await h.tools.get("demo_send_message")!.tool.execute({ planId }, toolContext({ id: "call_retry" }))
+      assert.deepEqual(retried.output, { sent: true }, `${label} leaves plan retryable`)
+      assert.equal(runs, 1, label)
+    }
+  })
+
+  test("tool-door multi-level legitimate decline wrapper records durable non-dispatch failure without prompting again", async () => {
+    await withTempDir(async (dir) => {
+      const dbPath = join(dir, "execution.sqlite")
+      const journal = openExecutionJournal({ path: dbPath })
+      const h = makeHarness({ journal })
+      let asserts = 0
+      await h.register(demo, handlers())
+      wrapAssert(h, async (original, input) => {
+        if (input.action === "demo.send_message") {
+          asserts += 1
+          throw new Error("wrapped", { cause: Object.assign(new Error("tool"), { _tag: "Tool.Error", error: humanCorrectedError("declined") }) })
+        }
+        await original(input)
+      })
+      h.sessions.get("s1")!.permissions = [{ action: "demo.send_message", resource: "*", effect: "ask" }]
+      const planId = ((await h.tools.get("demo_plan_send")!.tool.execute({}, toolContext())).output as { planId: string }).planId
+      await assert.rejects(h.tools.get("demo_send_message")!.tool.execute({ planId }, toolContext({ id: "call_d1" })), /^Error: PERMISSION_DENIED: /)
+      await assert.rejects(h.tools.get("demo_send_message")!.tool.execute({ planId }, toolContext({ id: "call_d2" })), /^Error: PLAN_USED: /)
+      assert.equal(asserts, 1)
+      const raw = new DatabaseSync(dbPath)
+      try {
+        const row = raw.prepare("SELECT state, dispatched FROM executions WHERE plan_id = ?").get(planId) as { state: string; dispatched: number }
+        assert.equal(row.state, "failed")
+        assert.equal(row.dispatched, 0)
+      } finally {
+        raw.close()
+      }
+      journal.close()
+    })
+  })
+
+  test("recordPlanDecline deletes one-time in-memory secret on non-replay decline even when claim persistence errors, and preserves replay secret", () => {
+    const baseReservation = { planId: "p_secret", claimant: "c1", epoch: 1, account: "default", plan: {}, replay: false }
+    const declineFailure = refusal("PERMISSION_DENIED", "declined", DECLINED_NEXT_STEP)
+    const makeEnv = (claimImpl: () => ReturnType<ExecutionJournal["claim"]>, failImpl?: () => ReturnType<ExecutionJournal["fail"]>) => {
+      let released = 0
+      const planSecrets = new Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }>([
+        ["p_secret", { value: { apiKey: "one-time" }, expiresAt: Date.now() + 60_000 }],
+      ])
+      const env = {
+        planSecrets,
+        execution: {
+          claim: claimImpl,
+          fail: failImpl ?? (() => ({ ok: true as const })),
+          release: () => {
+            released += 1
+          },
+        },
+      } as unknown as CallEnvironment
+      return { env, planSecrets, released: () => released }
+    }
+
+    // 1. claim throws -> secret deleted, UNAVAILABLE returned, never released.
+    const thrown = makeEnv(() => {
+      throw new Error("SQLITE_FULL")
+    })
+    assert.equal(recordPlanDecline(thrown.env, baseReservation, "p_secret", declineFailure)?.code, "UNAVAILABLE")
+    assert.equal(thrown.planSecrets.has("p_secret"), false)
+    assert.equal(thrown.released(), 0)
+
+    // 2. claim returns non-terminal UNAVAILABLE -> secret deleted, UNAVAILABLE returned, never released.
+    const nonTerminal = makeEnv(() => ({ ok: false, code: "UNAVAILABLE", what: "locked", next: "check", message: "UNAVAILABLE: locked. Next step: check" }))
+    assert.equal(recordPlanDecline(nonTerminal.env, baseReservation, "p_secret", declineFailure)?.code, "UNAVAILABLE")
+    assert.equal(nonTerminal.planSecrets.has("p_secret"), false)
+    assert.equal(nonTerminal.released(), 0)
+
+    // 3. claim succeeds and fail throws -> secret deleted, UNAVAILABLE returned, never released.
+    const failThrows = makeEnv(
+      () => ({ ok: true, kind: "executing", claim: { planId: "p_secret", claimant: "c1", epoch: 2, account: "default", effects: ["notify"] } }),
+      () => {
+        throw new Error("SQLITE_IOERR")
+      },
+    )
+    assert.equal(recordPlanDecline(failThrows.env, baseReservation, "p_secret", declineFailure)?.code, "UNAVAILABLE")
+    assert.equal(failThrows.planSecrets.has("p_secret"), false)
+    assert.equal(failThrows.released(), 0)
+
+    // 4. reservation.replay === true -> secret untouched, undefined returned, claim not called.
+    let replayClaimCalled = false
+    const replayEnv = makeEnv(() => {
+      replayClaimCalled = true
+      throw new Error("should not run")
+    })
+    assert.equal(recordPlanDecline(replayEnv.env, { ...baseReservation, replay: true }, "p_secret", declineFailure), undefined)
+    assert.equal(replayClaimCalled, false)
+    assert.equal(replayEnv.planSecrets.has("p_secret"), true)
+
+    // 5. claim races and returns kind: "replayed" -> secret untouched, undefined returned.
+    const racedReplay = makeEnv(() => ({ ok: true, kind: "replayed", planId: "p_secret", result: { sent: true } }))
+    assert.equal(recordPlanDecline(racedReplay.env, baseReservation, "p_secret", declineFailure), undefined)
+    assert.equal(racedReplay.planSecrets.has("p_secret"), true)
+    assert.equal(racedReplay.released(), 0)
   })
 })
