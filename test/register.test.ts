@@ -4149,6 +4149,142 @@ describe("register: process-aware recovery and forced questions (decision 0091 b
       await rm(directory, { recursive: true, force: true })
     }
   })
+
+  test("reactive friction nudge fires on 2nd consecutive INPUT_INVALID, SCHEMA_VIOLATION or SOURCE_UNKNOWN per (session, method), never on PERMISSION_DENIED or other codes (decision 0060)", async () => {
+    const h = makeHarness({ hostTools: ["report_friction"], sessions: { s1: { agent: "build" }, s2: { agent: "build" } } })
+    const own = value((m) => {
+      m.methods["send_denied"] = { class: "send", accounts: "none", effect: "deny" }
+      m.methods["bad_output"] = { class: "read", accounts: "none" }
+      m.methods["pick_source"] = { class: "read", accounts: "none" }
+      m.methods["flaky_read"] = { class: "read", accounts: "none" }
+    })
+    let shouldSucceedSource = false
+    await h.register(
+      own,
+      handlers({
+        bad_output: handler({
+          input: EMPTY,
+          output: OK,
+          run: async () => ({ ok: "not-a-boolean" }),
+        }),
+        pick_source: handler({
+          input: { type: "object", properties: { source: { type: "string" } }, additionalProperties: false },
+          output: OK,
+          run: async () => {
+            if (shouldSucceedSource) return { ok: true }
+            throw new RegisterError(refusal("SOURCE_UNKNOWN", "source demo.nope is not declared", "Pass a declared source id."))
+          },
+        }),
+        flaky_read: handler({
+          input: EMPTY,
+          output: OK,
+          run: async () => {
+            throw new RegisterError(refusal("UNAVAILABLE", "service timed out", "Try again later."))
+          },
+        }),
+        send_denied: handler({ input: EMPTY, output: OK, run: async () => ({ ok: true }) }),
+      }),
+    )
+
+    // SCHEMA_VIOLATION: 1st has no nudge, 2nd consecutive on same (session, method) carries host-gated nudge.
+    await assert.rejects(
+      () => h.tools.get("demo_bad_output")!.tool.execute({}, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("SCHEMA_VIOLATION:") && !err.message.includes("report_friction"),
+    )
+    await assert.rejects(
+      () => h.tools.get("demo_bad_output")!.tool.execute({}, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("SCHEMA_VIOLATION:") && err.message.includes("If the schema or docs are unclear, you may call report_friction."),
+    )
+    // Different session starts at 1 -> no nudge.
+    await assert.rejects(
+      () => h.tools.get("demo_bad_output")!.tool.execute({}, context({ sessionID: "s2" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("SCHEMA_VIOLATION:") && !err.message.includes("report_friction"),
+    )
+
+    // SOURCE_UNKNOWN: 1st no nudge, 2nd nudges, success resets counter, switching code resets counter.
+    await assert.rejects(
+      () => h.tools.get("demo_pick_source")!.tool.execute({ source: "demo.nope" }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("SOURCE_UNKNOWN:") && !err.message.includes("report_friction"),
+    )
+    await assert.rejects(
+      () => h.tools.get("demo_pick_source")!.tool.execute({ source: "demo.nope" }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("SOURCE_UNKNOWN:") && err.message.includes("If the schema or docs are unclear, you may call report_friction."),
+    )
+    // Switching from SOURCE_UNKNOWN to INPUT_INVALID on same (session, method) starts a new streak at 1 -> no nudge.
+    await assert.rejects(
+      () => h.tools.get("demo_pick_source")!.tool.execute({ source: 123 }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && !err.message.includes("report_friction"),
+    )
+    // 2nd consecutive INPUT_INVALID nudges.
+    await assert.rejects(
+      () => h.tools.get("demo_pick_source")!.tool.execute({ source: 456 }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("INPUT_INVALID:") && err.message.includes("If the schema or docs are unclear, you may call report_friction."),
+    )
+    // Success resets streak so next SOURCE_UNKNOWN does not nudge.
+    shouldSucceedSource = true
+    assert.deepEqual((await h.tools.get("demo_pick_source")!.tool.execute({ source: "demo.ok" }, context({ sessionID: "s1" }))).output, { ok: true })
+    shouldSucceedSource = false
+    await assert.rejects(
+      () => h.tools.get("demo_pick_source")!.tool.execute({ source: "demo.nope" }, context({ sessionID: "s1" })),
+      (err: unknown) => err instanceof Error && err.message.startsWith("SOURCE_UNKNOWN:") && !err.message.includes("report_friction"),
+    )
+
+    // PERMISSION_DENIED and UNAVAILABLE never nudge even when repeated.
+    for (let i = 0; i < 3; i += 1) {
+      await assert.rejects(
+        () => h.tools.get("demo_send_denied")!.tool.execute({}, context({ sessionID: "s1" })),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.message.startsWith("PERMISSION_DENIED:") &&
+          !err.message.includes("report_friction") &&
+          !err.message.includes("schema or docs") &&
+          err.message.endsWith("Tell the person it was not done."),
+      )
+      await assert.rejects(
+        () => h.tools.get("demo_flaky_read")!.tool.execute({}, context({ sessionID: "s1" })),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.message.startsWith("UNAVAILABLE:") &&
+          !err.message.includes("report_friction") &&
+          !err.message.includes("schema or docs"),
+      )
+    }
+
+    // Generic wording when host lacks report_friction.
+    const genericHost = makeHarness({ hostTools: ["demo_status"] })
+    await genericHost.register(
+      own,
+      handlers({
+        bad_output: handler({ input: EMPTY, output: OK, run: async () => ({ ok: "bad" }) }),
+        pick_source: handler({
+          input: { type: "object", properties: { source: { type: "string" } }, additionalProperties: false },
+          output: OK,
+          run: async () => {
+            throw new RegisterError(refusal("SOURCE_UNKNOWN", "unknown source", "Pass a declared source id."))
+          },
+        }),
+        flaky_read: handler({ input: EMPTY, output: OK, run: async () => ({ ok: true }) }),
+        send_denied: handler({ input: EMPTY, output: OK, run: async () => ({ ok: true }) }),
+      }),
+    )
+    for (const [toolName, args, code] of [
+      ["demo_bad_output", {}, "SCHEMA_VIOLATION"],
+      ["demo_pick_source", { source: "x" }, "SOURCE_UNKNOWN"],
+    ] as const) {
+      await assert.rejects(
+        () => genericHost.tools.get(toolName)!.tool.execute(args, context({ sessionID: "s1" })),
+        (err: unknown) => err instanceof Error && err.message.startsWith(`${code}:`) && !err.message.includes("schema or docs"),
+      )
+      await assert.rejects(
+        () => genericHost.tools.get(toolName)!.tool.execute(args, context({ sessionID: "s1" })),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.message.startsWith(`${code}:`) &&
+          err.message.endsWith("If the schema or docs are unclear, report the friction to the plugin's maintainers.") &&
+          !err.message.includes("report_friction"),
+      )
+    }
+  })
 })
 
 const demoBinding = {

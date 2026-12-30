@@ -4,7 +4,7 @@ Releases are regular non-prerelease GitHub Releases on the deterministic plain `
 releases. A consumer pins the exact tag and installs with no build:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.8.3
+npm install github:we-the-rebel-alliance/plugin-contract#v0.8.4
 ```
 
 The only tag and version spellings are `vX.Y.Z` and `X.Y.Z`, with ASCII non-negative decimal integers, no leading zeros
@@ -36,7 +36,7 @@ The separate staged preparer stages only raw contract payloads from the exact re
 its normal regular blob list and raw Git object bytes (never `git archive`, repository attributes or `TAR_OPTIONS`):
 
 ```sh
-node scripts/stage-release.mjs --commit <40-char commit OID> --out /tmp/staged-v0.8.3 v0.8.3
+node scripts/stage-release.mjs --commit <40-char commit OID> --out /tmp/staged-v0.8.4 v0.8.4
 ```
 
 It produces the npm tarball, the standalone conformance module and the schema bundle. Untracked and ignored worktree

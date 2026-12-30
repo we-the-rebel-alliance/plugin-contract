@@ -24,7 +24,7 @@ describe("plugin-kit's command line", () => {
   test("prints the commands for --help, and names the next step for a typo", async () => {
     const help = await run(["--help"])
     assert.equal(help.code, 0)
-    for (const command of ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction"]) assert.match(help.out, new RegExp(command))
+    for (const command of ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction", "ship"]) assert.match(help.out, new RegExp(command))
     const typo = await run(["chek"])
     assert.equal(typo.code, 2)
     assert.match(typo.err, /KIT_USAGE: "chek" is not a command\. Next step: /)

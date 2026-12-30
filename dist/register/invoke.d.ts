@@ -5,6 +5,7 @@ import type { Bus } from "../bus.js";
 import { type Manifest } from "../manifest.js";
 import { type ExecutionBinding, type ExecutionJournal, type ExecutionReservation, type HostExecutionGrant, type HostExecutionProvider } from "../execution.js";
 import { type HostInvocationMetadata, type HostInvocationRequest } from "../internal/execution/host.js";
+import type { ErrorCode } from "../internal/events.js";
 import type { GrantClaims } from "../grant.js";
 import { type Refusal } from "./errors.js";
 import { type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.js";
@@ -58,8 +59,11 @@ export interface CallEnvironment {
     readonly principal?: HostPrincipalSource | undefined;
     /** Host tool list reader, when the host exposes one, for host-gated friction wording (#207). */
     readonly hostTools?: HostToolList | undefined;
-    /** Consecutive `INPUT_INVALID` count per `(session, method)` for second-error friction nudges. */
-    readonly consecutiveInputInvalid: Map<string, number>;
+    /** Consecutive eligible refusal count per `(session, method)` for second-error friction nudges (decision 0060). */
+    readonly consecutiveFrictionRefusals: Map<string, {
+        readonly code: ErrorCode;
+        readonly count: number;
+    }>;
     /** Call ids whose RPC/tool gate requires a fresh one-call ask (effect: ask, metered/billed read, or a fresh RPC ask), shared with the permission evaluate hook. */
     readonly freshAsks: Set<string>;
     /** Reference counts of session/action/resource scopes of fresh asks, so Code Mode's rewritten outer source id cannot skip one. */
@@ -92,9 +96,9 @@ export declare function holdFreshAskScope(environment: CallEnvironment, key: str
 /** Release one fresh-ask scope, deleting it only when its last holder finishes. */
 export declare function releaseFreshAskScope(environment: CallEnvironment, key: string): void;
 /**
- * Track consecutive `INPUT_INVALID` refusals per `(session, method)` and append the concise friction nudge on the
- * second consecutive `INPUT_INVALID`, naming `report_friction` only when the host exposes that tool (#207). Never
- * modifies `PERMISSION_DENIED`.
+ * Track consecutive `INPUT_INVALID`, `SCHEMA_VIOLATION` and `SOURCE_UNKNOWN` refusals per `(session, method)` and
+ * append the concise friction nudge on the second consecutive refusal of the same code, naming `report_friction` only
+ * when the host exposes that tool (decision 0060, #207). Never modifies `PERMISSION_DENIED` or any other code.
  */
 export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): Promise<undefined>;
 export declare function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Promise<Refusal>;

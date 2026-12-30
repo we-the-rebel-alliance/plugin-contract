@@ -22,10 +22,11 @@ import {
 import { authorizeHostExecution, hostPrincipalBinding, immutableHostInput, type HostInvocationMetadata, type HostInvocationRequest } from "../internal/execution/host.ts"
 import { parseHostCostCeiling, type UsdMicros } from "../internal/execution/cost.ts"
 import { checkHostMeasurementAvailable, measureHostExecution } from "../internal/execution/measurement.ts"
+import type { ErrorCode } from "../internal/events.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
-import { attachInputProblem, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
+import { attachInputProblem, FRICTION_NUDGE_CODES, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
 import { methodEntries, type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.ts"
 import type { CallTrace, RegisterTelemetry } from "./telemetry.ts"
 import { validate, validateCommitInput, validatePlanAnswer, validateWithDetails } from "./validate.ts"
@@ -116,8 +117,8 @@ export interface CallEnvironment {
   readonly principal?: HostPrincipalSource | undefined
   /** Host tool list reader, when the host exposes one, for host-gated friction wording (#207). */
   readonly hostTools?: HostToolList | undefined
-  /** Consecutive `INPUT_INVALID` count per `(session, method)` for second-error friction nudges. */
-  readonly consecutiveInputInvalid: Map<string, number>
+  /** Consecutive eligible refusal count per `(session, method)` for second-error friction nudges (decision 0060). */
+  readonly consecutiveFrictionRefusals: Map<string, { readonly code: ErrorCode; readonly count: number }>
   /** Call ids whose RPC/tool gate requires a fresh one-call ask (effect: ask, metered/billed read, or a fresh RPC ask), shared with the permission evaluate hook. */
   readonly freshAsks: Set<string>
   /** Reference counts of session/action/resource scopes of fresh asks, so Code Mode's rewritten outer source id cannot skip one. */
@@ -304,7 +305,7 @@ export function prepare(
     integration,
     principal,
     hostTools,
-    consecutiveInputInvalid: new Map(),
+    consecutiveFrictionRefusals: new Map(),
     freshAsks: new Set(),
     freshAskScopes: new Map(),
     grantedCalls: new Set(),
@@ -330,7 +331,7 @@ export function releaseFreshAskScope(environment: CallEnvironment, key: string):
   else environment.freshAskScopes.set(key, count - 1)
 }
 
-const INPUT_INVALID_TRACK_LIMIT = 1000
+const FRICTION_TRACK_LIMIT = 1000
 
 /** True when the host currently exposes a tool named `tool` (or a namespaced form ending in `_<tool>`). */
 async function hostOffersTool(environment: CallEnvironment, tool: string): Promise<boolean> {
@@ -348,25 +349,26 @@ async function hostOffersTool(environment: CallEnvironment, tool: string): Promi
 }
 
 /**
- * Track consecutive `INPUT_INVALID` refusals per `(session, method)` and append the concise friction nudge on the
- * second consecutive `INPUT_INVALID`, naming `report_friction` only when the host exposes that tool (#207). Never
- * modifies `PERMISSION_DENIED`.
+ * Track consecutive `INPUT_INVALID`, `SCHEMA_VIOLATION` and `SOURCE_UNKNOWN` refusals per `(session, method)` and
+ * append the concise friction nudge on the second consecutive refusal of the same code, naming `report_friction` only
+ * when the host exposes that tool (decision 0060, #207). Never modifies `PERMISSION_DENIED` or any other code.
  */
 export async function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: undefined): Promise<undefined>
 export async function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal): Promise<Refusal>
 export async function recordCallOutcome(environment: CallEnvironment, sessionID: string, method: string, failure: Refusal | undefined): Promise<Refusal | undefined> {
   if (sessionID === "" || sessionID === "unknown") return failure
   const key = `${sessionID}\0${method}`
-  if (failure === undefined || failure.code !== "INPUT_INVALID") {
-    environment.consecutiveInputInvalid.delete(key)
+  if (failure === undefined || !FRICTION_NUDGE_CODES.has(failure.code)) {
+    environment.consecutiveFrictionRefusals.delete(key)
     return failure
   }
-  const next = (environment.consecutiveInputInvalid.get(key) ?? 0) + 1
-  if (!environment.consecutiveInputInvalid.has(key) && environment.consecutiveInputInvalid.size >= INPUT_INVALID_TRACK_LIMIT) {
-    const oldest = environment.consecutiveInputInvalid.keys().next().value
-    if (oldest !== undefined) environment.consecutiveInputInvalid.delete(oldest)
+  const previous = environment.consecutiveFrictionRefusals.get(key)
+  const next = previous !== undefined && previous.code === failure.code ? previous.count + 1 : 1
+  if (!environment.consecutiveFrictionRefusals.has(key) && environment.consecutiveFrictionRefusals.size >= FRICTION_TRACK_LIMIT) {
+    const oldest = environment.consecutiveFrictionRefusals.keys().next().value
+    if (oldest !== undefined) environment.consecutiveFrictionRefusals.delete(oldest)
   }
-  environment.consecutiveInputInvalid.set(key, next)
+  environment.consecutiveFrictionRefusals.set(key, { code: failure.code, count: next })
   if (next < 2) return failure
   return withFrictionNudge(failure, { hostOffersReportFriction: await hostOffersTool(environment, "report_friction") })
 }

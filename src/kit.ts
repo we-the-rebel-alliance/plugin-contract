@@ -19,6 +19,32 @@ export { forbiddenFindings } from "./kit/forbidden.ts"
 export { SUPPORTED_HEADERS, supportedCells, supportedRow } from "./kit/supported.ts"
 export { defaultPluginDataDir, formatFrictionSummary, summarizeFriction } from "./kit/friction.ts"
 export type { FrictionCluster, FrictionSummary, RefusalCluster } from "./kit/friction.ts"
+export {
+  DEFAULT_SHIP_BATCH,
+  DEFAULT_SHIP_INTERVAL_SEC,
+  encodeOtlpLogs,
+  formatShipSummary,
+  MAX_SHIP_BATCH,
+  parseOtlpHeaders,
+  readShipState,
+  resolveShipConfig,
+  resolveShipEndpoint,
+  runShip,
+  SHIP_STATE_FILENAME,
+  shipSpools,
+  writeShipState,
+} from "./kit/ship.ts"
+export type {
+  RunShipOptions,
+  ShipAuthMode,
+  ShipConfig,
+  ShipConfigInput,
+  ShipFileCursor,
+  ShipFileSummary,
+  ShipSpoolsOptions,
+  ShipState,
+  ShipSummary,
+} from "./kit/ship.ts"
 export type { ForbiddenOptions } from "./kit/forbidden.ts"
 export { redactText, redactValue } from "./kit/record.ts"
 export { loadConformance } from "./kit/conformance.ts"

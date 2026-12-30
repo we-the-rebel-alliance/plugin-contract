@@ -1,12 +1,12 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   isReleaseVersion,
   releaseTagOf
-} from "./chunks/chunk-Z3OO4VZL.js";
+} from "./chunks/chunk-SCMDOZ45.js";
 import {
   parsePresentation
-} from "./chunks/chunk-ZFLNWRQV.js";
-import "./chunks/chunk-CFAQWPI2.js";
+} from "./chunks/chunk-BAER5QII.js";
+import "./chunks/chunk-5MUHJSGO.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -22,49 +22,52 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-QVJLQOP7.js";
-import "./chunks/chunk-7UDNEHTQ.js";
-import "./chunks/chunk-ZURQ4HAL.js";
-import "./chunks/chunk-L6WYZBNJ.js";
-import "./chunks/chunk-YLVFRWOM.js";
-import "./chunks/chunk-JEXUMHNX.js";
-import "./chunks/chunk-MVUUSDTF.js";
-import "./chunks/chunk-QJNC7R2F.js";
-import "./chunks/chunk-KESMNLIO.js";
-import "./chunks/chunk-FRTFM2XU.js";
+} from "./chunks/chunk-5LYLSIBY.js";
+import "./chunks/chunk-TG33T56H.js";
+import "./chunks/chunk-5AR5FGK4.js";
+import "./chunks/chunk-YY7HMINI.js";
+import "./chunks/chunk-VQQMBJLM.js";
+import "./chunks/chunk-MGQG5PC4.js";
+import "./chunks/chunk-5E4HDGAO.js";
+import "./chunks/chunk-O7LAXUZR.js";
+import "./chunks/chunk-GROS6JRZ.js";
+import "./chunks/chunk-4HOKUU2Q.js";
 import {
-  TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-7PIB7SHP.js";
+  TELEMETRY_EVENT_SCHEMA,
+  toOtlpExportRequest,
+  toOtlpLogRecord,
+  validateCollectorAddress
+} from "./chunks/chunk-2HYOMBZT.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-ZJGIC7FH.js";
-import "./chunks/chunk-A3SHAU65.js";
-import "./chunks/chunk-U6X3T5CN.js";
-import "./chunks/chunk-WGX4OAFP.js";
-import "./chunks/chunk-DB4IE4PM.js";
-import "./chunks/chunk-MPKKO6FE.js";
+} from "./chunks/chunk-CABVFN7D.js";
+import "./chunks/chunk-6IW6MCE7.js";
+import "./chunks/chunk-D2G3UR3D.js";
+import "./chunks/chunk-OEGEIO4J.js";
+import "./chunks/chunk-L5LIVR7G.js";
+import "./chunks/chunk-APLWWAYC.js";
 import {
   eventHash
-} from "./chunks/chunk-LSTLP6V5.js";
+} from "./chunks/chunk-LIVEREO5.js";
 import {
   TESTED_OPENCODE
-} from "./chunks/chunk-7FXZEOGH.js";
+} from "./chunks/chunk-IGIPZYRA.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-MC5SX2TN.js";
-import "./chunks/chunk-7DK4STNQ.js";
+} from "./chunks/chunk-C5BCA6AI.js";
+import "./chunks/chunk-6KQAGICJ.js";
 import {
   manifestHash
-} from "./chunks/chunk-CDDJRICI.js";
-import "./chunks/chunk-2BKPWRU4.js";
-import "./chunks/chunk-WVKTZH6T.js";
-import "./chunks/chunk-Z7FSSLSW.js";
+} from "./chunks/chunk-CNJQ3PVG.js";
+import "./chunks/chunk-X56YRRWL.js";
+import "./chunks/chunk-2UPJXCU7.js";
+import "./chunks/chunk-YDSBVU62.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
-import { resolve } from "node:path";
+import { resolve as resolve2 } from "node:path";
 
 // src/kit/bundled.ts
 import { existsSync, readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
@@ -1652,6 +1655,580 @@ async function runRelease(context, version, options) {
   return 0;
 }
 
+// src/kit/ship.ts
+import { randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import {
+  closeSync,
+  existsSync as existsSync4,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync as readdirSync5,
+  readFileSync as readFileSync6,
+  readSync,
+  renameSync,
+  rmSync,
+  writeSync
+} from "node:fs";
+import { isIPv4, isIPv6 } from "node:net";
+import { homedir as homedir2 } from "node:os";
+import { join as join12, resolve } from "node:path";
+var DEFAULT_SHIP_BATCH = 100;
+var MAX_SHIP_BATCH = 1e3;
+var DEFAULT_SHIP_INTERVAL_SEC = 30;
+var SHIP_STATE_FILENAME = ".ship-state.json";
+var DEFAULT_HTTP_TIMEOUT_MS = 3e4;
+var HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+function defaultDataDirFromEnv(env) {
+  const data = env["XDG_DATA_HOME"] || join12(homedir2(), ".local", "share");
+  return join12(data, "opencode", "plugin-data");
+}
+function resolveShipEndpoint(rawEndpoint) {
+  const trimmed = rawEndpoint.trim();
+  if (trimmed === "") {
+    throw new KitError("KIT_SHIP_CONFIG", "no OTLP collector endpoint is configured", "Pass --endpoint <url> or set OTEL_EXPORTER_OTLP_ENDPOINT.");
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new KitError("KIT_SHIP_CONFIG", "collector endpoint is not a valid URL", "Pass a valid http:// or https:// collector URL.");
+  }
+  const normalizedPath = parsed.pathname.replace(/\/+$/, "");
+  parsed.pathname = normalizedPath.endsWith("/v1/logs") ? normalizedPath : `${normalizedPath}/v1/logs`;
+  return parsed.toString();
+}
+function parseOtlpHeaders(raw) {
+  const headers = {};
+  if (raw === void 0 || raw.trim() === "") return headers;
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed === "") continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) {
+      throw new KitError("KIT_SHIP_CONFIG", "OTEL_EXPORTER_OTLP_HEADERS contains an entry without key=value", "Format headers as comma-separated key=value pairs.");
+    }
+    const key = trimmed.slice(0, eq).trim();
+    if (!HEADER_NAME_RE.test(key)) {
+      throw new KitError("KIT_SHIP_CONFIG", `OTEL_EXPORTER_OTLP_HEADERS contains invalid header name "${key}"`, "Use valid HTTP header token names.");
+    }
+    const rawValue = trimmed.slice(eq + 1).trim();
+    let value = rawValue;
+    try {
+      value = decodeURIComponent(rawValue);
+    } catch {
+      value = rawValue;
+    }
+    if (/[\r\n\0]/.test(value)) {
+      throw new KitError("KIT_SHIP_CONFIG", `OTEL_EXPORTER_OTLP_HEADERS header "${key}" contains control characters`, "Remove newline or NUL bytes from header values.");
+    }
+    headers[key] = value;
+  }
+  return headers;
+}
+function validateEndpointOrThrow(logsUrl, allowPrivate, resolvedIps) {
+  const verdict = validateCollectorAddress(logsUrl, { allowPrivate, resolvedIps });
+  if (verdict.ok) return;
+  const next = verdict.reason.includes("TELEMETRY_OTLP_ALLOW_PRIVATE") ? "Use an https:// collector endpoint or set TELEMETRY_OTLP_ALLOW_PRIVATE=true for a private collector." : "Use an allowed https:// collector endpoint (or loopback http://localhost for local collectors).";
+  throw new KitError("KIT_SHIP_ENDPOINT", `collector endpoint refused (${verdict.reason})`, next);
+}
+function resolveShipConfig(input = {}) {
+  const env = input.env ?? process.env;
+  const dataDir = input.dataDir !== void 0 && input.dataDir.trim() !== "" ? resolve(input.dataDir) : defaultDataDirFromEnv(env);
+  const rawEndpoint = input.endpoint ?? env["OTEL_EXPORTER_OTLP_ENDPOINT"] ?? "";
+  const logsUrl = resolveShipEndpoint(rawEndpoint);
+  const allowPrivate = input.allowPrivate !== void 0 ? input.allowPrivate : (env["TELEMETRY_OTLP_ALLOW_PRIVATE"] ?? "").trim().toLowerCase() === "true";
+  validateEndpointOrThrow(logsUrl, allowPrivate);
+  const envHeaders = parseOtlpHeaders(env["OTEL_EXPORTER_OTLP_HEADERS"]);
+  const headers = { ...envHeaders };
+  if (input.headers !== void 0) {
+    for (const [key, value] of Object.entries(input.headers)) {
+      if (!HEADER_NAME_RE.test(key) || /[\r\n\0]/.test(value)) {
+        throw new KitError("KIT_SHIP_CONFIG", `invalid header "${key}"`, "Use valid HTTP header names and values without control characters.");
+      }
+      headers[key] = value;
+    }
+  }
+  const rawAuth = input.auth ?? ((env["TELEMETRY_OTLP_AUTH"] ?? "").trim() || "none");
+  if (rawAuth !== "none" && rawAuth !== "bearer-file") {
+    throw new KitError(
+      "KIT_SHIP_CONFIG",
+      `TELEMETRY_OTLP_AUTH "${String(rawAuth)}" is not supported`,
+      'Set TELEMETRY_OTLP_AUTH to "none" or "bearer-file".'
+    );
+  }
+  const auth = rawAuth;
+  const bearerTokenFile = auth === "bearer-file" ? input.bearerTokenFile ?? (env["TELEMETRY_OTLP_BEARER_TOKEN_FILE"] ?? "").trim() : void 0;
+  if (auth === "bearer-file" && (bearerTokenFile === void 0 || bearerTokenFile === "")) {
+    throw new KitError(
+      "KIT_SHIP_CONFIG",
+      'TELEMETRY_OTLP_AUTH="bearer-file" requires TELEMETRY_OTLP_BEARER_TOKEN_FILE',
+      "Set TELEMETRY_OTLP_BEARER_TOKEN_FILE to a readable file holding the bearer token."
+    );
+  }
+  const batchSize = input.batchSize ?? DEFAULT_SHIP_BATCH;
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_SHIP_BATCH) {
+    throw new KitError("KIT_USAGE", `--batch must be an integer between 1 and ${MAX_SHIP_BATCH}`, `Pass --batch <n> with 1 <= n <= ${MAX_SHIP_BATCH}.`);
+  }
+  const intervalSec = input.intervalSec ?? DEFAULT_SHIP_INTERVAL_SEC;
+  if (typeof intervalSec !== "number" || !Number.isFinite(intervalSec) || intervalSec <= 0) {
+    throw new KitError("KIT_USAGE", "--interval must be a positive number of seconds", "Pass --interval <seconds> greater than 0.");
+  }
+  return {
+    dataDir,
+    endpoint: rawEndpoint.trim(),
+    logsUrl,
+    headers,
+    auth,
+    ...bearerTokenFile === void 0 ? {} : { bearerTokenFile },
+    allowPrivate,
+    batchSize,
+    intervalSec,
+    watch: input.watch === true,
+    dryRun: input.dryRun === true,
+    ...input.serviceName === void 0 ? {} : { serviceName: input.serviceName }
+  };
+}
+function readShipState(dataDir) {
+  const statePath = join12(dataDir, SHIP_STATE_FILENAME);
+  if (!existsSync4(statePath)) return { version: 1, files: {} };
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync6(statePath, "utf8"));
+  } catch {
+    return { version: 1, files: {} };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { version: 1, files: {} };
+  const record = parsed;
+  if (record["version"] !== 1 || typeof record["files"] !== "object" || record["files"] === null || Array.isArray(record["files"])) {
+    return { version: 1, files: {} };
+  }
+  const files = {};
+  for (const [key, value] of Object.entries(record["files"])) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+    const entry = value;
+    const inode = entry["inode"];
+    const size = entry["size"];
+    const offset = entry["offset"];
+    if (typeof inode === "number" && Number.isSafeInteger(inode) && inode >= 0 && typeof size === "number" && Number.isSafeInteger(size) && size >= 0 && typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0) {
+      files[key] = { inode, size, offset };
+    }
+  }
+  return { version: 1, files };
+}
+function writeShipState(dataDir, state) {
+  mkdirSync(dataDir, { recursive: true, mode: 448 });
+  const statePath = join12(dataDir, SHIP_STATE_FILENAME);
+  const tmpPath = join12(dataDir, `${SHIP_STATE_FILENAME}.tmp.${process.pid}.${randomUUID()}`);
+  let fd;
+  try {
+    fd = openSync(tmpPath, "w", 384);
+    try {
+      fchmodSync(fd, 384);
+    } catch {
+    }
+    const bytes = Buffer.from(`${JSON.stringify(state, null, 2)}
+`, "utf8");
+    let written = 0;
+    while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = void 0;
+    renameSync(tmpPath, statePath);
+  } catch (error) {
+    if (fd !== void 0) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+    }
+    throw error;
+  }
+}
+function encodeOtlpLogs(events, serviceName = "opencode-plugin") {
+  return toOtlpExportRequest(events, {
+    serviceName,
+    scopeName: "plugin-kit.ship"
+  });
+}
+function readBearerToken(filePath) {
+  let raw;
+  try {
+    raw = readFileSync6(filePath, "utf8");
+  } catch {
+    throw new Error(`could not read bearer token file "${filePath}"`);
+  }
+  const token = raw.trim();
+  if (token === "") throw new Error(`bearer token file "${filePath}" is empty`);
+  if (/[\r\n\0]/.test(token)) throw new Error(`bearer token file "${filePath}" contains invalid control characters`);
+  return token;
+}
+function buildRequestHeaders(config) {
+  const out = {};
+  for (const [key, value] of Object.entries(config.headers)) {
+    const lower = key.toLowerCase();
+    if (lower === "content-type") continue;
+    if (config.auth === "bearer-file" && lower === "authorization") continue;
+    out[key] = value;
+  }
+  if (config.auth === "bearer-file") {
+    const token = readBearerToken(config.bearerTokenFile);
+    out["authorization"] = `Bearer ${token}`;
+  }
+  out["content-type"] = "application/json";
+  return out;
+}
+async function resolveAndValidateTarget(config, options) {
+  if (options.resolvedIps !== void 0) {
+    validateEndpointOrThrow(config.logsUrl, config.allowPrivate, options.resolvedIps);
+    return;
+  }
+  validateEndpointOrThrow(config.logsUrl, config.allowPrivate);
+  if (config.dryRun || options.fetch !== void 0) return;
+  const parsed = new URL(config.logsUrl);
+  const hostLower = parsed.hostname.toLowerCase();
+  const bareHost = hostLower.startsWith("[") && hostLower.endsWith("]") ? hostLower.slice(1, -1) : hostLower;
+  if (bareHost === "localhost" || isIPv4(bareHost) || isIPv6(bareHost)) return;
+  let addresses;
+  try {
+    addresses = await lookup(bareHost, { all: true });
+  } catch {
+    throw new KitError("KIT_SHIP_ENDPOINT", `collector host "${bareHost}" could not be resolved`, "Verify the collector hostname and network connectivity.");
+  }
+  validateEndpointOrThrow(
+    config.logsUrl,
+    config.allowPrivate,
+    addresses.map((entry) => entry.address)
+  );
+}
+function parseSpoolBuffer(buf, baseOffset) {
+  const events = [];
+  let skipped = 0;
+  let pos = 0;
+  let completeEndOffset = baseOffset;
+  while (pos < buf.length) {
+    const nl = buf.indexOf(10, pos);
+    if (nl === -1) {
+      break;
+    }
+    const end = nl > pos && buf[nl - 1] === 13 ? nl - 1 : nl;
+    const nextOffset = baseOffset + nl + 1;
+    completeEndOffset = nextOffset;
+    const lineText = buf.subarray(pos, end).toString("utf8");
+    pos = nl + 1;
+    if (lineText.trim() === "") continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(lineText);
+    } catch {
+      skipped += 1;
+      continue;
+    }
+    const checked = TELEMETRY_EVENT_SCHEMA.check(parsed);
+    if (!checked.ok) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      toOtlpLogRecord(checked.value);
+    } catch {
+      skipped += 1;
+      continue;
+    }
+    events.push({ event: checked.value, endOffset: nextOffset });
+  }
+  return { events, skipped, completeEndOffset };
+}
+function readRange(fd, offset, length) {
+  const buf = Buffer.alloc(length);
+  let filled = 0;
+  while (filled < length) {
+    const bytesRead = readSync(fd, buf, filled, length - filled, offset + filled);
+    if (bytesRead === 0) break;
+    filled += bytesRead;
+  }
+  return filled === length ? buf : buf.subarray(0, filled);
+}
+async function postBatch(config, payload, options) {
+  const headers = buildRequestHeaders(config);
+  const fetchFn = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal !== void 0 ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+  let response;
+  try {
+    response = await fetchFn(config.logsUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      redirect: "error",
+      signal
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`collector POST failed: ${detail}`);
+  }
+  try {
+    await response.body?.cancel().catch(() => {
+    });
+  } catch {
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error(`collector responded with HTTP ${response.status} redirect (redirects are refused)`);
+  }
+  if (!response.ok) {
+    throw new Error(`collector responded with HTTP ${response.status}`);
+  }
+}
+async function shipSpools(config, options = {}) {
+  await resolveAndValidateTarget(config, options);
+  if (!existsSync4(config.dataDir)) {
+    return {
+      ok: true,
+      endpoint: config.logsUrl,
+      dataDir: config.dataDir,
+      dryRun: config.dryRun,
+      filesScanned: 0,
+      eventsShipped: 0,
+      eventsSkipped: 0,
+      batchesSent: 0,
+      files: [],
+      errors: []
+    };
+  }
+  const state = readShipState(config.dataDir);
+  const mutableFiles = { ...state.files };
+  let pluginDirs;
+  try {
+    pluginDirs = readdirSync5(config.dataDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      endpoint: config.logsUrl,
+      dataDir: config.dataDir,
+      dryRun: config.dryRun,
+      filesScanned: 0,
+      eventsShipped: 0,
+      eventsSkipped: 0,
+      batchesSent: 0,
+      files: [],
+      errors: [`could not read spool directory: ${message}`]
+    };
+  }
+  const fileSummaries = [];
+  const errors = [];
+  let filesScanned = 0;
+  let totalShipped = 0;
+  let totalSkipped = 0;
+  let totalBatches = 0;
+  for (const plugin of pluginDirs) {
+    if (options.signal?.aborted) break;
+    const spoolPath = join12(config.dataDir, plugin, "events.jsonl");
+    if (!existsSync4(spoolPath)) continue;
+    filesScanned += 1;
+    const fileKey = `${plugin}/events.jsonl`;
+    const previous = mutableFiles[fileKey];
+    let fd;
+    let inode;
+    let size;
+    let buf;
+    let startOffset;
+    let rotated;
+    try {
+      fd = openSync(spoolPath, "r");
+    } catch (error) {
+      const msg = `${fileKey}: could not open spool: ${error instanceof Error ? error.message : String(error)}`;
+      errors.push(msg);
+      fileSummaries.push({
+        plugin,
+        path: spoolPath,
+        eventsShipped: 0,
+        eventsSkipped: 0,
+        batchesSent: 0,
+        offset: previous?.offset ?? 0,
+        rotated: false,
+        error: msg
+      });
+      continue;
+    }
+    try {
+      const st = fstatSync(fd);
+      inode = Number(st.ino);
+      size = st.size;
+      rotated = previous !== void 0 && (previous.inode !== inode || size < previous.offset);
+      startOffset = previous === void 0 || rotated ? 0 : previous.offset;
+      const toRead = Math.max(0, size - startOffset);
+      buf = toRead > 0 ? readRange(fd, startOffset, toRead) : Buffer.alloc(0);
+    } finally {
+      closeSync(fd);
+    }
+    if (buf.length === 0) {
+      const currentOffset = startOffset;
+      if (rotated && !config.dryRun) {
+        mutableFiles[fileKey] = { inode, size, offset: currentOffset };
+        writeShipState(config.dataDir, { version: 1, files: mutableFiles });
+      }
+      fileSummaries.push({
+        plugin,
+        path: spoolPath,
+        eventsShipped: 0,
+        eventsSkipped: 0,
+        batchesSent: 0,
+        offset: config.dryRun ? previous?.offset ?? 0 : currentOffset,
+        rotated
+      });
+      continue;
+    }
+    const parsed = parseSpoolBuffer(buf, startOffset);
+    totalSkipped += parsed.skipped;
+    let fileShipped = 0;
+    let fileBatches = 0;
+    let committedOffset = config.dryRun ? previous?.offset ?? 0 : startOffset;
+    let fileError;
+    if (parsed.events.length === 0) {
+      if (!config.dryRun && (parsed.completeEndOffset !== startOffset || rotated)) {
+        committedOffset = parsed.completeEndOffset;
+        mutableFiles[fileKey] = { inode, size, offset: committedOffset };
+        writeShipState(config.dataDir, { version: 1, files: mutableFiles });
+      }
+    } else {
+      const serviceName = config.serviceName ?? plugin;
+      for (let i = 0; i < parsed.events.length; i += config.batchSize) {
+        if (options.signal?.aborted) break;
+        const slice = parsed.events.slice(i, i + config.batchSize);
+        const isLastBatch = i + config.batchSize >= parsed.events.length;
+        const batchEndOffset = isLastBatch ? parsed.completeEndOffset : slice[slice.length - 1].endOffset;
+        const payload = encodeOtlpLogs(
+          slice.map((item) => item.event),
+          serviceName
+        );
+        if (config.dryRun) {
+          JSON.stringify(payload);
+          fileShipped += slice.length;
+          fileBatches += 1;
+          continue;
+        }
+        try {
+          await postBatch(config, payload, options);
+        } catch (error) {
+          fileError = `${fileKey}: ${error instanceof Error ? error.message : String(error)}`;
+          errors.push(fileError);
+          break;
+        }
+        fileShipped += slice.length;
+        fileBatches += 1;
+        committedOffset = batchEndOffset;
+        mutableFiles[fileKey] = { inode, size, offset: committedOffset };
+        writeShipState(config.dataDir, { version: 1, files: mutableFiles });
+      }
+    }
+    totalShipped += fileShipped;
+    totalBatches += fileBatches;
+    fileSummaries.push({
+      plugin,
+      path: spoolPath,
+      eventsShipped: fileShipped,
+      eventsSkipped: parsed.skipped,
+      batchesSent: fileBatches,
+      offset: committedOffset,
+      rotated,
+      ...fileError === void 0 ? {} : { error: fileError }
+    });
+  }
+  return {
+    ok: errors.length === 0,
+    endpoint: config.logsUrl,
+    dataDir: config.dataDir,
+    dryRun: config.dryRun,
+    filesScanned,
+    eventsShipped: totalShipped,
+    eventsSkipped: totalSkipped,
+    batchesSent: totalBatches,
+    files: fileSummaries,
+    errors
+  };
+}
+function formatShipSummary(summary) {
+  const mode = summary.dryRun ? "dry-run" : summary.ok ? "ok" : "error";
+  const lines = [
+    `ship (${mode}): ${summary.eventsShipped} event(s) in ${summary.batchesSent} batch(es) from ${summary.filesScanned} spool file(s) -> ${summary.endpoint}`
+  ];
+  if (summary.eventsSkipped > 0) {
+    lines.push(`  skipped ${summary.eventsSkipped} malformed line(s)`);
+  }
+  for (const error of summary.errors) {
+    lines.push(`  error: ${error}`);
+  }
+  return `${lines.join("\n")}
+`;
+}
+function waitInterval(ms, signal) {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((done) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      done();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      done();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+async function runShip(context, options = {}) {
+  if (options.once === true && options.watch === true) {
+    throw new KitError("KIT_USAGE", "--once and --watch cannot be combined", "Pass either --once (default) or --watch.");
+  }
+  const config = resolveShipConfig({
+    dataDir: options.dataDir,
+    endpoint: options.endpoint,
+    batchSize: options.batchSize,
+    intervalSec: options.intervalSec,
+    watch: options.watch === true,
+    dryRun: options.dryRun === true,
+    env: options.env
+  });
+  if (!config.watch) {
+    const summary = await shipSpools(config, options.shipOptions);
+    context.io.stdout(context.json ? `${JSON.stringify(summary, null, 2)}
+` : formatShipSummary(summary));
+    return summary.ok ? 0 : 1;
+  }
+  const controller = new AbortController();
+  const externalSignal = options.shipOptions?.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal !== void 0) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const onSignal = () => controller.abort();
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  try {
+    while (!controller.signal.aborted) {
+      const summary = await shipSpools(config, { ...options.shipOptions, signal: controller.signal });
+      context.io.stdout(context.json ? `${JSON.stringify(summary)}
+` : formatShipSummary(summary));
+      if (controller.signal.aborted) break;
+      await waitInterval(config.intervalSec * 1e3, controller.signal);
+    }
+    return 0;
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    if (externalSignal !== void 0) externalSignal.removeEventListener("abort", onExternalAbort);
+  }
+}
+
 // src/kit/format.ts
 function code(value) {
   return `\`${String(value).replace(/`/g, "``")}\``;
@@ -1713,7 +2290,7 @@ async function runSupported(context, options = {}) {
 }
 
 // src/kit/cli.ts
-var COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction"];
+var COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction", "ship"];
 var defaultGit = (args, directory) => new Promise((done) => {
   execFile("git", [...args], { cwd: directory, encoding: "utf8" }, (error, stdout, stderr) => {
     const numeric = error === null ? 0 : Number(error.code);
@@ -1735,9 +2312,10 @@ Commands:
   supported                 print this plugin's SUPPORTED.md row
   forbidden                 check app names, main-branch links, secrets and grant emails
   friction                  summarise local plugin.refused@1 and tool.friction@1 spools
+  ship                      ship local telemetry spools to an OTLP/HTTP JSON collector
 
 Options:
-  --dir <path>              the plugin directory (default: the working directory)
+  --dir <path>              the plugin or spool directory (default: working directory, or XDG plugin-data for ship)
   --json                    print one JSON object instead of a report
   --help                    this text, or a command's options
   --host <release>          a host for check or conformance (repeatable)
@@ -1745,12 +2323,17 @@ Options:
   --check                   report drift only (docs, record)
   --account <alias>         the account a recording belongs to
   --record                  record while running conformance
-  --dry-run                 write nothing (release)
+  --dry-run                 write nothing (release, ship)
   --wave <name>             the SUPPORTED.md wave cell
   --status <state>          the SUPPORTED.md status cell
+  --endpoint <url>          OTLP collector base or /v1/logs URL for ship (or OTEL_EXPORTER_OTLP_ENDPOINT)
+  --once                    ship once and exit (default for ship)
+  --watch                   poll and ship continuously until SIGINT/SIGTERM (ship)
+  --interval <seconds>      poll interval in seconds for ship --watch (default: 30)
+  --batch <n>               maximum events per OTLP batch for ship (default: 100, max: 1000)
 `;
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "entry", "account", "wave", "status"]);
-var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["json", "check", "record", "dry-run", "help"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "entry", "account", "wave", "status", "endpoint", "interval", "batch"]);
+var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["json", "check", "record", "dry-run", "help", "once", "watch"]);
 function parse(argv) {
   if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) return "help";
   let command;
@@ -1825,7 +2408,7 @@ async function main(argv, options = {}) {
     return 0;
   }
   const context = {
-    dir: resolve(options.cwd ?? process.cwd(), flag(parsed, "dir") ?? "."),
+    dir: resolve2(options.cwd ?? process.cwd(), flag(parsed, "dir") ?? "."),
     io,
     conformance: options.conformance ?? (() => loadConformance()),
     git: options.git ?? defaultGit,
@@ -1858,6 +2441,30 @@ async function main(argv, options = {}) {
         return await runForbidden(context);
       case "friction":
         return await runFriction(context);
+      case "ship": {
+        const rawBatch = flag(parsed, "batch");
+        let batchSize;
+        if (rawBatch !== void 0) {
+          if (!/^\d+$/.test(rawBatch)) throw usage("--batch must be an integer between 1 and 1000");
+          batchSize = Number(rawBatch);
+        }
+        const rawInterval = flag(parsed, "interval");
+        let intervalSec;
+        if (rawInterval !== void 0) {
+          const parsedInterval = Number(rawInterval);
+          if (!Number.isFinite(parsedInterval) || parsedInterval <= 0) throw usage("--interval must be a positive number of seconds");
+          intervalSec = parsedInterval;
+        }
+        return await runShip(context, {
+          dataDir: flag(parsed, "dir") !== void 0 ? context.dir : void 0,
+          endpoint: flag(parsed, "endpoint"),
+          batchSize,
+          intervalSec,
+          once: bool(parsed, "once"),
+          watch: bool(parsed, "watch"),
+          dryRun: bool(parsed, "dry-run")
+        });
+      }
     }
   } catch (error) {
     if (context.json) io.stdout(`${JSON.stringify(errorObject(error), null, 2)}
@@ -1882,9 +2489,13 @@ function errorObject(error) {
 }
 export {
   COMMANDS,
+  DEFAULT_SHIP_BATCH,
+  DEFAULT_SHIP_INTERVAL_SEC,
   HELP,
   KIT_BUNDLE_MARKER,
   KitError,
+  MAX_SHIP_BATCH,
+  SHIP_STATE_FILENAME,
   SUPPORTED_HEADERS,
   TurnLog,
   automationApi,
@@ -1894,19 +2505,28 @@ export {
   createCodeMode,
   createHost,
   defaultPluginDataDir,
+  encodeOtlpLogs,
   forbiddenFindings,
   formatFrictionSummary,
+  formatShipSummary,
   indexPresentation,
   isTrustedSyntheticFixture,
   loadConformance,
   main,
   mcpAddress,
+  parseOtlpHeaders,
+  readShipState,
   redactText,
   redactValue,
+  resolveShipConfig,
+  resolveShipEndpoint,
   runAutomation,
+  runShip,
+  shipSpools,
   summarizeFriction,
   supportedCells,
   supportedRow,
   syntheticProviderFixture,
-  waitForActivation
+  waitForActivation,
+  writeShipState
 };
