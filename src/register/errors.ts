@@ -203,6 +203,13 @@ export function inputProblemOf(target: Refusal): InputProblem | undefined {
   return inputProblems.get(target)
 }
 
+/** Error codes eligible for the reactive second-consecutive friction nudge (decision 0060). Never includes `PERMISSION_DENIED`. */
+export const FRICTION_NUDGE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  "INPUT_INVALID",
+  "SCHEMA_VIOLATION",
+  "SOURCE_UNKNOWN",
+])
+
 /** Concise (~15-token) friction nudge naming the shared tool, used only when the host offers it (#207). */
 export const FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction."
 
@@ -210,13 +217,16 @@ export const FRICTION_NUDGE = "If the schema or docs are unclear, you may call r
 export const FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers."
 
 /**
- * Append the friction nudge to an `INPUT_INVALID` refusal's `Next step`, naming `report_friction` only when the host
- * offers that tool (#207). Never modifies `PERMISSION_DENIED` or any other code.
+ * Append the friction nudge to an `INPUT_INVALID`, `SCHEMA_VIOLATION` or `SOURCE_UNKNOWN` refusal's `Next step`,
+ * naming `report_friction` only when the host offers that tool (decision 0060, #207). Never modifies
+ * `PERMISSION_DENIED` or any other code.
  */
 export function withFrictionNudge(target: Refusal, options: { readonly hostOffersReportFriction?: boolean | undefined } = {}): Refusal {
-  if (target.code !== "INPUT_INVALID") return target
-  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE
+  if (!FRICTION_NUDGE_CODES.has(target.code)) return target
+  const hostOffers = options.hostOffersReportFriction === true
+  const nudge = hostOffers ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE
   if (target.next.includes(nudge)) return target
+  if (!hostOffers && target.next.toLowerCase().includes("plugin's maintainers")) return target
   const trimmedNext = target.next.trimEnd()
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". "
   const next = `${trimmedNext}${separator}${nudge}`

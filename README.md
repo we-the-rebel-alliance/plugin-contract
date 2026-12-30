@@ -95,7 +95,7 @@ on it under a person's grant.
 Node 22 or later. Install a verified v2 package and ask the kit for its host target. The tag example applies after publication:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.8.3
+npm install github:we-the-rebel-alliance/plugin-contract#v0.8.4
 npx plugin-kit hosts
 ```
 
@@ -173,6 +173,8 @@ when a finding is an error, and `2` for a usage mistake.
 | `npx plugin-kit release 0.0.1 --dry-run` | in a plugin repo: the release guard and local `v0.0.1` tag plan |
 | `npx plugin-kit supported --wave A --status planned` | this plugin's `SUPPORTED.md` row |
 | `npx plugin-kit forbidden` | app identifiers, `main`-branch links and secrets |
+| `npx plugin-kit friction` | summarise local `plugin.refused@1` and `tool.friction@1` spools without PII |
+| `npx plugin-kit ship --endpoint https://otel.example.com` | ship local telemetry spools to an OTLP/HTTP JSON collector |
 
 [docs/reference/kit.md](docs/reference/kit.md) describes each command, the generated sections, the fixture redaction, the
 release guards and the host harness.

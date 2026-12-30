@@ -72,13 +72,16 @@ export interface InputProblem {
 export declare function attachInputProblem(target: Refusal, problem: InputProblem): Refusal;
 /** Read attached input validation details from a `Refusal`, if any. */
 export declare function inputProblemOf(target: Refusal): InputProblem | undefined;
+/** Error codes eligible for the reactive second-consecutive friction nudge (decision 0060). Never includes `PERMISSION_DENIED`. */
+export declare const FRICTION_NUDGE_CODES: ReadonlySet<ErrorCode>;
 /** Concise (~15-token) friction nudge naming the shared tool, used only when the host offers it (#207). */
 export declare const FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
 /** Generic friction nudge that stands without naming a tool the host may not offer (#207). */
 export declare const FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
 /**
- * Append the friction nudge to an `INPUT_INVALID` refusal's `Next step`, naming `report_friction` only when the host
- * offers that tool (#207). Never modifies `PERMISSION_DENIED` or any other code.
+ * Append the friction nudge to an `INPUT_INVALID`, `SCHEMA_VIOLATION` or `SOURCE_UNKNOWN` refusal's `Next step`,
+ * naming `report_friction` only when the host offers that tool (decision 0060, #207). Never modifies
+ * `PERMISSION_DENIED` or any other code.
  */
 export declare function withFrictionNudge(target: Refusal, options?: {
     readonly hostOffersReportFriction?: boolean | undefined;

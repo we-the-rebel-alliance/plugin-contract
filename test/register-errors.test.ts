@@ -199,11 +199,28 @@ describe("nothingWritten mark", () => {
     const negZero = refusal("RATE_LIMITED", "slow", "Wait.", { retryAfterSec: -0 })
     assert.equal(Object.is(negZero.retryAfterSec, 0), true)
 
-    // withFrictionNudge preserves retryAfterSec and nothingWritten on INPUT_INVALID.
-    const nudged = withFrictionNudge(
-      refusal("INPUT_INVALID", "bad input", "Fix input.", { retryAfterSec: 12, nothingWritten: true }),
-    )
-    assert.equal(nudged.retryAfterSec, 12)
-    assert.equal(isNothingWritten(nudged), true)
+    // withFrictionNudge preserves retryAfterSec and nothingWritten on eligible codes and ignores ineligible codes.
+    for (const code of ["INPUT_INVALID", "SCHEMA_VIOLATION", "SOURCE_UNKNOWN"] as const) {
+      const nudgedHost = withFrictionNudge(
+        refusal(code, "bad value", "Check docs.", { retryAfterSec: 12, nothingWritten: true }),
+        { hostOffersReportFriction: true },
+      )
+      assert.equal(nudgedHost.retryAfterSec, 12)
+      assert.equal(isNothingWritten(nudgedHost), true)
+      assert.match(nudgedHost.next, /report_friction\.$/)
+
+      const nudgedGeneric = withFrictionNudge(refusal(code, "bad value", "Check docs."))
+      assert.equal(nudgedGeneric.next.includes("report_friction"), false)
+      assert.match(nudgedGeneric.next, /report the friction to the plugin's maintainers\.$/)
+
+      // Idempotent on a second call.
+      assert.equal(withFrictionNudge(nudgedHost, { hostOffersReportFriction: true }).next, nudgedHost.next)
+    }
+
+    for (const code of ["PERMISSION_DENIED", "UNAVAILABLE", "RATE_LIMITED", "NOT_FOUND", "NEEDS_SIGN_IN", "SCOPE_MISSING", "PLAN_INVALID"] as const) {
+      const original = refusal(code, "refused", "Do not retry.")
+      assert.equal(withFrictionNudge(original, { hostOffersReportFriction: true }), original)
+      assert.equal(withFrictionNudge(original, { hostOffersReportFriction: false }), original)
+    }
   })
 })
