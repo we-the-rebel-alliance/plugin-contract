@@ -18041,6 +18041,9 @@ async function inspectHost(directory, manifest, host, options = {}) {
 async function hostFindings(directory, manifest, host, options = {}) {
   return [...(await inspectHost(directory, manifest, host, options)).findings];
 }
+function isSharedFrictionTool(tool) {
+  return tool.permission === "report_friction" && (tool.name === "report_friction" || tool.id.endsWith("_report_friction"));
+}
 function doorFindings(manifest, run) {
   const findings = [];
   const name = manifest.plugin.name;
@@ -18051,6 +18054,7 @@ function doorFindings(manifest, run) {
     if (run.rpc === void 0 || !run.rpc.methods.includes(method)) findings.push(error("T1.doors", `${method} is declared and the RPC registration ${run.rpc?.id ?? "(none)"} does not carry it`, { path: `capabilities.methods.${method}`, fix: "Register every method through contract.register, whose one RPC registration carries them all." }));
   }
   for (const tool of run.tools) {
+    if (isSharedFrictionTool(tool)) continue;
     if (tool.permission === "") {
       findings.push(error("T1.doors", `the tool ${tool.id} carries no permission, and every tool is permitted as ${name}.<method>`, { path: run.entry }));
       continue;
@@ -18072,6 +18076,7 @@ function doorFindings(manifest, run) {
 function codemodeFindings(manifest, run) {
   const findings = [];
   for (const tool of run.tools) {
+    if (isSharedFrictionTool(tool)) continue;
     const method = tool.permission.startsWith(`${manifest.plugin.name}.`) ? tool.permission.slice(manifest.plugin.name.length + 1) : void 0;
     if (tool.codemode === false) findings.push(error("T1.codemode", `${tool.permission || tool.id} is not exposed to Code Mode`, { path: method === void 0 ? void 0 : `capabilities.methods.${method}`, fix: "Every method is in Code Mode (\xA79); do not pass codemode: false." }));
     const pinned = typeof tool.codemode === "object" && tool.codemode !== null && tool.codemode.pinned === true;
