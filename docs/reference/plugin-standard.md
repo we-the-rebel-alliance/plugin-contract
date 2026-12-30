@@ -221,7 +221,7 @@ There is no doc about any one app. App guides live in each app's own repository.
 |---|---|
 | unit | handlers, provider mapping, accounts resolution, error mapping |
 | conformance | the contract kit against recorded fixtures for at least two accounts, with the T0 and T1 gates (§0.2 rule 8) |
-| host | the built bundle loads on stock OpenCode 2.6.7; the methods show up as tools, Code Mode entries and RPC; access rules are generated; status validates. Embedded SDK harness tests, `syntheticProviderFixture` measured-effect checks and the controlled mock MCP backend do not prove the stock binary or fill `tested` |
+| host | the built bundle loads on stock OpenCode 2.6.7; the methods show up as tools, Code Mode entries and RPC; access rules are generated; status validates. Record `capabilities.plugin.host.tested: ["2.6.7"]` only after installing the packed tarball into stock OpenCode 2.6.7 (`opencode plugin add` + `opencode plugin list` + live tool/RPC smoke check). Embedded SDK harness tests, `syntheticProviderFixture` measured-effect checks and the controlled mock MCP backend do not prove the stock binary or fill `tested` |
 | pack | the packed tarball installs with `opencode plugin add` from a local path and starts; keep this cold package proof separate from embedded conformance |
 
 Fixtures are recorded from real accounts with `plugin-kit record`, which redacts them before commit. A
@@ -296,6 +296,6 @@ From `AGENTS.template.md`, kept current with the code. The kit checks that its r
 - [ ] Docs, skills and AGENTS.md written fresh; generated sections match.
 - [ ] T0 and T1 pass, including the catalogue test `T1.telemetry`: within the fixed-context budget, no pinned method
   without evidence, no per-request hook.
-- [ ] `plugin-kit check` green; `beta-v0.0.0` released with SHA256SUMS and the conformance report.
+- [ ] `plugin-kit check` green; clean `v0.0.N` release (or monotonic `vX.Y.Z` per Decision 0092) published with `SHA256SUMS` and `conformance.json`, and `host.tested: ["2.6.7"]` recorded once verified on stock OpenCode `2.6.7`.
 - [ ] Listed in plugin-contract's `SUPPORTED.md` at the matching version.
 

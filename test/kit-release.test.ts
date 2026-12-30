@@ -33,7 +33,7 @@ interface Repository {
 }
 
 /** A plugin directory as a real git repository, committed on master and pushed to a bare origin. */
-function repository(version = "0.0.0-beta", options: { readonly changelog?: string } = {}): Repository {
+function repository(version = "0.0.0", options: { readonly changelog?: string } = {}): Repository {
   const plugin = fullPlugin()
   const pkg = JSON.parse(readFileSync(join(plugin.dir, "package.json"), "utf8")) as Record<string, unknown>
   pkg["version"] = version
@@ -68,20 +68,21 @@ const context = (dir: string, json = false): CommandContext & { out: () => strin
 }
 
 describe("the release's version line", () => {
-  test("only the exact beta 0.0.N-beta line is a release version", () => {
-    assert.equal(isReleaseVersion("0.0.0-beta"), true)
-    assert.equal(isReleaseVersion("0.0.10-beta"), true)
-    assert.equal(isReleaseVersion("0.0.10"), false)
-    assert.equal(isReleaseVersion("0.0.01-beta"), false)
-    assert.equal(isReleaseVersion("0.1.0-beta"), false)
+  test("only plain X.Y.Z versions with no prerelease suffix are release versions", () => {
+    assert.equal(isReleaseVersion("0.0.0"), true)
+    assert.equal(isReleaseVersion("0.0.10"), true)
+    assert.equal(isReleaseVersion("0.1.8"), true)
+    assert.equal(isReleaseVersion("0.0.0-beta"), false)
+    assert.equal(isReleaseVersion("0.0.0-beta.1"), false)
+    assert.equal(isReleaseVersion("0.0.01"), false)
     assert.equal(isReleaseVersion("1.2.3-rc.1"), false)
     assert.equal(isReleaseVersion("beta-v0.0.0"), false)
-    assert.equal(tagOf("0.0.1-beta"), "beta-v0.0.1")
-    assert.equal(tagOf("0.0.10-beta"), "beta-v0.0.10")
-    assert.throws(() => tagOf("0.0.1"), /KIT_VERSION: "0\.0\.1" is not a beta release version/)
+    assert.equal(tagOf("0.0.1"), "v0.0.1")
+    assert.equal(tagOf("0.0.10"), "v0.0.10")
+    assert.throws(() => tagOf("0.0.1-beta"), /KIT_VERSION: "0\.0\.1-beta" is not a release version/)
   })
 
-  test("refuses a version outside 0.0.x before touching git", async () => {
+  test("refuses a prerelease version before touching git", async () => {
     const local = temp()
     try {
       await assert.rejects(runRelease(context(local.dir), "1.2.3-rc.1", { dryRun: false }), /KIT_VERSION: "1\.2\.3-rc\.1" is not a release version\. Next step: /)
@@ -108,7 +109,7 @@ describe("the release outside a plugin", () => {
         git: realGit,
         now: () => new Date("2026-11-24T12:34:56.000Z"),
       }
-      const error = await runRelease(answer, "0.0.1-beta", { dryRun: false }).then(
+      const error = await runRelease(answer, "0.0.1", { dryRun: false }).then(
         () => undefined,
         (reason: unknown) => reason,
       )
@@ -126,29 +127,29 @@ describe("the release outside a plugin", () => {
 
 describe("the release's preparation and git guards", () => {
   test("tags a clean, level master whose version and changelog are prepared, and pushes nothing", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
       const before = runGit(repo.plugin.dir, ["rev-parse", "HEAD"])
       const answer = context(repo.plugin.dir)
-      assert.equal(await runRelease(answer, "0.0.0-beta", { dryRun: false }), 0)
-      assert.match(answer.out(), /release: beta-v0\.0\.0 cut locally; push the tag yourself/)
-      assert.equal(runGit(repo.plugin.dir, ["tag", "--list", "beta-v0.0.0"]), "beta-v0.0.0")
+      assert.equal(await runRelease(answer, "0.0.0", { dryRun: false }), 0)
+      assert.match(answer.out(), /release: v0\.0\.0 cut locally; push the tag yourself/)
+      assert.equal(runGit(repo.plugin.dir, ["tag", "--list", "v0.0.0"]), "v0.0.0")
       assert.equal(runGit(repo.plugin.dir, ["rev-parse", "HEAD"]), before)
       // The tag is local: the bare origin has no tag and the same single commit.
       assert.equal(runGit(repo.origin.dir, ["tag", "--list"]), "")
       assert.equal(runGit(repo.origin.dir, ["rev-list", "--count", "master"]), "1")
-      assert.equal(readFileSync(join(repo.plugin.dir, "CHANGELOG.md"), "utf8"), "# Changelog\n\n## [0.0.0-beta] - 2026-11-24\n\n- Release 0.0.0-beta.\n")
+      assert.equal(readFileSync(join(repo.plugin.dir, "CHANGELOG.md"), "utf8"), "# Changelog\n\n## [0.0.0] - 2026-11-24\n\n- Release 0.0.0.\n")
     } finally {
       repo.cleanup()
     }
   })
 
   test("dry-run writes no tag", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
       const answer = context(repo.plugin.dir)
-      assert.equal(await runRelease(answer, "0.0.0-beta", { dryRun: true }), 0)
-      assert.match(answer.out(), /would cut beta-v0\.0\.0; checks and guards passed, no tag written/)
+      assert.equal(await runRelease(answer, "0.0.0", { dryRun: true }), 0)
+      assert.match(answer.out(), /would cut v0\.0\.0; checks and guards passed, no tag written/)
       assert.equal(runGit(repo.plugin.dir, ["tag", "--list"]), "")
     } finally {
       repo.cleanup()
@@ -156,10 +157,10 @@ describe("the release's preparation and git guards", () => {
   })
 
   test("refuses a branch other than master", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
       run(repo.plugin.dir, ["checkout", "-b", "feature"])
-      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0-beta", { dryRun: false }), /KIT_RELEASE\.branch: the release runs on feature, not master\. Next step: /)
+      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0", { dryRun: false }), /KIT_RELEASE\.branch: the release runs on feature, not master\. Next step: /)
       assert.equal(runGit(repo.plugin.dir, ["tag", "--list"]), "")
     } finally {
       repo.cleanup()
@@ -167,10 +168,10 @@ describe("the release's preparation and git guards", () => {
   })
 
   test("refuses a dirty tree", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
       write(join(repo.plugin.dir, "README.md"), `${readFileSync(join(repo.plugin.dir, "README.md"), "utf8")}\nchanged\n`)
-      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0-beta", { dryRun: false }), /KIT_RELEASE\.dirty: the working tree has uncommitted changes\. Next step: /)
+      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0", { dryRun: false }), /KIT_RELEASE\.dirty: the working tree has uncommitted changes\. Next step: /)
       assert.equal(runGit(repo.plugin.dir, ["tag", "--list"]), "")
     } finally {
       repo.cleanup()
@@ -178,12 +179,12 @@ describe("the release's preparation and git guards", () => {
   })
 
   test("refuses master that is not level with origin/master", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
       write(join(repo.plugin.dir, "NOTES.md"), "local commit\n")
       run(repo.plugin.dir, ["add", "NOTES.md"])
       run(repo.plugin.dir, ["commit", "-m", "ahead"])
-      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0-beta", { dryRun: false }), /KIT_RELEASE\.origin: master is not level with origin\/master\. Next step: /)
+      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0", { dryRun: false }), /KIT_RELEASE\.origin: master is not level with origin\/master\. Next step: /)
       assert.equal(runGit(repo.plugin.dir, ["tag", "--list"]), "")
     } finally {
       repo.cleanup()
@@ -191,10 +192,10 @@ describe("the release's preparation and git guards", () => {
   })
 
   test("requires the release version in package.json and its changelog section", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
       const unprepared = context(repo.plugin.dir)
-      assert.equal(await runRelease(unprepared, "0.0.1-beta", { dryRun: false }), 1)
+      assert.equal(await runRelease(unprepared, "0.0.1", { dryRun: false }), 1)
       assert.match(unprepared.err(), /KIT_RELEASE\.version/)
       assert.match(unprepared.err(), /KIT_RELEASE\.changelog/)
       assert.equal(runGit(repo.plugin.dir, ["tag", "--list"]), "")
@@ -204,11 +205,11 @@ describe("the release's preparation and git guards", () => {
   })
 
   test("a missing changelog is a finding, not a section the kit invents", async () => {
-    const repo = repository("0.0.0-beta", { changelog: "# Changelog\n\n## Unreleased\n" })
+    const repo = repository("0.0.0", { changelog: "# Changelog\n\n## Unreleased\n" })
     try {
       const answer = context(repo.plugin.dir)
-      assert.equal(await runRelease(answer, "0.0.0-beta", { dryRun: false }), 1)
-      assert.match(answer.err(), /KIT_RELEASE\.changelog CHANGELOG\.md: CHANGELOG\.md has no "## \[0\.0\.0-beta\]" section/)
+      assert.equal(await runRelease(answer, "0.0.0", { dryRun: false }), 1)
+      assert.match(answer.err(), /KIT_RELEASE\.changelog CHANGELOG\.md: CHANGELOG\.md has no "## \[0\.0\.0\]" section/)
       assert.match(readFileSync(join(repo.plugin.dir, "CHANGELOG.md"), "utf8"), /Unreleased/)
       assert.equal(runGit(repo.plugin.dir, ["tag", "--list"]), "")
     } finally {
@@ -217,12 +218,12 @@ describe("the release's preparation and git guards", () => {
   })
 
   test("--json prints the tag and no files", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
       const answer = context(repo.plugin.dir, true)
-      assert.equal(await runRelease(answer, "0.0.0-beta", { dryRun: true }), 0)
+      assert.equal(await runRelease(answer, "0.0.0", { dryRun: true }), 0)
       const parsed = JSON.parse(answer.out()) as { tag: string; dryRun: boolean; files?: unknown }
-      assert.equal(parsed.tag, "beta-v0.0.0")
+      assert.equal(parsed.tag, "v0.0.0")
       assert.equal(parsed.dryRun, true)
       assert.equal(parsed.files, undefined)
     } finally {
@@ -230,28 +231,28 @@ describe("the release's preparation and git guards", () => {
     }
   })
 
-  test("creates an annotated beta tag and refuses to move or reuse an existing tag", async () => {
-    const repo = repository("0.0.0-beta")
+  test("creates an annotated release tag and refuses to move or reuse an existing tag", async () => {
+    const repo = repository("0.0.0")
     try {
       const answer = context(repo.plugin.dir)
-      assert.equal(await runRelease(answer, "0.0.0-beta", { dryRun: false }), 0)
-      assert.equal(runGit(repo.plugin.dir, ["cat-file", "-t", "beta-v0.0.0"]), "tag")
-      const before = runGit(repo.plugin.dir, ["rev-parse", "beta-v0.0.0"])
-      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0-beta", { dryRun: false }), /KIT_RELEASE\.tag: tag beta-v0\.0\.0 already exists/)
-      assert.equal(runGit(repo.plugin.dir, ["rev-parse", "beta-v0.0.0"]), before)
+      assert.equal(await runRelease(answer, "0.0.0", { dryRun: false }), 0)
+      assert.equal(runGit(repo.plugin.dir, ["cat-file", "-t", "v0.0.0"]), "tag")
+      const before = runGit(repo.plugin.dir, ["rev-parse", "v0.0.0"])
+      await assert.rejects(runRelease(context(repo.plugin.dir), "0.0.0", { dryRun: false }), /KIT_RELEASE\.tag: tag v0\.0\.0 already exists/)
+      assert.equal(runGit(repo.plugin.dir, ["rev-parse", "v0.0.0"]), before)
     } finally {
       repo.cleanup()
     }
   })
 
   test("reports a lockfile version that contradicts package.json or the changelog", async () => {
-    const repo = repository("0.0.0-beta")
+    const repo = repository("0.0.0")
     try {
-      write(join(repo.plugin.dir, "package-lock.json"), `${JSON.stringify({ name: "@we-the-rebel-alliance/acme-plugin", version: "0.0.1-beta", lockfileVersion: 3, packages: { "": { version: "0.0.1-beta" } } }, null, 2)}\n`)
+      write(join(repo.plugin.dir, "package-lock.json"), `${JSON.stringify({ name: "@we-the-rebel-alliance/acme-plugin", version: "0.0.1", lockfileVersion: 3, packages: { "": { version: "0.0.1" } } }, null, 2)}\n`)
       const answer = context(repo.plugin.dir)
-      assert.equal(await runRelease(answer, "0.0.0-beta", { dryRun: true }), 1)
+      assert.equal(await runRelease(answer, "0.0.0", { dryRun: true }), 1)
       assert.match(answer.err(), /KIT_RELEASE\.lockfile/)
-      assert.match(answer.err(), /not the release version 0\.0\.0-beta/)
+      assert.match(answer.err(), /not the release version 0\.0\.0/)
       assert.equal(runGit(repo.plugin.dir, ["tag", "--list"]), "")
     } finally {
       repo.cleanup()

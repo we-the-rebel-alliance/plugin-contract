@@ -434,11 +434,14 @@ export async function gate(
   const signal = call.signal
   if (signal?.aborted) throw cancelled()
   const forced = options.forced === true
+  const baseMetadata = safeMetadata(options.metadata)
   const metadata = forced
-    ? { ...safeMetadata(options.metadata), required: true, input: options.input ?? {} }
-    : options.metadata === undefined
-      ? undefined
-      : safeMetadata(options.metadata)
+    ? { ...baseMetadata, required: true, input: options.input ?? {} }
+    : options.input !== undefined
+      ? { ...baseMetadata, input: options.input }
+      : options.metadata === undefined
+        ? undefined
+        : baseMetadata
   const pending = context.permission.assert({
     sessionID: call.sessionID,
     ...(call.agent === undefined ? {} : { agent: call.agent }),

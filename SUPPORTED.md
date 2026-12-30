@@ -10,14 +10,11 @@ contract version in its `package.json`, and ships `conformance.json` and `SHA256
 `in progress` are not a conformance claim; `failing` means a tag that passed before no longer does. A plugin that does
 not reach `supported` is not listed as supported under this contract version.
 
-
-Every row below is a historical v1 release, recorded on OpenCode `2.6.4` with `tested` including `"2.6.4"` (inside
-`>=2.5.1 <2.7.0`); rows that also tested the `2.5.1` compatibility floor list it alongside `"2.6.4"`.
-
-Contract: `plugin-contract` **v0.10.0**. OpenCode: **2.6.7** exact beta host baseline (`2.6.7`; `tested: []` pending independent stock binary verification). Unmodified `2.6.7` has the same C3/RPC/storage-CAS limitations as `2.6.6`; the historical v1 rows and pins are unchanged.
+Contract: `plugin-contract` **v0.8.3**. OpenCode: **2.6.7** (record `host.tested: ["2.6.7"]` only after independent
+stock OpenCode `2.6.7` verification).
 
 Legend:
-- **Tag:** the plugin's released tag the row was read at: `v<version>` from its `package.json`.
+- **Tag:** the plugin's released tag the row was read at: plain `vX.Y.Z` matching `package.json` (Decision 0092).
 - **Accounts:** the manifest's `accounts.via`: `integration` (the plugin holds the credentials: one OpenCode integration
   per alias), `mcp` (the vendor's MCP server holds them: one server per alias), `local` (machine or OS user), `none`
   (signs in to nothing). `(profile per alias)` when the manifest profiles each alias.
@@ -38,59 +35,66 @@ Legend:
 
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| slack | `slack-plugin` | v0.0.12 | mcp (profile per alias) | slack.workspace (events: message), slack.mentions (events: message), slack.direct (events: message) | write, send, share, delete | bus | 2 min | pilot | supported |
-| x | `x-plugin` | v0.0.8 | mcp (profile per alias) | x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message) | write, send, delete, export, admin | none | 5 min | pilot | supported |
-| github | `github-plugin` | v0.0.10 | mcp (profile per alias) | github.activity (events: event), github.issues (snapshot: table) | write, send, delete, admin | bus | 2 min | A | supported |
-| linear | `linear-plugin` | v0.0.10 | mcp (profile per alias) | linear.activity (events: issue), linear.issues (snapshot: list) | write, send, share, delete | bus | 5 min | A | supported |
-| jira | `jira-plugin` | v0.0.8 | mcp (profile per alias) | jira.activity (events: issue) | write, send, delete, export, admin | none | 5 min | A | supported |
-| notion | `notion-plugin` | v0.0.11 | mcp (profile per alias) | notion.pages (events: doc) | write, send, share, delete, export, admin | none | 10 min | A | supported |
-| granola | `granola-plugin` | v0.0.10 | mcp (profile per alias) | granola.meetings (events: meeting), granola.meetings.list (snapshot: list) | write, send, share, delete, export | none | 5 min | A | supported |
-| wisprflow | `wisprflow-plugin` | v0.0.13 | mcp (profile per alias) | wisprflow.meetings (events: meeting), wisprflow.meetings.list (snapshot: list) | none | none | 5 min | A | supported |
-| plaud | `plaud-plugin` | v0.0.7 | mcp (profile per alias) | plaud.recordings (events: meeting), plaud.recent (snapshot: list) | export | none | 15 min | A | supported |
-| metaview | `metaview-plugin` | v0.0.7 | mcp (profile per alias) | metaview.conversations (events: meeting) | write, send, share, delete | none | 15 min | A | supported |
-| ashby | `ashby-plugin` | v0.0.9 | mcp (profile per alias) | ashby.interviews (events: meeting) | write, send | none | 2 min | A | supported |
-| affinity | `affinity-plugin` | v0.0.8 | mcp (profile per alias) | affinity.meetings (events: meeting), affinity.companies (snapshot: list) | write, send, share, delete, export | none | 2 min | A | supported |
-| elevenlabs | `elevenlabs-plugin` | v0.0.12 | mcp (profile per alias) | elevenlabs.conversations (events: session), elevenlabs.conversations.list (snapshot: list) | write, send, delete, export | none | 2 min | A | supported |
-| specter | `specter-plugin` | v0.0.7 | mcp (profile per alias) | specter.saved (events: x-specter/company) | write | none | 10 min | A | supported |
-| docusign | `docusign-plugin` | v0.0.6 | mcp (profile per alias) | docusign.envelopes (events: x-docusign/envelope) | write, send, delete, admin | bus | 15 min | A | supported |
-| bigquery | `bigquery-plugin` | v0.0.7 | integration (profile per alias) | bigquery.jobs (events: x-bigquery/job), bigquery.saved (snapshot: table), bigquery.query (snapshot: table) | write, share, delete, export, admin | bus | 5 min | B | supported |
-| databricks | `databricks-plugin` | v0.0.6 | integration (profile per alias) | databricks.queries (events: x-databricks/query), databricks.runs (events: x-databricks/run), databricks.saved (snapshot: table) | write, share, delete, export, admin | bus | 2 min | B | supported |
-| colab | `colab-plugin` | v0.0.7 | mcp (profile per alias) | colab.runs (events: x-colab/run), colab.runtimes (snapshot: table) | write, delete, export | bus | none | B | supported |
-| artifacts | `artifacts-plugin` | v0.1.10 | integration (profile per alias) | artifacts.files (snapshot: table), artifacts.folders (snapshot: table), artifacts.versions (snapshot: table) | write, send, share, delete, export | none | 15 min | core | supported |
-| decisions | `decisions-plugin` | v0.0.15 | integration (profile per alias) | decisions.queue (snapshot: inbox), decisions.held-back (snapshot: inbox), decisions.calibration (snapshot: record) | write, send | bus | 1 min | core | supported |
-| telegram | `telegram-plugin` | v0.0.3 | integration (profile per alias) | telegram.chats (events: message), telegram.direct (events: message), telegram.mentions (events: message) | write, send, delete, export | bus | 2 min | none | supported |
-| nova | `nova-plugin` | v0.0.10 | mcp (profile per alias) | nova.recipe (snapshot: x-nova/recipe) | write, admin | none | none | core | supported |
+| slack | `slack-plugin` | v0.0.15 | mcp (profile per alias) | slack.channels (snapshot: table), slack.workspace (events: message), slack.mentions (events: message), slack.direct (events: message) | write, send, share, delete | bus | 2 min | pilot | in progress |
+| x | `x-plugin` | v0.0.10 | mcp (profile per alias) | x.mentions (events: message), x.bookmarks (events: bookmark), x.timeline (events: message), x.dms (snapshot: inbox) | write, send, delete, export, admin | bus | 5 min | pilot | in progress |
+| gws | `gws-plugin` | v0.1.2 | integration (profile per alias) | gws.gmail (events: message), gws.gmail.attention (snapshot: inbox), gws.calendar (events: event), gws.calendar.today (snapshot: agenda), gws.image (snapshot: image), gws.doc (snapshot: note), gws.chat (events: message), gws.drive (events: file), gws.tasks (snapshot: list) | write, send, share, delete, export, admin | bus | 2 min | pilot | in progress |
+| github | `github-plugin` | v0.0.12 | mcp (profile per alias) | github.activity (events: event), github.issues (snapshot: table), github.pulls (snapshot: table), github.notifications (snapshot: inbox) | write, send, delete, admin | bus | 2 min | A | in progress |
+| linear | `linear-plugin` | v0.0.12 | mcp (profile per alias) | linear.activity (events: issue), linear.issues (snapshot: x-linear/issues), linear.notifications (snapshot: x-linear/inbox), linear.projects (snapshot: table), linear.cycles (snapshot: table) | write, send, share, delete, admin | bus | 5 min | A | in progress |
+| jira | `jira-plugin` | v0.0.10 | mcp (profile per alias) | jira.activity (events: issue), jira.issues (snapshot: table), jira.sprints (snapshot: table) | write, send, delete, export, admin | bus | 5 min | A | in progress |
+| notion | `notion-plugin` | v0.0.13 | mcp (profile per alias) | notion.pages (events: doc), notion.calendar (snapshot: agenda), notion.databases (snapshot: table) | write, send, share, delete, export, admin | bus | 10 min | A | in progress |
+| granola | `granola-plugin` | v0.0.12 | mcp (profile per alias) | granola.meetings (events: meeting), granola.meetings.list (snapshot: list) | write, send, share, delete, export, admin | bus | 5 min | A | in progress |
+| wisprflow | `wisprflow-plugin` | v0.0.15 | mcp (profile per alias) | wisprflow.meetings (events: meeting), wisprflow.meetings.list (snapshot: list), wisprflow.calendar (snapshot: agenda) | write, share, delete, admin | bus | 5 min | A | in progress |
+| plaud | `plaud-plugin` | v0.0.9 | mcp (profile per alias) | plaud.recordings (events: meeting), plaud.recent (snapshot: list) | export, admin | none | 15 min | A | in progress |
+| metaview | `metaview-plugin` | v0.0.9 | mcp (profile per alias) | metaview.conversations (events: meeting), metaview.conversations.list (snapshot: table) | write, send, share, delete, admin | bus | 15 min | A | in progress |
+| ashby | `ashby-plugin` | v0.0.11 | mcp (profile per alias) | ashby.interviews (events: meeting), ashby.tasks (snapshot: list), ashby.pipeline (snapshot: table) | write, send, admin | bus | 2 min | A | in progress |
+| affinity | `affinity-plugin` | v0.0.9 | mcp (profile per alias) | affinity.meetings (events: meeting), affinity.companies (snapshot: table) | write, send, share, delete, export, admin | none | 2 min | A | in progress |
+| elevenlabs | `elevenlabs-plugin` | v0.0.14 | mcp (profile per alias) | elevenlabs.conversations (events: session), elevenlabs.conversations.list (snapshot: list) | write, send, delete, export, admin | none | 2 min | A | in progress |
+| docusign | `docusign-plugin` | v0.0.9 | mcp (profile per alias) | docusign.envelopes (events: x-docusign/envelope), docusign.envelopes.list (snapshot: table), docusign.workflows.list (snapshot: table) | write, send, delete, admin | bus | 15 min | A | in progress |
+| bigquery | `bigquery-plugin` | v0.0.8 | integration (profile per alias) | bigquery.jobs (events: x-bigquery/job), bigquery.saved (snapshot: table), bigquery.query (snapshot: table) | write, share, delete, export, admin | bus | 5 min | B | in progress |
+| databricks | `databricks-plugin` | v0.0.9 | integration (profile per alias) | databricks.queries (events: x-databricks/query), databricks.runs (events: x-databricks/run), databricks.saved (snapshot: table) | write, share, delete, export, admin | bus | 2 min | B | in progress |
+| colab | `colab-plugin` | v0.0.8 | mcp (profile per alias) | colab.runs (events: x-colab/run), colab.runtimes (snapshot: table) | write, delete, export, admin | bus | none | B | in progress |
+| openrouter | `openrouter-plugin` | v0.0.10 | mcp (profile per alias) | openrouter.credits (snapshot: metric) | write, send | bus | none | C | in progress |
 
 ## Local sources
 
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| boxd | `boxd-plugin` | v0.1.7 | none | boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list) | write, delete, export, admin | bus | 1 min | C | supported |
-| charts | `charts-plugin` | v0.0.13 | none | charts.state (snapshot: list) | write | bus | none | C | supported |
-| engineering | `engineering-plugin` | v0.0.6 | none | engineering.fleet.lanes (snapshot: x-engineering/fleet-lanes), engineering.fleet.prs (snapshot: x-engineering/fleet-prs), engineering.fleet.issues (snapshot: x-engineering/fleet-issues), engineering.fleet.ci (snapshot: x-engineering/fleet-ci), engineering.fleet.spend (snapshot: x-engineering/fleet-spend), engineering.fleet.velocity (snapshot: x-engineering/fleet-velocity), engineering.fleet.products (snapshot: x-engineering/fleet-products), engineering.fleet.health (snapshot: x-engineering/fleet-health), engineering.fleet.events (events: x-engineering/fleet-event) | none | none | none | core | supported |
-| memory | `memory-plugin` | v0.1.13 | none | memory.index (snapshot: note), memory.due (snapshot: list) | write, share, delete | none | none | core | supported |
-| messaging | `messaging-plugin` | v0.0.11 | none | messaging.conversations (events: message), messaging.tasks (events: task), messaging.inbox (snapshot: inbox), messaging.threads (snapshot: list), messaging.people (snapshot: list) | send | none | 5 min | core | supported |
+| messaging | `messaging-plugin` | v0.0.12 | none | messaging.conversations (events: message), messaging.tasks (events: task), messaging.inbox (snapshot: inbox), messaging.threads (snapshot: list), messaging.people (snapshot: list) | send | bus | 5 min | core | in progress |
 
 ## Tools only (no sources)
 
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| gws | `gws-plugin` | v0.1.0 | integration (profile per alias) | none | write, send, share, delete, export | none | none | pilot | supported |
-| tavily | `tavily-plugin` | v0.0.12 | mcp (profile per alias) | none | write | none | none | C | supported |
-| openrouter | `openrouter-plugin` | v0.0.8 | mcp (profile per alias) | none | write, send | none | none | C | supported |
-| inference | `inference-plugin` | v0.0.13 | integration (profile per alias) | none | send | none | none | C | supported |
-| browse | `browse-plugin` | v0.0.13 | none | none | write, delete, export, admin | none | none | C | supported |
-| utilities | `utilities-plugin` | v0.0.12 | none | none | write, delete, export, admin | none | none | C | supported |
-| speech | `speech-plugin` | v0.0.8 | none | none | write | none | none | C | supported |
-| catalog | `catalog-plugin` | v0.0.8 | none | none | write | none | none | 6 | supported |
-| computer | `computer-plugin` | v0.0.6 | none | none | write | none | none | core | supported |
-| model | `model-plugin` | v0.0.11 | integration (profile per alias) | none | delete, admin | none | none | core | supported |
-| baku | `baku-plugin` | v0.0.7 | none | none | write, delete, export, admin | none | none | C | supported |
-| psychoengine | `psychoengine-plugin` | v0.0.1 | none | none | write, send, delete, export, admin | none | none | C | supported |
-| pdf | `pdf-plugin` | v0.0.5 | none | none | write, delete, export | none | none | none | supported |
+| tavily | `tavily-plugin` | v0.0.14 | mcp (profile per alias) | none | write | none | none | C | in progress |
+
+## Pending clean vX.Y.Z release
+
+Plugins currently on prerelease tags (or with an unreleased v2 migration on `master`), moving into the tables above as
+each pins `v0.8.3` and cuts a clean `vX.Y.Z` release:
+
+| Plugin | Repository | Shape | Wave |
+|---|---|---|---|
+| artifacts | `artifacts-plugin` | data sources and actions | core |
+| baku | `baku-plugin` | tools only (localMachine) | C |
+| boxd | `boxd-plugin` | local sources and actions | C |
+| browse | `browse-plugin` | tools only | C |
+| catalog | `catalog-plugin` | tools only (broker) | 6 |
+| charts | `charts-plugin` | local sources and actions | C |
+| computer | `computer-plugin` | actions only (localMachine) | core |
+| decisions | `decisions-plugin` | data sources and actions | core |
+| engineering | `engineering-plugin` | local sources only (read-only fleet) | core |
+| inference | `inference-plugin` | actions only | C |
+| memory | `memory-plugin` | local sources and actions | core |
+| model | `model-plugin` | actions only (admin) | core |
+| nova | `nova-plugin` | data sources and actions | core |
+| pdf | `pdf-plugin` | actions only | none |
+| psychoengine | `psychoengine-plugin` | tools only (localMachine) | C |
+| specter | `specter-plugin` | data sources only | A |
+| speech | `speech-plugin` | actions only | C |
+| telegram | `telegram-plugin` | data sources and actions | none |
+| utilities | `utilities-plugin` | actions only | C |
 
 ## Built on the company's MCP server
-
 
 | Plugin | Company | Company's MCP server | Mark |
 |---|---|---|---|

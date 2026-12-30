@@ -23,7 +23,6 @@ export {
   isMcpMethod,
   isMutatingMethod,
   methodAction,
-  methodRequiresAsk,
   rulesFor,
   serverOf,
   toolAction,

@@ -13,7 +13,7 @@
  * The grant side (`sessionRules`, `actSessionRules`, `detailRules`, `probeRules`, `statusRules`) is here because it is the same rules
  * language: a fenced session denies everything, then allows exactly one grant. `docs/reference/access.md` is the guide.
  */
-export { ACCESS_LEVELS, DEFAULT_ACCESS, accessLevel, aliasesFrom, effectFor, effectForMethod, isMcpMethod, isMutatingMethod, methodAction, methodRequiresAsk, rulesFor, serverOf, toolAction, normalizeToolName, } from "./access/rules.js";
+export { ACCESS_LEVELS, DEFAULT_ACCESS, accessLevel, aliasesFrom, effectFor, effectForMethod, isMcpMethod, isMutatingMethod, methodAction, rulesFor, serverOf, toolAction, normalizeToolName, } from "./access/rules.js";
 export type { AccessLevel } from "./access/rules.js";
 export { applyAccess, unguardedAgents, withRules } from "./access/agents.js";
 export type { AccessContext, AccessRegistration, AccessRequest, AgentEditor, AgentLike, UnguardedAgentsResult } from "./access/agents.js";

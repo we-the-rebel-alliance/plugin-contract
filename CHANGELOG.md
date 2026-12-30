@@ -1,8 +1,25 @@
 # Changelog
 
-Releases are tagged GitHub prereleases, not npm: pin `github:we-the-rebel-alliance/plugin-contract#v<version>`. The format
-follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/)
-as it applies before 1.0: while `0.x`, a minor release may break, so plugins and apps pin exact tags and move together.
+Releases are regular GitHub Releases on the plain deterministic `vX.Y.Z` line (Decision 0092), not npm: pin
+`github:we-the-rebel-alliance/plugin-contract#v<version>`. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.8.3] - 2026-12-30
+
+**Page/manifest field changes:** none. No new field is added to any page or manifest schema.
+
+- **Permissions policy (`access`, `register`, `conformance`):**
+  - Adopted allow-by-default permissions under the default `options.access: "all"`: every non-denied method (tools, Code Mode, RPC and pass-through MCP tools) runs without forcing prompts, while explicit user OpenCode permission rules (`ask` or `deny`), `options.access: "ask-changes"`, `options.access: "read-only"`, manifest `effect: "deny"`, operator policies, signed action grants and durable single-use plans remain enforced across every door.
+  - Removed `methodRequiresAsk` from `access` and removed the `methods.effect-ask` conformance warning; added `sources.daily-limit` warning for metered or billed sources that omit `dailyLimit`.
+  - Updated `T1.permissions`, `T1.rpc-confirmation`, `T1.grant-alias` and synthetic checks to validate allow-by-default plus explicit user `ask` and `deny` rules.
+- **Deterministic plain `vX.Y.Z` releases (`release`, `kit`, `SUPPORTED.md`):**
+  - Replaced the `beta-v0.0.N` / `0.0.N-beta` release grammar across `release`, `plugin-kit release`, `plugin-kit supported`, `scripts/stage-release.mjs` and `scripts/supported-v2-check.mjs` with plain `vX.Y.Z` / `X.Y.Z` tags, `channel: "release"`, and non-prerelease receipts (Decision 0092; replaces `#245`).
+  - Reset `SUPPORTED.md` to v2 (`v0.8.3`, listing all 21 plain-tag v2 plugins and tracking the 19 plugins pending clean `vX.Y.Z` releases) and switched CI's `supported` job from the historical v1 reader to the live v2 reader.
+  - Documented the stock OpenCode `2.6.7` verification requirement for setting `capabilities.plugin.host.tested: ["2.6.7"]` (`#244`).
+- **Execution journal (`execution`):**
+  - Added macOS process start-time checks (`ps -o lstart=` and `sysctl -n kern.boottime`) to `processStartIdentity` in `src/internal/execution/journal.ts` so `recover()` fences dead owners even when a PID is reused on macOS (`#243`).
+- **Policy-verified detail reads (`read`):**
+  - Wired `ReadHost.policy` (preflight, dispatch, `detailRules` fence, `detailFields`, `checkAnswer` and delivery settlement) into `readDetail`, removing the unconditional refusal stub.
 
 ## [0.8.2] - 2026-12-28
 

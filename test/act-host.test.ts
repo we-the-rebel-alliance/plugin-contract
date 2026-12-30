@@ -286,26 +286,12 @@ describe("act on the embedded OpenCode 2.5.1 host", () => {
       assert.ok(Buffer.from(planId, "base64url").length >= PLAN_ID_BYTES)
       assert.equal(ran.length, 0, "a preview runs no commit")
 
-      // 2. On stock OpenCode a commit with no signed grant carries a descriptive session title and waits for the
-      // plugin's forced question in that session; once answered, it commits cleanly.
+      // 2. On stock OpenCode under default allow-by-default access, a commit with no signed grant runs cleanly in its
+      // fenced session without forcing an extra prompt.
       const grantlessPlan = await plan()
-      const grantless = act(host, { installed: target, action: "actdemo.save", grant, consumer: CONSUMER, phase: "commit", planId: grantlessPlan })
-      await waitFor(async () => {
-        const sessions = (await opencode.sessions.list({ location: { directory } })).data
-        for (const listed of sessions) {
-          const requests = await opencode.permission.list({ sessionID: listed.id }).catch(() => [])
-          const ask = requests.find((request: { action: string }) => request.action === "actdemo.save_note")
-          if (ask !== undefined) {
-            await opencode.permission.reply({ sessionID: listed.id, requestID: ask.id, decision: "once" })
-            assert.match(String((listed as { title?: unknown }).title ?? ""), /Save the changes/)
-            return true
-          }
-        }
-        return undefined
-      }, "the forced commit question")
-      const grantlessOutcome = await grantless
+      const grantlessOutcome = await act(host, { installed: target, action: "actdemo.save", grant, consumer: CONSUMER, phase: "commit", planId: grantlessPlan })
       assert.equal(grantlessOutcome.ok, true, grantlessOutcome.ok ? "" : grantlessOutcome.failure.message)
-      assert.equal(ran.length, 1, "the stock commit ran after the question was answered")
+      assert.equal(ran.length, 1, "the stock commit ran under allow-by-default")
       ran.length = 0
 
       // 3. Every wrong binding is refused before the handler runs, and leaves the plan committable.

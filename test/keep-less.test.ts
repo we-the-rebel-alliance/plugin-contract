@@ -722,7 +722,7 @@ describe("execution journal retention and secret handling", () => {
 
       nowMs += 10 * 60_000
       const h2 = makeHost()
-      const r2 = await register(h2.context as never, m, baseHandlers({ sendCount: () => { sends += 1 } }), { execution: { path: tmp.path, now: () => nowMs } })
+      const r2 = await register(Object.assign(Object.create(h2.context), { options: { access: "ask-changes" } }) as never, m, baseHandlers({ sendCount: () => { sends += 1 } }), { execution: { path: tmp.path, now: () => nowMs } })
       try {
         await h2.tools.get("commit_send")!.execute({ planId: plan.planId }, h2.callCtx("c1"))
         assert.equal(sends, 1)

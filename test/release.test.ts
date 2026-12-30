@@ -9,34 +9,34 @@ import { test } from "node:test"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
-  BETA_TAG_PATTERN,
-  BETA_VERSION_PATTERN,
   COMMIT_OID_PATTERN,
+  RELEASE_TAG_PATTERN,
+  RELEASE_VERSION_PATTERN,
   SHA256_PATTERN,
-  betaPatchOf,
-  betaTagOf,
-  betaVersionOf,
   bundleDigest,
   canonicalReleaseBytes,
   canonicalReleaseSha256,
-  checkBetaPair,
   checkBundle,
   checkDependencyReceipts,
   checkInventory,
   checkReceipt,
   checkReleaseAgainstBundle,
   checkReleaseManifest,
+  checkReleasePair,
   checkStagedDependency,
   checkStagedFiles,
   checkVerifiedReceipt,
-  compareBetaTags,
+  compareReleaseTags,
   fileDigest,
-  isBetaTag,
-  isBetaVersion,
+  isReleaseTag,
+  isReleaseVersion,
   isSafeReleaseName,
-  parseBetaTag,
-  parseBetaVersion,
+  parseReleaseTag,
+  parseReleaseVersion,
   parseSha256Sums,
+  releasePatchOf,
+  releaseTagOf,
+  releaseVersionOf,
   sha256Hex,
   stagedLockFromDirectory,
   verifyStagedDirectory,
@@ -57,33 +57,41 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 const PACKAGE = "example/plugin"
 const PLUGIN_FILES = [
-  { name: "example-plugin-0.0.9-beta.tgz", role: "tarball" as const },
+  { name: "example-plugin-0.0.9.tgz", role: "tarball" as const },
   { name: "conformance.json", role: "conformance" as const },
   { name: "coverage.json", role: "coverage" as const },
   { name: "evaluation.json", role: "evaluation" as const },
 ]
 
-test("the beta grammar accepts exactly beta-v0.0.N and 0.0.N-beta", () => {
+test("the plain release grammar accepts exactly vX.Y.Z and X.Y.Z with no prerelease suffixes", () => {
+  assert.ok(RELEASE_TAG_PATTERN instanceof RegExp)
+  assert.ok(RELEASE_VERSION_PATTERN instanceof RegExp)
+  assert.ok(COMMIT_OID_PATTERN instanceof RegExp)
+  assert.ok(SHA256_PATTERN instanceof RegExp)
   for (const patch of ["0", "1", "9", "10", "42", "12345678901234567890"]) {
-    assert.equal(isBetaTag(`beta-v0.0.${patch}`), true)
-    assert.equal(isBetaVersion(`0.0.${patch}-beta`), true)
-    assert.deepEqual(parseBetaTag(`beta-v0.0.${patch}`), { tag: `beta-v0.0.${patch}`, version: `0.0.${patch}-beta`, patch })
-    assert.equal(betaTagOf(`0.0.${patch}-beta`), `beta-v0.0.${patch}`)
-    assert.equal(betaVersionOf(`beta-v0.0.${patch}`), `0.0.${patch}-beta`)
-    assert.equal(betaPatchOf(`beta-v0.0.${patch}`), patch)
+    assert.equal(isReleaseTag(`v0.0.${patch}`), true)
+    assert.equal(isReleaseVersion(`0.0.${patch}`), true)
+    assert.deepEqual(parseReleaseTag(`v0.0.${patch}`), { tag: `v0.0.${patch}`, version: `0.0.${patch}`, major: "0", minor: "0", patch })
+    assert.deepEqual(parseReleaseVersion(`0.0.${patch}`), { tag: `v0.0.${patch}`, version: `0.0.${patch}`, major: "0", minor: "0", patch })
+    assert.equal(releaseTagOf(`0.0.${patch}`), `v0.0.${patch}`)
+    assert.equal(releaseVersionOf(`v0.0.${patch}`), `0.0.${patch}`)
+    assert.equal(releasePatchOf(`v0.0.${patch}`), patch)
   }
-  for (const bad of ["beta-v0.0.00", "beta-v0.0.01", "v0.0.0-beta", "0.0.0", "0.0.01-beta", "beta-v0.1.0", "beta-v0.0.١", " beta-v0.0.0", "beta-v0.0.0 "]) {
-    assert.equal(isBetaTag(bad), false, bad)
-    assert.equal(isBetaVersion(bad), false, bad)
+  assert.equal(isReleaseTag("v0.8.3"), true)
+  assert.equal(isReleaseVersion("0.1.8"), true)
+  for (const bad of ["v0.0.00", "v0.0.01", "v0.0.0-beta", "v0.0.0-beta.1", "beta-v0.0.0", "0.0.0-beta", "0.0.01", "v0.0.١", " v0.0.0", "v0.0.0 "]) {
+    assert.equal(isReleaseTag(bad), false, bad)
+    assert.equal(isReleaseVersion(bad), false, bad)
   }
-  assert.ok(compareBetaTags("beta-v0.0.9", "beta-v0.0.10") < 0)
-  assert.ok(compareBetaTags("beta-v0.0.12345678901234567890", "beta-v0.0.12345678901234567891") < 0)
-  assert.ok(checkBetaPair("beta-v0.0.00", "0.0.0-beta").some((problem) => problem.includes("leading zero")))
-  assert.ok(checkBetaPair("beta-v0.0.9", "0.0.10-beta").some((problem) => problem.includes("names patch 9")))
+  assert.ok(compareReleaseTags("v0.0.9", "v0.0.10") < 0)
+  assert.ok(compareReleaseTags("v0.0.10", "v0.1.0") < 0)
+  assert.ok(compareReleaseTags("v0.0.12345678901234567890", "v0.0.12345678901234567891") < 0)
+  assert.ok(checkReleasePair("v0.0.00", "0.0.0").some((problem) => problem.includes("leading zero")))
+  assert.ok(checkReleasePair("v0.0.9", "0.0.10").some((problem) => problem.includes("names version 0.0.9")))
 })
 
 test("safe names and digests match the canonical patterns", () => {
-  for (const name of ["plugin-contract-0.0.0-beta.tgz", "SHA256SUMS", "SHA256SUMS.minisig", "a+b_c.d-1.tgz"]) assert.equal(isSafeReleaseName(name), true, name)
+  for (const name of ["plugin-contract-0.8.3.tgz", "SHA256SUMS", "SHA256SUMS.minisig", "a+b_c.d-1.tgz"]) assert.equal(isSafeReleaseName(name), true, name)
   for (const name of ["", ".", "..", "./a", "../a", "a/b", "a\\b", ".env", "a b", "a@b", undefined, null, 5]) assert.equal(isSafeReleaseName(name), false, String(name))
   assert.equal(sha256Hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
   assert.equal(sha256Hex(Buffer.from("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
@@ -115,14 +123,14 @@ test("canonical staged dependency rejects the old provisional shape and validate
   try {
     const stage = join(local.dir, "stage")
     mkdirSync(stage)
-    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "beta-v0.0.9", version: "0.0.9-beta", commit: "e".repeat(40), files: PLUGIN_FILES })
+    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "v0.0.9", version: "0.0.9", commit: "e".repeat(40), files: PLUGIN_FILES })
     assert.deepEqual(checkStagedDependency(staged.lock), [])
     assert.deepEqual(checkReleaseManifest(staged.manifest), [])
     assert.deepEqual(verifyStagedDirectory(staged.lock, stage), [])
     assert.deepEqual(stagedLockFromDirectory(stage), staged.lock)
-    assert.ok(checkStagedDependency({ schemaVersion: 1, repository: PACKAGE, tag: "beta-v0.0.9", version: "0.0.9-beta", commit: "e".repeat(40), manifest: staged.files.find((file) => file.name === "release.json"), assets: staged.files }).some((problem) => problem.includes("unknown field")))
+    assert.ok(checkStagedDependency({ schemaVersion: 1, repository: PACKAGE, tag: "v0.0.9", version: "0.0.9", commit: "e".repeat(40), manifest: staged.files.find((file) => file.name === "release.json"), assets: staged.files }).some((problem) => problem.includes("unknown field")))
     assert.ok(checkStagedDependency({ ...staged.lock, schema: "staged-dependency.v2" }).some((problem) => problem.includes("staged-dependency.v1")))
-    assert.ok(checkStagedDependency({ ...staged.lock, schema: "staged-dependency.v1", version: "0.0.10-beta" }).some((problem) => problem.includes("names patch 9")))
+    assert.ok(checkStagedDependency({ ...staged.lock, schema: "staged-dependency.v1", version: "0.0.10" }).some((problem) => problem.includes("names version 0.0.9")))
     assert.ok(checkStagedDependency({ ...staged.lock, release_manifest_sha256: "0".repeat(64) }).some((problem) => problem.includes("does not match the release.json")))
     assert.ok(checkStagedDependency({ ...staged.lock, assets: staged.lock.assets.filter((file) => file.name !== "SHA256SUMS") }).some((problem) => problem.includes("missing required asset 'SHA256SUMS'")))
     assert.ok(checkStagedDependency({ ...staged.lock, assets: [...staged.lock.assets, { name: "receipt.json", bytes: 1, sha256: "a".repeat(64) }] }).some((problem) => problem.includes("post-seal")))
@@ -136,7 +144,7 @@ test("staged directory verification enforces canonical bytes, exact files, sums 
   try {
     const stage = join(local.dir, "stage")
     mkdirSync(stage)
-    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "beta-v0.0.9", version: "0.0.9-beta", commit: "e".repeat(40), files: PLUGIN_FILES })
+    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "v0.0.9", version: "0.0.9", commit: "e".repeat(40), files: PLUGIN_FILES })
     // A pretty-printed release.json has the same JSON value but not the canonical bytes.
     writeFileSync(join(stage, "release.json"), `${JSON.stringify(staged.manifest, null, 2)}\n`)
     assert.ok(verifyStagedDirectory(staged.lock, stage).some((problem) => problem.includes("canonical")))
@@ -164,7 +172,7 @@ test("release, bundle, receipt and dependency-receipt checks enforce full identi
   try {
     const stage = join(local.dir, "stage")
     mkdirSync(stage)
-    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "beta-v0.0.9", version: "0.0.9-beta", commit: "e".repeat(40), files: PLUGIN_FILES })
+    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "v0.0.9", version: "0.0.9", commit: "e".repeat(40), files: PLUGIN_FILES })
     const bundle = syntheticBundle(staged)
     const receipt = syntheticReceipt(staged, { tagObject: "f".repeat(40) })
     assert.deepEqual(checkBundle(bundle, { asOf: "2026-12-22" }), [])
@@ -179,8 +187,9 @@ test("release, bundle, receipt and dependency-receipt checks enforce full identi
     assert.ok(checkReceipt({ ...receipt, state: "quarantined" }, {}).length === 0)
     assert.ok(checkVerifiedReceipt({ ...receipt, state: "quarantined" }).some((problem) => problem.includes("only a verified")))
     assert.ok(checkVerifiedReceipt({ ...receipt, state: "retracted" }).some((problem) => problem.includes("only a verified")))
-    assert.ok(checkReceipt({ ...receipt, release: { ...receipt.release, draft: true, latest: true } }).some((problem) => problem.includes("release.draft")))
-    assert.ok(checkReceipt({ ...receipt, release: { ...receipt.release, latest: true } }).some((problem) => problem.includes("release.latest")))
+    assert.ok(checkReceipt({ ...receipt, release: { ...receipt.release, draft: true } }).some((problem) => problem.includes("release.draft")))
+    assert.ok(checkReceipt({ ...receipt, release: { ...receipt.release, prerelease: true } }).some((problem) => problem.includes("release.prerelease")))
+    assert.deepEqual(checkReceipt({ ...receipt, release: { ...receipt.release, latest: true } }), [])
     assert.ok(checkReceipt({ ...receipt, assets: receipt.assets.map((asset, index) => (index === 0 ? { ...asset, id: receipt.assets[1]!.id } : asset)) }).some((problem) => problem.includes("duplicate release asset id")))
     assert.ok(checkReceipt({ ...receipt, manifest_sha256: "0".repeat(64) }).some((problem) => problem.includes("does not match the release.json")))
     assert.ok(checkDependencyReceipts([staged.lock], []).some((problem) => problem.includes("missing publication receipt")))
@@ -316,7 +325,7 @@ test("checkStagedFiles compares SHA256SUMS text bytes with the lock digest", () 
   try {
     const stage = join(local.dir, "stage")
     mkdirSync(stage)
-    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "beta-v0.0.9", version: "0.0.9-beta", commit: "e".repeat(40), files: PLUGIN_FILES })
+    const staged = writeSyntheticRelease(stage, { repository: PACKAGE, profile: "plugin", tag: "v0.0.9", version: "0.0.9", commit: "e".repeat(40), files: PLUGIN_FILES })
     const files = Object.fromEntries(staged.files.map((file) => [file.name, file]))
     const sums = readFileSync(join(stage, "SHA256SUMS"), "utf8")
     assert.deepEqual(checkStagedFiles(staged.lock, files, staged.manifest, sums), [])
@@ -331,9 +340,9 @@ test("checkStagedFiles compares SHA256SUMS text bytes with the lock digest", () 
 test("non-multiline JS patterns reject trailing newlines across the release readers", () => {
   // JavaScript's `$` without `m` matches only the end of input, so trailing newlines are rejected without Python's
   // extra end-of-input lookahead. These exported patterns and reader checks pin that behavior.
-  for (const pattern of [BETA_TAG_PATTERN, BETA_VERSION_PATTERN, COMMIT_OID_PATTERN, SHA256_PATTERN]) assert.equal(pattern.multiline, false)
-  assert.equal(BETA_TAG_PATTERN.test("beta-v0.0.0\n"), false)
-  assert.equal(BETA_VERSION_PATTERN.test("0.0.0-beta\n"), false)
+  for (const pattern of [RELEASE_TAG_PATTERN, RELEASE_VERSION_PATTERN, COMMIT_OID_PATTERN, SHA256_PATTERN]) assert.equal(pattern.multiline, false)
+  assert.equal(RELEASE_TAG_PATTERN.test("v0.0.0\n"), false)
+  assert.equal(RELEASE_VERSION_PATTERN.test("0.0.0\n"), false)
   assert.equal(COMMIT_OID_PATTERN.test(`${"a".repeat(40)}\n`), false)
   assert.equal(SHA256_PATTERN.test(`${"a".repeat(64)}\n`), false)
   assert.equal(isSafeReleaseName("plugin.tgz\n"), false)

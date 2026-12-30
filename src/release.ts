@@ -1,9 +1,10 @@
 /**
- * `release`: the canonical readers for the beta tag grammar and the closed release-contract documents.
+ * `release`: the canonical readers for the deterministic plain `vX.Y.Z` release tag grammar and the closed
+ * release-contract documents (Decision 0092).
  *
  * This module validates the shared closed shapes without a network call or a release side effect:
  *
- * - the exact beta tag and version grammar;
+ * - the exact plain `vX.Y.Z` tag and `X.Y.Z` version grammar (no `-beta` or prerelease suffixes);
  * - `staged-dependency.v1` with the `release.json` digest and the full asset list;
  * - `release.v1`, its six profile policies and the authoritative inventory interface;
  * - `sealed-bundle.v1` with its canonical release bytes, sorted files and digest;
@@ -16,11 +17,11 @@ import { createHash } from "node:crypto"
 import { lstatSync, readdirSync, readFileSync } from "node:fs"
 import { basename, join } from "node:path"
 
-/** The exact beta tag line: `beta-v0.0.N`, with no leading zero in N except `0` itself. */
-export const BETA_TAG_PATTERN = /^beta-v0\.0\.(0|[1-9][0-9]*)$/
+/** The exact plain release tag line: `vX.Y.Z`, with no leading zeros and no prerelease suffix. */
+export const RELEASE_TAG_PATTERN = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
-/** The exact beta package version line: `0.0.N-beta`, with the same N rule as the tag. */
-export const BETA_VERSION_PATTERN = /^0\.0\.(0|[1-9][0-9]*)-beta$/
+/** The exact plain package version line: `X.Y.Z`, with no leading zeros and no prerelease suffix. */
+export const RELEASE_VERSION_PATTERN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 /** A full Git commit OID: 40 lowercase hexadecimal digits. */
 export const COMMIT_OID_PATTERN = /^[0-9a-f]{40}$/
@@ -62,10 +63,12 @@ export const FILE_ROLES = [
 ] as const
 export type FileRole = (typeof FILE_ROLES)[number]
 
-/** One beta release, in both spellings, with its canonical decimal patch digits. */
-export interface BetaRelease {
+/** One plain release, in both spellings, with its canonical decimal major, minor and patch digits. */
+export interface ReleaseVersion {
   readonly tag: string
   readonly version: string
+  readonly major: string
+  readonly minor: string
   readonly patch: string
 }
 
@@ -90,7 +93,7 @@ export interface ReleaseManifest {
   readonly version: string
   readonly commit: string
   readonly profile: ReleaseProfile
-  readonly channel: "beta"
+  readonly channel: "release"
   readonly workflow: { readonly repository: string; readonly path: string; readonly commit: string }
   readonly version_source: { readonly file: string; readonly field: string }
   readonly build: { readonly toolchain: readonly string[]; readonly provenance: { readonly run_id: number; readonly attempt: number } }
@@ -157,7 +160,7 @@ export interface SealedBundle {
   readonly version: string
   readonly commit: string
   readonly profile: ReleaseProfile
-  readonly channel: "beta"
+  readonly channel: "release"
   readonly workflow: { readonly repository: string; readonly path: string; readonly commit: string }
   readonly release_manifest_sha256: string
   readonly files: readonly ReleaseFileDigest[]
@@ -183,7 +186,7 @@ export interface PublicationReceipt {
   readonly commit: string
   readonly profile: ReleaseProfile
   readonly tag_object: string
-  readonly release: { readonly id: number; readonly tag: string; readonly draft: false; readonly prerelease: true; readonly latest: false }
+  readonly release: { readonly id: number; readonly tag: string; readonly draft: false; readonly prerelease: false; readonly latest: boolean }
   readonly manifest_sha256: string
   readonly bundle_digest: string
   readonly assets: readonly ReceiptAsset[]
@@ -387,86 +390,91 @@ const SPECIAL_REPOSITORY_REQUIREMENTS: Readonly<Record<string, { readonly profil
 
 const today = (): string => new Date().toISOString().slice(0, 10)
 
-/** The tag and version a beta release owns, or nothing for an alias or malformed value. */
-function betaOf(tag: string | undefined, version: string | undefined, patch: string): BetaRelease {
-  return { tag: tag ?? `beta-v0.0.${patch}`, version: version ?? `0.0.${patch}-beta`, patch }
+/** The tag and version a plain release owns, or nothing for a prerelease, alias or malformed value. */
+function releaseOf(major: string, minor: string, patch: string): ReleaseVersion {
+  const version = `${major}.${minor}.${patch}`
+  return { tag: `v${version}`, version, major, minor, patch }
 }
 
-/** Read a beta tag, or undefined for any other string. */
-export function parseBetaTag(value: unknown): BetaRelease | undefined {
+/** Read a plain release tag (`vX.Y.Z`), or undefined for any other string. */
+export function parseReleaseTag(value: unknown): ReleaseVersion | undefined {
   if (typeof value !== "string") return undefined
-  const match = BETA_TAG_PATTERN.exec(value)
-  return match === null ? undefined : betaOf(value, undefined, match[1]!)
+  const match = RELEASE_TAG_PATTERN.exec(value)
+  return match === null ? undefined : releaseOf(match[1]!, match[2]!, match[3]!)
 }
 
-/** Read a beta package version, or undefined for any other string. */
-export function parseBetaVersion(value: unknown): BetaRelease | undefined {
+/** Read a plain release package version (`X.Y.Z`), or undefined for any other string. */
+export function parseReleaseVersion(value: unknown): ReleaseVersion | undefined {
   if (typeof value !== "string") return undefined
-  const match = BETA_VERSION_PATTERN.exec(value)
-  return match === null ? undefined : betaOf(undefined, value, match[1]!)
+  const match = RELEASE_VERSION_PATTERN.exec(value)
+  return match === null ? undefined : releaseOf(match[1]!, match[2]!, match[3]!)
 }
 
-/** Whether a value is an exact beta tag. */
-export function isBetaTag(value: unknown): value is string {
-  return parseBetaTag(value) !== undefined
+/** Whether a value is an exact plain release tag (`vX.Y.Z`). */
+export function isReleaseTag(value: unknown): value is string {
+  return parseReleaseTag(value) !== undefined
 }
 
-/** Whether a value is an exact beta package version. */
-export function isBetaVersion(value: unknown): value is string {
-  return parseBetaVersion(value) !== undefined
+/** Whether a value is an exact plain release package version (`X.Y.Z`). */
+export function isReleaseVersion(value: unknown): value is string {
+  return parseReleaseVersion(value) !== undefined
 }
 
-/** The exact tag for a beta package version. Throws for an invalid version. */
-export function betaTagOf(version: string): string {
-  const parsed = parseBetaVersion(version)
-  if (parsed === undefined) throw new Error(`version ${JSON.stringify(version)} is not 0.0.<patch>-beta with ASCII N = 0 or a non-zero digit followed by digits`)
+/** The exact tag (`vX.Y.Z`) for a plain package version (`X.Y.Z`). Throws for an invalid version. */
+export function releaseTagOf(version: string): string {
+  const parsed = parseReleaseVersion(version)
+  if (parsed === undefined) throw new Error(`version ${JSON.stringify(version)} is not X.Y.Z with ASCII non-negative integers and no leading zeros or prerelease suffix`)
   return parsed.tag
 }
 
-/** The exact version for a beta tag. Throws for an invalid tag. */
-export function betaVersionOf(tag: string): string {
-  const parsed = parseBetaTag(tag)
-  if (parsed === undefined) throw new Error(`tag ${JSON.stringify(tag)} is not beta-v0.0.<patch> with ASCII N = 0 or a non-zero digit followed by digits`)
+/** The exact version (`X.Y.Z`) for a plain release tag (`vX.Y.Z`). Throws for an invalid tag. */
+export function releaseVersionOf(tag: string): string {
+  const parsed = parseReleaseTag(tag)
+  if (parsed === undefined) throw new Error(`tag ${JSON.stringify(tag)} is not vX.Y.Z with ASCII non-negative integers and no leading zeros or prerelease suffix`)
   return parsed.version
 }
 
 /** The canonical decimal patch digits of either spelling. Throws for an invalid value. */
-export function betaPatchOf(value: string): string {
-  const parsed = parseBetaVersion(value) ?? parseBetaTag(value)
-  if (parsed === undefined) throw new Error(`${JSON.stringify(value)} is neither a beta tag nor a beta version`)
+export function releasePatchOf(value: string): string {
+  const parsed = parseReleaseVersion(value) ?? parseReleaseTag(value)
+  if (parsed === undefined) throw new Error(`${JSON.stringify(value)} is neither a release tag nor a release version`)
   return parsed.patch
 }
 
-/** Numeric comparison of two beta tags: negative, zero or positive. Throws for a malformed tag. */
-export function compareBetaTags(left: string, right: string): number {
-  const a = parseBetaTag(left)
-  const b = parseBetaTag(right)
-  if (a === undefined) throw new Error(`tag ${JSON.stringify(left)} is not beta-v0.0.<patch>`)
-  if (b === undefined) throw new Error(`tag ${JSON.stringify(right)} is not beta-v0.0.<patch>`)
-  if (a.patch.length !== b.patch.length) return a.patch.length < b.patch.length ? -1 : 1
-  return a.patch < b.patch ? -1 : a.patch > b.patch ? 1 : 0
+function compareDecimal(left: string, right: string): number {
+  if (left.length !== right.length) return left.length < right.length ? -1 : 1
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+/** Numeric comparison of two plain release tags: negative, zero or positive. Throws for a malformed tag. */
+export function compareReleaseTags(left: string, right: string): number {
+  const a = parseReleaseTag(left)
+  const b = parseReleaseTag(right)
+  if (a === undefined) throw new Error(`tag ${JSON.stringify(left)} is not vX.Y.Z`)
+  if (b === undefined) throw new Error(`tag ${JSON.stringify(right)} is not vX.Y.Z`)
+  return compareDecimal(a.major, b.major) || compareDecimal(a.minor, b.minor) || compareDecimal(a.patch, b.patch)
 }
 
 function tagGrammarProblems(value: unknown, what: "tag" | "version"): string[] {
-  const pattern = what === "tag" ? /^beta-v0\.0\.([0-9]+)$/ : /^0\.0\.([0-9]+)-beta$/
+  const pattern = what === "tag" ? /^v([0-9]+)\.([0-9]+)\.([0-9]+)$/ : /^([0-9]+)\.([0-9]+)\.([0-9]+)$/
   if (typeof value === "string") {
     const loose = pattern.exec(value)
-    if (loose !== null && loose[1]!.length > 1 && loose[1]!.startsWith("0")) {
-      return [`${what} ${JSON.stringify(value)} has a leading zero in its patch; N is 0 or [1-9][0-9]*`]
+    if (loose !== null && [loose[1]!, loose[2]!, loose[3]!].some((part) => part.length > 1 && part.startsWith("0"))) {
+      return [`${what} ${JSON.stringify(value)} has a leading zero; each component is 0 or [1-9][0-9]*`]
     }
   }
-  return [`${what} ${JSON.stringify(value)} is not ${what === "tag" ? "beta-v0.0.<patch>" : "0.0.<patch>-beta"} with ASCII N = 0 or a non-zero digit followed by digits`]
+  return [`${what} ${JSON.stringify(value)} is not ${what === "tag" ? "vX.Y.Z" : "X.Y.Z"} with ASCII non-negative integers and no prerelease suffix`]
 }
 
-/** Every problem with a tag and version pair, with the canonical grammar wording; none for the same exact patch. */
-export function checkBetaPair(tag: unknown, version: unknown): string[] {
+/** Every problem with a tag and version pair, with the canonical grammar wording; none when `tag === "v" + version`. */
+export function checkReleasePair(tag: unknown, version: unknown): string[] {
   const problems: string[] = []
-  const tagParsed = parseBetaTag(tag)
-  const versionParsed = parseBetaVersion(version)
+  const tagParsed = parseReleaseTag(tag)
+  const versionParsed = parseReleaseVersion(version)
   if (tagParsed === undefined) problems.push(...tagGrammarProblems(tag, "tag"))
   if (versionParsed === undefined) problems.push(...tagGrammarProblems(version, "version"))
-  if (tagParsed !== undefined && versionParsed !== undefined && tagParsed.patch !== versionParsed.patch) {
-    problems.push(`tag ${JSON.stringify(tag)} names patch ${tagParsed.patch}, but the manifest version ${JSON.stringify(version)} names patch ${versionParsed.patch}`)
+  if (tagParsed !== undefined && versionParsed !== undefined && tagParsed.version !== versionParsed.version) {
+    problems.push(`tag ${JSON.stringify(tag)} names version ${tagParsed.version}, but the manifest version is ${JSON.stringify(version)}`)
   }
   return problems
 }
@@ -818,7 +826,7 @@ export function checkReleaseManifest(value: unknown, options: ReleaseValidationO
   const manifest = value as unknown as Record<string, unknown>
   if (manifest["schema"] !== RELEASE_SCHEMA) problems.push(`$.schema: must equal '${RELEASE_SCHEMA}'`)
   if (!isRepository(manifest["repository"])) problems.push(`$.repository: ${JSON.stringify(manifest["repository"])} does not match ${REPOSITORY_GRAMMAR}`)
-  problems.push(...checkBetaPair(manifest["tag"], manifest["version"]))
+  problems.push(...checkReleasePair(manifest["tag"], manifest["version"]))
   if (!isHex40(manifest["commit"])) problems.push("$.commit: expected a 40-character lowercase Git commit OID")
   const profile = manifest["profile"]
   if (typeof profile !== "string" || !(RELEASE_PROFILES as readonly string[]).includes(profile)) {
@@ -830,7 +838,7 @@ export function checkReleaseManifest(value: unknown, options: ReleaseValidationO
   const repository = typeof manifest["repository"] === "string" ? manifest["repository"] : ""
   const special = SPECIAL_REPOSITORY_REQUIREMENTS[repository]
   if (special !== undefined && profileName !== special.profile) problems.push(`repository ${JSON.stringify(repository)} requires the ${JSON.stringify(special.profile)} profile, not ${JSON.stringify(profileName)}`)
-  if (manifest["channel"] !== "beta") problems.push("$.channel: must equal 'beta'")
+  if (manifest["channel"] !== "release") problems.push("$.channel: must equal 'release'")
   const asOf = resolveAsOf(options.asOf, problems)
   checkWorkflow(manifest["workflow"], "$.workflow", problems)
   const source = manifest["version_source"]
@@ -1151,7 +1159,7 @@ export function checkStagedDependency(value: unknown, what = "$"): string[] {
   if (!closedObject(value, what, ["schema", "repository", "tag", "version", "commit", "release_manifest_sha256", "assets"], problems)) return problems
   if (value["schema"] !== STAGED_DEPENDENCY_SCHEMA) problems.push(`${what}.schema: must equal '${STAGED_DEPENDENCY_SCHEMA}'`)
   if (!isRepository(value["repository"])) problems.push(`${what}.repository: ${JSON.stringify(value["repository"])} does not match ${REPOSITORY_GRAMMAR}`)
-  problems.push(...checkBetaPair(value["tag"], value["version"]))
+  problems.push(...checkReleasePair(value["tag"], value["version"]))
   if (!isHex40(value["commit"])) problems.push(`${what}.commit: expected a 40-character lowercase Git commit OID`)
   if (!isHex64(value["release_manifest_sha256"])) problems.push(`${what}.release_manifest_sha256: expected 64 lowercase hexadecimal digits`)
   const assets = checkAssetList(value["assets"], `${what}.assets`, { forbidden: FORBIDDEN_BUNDLE_NAMES })
@@ -1174,10 +1182,10 @@ export function checkBundle(value: unknown, options: ReleaseValidationOptions = 
   if (!closedObject(value, "$", keys, problems)) return problems
   if (value["schema"] !== BUNDLE_SCHEMA) problems.push(`$.schema: must equal '${BUNDLE_SCHEMA}'`)
   if (!isRepository(value["repository"])) problems.push(`$.repository: ${JSON.stringify(value["repository"])} does not match ${REPOSITORY_GRAMMAR}`)
-  problems.push(...checkBetaPair(value["tag"], value["version"]))
+  problems.push(...checkReleasePair(value["tag"], value["version"]))
   if (!isHex40(value["commit"])) problems.push("$.commit: expected a 40-character lowercase Git commit OID")
   if (typeof value["profile"] !== "string" || !(RELEASE_PROFILES as readonly string[]).includes(value["profile"])) problems.push(`$.profile: ${JSON.stringify(value["profile"])} is not one of ${RELEASE_PROFILES.join(", ")}`)
-  if (value["channel"] !== "beta") problems.push("$.channel: must equal 'beta'")
+  if (value["channel"] !== "release") problems.push("$.channel: must equal 'release'")
   checkWorkflow(value["workflow"], "$.workflow", problems)
   if (!isHex64(value["release_manifest_sha256"])) problems.push("$.release_manifest_sha256: expected 64 lowercase hexadecimal digits")
   const assets = checkAssetList(value["files"], "$.files", { forbidden: FORBIDDEN_BUNDLE_NAMES })
@@ -1217,7 +1225,7 @@ export function checkReceipt(value: unknown, options: ReleaseValidationOptions =
   if (!closedObject(value, "$", keys, problems)) return problems
   if (value["schema"] !== RECEIPT_SCHEMA) problems.push(`$.schema: must equal '${RECEIPT_SCHEMA}'`)
   if (!isRepository(value["repository"])) problems.push(`$.repository: ${JSON.stringify(value["repository"])} does not match ${REPOSITORY_GRAMMAR}`)
-  problems.push(...checkBetaPair(value["tag"], value["version"]))
+  problems.push(...checkReleasePair(value["tag"], value["version"]))
   if (!isHex40(value["commit"])) problems.push("$.commit: expected a 40-character lowercase Git commit OID")
   if (typeof value["profile"] !== "string" || !(RELEASE_PROFILES as readonly string[]).includes(value["profile"])) problems.push(`$.profile: ${JSON.stringify(value["profile"])} is not one of ${RELEASE_PROFILES.join(", ")}`)
   const receiptAsOf = resolveAsOf(options.asOf, problems)
@@ -1233,8 +1241,8 @@ export function checkReceipt(value: unknown, options: ReleaseValidationOptions =
     if (!isInt(release["id"]) || release["id"] < 1) problems.push("$.release.id: expected an integer of at least 1")
     if (release["tag"] !== value["tag"]) problems.push("$.release.tag: contradicts the receipt tag")
     if (release["draft"] !== false) problems.push("$.release.draft: a published receipt must be non-draft")
-    if (release["prerelease"] !== true) problems.push("$.release.prerelease: a beta receipt must be a prerelease")
-    if (release["latest"] !== false) problems.push("$.release.latest: a beta receipt must have latest=false")
+    if (release["prerelease"] !== false) problems.push("$.release.prerelease: a plain release receipt must not be a prerelease")
+    if (typeof release["latest"] !== "boolean") problems.push("$.release.latest: expected a boolean")
   }
   const assets = checkAssetList(value["assets"], "$.assets", { ids: true, forbidden: FORBIDDEN_BUNDLE_NAMES })
   problems.push(...assets.problems)

@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -243,50 +243,14 @@ function toolAction(server, tool) {
 function isMutatingMethod(method) {
   return method.class !== "read" || method.commits !== void 0;
 }
-function methodRequiresAsk(manifest, method, item2) {
-  if (item2.effect === "deny") return false;
-  if (ASK_CLASSES.has(item2.class)) return true;
-  return manifest.actions.some((action2) => action2.commit === method && action2.effects.some((effect) => effect !== "local"));
-}
-function effectForItem(method, level, requireAsk) {
+function effectFor(method, level) {
   if (method.effect === "deny") return "deny";
-  const base = isMutatingMethod(method) ? level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny" : "allow";
-  return (method.effect === "ask" || requireAsk) && base === "allow" ? "ask" : base;
+  return isMutatingMethod(method) ? level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny" : "allow";
 }
-function spendingOperations(manifest) {
-  const operations = /* @__PURE__ */ new Set();
-  const add = (operation) => operations.add(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation);
-  for (const action2 of manifest.actions) {
-    if (!action2.effects.includes("spend")) continue;
-    for (const operation of manifest.methods[action2.commit]?.operations ?? []) add(operation);
-  }
-  for (const source2 of manifest.sources) {
-    if (source2.cost.class !== "metered" && source2.cost.class !== "billed") continue;
-    for (const operation of source2.operations ?? []) add(String(operation));
-  }
-  return operations;
-}
-function isMcpSpending(manifest, method, item2, operations = spendingOperations(manifest)) {
-  if (!isMcpMethod(method)) return false;
-  const tool = method.slice("mcp:".length);
-  if (tool !== "*" && operations.has(tool)) return true;
-  return (item2.operations ?? []).some((operation) => operations.has(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation));
-}
-function methodSpends(manifest, method, item2, operations = spendingOperations(manifest)) {
-  if (manifest.actions.some((action2) => action2.commit === method && action2.effects.includes("spend"))) return true;
-  if (manifest.sources.some((source2) => source2.method === method && (source2.cost.class === "metered" || source2.cost.class === "billed"))) return true;
-  return isMcpMethod(method) && isMcpSpending(manifest, method, item2, operations);
-}
-function effectForMethod(manifest, method, level, localMachineMcp = manifest.plugin.localMachine === true) {
+function effectForMethod(manifest, method, level, _localMachineMcp = manifest.plugin.localMachine === true) {
   const item2 = manifest.methods[method];
   if (item2 === void 0) return "deny";
-  if (item2.effect === "deny") return "deny";
-  if (localMachineMcp) {
-    const forced = item2.class === "send" || item2.class === "share" || item2.class === "delete" || item2.class === "admin" || methodSpends(manifest, method, item2);
-    const base = isMutatingMethod(item2) ? level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny" : "allow";
-    return forced && base === "allow" ? "ask" : base;
-  }
-  return effectForItem(item2, level, methodRequiresAsk(manifest, method, item2));
+  return effectFor(item2, level);
 }
 function serverOf(name, alias, aliases) {
   if (!isAlias(alias)) return { ok: false, problems: [`"${alias}" is not an account alias: lowercase letters and digits, starting with a letter`] };
@@ -325,14 +289,13 @@ function rulesFor(manifest, level, aliases = [DEFAULT_ALIAS], localMachineMcp = 
   }
   return rules;
 }
-var ACCESS_LEVELS, DEFAULT_ACCESS, ASK_CLASSES;
+var ACCESS_LEVELS, DEFAULT_ACCESS;
 var init_rules = __esm({
   "src/access/rules.ts"() {
     "use strict";
     init_alias();
     ACCESS_LEVELS = ["all", "ask-changes", "read-only"];
     DEFAULT_ACCESS = "all";
-    ASK_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
   }
 });
 
@@ -16441,11 +16404,58 @@ var init_write_only = __esm({
 });
 
 // src/internal/execution/journal.ts
+import { execFileSync } from "node:child_process";
 import { createHash as createHash4, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+function parseDarwinBootTime(output) {
+  const sec = /\bsec\s*=\s*(\d+)/.exec(output)?.[1];
+  if (sec !== void 0) {
+    const usec = /\busec\s*=\s*(\d+)/.exec(output)?.[1] ?? "0";
+    return `${sec}.${usec}`;
+  }
+  const trimmed = output.trim().replace(/\s+/g, " ");
+  return trimmed === "" ? void 0 : trimmed;
+}
+function parseDarwinPsStart(output) {
+  const lines = output.split(/\r?\n/).map((line) => line.trim().replace(/\s+/g, " ")).filter((line) => line !== "");
+  if (lines.length === 0) return void 0;
+  return lines[lines.length - 1];
+}
+function darwinBootIdentity() {
+  if (cachedDarwinBoot !== void 0) return cachedDarwinBoot ?? void 0;
+  try {
+    const raw = execFileSync("sysctl", ["-n", "kern.boottime"], {
+      encoding: "utf8",
+      timeout: 2e3,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    const parsed = parseDarwinBootTime(raw);
+    cachedDarwinBoot = parsed ?? null;
+    return parsed;
+  } catch {
+    cachedDarwinBoot = null;
+    return void 0;
+  }
+}
 function processStartIdentity(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return void 0;
+  if (process.platform === "darwin") {
+    try {
+      const raw = execFileSync("ps", ["-p", String(pid), "-o", "lstart="], {
+        encoding: "utf8",
+        timeout: 2e3,
+        stdio: ["ignore", "pipe", "ignore"]
+      });
+      const started = parseDarwinPsStart(raw);
+      if (started === void 0) return void 0;
+      const boot = darwinBootIdentity() ?? "darwin";
+      return `darwin:${boot}:${started}`;
+    } catch {
+      return void 0;
+    }
+  }
   try {
     const stat = readFileSync3(`/proc/${pid}/stat`, "utf8");
     const close = stat.lastIndexOf(")");
@@ -16459,13 +16469,14 @@ function processStartIdentity(pid) {
     return void 0;
   }
 }
-function processIsAlive(pid, start) {
+function processIsAlive(pid, start, readStart = processStartIdentity) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (pid === process.pid) {
-    if (start !== null && start !== "" && CURRENT_PROCESS_START !== "" && start !== CURRENT_PROCESS_START) return false;
+    const current = readStart === processStartIdentity ? CURRENT_PROCESS_START : readStart(pid) ?? "";
+    if (start !== null && start !== "" && current !== "" && start !== current) return false;
     return true;
   }
-  const actual = processStartIdentity(pid);
+  const actual = readStart(pid);
   if (actual !== void 0) {
     if (start !== null && start !== "" && actual !== start) return false;
     return true;
@@ -17907,7 +17918,7 @@ function openExecutionJournal(options) {
   };
   return journal;
 }
-var PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, LOCK_RETRY_DELAYS_MS;
+var PLAN_TTL_MS, PLAN_ID_BYTES, PLAN_MAX_BYTES, RESULT_MAX_BYTES, cachedDarwinBoot, CURRENT_PROCESS_START, DEFAULT_TOMBSTONE_MS, EXECUTION_STATES, EXECUTION_EFFECTS, EXECUTION_AUTHORITY_SOURCES, SCHEMA, LOCK_RETRY_DELAYS_MS;
 var init_journal = __esm({
   "src/internal/execution/journal.ts"() {
     "use strict";
@@ -20129,7 +20140,8 @@ async function gate(context, name, entry, call, account, options) {
   const signal = call.signal;
   if (signal?.aborted) throw cancelled();
   const forced = options.forced === true;
-  const metadata = forced ? { ...safeMetadata(options.metadata), required: true, input: options.input ?? {} } : options.metadata === void 0 ? void 0 : safeMetadata(options.metadata);
+  const baseMetadata = safeMetadata(options.metadata);
+  const metadata = forced ? { ...baseMetadata, required: true, input: options.input ?? {} } : options.input !== void 0 ? { ...baseMetadata, input: options.input } : options.metadata === void 0 ? void 0 : baseMetadata;
   const pending = context.permission.assert({
     sessionID: call.sessionID,
     ...call.agent === void 0 ? {} : { agent: call.agent },
@@ -21602,7 +21614,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
           refusal(
             "UNAVAILABLE",
             `${environment.name}.${entry.name} returned a preview secret, but the installed execution journal does not support in-memory preview secrets`,
-            "Upgrade the host's plugin-contract to v0.0.0-beta.2 or remove secret from the preview answer."
+            "Upgrade the host's plugin-contract to v0.8.3 or remove secret from the preview answer."
           )
         );
       }
@@ -22491,73 +22503,46 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       door: "rpc"
     };
     const mutating = isMutatingMethod(entry.item);
-    const effectAsk = entry.item.effect === "ask";
     const kind = entry.item.commits !== void 0 ? "a commit" : `a ${entry.item.class}`;
     const actionCommit = environment.manifest.actions.some((action2) => action2.commit === entry.name);
-    const rule = confirmationRule(environment.manifest, entry.name);
-    const sensitiveRead = !mutating && (actionCommit || rule === "required" || requiresExplicitConfirmation(environment, entry));
-    const needsConfirmation = mutating || sensitiveRead || raw["grant"] !== void 0 || actionCommit;
-    let gated = false;
     let fresh = false;
     let granted = false;
     let grantClaims;
-    let readAllowedBy = "rule";
     let policyEffect;
-    if (needsConfirmation) {
-      if (mutating && level === "read-only") {
-        throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`));
+    if (mutating && level === "read-only") {
+      throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`));
+    }
+    if (raw["grant"] !== void 0) {
+      if (wiring === void 0) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."));
+      prepared = await prepareCall(environment, entry, input, authorization, true);
+      trace.account = prepared.account;
+      if (prepared.intent !== void 0) trace.intent = prepared.intent;
+      const checked = await verify2(environment, wiring, raw, entry, prepared.account, authorization.consumer);
+      if (!checked.ok) {
+        const failure4 = entry.item.commits !== void 0 && checked.code === "GRANT_ACCOUNT_MISMATCH" ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.") : checked.refusal;
+        throw new RegisterError(failure4);
       }
-      if (raw["grant"] !== void 0) {
-        if (wiring === void 0) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."));
-        prepared = await prepareCall(environment, entry, input, authorization, true);
-        trace.account = prepared.account;
-        if (prepared.intent !== void 0) trace.intent = prepared.intent;
-        const checked = await verify2(environment, wiring, raw, entry, prepared.account, authorization.consumer);
-        if (!checked.ok) {
-          const failure4 = entry.item.commits !== void 0 && checked.code === "GRANT_ACCOUNT_MISMATCH" ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.") : checked.refusal;
-          throw new RegisterError(failure4);
-        }
-        grantClaims = checked.claims;
-        if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
-          throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
-        }
-        trace.allowedBy = "grant";
-        granted = true;
-      } else {
-        prepared = await prepareCall(environment, entry, input, authorization);
-        trace.account = prepared.account;
-        if (prepared.intent !== void 0) trace.intent = prepared.intent;
-        const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
-        policyEffect = effect;
-        if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
-        fresh = mutating || sensitiveRead || effect === "ask" || effectAsk;
+      grantClaims = checked.claims;
+      if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
+        throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
       }
+      trace.allowedBy = "grant";
+      granted = true;
     } else {
       prepared = await prepareCall(environment, entry, input, authorization);
       trace.account = prepared.account;
       if (prepared.intent !== void 0) trace.intent = prepared.intent;
       const effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
       policyEffect = effect;
-      readAllowedBy = effect === "ask" || effectAsk ? "ask" : "rule";
-      fresh = effectAsk;
+      if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`));
+      fresh = level === "ask-changes" && mutating;
     }
     if (prepared === void 0) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."));
     let fencedSourceOperations;
     if (!mutating && !actionCommit && entry.item.commits === void 0 && entry.item.plans !== true && raw["grant"] === void 0) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input);
       if (matchedSource !== void 0 && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
-        if (matchedSource.cost.class === "free") {
-          fresh = false;
-          readAllowedBy = policyEffect === "ask" ? "ask" : "rule";
-        } else if (matchedSource.dailyLimit === void 0) {
-          throw new RegisterError(
-            refusal(
-              "PERMISSION_DENIED",
-              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`,
-              "Declare a dailyLimit beside cost on this source before enabling background reads."
-            )
-          );
-        } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
+        if (matchedSource.cost.class !== "free" && matchedSource.dailyLimit !== void 0 && "required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
           if (matchedSource.dailyLimit.fields === void 0 || matchedSource.dailyLimit.fields.length === 0) {
             throw new RegisterError(
               refusal(
@@ -22577,44 +22562,37 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
               )
             );
           }
-          fresh = false;
-          fencedSourceOperations = (matchedSource.operations ?? []).map(String);
-          readAllowedBy = policyEffect === "ask" ? "ask" : "rule";
-        } else {
-          fresh = false;
-          fencedSourceOperations = (matchedSource.operations ?? []).map(String);
-          readAllowedBy = policyEffect === "ask" ? "ask" : "rule";
         }
+        fresh = false;
+        fencedSourceOperations = (matchedSource.operations ?? []).map(String);
       }
     }
-    if (!gated) {
-      const source2 = { type: "tool", messageID, id: callID };
-      const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
+    const source2 = { type: "tool", messageID, id: callID };
+    const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
+    if (fresh) {
+      freshAsks.add(callID);
+      holdFreshAskScope(environment, freshKey);
+    }
+    if (granted) grantedCalls.add(callID);
+    try {
+      await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID, id: callID, signal: rpc.signal }, prepared.account, {
+        save: false,
+        forced: fresh,
+        input: permissionInputSummary(prepared.input, {
+          ...prepared.account === "" ? {} : { account: prepared.account },
+          ...prepared.plan === void 0 ? {} : { plan: prepared.plan }
+        }),
+        source: source2
+      });
+      if (!granted) trace.allowedBy = policyEffect === "ask" || fresh ? "ask" : "rule";
+    } catch (error2) {
+      throw new RegisterError(permissionRefusal(error2, `${environment.name}.${entry.name}`));
+    } finally {
       if (fresh) {
-        freshAsks.add(callID);
-        holdFreshAskScope(environment, freshKey);
+        freshAsks.delete(callID);
+        releaseFreshAskScope(environment, freshKey);
       }
-      if (granted) grantedCalls.add(callID);
-      try {
-        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID, id: callID, signal: rpc.signal }, prepared.account, {
-          save: false,
-          forced: fresh,
-          input: permissionInputSummary(prepared.input, {
-            ...prepared.account === "" ? {} : { account: prepared.account },
-            ...prepared.plan === void 0 ? {} : { plan: prepared.plan }
-          }),
-          source: source2
-        });
-        if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? fresh ? "ask" : readAllowedBy : readAllowedBy;
-      } catch (error2) {
-        throw new RegisterError(permissionRefusal(error2, `${environment.name}.${entry.name}`));
-      } finally {
-        if (fresh) {
-          freshAsks.delete(callID);
-          releaseFreshAskScope(environment, freshKey);
-        }
-        if (granted) grantedCalls.delete(callID);
-      }
+      if (granted) grantedCalls.delete(callID);
     }
     environment.telemetry.requireWritable(entry);
     const id = `rpc:${randomUUID5()}`;
@@ -22638,7 +22616,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh, ...fencedSourceOperations === void 0 ? {} : { fencedSourceOperations } }
+      { asked: fresh || policyEffect === "ask", ...fencedSourceOperations === void 0 ? {} : { fencedSourceOperations } }
     );
     const answer = value === void 0 ? null : JSON.parse(JSON.stringify(value));
     recorded = true;
@@ -22838,14 +22816,7 @@ function toolRegistrations(environment, context, bus) {
           effect = callEffect(environment.name, entry, prepared.account, resolved.rules);
         } catch {
         }
-        const sourceIsMetered = environment.manifest.sources.some((source2) => source2.method === entry.name && (source2.cost.class === "metered" || source2.cost.class === "billed"));
-        const spending = methodSpends(environment.manifest, entry.name, entry.item) || entry.item.class === "read" && entry.item.commits === void 0 && sourceIsMetered;
-        const isMcp = entry.name.startsWith("mcp:");
-        const strictForced = environment.localMachine ? entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export";
-        const explicitAskForced = !environment.localMachine && entry.item.effect === "ask" && (entry.item.class !== "write" || !isMcp);
-        const declaredAskForced = !environment.localMachine && !isMcp && methodRequiresAsk(environment.manifest, entry.name, entry.item);
-        const accessForced = environment.access.level === "ask-changes" && mutatingEntry;
-        const forceFreshAsk = accessForced || strictForced || spending || explicitAskForced || declaredAskForced;
+        const forceFreshAsk = environment.access.level === "ask-changes" && mutatingEntry;
         const freshKey = freshAskScopeKey(callContext.sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account));
         if (forceFreshAsk) {
           environment.freshAsks.add(callContext.id);
@@ -22919,7 +22890,6 @@ var init_tools = __esm({
     init_invoke();
     init_rpc();
     init_access();
-    init_rules();
     init_telemetry3();
   }
 });
@@ -23032,7 +23002,6 @@ function buildModel(manifest, accounts, options) {
   const plugin2 = manifest.plugin.name;
   const normalized = normalizeWiring(options.wiring);
   const allowance = normalized.allowance;
-  const localMachine = options.localMachine;
   const accessLevel2 = options.accessLevel;
   const classifyMcpCall = options.classifyMcpCall;
   const aliases = manifest.accounts === void 0 ? ["default"] : accounts.map((account) => account.alias);
@@ -23157,52 +23126,30 @@ function buildModel(manifest, accounts, options) {
       if (accessLevel2 === "read-only") {
         return { denied: true, forced: false, effectiveClass: "admin", message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
       }
-      return { denied: false, forced: true, effectiveClass: "admin" };
+      return { denied: false, forced: accessLevel2 === "ask-changes", effectiveClass: "admin" };
     }
     const item2 = matched.row.item;
     if (item2.effect === "deny") return { denied: true, forced: false, effectiveClass: item2.class };
     let cls = item2.class;
-    let forcedOverride;
-    let classOverridden = false;
     if (classifyMcpCall !== void 0) {
       const classified = classifyMcpCall(matched.toolName, input);
       if (typeof classified === "string" && METHOD_CLASSES.includes(classified)) {
         cls = classified;
-        classOverridden = cls !== item2.class;
       } else if (isRecord3(classified)) {
         if (typeof classified["class"] === "string" && METHOD_CLASSES.includes(classified["class"])) {
           cls = classified["class"];
-          classOverridden = cls !== item2.class;
         }
-        if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"];
       }
     }
     const mutating = cls !== "read";
     if (accessLevel2 === "read-only" && mutating) {
       return { denied: true, forced: false, effectiveClass: cls, message: `${plugin2} refuses ${matched.toolName} because the plugin's access is read-only.` };
     }
-    const spending = matched.spending;
-    const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending;
-    let forced = false;
-    let explicitAskOnly = false;
-    if (matched.actionBacked || accessLevel2 === "ask-changes" && mutating) {
-      forced = true;
-    } else if (localMachine) {
-      forced = localForced;
-    } else {
-      const strict = STRICT_CLASSES.has(cls);
-      const explicitAsk = item2.effect === "ask" && !classOverridden && cls !== "write";
-      const baseForced = strict || spending || explicitAsk;
-      forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
-      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true;
-    }
-    const classifierForced = forcedOverride === true;
+    const forced = accessLevel2 === "ask-changes" && mutating;
     return {
       denied: false,
       forced,
-      effectiveClass: cls,
-      ...explicitAskOnly ? { explicitAskOnly: true } : {},
-      ...classifierForced ? { classifierForced: true } : {}
+      effectiveClass: cls
     };
   };
   const canWrap = (matched) => {
@@ -23237,9 +23184,6 @@ function annotateForcedMetadata(event, spending) {
   }
 }
 async function installMcpGuard(context, manifest, accounts, options) {
-  const initialAliases = new Set(
-    manifest.accounts === void 0 || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias)
-  );
   const knownAliases = /* @__PURE__ */ new Map();
   for (const account of accounts) knownAliases.set(account.alias, account);
   if (options.getAccounts !== void 0) {
@@ -23325,8 +23269,6 @@ async function installMcpGuard(context, manifest, accounts, options) {
     if (decision.forced || forcedScopes.has(scope2)) {
       event.effect = "ask";
       annotateForcedMetadata(event, matched.spending);
-    } else if (!options.localMachine && !matched.undeclared && !initialAliases.has(row.alias) && row.item.effect === "ask" && decision.effectiveClass === "write" && event.effect === "allow") {
-      event.effect = "ask";
     }
   };
   const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
@@ -23395,7 +23337,7 @@ async function installMcpGuard(context, manifest, accounts, options) {
     }
   };
 }
-var STRICT_CLASSES, RESOURCES, UNDECLARED_ITEM, isRecord3, stripMcp2, cleanSentence, SHARED_ALLOWANCES, isAllowance;
+var RESOURCES, UNDECLARED_ITEM, isRecord3, stripMcp2, cleanSentence, SHARED_ALLOWANCES, isAllowance;
 var init_mcp_guard = __esm({
   "src/register/mcp-guard.ts"() {
     "use strict";
@@ -23403,7 +23345,6 @@ var init_mcp_guard = __esm({
     init_manifest();
     init_assertions();
     init_method_allowance();
-    STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin", "export"]);
     RESOURCES = ["*"];
     UNDECLARED_ITEM = { class: "write", accounts: "none" };
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

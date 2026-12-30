@@ -121,23 +121,23 @@ uses). The envelope is strict: an unknown key is `rpc.invalid_input`, not silent
 
 Every call passes one gate, `ctx.permission.assert`, once (OpenCode 2.6.7 `PermissionDomain.assert`,
 `@opencode/plugin/dist/promise/permission.d.ts`). A tool's `permission` option only hides a fully denied tool and
-`tool.add` adds no ask, so the register calls the gate itself for every door. A **read** runs when the rules
-allow it, or asks when they say `ask`; a `deny` refuses it. The plugin's own `access` level is final: a method
-whose `effect` is `deny` is refused with `PERMISSION_DENIED` before the gate on every door, a read too, even in a
-session that allows it; under `read-only` a mutating RPC call (including a `commits` method whose class is `read`) is
-refused even with a grant; under `ask-changes` or `all` it needs an ask or a valid grant. An `effect: ask` read forces
-a fresh host ask through the evaluate hook even when a session's last rule says allow and even on the tool door, so
-confirmation is independent of the `read` class label. An `allow` rule is not a confirmation for a mutation. RPC asks
-never save: an answer applies to that one call. A call's `signal` cancels a pending ask: the gate rejects the request it
-opened (found by the call's source id, which every RPC ask carries) so nothing stays on the person's screen, refuses at
-once, and a commit releases its plan instead of holding it until expiry.
+`tool.add` adds no ask, so the register calls the gate itself for every door. Under the default `access: "all"`, every
+non-denied method runs without forcing a prompt, and the person adds OpenCode permission rules (or sets `options.access`
+to `"ask-changes"` or `"read-only"`) only when they want prompts or denials. A method whose `effect` is `deny` is
+refused with `PERMISSION_DENIED` before the gate on every door, even in a session that allows it; under `read-only` a
+mutating call (including a `commits` method whose class is `read`) is refused even with a grant; under `ask-changes`,
+mutating calls force a fresh ask with `metadata: { required: true, input }` and no `save`. Whenever a user-supplied
+rule or `ask-changes` prompts, RPC asks never save (an answer applies to that one call) and tool asks save only
+`<account>:*`. A call's `signal` cancels a pending ask: the gate rejects the request it opened (found by the call's
+source id, which every RPC ask carries) so nothing stays on the person's screen, refuses at once, and a commit releases
+its plan instead of holding it until expiry.
 
 When the host supplies `authenticateInvocation(request)` through the capability factory below, the register uses only
 the returned session, agent and consumer; caller JSON `sessionID` and `consumer` are untrusted claims and are checked
 against the authenticated values, and bad or mismatched metadata refuses with `PERMISSION_DENIED`. On stock OpenCode,
-where no authenticator exists, RPC runs in the session named by the call and forces a fresh `ctx.permission.assert`
-ask on every change in that session; an allow rule cannot satisfy or skip it. The same fresh ask applies with an
-authenticator present for every change, sensitive ask read and metered read.
+where no authenticator exists, RPC runs in the session named by the call and evaluates the session's permission rules
+through `ctx.permission.assert`. When a host supplies a signed action grant in the envelope, the register verifies it
+strictly and refuses any invalid, expired, mismatched or replayed grant.
 
 A mutating method over RPC (any non-`read` class and any `commits` method, even one classed `read`) needs one of
 contract §8's two confirmations (LD-5):

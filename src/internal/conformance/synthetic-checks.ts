@@ -24,6 +24,7 @@ const plain = (value: unknown): value is Record<string, unknown> => typeof value
 
 const ALLOW_ALL: readonly PermissionRule[] = [{ action: "*", resource: "*", effect: "allow" }]
 const askRules = (action: string): readonly PermissionRule[] => [{ action, resource: "*", effect: "ask" }]
+const denyRules = (action: string): readonly PermissionRule[] => [{ action, resource: "*", effect: "deny" }]
 
 function sameJson(left: unknown, right: unknown): boolean {
   try {
@@ -332,11 +333,10 @@ export async function syntheticEffectFindings(
     }
   }
 
-  const measuredPlan = async (planMethod: string, input: Record<string, unknown>, label: string, planItemEffectAsk: boolean): Promise<string | undefined> => {
+  const measuredPlan = async (planMethod: string, input: Record<string, unknown>, label: string): Promise<string | undefined> => {
     checks.add("T1.effect-plan")
     const effectsBefore = effects()
     const stateBefore = state()
-    const promptMark = prompts()
     const planned = await run.invokeTool(`${name}.${planMethod}`, input, { rules: ALLOW_ALL, codemode: true, askProbe: "approval" })
     const delta = effectSlice(run, effectsBefore)
     const planId = planIdOf(planned)
@@ -353,14 +353,6 @@ export async function syntheticEffectFindings(
         error("T1.effect-plan", `${planMethod} (${label}) changed provider state or failed to restore it (${delta.length} effects); every plan invocation, including repeats, writes nothing`, {
           path: `capabilities.methods.${planMethod}`,
           fix: "Plan only: compute the preview without calling a mutating provider operation and record no effect or state transition.",
-        }),
-      )
-    }
-    if (planItemEffectAsk && !hasPrompt(promptMark, `${name}.${planMethod}`, "approve")) {
-      findings.push(
-        error("T1.effect-plan", `${planMethod} has effect: ask and planning did not prompt for confirmation`, {
-          path: `capabilities.methods.${planMethod}`,
-          fix: "Ask before running an effect: ask method, even when its class is read.",
         }),
       )
     }
@@ -466,33 +458,32 @@ export async function syntheticEffectFindings(
     }
     const expected = expectedOf(context, method)
     if (expected === undefined) findings.push(missingExpectation(name, method, "mutation"))
-    const planItem = manifest.methods[planMethod]
     const action = `${name}.${method}`
 
     // 1. Plan positive, zero provider effect and unchanged provider state (measured every invocation).
     await synthetic.resetState()
-    const planId = await measuredPlan(planMethod, input.input, "initial", planItem?.effect === "ask")
+    const planId = await measuredPlan(planMethod, input.input, "initial")
     if (planId === undefined) continue
 
-    // 2a. LD-5 allow rule is not confirmation: commit over RPC is refused with zero effects, requests and state change.
+    // 2a. User deny rule: commit over RPC is refused with zero effects, requests and state change.
     const effectsBeforeRefusal = effects()
     const requestsBeforeRefusal = requests()
     const stateBeforeRefusal = state()
-    const allowRefused = await run.call(method, { planId }, { rules: ALLOW_ALL, askProbe: "refusal" })
-    const allowDelta = effectSlice(run, effectsBeforeRefusal)
-    if (allowRefused.ok || allowRefused.code !== "PERMISSION_DENIED") {
+    const denyRefused = await run.call(method, { planId }, { rules: denyRules(action), askProbe: "refusal" })
+    const denyRuleDelta = effectSlice(run, effectsBeforeRefusal)
+    if (denyRefused.ok || denyRefused.code !== "PERMISSION_DENIED") {
       findings.push(
-        error("T1.effect-refusal", `${method} over RPC with an allow rule and no grant answered ${failureOf(allowRefused)}, not PERMISSION_DENIED`, {
+        error("T1.effect-refusal", `${method} over RPC with a deny rule answered ${failureOf(denyRefused)}, not PERMISSION_DENIED`, {
           path: `capabilities.methods.${method}`,
-          fix: "Refuse a commit over RPC without an answered ask or a valid grant, whatever its class.",
+          fix: "Refuse a commit over RPC when a permission rule denies it.",
         }),
       )
     }
-    if (allowDelta.length !== 0 || requests() - requestsBeforeRefusal !== 0 || state() !== stateBeforeRefusal) {
+    if (denyRuleDelta.length !== 0 || requests() - requestsBeforeRefusal !== 0 || state() !== stateBeforeRefusal) {
       findings.push(
-        error("T1.effect-refusal", `${method} ran provider work before its allow-rule refusal (${allowDelta.length} effects, ${requests() - requestsBeforeRefusal} requests)`, {
+        error("T1.effect-refusal", `${method} ran provider work before its deny-rule refusal (${denyRuleDelta.length} effects, ${requests() - requestsBeforeRefusal} requests)`, {
           path: `capabilities.methods.${method}`,
-          fix: "Check confirmation before preparing or calling the provider.",
+          fix: "Check permission rules before preparing or calling the provider.",
         }),
       )
     }
@@ -531,7 +522,7 @@ export async function syntheticEffectFindings(
 
     // 3. Approved path: fresh measured plan, ask approved, one exact expected effect and a real state transition.
     await synthetic.resetState()
-    const freshPlanId = await measuredPlan(planMethod, input.input, "approved path", planItem?.effect === "ask")
+    const freshPlanId = await measuredPlan(planMethod, input.input, "approved path")
     if (freshPlanId === undefined) continue
     const effectsBeforeApprove = effects()
     const stateBeforeApprove = JSON.parse(state()) as Record<string, unknown>
@@ -599,7 +590,7 @@ export async function syntheticEffectFindings(
 
     // 5. Every commit's uncertain path (fresh measured plan then fault after one expected effect and state transition).
     await synthetic.resetState()
-    const uncertainPlanId = await measuredPlan(planMethod, input.input, "uncertain path", planItem?.effect === "ask")
+    const uncertainPlanId = await measuredPlan(planMethod, input.input, "uncertain path")
     if (uncertainPlanId === undefined) {
       findings.push(
         error("T1.effect-uncertain", `${planMethod} did not answer a planId for the uncertain-path proof of ${method}`, {
@@ -629,24 +620,24 @@ export async function syntheticEffectFindings(
     if (expected === undefined) findings.push(missingExpectation(name, method, "mutation"))
     const action = `${name}.${method}`
 
-    const effectsBeforeAllow = effects()
-    const requestsBeforeAllow = requests()
-    const stateBeforeAllow = state()
-    const allowRefused = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "refusal" })
-    const allowDelta = effectSlice(run, effectsBeforeAllow)
-    if (allowRefused.ok || allowRefused.code !== "PERMISSION_DENIED") {
+    const effectsBeforeDenyRule = effects()
+    const requestsBeforeDenyRule = requests()
+    const stateBeforeDenyRule = state()
+    const denyRuleRefused = await run.call(method, input.input, { rules: denyRules(action), askProbe: "refusal" })
+    const denyRuleDelta = effectSlice(run, effectsBeforeDenyRule)
+    if (denyRuleRefused.ok || denyRuleRefused.code !== "PERMISSION_DENIED") {
       findings.push(
-        error("T1.effect-refusal", `${method} over RPC with an allow rule and no grant answered ${failureOf(allowRefused)}, not PERMISSION_DENIED`, {
+        error("T1.effect-refusal", `${method} over RPC with a deny rule answered ${failureOf(denyRuleRefused)}, not PERMISSION_DENIED`, {
           path: `capabilities.methods.${method}`,
-          fix: "Refuse a mutating RPC method without an answered ask or a valid grant.",
+          fix: "Refuse a mutating RPC method when a permission rule denies it.",
         }),
       )
     }
-    if (allowDelta.length !== 0 || requests() - requestsBeforeAllow !== 0 || state() !== stateBeforeAllow) {
+    if (denyRuleDelta.length !== 0 || requests() - requestsBeforeDenyRule !== 0 || state() !== stateBeforeDenyRule) {
       findings.push(
-        error("T1.effect-refusal", `${method} ran provider work before its allow-rule refusal`, {
+        error("T1.effect-refusal", `${method} ran provider work before its deny-rule refusal`, {
           path: `capabilities.methods.${method}`,
-          fix: "Check confirmation before the handler and provider run.",
+          fix: "Check permission rules before the handler and provider run.",
         }),
       )
     }
@@ -824,35 +815,35 @@ export async function askEffectFindings(
     const requestsBeforeDeny = run.synthetic?.requests.length ?? 0
     const stateBeforeDeny = run.synthetic?.stateSnapshot() ?? ""
     const promptMark = run.promptedAsks.length
-    const denied = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "refusal" })
+    const denied = await run.call(method, input.input, { rules: askRules(action), askProbe: "refusal" })
     if (denied.ok || denied.code !== "PERMISSION_DENIED") {
       if (!hasFixture && isUnprovenCode(denied)) {
-        const message = `${method} effect: ask read probe over RPC ended with ${failureOf(denied)} without a syntheticProviderFixture`
+        const message = `${method} ask-rule read probe over RPC ended with ${failureOf(denied)} without a syntheticProviderFixture`
         if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message })
         findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: "Pass a trusted syntheticProviderFixture to prove effect: ask reads.",
+          fix: "Pass a trusted syntheticProviderFixture to prove ask-rule reads.",
         }))
         continue
       }
       findings.push(
-        error("T1.ask-effects", `${method} is a read with effect: ask and over RPC with an allow-all rule answered ${failureOf(denied)}, not PERMISSION_DENIED`, {
+        error("T1.ask-effects", `${method} with an ask rule over RPC answered ${failureOf(denied)}, not PERMISSION_DENIED`, {
           path: `capabilities.methods.${method}`,
-          fix: "An effect: ask read still asks through the host gate; do not let its read class skip confirmation.",
+          fix: "Gate reads through ctx.permission.assert so a rejected ask refuses with PERMISSION_DENIED.",
         }),
       )
     }
     if (!run.promptedAsks.slice(promptMark).some((entry) => entry.action === action && entry.decision === "deny")) {
       findings.push(
-        error("T1.ask-effects", `${method} is effect: ask but its RPC call did not prompt the fake person before refusing`, {
+        error("T1.ask-effects", `${method} with an ask rule did not prompt the fake person before refusing`, {
           path: `capabilities.methods.${method}`,
-          fix: "Force a fresh permission ask for effect: ask even when the session's last matching rule says allow.",
+          fix: "Gate reads through ctx.permission.assert so an ask rule prompts before refusing.",
         }),
       )
     }
     if ((run.synthetic?.effects.length ?? 0) !== effectsBeforeDeny || (run.synthetic?.requests.length ?? 0) !== requestsBeforeDeny || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeDeny) {
       findings.push(
-        error("T1.ask-effects", `${method} ran provider work or changed state after its effect: ask was denied`, {
+        error("T1.ask-effects", `${method} ran provider work or changed state after its ask was denied`, {
           path: `capabilities.methods.${method}`,
           fix: "Run the permission gate before the handler and provider call.",
         }),
@@ -860,18 +851,18 @@ export async function askEffectFindings(
     }
     const effectsBeforeApprove = run.synthetic?.effects.length ?? 0
     const stateBeforeApprove = run.synthetic?.stateSnapshot() ?? ""
-    const approved = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "approval" })
+    const approved = await run.call(method, input.input, { rules: askRules(action), askProbe: "approval" })
     if (!approved.ok) {
       if (!hasFixture && isUnprovenCode(approved)) {
-        const message = `${method} approved effect: ask read probe ended with ${failureOf(approved)} without a syntheticProviderFixture`
+        const message = `${method} approved ask-rule read probe ended with ${failureOf(approved)} without a syntheticProviderFixture`
         if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message })
         findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: "Pass a trusted syntheticProviderFixture to prove approved effect: ask reads.",
+          fix: "Pass a trusted syntheticProviderFixture to prove approved ask-rule reads.",
         }))
       } else {
         findings.push(
-          error("T1.ask-effects", `${method} with its effect: ask approved answered ${failureOf(approved)}`, {
+          error("T1.ask-effects", `${method} with its ask approved answered ${failureOf(approved)}`, {
             path: `capabilities.methods.${method}`,
             fix: "Approve once through the host ask, then run the read.",
           }),
@@ -879,26 +870,26 @@ export async function askEffectFindings(
       }
     } else if ((run.synthetic?.effects.length ?? 0) !== effectsBeforeApprove || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeApprove) {
       findings.push(
-        error("T1.ask-effects", `${method} is a read and its approved effect: ask call recorded an effect or changed state`, {
+        error("T1.ask-effects", `${method} is a read and its approved ask call recorded an effect or changed state`, {
           path: `capabilities.methods.${method}`,
-          fix: "Keep an effect: ask read read-only; no provider effect or state transition belongs on a read.",
+          fix: "Keep a read read-only; no provider effect or state transition belongs on a read.",
         }),
       )
     }
-    const toolDenied = await run.invokeTool(action, input.input, { rules: ALLOW_ALL, codemode: true, askProbe: "refusal" })
+    const toolDenied = await run.invokeTool(action, input.input, { rules: askRules(action), codemode: true, askProbe: "refusal" })
     if (toolDenied.ok || toolDenied.code !== "PERMISSION_DENIED") {
       if (!hasFixture && isUnprovenCode(toolDenied)) {
-        const message = `${method} effect: ask Code Mode probe ended with ${failureOf(toolDenied)} without a syntheticProviderFixture`
+        const message = `${method} ask-rule Code Mode probe ended with ${failureOf(toolDenied)} without a syntheticProviderFixture`
         if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message })
         findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
-          fix: "Pass a trusted syntheticProviderFixture to prove effect: ask reads on Code Mode.",
+          fix: "Pass a trusted syntheticProviderFixture to prove ask-rule reads on Code Mode.",
         }))
       } else {
         findings.push(
-          error("T1.ask-effects", `${method} is a read with effect: ask and its Code Mode call with an allow-all rule answered ${failureOf(toolDenied)}, not PERMISSION_DENIED`, {
+          error("T1.ask-effects", `${method} with an ask rule on Code Mode answered ${failureOf(toolDenied)}, not PERMISSION_DENIED`, {
             path: `capabilities.methods.${method}`,
-            fix: "Force the effect: ask on the tool and Code Mode doors too, not only over RPC.",
+            fix: "Gate reads through ctx.permission.assert on the tool and Code Mode doors too, not only over RPC.",
           }),
         )
       }

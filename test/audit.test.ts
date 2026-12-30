@@ -72,7 +72,7 @@ describe("the audit report", () => {
     assert.equal(methodOf(all, "status").class, "read")
     assert.equal(methodOf(all, "status").access, "runs")
     assert.equal(methodOf(all, "send_message").class, "send")
-    assert.equal(methodOf(all, "send_message").access, "asks first")
+    assert.equal(methodOf(all, "send_message").access, "runs")
     assert.equal(methodOf(all, "send_message").effect, undefined)
     assert.ok(methodOf(all, "mcp:*"), "a pass-through MCP method is a method too")
 

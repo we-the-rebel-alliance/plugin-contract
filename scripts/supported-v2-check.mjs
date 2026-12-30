@@ -1,4 +1,4 @@
-// Verifies beta v2 compatibility rows against canonical staged or published sidecars.
+// Verifies v2 compatibility rows against canonical staged or published sidecars.
 //
 //   node scripts/supported-v2-check.mjs --matrix <matrix> --api <api> --receipts <receipts> \
 //     --receipt-authority <program> --receipt-authority-id <identity>
@@ -391,13 +391,13 @@ async function tagCommit(repository, tag) {
   if (ref?.ref !== `refs/tags/${tag}`) throw new KitError("SUPPORTED.tag", `${repository}'s tag ref is ${JSON.stringify(ref?.ref)}, not refs/tags/${tag}`, "Correct the annotated tag, then run the check again")
   const object = ref?.object
   if (object?.type !== "tag" || typeof object.sha !== "string" || !release.COMMIT_OID_PATTERN.test(object.sha)) {
-    throw new KitError("SUPPORTED.tag", `${repository}'s tag ${tag} is ${JSON.stringify(object?.type)}, not an annotated tag object`, "Cut and push an annotated beta tag, then run the check again")
+    throw new KitError("SUPPORTED.tag", `${repository}'s tag ${tag} is ${JSON.stringify(object?.type)}, not an annotated tag object`, "Cut and push an annotated release tag, then run the check again")
   }
   const annotated = await getJson(`/repos/${OWNER}/${encodeURIComponent(repository)}/git/tags/${object.sha}`, `${repository}'s tag object ${object.sha}`)
-  if (annotated?.tag !== tag) throw new KitError("SUPPORTED.tag", `${repository}'s tag object names ${JSON.stringify(annotated?.tag)}, not ${tag}`, "Correct the annotated beta tag, then run the check again")
+  if (annotated?.tag !== tag) throw new KitError("SUPPORTED.tag", `${repository}'s tag object names ${JSON.stringify(annotated?.tag)}, not ${tag}`, "Correct the annotated release tag, then run the check again")
   const peeled = annotated?.object
   if (peeled?.type !== "commit" || typeof peeled.sha !== "string" || !release.COMMIT_OID_PATTERN.test(peeled.sha)) {
-    throw new KitError("SUPPORTED.tag", `${repository}'s annotated tag ${tag} does not peel to a full commit OID`, "Correct the annotated beta tag, then run the check again")
+    throw new KitError("SUPPORTED.tag", `${repository}'s annotated tag ${tag} does not peel to a full commit OID`, "Correct the annotated release tag, then run the check again")
   }
   return { commit: peeled.sha, tagObject: object.sha }
 }
@@ -616,13 +616,13 @@ async function publishedReleaseProblems(plugin, repository, tag, commit, version
   try {
     released = await getJson(`/repos/${OWNER}/${encodeURIComponent(repository)}/releases/tags/${encodeURIComponent(tag)}`, `${repository}'s Release at ${tag}`)
   } catch (error) {
-    if (error instanceof KitError) fail("SUPPORTED.release", `Release at ${tag} is missing or unreadable: ${error.what}`, `Publish the non-draft prerelease at ${tag}, then run the check again`)
+    if (error instanceof KitError) fail("SUPPORTED.release", `Release at ${tag} is missing or unreadable: ${error.what}`, `Publish the non-draft Release at ${tag}, then run the check again`)
     else throw error
     return problems
   }
   if (released?.tag_name !== tag) fail("SUPPORTED.release", `Release tag_name is ${JSON.stringify(released?.tag_name)}, not ${tag}`, `Publish the Release for exact tag ${tag}`)
-  if (released?.draft !== false) fail("SUPPORTED.release", `Release at ${tag} is a draft, not a published prerelease`, `Publish the non-draft prerelease at ${tag}`)
-  if (released?.prerelease !== true) fail("SUPPORTED.release", `Release at ${tag} is not a prerelease`, `Publish the Release as a prerelease`)
+  if (released?.draft !== false) fail("SUPPORTED.release", `Release at ${tag} is a draft, not a published Release`, `Publish the non-draft Release at ${tag}`)
+  if (released?.prerelease !== false) fail("SUPPORTED.release", `Release at ${tag} is marked prerelease`, `Publish the Release as a regular non-prerelease Release`)
   if (!release.isSafeReleaseName(String(released?.tag_name ?? "")) && released?.tag_name !== tag) fail("SUPPORTED.release", `Release at ${tag} has a malformed tag identity`, `Correct the Release tag identity`)
   if (!Number.isInteger(released?.id) || released.id < 1) fail("SUPPORTED.release", `Release at ${tag} has no positive Release id`, `Publish the Release through the trusted gate`)
   const assets = released?.assets
@@ -738,7 +738,7 @@ async function publishedReleaseProblems(plugin, repository, tag, commit, version
     }
     if (report !== undefined && (report === null || typeof report !== "object" || report.ok !== true)) {
       const said = report === null || typeof report !== "object" ? "no ok field" : `"ok": ${JSON.stringify(report.ok)}`
-      fail("SUPPORTED.release", `conformance.json at ${tag} has ${said}`, "Fix the conformance failure and publish the next beta patch")
+      fail("SUPPORTED.release", `conformance.json at ${tag} has ${said}`, "Fix the conformance failure and publish the next patch")
     }
   }
   const checkReceiptBinding = (receipt, label) => {
@@ -785,7 +785,7 @@ async function publishedReleaseProblems(plugin, repository, tag, commit, version
     version,
     commit,
     tag_object: tagObject,
-    release: { id: released.id, tag, draft: false, prerelease: true, latest: false },
+    release: { id: released.id, tag, draft: false, prerelease: false, latest: released.latest === true },
     profile: "plugin",
     manifest_sha256: release.sha256Hex(canonicalBytes),
     bundle_digest: release.bundleDigest(receiptAssets),
@@ -810,8 +810,8 @@ function candidateProblems(plugin, repository, cells, pin, assetsRoot, dependenc
     fail("SUPPORTED.candidate", "candidate row claims supported before a published verified receipt", "Set the candidate row to planned or in progress; a later reviewed update may claim supported with receipts")
     return problems
   }
-  if (!release.isBetaTag(cells[2])) {
-    fail("SUPPORTED.tag", `Tag cell is ${JSON.stringify(cells[2])}, not a beta-v0.0.N tag`, "Use the intended beta tag, or omit the row until it is staged")
+  if (!release.isReleaseTag(cells[2])) {
+    fail("SUPPORTED.tag", `Tag cell is ${JSON.stringify(cells[2])}, not a plain vX.Y.Z tag`, "Use the intended plain vX.Y.Z tag, or omit the row until it is staged")
     return problems
   }
   if (pin === undefined) {
@@ -860,7 +860,7 @@ function candidateProblems(plugin, repository, cells, pin, assetsRoot, dependenc
     fail("SUPPORTED.candidate", `staged package.json is not readable JSON: ${error instanceof Error ? error.message : String(error)}`, "Rebuild the staged tarball from the reviewed commit")
     return problems
   }
-  for (const problem of release.checkBetaPair(cells[2], pkg?.version)) fail("SUPPORTED.version", problem, `Set package.json version to ${release.betaVersionOf(cells[2])} before staging`)
+  for (const problem of release.checkReleasePair(cells[2], pkg?.version)) fail("SUPPORTED.version", problem, `Set package.json version to ${release.releaseVersionOf(cells[2])} before staging`)
   const slug = repositorySlug(pkg?.repository)
   if (slug !== `${OWNER}/${repository}`) fail("SUPPORTED.identity", `staged package repository is ${JSON.stringify(slug)}, not ${OWNER}/${repository}`, "Correct the staged package repository or the row repository")
   if (pkg?.version !== releaseManifest.version) fail("SUPPORTED.version", `staged package version ${JSON.stringify(pkg?.version)} differs from release.json version ${JSON.stringify(releaseManifest.version)}`, "Align the staged package and release manifest version")
@@ -955,8 +955,8 @@ for (const cells of rows) {
   if (seenRepositories.has(repository)) problems.push(new KitError("SUPPORTED.identity", `${plugin}'s repository ${repository} is already named by the ${seenRepositories.get(repository)} row`, "Give each plugin one row and repository").message)
   else seenRepositories.set(repository, plugin)
   const tag = cells[2]
-  if (!release.isBetaTag(tag)) {
-    problems.push(new KitError("SUPPORTED.tag", `${plugin}'s Tag cell is ${JSON.stringify(tag)}, not a beta-v0.0.N tag`, "Use the exact beta tag from package.json; legacy v tags and beta aliases are not read").message)
+  if (!release.isReleaseTag(tag)) {
+    problems.push(new KitError("SUPPORTED.tag", `${plugin}'s Tag cell is ${JSON.stringify(tag)}, not a plain vX.Y.Z tag`, "Use the exact plain vX.Y.Z tag from package.json; prerelease and beta tags are not read").message)
     continue
   }
   const status = cells[9]
@@ -970,7 +970,7 @@ for (const cells of rows) {
     if (candidateMode) {
       // A candidate row is validated from offline staged bytes and is never exempted by a private list entry.
     } else if (status === "supported") {
-      problems.push(new KitError("SUPPORTED.private", `${plugin}'s repository ${repository} is listed as private, but a private exemption cannot cover a supported beta claim: ${privateRepositories[repository]}`, `Make ${repository} public and remove it from ${parsed.private} to have its supported beta claim checked, then run the check again`).message)
+      problems.push(new KitError("SUPPORTED.private", `${plugin}'s repository ${repository} is listed as private, but a private exemption cannot cover a supported claim: ${privateRepositories[repository]}`, `Make ${repository} public and remove it from ${parsed.private} to have its supported claim checked, then run the check again`).message)
     } else {
       warnings.push(new KitError("SUPPORTED.private", `${plugin}'s repository ${repository} is exempt: ${privateRepositories[repository]}`, `Make ${repository} public and remove it from ${parsed.private} to have its row checked`).message)
       continue
@@ -987,9 +987,9 @@ for (const cells of rows) {
     const { commit, tagObject } = await tagCommit(repository, tag)
     const pkg = await packageAt(repository, commit, tag)
     const version = pkg?.version
-    const pair = release.checkBetaPair(tag, version)
+    const pair = release.checkReleasePair(tag, version)
     if (pair.length > 0) {
-      problems.push(new KitError("SUPPORTED.version", `${plugin}'s ${pair.join("; ")}`, `Set package.json version to ${release.betaVersionOf(tag)} at the tagged commit, then run the check again`).message)
+      problems.push(new KitError("SUPPORTED.version", `${plugin}'s ${pair.join("; ")}`, `Set package.json version to ${release.releaseVersionOf(tag)} at the tagged commit, then run the check again`).message)
       continue
     }
     const slug = repositorySlug(pkg?.repository)
@@ -1020,7 +1020,7 @@ for (const cells of rows) {
 
 for (const [repository, index] of presentedByRepository) {
   if (supportedRowRepositories.has(repository)) continue
-  problems.push(new KitError("SUPPORTED.receipt", `presented receipt[${index}] for ${repository} is unused or extra: no supported matrix row claims it`, "Keep receipts only for supported beta rows, then run the check again").message)
+  problems.push(new KitError("SUPPORTED.receipt", `presented receipt[${index}] for ${repository} is unused or extra: no supported matrix row claims it`, "Keep receipts only for supported rows, then run the check again").message)
 }
 
 if (candidateMode) {

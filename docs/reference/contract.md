@@ -17,16 +17,15 @@ publishes.
   rendering, consent screens, cadence and caches, which each app holds in its own repository. This repository is the
   language between a plugin and an app, not either side of it.
 
-- **Publishes:** a non-draft GitHub prerelease for each `beta-v0.0.N` tag matching `0.0.N-beta`, holding:
+- **Publishes:** a non-draft GitHub Release for each plain `vX.Y.Z` tag matching `X.Y.Z` (Decision 0092), holding:
 
   - `plugin-contract-<version>.tgz`, the package as `npm pack` makes it, implementing contract v2 and manifest wire
     version 2;
   - `plugin-contract-conformance-<version>.mjs`, the conformance kit as one ES module, at the same package version;
   - `plugin-contract-schemas-<version>.json`, every JSON Schema the package publishes, with `manifestVersion` 2;
-  - `release.json`, the pre-tag manifest of payload names, lengths and SHA-256 digests;
-  - `SHA256SUMS`, the SHA-256 digest of each payload and `release.json`.
+  - `SHA256SUMS`, the SHA-256 digest of each payload.
 
-  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3` does,
+  Nothing is published to npm. A consumer pins the tag, as `github:we-the-rebel-alliance/plugin-contract#v0.8.3` does,
   and the committed `dist/` means that install runs no build. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
@@ -281,16 +280,14 @@ no one tool, so it carries neither field.
 | `ask-changes` | runs | asks first |
 | `read-only` | runs | off |
 
-An `effect` of `ask` makes a call ask even when it is `read`. `deny` turns it off on every route the register executes
-(tool, Code Mode and RPC) before any permission gate or handler runs; a session allow rule never overrides it. A host
-must apply the same deny to raw pass-through MCP tools before they dispatch. `effect` only narrows the `access`
-setting: there is no `allow`, so a method can never widen the person's level. A choice the person makes for one tool
-wins, except that conformance proves `effect: ask` and `effect: deny` are not bypassed by class labels: an
-`effect: ask` read still asks through the host gate, and a method with `commits` is a change even when its class is
-`read` (read-only refuses it, ask-changes asks, and RPC treats it as a confirmation-gated commit). A sensitive
-`effect: ask` read and a metered or billed source read are confirmation-sensitive: an allow rule alone never runs
-them over RPC, and a non-read RPC method without a plan refuses an allow rule or ask alone without a verified
-single-use grant. An agent that lacks the generated rules is named in status, never patched.
+Permissions are allowed by default under `all`: every non-denied method runs without forcing a prompt, and the person
+adds OpenCode permission rules (or sets `options.access` to `ask-changes` or `read-only`) only when they want prompts or
+denials. `deny` turns a method off on every route the register executes (tool, Code Mode and RPC) before any permission
+gate or handler runs; a session allow rule never overrides it, and the shared MCP guard applies the same `deny` to raw
+pass-through MCP tools before they dispatch. There is no `allow` effect, so a method can never widen the person's level.
+A method with `commits` is a change even when its class is `read`: `read-only` refuses it and `ask-changes` asks. Every
+door still calls `ctx.permission.assert`, so user-configured `ask` or `deny` rules and operator policies always apply.
+An agent that lacks the generated rules is named in status, never patched.
 
 **A tools-only plugin over a vendor's MCP server** declares its pass-through tools here, `mcp:*` for the default and
 `mcp:<tool>` for each tool that differs, and nothing else: `sources` and `actions` are empty. The vendor's server owns

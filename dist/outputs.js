@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
 import {
   IMAGE_DATA_URI_MAX,
   OUTPUTS,
@@ -10,15 +10,15 @@ import {
   isExtensionOutput,
   isOutputName,
   outputValidator
-} from "./chunks/chunk-6RKXK4Q7.js";
-import "./chunks/chunk-MSASKQFD.js";
-import "./chunks/chunk-2M65I7LO.js";
-import "./chunks/chunk-QHSR2CBL.js";
-import "./chunks/chunk-EFBO5MPJ.js";
-import "./chunks/chunk-JPSEEVGC.js";
-import "./chunks/chunk-RAMM3JUY.js";
-import "./chunks/chunk-TNOQAOUQ.js";
-import "./chunks/chunk-3Z6MKD2P.js";
+} from "./chunks/chunk-U6X3T5CN.js";
+import "./chunks/chunk-LSTLP6V5.js";
+import "./chunks/chunk-7FXZEOGH.js";
+import "./chunks/chunk-MC5SX2TN.js";
+import "./chunks/chunk-7DK4STNQ.js";
+import "./chunks/chunk-CDDJRICI.js";
+import "./chunks/chunk-2BKPWRU4.js";
+import "./chunks/chunk-WVKTZH6T.js";
+import "./chunks/chunk-Z7FSSLSW.js";
 export {
   IMAGE_DATA_URI_MAX,
   OUTPUTS,

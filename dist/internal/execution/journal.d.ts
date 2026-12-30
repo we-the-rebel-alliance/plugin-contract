@@ -11,6 +11,11 @@ export declare const PLAN_ID_BYTES = 16;
 export declare const PLAN_MAX_BYTES = 65536;
 /** The most bytes of JSON a stored commit result may take. */
 export declare const RESULT_MAX_BYTES = 65536;
+/** Parse macOS `sysctl -n kern.boottime` output (`{ sec = 1735500000, usec = 123456 } ...`) into a stable boot token. */
+export declare function parseDarwinBootTime(output: string): string | undefined;
+/** Parse macOS `ps -p <pid> -o lstart=` output into a normalised start timestamp token. */
+export declare function parseDarwinPsStart(output: string): string | undefined;
+export declare function processIsAlive(pid: number, start: string | null, readStart?: (pid: number) => string | undefined): boolean;
 /** How long terminal records stay as tombstones by default: seven days, the replay and reconciliation window. */
 export declare const DEFAULT_TOMBSTONE_MS: number;
 /** Every execution state, in the contract's order. */

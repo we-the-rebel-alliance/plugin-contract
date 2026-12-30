@@ -167,8 +167,12 @@ export interface DetailRequest {
     readonly detail: string;
     readonly grant: Grant;
     readonly consumer: string;
+    /** Required v2 policy attachment checked against `ReadHost.policy` before any transport or provider call. */
+    readonly policy: ReadPolicyAttachment;
     /** The event the detail is read for, as the source listed it. Inputs come only from its API fields. */
     readonly event: Readonly<Record<string, unknown>>;
+    /** Host time and account context for policy evaluation; defaults to current UTC time when absent. */
+    readonly context?: ParamsContext;
     readonly traceparent?: string;
     readonly tracestate?: string;
     readonly signal?: AbortSignal;
@@ -179,10 +183,10 @@ export interface DetailRequest {
  */
 export declare function detailFields(source: SourceItem, detailId: string, event: Readonly<Record<string, unknown>>): Checked<Record<string, unknown>>;
 /**
- * Refused for every source in this beta because detail reads do not yet verify policy authority (paid sources keep
- * their `BUDGET_EXCEEDED` refusal).
+ * Reads one event detail under `ReadHost.policy`: checks policy authority at preflight, dispatch and delivery, fences
+ * the session with `detailRules`, and forwards only the fields `detail.from` declares on `request.event`.
  */
-export declare function readDetail(_host: ReadHost, request: DetailRequest): Promise<{
+export declare function readDetail(host: ReadHost, request: DetailRequest): Promise<{
     readonly ok: true;
     readonly answer: unknown;
 } | {

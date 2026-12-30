@@ -20,7 +20,7 @@ export async function loadConformance(importModule: () => Promise<unknown> = () 
     throw new KitError(
       "KIT_CONFORMANCE",
       `the installed plugin-contract publishes no ${missing.join(", ")} in its conformance module`,
-      "install the plugin-contract version this plugin declares (a 0.0.N-beta release), which publishes runConformance, t0 and t1",
+      "install the plugin-contract version this plugin declares (a plain vX.Y.Z release), which publishes runConformance, t0 and t1",
     )
   }
   return module as ConformanceRunner

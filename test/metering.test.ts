@@ -976,6 +976,7 @@ describe("read and broker metering integration", () => {
       detail: "demo.messages.thread",
       consumer: "notes.home",
       grant,
+      policy: undefined as never,
       event: { account: "ana@example.com", external_id: "m1", thread: "T1" },
     })
     assert.equal(callCode(detail), "BUDGET_EXCEEDED")

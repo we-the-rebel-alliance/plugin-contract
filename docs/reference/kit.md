@@ -26,7 +26,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
 | `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
 | `hosts` | the OpenCode release matrix: `[2.6.7]` | `--json` |
-| `release <version>` | checks, then a local `beta-v0.0.N` tag for `0.0.N-beta`; CI publishes the prerelease | `--dry-run`, `--json` |
+| `release <version>` | checks, then a local `vX.Y.Z` tag for `X.Y.Z`; CI publishes the Release | `--dry-run`, `--json` |
 | `supported` | this plugin's row for `SUPPORTED.md` | `--wave <name>`, `--status <state>`, `--json` |
 | `forbidden` | app identifiers, `main`-branch links, secrets and real emails in verified grant cases | `--json` |
 | `friction` | summarise local `$XDG_DATA_HOME/opencode/plugin-data/<plugin>/events.jsonl` spools without PII | `--json` |

@@ -1,19 +1,19 @@
 # `release`
 
-`release` is the contract's reader for the beta tag grammar and the closed release-contract documents. It performs no
-network request, invents no identity, and writes no release state. It validates documents supplied by a caller against
-the canonical shapes used by the shared release gate.
+`release` is the contract's reader for the deterministic plain `vX.Y.Z` tag grammar (Decision 0092) and the closed
+release-contract documents. It performs no network request, invents no identity, and writes no release state. It
+validates documents supplied by a caller against the canonical shapes used by the shared release gate.
 
-The beta line is one exact spelling in both directions:
+The release line is one exact spelling in both directions:
 
 | Kind | Form | Example |
 |---|---|---|
-| tag | `beta-v0.0.N` | `beta-v0.0.0`, `beta-v0.0.10` |
-| package version | `0.0.N-beta` | `0.0.0-beta`, `0.0.10-beta` |
+| tag | `vX.Y.Z` | `v0.0.0`, `v0.0.10`, `v0.8.3` |
+| package version | `X.Y.Z` | `0.0.0`, `0.0.10`, `0.8.3` |
 
-`N` is ASCII `0` or a non-zero ASCII digit followed by ASCII digits. Leading zeros, `v` tags, aliases, suffixes,
-non-ASCII digits and contradictory tag and version pairs fail. Patch ordering is numeric, so patch 9 sorts before patch
-10. There is no legacy tag fallback.
+Each component is ASCII `0` or a non-zero ASCII digit followed by ASCII digits. Leading zeros, `-beta` or prerelease
+suffixes, `beta-v*` tags, aliases, non-ASCII digits and contradictory tag and version pairs fail. Ordering is numeric
+across major, minor and patch, so `v0.0.9` sorts before `v0.0.10`. There is no prerelease fallback.
 
 Every repository field in every shape uses canonical lowercase GitHub `owner/repo` grammar. The owner contains
 lowercase letters or digits with single internal hyphens and cannot start or end with a hyphen; the repository
@@ -39,9 +39,9 @@ field set.
 | Schema | Purpose | Key checks |
 |---|---|---|
 | `staged-dependency.v1` | one staged dependency pin | repository, exact tag and version, full commit OID, `release_manifest_sha256`, and assets by safe bare name, byte length and SHA-256; assets include `release.json` and `SHA256SUMS`; `release_manifest_sha256` equals the `release.json` asset digest |
-| `release.v1` | the beta release manifest | repository, tag, version, commit, profile, `channel: beta`, pinned workflow repository/path/commit, canonical version source, build toolchain and run provenance, signing disposition or reviewed exception, four notes lists, successful candidate-check evidence, targets, payload roles and targets, images, dependencies, SBOM metadata and `pack_digest`; six canonical profile policies and the authoritative inventory interface |
+| `release.v1` | the release manifest | repository, tag, version, commit, profile, `channel: release`, pinned workflow repository/path/commit, canonical version source, build toolchain and run provenance, signing disposition or reviewed exception, four notes lists, successful candidate-check evidence, targets, payload roles and targets, images, dependencies, SBOM metadata and `pack_digest`; six canonical profile policies and the authoritative inventory interface |
 | `sealed-bundle.v1` | the exact final file set | sorted bare files including `release.json` and `SHA256SUMS`, required `SHA256SUMS.minisig` for signed bundles or an unexpired exception without a signature, post-seal approval/receipt/tag/ledger files excluded, `release_manifest_sha256` and canonical `bundle_digest` |
-| `publication-receipt.v1` | the published verification receipt | repository, tag, version, commit, profile, annotated tag object, non-draft prerelease with `latest: false`, manifest digest, bundle digest, release asset ids, byte lengths and digests, verified/quarantined/retracted state, verification time and verifier |
+| `publication-receipt.v1` | the published verification receipt | repository, tag, version, commit, profile, annotated tag object, non-draft non-prerelease Release, manifest digest, bundle digest, release asset ids, byte lengths and digests, verified/quarantined/retracted state, verification time and verifier |
 
 `release.v1` excludes `release.json`, `SHA256SUMS` and `SHA256SUMS.minisig` from its payload `files`, because the seal
 writes them. `SHA256SUMS` covers the payload files plus the final `release.json`. The canonical `release.json` bytes are
@@ -156,9 +156,9 @@ fixtures and local offline npm artefacts only; no test result is a qualification
 
 | Export | Does |
 |---|---|
-| `BETA_TAG_PATTERN`, `BETA_VERSION_PATTERN`, `COMMIT_OID_PATTERN`, `SHA256_PATTERN`, `STAGED_DEPENDENCY_SCHEMA`, `RELEASE_SCHEMA`, `BUNDLE_SCHEMA`, `RECEIPT_SCHEMA`, `RELEASE_PROFILES`, `FILE_ROLES` | the grammar, digest, schema, profile and role constants |
-| `BetaRelease`, `ReleaseProfile`, `FileRole`, `ReleaseFileDigest`, `ReleaseManifestFile`, `ReleaseManifest`, `ReleaseSigningException`, `ReleaseCheckEvidence`, `ReleaseImage`, `ReleaseSbom`, `StagedDependency`, `SealedBundle`, `ReceiptAsset`, `PublicationReceipt`, `ReleaseProfileRecord`, `SumsEntry`, `SumsResult`, `ReleaseValidationOptions` | the canonical JSON shapes and option types |
-| `parseBetaTag`, `parseBetaVersion`, `isBetaTag`, `isBetaVersion`, `betaTagOf`, `betaVersionOf`, `betaPatchOf`, `compareBetaTags`, `checkBetaPair` | exact beta parsing, conversion, numeric ordering and pair checking |
+| `RELEASE_TAG_PATTERN`, `RELEASE_VERSION_PATTERN`, `COMMIT_OID_PATTERN`, `SHA256_PATTERN`, `STAGED_DEPENDENCY_SCHEMA`, `RELEASE_SCHEMA`, `BUNDLE_SCHEMA`, `RECEIPT_SCHEMA`, `RELEASE_PROFILES`, `FILE_ROLES` | the grammar, digest, schema, profile and role constants |
+| `ReleaseVersion`, `ReleaseProfile`, `FileRole`, `ReleaseFileDigest`, `ReleaseManifestFile`, `ReleaseManifest`, `ReleaseSigningException`, `ReleaseCheckEvidence`, `ReleaseImage`, `ReleaseSbom`, `StagedDependency`, `SealedBundle`, `ReceiptAsset`, `PublicationReceipt`, `ReleaseProfileRecord`, `SumsEntry`, `SumsResult`, `ReleaseValidationOptions` | the canonical JSON shapes and option types |
+| `parseReleaseTag`, `parseReleaseVersion`, `isReleaseTag`, `isReleaseVersion`, `releaseTagOf`, `releaseVersionOf`, `releasePatchOf`, `compareReleaseTags`, `checkReleasePair` | exact plain `vX.Y.Z` parsing, conversion, numeric ordering and pair checking |
 | `isSafeReleaseName` | whether a value is a safe canonical release file or target name |
 | `sha256Hex`, `fileDigest`, `checkFileDigest` | bare SHA-256 hex of bytes or a file, and a strict digest record check |
 | `canonicalReleaseBytes`, `canonicalReleaseSha256`, `canonicalBundleList`, `bundleDigest` | canonical manifest bytes/digest and canonical bundle list/digest |

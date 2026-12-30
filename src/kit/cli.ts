@@ -6,7 +6,7 @@
  *   plugin-kit record         record provider fixtures, then redact secrets and personal data
  *   plugin-kit conformance    the whole conformance report
  *   plugin-kit hosts          the OpenCode release matrix, [2.6.7]
- *   plugin-kit release <v>    checks, changelog, beta version, one local beta tag; CI publishes it
+ *   plugin-kit release <v>    checks, changelog, plain version, one local vX.Y.Z tag; CI publishes it
  *   plugin-kit supported      this plugin's SUPPORTED.md row
  *   plugin-kit forbidden      app names, main-branch links, secrets, grant emails
  *   plugin-kit friction       summarise local plugin.refused@1 and tool.friction@1 spools
@@ -63,7 +63,7 @@ Commands:
   record                    record provider fixtures, then redact secrets and personal data
   conformance               run the whole conformance report
   hosts                     print the OpenCode release matrix
-  release <version>         checks, changelog section, 0.0.N-beta version and beta-v0.0.N tag
+  release <version>         checks, changelog section, plain X.Y.Z version and vX.Y.Z tag
   supported                 print this plugin's SUPPORTED.md row
   forbidden                 check app names, main-branch links, secrets and grant emails
   friction                  summarise local plugin.refused@1 and tool.friction@1 spools
@@ -198,7 +198,7 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
         return await runHosts(context)
       case "release": {
         const version = parsed.positionals[0]
-        if (version === undefined) throw usage("release needs a version, such as 0.0.0-beta")
+        if (version === undefined) throw usage("release needs a version, such as 0.0.1")
         if (parsed.positionals.length > 1) throw usage("release takes one version")
         return await runRelease(context, version, { dryRun: bool(parsed, "dry-run") })
       }

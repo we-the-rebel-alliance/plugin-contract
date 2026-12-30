@@ -140,7 +140,7 @@ describe("unproven CLI probes versus hard errors", () => {
     })
     const unconfirmedErrors = await rpcFindings(MANIFEST, unconfirmedRpcRun, {}, ["work"], false, unproven)
     assert.equal(isOk(unconfirmedErrors), false, JSON.stringify(unconfirmedErrors))
-    assert.ok(unconfirmedErrors.some((f) => f.id === "T1.rpc-confirmation" && f.level === "error" && /ran with an allow rule/.test(f.message)))
+    assert.ok(unconfirmedErrors.some((f) => f.id === "T1.rpc-confirmation" && f.level === "error" && /when a permission ask rule was rejected|under a permission deny rule/.test(f.message)))
 
     const leakedAccountRun = stubRun({
       call: async (method, input) => {
@@ -165,7 +165,7 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.ok(askErrors.findings.some((f) => f.id === "T1.ask-effects" && f.level === "error" && /not PERMISSION_DENIED/.test(f.message)))
   })
 
-  test("grantAliasFindings skips deny ops, prefers non-ask ops, warns on unproven own ask, and keeps cross-alias leaks as errors", async () => {
+  test("grantAliasFindings skips deny ops, checks non-denied ops under allow-by-default, and keeps cross-alias leaks as errors", async () => {
     const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
     const denyOnlyRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
     denyOnlyRaw.sources = [{ ...denyOnlyRaw.sources[0]!, operations: ["blocked_op"] }]
@@ -175,42 +175,19 @@ describe("unproven CLI probes versus hard errors", () => {
     if (!denyOnly.ok) return
     assert.deepEqual(await grantAliasFindings(denyOnly.value, stubRun({}), ["work", "personal"], false, []), [])
 
-    const askRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
-    askRaw.sources = [{ ...askRaw.sources[0]!, operations: ["sensitive_read", "plain_read"] }]
-    askRaw.methods["mcp:sensitive_read"] = { class: "read", accounts: "optional", operations: ["sensitive_read"], effect: "ask" }
-    askRaw.methods["mcp:plain_read"] = { class: "read", accounts: "optional", operations: ["plain_read"] }
-    const askPref = checkManifest(askRaw)
-    assert.equal(askPref.ok, true, askPref.ok ? "" : askPref.problems.join("\n"))
-    if (!askPref.ok) return
-    const checkedActions: string[] = []
-    const prefRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        checkedActions.push(input.action)
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
-    assert.deepEqual(await grantAliasFindings(askPref.value, prefRun, ["work", "personal"], false, []), [])
-    assert.equal(checkedActions[0]?.endsWith("_plain_read"), true, `expected plain_read first, got ${checkedActions[0]}`)
-
     const askOnlyRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
     askOnlyRaw.sources = [{ ...askOnlyRaw.sources[0]!, operations: ["sensitive_read"] }]
     askOnlyRaw.methods["mcp:sensitive_read"] = { class: "read", accounts: "optional", operations: ["sensitive_read"], effect: "ask" }
     const askOnly = checkManifest(askOnlyRaw)
     assert.equal(askOnly.ok, true, askOnly.ok ? "" : askOnly.problems.join("\n"))
     if (!askOnly.ok) return
-    const unproven: UnprovenCheck[] = []
-    const declinedOwnRun = {
+    const ownAllowedRun = {
       ...stubRun({}),
       async assert(input: { action: string }) {
-        return input.action.includes("-work_")
-          ? { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
-          : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
       },
     } as unknown as HostRun
-    const warned = await grantAliasFindings(askOnly.value, declinedOwnRun, ["work", "personal"], false, unproven)
-    assert.equal(isOk(warned), true, JSON.stringify(warned))
-    assert.ok(unproven.some((u) => u.id === "T1.grant-alias"))
+    assert.deepEqual(await grantAliasFindings(askOnly.value, ownAllowedRun, ["work", "personal"], false, []), [])
     const leakedRun = {
       ...stubRun({}),
       async assert() {
@@ -221,7 +198,7 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(isOk(leaked), false, JSON.stringify(leaked))
   })
 
-  test("grantAliasFindings falls back to mcp:* for deny and ask effects while keeping exact mcp:<op> precedence", async () => {
+  test("grantAliasFindings falls back to mcp:* for deny effects while keeping exact mcp:<op> precedence", async () => {
     const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
 
     // Wildcard deny skips an operation with no exact mcp:<op> row.
@@ -232,26 +209,6 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(wildDeny.ok, true, wildDeny.ok ? "" : wildDeny.problems.join("\n"))
     if (!wildDeny.ok) return
     assert.deepEqual(await grantAliasFindings(wildDeny.value, stubRun({}), ["work", "personal"], false, []), [])
-
-    // Wildcard ask marks an operation without an exact row as ask, warning when unproven without a fixture.
-    const wildAskRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
-    wildAskRaw.sources = [{ ...wildAskRaw.sources[0]!, operations: ["sensitive_read"] }]
-    wildAskRaw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
-    const wildAsk = checkManifest(wildAskRaw)
-    assert.equal(wildAsk.ok, true, wildAsk.ok ? "" : wildAsk.problems.join("\n"))
-    if (!wildAsk.ok) return
-    const unproven: UnprovenCheck[] = []
-    const declinedOwnRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        return input.action.includes("-work_")
-          ? { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
-          : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
-    const warned = await grantAliasFindings(wildAsk.value, declinedOwnRun, ["work", "personal"], false, unproven)
-    assert.equal(isOk(warned), true, JSON.stringify(warned))
-    assert.ok(unproven.some((u) => u.id === "T1.grant-alias"))
 
     // Exact mcp:<op> overrides mcp:* deny.
     const overrideRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
@@ -273,9 +230,8 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(checkedActions[0]?.endsWith("_allowed_op"), true, `expected allowed_op first, got ${checkedActions[0]}`)
   })
 
-  test("grantAliasFindings treats metered source ops and shared free+metered ops as asks (affinity-plugin #83 shape)", async () => {
+  test("grantAliasFindings checks metered source ops for alias isolation under allow-by-default", async () => {
     const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: { plugin: Record<string, unknown>; sources: Array<Record<string, unknown>>; actions: Array<Record<string, unknown>>; methods: Record<string, Record<string, unknown>> } }
-    // Exact shape of affinity-plugin PR #83 (94628a1b): metered source with dailyLimit and mcp:get_current_user omitting effect.
     baseRaw.capabilities.plugin["name"] = "affinity"
     baseRaw.capabilities.actions = []
     baseRaw.capabilities.sources = [
@@ -315,43 +271,23 @@ describe("unproven CLI probes versus hard errors", () => {
     const checked = checkManifest(baseRaw.capabilities)
     assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
     if (!checked.ok) return
-    const unproven: UnprovenCheck[] = []
-    const declinedOwnRun = {
+    const ownAllowedRun = {
       ...stubRun({}),
       async assert(input: { action: string }) {
-        return input.action.includes("-work_")
-          ? { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
-          : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
       },
     } as unknown as HostRun
-    const warned = await grantAliasFindings(checked.value, declinedOwnRun, ["work", "personal"], false, unproven)
-    assert.equal(isOk(warned), true, JSON.stringify(warned))
-    assert.ok(unproven.some((u) => u.id === "T1.grant-alias"))
+    assert.deepEqual(await grantAliasFindings(checked.value, ownAllowedRun, ["work", "personal"], false, []), [])
 
     // Cross-alias leak on the metered source op must still be an error.
     const leakedRun = {
       ...stubRun({}),
       async assert(input: { action: string }) {
-        return input.action.includes("-personal_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "The synthetic conformance fixture denied this ask." }
+        return input.action.includes("-personal_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
       },
     } as unknown as HostRun
     const leaked = await grantAliasFindings(checked.value, leakedRun, ["work", "personal"], false, [])
     assert.equal(isOk(leaked), false)
     assert.ok(leaked.some((f) => f.id === "T1.grant-alias" && f.level === "error"))
-
-    // Free source sharing an op with a metered source still inherits asks: true.
-    const sharedRaw = structuredClone(baseRaw.capabilities)
-    sharedRaw.sources = [
-      { ...sharedRaw.sources[0]!, id: "affinity.freehint", cost: { class: "free" }, operations: ["get_current_user"], input: { source: "affinity", mode: "free" } },
-      { ...sharedRaw.sources[0]!, id: "affinity.metered", cost: { class: "metered" }, dailyLimit: { limit: 10, unit: "call" }, operations: ["get_current_user"], input: { source: "affinity" } },
-    ]
-    delete sharedRaw.sources[0]!["dailyLimit"]
-    const shared = checkManifest(sharedRaw)
-    assert.equal(shared.ok, true, shared.ok ? "" : shared.problems.join("\n"))
-    if (!shared.ok) return
-    const sharedUnproven: UnprovenCheck[] = []
-    const sharedWarned = await grantAliasFindings(shared.value, declinedOwnRun, ["work", "personal"], false, sharedUnproven)
-    assert.equal(isOk(sharedWarned), true, JSON.stringify(sharedWarned))
-    assert.ok(sharedUnproven.some((u) => u.id === "T1.grant-alias"))
   })
 })

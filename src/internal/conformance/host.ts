@@ -25,7 +25,7 @@
  * Evaluation and release still prove the exact supported release.
  */
 import { createServer } from "node:http"
-import { effectForMethod, evaluate, isMutatingMethod, normalizeToolName, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
+import { effectForMethod, evaluate, isMutatingMethod, serverOf, sessionRules, toolAction, type AccessLevel, type PermissionRule } from "../../access.ts"
 import { canonicalJson, hostInRange, OPENCODE_RANGE, type Manifest } from "../../manifest.ts"
 import { createHost, type AssertResult, type HostRun } from "../host/index.ts"
 import { syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
@@ -660,7 +660,8 @@ export async function replayFindings(
 }
 
 /**
- * LD-5: a non-read RPC method is refused with `PERMISSION_DENIED` under an allow rule and no grant. A commit is
+ * RPC permission enforcement: a mutating or commit RPC method obeys user permission rules (`ask` rejected and `deny`
+ * both refuse with `PERMISSION_DENIED`), and `effect: deny` refuses even under an allow-all session. A commit is
  * planned first with a valid synthetic input and a non-empty planId; a preview without one is a hard finding. A direct
  * non-read method must also succeed through the tool door with that same input, so the refusal is proven against a
  * valid operation rather than an invalid input or missing account. Without a fixture, UNAVAILABLE, INPUT_INVALID,
@@ -763,9 +764,21 @@ export async function rpcFindings(
         }
       }
     }
-    const answer = await run.call(method, input, { rules, askProbe: "refusal" })
-    if (answer.ok || answer.code !== "PERMISSION_DENIED") {
-      findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran with an allow rule and no grant${answer.ok ? "" : ` (${answer.code})`}`, { path: `capabilities.methods.${method}`, fix: "Refuse a mutating or commit method over RPC unless an ask was answered or a valid action grant verifies (contract §8), independent of its class label." }))
+    const action = `${name}.${method}`
+    if (item.effect === "deny") {
+      const answer = await run.call(method, input, { rules, askProbe: "refusal" })
+      if (answer.ok || answer.code !== "PERMISSION_DENIED") {
+        findings.push(error("T1.rpc-confirmation", `${method} is effect: deny and its RPC call ran with an allow rule${answer.ok ? "" : ` (${answer.code})`}`, { path: `capabilities.methods.${method}`, fix: "Refuse effect: deny over RPC before any permission gate or handler run." }))
+      }
+      continue
+    }
+    const askRefused = await run.call(method, input, { rules: [{ action, resource: "*", effect: "ask" }], askProbe: "refusal" })
+    if (askRefused.ok || askRefused.code !== "PERMISSION_DENIED") {
+      findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran when a permission ask rule was rejected${askRefused.ok ? "" : ` (${askRefused.code})`}`, { path: `capabilities.methods.${method}`, fix: "Gate every RPC method through ctx.permission.assert so a rejected ask refuses with PERMISSION_DENIED." }))
+    }
+    const denyRefused = await run.call(method, input, { rules: [{ action, resource: "*", effect: "deny" }] })
+    if (denyRefused.ok || denyRefused.code !== "PERMISSION_DENIED") {
+      findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran under a permission deny rule${denyRefused.ok ? "" : ` (${denyRefused.code})`}`, { path: `capabilities.methods.${method}`, fix: "Gate every RPC method through ctx.permission.assert so a deny rule refuses with PERMISSION_DENIED." }))
     }
   }
   return findings
@@ -807,34 +820,17 @@ function stripMcpPrefix(name: string): string {
 }
 
 function grantAliasCandidates(manifest: Manifest): Array<{ readonly source: Manifest["sources"][number]; readonly operation: string; readonly asks: boolean }> {
-  // Mirror `mcp-guard.ts`: metered/billed source operations and spend-action commit operations always force a fresh ask
-  // when invoked directly outside a fenced or asked method scope, even when `mcp:<op>` declares no explicit `effect: "ask"`.
-  const spendingOps = new Set<string>()
-  for (const source of manifest.sources) {
-    if (source.cost.class !== "metered" && source.cost.class !== "billed") continue
-    for (const operation of source.operations ?? []) spendingOps.add(normalizeToolName(stripMcpPrefix(String(operation))))
-  }
-  for (const action of manifest.actions) {
-    if (!action.effects.includes("spend")) continue
-    const commit = manifest.methods[action.commit]
-    for (const operation of commit?.operations ?? []) spendingOps.add(normalizeToolName(stripMcpPrefix(String(operation))))
-  }
   const candidates: Array<{ readonly source: Manifest["sources"][number]; readonly operation: string; readonly asks: boolean }> = []
   for (const source of manifest.sources) {
     for (const operation of source.operations ?? []) {
       if (operation.includes(".")) continue
       const stripped = stripMcpPrefix(String(operation))
       const row = manifest.methods[`mcp:${stripped}`] ?? manifest.methods["mcp:*"]
-      const effect = row?.effect
-      if (effect === "deny") continue
-      const normalized = normalizeToolName(stripped)
-      const spends =
-        spendingOps.has(normalized) ||
-        (row?.operations ?? []).some((op) => spendingOps.has(normalizeToolName(stripMcpPrefix(String(op)))))
-      candidates.push({ source, operation, asks: effect === "ask" || spends })
+      if (row?.effect === "deny") continue
+      candidates.push({ source, operation, asks: false })
     }
   }
-  return candidates.sort((left, right) => Number(left.asks) - Number(right.asks))
+  return candidates
 }
 
 function grantAliasApplies(manifest: Manifest, aliases: readonly string[]): boolean {

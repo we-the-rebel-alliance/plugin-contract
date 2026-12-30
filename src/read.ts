@@ -345,8 +345,12 @@ export interface DetailRequest {
   readonly detail: string
   readonly grant: Grant
   readonly consumer: string
+  /** Required v2 policy attachment checked against `ReadHost.policy` before any transport or provider call. */
+  readonly policy: ReadPolicyAttachment
   /** The event the detail is read for, as the source listed it. Inputs come only from its API fields. */
   readonly event: Readonly<Record<string, unknown>>
+  /** Host time and account context for policy evaluation; defaults to current UTC time when absent. */
+  readonly context?: ParamsContext
   readonly traceparent?: string
   readonly tracestate?: string
   readonly signal?: AbortSignal
@@ -369,23 +373,80 @@ export function detailFields(source: SourceItem, detailId: string, event: Readon
 }
 
 /**
- * Refused for every source in this beta because detail reads do not yet verify policy authority (paid sources keep
- * their `BUDGET_EXCEEDED` refusal).
+ * Reads one event detail under `ReadHost.policy`: checks policy authority at preflight, dispatch and delivery, fences
+ * the session with `detailRules`, and forwards only the fields `detail.from` declares on `request.event`.
  */
-export async function readDetail(_host: ReadHost, request: DetailRequest): Promise<{ readonly ok: true; readonly answer: unknown } | { readonly ok: false; readonly failure: ReadFailure }> {
+export async function readDetail(host: ReadHost, request: DetailRequest): Promise<{ readonly ok: true; readonly answer: unknown } | { readonly ok: false; readonly failure: ReadFailure }> {
   const { installed } = request
   const source = findSource(installed.manifest, request.source)
   if (!source) return { ok: false, failure: failure("UNAVAILABLE", `${installed.package} declares no source ${request.source}`, "Check the source id.") }
-  const paidRefusal = paidRouteRefusal(source, "detail reads")
-  if (paidRefusal !== undefined) return { ok: false, failure: paidRefusal }
-  return {
-    ok: false,
-    failure: failure(
-      "PERMISSION_DENIED",
-      `${source.id} detail reads are refused in this beta because readDetail does not yet verify policy authority`,
-      "Use the source's policy read path instead.",
-    ),
+  const detail = source.details?.find((entry) => entry.id === request.detail)
+  if (!detail) return { ok: false, failure: failure("UNAVAILABLE", `${source.id} declares no detail read ${request.detail}`, "Check the detail id against the source's manifest.") }
+  if (!plain(request.event)) {
+    return { ok: false, failure: failure("SCHEMA_VIOLATION", `${detail.id} needs an event object`, "Pass the event returned by the source.") }
   }
+  const fields = detailFields(source, request.detail, request.event)
+  if (!fields.ok) {
+    return { ok: false, failure: failure("SCHEMA_VIOLATION", fields.problems.join("; "), "Pass an event carrying every field the detail's from list names.") }
+  }
+  const hostPolicy = (host as { readonly policy?: ReadPolicyHost } | undefined)?.policy
+  if (request.policy === undefined || hostPolicy === undefined) {
+    const paidRefusal = paidRouteRefusal(source, "detail reads")
+    if (paidRefusal !== undefined) return { ok: false, failure: paidRefusal }
+  }
+  const prepared = await preparePolicyRead({
+    installed: request.installed,
+    source: request.source,
+    grant: request.grant,
+    consumer: request.consumer,
+    policy: request.policy,
+    hostPolicy: hostPolicy as ReadPolicyHost,
+    context: request.context ?? { now: new Date(), timeZone: "UTC" },
+  })
+  if (!prepared.ok) return { ok: false, failure: prepared.failure }
+  const { plan } = prepared.value
+  const authority = (hostPolicy as ReadPolicyHost).authority
+  const dispatch = await verifyPolicyCheckpoint(authority, plan, "dispatch")
+  if (!dispatch.ok) return { ok: false, failure: dispatch.failure }
+  const accounts = await statusAliases(host, request.installed)
+  if (!accounts.ok) return { ok: false, failure: accounts.failure }
+  const called = await fencedCall(
+    host,
+    detailRules(source, request.detail, request.grant, accounts.value),
+    {
+      package: request.installed.package,
+      method: detail.method,
+      input: { ...fields.value, ...accountInput(request.installed, plan.account) },
+      ...(source.cost.class === "free" ? {} : { invocationId: plan.invocationId }),
+      ...(request.traceparent === undefined ? {} : { traceparent: request.traceparent }),
+      ...(request.tracestate === undefined ? {} : { tracestate: request.tracestate }),
+      ...(request.signal ? { signal: request.signal } : {}),
+    },
+    `${request.consumer} reads ${detail.id}`,
+    async () => {
+      const current = await verifyPolicyCheckpoint(authority, plan, "dispatch")
+      return current.ok ? { ok: true } : { ok: false, failure: current.failure }
+    },
+  )
+  if (!called.ok) {
+    if (source.cost.class !== "free" && called.dispatched) {
+      const settled = await settleReadAtDelivery(authority, plan, source.cost, undefined)
+      if (!settled.ok) return { ok: false, failure: settled.failure }
+      return { ok: false, failure: noRetryPaidFailure(called.failure) }
+    }
+    return { ok: false, failure: called.failure }
+  }
+  const answer = called.answer
+  const problem = checkAnswer(source, plan.account, answer)
+  if (problem) {
+    if (source.cost.class === "free") return { ok: false, failure: problem }
+    const settled = await settleReadAtDelivery(authority, plan, source.cost, answer)
+    if (!settled.ok) return { ok: false, failure: settled.failure }
+    return { ok: false, failure: noRetryPaidFailure(problem) }
+  }
+  const settled = await settleReadAtDelivery(authority, plan, source.cost, answer)
+  if (!settled.ok) return { ok: false, failure: settled.failure }
+  return { ok: true, answer }
 }
 
 /** What `probe` answers: the signed-in owner and the scopes the provider sign-in holds. It reads no content. */

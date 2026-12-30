@@ -1233,7 +1233,7 @@ export async function execute(
           refusal(
             "UNAVAILABLE",
             `${environment.name}.${entry.name} returned a preview secret, but the installed execution journal does not support in-memory preview secrets`,
-            "Upgrade the host's plugin-contract to v0.0.0-beta.2 or remove secret from the preview answer.",
+            "Upgrade the host's plugin-contract to v0.8.3 or remove secret from the preview answer.",
           ),
         )
       }

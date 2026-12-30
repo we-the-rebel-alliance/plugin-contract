@@ -191,11 +191,11 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Every historical v1 row at its manifest and Release
+      - name: Every v2 row at its manifest and Release
         if: steps.scope.outputs.needed == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/supported-check.mjs --reader historical
+        run: node scripts/supported-check.mjs
 
   brand:
     name: brand

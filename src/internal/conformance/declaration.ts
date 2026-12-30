@@ -26,7 +26,6 @@ import { paramSchemaProblems } from "../param-schema.ts"
 import { URL_SCHEMES_MAX, urlSchemeProblem } from "../../manifest/url-schemes.ts"
 import { error, warning, type Finding } from "./report.ts"
 import { urlHostProblem } from "./url-hosts.ts"
-import { methodRequiresAsk } from "../../access/rules.ts"
 
 /**
  * The prefixes that settle a method's class. The schema enforces the first three; this table is the whole set, and it
@@ -91,14 +90,6 @@ export function declarationFindings(installed: { readonly package: string; reado
     if (METHOD_CLASSES.includes(item.class) === false) {
       findings.push(error("methods.class", `${method} names no class the contract defines`, { path: `capabilities.methods.${method}.class` }))
     }
-    if (methodRequiresAsk(manifest, method, item) && item.effect !== "ask") {
-      findings.push(
-        warning("methods.effect-ask", `${method} is class ${item.class}${item.effect === "deny" ? "" : " and does not declare effect: ask"}: the generated access rule asks by default, and effect: ask keeps an allow rule from skipping the confirmation`, {
-          path: `capabilities.methods.${method}.effect`,
-          fix: `Declare effect: "ask" (or "deny") on ${method} so Decision 0088 item 6 confirmation asks on every route.`,
-        }),
-      )
-    }
     if (item.plans === true && item.class !== "read") {
       findings.push(
         error("methods.plans", `${method} plans a change and is class ${item.class}: a plan writes nothing, so its method is a read`, {
@@ -135,6 +126,14 @@ export function declarationFindings(installed: { readonly package: string; reado
         error("sources.method", `${source.id} is read by ${source.method}, which is class ${method.class}: a source is a read`, {
           path: `capabilities.sources.${source.id}.method`,
           fix: `Read ${source.id} through a read method.`,
+        }),
+      )
+    }
+    if ((source.cost.class === "metered" || source.cost.class === "billed") && source.dailyLimit === undefined) {
+      findings.push(
+        warning("sources.daily-limit", `${source.id} is ${source.cost.class} and declares no dailyLimit`, {
+          path: `capabilities.sources.${source.id}.dailyLimit`,
+          fix: `Declare dailyLimit beside cost on ${source.id} so background reads carry an explicit daily cap.`,
         }),
       )
     }
