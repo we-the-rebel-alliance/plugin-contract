@@ -4267,9 +4267,9 @@ describe("register: process-aware recovery and forced questions (decision 0091 b
         send_denied: handler({ input: EMPTY, output: OK, run: async () => ({ ok: true }) }),
       }),
     )
-    for (const [toolName, args, code] of [
-      ["demo_bad_output", {}, "SCHEMA_VIOLATION"],
-      ["demo_pick_source", { source: "x" }, "SOURCE_UNKNOWN"],
+    for (const [toolName, args, code, expectGenericNudge] of [
+      ["demo_bad_output", {}, "SCHEMA_VIOLATION", false],
+      ["demo_pick_source", { source: "x" }, "SOURCE_UNKNOWN", true],
     ] as const) {
       await assert.rejects(
         () => genericHost.tools.get(toolName)!.tool.execute(args, context({ sessionID: "s1" })),
@@ -4280,7 +4280,9 @@ describe("register: process-aware recovery and forced questions (decision 0091 b
         (err: unknown) =>
           err instanceof Error &&
           err.message.startsWith(`${code}:`) &&
-          err.message.endsWith("If the schema or docs are unclear, report the friction to the plugin's maintainers.") &&
+          (expectGenericNudge
+            ? err.message.endsWith("If the schema or docs are unclear, report the friction to the plugin's maintainers.")
+            : err.message.endsWith("Report it to the plugin's maintainers.") && !err.message.includes("report the friction")) &&
           !err.message.includes("report_friction"),
       )
     }
