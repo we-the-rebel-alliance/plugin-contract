@@ -18911,8 +18911,10 @@ function inputProblemOf(target) {
 }
 function withFrictionNudge(target, options = {}) {
   if (!FRICTION_NUDGE_CODES.has(target.code)) return target;
-  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
+  const hostOffers = options.hostOffersReportFriction === true;
+  const nudge = hostOffers ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
   if (target.next.includes(nudge)) return target;
+  if (!hostOffers && target.next.toLowerCase().includes("plugin's maintainers")) return target;
   const trimmedNext = target.next.trimEnd();
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
   const next = `${trimmedNext}${separator}${nudge}`;

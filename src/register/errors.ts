@@ -223,8 +223,10 @@ export const FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report
  */
 export function withFrictionNudge(target: Refusal, options: { readonly hostOffersReportFriction?: boolean | undefined } = {}): Refusal {
   if (!FRICTION_NUDGE_CODES.has(target.code)) return target
-  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE
+  const hostOffers = options.hostOffersReportFriction === true
+  const nudge = hostOffers ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE
   if (target.next.includes(nudge)) return target
+  if (!hostOffers && target.next.toLowerCase().includes("plugin's maintainers")) return target
   const trimmedNext = target.next.trimEnd()
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". "
   const next = `${trimmedNext}${separator}${nudge}`
