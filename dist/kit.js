@@ -1,12 +1,12 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
 import {
-  betaTagOf,
-  isBetaVersion
-} from "./chunks/chunk-2TPGSNMY.js";
+  isReleaseVersion,
+  releaseTagOf
+} from "./chunks/chunk-Z3OO4VZL.js";
 import {
   parsePresentation
-} from "./chunks/chunk-LRUHP6ZW.js";
-import "./chunks/chunk-3ZU4WGJ5.js";
+} from "./chunks/chunk-ZFLNWRQV.js";
+import "./chunks/chunk-CFAQWPI2.js";
 import {
   DOC_FILES,
   TurnLog,
@@ -22,45 +22,45 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-YJRLKISR.js";
-import "./chunks/chunk-MIEDXKXW.js";
-import "./chunks/chunk-PYB63NYC.js";
-import "./chunks/chunk-ZYFYQ4UR.js";
-import "./chunks/chunk-UNRQZL3P.js";
-import "./chunks/chunk-SJD5TL6B.js";
-import "./chunks/chunk-CDBCUU4N.js";
-import "./chunks/chunk-YZOEM4XO.js";
-import "./chunks/chunk-MSTXRK5A.js";
-import "./chunks/chunk-R5QHXSH4.js";
+} from "./chunks/chunk-QVJLQOP7.js";
+import "./chunks/chunk-7UDNEHTQ.js";
+import "./chunks/chunk-ZURQ4HAL.js";
+import "./chunks/chunk-L6WYZBNJ.js";
+import "./chunks/chunk-YLVFRWOM.js";
+import "./chunks/chunk-JEXUMHNX.js";
+import "./chunks/chunk-MVUUSDTF.js";
+import "./chunks/chunk-QJNC7R2F.js";
+import "./chunks/chunk-KESMNLIO.js";
+import "./chunks/chunk-FRTFM2XU.js";
 import {
   TELEMETRY_EVENT_SCHEMA
-} from "./chunks/chunk-ZV4TRQE7.js";
+} from "./chunks/chunk-7PIB7SHP.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-PTYDDJRK.js";
-import "./chunks/chunk-BRRPX3KC.js";
-import "./chunks/chunk-6RKXK4Q7.js";
-import "./chunks/chunk-7ZOCDK2U.js";
-import "./chunks/chunk-OBEHNZ3C.js";
-import "./chunks/chunk-H25V6FTX.js";
+} from "./chunks/chunk-ZJGIC7FH.js";
+import "./chunks/chunk-A3SHAU65.js";
+import "./chunks/chunk-U6X3T5CN.js";
+import "./chunks/chunk-WGX4OAFP.js";
+import "./chunks/chunk-DB4IE4PM.js";
+import "./chunks/chunk-MPKKO6FE.js";
 import {
   eventHash
-} from "./chunks/chunk-MSASKQFD.js";
+} from "./chunks/chunk-LSTLP6V5.js";
 import {
   TESTED_OPENCODE
-} from "./chunks/chunk-2M65I7LO.js";
+} from "./chunks/chunk-7FXZEOGH.js";
 import {
   secretFindings,
   secretKinds
-} from "./chunks/chunk-QHSR2CBL.js";
-import "./chunks/chunk-EFBO5MPJ.js";
+} from "./chunks/chunk-MC5SX2TN.js";
+import "./chunks/chunk-7DK4STNQ.js";
 import {
   manifestHash
-} from "./chunks/chunk-JPSEEVGC.js";
-import "./chunks/chunk-RAMM3JUY.js";
-import "./chunks/chunk-TNOQAOUQ.js";
-import "./chunks/chunk-3Z6MKD2P.js";
+} from "./chunks/chunk-CDDJRICI.js";
+import "./chunks/chunk-2BKPWRU4.js";
+import "./chunks/chunk-WVKTZH6T.js";
+import "./chunks/chunk-Z7FSSLSW.js";
 
 // src/kit/cli.ts
 import { execFile } from "node:child_process";
@@ -1144,7 +1144,7 @@ async function loadConformance(importModule = () => import("./conformance.js")) 
     throw new KitError(
       "KIT_CONFORMANCE",
       `the installed plugin-contract publishes no ${missing.join(", ")} in its conformance module`,
-      "install the plugin-contract version this plugin declares (a 0.0.N-beta release), which publishes runConformance, t0 and t1"
+      "install the plugin-contract version this plugin declares (a plain vX.Y.Z release), which publishes runConformance, t0 and t1"
     );
   }
   return module;
@@ -1530,13 +1530,13 @@ function printResult(context, findings, options, file2, changed, report, state) 
 // src/kit/release.ts
 import { join as join11 } from "node:path";
 function tagOf(version) {
-  if (!isBetaVersion(version)) {
-    throw new KitError("KIT_VERSION", `"${version}" is not a beta release version`, "pass 0.0.N-beta, such as 0.0.0-beta or 0.0.1-beta; its tag is beta-v0.0.N");
+  if (!isReleaseVersion(version)) {
+    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass a plain version X.Y.Z such as 0.0.1 or 0.0.12 (no -beta suffix); its tag is vX.Y.Z");
   }
-  return betaTagOf(version);
+  return releaseTagOf(version);
 }
-function isReleaseVersion(version) {
-  return isBetaVersion(version);
+function isReleaseVersion2(version) {
+  return isReleaseVersion(version);
 }
 function hasChangelogSection(text, version) {
   return new RegExp(`^## \\[?${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]?(?:\\s|$)`, "m").test(text);
@@ -1602,8 +1602,8 @@ async function guard(context) {
   if (head !== origin) throw new KitError("KIT_RELEASE.origin", "master is not level with origin/master", "Pull or push master so the two are equal, then run release again.");
 }
 async function runRelease(context, version, options) {
-  if (!isReleaseVersion(version)) {
-    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass 0.0.N-beta, such as 0.0.0-beta or 0.0.1-beta; the contract releases only beta-v0.0.N");
+  if (!isReleaseVersion2(version)) {
+    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass a plain version X.Y.Z such as 0.0.1 or 0.0.12 (no -beta suffix); its tag is vX.Y.Z");
   }
   const plugin = readPlugin(context.dir);
   if (!Object.hasOwn(plugin.package, "capabilities")) {
@@ -1629,7 +1629,7 @@ async function runRelease(context, version, options) {
   const tag = tagOf(version);
   const existing = await context.git(["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`], context.dir);
   if (existing.code === 0) {
-    throw new KitError("KIT_RELEASE.tag", `tag ${tag} already exists`, "Choose the next beta patch; a beta tag is never moved or reused.");
+    throw new KitError("KIT_RELEASE.tag", `tag ${tag} already exists`, "Choose the next patch number; a release tag is never moved or reused.");
   }
   if (options.dryRun) {
     const answer2 = { command: "release", ok: true, version, tag, dryRun: true, findings };
@@ -1646,7 +1646,7 @@ async function runRelease(context, version, options) {
 `);
   else {
     for (const finding of sortFindings(findings)) printFinding(context, finding);
-    context.io.stdout(`release: ${tag} cut locally; push the tag yourself, while publication stays with the trusted release gate
+    context.io.stdout(`release: ${tag} cut locally; push the tag yourself, while CI publishes the Release
 `);
   }
   return 0;
@@ -1680,7 +1680,6 @@ function writeClasses(manifest) {
 var SUPPORTED_HEADERS = ["Plugin", "Repository", "Tag", "Accounts", "Sources (kind: reads/output)", "Write classes", "Signals", "Suggested cadence", "Wave", "Status"];
 function tagCell(version) {
   if (version === void 0) return "none";
-  if (/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) return `v${version}`;
   return tagOf(version);
 }
 function supportedCells(manifest, repository, version, options = {}) {
@@ -1732,7 +1731,7 @@ Commands:
   record                    record provider fixtures, then redact secrets and personal data
   conformance               run the whole conformance report
   hosts                     print the OpenCode release matrix
-  release <version>         checks, changelog section, 0.0.N-beta version and beta-v0.0.N tag
+  release <version>         checks, changelog section, plain X.Y.Z version and vX.Y.Z tag
   supported                 print this plugin's SUPPORTED.md row
   forbidden                 check app names, main-branch links, secrets and grant emails
   friction                  summarise local plugin.refused@1 and tool.friction@1 spools
@@ -1849,7 +1848,7 @@ async function main(argv, options = {}) {
         return await runHosts(context);
       case "release": {
         const version = parsed.positionals[0];
-        if (version === void 0) throw usage("release needs a version, such as 0.0.0-beta");
+        if (version === void 0) throw usage("release needs a version, such as 0.0.1");
         if (parsed.positionals.length > 1) throw usage("release takes one version");
         return await runRelease(context, version, { dryRun: bool(parsed, "dry-run") });
       }

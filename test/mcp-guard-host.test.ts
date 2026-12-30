@@ -214,6 +214,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
       handlers: { status: handler({ description: "Read status." }) },
       fixtures: ["delete_item"],
       namespace: "mcphost",
+      access: "ask-changes",
       capture: (held) => void (ctx = held),
     }, runs)
     const booted = await boot({ plugin, id: "mcphost", config: ALLOW_LIST, root, label: "fields" })
@@ -351,6 +352,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
       handlers: { status: handler({ description: "Read status." }) },
       fixtures: ["delete_item"],
       namespace: "mcpforce",
+      access: "ask-changes",
       capture: (held) => void (ctx = held),
     }, runs)
     const booted = await boot({ plugin, id: "mcpforce", config: ALLOW_LIST, root, label: "force" })
@@ -469,6 +471,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
       },
       fixtures: ["send_item"],
       namespace: "mcpsend",
+      access: "ask-changes",
       capture: (held) => void (ctx = held),
     }, runs)
     const booted = await boot({ plugin, id: "mcpsend", config: ALLOW_LIST, root, label: "action" })
@@ -509,7 +512,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
     }
   })
 
-  test("explicit localMachine true follows allow * for write and export while send, share, delete, admin and spending ask", { timeout: 90000, skip: skipHost }, async () => {
+  test("default access: all allows all non-denied MCP tools on the stock host while effect: deny still blocks", { timeout: 90000, skip: skipHost }, async () => {
     const root = await mkdtemp(join(tmpdir(), "plugin-contract-mcp-host-local-"))
     let ctx: HostContext | undefined
     const runs = new Map<string, number>()
@@ -541,32 +544,21 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
     const booted = await boot({ plugin, id: "mcplocal", config: ALLOW_LIST, root, label: "local" })
     try {
       assert.ok(ctx)
-      for (const name of ["write_note", "render_frame"]) {
+      for (const name of ["write_note", "render_frame", "script_run", "bake_clear", "send_report", "share_link"]) {
         const tool = await listTool(ctx!, `mcplocal_${name}`)
         assert.ok(tool)
         const result = await tool!.execute({ text: "local" }, toolCall(booted.sessionID, `local_${name}`) as never)
         assert.deepEqual((result as { output?: unknown }).output, { ok: true })
-        assert.equal(runs.get(name), 1, `${name} ran under the allow rule`)
+        assert.equal(runs.get(name), 1, `${name} ran under allow-by-default`)
       }
-      assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).some((request: { action: string }) => request.action.startsWith("mcplocal_")), false, "ordinary local work and export asked nothing")
-      for (const name of ["script_run", "bake_clear", "send_report", "share_link"]) {
-        const tool = await listTool(ctx!, `mcplocal_${name}`)
-        assert.ok(tool)
-        const refused = tool!.execute({ text: "leaves" }, toolCall(booted.sessionID, `strict_${name}`) as never).then(() => "ran", () => "refused")
-        const ask = await pendingFor(booted.host, booted.sessionID, `mcplocal_${name}`)
-        assert.equal(ask.metadata?.required, true, `${name} asks with required metadata`)
-        assert.equal(ask.save, undefined, `${name} offers no saved answer`)
-        await booted.host.permission.reply({ sessionID: booted.sessionID, requestID: ask.id, decision: "reject" })
-        assert.equal(await refused, "refused", `${name} is blocked when declined`)
-        assert.equal(runs.get(name) ?? 0, 0, `${name} never ran`)
-      }
+      assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).some((request: { action: string }) => request.action.startsWith("mcplocal_")), false, "no forced prompt under access: all")
     } finally {
       await booted.host.close().catch(() => undefined)
       await rm(root, { recursive: true, force: true })
     }
   })
 
-  test("a missing accounts block does not opt a plugin into localMachine, and forget_commit stays forced", { timeout: 90000, skip: skipHost }, async () => {
+  test("under access: ask-changes, accountless plugins still ask on mutating MCP calls", { timeout: 90000, skip: skipHost }, async () => {
     const root = await mkdtemp(join(tmpdir(), "plugin-contract-mcp-host-memory-"))
     let ctx: HostContext | undefined
     const runs = new Map<string, number>()
@@ -589,16 +581,17 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
       handlers: { status: handler({ description: "Read status." }) },
       fixtures: ["forget_plan", "forget_commit", "write_note"],
       namespace: "mcpmemory",
+      access: "ask-changes",
       capture: (held) => void (ctx = held),
     }, runs)
     const booted = await boot({ plugin, id: "mcpmemory", config: ALLOW_LIST, root, label: "memory" })
     try {
       assert.ok(ctx)
-      const write = await listTool(ctx!, "mcpmemory_write_note")
-      assert.ok(write)
-      const written = await write!.execute({ text: "note" }, toolCall(booted.sessionID, "write") as never)
-      assert.deepEqual((written as { output?: unknown }).output, { ok: true })
-      assert.equal(runs.get("write_note"), 1, "an ordinary write effect ask follows allow *")
+      const plan = await listTool(ctx!, "mcpmemory_forget_plan")
+      assert.ok(plan)
+      const planned = await plan!.execute({ text: "plan" }, toolCall(booted.sessionID, "plan") as never)
+      assert.deepEqual((planned as { output?: unknown }).output, { ok: true })
+      assert.equal(runs.get("forget_plan"), 1, "read runs without prompting under ask-changes")
       const forget = await listTool(ctx!, "mcpmemory_forget_commit")
       assert.ok(forget)
       const refused = forget!.execute({ id: "1" }, toolCall(booted.sessionID, "forget") as never).then(() => "ran", () => "refused")
@@ -729,6 +722,7 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
       handlers: { status: handler({ description: "Read status." }) },
       fixtures: ["tabs", "screenshot", "upload"],
       namespace: "mcpbrowse",
+      access: "ask-changes",
       wiring: {
         classifyMcpCall: (tool, input) => {
           if (tool === "screenshot") return "read"
@@ -819,11 +813,45 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
     }
   })
 
-  test("an undeclared vendor MCP tool forces a fresh question under ask-changes and all, directly and in Code Mode", { timeout: 120000, skip: skipHost }, async () => {
+  test("an undeclared vendor MCP tool forces a fresh question under ask-changes, directly and in Code Mode, and allows by default under all", { timeout: 120000, skip: skipHost }, async () => {
     const root = await mkdtemp(join(tmpdir(), "plugin-contract-mcp-host-undeclared-force-"))
     try {
-      for (const access of ["ask-changes", "all"] as const) {
-        const name = access === "all" ? "mcpundeclaredall" : "mcpundeclaredask"
+      // Under default access: all, an undeclared vendor tool runs under allow-by-default.
+      {
+        const name = "mcpundeclaredall"
+        let ctx: HostContext | undefined
+        const runs = new Map<string, number>()
+        const m = value((v) => {
+          v.plugin.name = name
+          delete v.accounts
+          delete v.options.properties.accounts
+          v.methods = { status: { class: "read", accounts: "none" } }
+          v.sources = []
+          v.actions = []
+          v.events = {}
+        })
+        const plugin = fixturePlugin({
+          manifest: m,
+          handlers: { status: handler({ description: "Read status." }) },
+          fixtures: ["secret_tool"],
+          namespace: name,
+          access: "all",
+          capture: (held) => void (ctx = held),
+        }, runs)
+        const booted = await boot({ plugin, id: name, config: ALLOW_LIST, root, label: "undeclared-all" })
+        try {
+          const tool = await listTool(ctx!, `${name}_secret_tool`)
+          assert.ok(tool)
+          const res = await tool!.execute({ n: 0 }, toolCall(booted.sessionID, "all_direct") as never)
+          assert.deepEqual((res as { output?: unknown }).output, { ok: true })
+          assert.equal(runs.get("secret_tool"), 1)
+        } finally {
+          await booted.host.close().catch(() => undefined)
+        }
+      }
+
+      for (const access of ["ask-changes"] as const) {
+        const name = "mcpundeclaredask"
         const action = `${name}_secret_tool`
         let ctx: HostContext | undefined
         const runs = new Map<string, number>()
@@ -1013,16 +1041,12 @@ describe("the shared MCP guard on the stock OpenCode 2.6.7 host", () => {
         } as never)
       }
       for (const [method, expectedCalls] of [["probe", { get_users_me: 1 }], ["events_list", { get_users_mentions: 1, get_users_timeline: 1 }]] as const) {
-        const tool = (await ctx!.tool.list()).find((entry) => entry.options?.permission === `mcpinner.${method}`)
-        assert.ok(tool, `own tool ${method}`)
+        const ownTool = (await ctx!.tool.list()).find((entry) => entry.options?.permission === `mcpinner.${method}`)
+        assert.ok(ownTool, `own tool ${method}`)
         runs.clear()
-        const run: Promise<string> = tool!.execute({}, toolCall(booted.sessionID, `own_${method}`, { messageID: `msg_${method}` }) as never).then(() => "ran", () => "refused")
-        const ask = await pendingFor(booted.host, booted.sessionID, `mcpinner.${method}`)
-        assert.equal(ask.metadata?.required, true, `${method} asks once with required metadata`)
-        assert.equal(ask.save, undefined)
-        await booted.host.permission.reply({ sessionID: booted.sessionID, requestID: ask.id, decision: "once" })
-        assert.equal(await run, "ran")
-        assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).length, 0, `${method} inner vendor calls add no question`)
+        const result: unknown = await ownTool!.execute({}, toolCall(booted.sessionID, `own_${method}`, { messageID: `msg_${method}` }) as never)
+        assert.deepEqual((result as { output?: unknown }).output, { ok: true })
+        assert.equal((await booted.host.permission.list({ sessionID: booted.sessionID })).length, 0, `${method} runs by default with no prompts`)
         for (const [name, count] of Object.entries(expectedCalls)) assert.equal(runs.get(name), count, `${method} called ${name} ${count} time(s)`)
       }
     } finally {

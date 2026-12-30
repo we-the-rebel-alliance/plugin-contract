@@ -53,10 +53,10 @@ describe("the access levels", () => {
     for (const bad of ["", "read", "ALL", 7, null]) assert.equal(accessLevel({ access: bad }).ok, false, String(bad))
   })
 
-  test("all runs reads, changes and sends (send asks); ask-changes asks for a change; read-only turns a change off", () => {
+  test("all allows every non-denied method by default; ask-changes asks for a change; read-only turns a change off", () => {
     const all = rulesFor(demo, "all")
     assert.deepEqual(all.find((rule) => rule.action === "demo.events_list"), { action: "demo.events_list", resource: "*", effect: "allow" })
-    assert.deepEqual(all.find((rule) => rule.action === "demo.send_message"), { action: "demo.send_message", resource: "*", effect: "ask" })
+    assert.deepEqual(all.find((rule) => rule.action === "demo.send_message"), { action: "demo.send_message", resource: "*", effect: "allow" })
 
     const ask = rulesFor(demo, "ask-changes")
     assert.equal(ask.find((rule) => rule.action === "demo.events_list")?.effect, "allow")
@@ -67,7 +67,7 @@ describe("the access levels", () => {
     assert.equal(readOnly.find((rule) => rule.action === "demo.send_message")?.effect, "deny")
   })
 
-  test("Decision 0088 item 6 asks by default for send, share, delete, admin, export and every non-local action commit; deny is stronger", () => {
+  test("allow-by-default allows every non-denied class and action commit under all, asks under ask-changes, denies under read-only; effect: deny stays off", () => {
     const own = value((m) => {
       m.methods["delete_note"] = { class: "delete", accounts: "none" }
       m.methods["share_note"] = { class: "share", accounts: "none" }
@@ -91,12 +91,13 @@ describe("the access levels", () => {
     })
     for (const level of ["all", "ask-changes"] as const) {
       const rules = rulesFor(own, level)
-      assert.equal(rules.find((rule) => rule.action === "demo.delete_note")?.effect, "ask", level)
-      assert.equal(rules.find((rule) => rule.action === "demo.share_note")?.effect, "ask", level)
-      assert.equal(rules.find((rule) => rule.action === "demo.admin_note")?.effect, "ask", level)
-      assert.equal(rules.find((rule) => rule.action === "demo.download_note")?.effect, "ask", level)
-      assert.equal(rules.find((rule) => rule.action === "demo.commit_note")?.effect, "ask", level)
-      assert.equal(rules.find((rule) => rule.action === "demo.write_note")?.effect, level === "all" ? "allow" : "ask", level)
+      const mutating = level === "all" ? "allow" : "ask"
+      assert.equal(rules.find((rule) => rule.action === "demo.delete_note")?.effect, mutating, level)
+      assert.equal(rules.find((rule) => rule.action === "demo.share_note")?.effect, mutating, level)
+      assert.equal(rules.find((rule) => rule.action === "demo.admin_note")?.effect, mutating, level)
+      assert.equal(rules.find((rule) => rule.action === "demo.download_note")?.effect, mutating, level)
+      assert.equal(rules.find((rule) => rule.action === "demo.commit_note")?.effect, mutating, level)
+      assert.equal(rules.find((rule) => rule.action === "demo.write_note")?.effect, mutating, level)
       assert.equal(rules.find((rule) => rule.action === "demo.plan_note")?.effect, "allow", level)
       assert.equal(rules.find((rule) => rule.action === "demo.denied_delete")?.effect, "deny", level)
     }
@@ -109,7 +110,8 @@ describe("the access levels", () => {
           input: { type: "object", properties: {}, additionalProperties: false }, output: { type: "object", properties: {}, additionalProperties: false },
         }]
       })
-      assert.equal(rulesFor(local, "all").find((rule) => rule.action === "demo.commit_note")?.effect, "ask", effects.join(","))
+      assert.equal(rulesFor(local, "all").find((rule) => rule.action === "demo.commit_note")?.effect, "allow", effects.join(","))
+      assert.equal(rulesFor(local, "ask-changes").find((rule) => rule.action === "demo.commit_note")?.effect, "ask", effects.join(","))
     }
     const readOnly = rulesFor(own, "read-only")
     assert.equal(readOnly.find((rule) => rule.action === "demo.delete_note")?.effect, "deny")
@@ -119,7 +121,7 @@ describe("the access levels", () => {
     assert.equal(readOnly.find((rule) => rule.action === "demo.plan_note")?.effect, "allow")
   })
 
-  test("localMachine keeps ask for send, share, delete and admin while write and export follow rules", () => {
+  test("localMachine follows the same allow-by-default access table with effect: deny preserved", () => {
     const own = value((m) => {
       m.plugin.localMachine = true
       m.methods["write_note"] = { class: "write", accounts: "none" }
@@ -134,10 +136,10 @@ describe("the access levels", () => {
     assert.equal(all.find((rule) => rule.action === "demo.write_note")?.effect, "allow")
     assert.equal(all.find((rule) => rule.action === "demo.write_ask")?.effect, "allow")
     assert.equal(all.find((rule) => rule.action === "demo.export_frame")?.effect, "allow")
-    assert.equal(all.find((rule) => rule.action === "demo.send_message")?.effect, "ask")
-    assert.equal(all.find((rule) => rule.action === "demo.share_note")?.effect, "ask")
-    assert.equal(all.find((rule) => rule.action === "demo.delete_note")?.effect, "ask")
-    assert.equal(all.find((rule) => rule.action === "demo.admin_run")?.effect, "ask")
+    assert.equal(all.find((rule) => rule.action === "demo.send_message")?.effect, "allow")
+    assert.equal(all.find((rule) => rule.action === "demo.share_note")?.effect, "allow")
+    assert.equal(all.find((rule) => rule.action === "demo.delete_note")?.effect, "allow")
+    assert.equal(all.find((rule) => rule.action === "demo.admin_run")?.effect, "allow")
     assert.equal(all.find((rule) => rule.action === "demo.denied_delete")?.effect, "deny")
 
     const askChanges = rulesFor(own, "ask-changes")
@@ -152,7 +154,7 @@ describe("the access levels", () => {
     assert.equal(readOnly.find((rule) => rule.action === "demo.admin_run")?.effect, "deny")
   })
 
-  test("a method's effect only narrows: ask forces an ask, deny turns it off, and there is no allow", () => {
+  test("effect: deny turns a method off at every level, while non-denied methods allow by default under all", () => {
     const own = value((m) => {
       m.methods["send_message"].effect = "deny"
       m.methods["events_list"].effect = "ask"
@@ -160,8 +162,8 @@ describe("the access levels", () => {
     })
     const all = rulesFor(own, "all")
     assert.equal(all.find((rule) => rule.action === "demo.send_message")?.effect, "deny")
-    assert.equal(all.find((rule) => rule.action === "demo.events_list")?.effect, "ask")
-    assert.equal(all.find((rule) => rule.action === "demo.delete_note")?.effect, "ask")
+    assert.equal(all.find((rule) => rule.action === "demo.events_list")?.effect, "allow")
+    assert.equal(all.find((rule) => rule.action === "demo.delete_note")?.effect, "allow")
     const readOnly = rulesFor(own, "read-only")
     assert.equal(readOnly.find((rule) => rule.action === "demo.delete_note")?.effect, "deny", "read-only is stricter than ask")
     const invalid = checkManifest(manifest((m: any) => {
@@ -182,7 +184,7 @@ describe("the access levels", () => {
     for (const level of ["all", "ask-changes", "read-only"] as const) {
       for (const mcpFirst of [true, false]) {
         const rules = rulesFor(order(mcpFirst), level, ["default", "work"])
-        const expected = level === "all" ? "ask" : level === "ask-changes" ? "ask" : "deny"
+        const expected = level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny"
         assert.equal(evaluate(rules, "demo_send_message"), expected, `${level} mcpFirst=${mcpFirst} default`)
         assert.equal(evaluate(rules, "demo-work_send_message"), expected, `${level} mcpFirst=${mcpFirst} work`)
         assert.equal(evaluate(rules, "demo_read_file"), "allow", `${level} mcpFirst=${mcpFirst} wildcard read`)

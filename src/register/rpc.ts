@@ -487,88 +487,56 @@ async function invoke(
       messageID,
       door: "rpc" as const,
     }
-    // Confirmation follows what a call can change, independent of its class label: any non-read class, a `commits`
-    // method (even a read-class commit), and a method whose policy effect is `ask` must not slip through on class
-    // checks alone.
+    // Permissions are allowed by default under `access: "all"`. A manifest `effect: "deny"`, plugin `access: "read-only"`,
+    // user/session permission rules, operator policies and explicit signed grants are always enforced.
     const mutating = isMutatingMethod(entry.item)
-    const effectAsk = entry.item.effect === "ask"
     const kind = entry.item.commits !== undefined ? "a commit" : `a ${entry.item.class}`
     const actionCommit = environment.manifest.actions.some((action) => action.commit === entry.name)
-    const rule = confirmationRule(environment.manifest, entry.name)
-    const sensitiveRead = !mutating && (actionCommit || rule === "required" || requiresExplicitConfirmation(environment, entry))
-    const needsConfirmation = mutating || sensitiveRead || raw["grant"] !== undefined || actionCommit
-    let gated = false
     let fresh = false
     let granted = false
     let grantClaims: GrantClaims | undefined
-    let readAllowedBy: "ask" | "rule" = "rule"
     let policyEffect: "allow" | "ask" | "deny" | undefined
-    if (needsConfirmation) {
-      if (mutating && level === "read-only") {
-        throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`))
+    if (mutating && level === "read-only") {
+      throw new RegisterError(declined(`${environment.name}.${entry.name} is ${kind} and the plugin's access is read-only`))
+    }
+    if (raw["grant"] !== undefined) {
+      if (wiring === undefined) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."))
+      prepared = await prepareCall(environment, entry, input, authorization, true)
+      trace.account = prepared.account
+      if (prepared.intent !== undefined) trace.intent = prepared.intent
+      const checked = await verify(environment, wiring, raw, entry, prepared.account, authorization.consumer)
+      if (!checked.ok) {
+        const failure =
+          entry.item.commits !== undefined && checked.code === "GRANT_ACCOUNT_MISMATCH"
+            ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.")
+            : checked.refusal
+        throw new RegisterError(failure)
       }
-      if (raw["grant"] !== undefined) {
-        if (wiring === undefined) throw new RegisterError(refusal("GRANT_INVALID", "this plugin has no grant verifier, so it cannot accept a grant", "Use a permission ask in a session, or configure the plugin's grant verifier."))
-        prepared = await prepareCall(environment, entry, input, authorization, true)
-        trace.account = prepared.account
-        if (prepared.intent !== undefined) trace.intent = prepared.intent
-        const checked = await verify(environment, wiring, raw, entry, prepared.account, authorization.consumer)
-        if (!checked.ok) {
-          const failure =
-            entry.item.commits !== undefined && checked.code === "GRANT_ACCOUNT_MISMATCH"
-              ? refusal("ACCOUNT_MISMATCH", "the grant names another account than the plan", "Issue the grant for the account the plan was made for.")
-              : checked.refusal
-          throw new RegisterError(failure)
-        }
-        grantClaims = checked.claims
-        if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
-          throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
-        }
-        trace.allowedBy = "grant"
-        // Still run ctx.permission.assert so operator OpenCode policies deny/ask apply; the evaluate hook turns
-        // non-denied session asks into allow for this verified grant callID.
-        granted = true
-      } else {
-        prepared = await prepareCall(environment, entry, input, authorization)
-        trace.account = prepared.account
-        if (prepared.intent !== undefined) trace.intent = prepared.intent
-        const effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
-        policyEffect = effect
-        if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
-        // Every change over RPC asks afresh in the session named by the call; an allow rule never confirms it.
-        fresh = mutating || sensitiveRead || effect === "ask" || effectAsk
+      grantClaims = checked.claims
+      if (callEffect(environment.name, entry, prepared.account, resolved.rules) === "deny") {
+        throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
       }
+      trace.allowedBy = "grant"
+      // Still run ctx.permission.assert so operator OpenCode policies deny/ask apply; the evaluate hook turns
+      // non-denied session asks into allow for this verified grant callID.
+      granted = true
     } else {
       prepared = await prepareCall(environment, entry, input, authorization)
       trace.account = prepared.account
       if (prepared.intent !== undefined) trace.intent = prepared.intent
       const effect = callEffect(environment.name, entry, prepared.account, resolved.rules)
       policyEffect = effect
-      readAllowedBy = effect === "ask" || effectAsk ? "ask" : "rule"
-      // An effect: ask read asks even when the session's last matching rule says allow: a fresh one-call ask is forced
-      // through the evaluate hook instead of letting class alone decide.
-      fresh = effectAsk
+      if (effect === "deny") throw new RegisterError(declined(`${environment.name}.${entry.name} is denied for this session's agent`))
+      fresh = level === "ask-changes" && mutating
     }
     if (prepared === undefined) throw new RegisterError(refusal("UNAVAILABLE", "the RPC call prepared no input", "Try again; if it keeps failing, check the plugin's status."))
     // Fenced background source reads (RPC session whose own rules deny `*` and allow only this method for this account):
-    // free sources run without a fresh question; metered/billed sources run only when `dailyLimit` is declared (and any
-    // required user fields are configured), and otherwise fail immediately instead of opening an unanswered 12h ask.
+    // when a metered/billed source declares `dailyLimit.required: true`, require its configured user limit fields.
     let fencedSourceOperations: readonly string[] | undefined
     if (!mutating && !actionCommit && entry.item.commits === undefined && entry.item.plans !== true && raw["grant"] === undefined) {
       const matchedSource = matchSourceForCall(environment.manifest, entry.name, prepared.input)
       if (matchedSource !== undefined && isFencedSourceSession(environment, matchedSource, prepared.account, resolved.sessionRules)) {
-        if (matchedSource.cost.class === "free") {
-          fresh = false
-          readAllowedBy = policyEffect === "ask" ? "ask" : "rule"
-        } else if (matchedSource.dailyLimit === undefined) {
-          throw new RegisterError(
-            refusal(
-              "PERMISSION_DENIED",
-              `Background read refused because ${matchedSource.id} costs money and declares no daily limit.`,
-              "Declare a dailyLimit beside cost on this source before enabling background reads.",
-            ),
-          )
-        } else if ("required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
+        if (matchedSource.cost.class !== "free" && matchedSource.dailyLimit !== undefined && "required" in matchedSource.dailyLimit && matchedSource.dailyLimit.required === true) {
           if (matchedSource.dailyLimit.fields === undefined || matchedSource.dailyLimit.fields.length === 0) {
             throw new RegisterError(
               refusal(
@@ -588,44 +556,37 @@ async function invoke(
               ),
             )
           }
-          fresh = false
-          fencedSourceOperations = (matchedSource.operations ?? []).map(String)
-          readAllowedBy = policyEffect === "ask" ? "ask" : "rule"
-        } else {
-          fresh = false
-          fencedSourceOperations = (matchedSource.operations ?? []).map(String)
-          readAllowedBy = policyEffect === "ask" ? "ask" : "rule"
         }
+        fresh = false
+        fencedSourceOperations = (matchedSource.operations ?? []).map(String)
       }
     }
-    if (!gated) {
-      const source = { type: "tool" as const, messageID, id: callID }
-      const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account))
+    const source = { type: "tool" as const, messageID, id: callID }
+    const freshKey = freshAskScopeKey(sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account))
+    if (fresh) {
+      freshAsks.add(callID)
+      holdFreshAskScope(environment, freshKey)
+    }
+    if (granted) grantedCalls.add(callID)
+    try {
+      await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID, id: callID, signal: rpc.signal }, prepared.account, {
+        save: false,
+        forced: fresh,
+        input: permissionInputSummary(prepared.input, {
+          ...(prepared.account === "" ? {} : { account: prepared.account }),
+          ...(prepared.plan === undefined ? {} : { plan: prepared.plan }),
+        }),
+        source,
+      })
+      if (!granted) trace.allowedBy = policyEffect === "ask" || fresh ? "ask" : "rule"
+    } catch (error) {
+      throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`))
+    } finally {
       if (fresh) {
-        freshAsks.add(callID)
-        holdFreshAskScope(environment, freshKey)
+        freshAsks.delete(callID)
+        releaseFreshAskScope(environment, freshKey)
       }
-      if (granted) grantedCalls.add(callID)
-      try {
-        await gate(context, environment.name, entry, { sessionID, agent: resolved.agent, messageID, id: callID, signal: rpc.signal }, prepared.account, {
-          save: false,
-          forced: fresh,
-          input: permissionInputSummary(prepared.input, {
-            ...(prepared.account === "" ? {} : { account: prepared.account }),
-            ...(prepared.plan === undefined ? {} : { plan: prepared.plan }),
-          }),
-          source,
-        })
-        if (!granted) trace.allowedBy = needsConfirmation || effectAsk ? (fresh ? "ask" : readAllowedBy) : readAllowedBy
-      } catch (error) {
-        throw new RegisterError(permissionRefusal(error, `${environment.name}.${entry.name}`))
-      } finally {
-        if (fresh) {
-          freshAsks.delete(callID)
-          releaseFreshAskScope(environment, freshKey)
-        }
-        if (granted) grantedCalls.delete(callID)
-      }
+      if (granted) grantedCalls.delete(callID)
     }
     environment.telemetry.requireWritable(entry)
     const id = `rpc:${randomUUID()}`
@@ -648,7 +609,7 @@ async function invoke(
       hostPrincipal,
       authorization,
       grantClaims,
-      { asked: fresh, ...(fencedSourceOperations === undefined ? {} : { fencedSourceOperations }) },
+      { asked: fresh || policyEffect === "ask", ...(fencedSourceOperations === undefined ? {} : { fencedSourceOperations }) },
     )
     const answer = value === undefined ? null : JSON.parse(JSON.stringify(value))
     recorded = true

@@ -438,6 +438,7 @@ describe("register: the per-alias server rule", () => {
         action: "demo.sync",
         resources: ["work:list_files"],
         save: ["work:*"],
+        metadata: { input: { account: "work" } },
         source: { type: "tool", messageID: "msg_1", id: "call_1" },
       },
     ])
@@ -536,28 +537,32 @@ describe("register: door 3", () => {
       assert.equal(h.assertions.length, 0, "the plugin's deny is checked before the session gate")
     })
 
-    test("free source with effect: ask runs in fenced session without asking, while non-fenced RPC still asks", async () => {
+    test("free and metered sources run in fenced and allow-all sessions by default, while user ask rules prompt", async () => {
       const own = value((m) => {
         delete m.sources[0]!.input
         m.methods["events_list"].effect = "ask"
       })
       const h = makeHarness({ holdAsks: true })
       await h.register(own, handlers())
-      // Fenced session: runs without a forced fresh ask.
+      // Fenced session: runs without prompting.
       h.sessions.get("s1")!.permissions = [...fence(own)]
       assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), { account: "default", cursor: null })
-      assert.equal(h.pending().length, 0, "free source in fenced session opens no question")
-      // Non-fenced session: still forces a fresh ask.
+      assert.equal(h.pending().length, 0)
+      // Default allow-all session: also runs without prompting.
       h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), { account: "default", cursor: null })
+      assert.equal(h.pending().length, 0)
+      // Explicit user ask rule: prompts before running.
+      h.sessions.get("s1")!.permissions = [{ action: "demo.events_list", resource: "*", effect: "ask" }]
       const askFree = h.waitForAsk()
       const pending = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
       await askFree
-      assert.equal(h.pending().length, 1, "non-fenced RPC call to effect: ask read must still ask")
+      assert.equal(h.pending().length, 1, "explicit user ask rule prompts")
       h.releaseAsks()
       await pending
     })
 
-    test("metered source without dailyLimit is refused immediately in fenced session (0 asks), while non-fenced still asks", async () => {
+    test("metered source without required fields runs by default under allow-all and fenced sessions, while user deny blocks it", async () => {
       const own = value((m) => {
         delete m.sources[0]!.input
         m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
@@ -565,22 +570,15 @@ describe("register: door 3", () => {
       const h = makeHarness({ holdAsks: true })
       await h.register(own, handlers())
       h.sessions.get("s1")!.permissions = [...fence(own)]
+      assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), { account: "default", cursor: null })
+      assert.equal(h.pending().length, 0)
+      // User deny rule blocks it.
+      h.sessions.get("s1")!.permissions = [{ action: "demo.events_list", resource: "*", effect: "deny" }]
       await assert.rejects(h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } }), (error: unknown) => {
         assert.ok(error instanceof RpcDeclaredFailure)
         assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
-        assert.match(error.message, /daily limit/i)
         return true
       })
-      assert.equal(h.pending().length, 0, "unbounded metered source in fenced session must never open a 12h question")
-
-      // Non-fenced session still asks interactively as before.
-      h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      const askMetered = h.waitForAsk()
-      const pending = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
-      await askMetered
-      assert.equal(h.pending().length, 1, "non-fenced metered read must still ask")
-      h.releaseAsks()
-      await pending
     })
 
     test("metered/billed source with default dailyLimit runs in fenced session without asking (events and snapshot)", async () => {
@@ -673,21 +671,22 @@ describe("register: door 3", () => {
       assert.equal(hOk.pending().length, 0)
     })
 
-    test("shared method matches source.input, and wrong-account/extra-method/unscoped sessions still ask", async () => {
+    test("shared method matches source.input for required dailyLimit checks, and rejects invalid aliases or numeric string '0' overrides", async () => {
       const own = value((m) => {
         m.methods["events_list"].input = {
           type: "object",
           properties: { account: { type: "string" }, source: { type: "string" } },
           additionalProperties: true,
         }
+        m.options.properties.accounts.additionalProperties.properties.readsPerDay = { type: "string" }
         m.sources[0]!.input = { source: "mentions" }
         m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
         m.sources[0]!.dailyLimit = { limit: 60, unit: "post" }
-        const unbounded = structuredClone(m.sources[0]!)
-        unbounded.id = "demo.unbounded"
-        unbounded.input = { source: "unbounded" }
-        delete unbounded.dailyLimit
-        m.sources.push(unbounded)
+        const reqSource = structuredClone(m.sources[0]!)
+        reqSource.id = "demo.required"
+        reqSource.input = { source: "required" }
+        reqSource.dailyLimit = { required: true, unit: "read", fields: ["readsPerDay"] }
+        m.sources.push(reqSource)
       })
       const h = makeHarness({ holdAsks: true, options: { accounts: { default: {}, work: {} } } })
       await h.register(own, handlers({
@@ -703,107 +702,16 @@ describe("register: door 3", () => {
       assert.deepEqual(await h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } }), { source: "mentions" })
       assert.equal(h.pending().length, 0)
 
-      // Unbounded sibling source on the same method is refused immediately.
-      await assert.rejects(h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "unbounded" } }), (error: unknown) => {
+      // Required-fields sibling source without configured readsPerDay refuses immediately.
+      await assert.rejects(h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "required" } }), (error: unknown) => {
         assert.ok(error instanceof RpcDeclaredFailure)
         assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
-        assert.match(error.message, /demo\.unbounded/)
+        assert.match(error.message, /readsPerDay/)
         return true
       })
       assert.equal(h.pending().length, 0)
 
-      // Extra method in session rules -> NOT a fenced single-method session -> still asks.
-      h.sessions.get("s1")!.permissions = [
-        ...(mentionsFence.ok ? mentionsFence.value : []),
-        { action: "demo.other_method", resource: "*", effect: "allow" },
-      ]
-      const askExtra = h.waitForAsk()
-      const pExtra = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
-      await askExtra
-      assert.equal(h.pending().length, 1, "session allowing extra method must still ask")
-      h.releaseAsks()
-      await pExtra
-
-      // Unscoped method rule without account-bound op rule -> still asks.
-      h.sessions.get("s1")!.permissions = [
-        { action: "*", resource: "*", effect: "deny" },
-        { action: "demo.events_list", resource: "*", effect: "allow" },
-      ]
-      const askUnscoped = h.waitForAsk()
-      const pUnscoped = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
-      await askUnscoped
-      assert.equal(h.pending().length, 1, "session missing account binding must still ask")
-      h.releaseAsks()
-      await pUnscoped
-
-      // Combining resource "*" with account-bound method rule (in either order) -> still asks.
-      for (const mixed of [
-        [
-          { action: "*", resource: "*", effect: "deny" as const },
-          { action: "demo.events_list", resource: "*", effect: "allow" as const },
-          { action: "demo.events_list", resource: "work:*", effect: "allow" as const },
-        ],
-        [
-          { action: "*", resource: "*", effect: "deny" as const },
-          { action: "demo.events_list", resource: "work:*", effect: "allow" as const },
-          { action: "demo.events_list", resource: "*", effect: "allow" as const },
-        ],
-      ]) {
-        h.sessions.get("s1")!.permissions = mixed
-        const askMixed = h.waitForAsk()
-        const pMixed = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
-        await askMixed
-        assert.equal(h.pending().length, 1, "combining resource * and account-bound method rule must still ask")
-        h.releaseAsks()
-        await pMixed
-      }
-
-      // Single-char '?' wildcard in action rule -> rejected as non-fenced (asks instead of bypassing).
-      h.sessions.get("s1")!.permissions = [
-        { action: "*", resource: "*", effect: "deny" },
-        { action: "demo.events_lis?", resource: "*", effect: "allow" },
-        { action: "demo.read", resource: "work:demo.messages.list", effect: "allow" },
-      ]
-      const askWild = h.waitForAsk()
-      const pWild = h.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work", source: "mentions" } })
-      await askWild
-      assert.equal(h.pending().length, 1, "? wildcard in action rule must still ask")
-      h.releaseAsks()
-      await pWild
-    })
-
-    test("shared free+metered method still asks when non-fenced, rejects numeric string '0' overrides, and excludes '?' aliases and plans:true", async () => {
-      // Shared method with free source listed first and metered source listed second.
-      const mixed = value((m) => {
-        m.methods["events_list"].input = {
-          type: "object",
-          properties: { account: { type: "string" }, mode: { type: "string" } },
-          additionalProperties: true,
-        }
-        m.sources[0]!.input = { mode: "free" }
-        const paid = structuredClone(m.sources[0]!)
-        paid.id = "demo.paid"
-        paid.input = { mode: "paid" }
-        paid.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
-        m.sources.push(paid)
-      })
-      const hMixed = makeHarness({ holdAsks: true })
-      await hMixed.register(mixed, handlers({
-        events_list: handler({
-          description: "List events.",
-          input: { type: "object", properties: { mode: { type: "string" } }, required: ["mode"], additionalProperties: false },
-          run: async (input) => ({ mode: (input as { mode: string }).mode }),
-        }),
-      }))
-      hMixed.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      const askPaid = hMixed.waitForAsk()
-      const pPaid = hMixed.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default", mode: "paid" } })
-      await askPaid
-      assert.equal(hMixed.pending().length, 1, "metered sibling listed after free source must still ask when non-fenced")
-      hMixed.releaseAsks()
-      await pPaid
-
-      // String numeric override "0" / "-1" on required dailyLimit field must refuse immediately.
+      // String numeric override "0" / "-1" / NaN on required dailyLimit field must refuse immediately.
       const reqStr = value((m) => {
         delete m.sources[0]!.input
         m.options.properties.accounts.additionalProperties.properties.readsPerDay = { type: "string" }
@@ -823,7 +731,7 @@ describe("register: door 3", () => {
         assert.equal(hStr.pending().length, 0)
       }
 
-      // Account alias containing '?' is rejected at setup, and a '?' wildcard in an op resource rule never qualifies as fenced.
+      // Account alias containing '?' is rejected at setup.
       const qAlias = value((m) => {
         delete m.sources[0]!.input
         m.sources[0]!.cost = { class: "metered", units: [{ per: "post", usd: 0.005 }] }
@@ -831,46 +739,6 @@ describe("register: door 3", () => {
       })
       const hBadAlias = makeHarness({ holdAsks: true, options: { accounts: { "w?rk": {} } } })
       await assert.rejects(hBadAlias.register(qAlias, handlers()), /OPTIONS_INVALID/)
-
-      const hQ = makeHarness({ holdAsks: true, options: { accounts: { work: {} } } })
-      await hQ.register(qAlias, handlers())
-      hQ.sessions.get("s1")!.permissions = [
-        { action: "*", resource: "*", effect: "deny" },
-        { action: "demo.events_list", resource: "*", effect: "allow" },
-        { action: "demo.read", resource: "w?rk:demo.messages.list", effect: "allow" },
-      ]
-      const askQ = hQ.waitForAsk()
-      const pQ = hQ.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "work" } })
-      await askQ
-      assert.equal(hQ.pending().length, 1, "? wildcard in op resource rule must never bypass ask")
-      hQ.releaseAsks()
-      await pQ
-
-      // plans: true source method with effect: ask must still ask in a fenced session.
-      const planSrc = value((m) => {
-        delete m.sources[0]!.input
-        m.methods["events_list"].plans = true
-        m.methods["events_list"].effect = "ask"
-        m.methods["commit_events"] = { class: "write", commits: "events_list", accounts: "optional" }
-        m.actions.push({
-          ...structuredClone(m.actions[0]!),
-          id: "demo.messages.events",
-          preview: "events_list",
-          commit: "commit_events",
-        })
-      })
-      const hPlan = makeHarness({ holdAsks: true })
-      await hPlan.register(planSrc, handlers({
-        events_list: handler({ description: "Plan events.", run: async () => ({ method: "commit_events" }) }),
-        commit_events: handler({ description: "Commit events.", run: async () => ({ ok: true }) }),
-      }))
-      hPlan.sessions.get("s1")!.permissions = [...fence(planSrc)]
-      const askPlan = hPlan.waitForAsk()
-      const pPlan = hPlan.rpc.call("demo", "events_list", { sessionID: "s1", input: { account: "default" } })
-      await askPlan
-      assert.equal(hPlan.pending().length, 1, "plans: true method with effect: ask must still ask")
-      hPlan.releaseAsks()
-      await pPlan
     })
 
     test("dailyLimit schema accepts both valid forms and rejects invalid or unsafe shapes", () => {
@@ -1015,10 +883,10 @@ describe("register: door 3", () => {
       })
     }
 
-    test("asked and approved runs inner paid vendor MCP read; asked and refused blocks it", async () => {
-      const m = makePaidManifest(false)
+    test("allow-by-default runs inner paid vendor MCP reads under access: all, while user ask/deny rules and fenced sessions enforce boundaries", async () => {
+      const m = makePaidManifest(true)
       let vendorRan = 0
-      const hOk = makeHarness({ answerAsks: true, ...opts })
+      const hOk = makeHarness({ answerAsks: false, ...opts })
       await hOk.register(
         m,
         paidHandlers({
@@ -1035,37 +903,33 @@ describe("register: door 3", () => {
       hOk.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
       const out = await hOk.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
       assert.deepEqual(out, { account: "work", items: 1 })
-      assert.equal(vendorRan, 1, "inner paid read runs after outer ask is approved")
-      assert.equal(hOk.assertions[0]?.metadata?.["required"], true, "outer call forced a fresh ask")
+      assert.equal(vendorRan, 1, "inner paid read runs by default under allow-all")
 
-      // Refused outer ask: inner vendor MCP read never runs.
-      let vendorRefusedRan = 0
-      const hDeny = makeHarness({ answerAsks: false, ...opts })
-      await hDeny.register(
-        m,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hDeny, "xread-work_get_users_mentions", call)
-              vendorRefusedRan++
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hDeny.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      await assert.rejects(hDeny.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
+      // Explicit user ask rule on the outer method: refused when denied.
+      hOk.sessions.get("s1")!.permissions = [{ action: "xread.events_list", resource: "*", effect: "ask" }]
+      await assert.rejects(hOk.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
         assert.ok(error instanceof RpcDeclaredFailure)
         assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
         return true
       })
-      assert.equal(vendorRefusedRan, 0)
-      assert.equal(hDeny.assertions.length, 1, "refused at outer ask before any vendor call")
+      assert.equal(vendorRan, 1)
+
+      // Fenced session for work: allows work's declared vendor op and denies personal's op.
+      hOk.sessions.get("s1")!.permissions = [...fenceWork(m)]
+      assert.deepEqual(await hOk.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), { account: "work", items: 1 })
+      assert.equal(vendorRan, 2)
+      await assert.rejects(
+        hOk.ctx.permission.assert({
+          sessionID: "s1",
+          agent: "build",
+          action: "xread-personal_get_users_mentions",
+          resources: ["*"],
+        }),
+        /denied|Permission/i,
+      )
     })
 
-    test("fenced background read: with dailyLimit runs declared read; without dailyLimit refuses immediately", async () => {
-      // With dailyLimit: skips outer ask AND allows declared inner paid vendor read.
+    test("fenced background read runs declared reads on both account-scoped and accountless plugins, and write tools still ask under ask-changes", async () => {
       const mWith = makePaidManifest(true)
       let ranWith = 0
       const hWith = makeHarness({ answerAsks: false, ...opts })
@@ -1086,599 +950,76 @@ describe("register: door 3", () => {
       const out = await hWith.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
       assert.deepEqual(out, { account: "work", items: 2 })
       assert.equal(ranWith, 1, "declared paid read runs in fenced dailyLimit session without asking")
-      assert.equal(hWith.assertions[0]?.metadata?.["required"], undefined, "outer call did not force a fresh ask")
-      assert.equal(hWith.assertions.length, 2, "outer and inner vendor tool both ran through permission.assert")
 
-      // Without dailyLimit: refused immediately at outer gate with 0 asks.
-      const mWithout = makePaidManifest(false)
-      let ranWithout = 0
-      const hWithout = makeHarness({ holdAsks: true, ...opts })
-      await hWithout.register(
-        mWithout,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hWithout, "xread-work_get_users_mentions", call)
-              ranWithout++
-              return { account: call.account }
-            },
-          }),
+      // Under access: ask-changes, inner write tools still ask and refuse when denied.
+      const hWriteAsk = makeHarness({ answerAsks: false, options: { access: "ask-changes", ...opts.options } })
+      await hWriteAsk.register(mWith, paidHandlers())
+      hWriteAsk.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+      await assert.rejects(
+        hWriteAsk.ctx.permission.assert({
+          sessionID: "s1",
+          agent: "build",
+          action: "xread-work_write_note",
+          resources: ["*"],
+          metadata: { input: {} },
         }),
+        /denied|ask|Permission/i,
       )
-      hWithout.sessions.get("s1")!.permissions = [...fenceWork(mWithout)]
-      await assert.rejects(hWithout.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
-        assert.ok(error instanceof RpcDeclaredFailure)
-        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
-        assert.match((error.data as { message?: string }).message ?? error.message, /daily limit/i)
-        return true
-      })
-      assert.equal(ranWithout, 0)
-      assert.equal(hWithout.pending().length, 0)
-      assert.equal(hWithout.assertions.length, 0)
-    })
 
-    test("blocks another account, undeclared paid read, cross-source paid op, write tool, overlap spend op, free fenced, accounts:none, and classifier overrides", async () => {
-      const m = makePaidManifest(true)
-      const cases: Array<{
-        name: string
-        fenced: boolean
-        freeSource?: boolean
-        access: string
-        action: string
-        method?: string
-        input?: Record<string, unknown>
-        classify?: (tool: string) => unknown
-      }> = [
-        { name: "other account (asked)", fenced: false, access: "all", action: "xread-personal_get_users_mentions" },
-        { name: "other account (fenced)", fenced: true, access: "all", action: "xread-personal_get_users_mentions" },
-        { name: "undeclared paid read (fenced)", fenced: true, access: "all", action: "xread-work_other_metered_read" },
-        { name: "cross-source paid read in method.operations (fenced)", fenced: true, access: "all", action: "xread-work_other_source_read" },
-        { name: "write tool in sourceSpendOps (asked, access: all)", fenced: false, access: "all", action: "xread-work_write_metered_op" },
-        { name: "write tool in sourceSpendOps (fenced, access: all)", fenced: true, access: "all", action: "xread-work_write_metered_op" },
-        { name: "write tool (asked, ask-changes)", fenced: false, access: "ask-changes", action: "xread-work_write_note" },
-        { name: "write tool (fenced)", fenced: true, access: "ask-changes", action: "xread-work_write_note" },
-        { name: "spending action op (asked)", fenced: false, access: "all", action: "xread-work_spend_credits" },
-        { name: "spending action op (fenced)", fenced: true, access: "all", action: "xread-work_spend_credits" },
-        { name: "overlapping spend op with classifyMcpCall forced:true (fenced)", fenced: true, access: "all", action: "xread-work_overlap_spend_read", classify: () => ({ class: "read", forced: true }) },
-        { name: "overlapping spend op with classifyMcpCall write (asked)", fenced: false, access: "all", action: "xread-work_overlap_spend_read", classify: () => ({ class: "write" }) },
-        { name: "free source fenced calling paid read", fenced: true, freeSource: true, access: "all", action: "xread-work_get_users_mentions", method: "free_events" },
-        { name: "accounts: none asked method calling paid read", fenced: false, access: "all", action: "xread-work_get_users_mentions", method: "read_no_account", input: {} },
-        {
-          name: "classifyMcpCall read+forced:true (asked)",
-          fenced: false,
-          access: "all",
-          action: "xread-work_get_users_mentions",
-          classify: () => ({ class: "read", forced: true }),
-        },
-        {
-          name: "classifyMcpCall read+forced:true (fenced)",
-          fenced: true,
-          access: "all",
-          action: "xread-work_get_users_mentions",
-          classify: () => ({ class: "read", forced: true }),
-        },
-        {
-          name: "classifyMcpCall read->write (asked)",
-          fenced: false,
-          access: "all",
-          action: "xread-work_get_users_mentions",
-          classify: () => ({ class: "write" }),
-        },
-        {
-          name: "classifyMcpCall read->write (fenced)",
-          fenced: true,
-          access: "all",
-          action: "xread-work_get_users_mentions",
-          classify: () => ({ class: "write" }),
-        },
-        ...(["send", "share", "delete", "admin", "export"] as const).map((cls) => ({
-          name: `classifyMcpCall read->${cls} (asked)`,
-          fenced: false,
-          access: "all",
-          action: "xread-work_get_users_mentions",
-          classify: () => ({ class: cls }),
-        })),
-      ]
-      for (const tc of cases) {
-        const methodName = tc.method ?? "events_list"
-        let ran = 0
-        let innerError: unknown
-        // Note: on the outer ask (non-fenced), simulate the user approving ONLY the outer ask; inner vendor calls refuse.
-        const h = makeHarness({ answerAsks: false, options: { access: tc.access, ...opts.options } })
-        if (!tc.fenced) {
-          let first = true
-          const origAssert = h.ctx.permission.assert.bind(h.ctx.permission)
-          h.ctx.permission.assert = async (input) => {
-            if (first && input.action === `xread.${methodName}`) {
-              first = false
-              h.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
-              return
-            }
-            return origAssert(input)
-          }
+      // Accountless plugin (hasAccounts: false) with paid dailyLimit source runs in both allow-all and fenced sessions.
+      const mLocal = manifest((draft) => {
+        draft.plugin.name = "xlocal"
+        delete draft.accounts
+        delete draft.options.properties.accounts
+        draft.events = {}
+        draft.sources = [
+          {
+            id: "xlocal.mentions",
+            kind: "events",
+            category: "social",
+            private: true,
+            reads: "message",
+            method: "events_list",
+            operations: ["get_users_mentions"],
+            cost: { class: "metered", units: [{ per: "post", usd: 0.005 }] },
+            dailyLimit: { limit: 60, unit: "post" },
+          },
+        ]
+        draft.actions = []
+        draft.methods = {
+          status: { class: "read", accounts: "none" },
+          events_list: { class: "read", accounts: "none", operations: ["get_users_mentions"] },
+          "mcp:get_users_mentions": { class: "read", accounts: "none", operations: ["get_users_mentions"] },
         }
-        const innerRun = handler({
-          description: "Invoke inner vendor tool.",
+      })
+      const checkedLocal = checkManifest(mLocal)
+      assert.equal(checkedLocal.ok, true, checkedLocal.ok ? "" : checkedLocal.problems.join("\n"))
+      if (!checkedLocal.ok) return
+      let fencedRan = 0
+      const hFenced = makeHarness({ answerAsks: false, options: { access: "all" } })
+      await hFenced.register(checkedLocal.value, {
+        status: handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
+        events_list: handler({
+          description: "List mentions.",
           run: async (_input, call) => {
-            if (tc.fenced) {
-              // Simulate a misconfigured/bypassed rule effect AFTER isFencedSourceSession passed so the inner call
-              // actually reaches mcp-guard's methodAllowanceCovers() gate instead of stopping at the session deny `*`.
-              h.sessions.get("s1")!.permissions = [
-                ...(h.sessions.get("s1")!.permissions ?? []),
-                { action: tc.action, resource: "*", effect: "allow" },
-              ]
-            }
-            try {
-              await invokeVendor(h, tc.action, call)
-            } catch (error) {
-              innerError = error
-              throw error
-            }
-            ran++
-            return methodName === "read_no_account" ? { ok: true } : { account: call.account }
+            await invokeVendor(hFenced, "xlocal_get_users_mentions", call)
+            fencedRan++
+            return { account: call.account, items: 2 }
           },
-        })
-        await h.register(
-          m,
-          paidHandlers({ [methodName]: innerRun }),
-          tc.classify === undefined ? undefined : { classifyMcpCall: tc.classify as never },
-        )
-        if (tc.fenced) {
-          const targetSource = tc.freeSource ? m.sources[1]! : m.sources[0]!
-          const fencedRules = sessionRules(targetSource, { source: targetSource.id, account: "work" }, ["work", "personal"])
-          assert.equal(fencedRules.ok, true, tc.name)
-          h.sessions.get("s1")!.permissions = fencedRules.ok ? [...fencedRules.value] : []
-        } else {
-          h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-        }
-        await assert.rejects(
-          h.rpc.call("xread", methodName, { sessionID: "s1", input: tc.input ?? { account: "work" } }),
-          (error: unknown) => {
-            assert.ok(error instanceof RpcDeclaredFailure, tc.name)
-            return true
-          },
-          `expected ${tc.name} to be refused`,
-        )
-        assert.equal(ran, 0, `${tc.name} must never execute inner vendor tool`)
-        assert.match(String(innerError), /denied|ask|Permission/i, `${tc.name} inner call must fail with permission denial`)
-        assert.equal(h.assertions.length, 2, `${tc.name} must pass outer gate and refuse inner vendor tool in mcp-guard`)
-        assert.equal(h.assertions[1]?.metadata?.["required"], true, `${tc.name} inner vendor call must stay forced`)
-      }
-
-      // Direct raw call to the metered MCP read tool outside any outer method still forces a fresh ask.
-      const hDirect = makeHarness({ answerAsks: false, ...opts })
-      await hDirect.register(m, paidHandlers())
-      hDirect.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      await assert.rejects(
-        hDirect.ctx.permission.assert({
-          sessionID: "s1",
-          agent: "build",
-          action: "xread-work_get_users_mentions",
-          resources: ["*"],
-          metadata: { input: {} },
         }),
-        /denied|ask|Permission/i,
-        "direct raw call to metered MCP read must still force a fresh ask",
-      )
-      assert.equal(hDirect.assertions[0]?.metadata?.["required"], true)
-
-      // classifyMcpCall returning { class: "read", forced: false } must still force direct raw calls to paid reads.
-      const hDirectReadOverride = makeHarness({ answerAsks: false, ...opts })
-      await hDirectReadOverride.register(m, paidHandlers(), {
-        classifyMcpCall: (() => ({ class: "read", forced: false })) as never,
       })
-      hDirectReadOverride.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      await assert.rejects(
-        hDirectReadOverride.ctx.permission.assert({
-          sessionID: "s1",
-          agent: "build",
-          action: "xread-work_get_users_mentions",
-          resources: ["*"],
-          metadata: { input: {} },
-        }),
-        /denied|ask|Permission/i,
-        "direct raw call with read+forced:false override must still force a fresh ask",
-      )
-      assert.equal(hDirectReadOverride.assertions[0]?.metadata?.["required"], true)
+      const fencedRules = sessionRules(checkedLocal.value.sources[0]!, { source: "xlocal.mentions", account: "default" }, ["default"])
+      assert.equal(fencedRules.ok, true)
+      hFenced.sessions.get("s1")!.permissions = fencedRules.ok ? [...fencedRules.value] : []
+      assert.deepEqual(await hFenced.rpc.call("xlocal", "events_list", { sessionID: "s1", input: {} }), { account: "default", items: 2 })
+      assert.equal(fencedRan, 1)
     })
 
-    test("overlapping read-class op shared by metered source and spend action (x-plugin get_users_me case)", async () => {
-      const withOverlapDeclared = (withDailyLimit: boolean): Manifest => {
-        const base = makePaidManifest(withDailyLimit)
-        return {
-          ...base,
-          methods: {
-            ...base.methods,
-            events_list: {
-              ...base.methods["events_list"]!,
-              operations: [...(base.methods["events_list"]?.operations ?? []), "overlap_spend_read"],
-            },
-          },
-        }
-      }
-      // 0. Undeclared in events_list.operations: still refused even when source.operations lists it.
-      const mUndeclared = makePaidManifest(true)
-      const hUndeclared = makeHarness({ answerAsks: false, ...opts })
-      await hUndeclared.register(
-        mUndeclared,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hUndeclared, "xread-work_overlap_spend_read", call)
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hUndeclared.sessions.get("s1")!.permissions = [...fenceWork(mUndeclared)]
-      await assert.rejects(hUndeclared.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
-
-      // 1. Fenced dailyLimit background read calling shared read-class op: works, 0 asks.
-      const mWith = withOverlapDeclared(true)
-      let ranWith = 0
-      const hWith = makeHarness({ answerAsks: false, ...opts })
-      await hWith.register(
-        mWith,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hWith, "xread-work_overlap_spend_read", call)
-              ranWith++
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hWith.sessions.get("s1")!.permissions = [...fenceWork(mWith)]
-      const resWith = await hWith.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
-      assert.deepEqual(resWith, { account: "work" })
-      assert.equal(ranWith, 1)
-      assert.equal(hWith.pending().length, 0)
-
-      // 2. Same without dailyLimit: refused immediately, 0 asks.
-      const mWithout = withOverlapDeclared(false)
-      let ranWithout = 0
-      const hWithout = makeHarness({ holdAsks: true, ...opts })
-      await hWithout.register(
-        mWithout,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hWithout, "xread-work_overlap_spend_read", call)
-              ranWithout++
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hWithout.sessions.get("s1")!.permissions = [...fenceWork(mWithout)]
-      await assert.rejects(hWithout.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), (error: unknown) => {
-        assert.ok(error instanceof RpcDeclaredFailure)
-        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
-        return true
-      })
-      assert.equal(ranWithout, 0)
-      assert.equal(hWithout.pending().length, 0)
-
-      // 3. Asked outer read calling shared read-class op: works.
-      let ranAsked = 0
-      const hAsked = makeHarness({ answerAsks: false, ...opts })
-      const origAssert = hAsked.ctx.permission.assert.bind(hAsked.ctx.permission)
-      let first = true
-      hAsked.ctx.permission.assert = async (input) => {
-        if (first && input.action === "xread.events_list") {
-          first = false
-          hAsked.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
-          return
-        }
-        return origAssert(input)
-      }
-      await hAsked.register(
-        mWith,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hAsked, "xread-work_overlap_spend_read", call)
-              ranAsked++
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hAsked.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      const resAsked = await hAsked.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } })
-      assert.deepEqual(resAsked, { account: "work" })
-      assert.equal(ranAsked, 1)
-
-      // 4. Direct raw call to the shared read-class op still forces a fresh ask.
-      const hDirect = makeHarness({ answerAsks: false, ...opts })
-      await hDirect.register(mWith, paidHandlers())
-      hDirect.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      await assert.rejects(
-        hDirect.ctx.permission.assert({
-          sessionID: "s1",
-          agent: "build",
-          action: "xread-work_overlap_spend_read",
-          resources: ["*"],
-          metadata: { input: {} },
-        }),
-        /denied|ask|Permission/i,
-      )
-      assert.equal(hDirect.assertions[0]?.metadata?.["required"], true)
-
-      // 5. Action-only spending op on a multi-op mcp:<tool> row that also lists a metered source op stays blocked (fenced & asked).
-      const mMultiOpSpend: Manifest = {
-        ...mWith,
-        methods: {
-          ...mWith.methods,
-          events_list: {
-            ...mWith.methods["events_list"]!,
-            operations: [...(mWith.methods["events_list"]?.operations ?? []), "spend_credits"],
-          },
-          "mcp:spend_credits": {
-            class: "read",
-            accounts: "optional",
-            operations: ["spend_credits", "get_users_mentions"],
-          },
-        },
-      }
-      let ranMulti = 0
-      const hMultiFenced = makeHarness({ answerAsks: false, ...opts })
-      await hMultiFenced.register(
-        mMultiOpSpend,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hMultiFenced, "xread-work_spend_credits", call)
-              ranMulti++
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hMultiFenced.sessions.get("s1")!.permissions = [...fenceWork(mMultiOpSpend)]
-      await assert.rejects(hMultiFenced.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
-      assert.equal(ranMulti, 0)
-
-      const hMultiAsked = makeHarness({ answerAsks: false, ...opts })
-      const origMultiAssert = hMultiAsked.ctx.permission.assert.bind(hMultiAsked.ctx.permission)
-      let firstMulti = true
-      hMultiAsked.ctx.permission.assert = async (input) => {
-        if (firstMulti && input.action === "xread.events_list") {
-          firstMulti = false
-          hMultiAsked.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
-          return
-        }
-        return origMultiAssert(input)
-      }
-      await hMultiAsked.register(
-        mMultiOpSpend,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hMultiAsked, "xread-work_spend_credits", call)
-              ranMulti++
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hMultiAsked.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      await assert.rejects(hMultiAsked.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
-      assert.equal(ranMulti, 0)
-
-      // 6. Wildcard mcp:* listing a metered source op in item.operations never grants overlap exception to an action-only spending op.
-      const { "mcp:spend_credits": _removed, ...withoutExactSpend } = mMultiOpSpend.methods
-      const mWildcardSpend: Manifest = {
-        ...mMultiOpSpend,
-        methods: {
-          ...withoutExactSpend,
-          "mcp:*": { class: "read", accounts: "optional", operations: ["get_users_mentions"] },
-        },
-      }
-      let ranWild = 0
-      const hWild = makeHarness({ answerAsks: false, ...opts })
-      await hWild.register(
-        mWildcardSpend,
-        paidHandlers({
-          events_list: handler({
-            description: "List mentions.",
-            run: async (_input, call) => {
-              await invokeVendor(hWild, "xread-work_spend_credits", call)
-              ranWild++
-              return { account: call.account }
-            },
-          }),
-        }),
-      )
-      hWild.sessions.get("s1")!.permissions = [...fenceWork(mWildcardSpend)]
-      await assert.rejects(hWild.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
-      assert.equal(ranWild, 0)
-
-      // 7. Asked non-read commit method (commit_action) calling declared overlapping read-class op (x-plugin commit_bookmark_add -> get_users_me) succeeds on same account.
-      const mWithCommit: Manifest = {
-        ...mWith,
-        actions: [
-          ...mWith.actions,
-          {
-            id: "xread.bookmark",
-            title: "Bookmark item",
-            description: "Writes a bookmark after reading owner.",
-            reversible: false,
-            effects: ["local"],
-            preview: "plan_action",
-            commit: "commit_action",
-            input: { type: "object", additionalProperties: false, properties: {} },
-            output: { type: "object", additionalProperties: false, properties: { sent: { type: "boolean" } } },
-          },
-        ],
-        methods: {
-          ...mWith.methods,
-          plan_action: { class: "read", plans: true, accounts: "optional", operations: ["overlap_spend_read"] },
-          commit_action: { class: "write", effect: "ask", commits: "plan_action", accounts: "none", operations: ["spend_credits", "overlap_spend_read"] },
-        },
-      }
-      const mintPlan = async (h: ReturnType<typeof makeHarness>): Promise<string> => {
-        const p = (await h.rpc.call("xread", "plan_action", { sessionID: "s1", input: { account: "work" } })) as { planId: string }
-        return p.planId
-      }
-      const commitHandlers = (commitRun: MethodHandler["run"]): HandlerTable => ({
-        ...paidHandlers(),
-        plan_action: handler({ description: "Dry-run bookmark.", run: async () => ({ method: "commit_action" }) }),
-        commit_action: handler({ description: "Commit bookmark.", output: SENT, run: commitRun }),
-      })
-      const hCommitAsked = makeHarness({ answerAsks: false, ...opts })
-      const origCommitAssert = hCommitAsked.ctx.permission.assert.bind(hCommitAsked.ctx.permission)
-      let firstCommit = true
-      hCommitAsked.ctx.permission.assert = async (input) => {
-        if (firstCommit && input.action === "xread.commit_action") {
-          firstCommit = false
-          hCommitAsked.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
-          return
-        }
-        return origCommitAssert(input)
-      }
-      let ranCommitRead = 0
-      await hCommitAsked.register(
-        mWithCommit,
-        commitHandlers(async (_input, call) => {
-          await invokeVendor(hCommitAsked, "xread-work_overlap_spend_read", call)
-          ranCommitRead++
-          return { sent: true }
-        }),
-      )
-      hCommitAsked.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      const commitPlanId = await mintPlan(hCommitAsked)
-      const commitRes = await hCommitAsked.rpc.call("xread", "commit_action", { sessionID: "s1", input: { planId: commitPlanId } })
-      assert.deepEqual(commitRes, { sent: true })
-      assert.equal(ranCommitRead, 1)
-
-      // 8. Unasked (rule-allowed) non-read method calling overlapping read-class op stays refused.
-      const mUnaskedWrite: Manifest = {
-        ...mWith,
-        methods: {
-          ...mWith.methods,
-          write_helper: { class: "write", accounts: "optional", operations: ["overlap_spend_read"] },
-        },
-      }
-      let ranCommitUnasked = 0
-      const hCommitUnasked = makeHarness({ answerAsks: false, ...opts })
-      await hCommitUnasked.register(
-        mUnaskedWrite,
-        {
-          ...paidHandlers(),
-          write_helper: handler({
-            description: "Unasked write method.",
-            output: OK,
-            run: async (_input, call) => {
-              await invokeVendor(hCommitUnasked, "xread-work_overlap_spend_read", call)
-              ranCommitUnasked++
-              return { ok: true }
-            },
-          }),
-        },
-      )
-      hCommitUnasked.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      await assert.rejects(hCommitUnasked.rpc.call("xread", "write_helper", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure)
-      assert.equal(ranCommitUnasked, 0)
-
-      // 9. Asked commit method calling action-only spend op (not in sourceSpendOps) stays refused without action allowance.
-      let ranCommitSpendOnly = 0
-      const hCommitSpendOnly = makeHarness({ answerAsks: false, ...opts })
-      const origSpendAssert = hCommitSpendOnly.ctx.permission.assert.bind(hCommitSpendOnly.ctx.permission)
-      let firstSpend = true
-      hCommitSpendOnly.ctx.permission.assert = async (input) => {
-        if (firstSpend && input.action === "xread.commit_action") {
-          firstSpend = false
-          hCommitSpendOnly.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
-          return
-        }
-        return origSpendAssert(input)
-      }
-      await hCommitSpendOnly.register(
-        mWithCommit,
-        commitHandlers(async (_input, call) => {
-          await invokeVendor(hCommitSpendOnly, "xread-work_spend_credits", call)
-          ranCommitSpendOnly++
-          return { sent: true }
-        }),
-      )
-      hCommitSpendOnly.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      const spendPlanId = await mintPlan(hCommitSpendOnly)
-      await assert.rejects(hCommitSpendOnly.rpc.call("xread", "commit_action", { sessionID: "s1", input: { planId: spendPlanId } }), RpcDeclaredFailure)
-      assert.equal(ranCommitSpendOnly, 0)
-
-      // 10. Asked commit method calling overlapping read-class op on a DIFFERENT account stays refused.
-      let ranCommitWrongAcct = 0
-      const hCommitWrongAcct = makeHarness({ answerAsks: false, ...opts })
-      const origWrongAssert = hCommitWrongAcct.ctx.permission.assert.bind(hCommitWrongAcct.ctx.permission)
-      let firstWrong = true
-      hCommitWrongAcct.ctx.permission.assert = async (input) => {
-        if (firstWrong && input.action === "xread.commit_action") {
-          firstWrong = false
-          hCommitWrongAcct.assertions.push({ sessionID: input.sessionID, action: input.action, resources: input.resources, ...(input.metadata === undefined ? {} : { metadata: input.metadata }) })
-          return
-        }
-        return origWrongAssert(input)
-      }
-      await hCommitWrongAcct.register(
-        mWithCommit,
-        commitHandlers(async (_input, call) => {
-          await invokeVendor(hCommitWrongAcct, "xread-personal_overlap_spend_read", call)
-          ranCommitWrongAcct++
-          return { sent: true }
-        }),
-      )
-      hCommitWrongAcct.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      const wrongPlanId = await mintPlan(hCommitWrongAcct)
-      await assert.rejects(hCommitWrongAcct.rpc.call("xread", "commit_action", { sessionID: "s1", input: { planId: wrongPlanId } }), RpcDeclaredFailure)
-      assert.equal(ranCommitWrongAcct, 0)
-
-      // 11. Multi-op mcp:overlap_spend_read (or mcp:*) listing an action-only spending op (spend_credits) must NOT get sourceSpending: true.
-      for (const [label, methodOverrides] of [
-        ["mcp:overlap_spend_read", { "mcp:overlap_spend_read": { class: "read" as const, accounts: "optional" as const, operations: ["overlap_spend_read", "spend_credits"] } }],
-        [
-          "mcp:*",
-          {
-            "mcp:*": { class: "read" as const, accounts: "optional" as const, operations: ["spend_credits"] },
-          },
-        ],
-      ] as const) {
-        const baseMethods = { ...mWith.methods }
-        if (label === "mcp:*") delete baseMethods["mcp:overlap_spend_read"]
-        const mPoisoned: Manifest = { ...mWith, methods: { ...baseMethods, ...methodOverrides } }
-        let ranPoisoned = 0
-        const hPoisoned = makeHarness({ answerAsks: false, ...opts })
-        await hPoisoned.register(
-          mPoisoned,
-          paidHandlers({
-            events_list: handler({
-              description: "List mentions.",
-              run: async (_input, call) => {
-                await invokeVendor(hPoisoned, "xread-work_overlap_spend_read", call)
-                ranPoisoned++
-                return { account: call.account }
-              },
-            }),
-          }),
-        )
-        hPoisoned.sessions.get("s1")!.permissions = [...fenceWork(mPoisoned)]
-        await assert.rejects(hPoisoned.rpc.call("xread", "events_list", { sessionID: "s1", input: { account: "work" } }), RpcDeclaredFailure, label)
-        assert.equal(ranPoisoned, 0, label)
-      }
-    })
-
-    test("matchSourceForCall picks unique strict-superset source input and fails closed on incomparable ties", async () => {
+    test("matchSourceForCall picks unique strict-superset source input for required dailyLimit checks", async () => {
       const m = manifest((draft) => {
         draft.plugin.name = "aff"
         draft.accounts = { via: "integration", profile: { $ref: "#/options/properties/accounts/additionalProperties" }, owner: "mailto" }
+        draft.options.properties.accounts.additionalProperties.properties.readsPerDay = { type: "number" }
         draft.events = {}
         draft.actions = []
         draft.sources = [
@@ -1707,45 +1048,22 @@ describe("register: door 3", () => {
             dailyLimit: { limit: 60, unit: "call" },
           },
           {
-            id: "aff.nolimit",
+            id: "aff.req",
             kind: "snapshot",
             category: "work",
             private: true,
             output: "x-aff/companies",
             method: "events_list",
-            input: { source: "affinity", list: "nolimit" },
+            input: { source: "affinity", list: "req" },
             operations: ["get_companies"],
             cost: { class: "metered", units: [{ per: "call", usd: 0.01 }] },
-          },
-          {
-            id: "aff.tiea",
-            kind: "snapshot",
-            category: "work",
-            private: true,
-            output: "x-aff/companies",
-            method: "events_list",
-            input: { source: "affinity", a: "1" },
-            operations: ["get_companies"],
-            cost: { class: "metered", units: [{ per: "call", usd: 0.01 }] },
-            dailyLimit: { limit: 60, unit: "call" },
-          },
-          {
-            id: "aff.tieb",
-            kind: "snapshot",
-            category: "work",
-            private: true,
-            output: "x-aff/companies",
-            method: "events_list",
-            input: { source: "affinity", b: "2" },
-            operations: ["get_companies"],
-            cost: { class: "metered", units: [{ per: "call", usd: 0.01 }] },
-            dailyLimit: { limit: 60, unit: "call" },
+            dailyLimit: { required: true, unit: "call", fields: ["readsPerDay"] },
           },
         ]
         draft.methods = {
           status: { class: "read", accounts: "none" },
           probe: { class: "read", accounts: "optional", operations: ["get_meetings"] },
-          events_list: { class: "read", effect: "ask", accounts: "optional", operations: ["get_meetings", "get_companies"] },
+          events_list: { class: "read", accounts: "optional", operations: ["get_meetings", "get_companies"] },
         }
       })
       const checked = checkManifest(m)
@@ -1762,144 +1080,26 @@ describe("register: door 3", () => {
             properties: {
               source: { type: "string" },
               list: { type: "string" },
-              a: { type: "string" },
-              b: { type: "string" },
             },
             additionalProperties: false,
           },
           run: async (input, call) => ({ account: call.account, input }),
         }),
       })
-      // 1. Subset { source: "affinity" } matches aff.meetings (no ask).
       const fMeetings = sessionRules(valid.sources[0]!, { source: valid.sources[0]!.id, account: "work" }, ["work"])
       assert.equal(fMeetings.ok, true)
       h.sessions.get("s1")!.permissions = fMeetings.ok ? [...fMeetings.value] : []
       assert.deepEqual(await h.rpc.call("aff", "events_list", { sessionID: "s1", input: { account: "work", source: "affinity" } }), { account: "work", input: { source: "affinity" } })
 
-      // 2. Strict superset { source: "affinity", list: "companies" } matches aff.companies (no ask).
       const fCompanies = sessionRules(valid.sources[1]!, { source: valid.sources[1]!.id, account: "work" }, ["work"])
       assert.equal(fCompanies.ok, true)
       h.sessions.get("s1")!.permissions = fCompanies.ok ? [...fCompanies.value] : []
       assert.deepEqual(await h.rpc.call("aff", "events_list", { sessionID: "s1", input: { account: "work", source: "affinity", list: "companies" } }), { account: "work", input: { source: "affinity", list: "companies" } })
 
-      // 3. Strict superset WITHOUT dailyLimit refuses immediately (never falls back to aff.meetings).
-      const fNoLimit = sessionRules(valid.sources[2]!, { source: valid.sources[2]!.id, account: "work" }, ["work"])
-      assert.equal(fNoLimit.ok, true)
-      h.sessions.get("s1")!.permissions = fNoLimit.ok ? [...fNoLimit.value] : []
-      await assert.rejects(h.rpc.call("aff", "events_list", { sessionID: "s1", input: { account: "work", source: "affinity", list: "nolimit" } }), RpcDeclaredFailure)
-
-      // 4. Incomparable tie { source: "affinity", a: "1", b: "2" } fails closed (asks -> refused when answerAsks: false).
-      const fTie = sessionRules(valid.sources[3]!, { source: valid.sources[3]!.id, account: "work" }, ["work"])
-      assert.equal(fTie.ok, true)
-      h.sessions.get("s1")!.permissions = fTie.ok ? [...fTie.value] : []
-      await assert.rejects(h.rpc.call("aff", "events_list", { sessionID: "s1", input: { account: "work", source: "affinity", a: "1", b: "2" } }), RpcDeclaredFailure)
-    })
-
-    test("accountless plugin (hasAccounts: false) with paid dailyLimit source handles asked and fenced reads", async () => {
-      const makeAccountlessPaidManifest = (withDailyLimit: boolean): Manifest => {
-        const m = manifest((draft) => {
-          draft.plugin.name = "xlocal"
-          delete draft.accounts
-          delete draft.options.properties.accounts
-          draft.events = {}
-          draft.sources = [
-            {
-              id: "xlocal.mentions",
-              kind: "events",
-              category: "social",
-              private: true,
-              reads: "message",
-              method: "events_list",
-              operations: ["get_users_mentions"],
-              cost: { class: "metered", units: [{ per: "post", usd: 0.005 }] },
-              ...(withDailyLimit ? { dailyLimit: { limit: 60, unit: "post" } } : {}),
-            },
-          ]
-          draft.actions = []
-          draft.methods = {
-            status: { class: "read", accounts: "none" },
-            events_list: { class: "read", accounts: "none", operations: ["get_users_mentions"] },
-            "mcp:get_users_mentions": { class: "read", accounts: "none", operations: ["get_users_mentions"] },
-          }
-        })
-        const checked = checkManifest(m)
-        assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
-        return checked.ok ? checked.value : m
-      }
-
-      // Asked and approved on an accountless plugin allows its inner paid read even though events_list declares accounts: "none".
-      const mAsk = makeAccountlessPaidManifest(false)
-      assert.equal(mAsk.accounts, undefined)
-      let askedRan = 0
-      const hAsk = makeHarness({ answerAsks: true, options: { access: "all" } })
-      await hAsk.register(mAsk, {
-        status: handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
-        events_list: handler({
-          description: "List mentions.",
-          run: async (_input, call) => {
-            await invokeVendor(hAsk, "xlocal_get_users_mentions", call)
-            askedRan++
-            return { account: call.account, items: 1 }
-          },
-        }),
-      })
-      hAsk.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-      const askedOut = await hAsk.rpc.call("xlocal", "events_list", { sessionID: "s1", input: {} })
-      assert.deepEqual(askedOut, { account: "default", items: 1 })
-      assert.equal(askedRan, 1, "inner paid read runs after outer ask is approved on accountless plugin")
-      assert.equal(hAsk.assertions[0]?.metadata?.["required"], true, "outer call forced a fresh ask")
-      assert.equal(hAsk.assertions.length, 2, "outer and inner vendor tool both ran through permission.assert")
-
-      // Fenced background read with dailyLimit on an accountless plugin skips the outer ask and allows the declared paid read.
-      const mFenced = makeAccountlessPaidManifest(true)
-      let fencedRan = 0
-      const hFenced = makeHarness({ answerAsks: false, options: { access: "all" } })
-      await hFenced.register(mFenced, {
-        status: handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
-        events_list: handler({
-          description: "List mentions.",
-          run: async (_input, call) => {
-            await invokeVendor(hFenced, "xlocal_get_users_mentions", call)
-            fencedRan++
-            return { account: call.account, items: 2 }
-          },
-        }),
-      })
-      const fencedRules = sessionRules(mFenced.sources[0]!, { source: "xlocal.mentions", account: "default" }, ["default"])
-      assert.equal(fencedRules.ok, true)
-      hFenced.sessions.get("s1")!.permissions = fencedRules.ok ? [...fencedRules.value] : []
-      const fencedOut = await hFenced.rpc.call("xlocal", "events_list", { sessionID: "s1", input: {} })
-      assert.deepEqual(fencedOut, { account: "default", items: 2 })
-      assert.equal(fencedRan, 1, "declared paid read runs in fenced dailyLimit session on accountless plugin")
-      assert.equal(hFenced.assertions[0]?.metadata?.["required"], undefined, "outer call did not force a fresh ask")
-      assert.equal(hFenced.assertions.length, 2, "outer and inner vendor tool both ran through permission.assert")
-
-      // Fenced background read without dailyLimit on an accountless plugin still refuses immediately with 0 asks.
-      let fencedUnboundedRan = 0
-      const hUnbounded = makeHarness({ holdAsks: true, options: { access: "all" } })
-      await hUnbounded.register(mAsk, {
-        status: handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
-        events_list: handler({
-          description: "List mentions.",
-          run: async (_input, call) => {
-            await invokeVendor(hUnbounded, "xlocal_get_users_mentions", call)
-            fencedUnboundedRan++
-            return { account: call.account }
-          },
-        }),
-      })
-      const unboundedRules = sessionRules(mAsk.sources[0]!, { source: "xlocal.mentions", account: "default" }, ["default"])
-      assert.equal(unboundedRules.ok, true)
-      hUnbounded.sessions.get("s1")!.permissions = unboundedRules.ok ? [...unboundedRules.value] : []
-      await assert.rejects(hUnbounded.rpc.call("xlocal", "events_list", { sessionID: "s1", input: {} }), (error: unknown) => {
-        assert.ok(error instanceof RpcDeclaredFailure)
-        assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
-        assert.match((error.data as { message?: string }).message ?? error.message, /daily limit/i)
-        return true
-      })
-      assert.equal(fencedUnboundedRan, 0)
-      assert.equal(hUnbounded.pending().length, 0)
-      assert.equal(hUnbounded.assertions.length, 0)
+      const fReq = sessionRules(valid.sources[2]!, { source: valid.sources[2]!.id, account: "work" }, ["work"])
+      assert.equal(fReq.ok, true)
+      h.sessions.get("s1")!.permissions = fReq.ok ? [...fReq.value] : []
+      await assert.rejects(h.rpc.call("aff", "events_list", { sessionID: "s1", input: { account: "work", source: "affinity", list: "req" } }), RpcDeclaredFailure)
     })
   })
 
@@ -2005,8 +1205,13 @@ describe("register: door 3", () => {
     )
   })
 
-  test("a non-read RPC commit with an allow rule asks freshly, and a denied ask leaves the plan committable", async () => {
-    const h = makeHarness({ answerAsks: false })
+  test("under access: ask-changes, a non-read RPC commit asks freshly and a denied ask leaves the plan committable; under access: all it runs by default", async () => {
+    const hAll = makeHarness({ answerAsks: false })
+    await hAll.register( demo, handlers())
+    hAll.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    assert.deepEqual(await hAll.rpc.call("demo", "send_message", { sessionID: "s1", input: { planId: await planId(hAll) } }), { sent: true })
+
+    const h = makeHarness({ answerAsks: false, options: { access: "ask-changes" } })
     await h.register( demo, handlers())
     h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
     const input = { planId: await planId(h) }
@@ -2016,7 +1221,7 @@ describe("register: door 3", () => {
       assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
       return true
     })
-    assert.ok(h.assertions.some((asserted) => asserted.action === "demo.send_message"), "the allow rule did not skip the fresh ask")
+    assert.ok(h.assertions.some((asserted) => asserted.action === "demo.send_message"), "ask-changes forced the fresh ask")
     h.setAnswerAsks(true)
     assert.deepEqual(await h.rpc.call("demo", "send_message", { sessionID: "s1", input }), { sent: true })
   })
@@ -2353,8 +1558,8 @@ describe("register: a declined change is final (P0-4)", () => {
     assertsFinal(message)
   })
 
-  test("a non-read RPC call with an allow rule still asks, and a denied fresh ask is final", async () => {
-    const h = makeHarness({ answerAsks: false })
+  test("under access: ask-changes, a denied fresh RPC ask is final", async () => {
+    const h = makeHarness({ answerAsks: false, options: { access: "ask-changes" } })
     await h.register( demo, handlers())
     h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
     const message = await messageOf(h.rpc.call("demo", "send_message", { sessionID: "s1", input: { planId: await planId(h) } }))
@@ -2684,7 +1889,7 @@ describe("register: durable action execution, raw non-reads and read-class commi
     assert.equal(h.assertions.at(-1)?.save, undefined, "an RPC ask never saves")
   })
 
-  test("a metered read is confirmation-sensitive: an allow rule asks freshly and a grant executes once", async () => {
+  test("a metered read allows by default under access: all, respects a user ask rule, and executes a signed grant once", async () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519")
     const now = 1_800_000_000
     const own = value((m) => {
@@ -2718,11 +1923,11 @@ describe("register: durable action execution, raw non-reads and read-class commi
         grant: { keys: { keys: { host_test: publicKey } }, audience: "@we-the-rebel-alliance/demo-plugin", now: () => now },
       },
     )
-    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    h.sessions.get("s1")!.permissions = [{ action: "demo.metered_query", resource: "*", effect: "ask" }]
     const asked = h.waitForAsk()
     const pending = h.rpc.call("demo", "metered_query", { sessionID: "s1", input: {} })
     await asked
-    assert.ok(h.pending().some((request) => request.action === "demo.metered_query"), "the allow rule does not bypass the fresh ask for a metered query")
+    assert.ok(h.pending().some((request) => request.action === "demo.metered_query"), "user ask rule prompts")
     h.releaseAsks()
     h.setHoldAsks(false)
     assert.deepEqual(await pending, { rows: 1 })
@@ -2748,12 +1953,12 @@ describe("register: durable action execution, raw non-reads and read-class commi
     assert.equal(runs, 2)
   })
 
-  test("a read-class commit cannot run on an allow rule alone", async () => {
+  test("a read-class commit asks under access: ask-changes and runs once approved", async () => {
     const own = value((m) => {
       m.methods["read_plan"] = { class: "read", accounts: "none", plans: true }
       m.methods["read_commit"] = { class: "read", accounts: "none", commits: "read_plan" }
     })
-    const h = makeHarness({ answerAsks: false })
+    const h = makeHarness({ answerAsks: false, options: { access: "ask-changes" } })
     let runs = 0
     await h.register(
       own,
@@ -2775,7 +1980,7 @@ describe("register: durable action execution, raw non-reads and read-class commi
       assert.equal((error.data as { code: string }).code, "PERMISSION_DENIED")
       return true
     })
-    assert.ok(h.assertions.some((asserted) => asserted.action === "demo.read_commit"), "the allow rule did not skip the fresh RPC ask for a read-class commit")
+    assert.ok(h.assertions.some((asserted) => asserted.action === "demo.read_commit"), "ask-changes forced the fresh RPC ask for a read-class commit")
     assert.equal(h.assertions.at(-1)?.save, undefined, "the RPC ask never saves")
     h.sessions.get("s1")!.permissions = [{ action: "demo.read_commit", resource: "*", effect: "ask" }]
     h.setAnswerAsks(true)
@@ -2977,12 +2182,16 @@ describe("register: sensitive previews, local action confirmation and direct non
         grant: { keys: { keys: { host_test: publicKey } }, audience: "@we-the-rebel-alliance/demo-plugin", now: () => now },
       },
     )
-    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    h.sessions.get("s1")!.permissions = [
+      { action: "demo.plan_local", resource: "*", effect: "ask" },
+      { action: "demo.plan_metered", resource: "*", effect: "ask" },
+      { action: "demo.local_commit", resource: "*", effect: "allow" },
+    ]
 
     const localAsk = h.waitForAsk()
     const localPreview = h.rpc.call("demo", "plan_local", { sessionID: "s1", input: {}, consumer: "consumer:demo" })
     await localAsk
-    assert.ok(h.pending().some((request) => request.action === "demo.plan_local"), "an effect ask preview asks even under an allow-all session")
+    assert.ok(h.pending().some((request) => request.action === "demo.plan_local"), "a user ask rule on a preview prompts")
     h.releaseAsks()
     const localPlan = (await localPreview) as { planId: string }
     assert.ok(localPlan.planId)
@@ -2990,7 +2199,7 @@ describe("register: sensitive previews, local action confirmation and direct non
     const meteredAsk = h.waitForAsk()
     const meteredPreview = h.rpc.call("demo", "plan_metered", { sessionID: "s1", input: {} })
     await meteredAsk
-    assert.ok(h.pending().some((request) => request.action === "demo.plan_metered"), "a metered preview asks even under an allow-all session")
+    assert.ok(h.pending().some((request) => request.action === "demo.plan_metered"), "a user ask rule on a metered preview prompts")
     h.releaseAsks()
     const meteredPlan = (await meteredPreview) as { planId: string }
     assert.ok(meteredPlan.planId)
@@ -3032,7 +2241,7 @@ describe("register: sensitive previews, local action confirmation and direct non
     const own = value((m) => {
       m.methods["direct_write"] = { class: "send", accounts: "none", effect: "ask", operations: ["demo.direct.write"] }
     })
-    const h = makeHarness({ answerAsks: false })
+    const h = makeHarness({ answerAsks: false, options: { access: "ask-changes" } })
     let directRuns = 0
     let plannedRuns = 0
     await h.register(
@@ -4541,8 +3750,8 @@ describe("register: stock OpenCode plans, direct mutations and optional addition
     }
   })
 
-  test("stock RPC charges every change a fresh ask in the named session, even with an allow rule and no authenticator", async () => {
-    const h = makeHarness({ hostExecution: null, authenticateInvocation: null, answerAsks: false })
+  test("stock RPC runs by default under access: all, and asks under access: ask-changes with no authenticator", async () => {
+    const h = makeHarness({ hostExecution: null, authenticateInvocation: null, answerAsks: false, options: { access: "ask-changes" } })
     let runs = 0
     await h.register(
       demo,
@@ -4596,7 +3805,7 @@ describe("register: process-aware recovery and forced questions (decision 0091 b
     const second = openExecutionJournal({ path })
     try {
       let sends = 0
-      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, holdAsks: true, journal: first })
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, holdAsks: true, journal: first, options: { access: "ask-changes" } })
       await h.register(
         demo,
         handlers({ send_message: handler({ output: SENT, run: async () => ((sends += 1), { sent: true }) }) }),

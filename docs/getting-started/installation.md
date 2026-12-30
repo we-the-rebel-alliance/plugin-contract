@@ -3,7 +3,7 @@
 `plugin-contract` is a TypeScript package with no runtime dependencies. Node 22 or later runs it. The conformance host
 needs Node 24 or Bun, and OpenCode 2.6.7 is its target host.
 
-The package is published as GitHub release tags, not to npm. Pin the exact tag you test. The beta commands below apply after publication. Keep v1 consumers on their separate installed release line.
+The package is published as plain GitHub release tags, not to npm. Pin the exact tag you test. Keep v1 consumers on their separate installed release line.
 
 ## In a plugin
 
@@ -11,7 +11,7 @@ A plugin adds the package as a `devDependency` and bundles the modules it import
 starts from [`plugin-template`](https://github.com/we-the-rebel-alliance/plugin-template).
 
 ```sh
-npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3
+npm install --save-dev github:we-the-rebel-alliance/plugin-contract#v0.8.3
 ```
 
 Then import the entry points the plugin uses. Each module is its own entry point, so the plugin bundles only what it
@@ -33,7 +33,7 @@ npx plugin-kit check
 An app installs the package the same way, without `--save-dev`, and imports the consumer modules:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3
+npm install github:we-the-rebel-alliance/plugin-contract#v0.8.3
 ```
 
 `dist/` imports only Node built-ins, so the install runs no build and needs no compiler.

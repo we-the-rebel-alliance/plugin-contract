@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
 import {
   ACCOUNT_CATALOGUE,
   AUDIT_RECORD_SCHEMA,
@@ -55,7 +55,7 @@ import {
   validateCostLine,
   validateEvent,
   verifyAuditChain
-} from "./chunks/chunk-ZV4TRQE7.js";
+} from "./chunks/chunk-7PIB7SHP.js";
 import {
   PSEUDONYM_KINDS,
   SUBJECT_KINDS,
@@ -69,12 +69,12 @@ import {
   stripTraceHeaders,
   traceHeaders,
   traceIdOf
-} from "./chunks/chunk-OBEHNZ3C.js";
-import "./chunks/chunk-QHSR2CBL.js";
-import "./chunks/chunk-JPSEEVGC.js";
-import "./chunks/chunk-RAMM3JUY.js";
-import "./chunks/chunk-TNOQAOUQ.js";
-import "./chunks/chunk-3Z6MKD2P.js";
+} from "./chunks/chunk-DB4IE4PM.js";
+import "./chunks/chunk-MC5SX2TN.js";
+import "./chunks/chunk-CDDJRICI.js";
+import "./chunks/chunk-2BKPWRU4.js";
+import "./chunks/chunk-WVKTZH6T.js";
+import "./chunks/chunk-Z7FSSLSW.js";
 export {
   ACCOUNT_CATALOGUE,
   AUDIT_RECORD_SCHEMA,

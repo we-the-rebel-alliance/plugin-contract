@@ -1,7 +1,7 @@
 // Stages the raw contract payloads exclusively from an isolated materialized tree of one reviewed commit.
 //
 //   node scripts/stage-release.mjs --dry-run
-//   node scripts/stage-release.mjs --commit <full commit OID> --out <new directory> beta-v0.0.N
+//   node scripts/stage-release.mjs --commit <full commit OID> --out <new directory> vX.Y.Z
 //
 // This helper produces only raw payloads:
 // - plugin-contract-<version>.tgz: the package as `npm pack` makes it from the exact commit tree;
@@ -350,11 +350,11 @@ try {
     }
   }
   if (problems.length === 0 && pkg !== null && typeof pkg === "object") {
-    const parsed = releaseModule?.parseBetaVersion(pkg.version)
-    if (parsed === undefined) problems.push(`package.json version ${JSON.stringify(pkg.version)} is not a beta version 0.0.N-beta`)
+    const parsed = releaseModule?.parseReleaseVersion(pkg.version)
+    if (parsed === undefined) problems.push(`package.json version ${JSON.stringify(pkg.version)} is not a plain release version X.Y.Z`)
     const intendedTag = parsed?.tag
     if (tag !== undefined && releaseModule !== undefined) {
-      if (!releaseModule.isBetaTag(tag)) problems.push(`the tag ${JSON.stringify(tag)} is not beta-v0.0.N`)
+      if (!releaseModule.isReleaseTag(tag)) problems.push(`the tag ${JSON.stringify(tag)} is not vX.Y.Z`)
       else if (intendedTag !== undefined && tag !== intendedTag) problems.push(`the tag is ${tag}, and package.json says version ${pkg.version}: tag ${intendedTag}`)
     }
   }

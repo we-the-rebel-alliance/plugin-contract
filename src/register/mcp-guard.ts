@@ -6,28 +6,18 @@
  * OpenCode 2.6.7 offers:
  *
  * - one `permission.evaluate` hook enforces the plugin's access level and every declared row across every configured
- *   account alias: `read-only` refuses every mutating call, `ask-changes` forces a fresh question for every mutating
- *   call, a declared `effect: deny` refuses unconditionally, an action-backed raw MCP tool is refused unless its fresh
- *   inner `call_<uuid>` is registered with `createMcpActionAllowance`, and an ordinary approved method's own vendor
- *   calls run inside the method allowance scope without a second question;
- * - one `tool.transform` wraps the non-action tools that can need a forced question so a direct call and a call inside
- *   Code Mode ask once per call with `metadata: { required: true, input: <bounded redacted summary> }` and no saved
- *   answer. Every concurrent call asks its own question, and the original tool runs with a fresh approved call id so
- *   its own internal assertion resolves through `evaluate` without a second question.
+ *   account alias: `all` (the default) allows non-denied tools and leaves prompts or denials to the person's own
+ *   OpenCode permission rules; `ask-changes` forces a fresh question for every mutating call; `read-only` refuses
+ *   every mutating call; a declared `effect: deny` refuses unconditionally; and an approved method's own vendor calls
+ *   run inside the method allowance scope without a second question;
+ * - one `tool.transform` wraps tools that need a forced question under `ask-changes` so a direct call and a call
+ *   inside Code Mode ask once per call with `metadata: { required: true, input: <bounded redacted summary> }` and no
+ *   saved answer. Every concurrent call asks its own question, and the original tool runs with a fresh approved call
+ *   id so its own internal assertion resolves through `evaluate` without a second question.
  *
- * `send`, `share`, `delete`, `admin`, `export` and spending tools force a fresh question under `all`. An ordinary
- * `class: write` tool without a spending operation follows the person's OpenCode rules on static accounts; its
- * generated `effect: ask` rule keeps OpenCode's normal question with `always`, and a user `allow *` lets it run. On a
- * dynamically added account (not yet in `applyAccess`'s static rules), `effect: "ask"` on `class: "write"` asks
- * normally instead of running unasked under default allow rules. (OpenCode's `evaluate` hook does not distinguish an
- * explicit user `allow` from default `allow`, so dynamic accounts ask until restart.) A plugin explicitly marked
- * `plugin.localMachine: true` (or wired with `localMachine`) follows the person's rules for ordinary local work and
- * `export`, while `send`, `share`, `delete`, `admin` and spending tools force a fresh question. A per-call `classifyMcpCall` callback may classify a
- * tool call as `read`, another class, or explicitly forced or not forced.
- *
- * A tool on a plugin's own MCP server that no manifest `mcp:` row declares follows the default rule: `read-only`
- * refuses it, and `all` or `ask-changes` forces a fresh question for every call. A declared `mcp:<tool>` or `mcp:*`
- * row keeps its own class and effect, and a declared `mcp:*` row with `effect: "deny"` refuses every undeclared tool.
+ * A tool on a plugin's own MCP server that no manifest `mcp:` row declares follows the plugin's access level: `all`
+ * allows it under the person's OpenCode rules, `ask-changes` forces a fresh question, and `read-only` refuses it. A
+ * declared `mcp:*` row with `effect: "deny"` refuses every undeclared tool.
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
@@ -169,7 +159,6 @@ interface GuardModel {
   readonly active: boolean
 }
 
-const STRICT_CLASSES = new Set<MethodClass>(["send", "share", "delete", "admin", "export"])
 const RESOURCES = ["*"] as const
 const UNDECLARED_ITEM: MethodItem = { class: "write", accounts: "none" }
 
@@ -305,21 +294,6 @@ export function classifyMcpCallOf(wiring: McpGuardWiringSources | undefined): Mc
   return normalizeWiring(guardInstanceWiring(wiring)).classifyMcpCall
 }
 
-/** The refusal sentence naming the matching preview and commit methods. */
-function actionBackedMessage(plugin: string, tool: string, route: McpActionRoute | undefined, plans: readonly ManifestActionPlan[]): string {
-  if (route?.message !== undefined && route.message.trim() !== "") return route.message.trim()
-  let guidance = ""
-  if (route?.guidance !== undefined) guidance = cleanSentence(route.guidance)
-  else if (route?.plan !== undefined || route?.commit !== undefined) {
-    guidance = [route.plan, route.commit].filter((part): part is string => part !== undefined && part !== "").join(", then ")
-  } else if (plans.length > 0) {
-    guidance = plans.map((plan) => `run ${plan.preview}, then ${plan.commit}`).join(", or ")
-  }
-  if (guidance === "") return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: preview the matching action, then commit its planId.`
-  const sentence = /^next step:/i.test(guidance) ? `${guidance.replace(/^next step:\s*/i, "").replace(/\.$/, "")}.` : `${guidance}.`
-  return `${plugin}'s raw MCP tool ${tool} is refused because it bypasses the declared action plan. Next step: ${sentence}`
-}
-
 function buildModel(
   manifest: Manifest,
   accounts: readonly AccountProfile[],
@@ -328,7 +302,6 @@ function buildModel(
   const plugin = manifest.plugin.name
   const normalized = normalizeWiring(options.wiring)
   const allowance = normalized.allowance
-  const localMachine = options.localMachine
   const accessLevel = options.accessLevel
   const classifyMcpCall = options.classifyMcpCall
   const aliases = manifest.accounts === undefined ? ["default"] : accounts.map((account) => account.alias)
@@ -465,52 +438,30 @@ function buildModel(
       if (accessLevel === "read-only") {
         return { denied: true, forced: false, effectiveClass: "admin", message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` }
       }
-      return { denied: false, forced: true, effectiveClass: "admin" }
+      return { denied: false, forced: accessLevel === "ask-changes", effectiveClass: "admin" }
     }
     const item = matched.row.item
     if (item.effect === "deny") return { denied: true, forced: false, effectiveClass: item.class }
     let cls = item.class
-    let forcedOverride: boolean | undefined
-    let classOverridden = false
     if (classifyMcpCall !== undefined) {
       const classified = classifyMcpCall(matched.toolName, input)
       if (typeof classified === "string" && (METHOD_CLASSES as readonly string[]).includes(classified)) {
         cls = classified as MethodClass
-        classOverridden = cls !== item.class
       } else if (isRecord(classified)) {
         if (typeof classified["class"] === "string" && (METHOD_CLASSES as readonly string[]).includes(classified["class"])) {
           cls = classified["class"] as MethodClass
-          classOverridden = cls !== item.class
         }
-        if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"]
       }
     }
     const mutating = cls !== "read"
     if (accessLevel === "read-only" && mutating) {
       return { denied: true, forced: false, effectiveClass: cls, message: `${plugin} refuses ${matched.toolName} because the plugin's access is read-only.` }
     }
-    const spending = matched.spending
-    const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending
-    let forced = false
-    let explicitAskOnly = false
-    if (matched.actionBacked || (accessLevel === "ask-changes" && mutating)) {
-      forced = true
-    } else if (localMachine) {
-      forced = localForced
-    } else {
-      const strict = STRICT_CLASSES.has(cls)
-      const explicitAsk = item.effect === "ask" && !classOverridden && cls !== "write"
-      const baseForced = strict || spending || explicitAsk
-      forced = strict || spending || (forcedOverride !== undefined ? forcedOverride : baseForced)
-      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true
-    }
-    const classifierForced = forcedOverride === true
+    const forced = accessLevel === "ask-changes" && mutating
     return {
       denied: false,
       forced,
       effectiveClass: cls,
-      ...(explicitAskOnly ? { explicitAskOnly: true } : {}),
-      ...(classifierForced ? { classifierForced: true } : {}),
     }
   }
 
@@ -594,11 +545,6 @@ export async function installMcpGuard(
   options: McpGuardOptions,
 ): Promise<{ dispose(): Promise<void> }> {
   // Keep a monotonic union of seen aliases so a failing or racing removal never opens a fail-open guard window.
-  // Also track aliases known to applyAccess at setup so dynamically added accounts still enforce effect: "ask" on
-  // class: "write" rows even when applyAccess has not emitted agent permission rules for the new alias yet.
-  const initialAliases = new Set(
-    manifest.accounts === undefined || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias),
-  )
   const knownAliases = new Map<string, AccountProfile>()
   for (const account of accounts) knownAliases.set(account.alias, account)
   if (options.getAccounts !== undefined) {
@@ -689,17 +635,6 @@ export async function installMcpGuard(
     if (decision.forced || forcedScopes.has(scope)) {
       event.effect = "ask"
       annotateForcedMetadata(event, matched.spending)
-    } else if (
-      !options.localMachine &&
-      !matched.undeclared &&
-      !initialAliases.has(row.alias) &&
-      row.item.effect === "ask" &&
-      decision.effectiveClass === "write" &&
-      event.effect === "allow"
-    ) {
-      // Dynamic accounts added at runtime (or restored before register) have no applyAccess rule yet; ask normally
-      // so class: "write", effect: "ask" never runs unasked under OpenCode's default allow rules.
-      event.effect = "ask"
     }
   }
 

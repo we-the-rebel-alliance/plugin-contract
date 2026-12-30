@@ -62,10 +62,8 @@ on it under a person's grant.
   host, whose own repository holds sign-in, permissions, sessions, scheduling and transport; or an app's placement,
   rendering, consent screens, cadence and caches, which each app holds in its own repository.
 - **Publishes:** pushing a `v*` tag triggers `.github/workflows/release.yml` (using `scripts/release.mjs`), which creates a
-  prerelease holding `plugin-contract-<version>.tgz`, `plugin-contract-conformance-<version>.mjs`,
-  `plugin-contract-schemas-<version>.json`, and `SHA256SUMS` (it does not check whether the tag is on `master`). The
-  upcoming staged beta line uses `scripts/stage-release.mjs` and the trusted release gate for canonical `release.json`,
-  sealed bundles, and publication receipts. Nothing
+  GitHub Release holding `plugin-contract-<version>.tgz`, `plugin-contract-conformance-<version>.mjs`,
+  `plugin-contract-schemas-<version>.json`, and `SHA256SUMS` (Decision 0092 plain `vX.Y.Z` tags, non-prerelease). Nothing
   is published to npm; a consumer pins the tag, and the committed `dist/` means that install runs no build. Staged
   candidates are installed by full commit and staged asset digests without waiting for a tag.
 - **Consumes:** nothing from another repository at runtime: `dist/` imports only Node built-ins. It bundles zod 4.6.7
@@ -97,7 +95,7 @@ on it under a person's grant.
 Node 22 or later. Install a verified v2 package and ask the kit for its host target. The tag example applies after publication:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3
+npm install github:we-the-rebel-alliance/plugin-contract#v0.8.3
 npx plugin-kit hosts
 ```
 
@@ -150,7 +148,7 @@ bundles only what it imports.
 | `catalog` | app, catalogue | installed manifests, the broker request and the consumer's reader | [catalog](docs/reference/catalog.md) |
 | `hints` | plugin | the generic hint file: frontmatter, limits and checks | [hints](docs/reference/hints.md) |
 | `schemas` | both | every published JSON Schema, by name | [schemas](docs/reference/schemas.md) |
-| `release` | dev, CI | beta tag grammar, canonical staged pins, `release.v1` manifests, `sealed-bundle.v1`, sums and `publication-receipt.v1` | [release](docs/reference/release.md) |
+| `release` | dev, CI | plain `vX.Y.Z` tag grammar, canonical staged pins, `release.v1` manifests, `sealed-bundle.v1`, sums and `publication-receipt.v1` | [release](docs/reference/release.md) |
 | `conformance` | CI | T0, T1 and every recorded check, as one report | [conformance](docs/reference/conformance.md) |
 | `kit` | dev | the `plugin-kit` binary, the release guards and the shared host harness | [kit](docs/reference/kit.md) |
 
@@ -172,7 +170,7 @@ when a finding is an error, and `2` for a usage mistake.
 | `npx plugin-kit record --account work` | the record pass, then redact `fixtures/conformance.json` |
 | `npx plugin-kit conformance --host 2.6.7` | the whole report; `--record` while a fixture is being written |
 | `npx plugin-kit hosts` | the OpenCode release matrix: `[2.6.7]` |
-| `npx plugin-kit release 0.0.0-beta --dry-run` | in a plugin repo: the release guard and the upcoming `beta-v0.0.0` tag plan (current pre-migration releases use `v<version>`) |
+| `npx plugin-kit release 0.0.1 --dry-run` | in a plugin repo: the release guard and local `v0.0.1` tag plan |
 | `npx plugin-kit supported --wave A --status planned` | this plugin's `SUPPORTED.md` row |
 | `npx plugin-kit forbidden` | app identifiers, `main`-branch links and secrets |
 
@@ -198,9 +196,8 @@ CI also runs the Bun tests, the kit on every example, the release dry run and ac
 
 ## Release
 
-A beta candidate is prepared in one pull request, `chore(release): prepare 0.0.N-beta`: the version in `package.json` and
-`package-lock.json`, the `CHANGELOG.md` section, and `dist/` rebuilt. The helper stages only raw payloads from a clean
-full commit; canonical sidecars and publication belong to the trusted release gate. Pushing a `v*` tag on `master`
+A release is prepared in one pull request, `chore(release): prepare vX.Y.Z`: the plain version in `package.json` and
+`package-lock.json`, the `CHANGELOG.md` section, and `dist/` rebuilt. Pushing a `vX.Y.Z` tag on `master`
 runs `.github/workflows/release.yml` (using `scripts/release.mjs`); nothing is published to npm. The staged sidecar and cold-install steps are in
 [Release](docs/development/release.md) and [release](docs/reference/release.md).
 

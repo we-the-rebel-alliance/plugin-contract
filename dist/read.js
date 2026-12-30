@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
 import {
   acceptAnswer,
   detailFields,
@@ -6,26 +6,26 @@ import {
   read,
   readDetail,
   statusAliases
-} from "./chunks/chunk-SJD5TL6B.js";
-import "./chunks/chunk-CDBCUU4N.js";
-import "./chunks/chunk-YZOEM4XO.js";
-import "./chunks/chunk-MSTXRK5A.js";
-import "./chunks/chunk-R5QHXSH4.js";
-import "./chunks/chunk-ZV4TRQE7.js";
-import "./chunks/chunk-PTYDDJRK.js";
-import "./chunks/chunk-BRRPX3KC.js";
-import "./chunks/chunk-6RKXK4Q7.js";
-import "./chunks/chunk-7ZOCDK2U.js";
-import "./chunks/chunk-OBEHNZ3C.js";
-import "./chunks/chunk-H25V6FTX.js";
-import "./chunks/chunk-MSASKQFD.js";
-import "./chunks/chunk-2M65I7LO.js";
-import "./chunks/chunk-QHSR2CBL.js";
-import "./chunks/chunk-EFBO5MPJ.js";
-import "./chunks/chunk-JPSEEVGC.js";
-import "./chunks/chunk-RAMM3JUY.js";
-import "./chunks/chunk-TNOQAOUQ.js";
-import "./chunks/chunk-3Z6MKD2P.js";
+} from "./chunks/chunk-JEXUMHNX.js";
+import "./chunks/chunk-MVUUSDTF.js";
+import "./chunks/chunk-QJNC7R2F.js";
+import "./chunks/chunk-KESMNLIO.js";
+import "./chunks/chunk-FRTFM2XU.js";
+import "./chunks/chunk-7PIB7SHP.js";
+import "./chunks/chunk-ZJGIC7FH.js";
+import "./chunks/chunk-A3SHAU65.js";
+import "./chunks/chunk-U6X3T5CN.js";
+import "./chunks/chunk-WGX4OAFP.js";
+import "./chunks/chunk-DB4IE4PM.js";
+import "./chunks/chunk-MPKKO6FE.js";
+import "./chunks/chunk-LSTLP6V5.js";
+import "./chunks/chunk-7FXZEOGH.js";
+import "./chunks/chunk-MC5SX2TN.js";
+import "./chunks/chunk-7DK4STNQ.js";
+import "./chunks/chunk-CDDJRICI.js";
+import "./chunks/chunk-2BKPWRU4.js";
+import "./chunks/chunk-WVKTZH6T.js";
+import "./chunks/chunk-Z7FSSLSW.js";
 export {
   acceptAnswer,
   detailFields,

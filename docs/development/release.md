@@ -1,39 +1,34 @@
 # Release
 
-Releases are annotated GitHub prereleases on the beta line, not npm releases. A consumer pins the exact tag and
-installs with no build:
+Releases are regular non-prerelease GitHub Releases on the deterministic plain `vX.Y.Z` line (Decision 0092), not npm
+releases. A consumer pins the exact tag and installs with no build:
 
 ```sh
-npm install github:we-the-rebel-alliance/plugin-contract#v0.0.0-beta.3
+npm install github:we-the-rebel-alliance/plugin-contract#v0.8.3
 ```
 
-The current beta prerelease uses the `v<version>` tag `v0.0.0-beta.3` (because `v0.0.0-beta` is already taken and the
-repository's active `.github/workflows/release.yml` handles `v*` tags through `scripts/release.mjs`). For the upcoming
-staged beta line, the only tag and version spellings are `beta-v0.0.N` and `0.0.N-beta`, for ASCII `N` equal to `0` or a
-non-zero digit
-followed by digits. Leading zeros, legacy `v` tags and aliases are refused by `scripts/stage-release.mjs`. The canonical
-readers and sidecar shapes are
-in [release](../reference/release.md).
+The only tag and version spellings are `vX.Y.Z` and `X.Y.Z`, with ASCII non-negative decimal integers, no leading zeros
+and no `-beta` or prerelease suffixes. Pushing a `v*` tag triggers `.github/workflows/release.yml` through
+`scripts/release.mjs`. Leading zeros, prerelease tags and aliases are refused by `scripts/stage-release.mjs` and
+`plugin-kit release`. The canonical readers and sidecar shapes are in [release](../reference/release.md).
 
-## Prepare a beta candidate
+## Prepare a release candidate
 
-For the active pre-migration `v*` workflow (including `0.0.0-beta.3` / `v0.0.0-beta.3`), prepare the candidate in one
-pull request and verify the dry run with:
+Prepare a release in one pull request, `chore(release): prepare vX.Y.Z`, with:
+
+- the plain version `X.Y.Z` in `package.json` and `package-lock.json`;
+- the `CHANGELOG.md` section for the release;
+- `dist/` rebuilt with `npm run build`.
+
+Verify the dry run locally with:
 
 ```sh
 node scripts/release.mjs --dry-run
 ```
 
-For the upcoming staged `beta-v0.0.N` line, a beta candidate is prepared in one pull request,
-`chore(release): prepare 0.0.N-beta`, with:
-
-- the beta version in `package.json` and `package-lock.json`;
-- the `CHANGELOG.md` section for the release;
-- `dist/` rebuilt with `npm run build`.
-
-The pull request merges only when `npm run check` passes. Pushing a `v*` tag triggers `.github/workflows/release.yml`
-using `scripts/release.mjs` (it does not check whether the tag is on `master`, and publishes the three release files plus
-`SHA256SUMS`); `scripts/stage-release.mjs` is for the upcoming staged beta line.
+The pull request merges only when `npm run check` passes. Pushing the `vX.Y.Z` tag on `master` triggers
+`.github/workflows/release.yml`, which checks `dist/`, builds the three release files plus `SHA256SUMS`, verifies the
+sums, and publishes a non-prerelease GitHub Release.
 
 ## Stage raw payloads
 
@@ -41,7 +36,7 @@ The separate staged preparer stages only raw contract payloads from the exact re
 its normal regular blob list and raw Git object bytes (never `git archive`, repository attributes or `TAR_OPTIONS`):
 
 ```sh
-node scripts/stage-release.mjs --commit <40-char commit OID> --out /tmp/staged-beta-v0.0.N beta-v0.0.N
+node scripts/stage-release.mjs --commit <40-char commit OID> --out /tmp/staged-v0.8.3 v0.8.3
 ```
 
 It produces the npm tarball, the standalone conformance module and the schema bundle. Untracked and ignored worktree

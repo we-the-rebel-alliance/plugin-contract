@@ -9,6 +9,7 @@
  * `uncertain`. A terminal record is a durable tombstone until explicitly pruned; an unknown or pruned plan is never
  * executable.
  */
+import { execFileSync } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
@@ -33,8 +34,64 @@ export const PLAN_MAX_BYTES = MAX_BYTES_DEFAULT
 /** The most bytes of JSON a stored commit result may take. */
 export const RESULT_MAX_BYTES = MAX_BYTES_DEFAULT
 
-/** The process start identity: boot id and Linux start time, so a reused PID is never mistaken for a live owner. */
+/** Parse macOS `sysctl -n kern.boottime` output (`{ sec = 1735500000, usec = 123456 } ...`) into a stable boot token. */
+export function parseDarwinBootTime(output: string): string | undefined {
+  const sec = /\bsec\s*=\s*(\d+)/.exec(output)?.[1]
+  if (sec !== undefined) {
+    const usec = /\busec\s*=\s*(\d+)/.exec(output)?.[1] ?? "0"
+    return `${sec}.${usec}`
+  }
+  const trimmed = output.trim().replace(/\s+/g, " ")
+  return trimmed === "" ? undefined : trimmed
+}
+
+/** Parse macOS `ps -p <pid> -o lstart=` output into a normalised start timestamp token. */
+export function parseDarwinPsStart(output: string): string | undefined {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter((line) => line !== "")
+  if (lines.length === 0) return undefined
+  return lines[lines.length - 1]
+}
+
+let cachedDarwinBoot: string | null | undefined
+
+function darwinBootIdentity(): string | undefined {
+  if (cachedDarwinBoot !== undefined) return cachedDarwinBoot ?? undefined
+  try {
+    const raw = execFileSync("sysctl", ["-n", "kern.boottime"], {
+      encoding: "utf8",
+      timeout: 2_000,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+    const parsed = parseDarwinBootTime(raw)
+    cachedDarwinBoot = parsed ?? null
+    return parsed
+  } catch {
+    cachedDarwinBoot = null
+    return undefined
+  }
+}
+
+/** The process start identity on Linux (`/proc`) or macOS (`ps` + `kern.boottime`), so a reused PID is never mistaken for a live owner. */
 function processStartIdentity(pid: number): string | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined
+  if (process.platform === "darwin") {
+    try {
+      const raw = execFileSync("ps", ["-p", String(pid), "-o", "lstart="], {
+        encoding: "utf8",
+        timeout: 2_000,
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+      const started = parseDarwinPsStart(raw)
+      if (started === undefined) return undefined
+      const boot = darwinBootIdentity() ?? "darwin"
+      return `darwin:${boot}:${started}`
+    } catch {
+      return undefined
+    }
+  }
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
     const close = stat.lastIndexOf(")")
@@ -51,13 +108,18 @@ function processStartIdentity(pid: number): string | undefined {
 
 const CURRENT_PROCESS_START = processStartIdentity(process.pid) ?? ""
 
-function processIsAlive(pid: number, start: string | null): boolean {
+export function processIsAlive(
+  pid: number,
+  start: string | null,
+  readStart: (pid: number) => string | undefined = processStartIdentity,
+): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false
   if (pid === process.pid) {
-    if (start !== null && start !== "" && CURRENT_PROCESS_START !== "" && start !== CURRENT_PROCESS_START) return false
+    const current = readStart === processStartIdentity ? CURRENT_PROCESS_START : (readStart(pid) ?? "")
+    if (start !== null && start !== "" && current !== "" && start !== current) return false
     return true
   }
-  const actual = processStartIdentity(pid)
+  const actual = readStart(pid)
   if (actual !== undefined) {
     if (start !== null && start !== "" && actual !== start) return false
     return true

@@ -21,8 +21,8 @@ const script = join(root, "scripts", "supported-v2-check.mjs")
 const OWNER = "we-the-rebel-alliance"
 const REPOSITORY = "acme-plugin"
 const SOURCE = `${OWNER}/${REPOSITORY}`
-const TAG = "beta-v0.0.0"
-const VERSION = "0.0.0-beta"
+const TAG = "v0.0.0"
+const VERSION = "0.0.0"
 const COMMIT = "1".repeat(40)
 const TAG_OBJECT = "2".repeat(40)
 const AS_OF = "2026-12-22"
@@ -31,7 +31,7 @@ const AUTHORITY_SCHEMA = "supported-v2-receipt-lookup.v1"
 const QUERY_SCHEMA = "supported-v2-receipt-query.v1"
 const MAX_ASSET_BYTES = 64 * 1024 * 1024
 const PLUGIN_FILES = [
-  { name: "acme-plugin-0.0.0-beta.tgz", role: "tarball" as const },
+  { name: "acme-plugin-0.0.0.tgz", role: "tarball" as const },
   { name: "conformance.json", role: "conformance" as const, content: JSON.stringify({ command: "check", ok: true, findings: [] }) },
   { name: "coverage.json", role: "coverage" as const, content: '{"synthetic":"coverage"}\n' },
   { name: "evaluation.json", role: "evaluation" as const, content: '{"synthetic":"evaluation"}\n' },
@@ -70,8 +70,8 @@ function build(overrides: { readonly packageValue?: Record<string, unknown>; rea
   const stage = join(workspace, "stage")
   mkdirSync(stage)
   const version = overrides.packageValue?.version ?? VERSION
-  const tag = `beta-v0.0.${String(version).match(/^0\.0\.(\d+)-beta$/)?.[1] ?? "0"}`
-  const files = PLUGIN_FILES.map((file) => ({ ...file, name: file.name.replace("0.0.0-beta", String(version)), ...(file.role === "conformance" && overrides.conformance !== undefined ? { content: overrides.conformance } : {}) }))
+  const tag = `v${String(version)}`
+  const files = PLUGIN_FILES.map((file) => ({ ...file, name: file.name.replace("0.0.0", String(version)), ...(file.role === "conformance" && overrides.conformance !== undefined ? { content: overrides.conformance } : {}) }))
   const staged = writeSyntheticRelease(stage, { repository: SOURCE, profile: "plugin", tag, version: String(version), commit: COMMIT, files })
   const manifestProblems = checkReleaseManifest(staged.manifest)
   assert.deepEqual(manifestProblems, [])
@@ -195,7 +195,7 @@ async function withFakeGitHub(options: FakeGitHubOptions, run: (api: string, req
       return
     }
     if (url.pathname === `/repos/${SOURCE}/releases/latest`) {
-      if (options.latest) send(200, JSON.stringify({ tag_name: tag, id: 99, draft: false, prerelease: true, assets: [] }))
+      if (options.latest) send(200, JSON.stringify({ tag_name: tag, id: 99, draft: false, prerelease: false, assets: [] }))
       else send(404, JSON.stringify({ message: "Not Found" }))
       return
     }
@@ -233,7 +233,7 @@ async function withFakeGitHub(options: FakeGitHubOptions, run: (api: string, req
           id: 77,
           tag_name: tag,
           draft: false,
-          prerelease: true,
+          prerelease: false,
           assets,
           ...(releaseOverride ?? {}),
         }),
@@ -500,7 +500,7 @@ describe("the published v2 gate", () => {
         assert.equal(query["profile"], "plugin")
         assert.equal(query["manifest_sha256"], server.meta.receipt["manifest_sha256"])
         assert.equal(query["bundle_digest"], server.meta.receipt["bundle_digest"])
-        assert.deepEqual(query["release"], { id: 77, tag: TAG, draft: false, prerelease: true, latest: false })
+        assert.deepEqual(query["release"], { id: 77, tag: TAG, draft: false, prerelease: false, latest: false })
         assert.deepEqual(query["assets"], [...(server.meta.receipt["assets"] as readonly unknown[])].sort((left, right) => {
           const leftName = String((left as { name: string }).name)
           const rightName = String((right as { name: string }).name)
@@ -531,8 +531,8 @@ describe("the published v2 gate", () => {
     }
   })
 
-  test("rejects legacy tags and malformed beta aliases before any fetch", async () => {
-    for (const bad of ["v0.0.1", "beta-v0.0.00", "0.0.01-beta", "beta-v0.0.0-beta"]) {
+  test("rejects prerelease tags and malformed aliases before any fetch", async () => {
+    for (const bad of ["beta-v0.0.1", "v0.0.00", "0.0.1", "v0.0.0-beta"]) {
       const server = buildServerFixture()
       const changed = [...cells]
       changed[2] = bad
@@ -541,7 +541,7 @@ describe("the published v2 gate", () => {
         await withFakeGitHub(server, async (api, requests) => {
           const answer = await run(publishedArgs(copy, api))
           assert.equal(answer.code, 1, bad)
-          assert.match(answer.stderr, /SUPPORTED\.tag: acme's Tag cell is .*not a beta-v0\.0\.N tag/)
+          assert.match(answer.stderr, /SUPPORTED\.tag: acme's Tag cell is .*not a plain vX\.Y\.Z tag/)
           assert.deepEqual(requests, [])
         })
       } finally {
@@ -553,9 +553,9 @@ describe("the published v2 gate", () => {
   test("rejects lightweight, wrong-name and non-commit tags plus package identity and row mismatches", async () => {
     for (const [overrides, pattern] of [
       [{ tagRefType: "commit" }, /not an annotated tag object/],
-      [{ annotatedTagName: "beta-v0.0.9" }, /tag object names/],
+      [{ annotatedTagName: "v0.0.9" }, /tag object names/],
       [{ peeledType: "blob" }, /does not peel to a full commit OID/],
-      [{ packageValue: { ...pkg, version: "0.0.1-beta" } }, /SUPPORTED\.version: acme's tag .*names patch 0/],
+      [{ packageValue: { ...pkg, version: "0.0.1" } }, /SUPPORTED\.version: acme's tag .*names version 0\.0\.0/],
       [{ packageValue: { ...pkg, repository: { url: `https://github.com/${OWNER}/other-plugin` } } }, /SUPPORTED\.identity/],
       [{ packageValue: { ...pkg, repository: { url: `https://notgithub.com/${SOURCE}` } } }, /SUPPORTED\.identity/],
       [{ packageValue: { ...pkg, repository: { url: `https://github.com.evil.example/${SOURCE}` } } }, /SUPPORTED\.identity/],
@@ -586,7 +586,7 @@ describe("the published v2 gate", () => {
       await withFakeGitHub(server, async (api) => {
         const answer = await run(publishedArgs(copy, api, authority))
         assert.equal(answer.code, 1)
-        assert.match(answer.stderr, /SUPPORTED\.row: acme's Suggested cadence is "2 min", but its manifest at beta-v0\.0\.0 makes "5 min"/)
+        assert.match(answer.stderr, /SUPPORTED\.row: acme's Suggested cadence is "2 min", but its manifest at v0\.0\.0 makes "5 min"/)
       })
     } finally {
       copy.cleanup()
@@ -611,14 +611,14 @@ describe("the published v2 gate", () => {
     }
   })
 
-  test("rejects draft, non-prerelease, moved Release tag, non-canonical bytes, altered asset, altered sums and bad conformance", async () => {
+  test("rejects draft, prerelease, moved Release tag, non-canonical bytes, altered asset, altered sums and bad conformance", async () => {
     for (const [overrides, pattern] of [
-      [{ releaseOverride: { draft: true } }, /is a draft, not a published prerelease/],
-      [{ releaseOverride: { prerelease: false } }, /is not a prerelease/],
-      [{ releaseOverride: { tag_name: "beta-v0.0.9" } }, /Release tag_name is/],
+      [{ releaseOverride: { draft: true } }, /is a draft, not a published Release/],
+      [{ releaseOverride: { prerelease: true } }, /is marked prerelease/],
+      [{ releaseOverride: { tag_name: "v0.0.9" } }, /Release tag_name is/],
       [{ prettyManifest: true }, /canonical/],
       [{ tamperAsset: "coverage.json", tamperContent: "changed bytes\n" }, /SHA-256|SHA256SUMS/],
-      [{ conformance: JSON.stringify({ command: "check", ok: false, findings: [] }) }, /conformance\.json at beta-v0\.0\.0 has "ok": false/],
+      [{ conformance: JSON.stringify({ command: "check", ok: false, findings: [] }) }, /conformance\.json at v0\.0\.0 has "ok": false/],
     ] as const) {
       const server = buildServerFixture(overrides as Parameters<typeof build>[0])
       const copy = matrix([cells], [server.meta.receipt])
@@ -1484,7 +1484,7 @@ describe("the published v2 gate", () => {
       await withFakeGitHub(server, async (api, requests) => {
         const answer = await run(publishedArgs(copy, api, authority, exempt.file))
         assert.equal(answer.code, 1)
-        assert.match(answer.stderr, /SUPPORTED\.private: acme's repository acme-plugin is listed as private, but a private exemption cannot cover a supported beta claim/)
+        assert.match(answer.stderr, /SUPPORTED\.private: acme's repository acme-plugin is listed as private, but a private exemption cannot cover a supported claim/)
         assert.ok(requests.length > 0)
       })
     } finally {
@@ -1581,7 +1581,7 @@ describe("the current receipt authority", () => {
       [[receipt], { withdrawn: true }, /is withdrawn even when an earlier presented receipt was verified/],
       [[{ ...receipt, state: "retracted" }], {}, /only a verified|retracted/],
       [[{ ...receipt, state: "quarantined" }], {}, /only a verified|quarantined/],
-      [[{ ...receipt, tag: "beta-v0.0.9", version: "0.0.9-beta", release: { ...(receipt["release"] as Record<string, unknown>), tag: "beta-v0.0.9" } }], {}, /mismatched tag|mismatched version|stale/],
+      [[{ ...receipt, tag: "v0.0.9", version: "0.0.9", release: { ...(receipt["release"] as Record<string, unknown>), tag: "v0.0.9" } }], {}, /mismatched tag|mismatched version|stale/],
       [[{ ...receipt, commit: "3".repeat(40) }], {}, /mismatched commit|stale/],
       [[{ ...receipt, manifest_sha256: "0".repeat(64) }], {}, /does not match the release\.json|mismatched manifest digest/],
       [[receipt, receipt], {}, /duplicate/],

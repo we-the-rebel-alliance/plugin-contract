@@ -27,9 +27,10 @@ caller cannot invent that list, and status that is unavailable is refused rather
    consistency checks run even when the answer is invalid or the call throws, with no retry guidance or
    `retryAfterSec`. Any self-reported answer `cost` is cross-checked against that host total; it is never the proof.
    Authority is checked once more from fresh time before delivery; a late refusal delivers nothing. Free sources keep
-   their ordinary behaviour and need no cost authority or measured usage. Paid detail reads and probes have no
-   authenticated metering route and are refused before any status or provider call. See
-   [read-policy](read-policy.md) for the exact bound, ceiling and usage shapes.
+   their ordinary behaviour and need no cost authority or measured usage. `readDetail` verifies `ReadHost.policy` through
+   the same preflight, dispatch and delivery checkpoints, fencing the session with `detailRules` and forwarding only the
+   fields `detail.from` declares on the event. Paid probes have no authenticated metering route and refuse before any
+   status or provider call. See [read-policy](read-policy.md) for the exact bound, ceiling and usage shapes.
 
 A snapshot's output schema is the registry's, by the name the source's `output` gives, or the source's own when that
 name is an `x-<plugin>/<name>`: then the manifest states a JSON Schema 2020-12 inline as `outputSchema`, and `read`
@@ -51,8 +52,8 @@ answer that names `default` is accepted. A plugin that declares accounts is alwa
 A probe is not a read of content. It runs under the plugin's declared `methods.probe` action, `<name>.probe`, and the
 provider operations that method declares in `methods.probe.operations`; a caller cannot supply or widen them. The
 answer's `owner.id` is the signed-in id, the one `$me` resolves to and a broker keys its cache on. A paid source's
-probe and detail reads are refused because those legacy routes have no authenticated cost authority or measured usage
-verification; use the source's policy read path instead.
+probe is refused because probes have no authenticated cost authority or measured usage verification; detail reads verify
+`ReadHost.policy` through `readDetail`.
 
 ## Exports
 
@@ -60,7 +61,7 @@ verification; use the source's policy read path instead.
 |---|---|
 | `read` | `read(host, request)` reads a source under a grant; never throws for a refused or failed read |
 | `statusAliases` | `statusAliases(host, installed)` reads the plugin's `status.accounts`, the aliases a fence may name |
-| `readDetail` | `readDetail(host, request)` is refused for every source in this beta (`PERMISSION_DENIED`, or `BUDGET_EXCEEDED` for paid sources) because detail reads do not yet verify policy authority |
+| `readDetail` | `readDetail(host, request)` reads one declared event detail under `ReadHost.policy` and `detailRules`, forwarding only `detail.from` fields |
 | `probe` | `probe(host, request)` reads the signed-in owner and scopes under the declared `methods.probe` action and operations; it reads no content |
 | `acceptAnswer` | `acceptAnswer(source, account, answer, options?)` checks an answer as a read does, then applies `pick` |
 | `detailFields` | the event fields a detail may take, and nothing else |

@@ -22,8 +22,8 @@ const stageScript = join(root, "scripts", "stage-release.mjs")
 const legacyScript = join(root, "scripts", "release.mjs")
 const coldScript = join(root, "scripts", "cold-install.mjs")
 const REPOSITORY = "we-the-rebel-alliance/plugin-contract"
-const TAG = "beta-v0.0.0"
-const VERSION = "0.0.0-beta"
+const TAG = "v0.0.0"
+const VERSION = "0.0.0"
 
 const run = (command: string, args: readonly string[], options: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv } = {}): { readonly code: number; readonly stdout: string; readonly stderr: string } => {
   const result = spawnSync(command, [...args], { cwd: options.cwd ?? root, encoding: "utf8", env: options.env ?? process.env })
@@ -242,12 +242,12 @@ describe("raw payload staging and canonical cold install", { timeout: 60_000 }, 
 
   test("stages only raw contract payloads and never writes a manifest, sums, signature, lock or receipt", () => {
     const names = readdirSync(stage).sort()
-    assert.deepEqual(names, ["plugin-contract-0.0.0-beta.tgz", "plugin-contract-conformance-0.0.0-beta.mjs", "plugin-contract-schemas-0.0.0-beta.json"])
+    assert.deepEqual(names, ["plugin-contract-0.0.0.tgz", "plugin-contract-conformance-0.0.0.mjs", "plugin-contract-schemas-0.0.0.json"])
     assert.equal(statSync(stage).mode & 0o777, 0o700, "the new output directory must be private")
     for (const forbidden of ["release.json", "SHA256SUMS", "SHA256SUMS.minisig", "approval.json", "receipt.json", "ledger.json"]) {
       assert.equal(existsSync(join(stage, forbidden)), false, `${forbidden} must not be emitted by the staging helper`)
     }
-    const tarballPath = join(stage, "plugin-contract-0.0.0-beta.tgz")
+    const tarballPath = join(stage, "plugin-contract-0.0.0.tgz")
     const listed = execFileSync("tar", ["-tzf", tarballPath], { encoding: "utf8" })
     assert.ok(listed.split("\n").includes("package/dist/\uFEFFbom-filename.txt"), "UTF-8 BOM filename must be preserved")
     assert.deepEqual(
@@ -297,7 +297,7 @@ describe("raw payload staging and canonical cold install", { timeout: 60_000 }, 
       assert.equal(second.code, 0, second.stderr)
       assert.deepEqual(readdirSync(polluted).sort(), [...clean.keys()].sort())
       for (const [name, bytes] of clean) assert.equal(readFileSync(join(polluted, name)).equals(bytes), true, `${name} must be built from the exact commit tree and locked dependencies`)
-      const listing = execFileSync("tar", ["-tzf", join(polluted, "plugin-contract-0.0.0-beta.tgz")], { encoding: "utf8" })
+      const listing = execFileSync("tar", ["-tzf", join(polluted, "plugin-contract-0.0.0.tgz")], { encoding: "utf8" })
       for (const file of contaminated) assert.equal(listing.includes(file.split("/").at(-1)!), false, `${file} must not be packed`)
       assert.equal(listing.includes("node_modules"), false)
     } finally {
@@ -354,9 +354,9 @@ exec ${JSON.stringify(realGit)} "$@"
     }
     writeWrapper(undefined)
     const refusedTag = join(workspace, "git-refused-tag")
-    const tagAnswer = run(process.execPath, [stageScript, "--root", repo, "--out", refusedTag, "--commit", commit, "v0.0.0"], { env: wrapperEnv })
+    const tagAnswer = run(process.execPath, [stageScript, "--root", repo, "--out", refusedTag, "--commit", commit, "beta-v0.0.0"], { env: wrapperEnv })
     assert.equal(tagAnswer.code, 1)
-    assert.match(tagAnswer.stderr, /beta-v0\.0\.N/)
+    assert.match(tagAnswer.stderr, /vX\.Y\.Z/)
     assert.equal(existsSync(refusedTag), false)
     const logged = readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
     assert.ok(logged.length >= 5)
@@ -370,7 +370,7 @@ exec ${JSON.stringify(realGit)} "$@"
   test("rejects Git tree filenames containing invalid raw UTF-8 bytes", () => {
     const invalidRepo = join(workspace, "invalid-utf8-repo")
     mkdirSync(invalidRepo)
-    writeFileSync(join(invalidRepo, "package.json"), '{"name":"invalid-bytes","version":"0.0.0-beta"}\n')
+    writeFileSync(join(invalidRepo, "package.json"), '{"name":"invalid-bytes","version":"0.0.0"}\n')
     const invalidName = Buffer.concat([Buffer.from(join(invalidRepo, "bad-")), Buffer.from([0xff]), Buffer.from(".txt")])
     writeFileSync(invalidName, "invalid filename bytes\n")
     execFileSync("git", ["init", "-b", "master"], { cwd: invalidRepo, stdio: "pipe" })
@@ -1125,7 +1125,7 @@ export async function t1() { return [] }
     const replaced = join(workspace, "stage-replaced")
     try {
       const changed = JSON.parse(originalPackage) as Record<string, unknown>
-      changed["version"] = "0.0.1-beta"
+      changed["version"] = "0.0.1"
       writeFileSync(join(repo, "package.json"), `${JSON.stringify(changed, null, 2)}\n`)
       execFileSync("git", ["add", "package.json"], { cwd: repo, stdio: "pipe" })
       execFileSync("git", ["commit", "-m", "replacement"], { cwd: repo, stdio: "pipe" })
@@ -1181,11 +1181,11 @@ export async function t1() { return [] }
     assert.match(coldGitEnv.stdout, /ambiguous Git environment variables are set \(GIT_DIR\)/)
   })
 
-  test("refuses a legacy tag alias, a malformed beta alias and a commit that is not the checked-out commit", () => {
-    for (const tag of ["v0.0.0", "v0.0.0-beta", "beta-v0.0.00", "0.0.1-beta"]) {
+  test("refuses prerelease aliases, malformed tags and a commit that is not the checked-out commit", () => {
+    for (const tag of ["beta-v0.0.0", "v0.0.0-beta", "v0.0.00", "0.0.1"]) {
       const refused = run(process.execPath, [stageScript, "--root", repo, "--out", join(workspace, "refused"), "--commit", commit, tag])
       assert.equal(refused.code, 1, tag)
-      assert.match(refused.stderr, /beta-v0\.0\.N|tag is/)
+      assert.match(refused.stderr, /vX\.Y\.Z|tag is/)
     }
     const wrong = run(process.execPath, [stageScript, "--root", repo, "--out", join(workspace, "refused"), "--commit", "f".repeat(40), TAG])
     assert.equal(wrong.code, 1)

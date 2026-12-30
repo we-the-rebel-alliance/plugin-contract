@@ -201,6 +201,7 @@ const thread = await readDetail(host, {
   detail: "acme.messages.thread",
   grant,
   consumer: "notes",
+  policy: { grantId, destinationId, selection: { kind: "whole" } },
   event,                                  // the event as the page listed it
 })
 if (thread.ok) renderDetail(thread.answer) // the plugin's declared detail output

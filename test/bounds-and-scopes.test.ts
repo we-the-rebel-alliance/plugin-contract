@@ -563,16 +563,16 @@ describe("bounded scans, validator limits and redaction", () => {
       },
       checked.value,
       [],
-      { accessLevel: "all", localMachine: false },
+      { accessLevel: "ask-changes", localMachine: false },
     )
     try {
       const issueEvent: McpPermissionEvaluation = { sessionID: "s1", action: "dotguard_issues_create", resources: ["*"], effect: "allow", metadata: { input: {} } }
       await evaluateHook?.(issueEvent)
-      assert.equal(issueEvent.effect, "ask", "dotted action operation must ask through mcp:*")
+      assert.equal(issueEvent.effect, "ask", "dotted action operation must ask through mcp:* under ask-changes")
       assert.equal(issueEvent.metadata?.["required"], true)
       const paidEvent: McpPermissionEvaluation = { sessionID: "s1", action: "dotguard_paid_run", resources: ["*"], effect: "allow", metadata: { input: {} } }
       await evaluateHook?.(paidEvent)
-      assert.equal(paidEvent.effect, "ask", "dotted spending action operation must ask through mcp:*")
+      assert.equal(paidEvent.effect, "ask", "dotted spending action operation must ask through mcp:* under ask-changes")
       assert.equal(paidEvent.metadata?.["required"], true)
       assert.equal(paidEvent.metadata?.["cost"], "price unknown")
     } finally {
@@ -942,7 +942,7 @@ describe("bounded scans, validator limits and redaction", () => {
       checked.value,
       [],
       {
-        accessLevel: "all",
+        accessLevel: "ask-changes",
         localMachine: false,
         classifyMcpCall: (_name, input) => {
           const rec = input as { nested?: { mode?: string } }
@@ -1080,7 +1080,7 @@ describe("bounded scans, validator limits and redaction", () => {
       },
       checked.value,
       [],
-      { accessLevel: "all", localMachine: false, wiring: allowance },
+      { accessLevel: "ask-changes", localMachine: false, wiring: allowance },
     )
     try {
       // Forced write method approved once; calling the action-backed vendor tool without a token asks again and declining runs nothing.
@@ -1115,7 +1115,7 @@ describe("bounded scans, validator limits and redaction", () => {
     }
   })
 
-  test("declared effect:ask read runs inside headless events_list scope while raw, undeclared, wrong-account, and classify-forced calls still ask", async () => {
+  test("reads run by default under access: all and respect explicit user ask/deny rules", async () => {
     const raw = manifest((value) => {
       value.plugin.name = "readask"
       value.sources = []
@@ -1134,99 +1134,33 @@ describe("bounded scans, validator limits and redaction", () => {
     if (!checked.ok) return
 
     let evaluateHook: ((event: McpPermissionEvaluation) => void | Promise<void>) | undefined
-    const wrapped = new Map<string, (input: unknown, call: Record<string, unknown>) => Promise<unknown>>()
-    let lastEffect: string | undefined
     const guard = await installMcpGuard(
       {
         permission: {
-          async assert(req) {
-            const event: McpPermissionEvaluation = {
-              sessionID: req.sessionID,
-              agent: req.agent,
-              action: req.action,
-              resources: req.resources,
-              effect: "allow",
-              metadata: { ...(req.metadata ?? {}) },
-              ...(req.source === undefined ? {} : { source: req.source }),
-            }
-            await evaluateHook?.(event)
-            lastEffect = event.effect
-          },
+          async assert() {},
           async hook(_name, cb) {
             evaluateHook = cb
             return { async dispose() {} }
           },
         },
-        tool: {
-          async transform(cb) {
-            const entries = ["readask_search_conversations", "readask-work_search_conversations", "readask-work_other_ask_read"].map((id) => ({
-              id,
-              options: {},
-              execute: async () => ({ ok: true }),
-            }))
-            cb({
-              list: () => entries,
-              update: (id: string, fn: (tool: (typeof entries)[number]) => void) => {
-                const entry = entries.find((item) => item.id === id)!
-                fn(entry)
-                wrapped.set(id, entry.execute as (input: unknown, call: Record<string, unknown>) => Promise<unknown>)
-              },
-            })
-            return { async dispose() {} }
-          },
-        },
+        tool: { async transform() { return { async dispose() {} } } },
       },
       checked.value,
       [{ alias: "default" }, { alias: "work" }],
-      {
-        accessLevel: "all",
-        localMachine: false,
-        classifyMcpCall: (_name, input) => {
-          const rec = input as { ai?: boolean }
-          return rec.ai === true ? { class: "read", forced: true } : undefined
-        },
-      },
+      { accessLevel: "all", localMachine: false },
     )
     try {
-      // 1. Direct raw call outside any method scope STILL asks.
-      lastEffect = undefined
-      await wrapped.get("readask-work_search_conversations")!({}, { sessionID: "s1", agent: "build", messageID: "m1", id: "c1" })
-      assert.equal(lastEffect, "ask", "direct raw effect:ask read must still ask")
+      const allowedEvent: McpPermissionEvaluation = { sessionID: "s1", agent: "build", action: "readask-work_search_conversations", resources: ["*"], effect: "allow", metadata: {} }
+      await evaluateHook?.(allowedEvent)
+      assert.equal(allowedEvent.effect, "allow", "reads are allowed by default under access: all")
 
-      // 2. Inside headless events_list scope on account "work" declaring search_conversations -> allowed.
-      await runWithMethodAllowance(
-        {
-          plugin: "readask",
-          method: "events_list",
-          methodClass: "read",
-          asked: false,
-          sessionID: "s1",
-          agent: "build",
-          messageID: "m2",
-          account: "work",
-          methodOperations: ["search_conversations"],
-        },
-        async () => {
-          lastEffect = undefined
-          await wrapped.get("readask-work_search_conversations")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c2" })
-          assert.equal(lastEffect, "allow", "declared effect:ask read on same account runs inside events_list")
+      const userAskEvent: McpPermissionEvaluation = { sessionID: "s1", agent: "build", action: "readask-work_search_conversations", resources: ["*"], effect: "ask", metadata: {} }
+      await evaluateHook?.(userAskEvent)
+      assert.equal(userAskEvent.effect, "ask", "explicit user ask rule is preserved")
 
-          // 3. Wrong account ("default" instead of "work") STILL asks.
-          lastEffect = undefined
-          await wrapped.get("readask_search_conversations")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c3" })
-          assert.equal(lastEffect, "ask", "different account must still ask")
-
-          // 4. Undeclared effect:ask read STILL asks.
-          lastEffect = undefined
-          await wrapped.get("readask-work_other_ask_read")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c4" })
-          assert.equal(lastEffect, "ask", "undeclared effect:ask read must still ask")
-
-          // 5. Dynamic classifyMcpCall { forced: true } STILL asks.
-          lastEffect = undefined
-          await wrapped.get("readask-work_search_conversations")!({ ai: true }, { sessionID: "s1", agent: "build", messageID: "m2", id: "c5" })
-          assert.equal(lastEffect, "ask", "classifyMcpCall forced:true must still ask")
-        },
-      )
+      const userDenyEvent: McpPermissionEvaluation = { sessionID: "s1", agent: "build", action: "readask-work_search_conversations", resources: ["*"], effect: "deny", metadata: {} }
+      await evaluateHook?.(userDenyEvent)
+      assert.equal(userDenyEvent.effect, "deny", "explicit user deny rule is preserved")
     } finally {
       await guard.dispose()
     }
@@ -1291,7 +1225,7 @@ describe("bounded scans, validator limits and redaction", () => {
     )
   })
 
-  test("metered read effect:ask and classifyMcpCall returning same read class still ask", async () => {
+  test("metered read tools follow allow-by-default under access: all and respect explicit user rules", async () => {
     const raw = manifest((value) => {
       value.plugin.name = "spendask"
       value.sources = [
@@ -1321,47 +1255,16 @@ describe("bounded scans, validator limits and redaction", () => {
     if (!checked.ok) return
 
     let evaluateHook: ((event: McpPermissionEvaluation) => void | Promise<void>) | undefined
-    const wrapped = new Map<string, (input: unknown, call: Record<string, unknown>) => Promise<unknown>>()
-    let lastEffect: string | undefined
     const guard = await installMcpGuard(
       {
         permission: {
-          async assert(req) {
-            const event: McpPermissionEvaluation = {
-              sessionID: req.sessionID,
-              agent: req.agent,
-              action: req.action,
-              resources: req.resources,
-              effect: "allow",
-              metadata: { ...(req.metadata ?? {}) },
-              ...(req.source === undefined ? {} : { source: req.source }),
-            }
-            await evaluateHook?.(event)
-            lastEffect = event.effect
-          },
+          async assert() {},
           async hook(_name, cb) {
             evaluateHook = cb
             return { async dispose() {} }
           },
         },
-        tool: {
-          async transform(cb) {
-            const entries = ["spendask-work_expensive_read", "spendask-work_cls_same_read"].map((id) => ({
-              id,
-              options: {},
-              execute: async () => ({ ok: true }),
-            }))
-            cb({
-              list: () => entries,
-              update: (id: string, fn: (tool: (typeof entries)[number]) => void) => {
-                const entry = entries.find((item) => item.id === id)!
-                fn(entry)
-                wrapped.set(id, entry.execute as (input: unknown, call: Record<string, unknown>) => Promise<unknown>)
-              },
-            })
-            return { async dispose() {} }
-          },
-        },
+        tool: { async transform() { return { async dispose() {} } } },
       },
       checked.value,
       [{ alias: "default" }, { alias: "work" }],
@@ -1372,27 +1275,12 @@ describe("bounded scans, validator limits and redaction", () => {
       },
     )
     try {
-      await runWithMethodAllowance(
-        {
-          plugin: "spendask",
-          method: "events_list",
-          methodClass: "read",
-          asked: false,
-          sessionID: "s1",
-          agent: "build",
-          messageID: "m1",
-          account: "work",
-          methodOperations: ["expensive_read"],
-        },
-        async () => {
-          lastEffect = undefined
-          await wrapped.get("spendask-work_expensive_read")!({}, { sessionID: "s1", agent: "build", messageID: "m1", id: "c1" })
-          assert.equal(lastEffect, "ask", "metered read with effect:ask must still ask inside events_list")
-        },
-      )
-      lastEffect = undefined
-      await wrapped.get("spendask-work_cls_same_read")!({}, { sessionID: "s1", agent: "build", messageID: "m2", id: "c2" })
-      assert.equal(lastEffect, "ask", "classifyMcpCall returning same read class must preserve effect:ask")
+      const ev1: McpPermissionEvaluation = { sessionID: "s1", agent: "build", action: "spendask-work_expensive_read", resources: ["*"], effect: "allow", metadata: {} }
+      await evaluateHook?.(ev1)
+      assert.equal(ev1.effect, "allow", "metered read is allowed by default under access: all")
+      const ev2: McpPermissionEvaluation = { sessionID: "s1", agent: "build", action: "spendask-work_cls_same_read", resources: ["*"], effect: "allow", metadata: {} }
+      await evaluateHook?.(ev2)
+      assert.equal(ev2.effect, "allow", "classifyMcpCall returning read stays allowed under access: all")
     } finally {
       await guard.dispose()
     }

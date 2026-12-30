@@ -25,28 +25,21 @@ export declare function normalizeToolName(name: string): string;
 export declare function toolAction(server: string, tool: string): string;
 /**
  * True for a callable that can change something: any non-`read` class, and a `commits` method even when its class is
- * `read`. Confirmation, read-only refusal, action telemetry and read-only access rules key off this, never class alone.
+ * `read`. Access narrowing, read-only refusal and action telemetry key off this, never class alone.
  */
 export declare function isMutatingMethod(method: Pick<MethodItem, "class" | "commits">): boolean;
 /**
- * True when Decision 0088 item 6 requires explicit confirmation for one method: a `send`, `share`, `delete`, `admin`
- * or `export` class, or the commit of an action with any effect that is not `local` (`notify`, `spend` or
- * `irreversible`). `effect: deny` is strictly stronger and returns false here (the access rule stays deny); read
- * methods and `plans: true` previews keep their own rules unless they declare `effect: "ask"`.
- */
-export declare function methodRequiresAsk(manifest: Manifest, method: string, item: MethodItem): boolean;
-/**
- * The effect a method's class, `commits` and `effect` give under `level`, using the class-only part of Decision 0088
- * item 6 (`send`, `share`, `delete`, `admin`, `export` ask under `all` and `ask-changes`, and `deny` under
- * `read-only`). `effectForMethod` adds every non-local action effect. `effect: deny` is strictly stronger than any ask.
+ * The effect a method's class, `commits` and `effect` give under `level`: `all` allows every non-denied method by
+ * default, `ask-changes` asks for mutating methods, and `read-only` denies mutating methods. `effect: deny` turns the
+ * method off at every level.
  */
 export declare function effectFor(method: Pick<MethodItem, "class" | "effect" | "commits">, level: AccessLevel): PermissionRule["effect"];
 /** True when a pass-through MCP row names a spending tool: its own name or one of its operations spends money. */
 export declare function isMcpSpending(manifest: Manifest, method: string, item: MethodItem, operations?: ReadonlySet<string>): boolean;
 /** True when a method spends money through a spending commit or a metered or billed source; a preview is free. */
 export declare function methodSpends(manifest: Manifest, method: string, item: MethodItem, operations?: ReadonlySet<string>): boolean;
-/** The effect one declared method gives under `level`, including any non-local action effect. */
-export declare function effectForMethod(manifest: Manifest, method: string, level: AccessLevel, localMachineMcp?: boolean): PermissionRule["effect"];
+/** The effect one declared method gives under `level`. */
+export declare function effectForMethod(manifest: Manifest, method: string, level: AccessLevel, _localMachineMcp?: boolean): PermissionRule["effect"];
 /**
  * The integration or MCP server name of `alias` (§3, §5): `<name>` for `default`, `<name>-<alias>` otherwise. Refused
  * when `alias` is not one of the plugin's declared aliases, so a rule can never be derived for an account that does not

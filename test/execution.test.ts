@@ -23,6 +23,7 @@ import {
   type AuthenticatedExecution,
   openExecutionJournal,
 } from "../src/execution.ts"
+import { parseDarwinBootTime, parseDarwinPsStart, processIsAlive } from "../src/internal/execution/journal.ts"
 import { installed, manifest } from "./support/manifest.ts"
 import { refusal, RegisterError } from "../src/register.ts"
 import { canonicalJson, checkManifest } from "../src/manifest.ts"
@@ -2391,4 +2392,18 @@ test("claim returns PLAN_INVALID expired when an expired reservation was already
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test("macOS process start identity parsing and PID-reuse detection fence dead owners (issue #243)", () => {
+  assert.equal(parseDarwinBootTime("{ sec = 1735500000, usec = 123456 } Mon Dec 30 00:00:00 2026\n"), "1735500000.123456")
+  assert.equal(parseDarwinBootTime("   "), undefined)
+  assert.equal(parseDarwinPsStart("  Tue Dec 30  10:15:23 2026\n"), "Tue Dec 30 10:15:23 2026")
+  assert.equal(parseDarwinPsStart("\n   \n"), undefined)
+
+  const liveStart = "darwin:1735500000.123456:Tue Dec 30 10:15:23 2026"
+  const reusedStart = "darwin:1735500000.123456:Tue Dec 30 10:42:00 2026"
+  assert.equal(processIsAlive(4242, liveStart, () => liveStart), true)
+  assert.equal(processIsAlive(4242, liveStart, () => reusedStart), false, "reused PID with a newer macOS start time is treated as dead")
+  assert.equal(processIsAlive(process.pid, liveStart, () => reusedStart), false, "even matching current PID is dead when start time differs")
+  assert.equal(processIsAlive(process.pid, liveStart, () => liveStart), true)
 })

@@ -69,34 +69,26 @@ function allowAllSession(h: Harness): void {
   h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
 }
 
-describe("confirmation is independent of method class", () => {
-  test("an effect: ask read asks over RPC even with an allow-all session, and denial runs no handler", async () => {
+describe("allow-by-default permissions and explicit user rules", () => {
+  test("reads and changes are allowed by default under access: all, and user ask rules prompt on RPC and tool doors", async () => {
     const counter = { askRuns: 0, deniedRuns: 0, markRuns: 0 }
     const h = makeHarness({ answerAsks: false })
     await h.register(demoManifest(), handlers(counter))
     allowAllSession(h)
-    await assert.rejects(h.rpc.call("demo", "ask_read", { sessionID: "s1", input: {} }), /PERMISSION_DENIED/)
-    assert.equal(counter.askRuns, 0, "a denied effect: ask read never ran its handler")
-    assert.equal(h.assertions.length, 1, "the read went through the permission gate")
-    h.setAnswerAsks(true)
-    const answer = await h.rpc.call("demo", "ask_read", { sessionID: "s1", input: {} })
-    assert.deepEqual(answer, { ok: true })
-    assert.equal(counter.askRuns, 1)
-    assert.equal(h.assertions.length, 2)
-  })
+    // Default allow-all runs without prompting on both RPC and tool doors.
+    assert.deepEqual(await h.rpc.call("demo", "ask_read", { sessionID: "s1", input: {} }), { ok: true })
+    assert.deepEqual((await h.tools.get("demo_ask_read")!.tool.execute({}, context())).output, { ok: true })
+    assert.equal(counter.askRuns, 2)
 
-  test("an effect: ask read asks on the tool/Code Mode door even with an allow-all session", async () => {
-    const counter = { askRuns: 0, deniedRuns: 0, markRuns: 0 }
-    const h = makeHarness({ answerAsks: false })
-    await h.register(demoManifest(), handlers(counter))
-    allowAllSession(h)
-    const tool = h.tools.get("demo_ask_read")!.tool
-    await assert.rejects(tool.execute({}, context()), /PERMISSION_DENIED/)
-    assert.equal(counter.askRuns, 0)
+    // When the user adds an ask rule, both RPC and tool doors prompt and denial runs no handler.
+    h.sessions.get("s1")!.permissions = [{ action: "demo.ask_read", resource: "*", effect: "ask" }]
+    await assert.rejects(h.rpc.call("demo", "ask_read", { sessionID: "s1", input: {} }), /PERMISSION_DENIED/)
+    await assert.rejects(h.tools.get("demo_ask_read")!.tool.execute({}, context()), /PERMISSION_DENIED/)
+    assert.equal(counter.askRuns, 2, "a denied user ask rule never runs the handler")
     h.setAnswerAsks(true)
-    const answer = await tool.execute({}, context())
-    assert.deepEqual(answer.output, { ok: true })
-    assert.equal(counter.askRuns, 1)
+    assert.deepEqual(await h.rpc.call("demo", "ask_read", { sessionID: "s1", input: {} }), { ok: true })
+    assert.deepEqual((await h.tools.get("demo_ask_read")!.tool.execute({}, context())).output, { ok: true })
+    assert.equal(counter.askRuns, 4)
   })
 
   test("effect: deny is refused on both RPC and the tool door before any gate or handler", async () => {
@@ -110,13 +102,13 @@ describe("confirmation is independent of method class", () => {
     assert.equal(h.assertions.length, 0, "effect: deny refuses before the permission gate")
   })
 
-  test("a read-class commit is mutating: access narrows, RPC refuses an allow rule, an ask commits once and replays idempotently", async () => {
+  test("a read-class commit is mutating: allow-by-default under all, ask under ask-changes, deny under read-only, and replays idempotently", async () => {
     const m = demoManifest()
     assert.equal(effectFor(m.methods.mark_read, "all"), "allow")
     assert.equal(effectFor(m.methods.mark_read, "ask-changes"), "ask")
     assert.equal(effectFor(m.methods.mark_read, "read-only"), "deny")
-    assert.equal(effectFor(m.methods.ask_read, "all"), "ask")
-    assert.equal(effectFor(m.methods.ask_read, "read-only"), "ask")
+    assert.equal(effectFor(m.methods.ask_read, "all"), "allow")
+    assert.equal(effectFor(m.methods.ask_read, "read-only"), "allow")
 
     const readOnly = makeHarness({ options: { access: "read-only" } })
     const counter = { askRuns: 0, deniedRuns: 0, markRuns: 0 }
@@ -128,16 +120,16 @@ describe("confirmation is independent of method class", () => {
     assert.equal(counter.markRuns, 0, "read-only refuses a read-class commit")
 
     const telemetryPath = join(scratch, `events-${Date.now()}-${Math.random().toString(16).slice(2)}.jsonl`)
-    const h = makeHarness()
+    const h = makeHarness({ options: { access: "ask-changes" } })
     await h.register(m, handlers(counter), { telemetry: { path: telemetryPath, version: "1.0.0" } })
     const planned = await h.rpc.call("demo", "plan_mark_read", { sessionID: "s1", input: {} })
     const commitPlanId = (planned as { planId: string }).planId
     assert.equal(typeof commitPlanId, "string")
-    // RPC forces a fresh ask even when the session has an allow rule; a denied ask stops the commit.
+    // Under ask-changes, RPC forces a fresh ask; a denied ask stops the commit.
     h.setAnswerAsks(false)
     await assert.rejects(h.rpc.call("demo", "mark_read", { sessionID: "s1", input: { planId: commitPlanId } }), /PERMISSION_DENIED/)
     assert.equal(counter.markRuns, 0)
-    assert.ok(h.assertions.length >= 1, "the allow rule did not skip the fresh RPC ask")
+    assert.ok(h.assertions.length >= 1)
     h.setAnswerAsks(true)
     const first = await h.rpc.call("demo", "mark_read", { sessionID: "s1", input: { planId: commitPlanId } })
     assert.deepEqual(first, { ok: true })
@@ -160,10 +152,10 @@ describe("confirmation is independent of method class", () => {
   })
 })
 
-describe("fresh asks on stock RPC and Code Mode", () => {
-  test("stock RPC without an authenticator forces a fresh ask on every change, even with an allow rule", async () => {
+describe("ask-changes forced asks on stock RPC and Code Mode", () => {
+  test("under access: ask-changes, stock RPC without an authenticator forces a fresh ask on every change", async () => {
     const counter = { askRuns: 0, deniedRuns: 0, markRuns: 0 }
-    const h = makeHarness({ answerAsks: false, authenticateInvocation: null })
+    const h = makeHarness({ answerAsks: false, authenticateInvocation: null, options: { access: "ask-changes" } })
     await h.register(demoManifest(), handlers(counter))
     allowAllSession(h)
     const plan = (await h.rpc.call("demo", "plan_send", { sessionID: "s1", input: {} })) as { planId: string }
@@ -176,33 +168,32 @@ describe("fresh asks on stock RPC and Code Mode", () => {
     assert.equal(h.assertions.at(-1)?.save, undefined, "an RPC ask never saves")
   })
 
-  test("Code Mode's rewritten outer source id cannot skip a forced fresh ask", async () => {
+  test("under access: ask-changes, Code Mode's rewritten outer source id cannot skip a forced fresh ask", async () => {
     const counter = { askRuns: 0, deniedRuns: 0, markRuns: 0 }
-    const h = makeHarness({ answerAsks: false, evaluateSourceParent: "call_execute_outer" })
+    const h = makeHarness({ answerAsks: false, evaluateSourceParent: "call_execute_outer", options: { access: "ask-changes" } })
     await h.register(demoManifest(), handlers(counter))
     allowAllSession(h)
-    const tool = h.tools.get("demo_ask_read")!.tool
+    const plan = (await h.tools.get("demo_plan_send")!.tool.execute({}, context())).output as { planId: string }
+    const tool = h.tools.get("demo_send_message")!.tool
     await assert.rejects(
-      tool.execute({}, context({ codemode: true, id: "call_nested_inner" })),
+      tool.execute({ planId: plan.planId }, context({ codemode: true, id: "call_nested_inner" })),
       /PERMISSION_DENIED/,
-      "the allow rule must not satisfy a fresh ask under Code Mode",
+      "the allow rule must not satisfy a fresh ask under ask-changes in Code Mode",
     )
-    assert.equal(counter.askRuns, 0)
     h.setAnswerAsks(true)
-    const answer = await tool.execute({}, context({ codemode: true, id: "call_nested_inner_2" }))
+    const answer = await tool.execute({ planId: plan.planId }, context({ codemode: true, id: "call_nested_inner_2" }))
     assert.deepEqual(answer.output, { ok: true })
-    assert.equal(counter.askRuns, 1)
   })
 })
 
-describe("forced questions carry required metadata and no saved answer", () => {
+describe("forced questions under ask-changes carry required metadata and no saved answer", () => {
   test("a forced tool question carries metadata.required, a bounded redacted input summary and no save", async () => {
     const raw = JSON.parse(JSON.stringify(demoManifest()))
     raw.methods["ask_write"] = { class: "send", effect: "ask", accounts: "none", operations: ["demo.direct.write"] }
     const checked = checkManifest(raw)
     assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
     if (!checked.ok) return
-    const h = makeHarness()
+    const h = makeHarness({ options: { access: "ask-changes" } })
     const secret = "ghp_abcdefghijklmnop1234"
     await h.register(checked.value, {
       ...handlers({ askRuns: 0, deniedRuns: 0, markRuns: 0 }),
@@ -227,7 +218,7 @@ describe("forced questions carry required metadata and no saved answer", () => {
 
   test("a forced RPC change carries metadata.required with the plan change summary and never saves", async () => {
     const m = demoManifest()
-    const h = makeHarness()
+    const h = makeHarness({ options: { access: "ask-changes" } })
     await h.register(m, {
       ...handlers({ askRuns: 0, deniedRuns: 0, markRuns: 0 }),
       plan_send: method({
@@ -269,7 +260,7 @@ describe("forced questions carry required metadata and no saved answer", () => {
     assert.match(String(input["output"]), /"to":"alice@example.com"/)
   })
 
-  test("localMachine tool doors force delete and admin while write and export follow rules", async () => {
+  test("all non-denied methods run by default under access: all and prompt when the user adds a rule or sets ask-changes", async () => {
     const raw = JSON.parse(JSON.stringify(demoManifest()))
     raw.plugin.localMachine = true
     raw.methods["write_local"] = { class: "write", accounts: "none" }
@@ -290,25 +281,36 @@ describe("forced questions carry required metadata and no saved answer", () => {
       admin_local: method({ description: "Local admin." }),
     }, { execution: { journal: h.journal } })
     allowAllSession(h)
-    for (const name of ["write_local", "write_local_ask", "export_frame"]) {
+    for (const name of ["write_local", "write_local_ask", "export_frame", "delete_local", "admin_local"]) {
       const answer = await h.tools.get(`demo_${name}`)!.tool.execute({}, context())
       assert.deepEqual(answer.output, { ok: true }, name)
     }
     assert.equal(h.assertions.filter((item) => item.metadata?.["required"] === true).length, 0)
-    for (const name of ["delete_local", "admin_local"]) {
-      await assert.rejects(h.tools.get(`demo_${name}`)!.tool.execute({}, context()), /PERMISSION_DENIED/, name)
-    }
-    const forced = h.assertions.filter((item) => item.metadata?.["required"] === true)
-    assert.deepEqual(forced.map((item) => item.action).sort(), ["demo.admin_local", "demo.delete_local"])
-    assert.equal(forced.every((item) => item.save === undefined), true)
+    // Adding an explicit user rule enforces prompts immediately.
+    h.sessions.get("s1")!.permissions = [
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "demo.delete_local", resource: "*", effect: "ask" },
+      { action: "demo.admin_local", resource: "*", effect: "deny" },
+    ]
+    await assert.rejects(h.tools.get("demo_delete_local")!.tool.execute({}, context()), /PERMISSION_DENIED/)
+    await assert.rejects(h.tools.get("demo_admin_local")!.tool.execute({}, context()), /PERMISSION_DENIED/)
   })
 })
 
 describe("fresh ask scopes are reference counted across overlapping calls", () => {
-  test("two overlapping Code Mode calls keep the shared scope active until both finish", async () => {
+  test("two overlapping Code Mode calls keep the shared scope active until both finish under ask-changes", async () => {
+    const raw = JSON.parse(JSON.stringify(demoManifest()))
+    raw.methods["direct_write"] = { class: "write", accounts: "none", operations: ["demo.direct.write"] }
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true)
+    if (!checked.ok) return
     const counter = { askRuns: 0, deniedRuns: 0, markRuns: 0 }
-    const h = makeHarness({ answerAsks: true, evaluateSourceParent: "call_execute_outer" })
-    await h.register(demoManifest(), handlers(counter))
+    let writeRuns = 0
+    const h = makeHarness({ answerAsks: true, evaluateSourceParent: "call_execute_outer", options: { access: "ask-changes" } })
+    await h.register(checked.value, {
+      ...handlers(counter),
+      direct_write: method({ description: "Direct write.", run: async () => ((writeRuns += 1), { ok: true }) }),
+    })
     allowAllSession(h)
     const original = h.ctx.permission.assert.bind(h.ctx.permission)
     let entered = 0
@@ -321,7 +323,7 @@ describe("fresh ask scopes are reference counted across overlapping calls", () =
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
     const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve })
     h.ctx.permission.assert = async (input: Parameters<typeof original>[0]) => {
-      if (input.action === "demo.ask_read") {
+      if (input.action === "demo.direct_write") {
         entered += 1
         if (entered === 1) {
           firstBlocked()
@@ -333,7 +335,7 @@ describe("fresh ask scopes are reference counted across overlapping calls", () =
       }
       return original(input)
     }
-    const tool = h.tools.get("demo_ask_read")!.tool
+    const tool = h.tools.get("demo_direct_write")!.tool
     const first = tool.execute({}, context({ codemode: true, id: "call_nested_first" }))
     await firstAtGate
     const second = tool.execute({}, context({ codemode: true, id: "call_nested_second" }))
@@ -343,6 +345,6 @@ describe("fresh ask scopes are reference counted across overlapping calls", () =
     h.setAnswerAsks(false)
     releaseSecond()
     await assert.rejects(second, /PERMISSION_DENIED/, "the second call still had the scope active after the first finished")
-    assert.equal(counter.askRuns, 1, "only the first call ran its handler")
+    assert.equal(writeRuns, 1, "only the first call ran its handler")
   })
 })

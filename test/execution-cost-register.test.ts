@@ -269,8 +269,8 @@ describe("the register door enforces spending costs with authenticated host cont
     }
   })
 
-  test("unhosted spend preview, forced-question commit and complete accept an unknown unit price", async () => {
-    const h = makeHarness({ hostExecution: null, authenticateInvocation: null })
+  test("unhosted spend preview, commit and complete accept an unknown unit price and pass cost summary to permission metadata", async () => {
+    const h = makeHarness({ hostExecution: null, authenticateInvocation: null, options: { access: "ask-changes" } })
     let previews = 0
     let dispatches = 0
     const cost = { kind: "unknown", unit: "credits", limit: 10, estimate: 2 }

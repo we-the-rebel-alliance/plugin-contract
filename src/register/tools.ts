@@ -7,8 +7,7 @@ import { declined, inputProblemOf, permissionRefusal, RegisterError } from "./er
 import type { MethodEntry } from "./handlers.ts"
 import { execute, freshAskScopeKey, holdFreshAskScope, prepareCall, recordCallOutcome, releaseFreshAskScope, resolveHostPrincipal, toolCall, type BusReader, type CallEnvironment, type HostToolEntry } from "./invoke.ts"
 import { rulesOf, type RpcContext } from "./rpc.ts"
-import { isMutatingMethod, methodAction, methodRequiresAsk } from "../access.ts"
-import { methodSpends } from "../access/rules.ts"
+import { isMutatingMethod, methodAction } from "../access.ts"
 import { applyHostPrincipal, resolveCallTrace } from "./telemetry.ts"
 
 /** The tool context an executor receives, as much of OpenCode's `ToolContext` as this module uses. */
@@ -155,16 +154,7 @@ export function toolRegistrations(environment: CallEnvironment, context: ToolCon
         } catch {
           // The gate remains the authority; the event names the rule path only when it can be read.
         }
-        const sourceIsMetered = environment.manifest.sources.some((source) => source.method === entry.name && (source.cost.class === "metered" || source.cost.class === "billed"))
-        const spending = methodSpends(environment.manifest, entry.name, entry.item) || (entry.item.class === "read" && entry.item.commits === undefined && sourceIsMetered)
-        const isMcp = entry.name.startsWith("mcp:")
-        const strictForced = environment.localMachine
-          ? entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin"
-          : entry.item.class === "send" || entry.item.class === "share" || entry.item.class === "delete" || entry.item.class === "admin" || entry.item.class === "export"
-        const explicitAskForced = !environment.localMachine && entry.item.effect === "ask" && (entry.item.class !== "write" || !isMcp)
-        const declaredAskForced = !environment.localMachine && !isMcp && methodRequiresAsk(environment.manifest, entry.name, entry.item)
-        const accessForced = environment.access.level === "ask-changes" && mutatingEntry
-        const forceFreshAsk = accessForced || strictForced || spending || explicitAskForced || declaredAskForced
+        const forceFreshAsk = environment.access.level === "ask-changes" && mutatingEntry
         const freshKey = freshAskScopeKey(callContext.sessionID, methodAction(environment.name, entry.name), resourcesFor(entry, prepared.account))
         if (forceFreshAsk) {
           environment.freshAsks.add(callContext.id)

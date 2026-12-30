@@ -1,7 +1,7 @@
-/** The exact beta tag line: `beta-v0.0.N`, with no leading zero in N except `0` itself. */
-export declare const BETA_TAG_PATTERN: RegExp;
-/** The exact beta package version line: `0.0.N-beta`, with the same N rule as the tag. */
-export declare const BETA_VERSION_PATTERN: RegExp;
+/** The exact plain release tag line: `vX.Y.Z`, with no leading zeros and no prerelease suffix. */
+export declare const RELEASE_TAG_PATTERN: RegExp;
+/** The exact plain package version line: `X.Y.Z`, with no leading zeros and no prerelease suffix. */
+export declare const RELEASE_VERSION_PATTERN: RegExp;
 /** A full Git commit OID: 40 lowercase hexadecimal digits. */
 export declare const COMMIT_OID_PATTERN: RegExp;
 /** A bare SHA-256 digest: 64 lowercase hexadecimal digits. */
@@ -17,10 +17,12 @@ export type ReleaseProfile = (typeof RELEASE_PROFILES)[number];
 /** The file roles a release manifest may declare. */
 export declare const FILE_ROLES: readonly ["payload", "schema", "vectors", "acceptance", "rejection", "tarball", "module", "conformance", "coverage", "evaluation", "native", "provenance", "sbom", "binary", "installer", "signature", "package", "compatibility", "generator"];
 export type FileRole = (typeof FILE_ROLES)[number];
-/** One beta release, in both spellings, with its canonical decimal patch digits. */
-export interface BetaRelease {
+/** One plain release, in both spellings, with its canonical decimal major, minor and patch digits. */
+export interface ReleaseVersion {
     readonly tag: string;
     readonly version: string;
+    readonly major: string;
+    readonly minor: string;
     readonly patch: string;
 }
 /** One released file by safe bare name, byte length and lowercase SHA-256 hex digest. */
@@ -42,7 +44,7 @@ export interface ReleaseManifest {
     readonly version: string;
     readonly commit: string;
     readonly profile: ReleaseProfile;
-    readonly channel: "beta";
+    readonly channel: "release";
     readonly workflow: {
         readonly repository: string;
         readonly path: string;
@@ -131,7 +133,7 @@ export interface SealedBundle {
     readonly version: string;
     readonly commit: string;
     readonly profile: ReleaseProfile;
-    readonly channel: "beta";
+    readonly channel: "release";
     readonly workflow: {
         readonly repository: string;
         readonly path: string;
@@ -163,8 +165,8 @@ export interface PublicationReceipt {
         readonly id: number;
         readonly tag: string;
         readonly draft: false;
-        readonly prerelease: true;
-        readonly latest: false;
+        readonly prerelease: false;
+        readonly latest: boolean;
     };
     readonly manifest_sha256: string;
     readonly bundle_digest: string;
@@ -205,24 +207,24 @@ export interface ReleaseValidationOptions {
     readonly asOf?: string | undefined;
     readonly bundle?: unknown;
 }
-/** Read a beta tag, or undefined for any other string. */
-export declare function parseBetaTag(value: unknown): BetaRelease | undefined;
-/** Read a beta package version, or undefined for any other string. */
-export declare function parseBetaVersion(value: unknown): BetaRelease | undefined;
-/** Whether a value is an exact beta tag. */
-export declare function isBetaTag(value: unknown): value is string;
-/** Whether a value is an exact beta package version. */
-export declare function isBetaVersion(value: unknown): value is string;
-/** The exact tag for a beta package version. Throws for an invalid version. */
-export declare function betaTagOf(version: string): string;
-/** The exact version for a beta tag. Throws for an invalid tag. */
-export declare function betaVersionOf(tag: string): string;
+/** Read a plain release tag (`vX.Y.Z`), or undefined for any other string. */
+export declare function parseReleaseTag(value: unknown): ReleaseVersion | undefined;
+/** Read a plain release package version (`X.Y.Z`), or undefined for any other string. */
+export declare function parseReleaseVersion(value: unknown): ReleaseVersion | undefined;
+/** Whether a value is an exact plain release tag (`vX.Y.Z`). */
+export declare function isReleaseTag(value: unknown): value is string;
+/** Whether a value is an exact plain release package version (`X.Y.Z`). */
+export declare function isReleaseVersion(value: unknown): value is string;
+/** The exact tag (`vX.Y.Z`) for a plain package version (`X.Y.Z`). Throws for an invalid version. */
+export declare function releaseTagOf(version: string): string;
+/** The exact version (`X.Y.Z`) for a plain release tag (`vX.Y.Z`). Throws for an invalid tag. */
+export declare function releaseVersionOf(tag: string): string;
 /** The canonical decimal patch digits of either spelling. Throws for an invalid value. */
-export declare function betaPatchOf(value: string): string;
-/** Numeric comparison of two beta tags: negative, zero or positive. Throws for a malformed tag. */
-export declare function compareBetaTags(left: string, right: string): number;
-/** Every problem with a tag and version pair, with the canonical grammar wording; none for the same exact patch. */
-export declare function checkBetaPair(tag: unknown, version: unknown): string[];
+export declare function releasePatchOf(value: string): string;
+/** Numeric comparison of two plain release tags: negative, zero or positive. Throws for a malformed tag. */
+export declare function compareReleaseTags(left: string, right: string): number;
+/** Every problem with a tag and version pair, with the canonical grammar wording; none when `tag === "v" + version`. */
+export declare function checkReleasePair(tag: unknown, version: unknown): string[];
 /** Whether a value is a safe canonical release file or target name. */
 export declare function isSafeReleaseName(value: unknown): value is string;
 /** The bare lowercase SHA-256 hex digest of bytes or UTF-8 text. */

@@ -10,10 +10,11 @@
  *   ask-changes allow    ask
  *   read-only   allow    deny
  *
- * A method's `effect` may only narrow the table: `ask` asks where the table allows, `deny` turns it off. It can never
- * widen: there is no `allow`. The rules are inserted after each agent's base allow, in an order OpenCode's last-match
- * wins can read: a wildcard rule (`mcp:*`) comes before a specific one (`mcp:send_message`), so the specific method
- * always decides.
+ * Permissions are allowed by default (`access: "all"`), and the person adds OpenCode permission rules (or sets
+ * `options.access` to `"ask-changes"` or `"read-only"`) only when they want prompts or denials. A manifest `effect` of
+ * `"deny"` turns a method off at every level. The rules are inserted after each agent's base allow, in an order
+ * OpenCode's last-match wins can read: a wildcard rule (`mcp:*`) comes before a specific one (`mcp:send_message`), so
+ * the specific method always decides.
  */
 import { DEFAULT_ALIAS, isAlias } from "../accounts/alias.ts"
 import type { Checked } from "../internal/checked.ts"
@@ -65,40 +66,20 @@ export function toolAction(server: string, tool: string): string {
 
 /**
  * True for a callable that can change something: any non-`read` class, and a `commits` method even when its class is
- * `read`. Confirmation, read-only refusal, action telemetry and read-only access rules key off this, never class alone.
+ * `read`. Access narrowing, read-only refusal and action telemetry key off this, never class alone.
  */
 export function isMutatingMethod(method: Pick<MethodItem, "class" | "commits">): boolean {
   return method.class !== "read" || method.commits !== undefined
 }
 
-/** Classes whose operations Decision 0088 item 6 puts in the confirmed set by class alone. */
-const ASK_CLASSES = new Set<MethodItem["class"]>(["send", "share", "delete", "admin", "export"])
-
 /**
- * True when Decision 0088 item 6 requires explicit confirmation for one method: a `send`, `share`, `delete`, `admin`
- * or `export` class, or the commit of an action with any effect that is not `local` (`notify`, `spend` or
- * `irreversible`). `effect: deny` is strictly stronger and returns false here (the access rule stays deny); read
- * methods and `plans: true` previews keep their own rules unless they declare `effect: "ask"`.
- */
-export function methodRequiresAsk(manifest: Manifest, method: string, item: MethodItem): boolean {
-  if (item.effect === "deny") return false
-  if (ASK_CLASSES.has(item.class)) return true
-  return manifest.actions.some((action) => action.commit === method && action.effects.some((effect) => effect !== "local"))
-}
-
-function effectForItem(method: Pick<MethodItem, "class" | "effect" | "commits">, level: AccessLevel, requireAsk: boolean): PermissionRule["effect"] {
-  if (method.effect === "deny") return "deny"
-  const base: PermissionRule["effect"] = isMutatingMethod(method) ? (level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny") : "allow"
-  return (method.effect === "ask" || requireAsk) && base === "allow" ? "ask" : base
-}
-
-/**
- * The effect a method's class, `commits` and `effect` give under `level`, using the class-only part of Decision 0088
- * item 6 (`send`, `share`, `delete`, `admin`, `export` ask under `all` and `ask-changes`, and `deny` under
- * `read-only`). `effectForMethod` adds every non-local action effect. `effect: deny` is strictly stronger than any ask.
+ * The effect a method's class, `commits` and `effect` give under `level`: `all` allows every non-denied method by
+ * default, `ask-changes` asks for mutating methods, and `read-only` denies mutating methods. `effect: deny` turns the
+ * method off at every level.
  */
 export function effectFor(method: Pick<MethodItem, "class" | "effect" | "commits">, level: AccessLevel): PermissionRule["effect"] {
-  return effectForItem(method, level, ASK_CLASSES.has(method.class))
+  if (method.effect === "deny") return "deny"
+  return isMutatingMethod(method) ? (level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny") : "allow"
 }
 
 /** The operations of spending action commits and metered or billed sources, by bare tool name. */
@@ -131,19 +112,11 @@ export function methodSpends(manifest: Manifest, method: string, item: MethodIte
   return isMcpMethod(method) && isMcpSpending(manifest, method, item, operations)
 }
 
-/** The effect one declared method gives under `level`, including any non-local action effect. */
-export function effectForMethod(manifest: Manifest, method: string, level: AccessLevel, localMachineMcp: boolean = manifest.plugin.localMachine === true): PermissionRule["effect"] {
+/** The effect one declared method gives under `level`. */
+export function effectForMethod(manifest: Manifest, method: string, level: AccessLevel, _localMachineMcp: boolean = manifest.plugin.localMachine === true): PermissionRule["effect"] {
   const item = manifest.methods[method]
   if (item === undefined) return "deny"
-  if (item.effect === "deny") return "deny"
-  if (localMachineMcp) {
-    // Explicit local-machine opt-in: ordinary local work and export follow the person's rules; send, share, delete,
-    // admin and spending tools narrow the generated rule (and the forced-question guard applies the same set).
-    const forced = item.class === "send" || item.class === "share" || item.class === "delete" || item.class === "admin" || methodSpends(manifest, method, item)
-    const base: PermissionRule["effect"] = isMutatingMethod(item) ? (level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny") : "allow"
-    return forced && base === "allow" ? "ask" : base
-  }
-  return effectForItem(item, level, methodRequiresAsk(manifest, method, item))
+  return effectFor(item, level)
 }
 
 /**

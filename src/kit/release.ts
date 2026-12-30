@@ -1,14 +1,13 @@
 /**
- * `plugin-kit release <version>`: the guards and the local beta tag; the trusted release gate owns publication.
+ * `plugin-kit release <version>`: the guards and the local release tag (`vX.Y.Z`, Decision 0092).
  *
  * A release is prepared in its pull request: the version in `package.json`, the lockfile and the changelog section.
- * This command checks that preparation, refuses anything but the exact beta line `0.0.N-beta`, refuses a tree that is
- * not `master`, not clean and not level with `origin/master`, and then creates the annotated tag `beta-v0.0.N`
- * locally. It never writes a release file, never pushes and never publishes: the tag is the owner's to push, and no
- * beta tag-triggered workflow builds or publishes from this repository (plugin standard §9).
+ * This command checks that preparation, accepts only plain `X.Y.Z` versions (no prerelease or `-beta` suffix), refuses
+ * a tree that is not `master`, not clean and not level with `origin/master`, and then creates the annotated tag
+ * `vX.Y.Z` locally. It never writes a release file, never pushes and never publishes: the tag is the owner's to push.
  */
 import { join } from "node:path"
-import { betaTagOf, isBetaVersion } from "../release.ts"
+import { isReleaseVersion as isPlainReleaseVersion, releaseTagOf } from "../release.ts"
 import { checkPlugin } from "./check.ts"
 import { readText } from "./files.ts"
 import { readPlugin } from "./plugin.ts"
@@ -16,17 +15,17 @@ import { printFinding } from "./output.ts"
 import type { CommandContext, Finding } from "./types.ts"
 import { hasError, KitError, sortFindings } from "./types.ts"
 
-/** A beta version as its exact tag: `0.0.0-beta` becomes `beta-v0.0.0`. */
+/** A plain release version as its exact tag: `0.0.1` becomes `v0.0.1`. */
 export function tagOf(version: string): string {
-  if (!isBetaVersion(version)) {
-    throw new KitError("KIT_VERSION", `"${version}" is not a beta release version`, "pass 0.0.N-beta, such as 0.0.0-beta or 0.0.1-beta; its tag is beta-v0.0.N")
+  if (!isPlainReleaseVersion(version)) {
+    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass a plain version X.Y.Z such as 0.0.1 or 0.0.12 (no -beta suffix); its tag is vX.Y.Z")
   }
-  return betaTagOf(version)
+  return releaseTagOf(version)
 }
 
-/** Whether a version is one this contract releases: the exact beta line `0.0.N-beta`. */
+/** Whether a version is one this contract releases: plain `X.Y.Z` with no prerelease suffix. */
 export function isReleaseVersion(version: string): boolean {
-  return isBetaVersion(version)
+  return isPlainReleaseVersion(version)
 }
 
 /** The changelog section a release needs, with or without the link brackets. */
@@ -103,7 +102,7 @@ async function guard(context: CommandContext): Promise<void> {
 /** `plugin-kit release <version>`: checks, guards, then one annotated local tag. */
 export async function runRelease(context: CommandContext, version: string, options: { readonly dryRun: boolean }): Promise<number> {
   if (!isReleaseVersion(version)) {
-    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass 0.0.N-beta, such as 0.0.0-beta or 0.0.1-beta; the contract releases only beta-v0.0.N")
+    throw new KitError("KIT_VERSION", `"${version}" is not a release version`, "pass a plain version X.Y.Z such as 0.0.1 or 0.0.12 (no -beta suffix); its tag is vX.Y.Z")
   }
   // Read the package before the check: a package with no capabilities is not a plugin, so no gate applies to it.
   const plugin = readPlugin(context.dir)
@@ -128,7 +127,7 @@ export async function runRelease(context: CommandContext, version: string, optio
   const tag = tagOf(version)
   const existing = await context.git(["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`], context.dir)
   if (existing.code === 0) {
-    throw new KitError("KIT_RELEASE.tag", `tag ${tag} already exists`, "Choose the next beta patch; a beta tag is never moved or reused.")
+    throw new KitError("KIT_RELEASE.tag", `tag ${tag} already exists`, "Choose the next patch number; a release tag is never moved or reused.")
   }
   if (options.dryRun) {
     const answer = { command: "release", ok: true, version, tag, dryRun: true, findings }
@@ -142,7 +141,7 @@ export async function runRelease(context: CommandContext, version: string, optio
   if (context.json) context.io.stdout(`${JSON.stringify(answer, null, 2)}\n`)
   else {
     for (const finding of sortFindings(findings)) printFinding(context, finding)
-    context.io.stdout(`release: ${tag} cut locally; push the tag yourself, while publication stays with the trusted release gate\n`)
+    context.io.stdout(`release: ${tag} cut locally; push the tag yourself, while CI publishes the Release\n`)
   }
   return 0
 }

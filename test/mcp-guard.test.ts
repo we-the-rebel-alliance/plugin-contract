@@ -65,13 +65,40 @@ const mcpTool = (name: string, runs?: Map<string, number>, over: Partial<MockMcp
   }
 }
 
-describe("the shared MCP guard: forced questions on non-action tools", () => {
-  test("a direct delete asks once with required metadata and no save; no blocks it and yes runs it once", async () => {
+describe("the shared MCP guard: allow-by-default under access: all and forced questions under access: ask-changes", () => {
+  test("under default access: all, non-denied tools run without prompting while user ask and deny rules are honored", async () => {
     const m = value((v) => {
       v.methods["mcp:delete_item"] = { class: "delete", accounts: "none", effect: "ask" }
     })
     const runs = new Map<string, number>()
     const h = makeHarness({ mcpTools: [mcpTool("delete_item", runs)], answerAsks: false })
+    await h.register(m, handlers)
+    const tool = h.tools.get("demo_delete_item")!.tool
+    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    assert.deepEqual((await tool.execute({ title: "delete one" }, context())).output, { ok: true })
+    assert.equal(runs.get("delete_item"), 1, "allowed by default under access: all")
+    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 0)
+
+    // User-added ask rule prompts; denial stops it and approval runs it.
+    h.sessions.get("s1")!.permissions = [{ action: "demo_delete_item", resource: "*", effect: "ask" }]
+    await assert.rejects(tool.execute({ title: "delete two" }, context()), /Permission denied/)
+    assert.equal(runs.get("delete_item"), 1)
+    h.setAnswerAsks(true)
+    assert.deepEqual((await tool.execute({ title: "delete two" }, context())).output, { ok: true })
+    assert.equal(runs.get("delete_item"), 2)
+
+    // User-added deny rule blocks it.
+    h.sessions.get("s1")!.permissions = [{ action: "demo_delete_item", resource: "*", effect: "deny" }]
+    await assert.rejects(tool.execute({ title: "delete three" }, context()), /Permission denied/)
+    assert.equal(runs.get("delete_item"), 2)
+  })
+
+  test("under access: ask-changes, a direct delete asks once with required metadata and no save; no blocks it and yes runs it once", async () => {
+    const m = value((v) => {
+      v.methods["mcp:delete_item"] = { class: "delete", accounts: "none", effect: "ask" }
+    })
+    const runs = new Map<string, number>()
+    const h = makeHarness({ mcpTools: [mcpTool("delete_item", runs)], answerAsks: false, options: { access: "ask-changes" } })
     await h.register(m, handlers)
     const tool = h.tools.get("demo_delete_item")!.tool
     const secret = "ghp_abcdefghijklmnop1234"
@@ -96,12 +123,12 @@ describe("the shared MCP guard: forced questions on non-action tools", () => {
     assert.equal(yesForced.at(-1)?.save, undefined)
   })
 
-  test("two concurrent Code Mode calls each ask their own question; rejecting one blocks only it and yes runs every approved call", async () => {
+  test("under access: ask-changes, two concurrent Code Mode calls each ask their own question; rejecting one blocks only it and yes runs every approved call", async () => {
     const m = value((v) => {
       v.methods["mcp:delete_item"] = { class: "delete", accounts: "none" }
     })
     const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("delete_item", runs)], holdAsks: true })
+    const h = makeHarness({ mcpTools: [mcpTool("delete_item", runs)], holdAsks: true, options: { access: "ask-changes" } })
     await h.register(m, handlers)
     const tool = h.tools.get("demo_delete_item")!.tool
     const waitPending = async (count: number) => {
@@ -144,7 +171,7 @@ describe("the shared MCP guard: forced questions on non-action tools", () => {
     assert.deepEqual((await single).output, { ok: true })
   })
 
-  test("Code Mode's rewritten nested source id still forces each question and each fresh approved call runs", async () => {
+  test("under access: ask-changes, Code Mode's rewritten nested source id still forces each question and each fresh approved call runs", async () => {
     const m = value((v) => {
       v.methods["mcp:delete_item"] = { class: "delete", accounts: "none" }
     })
@@ -152,6 +179,7 @@ describe("the shared MCP guard: forced questions on non-action tools", () => {
     const h = makeHarness({
       mcpTools: [mcpTool("delete_item", runs)],
       holdAsks: true,
+      options: { access: "ask-changes" },
       evaluateSourceParents: { call_nested_one: "call_execute_outer", call_nested_two: "call_execute_outer" },
     })
     await h.register(m, handlers)
@@ -167,11 +195,11 @@ describe("the shared MCP guard: forced questions on non-action tools", () => {
     assert.equal(runs.get("delete_item"), 2, "each fresh approved call id is not rewritten, so each inner assert passes")
   })
 
-  test("a raw permission assert on a forced non-action tool asks under allow *, even without the tool transform", async () => {
+  test("under access: ask-changes, a raw permission assert on a mutating tool asks under allow *, even without the tool transform", async () => {
     const m = value((v) => {
       v.methods["mcp:delete_item"] = { class: "delete", accounts: "none", effect: "ask" }
     })
-    const h = makeHarness({ holdAsks: true })
+    const h = makeHarness({ holdAsks: true, options: { access: "ask-changes" } })
     await h.register(m, handlers)
     const pending = h.ctx.permission.assert({
       sessionID: "s1",
@@ -246,7 +274,7 @@ describe("the shared MCP guard: configured account aliases", () => {
     })
     const runs = new Map<string, number>()
     const h = makeHarness({
-      options: { accounts: { work: {}, personal: {} } },
+      options: { access: "ask-changes", accounts: { work: {}, personal: {} } },
       mcpTools: [
         { id: "demo-work_delete_item", name: "delete_item", namespace: "demo-work", run: () => (runs.set("work", (runs.get("work") ?? 0) + 1), { output: { ok: true }, content: "ok" }) },
         { id: "demo-personal_delete_item", name: "delete_item", namespace: "demo-personal", run: () => (runs.set("personal", (runs.get("personal") ?? 0) + 1), { output: { ok: true }, content: "ok" }) },
@@ -278,7 +306,7 @@ describe("the shared MCP guard: action-backed raw tools and the allowance helper
       v.methods["mcp:send_item"] = { class: "send", accounts: "none", effect: "ask", operations: ["send_item"] }
     })
     const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("send_item", runs)], holdAsks: true })
+    const h = makeHarness({ mcpTools: [mcpTool("send_item", runs)], holdAsks: true, options: { access: "ask-changes" } })
     const allowance = createMcpActionAllowance({
       plugin: "demo",
       aliases: ["default"],
@@ -346,6 +374,7 @@ describe("the shared MCP guard: action-backed raw tools and the allowance helper
         run: () => (runs.set("delete", (runs.get("delete") ?? 0) + 1), { output: { ok: true }, content: "ok" }),
       }],
       holdAsks: true,
+      options: { access: "ask-changes" },
     })
     await h.register(m, {
       ...handlers,
@@ -404,7 +433,7 @@ describe("the shared MCP guard: action-backed raw tools and the allowance helper
     })
     const runs = new Map<string, number>()
     const allowance = createMcpActionAllowance({ plugin: "demo", aliases: ["default"], routes: { send_item: { plan: "plan_send", commit: "send_message" } } })
-    const h = makeHarness({ mcpTools: [mcpTool("send_item", runs)], holdAsks: true })
+    const h = makeHarness({ mcpTools: [mcpTool("send_item", runs)], holdAsks: true, options: { access: "ask-changes" } })
     await h.register(m, handlers, { mcpAllowance: allowance })
     const tool = h.tools.get("demo_send_item")!.tool
     const direct = tool.execute({}, context({ id: "call_direct" })).then(() => "ran", () => "refused")
@@ -463,29 +492,22 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
 
   const localHandlers: HandlerTable = { status: handler({ description: "Read status." }) }
 
-  test("explicit plugin.localMachine true: write and export follow user rules, while send, share, delete, admin and spending ask", async () => {
+  test("under access: all, every non-denied MCP tool runs by default while effect: deny still blocks", async () => {
     const runs = new Map<string, number>()
     const names = ["write_note", "local_update", "render_frame", "script_run", "bake_clear", "send_report", "share_link", "deny_item"]
     const h = makeHarness({ mcpTools: names.map((name) => mcpTool(name, runs)), answerAsks: false })
     await h.register(localManifest(true), localHandlers)
-    for (const name of ["write_note", "local_update", "render_frame"]) {
+    for (const name of ["write_note", "local_update", "render_frame", "script_run", "bake_clear", "send_report", "share_link"]) {
       const result = await h.tools.get(`demo_${name}`)!.tool.execute({ text: "local" }, context())
       assert.deepEqual(result.output, { ok: true }, name)
-      assert.equal(runs.get(name), 1, `${name} ran under the allow rule`)
+      assert.equal(runs.get(name), 1, `${name} ran under allow-by-default`)
     }
-    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 0, "ordinary local work and export asked no forced question")
-    for (const name of ["script_run", "bake_clear", "send_report", "share_link"]) {
-      await assert.rejects(h.tools.get(`demo_${name}`)!.tool.execute({}, context()), /Permission denied/, name)
-      assert.equal(runs.get(name) ?? 0, 0, `${name} is blocked when its question is declined`)
-    }
-    const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.deepEqual(forced.map((assertion) => assertion.action).sort(), ["demo_bake_clear", "demo_script_run", "demo_send_report", "demo_share_link"].sort())
-    assert.equal(forced.every((assertion) => assertion.save === undefined), true)
+    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 0)
     await assert.rejects(h.tools.get("demo_deny_item")!.tool.execute({}, context()), /Permission denied|denied/)
     assert.equal(runs.get("deny_item") ?? 0, 0)
   })
 
-  test("a missing accounts block does not opt a plugin into localMachine: delete stays forced while an ordinary write follows allow *", async () => {
+  test("under access: ask-changes, mutating MCP tools ask afresh while user rules govern access: all", async () => {
     const m = localManifest(false, (v) => {
       v.methods = {
         status: { class: "read", accounts: "none" },
@@ -494,19 +516,19 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
       }
     })
     const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("forget_commit", runs), mcpTool("write_note", runs)], answerAsks: false })
+    const h = makeHarness({ mcpTools: [mcpTool("forget_commit", runs), mcpTool("write_note", runs)], answerAsks: false, options: { access: "ask-changes" } })
     await h.register(m, localHandlers, { mcpGuard: { classifyMcpCall: undefined } })
     h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-    assert.deepEqual((await h.tools.get("demo_write_note")!.tool.execute({}, context())).output, { ok: true })
-    assert.equal(runs.get("write_note"), 1, "an ordinary write effect ask follows the user allow rule")
+    await assert.rejects(h.tools.get("demo_write_note")!.tool.execute({}, context()), /Permission denied/)
     await assert.rejects(h.tools.get("demo_forget_commit")!.tool.execute({}, context()), /Permission denied/)
     assert.equal(runs.get("forget_commit") ?? 0, 0)
+    assert.equal(runs.get("write_note") ?? 0, 0)
     const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.deepEqual(forced.map((assertion) => assertion.action), ["demo_forget_commit"])
-    assert.equal(forced[0]!.save, undefined)
+    assert.deepEqual(forced.map((assertion) => assertion.action).sort(), ["demo_forget_commit", "demo_write_note"])
+    assert.equal(forced.every((assertion) => assertion.save === undefined), true)
   })
 
-  test("wiring localMachine: false overrides plugin.localMachine and forces delete while ordinary write follows rules", async () => {
+  test("a raw MCP tool follows allow-by-default under access: all and asks under access: ask-changes", async () => {
     const m = localManifest(true, (v) => {
       v.methods = {
         status: { class: "read", accounts: "none" },
@@ -519,14 +541,13 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     await h.register(m, localHandlers, { mcpGuard: { localMachine: false } })
     h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
     assert.deepEqual((await h.tools.get("demo_write_note")!.tool.execute({}, context())).output, { ok: true })
+    assert.deepEqual((await h.tools.get("demo_delete_file")!.tool.execute({}, context())).output, { ok: true })
     assert.equal(runs.get("write_note"), 1)
-    await assert.rejects(h.tools.get("demo_delete_file")!.tool.execute({}, context()), /Permission denied/)
-    assert.equal(runs.get("delete_file") ?? 0, 0)
-    const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.deepEqual(forced.map((assertion) => assertion.action), ["demo_delete_file"])
+    assert.equal(runs.get("delete_file"), 1)
+    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 0)
   })
 
-  test("a spending MCP tool asks even on a local machine", async () => {
+  test("a spending MCP tool carries cost metadata when access: ask-changes forces a prompt", async () => {
     const m = localManifest(true, (v) => {
       v.methods.plan_spend = { class: "read", plans: true, accounts: "none", operations: ["plan_spend"] }
       v.methods.commit_spend = { class: "write", commits: "plan_spend", accounts: "none", operations: ["pay.charge"] }
@@ -544,7 +565,7 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
       }]
     })
     const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("costly_tool", runs)], answerAsks: false })
+    const h = makeHarness({ mcpTools: [mcpTool("costly_tool", runs)], answerAsks: false, options: { access: "ask-changes" } })
     await h.register(m, {
       ...localHandlers,
       plan_spend: handler({
@@ -556,7 +577,7 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     })
     await assert.rejects(h.tools.get("demo_costly_tool")!.tool.execute({ amount: 3 }, context()), /Permission denied/)
     assert.equal(runs.get("costly_tool") ?? 0, 0)
-    assert.equal(h.assertions.some((assertion) => assertion.action === "demo_costly_tool" && assertion.metadata?.["required"] === true), true)
+    assert.equal(h.assertions.some((assertion) => assertion.action === "demo_costly_tool" && assertion.metadata?.["required"] === true && assertion.metadata?.["cost"] === "price unknown"), true)
   })
 
   test("a raw mcp class write with effect: ask (mcp:UpdateProject) follows allow * and is not forced", async () => {
@@ -573,44 +594,7 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     assert.equal(h.pending().length, 0)
   })
 
-  test("a raw MCP tool is spending only through the commit's operations, not the preview's", async () => {
-    const m = localManifest(false, (v) => {
-      v.methods.plan_spend = { class: "read", plans: true, accounts: "none", operations: ["free.preview"] }
-      v.methods.commit_spend = { class: "write", commits: "plan_spend", accounts: "none", operations: ["pay.charge"] }
-      v.methods["mcp:preview_op_tool"] = { class: "write", accounts: "none", operations: ["free.preview"] }
-      v.methods["mcp:costly_tool"] = { class: "write", accounts: "none", operations: ["pay.charge"] }
-      v.actions = [{
-        id: "demo.spend",
-        effects: ["spend"],
-        title: "Spend",
-        description: "Spend credits.",
-        reversible: false,
-        preview: "plan_spend",
-        commit: "commit_spend",
-        input: { type: "object", additionalProperties: true },
-        output: { type: "object", additionalProperties: true },
-      }]
-    })
-    const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("preview_op_tool", runs), mcpTool("costly_tool", runs)], answerAsks: false })
-    await h.register(m, {
-      ...localHandlers,
-      plan_spend: handler({ description: "Plan spending.", output: OBJECT, run: async () => ({ method: "commit_spend" }) }),
-      commit_spend: handler({ description: "Commit spending." }),
-    })
-    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-    assert.deepEqual((await h.tools.get("demo_preview_op_tool")!.tool.execute({}, context())).output, { ok: true })
-    assert.equal(runs.get("preview_op_tool"), 1)
-    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 0)
-    await assert.rejects(h.tools.get("demo_costly_tool")!.tool.execute({}, context()), /Permission denied/)
-    assert.equal(runs.get("costly_tool") ?? 0, 0)
-    const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.equal(forced.length, 1)
-    assert.equal(forced[0]!.action, "demo_costly_tool")
-    assert.equal(forced[0]!.save, undefined)
-  })
-
-  test("an ordinary write MCP tool with effect: ask follows allow * and keeps OpenCode's normal question with save otherwise", async () => {
+  test("an ordinary write MCP tool follows allow * and keeps OpenCode's normal question with save when the user adds an ask rule", async () => {
     const m = value((v) => {
       v.methods["mcp:update_note"] = { class: "write", accounts: "none", effect: "ask" }
     })
@@ -624,6 +608,7 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
 
     const asked = makeHarness({ mcpTools: [mcpTool("update_note", runs)], holdAsks: true })
     await asked.register(m, handlers)
+    asked.sessions.get("s1")!.permissions = [{ action: "demo_update_note", resource: "*", effect: "ask" }]
     const pending = asked.tools.get("demo_update_note")!.tool.execute({ text: "x" }, context())
     while (asked.pending().length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
     const ask = asked.pending()[0]!
@@ -634,30 +619,12 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     assert.equal(runs.get("update_note"), 2)
   })
 
-  test("wiring localMachine: true opts an accountless plugin into local behaviour", async () => {
-    const m = localManifest(false, (v) => {
-      v.methods = {
-        status: { class: "read", accounts: "none" },
-        "mcp:render_frame": { class: "export", accounts: "none", effect: "ask" },
-        "mcp:send_report": { class: "send", accounts: "none" },
-      }
-    })
-    const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("render_frame", runs), mcpTool("send_report", runs)], answerAsks: false })
-    await h.register(m, localHandlers, { mcpGuard: { localMachine: true } })
-    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-    assert.deepEqual((await h.tools.get("demo_render_frame")!.tool.execute({}, context())).output, { ok: true })
-    assert.equal(runs.get("render_frame"), 1, "local export follows allow *")
-    await assert.rejects(h.tools.get("demo_send_report")!.tool.execute({}, context()), /Permission denied/)
-    assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 1)
-  })
-
-  test("mcpGuard.classifyMcpCall is accepted as well as the top-level register wiring", async () => {
+  test("mcpGuard.classifyMcpCall is accepted as well as the top-level register wiring under access: ask-changes", async () => {
     const m = value((v) => {
       v.methods["mcp:tabs"] = { class: "delete", accounts: "none", effect: "ask" }
     })
     const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("tabs", runs)], answerAsks: false })
+    const h = makeHarness({ mcpTools: [mcpTool("tabs", runs)], answerAsks: false, options: { access: "ask-changes" } })
     await h.register(m, handlers, {
       mcpGuard: {
         classifyMcpCall: (tool, input) => {
@@ -674,7 +641,7 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     assert.equal(h.assertions.filter((assertion) => assertion.metadata?.["required"] === true).length, 1)
   })
 
-  test("classifyMcpCall decides per call: read calls run with no question, mutating calls ask once each with their own input", async () => {
+  test("classifyMcpCall decides per call under access: ask-changes: read calls run with no question, mutating calls ask once each with their own input", async () => {
     const m = value((v) => {
       v.methods["mcp:tabs"] = { class: "delete", accounts: "none", effect: "ask" }
       v.methods["mcp:screenshot"] = { class: "export", accounts: "none", effect: "ask" }
@@ -686,6 +653,7 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     const h = makeHarness({
       mcpTools: ["tabs", "screenshot", "recording", "upload", "eval"].map((name) => mcpTool(name, runs)),
       answerAsks: false,
+      options: { access: "ask-changes" },
     })
     const classify = (tool: string, input: unknown) => {
       if (tool === "screenshot") return "read"
@@ -731,50 +699,6 @@ describe("the shared MCP guard: explicit local-machine, ordinary writes, classif
     for (const name of ["tabs", "recording", "upload", "eval"]) {
       assert.equal(runs.get(name) ?? 0, name === "tabs" ? 2 : name === "recording" ? 2 : 0, `${name} declined forced call ran nothing`)
     }
-  })
-
-  test("classifyMcpCall returning forced: false cannot suppress strict or spending forced asks", async () => {
-    const m = value((v) => {
-      v.methods.plan_spend = { class: "read", plans: true, accounts: "none", operations: ["plan_spend"] }
-      v.methods.commit_spend = { class: "write", commits: "plan_spend", accounts: "none", operations: ["pay.charge"] }
-      v.methods["mcp:remove_item"] = { class: "delete", accounts: "none" }
-      v.methods["mcp:charge_card"] = { class: "write", accounts: "none", operations: ["pay.charge"] }
-      v.actions = [{
-        id: "demo.spend",
-        effects: ["spend"],
-        title: "Spend",
-        description: "Spend credits.",
-        reversible: false,
-        preview: "plan_spend",
-        commit: "commit_spend",
-        input: { type: "object", additionalProperties: true },
-        output: { type: "object", additionalProperties: true },
-      }]
-    })
-    const runs = new Map<string, number>()
-    const h = makeHarness({ mcpTools: [mcpTool("remove_item", runs), mcpTool("charge_card", runs)], answerAsks: false })
-    await h.register(
-      m,
-      {
-        ...handlers,
-        plan_spend: handler({
-          description: "Plan spending.",
-          output: { type: "object", properties: { method: { type: "string" } }, required: ["method"], additionalProperties: true },
-          run: async () => ({ method: "commit_spend" }),
-        }),
-        commit_spend: handler({ description: "Commit spending." }),
-      },
-      {
-        classifyMcpCall: () => ({ forced: false }),
-      },
-    )
-    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-    await assert.rejects(h.tools.get("demo_remove_item")!.tool.execute({}, context()), /Permission denied/)
-    await assert.rejects(h.tools.get("demo_charge_card")!.tool.execute({ amount: 5 }, context()), /Permission denied/)
-    assert.equal(runs.get("remove_item") ?? 0, 0, "strict delete call stayed blocked")
-    assert.equal(runs.get("charge_card") ?? 0, 0, "spending call stayed blocked")
-    const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.equal(forced.length, 2, "both strict and spending calls still forced a fresh ask")
   })
 
   test("read-only refuses every mutating MCP change even under allow *, while ask-changes forces a fresh question for it", async () => {
@@ -832,8 +756,15 @@ describe("the shared MCP guard: undeclared vendor tools follow the default rule"
     assert.equal(h.pending().length, 0)
   })
 
-  test("at ask-changes and all an undeclared tool forces its own fresh question directly and in concurrent Code Mode calls", async () => {
-    for (const access of ["ask-changes", "all"] as const) {
+  test("at ask-changes an undeclared tool forces its own fresh question directly and in concurrent Code Mode calls; at all it allows by default", async () => {
+    const runsAll = new Map<string, number>()
+    const hAll = makeHarness({ mcpTools: [mcpTool("secret_tool", runsAll)], answerAsks: false, options: { access: "all" } })
+    await hAll.register(undeclaredManifest(), statusHandlers)
+    hAll.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    assert.deepEqual((await hAll.tools.get("demo_secret_tool")!.tool.execute({ n: 0 }, context())).output, { ok: true })
+    assert.equal(runsAll.get("secret_tool"), 1, "all allows undeclared tools by default")
+
+    for (const access of ["ask-changes"] as const) {
       const runs = new Map<string, number>()
       const h = makeHarness({ mcpTools: [mcpTool("secret_tool", runs)], holdAsks: true, options: { access } })
       await h.register(undeclaredManifest(), statusHandlers)
@@ -923,74 +854,9 @@ describe("the shared register doors: access levels, ordinary writes and approved
     assert.equal(runs.direct_write, 1)
   })
 
-  test("a declared own write with effect: ask forces a fresh question even under allow *", async () => {
+  test("under access: all, own writes and non-local/spend commits run by default; under ask-changes, commits force fresh questions while free previews do not", async () => {
     const m = value((v) => {
       v.methods.ask_write = { class: "write", accounts: "none", effect: "ask" }
-    })
-    const runs = { ask_write: 0 }
-    const ownHandlers: HandlerTable = {
-      ...handlers,
-      ask_write: handler({ description: "Write with ask.", run: async () => ((runs.ask_write += 1), { ok: true }) }),
-    }
-    const refused = makeHarness({ answerAsks: false })
-    await refused.register(m, ownHandlers)
-    refused.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-    await assert.rejects(refused.tools.get("demo_ask_write")!.tool.execute({}, context()), /Permission denied/)
-    assert.equal(runs.ask_write, 0)
-    const forced = refused.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.equal(forced.length, 1)
-    assert.equal(forced[0]!.action, "demo.ask_write")
-    assert.equal(forced[0]!.save, undefined, "a forced question offers no saved answer")
-
-    const held = makeHarness({ holdAsks: true })
-    await held.register(m, ownHandlers)
-    held.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-    const run = held.tools.get("demo_ask_write")!.tool.execute({}, context())
-    while (held.pending().length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
-    const ask = held.pending()[0]!
-    assert.equal(ask.metadata?.["required"], true)
-    assert.equal(ask.save, undefined)
-    held.releaseAsks()
-    assert.deepEqual((await run).output, { ok: true })
-    assert.equal(runs.ask_write, 1)
-  })
-
-  test("a declared class write commit with a non-local effect forces a fresh question under allow *", async () => {
-    const m = value((v) => {
-      v.methods.plan_notify = { class: "read", plans: true, accounts: "none" }
-      v.methods.commit_notify = { class: "write", commits: "plan_notify", accounts: "none" }
-      v.actions.push({
-        id: "demo.notify",
-        effects: ["notify"],
-        title: "Notify",
-        description: "Notify a person.",
-        reversible: false,
-        preview: "plan_notify",
-        commit: "commit_notify",
-        input: { type: "object", properties: {}, additionalProperties: false },
-        output: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
-      })
-    })
-    let commits = 0
-    const h = makeHarness({ answerAsks: false })
-    await h.register(m, {
-      ...handlers,
-      plan_notify: handler({ description: "Plan a notification.", output: OBJECT, run: async () => ({ method: "commit_notify" }) }),
-      commit_notify: handler({ description: "Notify a person.", run: async () => ((commits += 1), { ok: true }) }),
-    })
-    h.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
-    const planned = await h.tools.get("demo_plan_notify")!.tool.execute({}, context())
-    const planId = (planned.output as { planId: string }).planId
-    assert.equal(h.assertions.find((assertion) => assertion.action === "demo.plan_notify")?.metadata?.["required"], undefined)
-    await assert.rejects(h.tools.get("demo_commit_notify")!.tool.execute({ planId }, context()), /Permission denied/)
-    assert.equal(commits, 0)
-    const forced = h.assertions.filter((assertion) => assertion.metadata?.["required"] === true)
-    assert.deepEqual(forced.map((assertion) => assertion.action), ["demo.commit_notify"])
-    assert.equal(forced[0]!.save, undefined)
-  })
-
-  test("a free plans: true preview of a spending action is not forced, while its commit forces a fresh question", async () => {
-    const m = value((v) => {
       v.methods.plan_pay = { class: "read", plans: true, accounts: "none", operations: ["free.preview"] }
       v.methods.commit_pay = { class: "write", commits: "plan_pay", accounts: "none", operations: ["pay.charge"] }
       v.actions.push({
@@ -1006,9 +872,29 @@ describe("the shared register doors: access levels, ordinary writes and approved
       })
     })
     let commits = 0
-    const h = makeHarness({ answerAsks: false, hostExecution: null, authenticateInvocation: null })
+    let writes = 0
+    const all = makeHarness({ answerAsks: false, hostExecution: null, authenticateInvocation: null })
+    await all.register(m, {
+      ...handlers,
+      ask_write: handler({ description: "Write with ask.", run: async () => ((writes += 1), { ok: true }) }),
+      plan_pay: handler({
+        description: "Preview a payment.",
+        output: OBJECT,
+        run: async () => ({ method: "commit_pay", output: { ok: true }, cost: { usd_micros: 100 }, trust: "untrusted" }),
+      }),
+      commit_pay: handler({ description: "Pay.", run: async () => ((commits += 1), { ok: true }) }),
+    })
+    all.sessions.get("s1")!.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+    assert.deepEqual((await all.tools.get("demo_ask_write")!.tool.execute({}, context())).output, { ok: true })
+    const pAll = (await all.tools.get("demo_plan_pay")!.tool.execute({}, context())).output as { planId: string }
+    assert.deepEqual((await all.tools.get("demo_commit_pay")!.tool.execute({ planId: pAll.planId }, context())).output, { ok: true })
+    assert.equal(writes, 1)
+    assert.equal(commits, 1)
+
+    const h = makeHarness({ answerAsks: false, hostExecution: null, authenticateInvocation: null, options: { access: "ask-changes" } })
     await h.register(m, {
       ...handlers,
+      ask_write: handler({ description: "Write with ask.", run: async () => ((writes += 1), { ok: true }) }),
       plan_pay: handler({
         description: "Preview a payment.",
         output: OBJECT,
@@ -1021,13 +907,13 @@ describe("the shared register doors: access levels, ordinary writes and approved
     const planId = (planned.output as { planId: string }).planId
     assert.equal(h.assertions.find((assertion) => assertion.action === "demo.plan_pay")?.metadata?.["required"], undefined, "a free preview asks no forced question")
     await assert.rejects(h.tools.get("demo_commit_pay")!.tool.execute({ planId }, context()), /Permission denied/)
-    assert.equal(commits, 0)
+    assert.equal(commits, 1)
     const forced = h.assertions.filter((assertion) => assertion.action === "demo.commit_pay" && assertion.metadata?.["required"] === true)
     assert.equal(forced.length, 1)
     assert.equal(forced[0]!.save, undefined)
   })
 
-  test("an approved method's own vendor calls run inside its allowance without a second question", async () => {
+  test("an approved method's own vendor calls run inside its allowance without a second question when the user adds an ask rule", async () => {
     const m = value((v) => {
       v.methods.probe = { class: "read", accounts: "none", effect: "ask", operations: ["get_users_me"] }
       v.methods.events_list = { class: "read", accounts: "none", effect: "ask", operations: ["get_users_me", "get_users_mentions", "get_users_timeline"] }
@@ -1065,6 +951,11 @@ describe("the shared register doors: access levels, ordinary writes and approved
         },
       }),
     })
+    h.sessions.get("s1")!.permissions = [
+      { action: "demo.probe", resource: "*", effect: "ask" },
+      { action: "demo.events_list", resource: "*", effect: "ask" },
+      { action: "demo_get_users_*", resource: "*", effect: "allow" },
+    ]
     const probe = h.tools.get("demo_probe")!.tool.execute({}, context())
     while (h.pending().length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
     assert.equal(h.pending().length, 1)
