@@ -9,6 +9,15 @@ export interface ConnectionTarget {
     readonly attempt: string;
 }
 export type ConnectionStage = "review" | "waiting" | "received" | "verifying" | "connected" | "cancelled" | "expired" | "failed" | "unavailable" | "ready";
+/** Human-facing labels for the original target, supplied by the trusted host. */
+export interface ConnectionSelection {
+    readonly site: string;
+    readonly account: string;
+}
+/** A selection is opt-in and bound to the original target, not to a later observation. */
+export interface ConnectionSelectionInput extends ConnectionSelection {
+    readonly target: ConnectionTarget;
+}
 export interface ConnectionBrand {
     readonly name: string;
     /** A six-digit CSS hex colour. */
@@ -28,6 +37,8 @@ export interface ConnectionInput {
     readonly title?: string;
     readonly body?: string;
     readonly account?: string;
+    /** Trusted host display labels for the intended site and account, tied to the original target. */
+    readonly selection?: ConnectionSelectionInput;
     /** Requested at review time. Replace with the actual grant after a fresh probe. */
     readonly scopes?: readonly string[];
     readonly target?: ConnectionTarget;
@@ -44,6 +55,7 @@ export interface ConnectionView {
     readonly provider: string;
     readonly accountLabel?: string;
     readonly account?: string;
+    readonly selection?: ConnectionSelection;
     readonly access: readonly {
         readonly scope: string;
         readonly description: string;

@@ -29,15 +29,23 @@ test("the browser component bundles without server modules, registers once and e
   api.defineConnectionElement()
   api.defineConnectionElement()
   const tag = new (registry.get("plugin-connection"))()
+  const target = {
+    host: "opaque-host", subject: "opaque-subject", workspace: "opaque-workspace",
+    provider: "demo", alias: "work", attempt: "opaque-attempt",
+  }
   const input = {
     presentation: {
       provider: { id: "demo", label: "Demo" }, artwork: [],
       connection: { instructions: "Choose an account.", accountLabel: "Account" },
     },
     stage: "review",
+    target,
+    selection: { target, site: "Work site", account: "Design" },
   }
   tag.connection = { input, action: "Continue" }
   assert.match(root.innerHTML, /Connect Demo/)
+  assert.match(root.innerHTML, /Intended site<\/span><b>Work site<\/b>/)
+  assert.doesNotMatch(root.innerHTML, /opaque-/)
   let actions = 0
   tag.addEventListener("connection-action", (event: CustomEvent) => {
     assert.equal(event.detail, null)
