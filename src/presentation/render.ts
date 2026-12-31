@@ -85,7 +85,7 @@ function card(input: ConnectionInput, view: ConnectionView, action?: string): st
   <div class="point">${escape(view.provider)}</div>
   <div role="status"><h1>${escape(view.title)}</h1><p>${escape(view.body)}</p></div>
   ${selection}${account || access ? `<div class="info">${account}${access}</div>` : ""}
-  ${action && view.stage === input.stage ? `<button type="button" class="act" part="action">${escape(action)}</button>` : ""}
+  ${action && view.stage === input.stage && view.stage !== "failed" ? `<button type="button" class="act" part="action">${escape(action)}</button>` : ""}
   </div></section>`
 }
 

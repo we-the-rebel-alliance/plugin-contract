@@ -438,3 +438,100 @@ test("malformed or untied selections are refused and selection labels are escape
   assert.deepEqual(stored.selection, { site: text, account: text })
   assert.equal(JSON.stringify(stored).includes("subject"), false)
 })
+
+test("an explicit failed stage and every downgraded mismatch suppress success cues across all target fields and brands", () => {
+  const baseTarget = {
+    host: "opaque-host", subject: "opaque-subject", workspace: "opaque-workspace",
+    provider: "demo", alias: "work", attempt: "opaque-attempt",
+  }
+  const selection = { target: baseTarget, site: "Intended site", account: "Design" }
+  const fields = ["host", "subject", "workspace", "provider", "alias", "attempt"] as const
+  const variants = [
+    { label: "neutral", brand: undefined },
+    { label: "branded", brand: { name: "Sample host", accent: "#3454bc" } },
+  ]
+  for (const { label, brand } of variants) {
+    for (const field of fields) {
+      const observationTarget = { ...baseTarget, [field]: "other-" + field }
+      for (const explicit of [true, false]) {
+        const failedInput: ConnectionInput = {
+          ...input,
+          ...(brand ? { brand } : {}),
+          stage: explicit ? "failed" : "connected",
+          target: baseTarget,
+          selection,
+          account: "Other account",
+          title: "Connected",
+          body: "Authorised and ready",
+          scopes: ["read", "write"],
+          observation: { target: observationTarget, state: "ready", grantedScopes: ["read", "write"] },
+        }
+        const view = connectionView(failedInput)
+        assert.equal(view.stage, "failed", `${label} ${field} explicit=${explicit}`)
+        assert.equal(view.title, "Connection failed", `${label} ${field} explicit=${explicit}`)
+        assert.equal(view.body, "Return to the app to review the account and try again.", `${label} ${field} explicit=${explicit}`)
+        assert.equal(view.account, undefined, `${label} ${field} explicit=${explicit}`)
+        assert.equal(view.accountLabel, undefined, `${label} ${field} explicit=${explicit}`)
+        assert.deepEqual(view.access, [], `${label} ${field} explicit=${explicit}`)
+        assert.deepEqual(view.selection, { site: "Intended site", account: "Design" }, `${label} ${field} explicit=${explicit}`)
+
+        const page = connectionPage(failedInput)
+        const card = connectionCard(failedInput, "Continue")
+        for (const surface of [page, card]) {
+          assert.ok(surface.includes("Intended site"), `${label} ${field} explicit=${explicit}`)
+          assert.ok(surface.includes("Design"), `${label} ${field} explicit=${explicit}`)
+          assert.ok(surface.includes("Connection failed"), `${label} ${field} explicit=${explicit}`)
+          assert.ok(surface.includes('data-stage="failed"'), `${label} ${field} explicit=${explicit}`)
+          assert.doesNotMatch(surface, /Other account|Connected|Authorised and ready|Requested access|Granted access|Read messages\.|Send messages\.|>Continue</, `${label} ${field} explicit=${explicit}`)
+          assert.equal(surface.includes("Sample host"), brand !== undefined, `${label} ${field} explicit=${explicit}`)
+          for (const value of Object.values(baseTarget)) {
+            assert.equal(surface.includes(value), false, `${label} ${field} ${value} explicit=${explicit}`)
+          }
+        }
+        assert.doesNotMatch(page, /<button/, `${label} ${field} explicit=${explicit}`)
+        assert.doesNotMatch(card, /<button/, `${label} ${field} explicit=${explicit}`)
+      }
+    }
+  }
+})
+
+test("success and recovery states keep their intended cues beside an opt-in selection", () => {
+  const connectedInput: ConnectionInput = {
+    ...input,
+    stage: "connected",
+    target,
+    selection: { target, site: "Intended site", account: "Design" },
+    account: "Design",
+    observation: { target, state: "ready", grantedScopes: ["read"] },
+  }
+  const connected = connectionView(connectedInput)
+  assert.equal(connected.stage, "connected")
+  assert.equal(connected.account, "Design")
+  assert.equal(connected.accountLabel, "Team")
+  assert.deepEqual(connected.access, [{ scope: "read", description: "Read messages." }])
+  assert.equal(connected.selection, undefined)
+  assert.match(connectionCard(connectedInput, "Continue"), /Granted access|<button/)
+
+  const reviewInput: ConnectionInput = { ...input, stage: "review", selection: { target, site: "Intended site", account: "Design" }, scopes: ["read"] }
+  const review = connectionView(reviewInput)
+  assert.equal(review.stage, "review")
+  assert.deepEqual(review.selection, { site: "Intended site", account: "Design" })
+  assert.deepEqual(review.access, [{ scope: "read", description: "Read messages." }])
+  assert.match(connectionCard(reviewInput, "Continue"), /Requested access|<button/)
+
+  const expiredInput: ConnectionInput = { ...input, stage: "expired", target, selection: { target, site: "Intended site", account: "Design" }, account: "Design" }
+  const expired = connectionView(expiredInput)
+  assert.equal(expired.stage, "expired")
+  assert.equal(expired.account, "Design")
+  assert.deepEqual(expired.selection, { site: "Intended site", account: "Design" })
+  assert.deepEqual(expired.access, [])
+  assert.match(connectionCard(expiredInput, "Try again"), />Try again</)
+  assert.doesNotMatch(connectionPage(expiredInput), /<button/)
+
+  const verifyingInput: ConnectionInput = { ...input, stage: "connected", target, selection: { target, site: "Intended site", account: "Design" }, account: "Design", title: "Connected", body: "Authorised" }
+  const verifying = connectionView(verifyingInput)
+  assert.equal(verifying.stage, "verifying")
+  assert.equal(verifying.account, undefined)
+  assert.equal(verifying.selection, undefined)
+  assert.doesNotMatch(connectionCard(verifyingInput, "Continue"), /Connected|Authorised|<button/)
+})

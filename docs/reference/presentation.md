@@ -57,8 +57,10 @@ and 1024 pixels per side. The product mark belongs to the host. A missing brand 
 A host that already knows the intended site and account can pass human-facing labels in `selection`, with a copy of the
 original `target`. The selection is opt-in. It is accepted only when its `target` matches the original target, and the
 opaque target fields are never rendered. On `review`, `expired` and `failed` the view exposes the labels as a separate
-`selection`, and the page and card show it separately from any confirmed account or access. A mismatch never shows
-observed values, granted scopes, connected copy or an action. Callers that omit `selection` keep the earlier output.
+`selection`, and the page and card show it separately from any confirmed account or access. A `failed` view never
+shows a confirmed account, host success copy, observed values, granted scopes, connected copy or an action, whether
+the stage was explicit or downgraded after a mismatch. Callers that omit `selection` keep the earlier output except
+that a `failed` view no longer shows a supplied account, success copy or action.
 Malformed labels, control characters or a selection for another target are refused.
 
 ```js

@@ -31,7 +31,7 @@ function hasEvidence(input) {
   if (!Array.isArray(observation.grantedScopes) || !observation.grantedScopes.every((scope) => typeof scope === "string" && scope.trim())) return false;
   return sameTarget(target, observation.target);
 }
-var display = (value, max) => typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(value);
+var display = (value, max) => typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
 function selectionFor(input) {
   if (input.selection === void 0) return void 0;
   const { selection, target } = input;
@@ -52,7 +52,7 @@ function connectionView(input) {
   const selection = selectionFor(input);
   if (stage === "connected" && !hasEvidence(input)) stage = input.observation ? "failed" : "verifying";
   const [title, body] = messages[stage];
-  const matched = stage === input.stage;
+  const matched = stage === input.stage && stage !== "failed";
   const scopes = stage === "connected" ? input.observation.grantedScopes : stage === "review" ? input.scopes ?? [] : [];
   const labels = connection?.scopeDescriptions ?? {};
   return {
@@ -145,7 +145,7 @@ function card(input, view, action) {
   <div class="point">${escape(view.provider)}</div>
   <div role="status"><h1>${escape(view.title)}</h1><p>${escape(view.body)}</p></div>
   ${selection}${account || access ? `<div class="info">${account}${access}</div>` : ""}
-  ${action && view.stage === input.stage ? `<button type="button" class="act" part="action">${escape(action)}</button>` : ""}
+  ${action && view.stage === input.stage && view.stage !== "failed" ? `<button type="button" class="act" part="action">${escape(action)}</button>` : ""}
   </div></section>`;
 }
 function connectionPage(input) {

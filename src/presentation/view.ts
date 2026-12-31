@@ -106,7 +106,7 @@ function hasEvidence(input: ConnectionInput): boolean {
 
 const display = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value &&
-  !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(value)
+  !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
 
 function selectionFor(input: ConnectionInput): ConnectionSelection | undefined {
   if (input.selection === undefined) return undefined
@@ -133,7 +133,7 @@ export function connectionView(input: ConnectionInput): ConnectionView {
   const selection = selectionFor(input)
   if (stage === "connected" && !hasEvidence(input)) stage = input.observation ? "failed" : "verifying"
   const [title, body] = messages[stage]
-  const matched = stage === input.stage
+  const matched = stage === input.stage && stage !== "failed"
   const scopes = stage === "connected" ? input.observation!.grantedScopes : stage === "review" ? input.scopes ?? [] : []
   const labels = connection?.scopeDescriptions ?? {}
   return {
