@@ -24197,6 +24197,9 @@ var HostError = class extends Error {
 
 // src/internal/host/activation.ts
 var sleepFor = (ms) => new Promise((resolve4) => setTimeout(resolve4, ms));
+async function requestActivation(host2, sessionID) {
+  await host2.sessions.prompt({ sessionID, text: "activate the conformance plugin", delivery: "queue", resume: false });
+}
 async function waitForActivation(options) {
   const timeoutMs = options.timeoutMs ?? 1e4;
   const pollMs = options.pollMs ?? 25;
@@ -24626,7 +24629,7 @@ async function createHostCore(options, synthetic) {
       permissions: options.sessionRules ?? []
     });
     sessionID = session.id;
-    await host2.sessions.prompt({ sessionID: session.id, text: "activate the conformance plugin", delivery: "queue" }).catch(() => void 0);
+    await requestActivation(host2, session.id);
     await waitForActivation({
       isActive: () => setupDone || setupError !== void 0,
       ...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs }

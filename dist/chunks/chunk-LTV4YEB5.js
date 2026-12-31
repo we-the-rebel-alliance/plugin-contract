@@ -16768,11 +16768,12 @@ function expectedEffectFor(fixture, method) {
 var SAFE_FAILURE_CODES = /* @__PURE__ */ new Set([...ERROR_CODES, "TIMEOUT", "HOST_TIMEOUT"]);
 function failureCodeOf(reason) {
   if (reason === void 0) return void 0;
-  for (const code of SAFE_FAILURE_CODES) {
-    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(^|[^A-Za-z0-9_])${escaped}([^A-Za-z0-9_]|$)`).test(reason)) return code;
+  let found;
+  for (const match of reason.matchAll(/[A-Za-z][A-Za-z0-9_.]*/g)) {
+    const token = match[0];
+    if (SAFE_FAILURE_CODES.has(token)) found = token;
   }
-  return void 0;
+  return found;
 }
 var EvidenceCollector = class {
   entries = [];
