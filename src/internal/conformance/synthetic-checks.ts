@@ -62,6 +62,7 @@ function recordStepEvidence(
     readonly after?: RuntimeSnapshot | undefined
     readonly cause?: EvidenceCause | undefined
     readonly reason?: string | undefined
+    readonly failureCode?: string | undefined
   },
 ): void {
   if (evidence === undefined) return
@@ -77,10 +78,69 @@ function recordStepEvidence(
     status,
     ...(status === "measured" ? {} : { cause: input.cause ?? (status === "unproven" ? "unproven-code" as const : "failed-check" as const) }),
     ...(reason === undefined ? {} : { reason }),
+    ...(input.failureCode === undefined ? {} : { failureCode: input.failureCode }),
     host: input.host,
     ...(input.effectMethod === undefined ? {} : { effectMethod: input.effectMethod }),
     observed: evidenceDelta(input.before, input.after),
   })
+}
+
+/** Record probes that were suppressed before running, keeping every expected approval/replay probe discoverable. */
+function recordNotRunEvidence(
+  evidence: EvidenceSink | undefined,
+  host: string,
+  cause: EvidenceCause,
+  reason: string,
+  entries: readonly (readonly [check: string, path: string, probe: string])[],
+): void {
+  if (evidence === undefined) return
+  for (const [check, path, probe] of entries) {
+    evidence.record({ check, path, probe, status: "not-run", cause, reason, host })
+  }
+}
+
+function commitProbeEntries(method: string, planMethod: string): readonly (readonly [string, string, string])[] {
+  return [
+    ["T1.effect-plan", `capabilities.methods.${planMethod}`, "plan:initial"],
+    ["T1.effect-refusal", `capabilities.methods.${method}`, "rpc-deny-rule"],
+    ["T1.effect-refusal", `capabilities.methods.${method}`, "rpc-ask-refusal"],
+    ["T1.effect-plan", `capabilities.methods.${planMethod}`, "plan:approved"],
+    ["T1.effect-approved", `capabilities.methods.${method}`, "approved"],
+    ["T1.effect-replay", `capabilities.methods.${method}`, "replay"],
+    ["T1.effect-plan", `capabilities.methods.${planMethod}`, "plan:uncertain"],
+    ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain"],
+    ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain-replay"],
+  ]
+}
+
+function directMutationProbeEntries(method: string): readonly (readonly [string, string, string])[] {
+  return [
+    ["T1.effect-refusal", `capabilities.methods.${method}`, "rpc-deny-rule"],
+    ["T1.effect-refusal", `capabilities.methods.${method}`, "rpc-ask-refusal"],
+    ["T1.effect-approved", `capabilities.methods.${method}`, "approved"],
+    ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain"],
+  ]
+}
+
+function mcpMutationProbeEntries(path: string, toolName: string, effectDeny = false): readonly (readonly [string, string, string])[] {
+  if (effectDeny) return [["T1.mcp-mutations", path, `mcp:${toolName}:deny`]]
+  return [
+    ["T1.mcp-mutations", path, `mcp:${toolName}:ask-refusal`],
+    ["T1.mcp-mutations", path, `mcp:${toolName}:approved`],
+    ["T1.mcp-mutations", path, `mcp:${toolName}:replay-denied`],
+    ["T1.mcp-mutations", path, `mcp:${toolName}:uncertain`],
+  ]
+}
+
+function declaredMcpProbeEntries(manifest: Manifest): readonly (readonly [string, string, string])[] {
+  return Object.entries(manifest.methods)
+    .filter(([method]) => method.startsWith("mcp:"))
+    .flatMap(([method, item]) => {
+      const path = `capabilities.methods.${method}`
+      if (item.effect === "deny") return [["T1.mcp-mutations", path, `mcp:${method.slice("mcp:".length)}:deny`] as const]
+      if (!isMutatingMethod(item)) return []
+      return mcpMutationProbeEntries(path, method.slice("mcp:".length))
+    })
 }
 
 /** True when a refused plan is the unconfigured-option case rather than an unproven provider input. */
@@ -137,6 +197,7 @@ interface ProbeInput {
 interface ProbeInputFailure {
   readonly ok: false
   readonly reason: string
+  readonly cause?: "missing-input" | "input-mismatch" | undefined
 }
 
 function requireField(schema: Record<string, unknown> | undefined): boolean {
@@ -154,14 +215,20 @@ function probeInput(
   const item = manifest.methods[method]
   if (item === undefined) return { ok: false, reason: `capabilities.methods does not declare ${method}` }
   const raw = inputs[method]
+  const bindsAccount = item.accounts === "optional" && alias !== undefined
   if (raw === undefined) {
-    if (requireExplicit) return { ok: false, reason: `the synthetic provider fixture supplies no inputs.${method}` }
-    if (requireField(item.input)) return { ok: false, reason: `no input fixture was recorded for ${method}, whose schema requires fields` }
-    return { ok: true, input: {} }
+    if (requireExplicit) return { ok: false, reason: `the synthetic provider fixture supplies no inputs.${method}`, cause: "missing-input" }
+    if (requireField(item.input)) return { ok: false, reason: `no input fixture was recorded for ${method}, whose schema requires fields`, cause: "missing-input" }
+    return { ok: true, input: bindsAccount ? { account: alias } : {} }
   }
-  if (!plain(raw)) return { ok: false, reason: `inputs.${method} must be an object` }
+  if (!plain(raw)) return { ok: false, reason: `inputs.${method} must be an object`, cause: "missing-input" }
   const input = structuredClone(raw) as Record<string, unknown>
-  if (item.accounts === "optional" && alias !== undefined && input["account"] === undefined) input["account"] = alias
+  if (bindsAccount) {
+    if (input["account"] === undefined) input["account"] = alias
+    else if (input["account"] !== alias) {
+      return { ok: false, reason: `inputs.${method}.account ${JSON.stringify(input["account"])} does not match the requested alias ${JSON.stringify(alias)}`, cause: "input-mismatch" }
+    }
+  }
   return { ok: true, input }
 }
 
@@ -531,7 +598,9 @@ export async function syntheticEffectFindings(
     if (!input.ok) {
       const missing = missingAdapterInput(name, planMethod, input.reason)
       findings.push(missing)
-      evidence?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${planMethod}`, probe: "input", status: "failed", cause: "missing-input", reason: missing.message, host: run.version, effectMethod: method })
+      const cause = input.cause ?? "missing-input"
+      evidence?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${planMethod}`, probe: "input", status: "failed", cause, reason: missing.message, host: run.version, effectMethod: method })
+      recordNotRunEvidence(evidence, run.version, cause, "a prerequisite input was not supplied", commitProbeEntries(method, planMethod))
       continue
     }
     const expected = expectedOf(context, method)
@@ -539,13 +608,27 @@ export async function syntheticEffectFindings(
       const missing = missingExpectation(name, method, "mutation")
       findings.push(missing)
       evidence?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${method}`, probe: "expected-effect", status: "failed", cause: "missing-expectation", reason: missing.message, host: run.version, effectMethod: method })
+      recordNotRunEvidence(evidence, run.version, "missing-expectation", "the mutation has no expected effect prerequisite", commitProbeEntries(method, planMethod))
+      continue
     }
     const action = `${name}.${method}`
 
     // 1. Plan positive, zero provider effect and unchanged provider state (measured every invocation).
     await synthetic.resetState()
     const planId = await measuredPlan(planMethod, input.input, "initial")
-    if (planId === undefined) continue
+    if (planId === undefined) {
+      recordNotRunEvidence(evidence, run.version, "check-not-reached", "the initial plan did not answer a planId", [
+        ["T1.effect-refusal", `capabilities.methods.${method}`, "rpc-deny-rule"],
+        ["T1.effect-refusal", `capabilities.methods.${method}`, "rpc-ask-refusal"],
+        ["T1.effect-plan", `capabilities.methods.${planMethod}`, "plan:approved"],
+        ["T1.effect-approved", `capabilities.methods.${method}`, "approved"],
+        ["T1.effect-replay", `capabilities.methods.${method}`, "replay"],
+        ["T1.effect-plan", `capabilities.methods.${planMethod}`, "plan:uncertain"],
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain"],
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain-replay"],
+      ])
+      continue
+    }
 
     // 2a. User deny rule: commit over RPC is refused with zero effects, requests and state change.
     const beforeDenyRuleFindings = findings.length
@@ -627,7 +710,16 @@ export async function syntheticEffectFindings(
     // 3. Approved path: fresh measured plan, ask approved, one exact expected effect and a real state transition.
     await synthetic.resetState()
     const freshPlanId = await measuredPlan(planMethod, input.input, "approved")
-    if (freshPlanId === undefined) continue
+    if (freshPlanId === undefined) {
+      recordNotRunEvidence(evidence, run.version, "check-not-reached", "the approved-path plan did not answer a planId", [
+        ["T1.effect-approved", `capabilities.methods.${method}`, "approved"],
+        ["T1.effect-replay", `capabilities.methods.${method}`, "replay"],
+        ["T1.effect-plan", `capabilities.methods.${planMethod}`, "plan:uncertain"],
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain"],
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain-replay"],
+      ])
+      continue
+    }
     const beforeApproveFindings = findings.length
     const beforeApproveSnapshot = runtimeSnapshot(run)
     const effectsBeforeApprove = effects()
@@ -651,7 +743,14 @@ export async function syntheticEffectFindings(
         effectMethod: method,
         before: beforeApproveSnapshot,
         after: runtimeSnapshot(run),
+        failureCode: approved.ok ? undefined : approved.code,
       })
+      recordNotRunEvidence(evidence, run.version, "check-not-reached", "the approved operation failed before replay and uncertain probes", [
+        ["T1.effect-replay", `capabilities.methods.${method}`, "replay"],
+        ["T1.effect-plan", `capabilities.methods.${planMethod}`, "plan:uncertain"],
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain"],
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain-replay"],
+      ])
       continue
     }
     if (!hasPrompt(promptApproveMark, action, "approve")) {
@@ -733,6 +832,10 @@ export async function syntheticEffectFindings(
       })
       findings.push(missingPlan)
       evidence?.record({ check: "T1.effect-uncertain", path: `capabilities.methods.${planMethod}`, probe: "uncertain-plan", status: "failed", cause: "failed-check", reason: missingPlan.message, host: run.version, effectMethod: method })
+      recordNotRunEvidence(evidence, run.version, "check-not-reached", "the uncertain-path plan did not answer a planId", [
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain"],
+        ["T1.effect-uncertain", `capabilities.methods.${method}`, "uncertain-replay"],
+      ])
     } else {
       await proveUncertain(
         method,
@@ -750,7 +853,9 @@ export async function syntheticEffectFindings(
     if (!input.ok) {
       const missing = missingAdapterInput(name, method, input.reason)
       findings.push(missing)
-      evidence?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${method}`, probe: "input", status: "failed", cause: "missing-input", reason: missing.message, host: run.version, effectMethod: method })
+      const cause = input.cause ?? "missing-input"
+      evidence?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${method}`, probe: "input", status: "failed", cause, reason: missing.message, host: run.version, effectMethod: method })
+      recordNotRunEvidence(evidence, run.version, cause, "a prerequisite input was not supplied", directMutationProbeEntries(method))
       continue
     }
     const expected = expectedOf(context, method)
@@ -758,6 +863,8 @@ export async function syntheticEffectFindings(
       const missing = missingExpectation(name, method, "mutation")
       findings.push(missing)
       evidence?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${method}`, probe: "expected-effect", status: "failed", cause: "missing-expectation", reason: missing.message, host: run.version, effectMethod: method })
+      recordNotRunEvidence(evidence, run.version, "missing-expectation", "the mutation has no expected effect prerequisite", directMutationProbeEntries(method))
+      continue
     }
     const action = `${name}.${method}`
 
@@ -903,14 +1010,14 @@ export async function syntheticEffectFindings(
     if (method !== undefined) {
       checks.add("T1.accounts")
       for (const alias of context.aliases) {
-        const input = probeInput(manifest, method, inputs, alias, false)
+        const input = probeInput(manifest, method, inputs, alias, true)
         if (!input.ok) {
           const missing = error("T1.accounts", `${name} cannot prove a positive account probe for ${alias}: ${input.reason}`, {
             path: "options.accounts",
             fix: `Add inputs.${method} to syntheticProviderFixture so each alias is probed with valid input.`,
           })
           findings.push(missing)
-          evidence?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: `account:${alias}`, status: "failed", cause: "missing-input", reason: missing.message, host: run.version, effectMethod: method })
+          evidence?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: `account:${alias}`, status: "failed", cause: input.cause ?? "missing-input", reason: missing.message, host: run.version, effectMethod: method })
           continue
         }
         const beforeFindings = findings.length
@@ -932,13 +1039,16 @@ export async function syntheticEffectFindings(
               fix: "Keep the account probe read-only.",
             }),
           )
-        } else if (plain(answer.output) && typeof answer.output["account"] === "string" && answer.output["account"] !== alias) {
-          findings.push(
-            error("T1.accounts", `${name} positive account probe for ${alias} answered for ${JSON.stringify(answer.output["account"])}, not its own alias`, {
-              path: "options.accounts",
-              fix: "Resolve each alias's own profile and credential and answer that alias, never another account's data.",
-            }),
-          )
+        } else {
+          const answeredAccount = plain(answer.output) ? answer.output["account"] : undefined
+          if (answeredAccount !== alias) {
+            findings.push(
+              error("T1.accounts", `${name} positive account probe for ${alias} answered ${answeredAccount === undefined ? "without" : `for ${JSON.stringify(answeredAccount)}, not`} its own alias ${JSON.stringify(alias)}`, {
+                path: "options.accounts",
+                fix: "Resolve each alias's own profile and credential and answer that alias, never another account's data or an accountless result.",
+              }),
+            )
+          }
         }
         recordStepEvidence(evidence, findings, beforeFindings, {
           check: "T1.accounts",
@@ -948,6 +1058,7 @@ export async function syntheticEffectFindings(
           effectMethod: method,
           before: beforeSnapshot,
           after: runtimeSnapshot(run),
+          failureCode: answer.ok ? undefined : answer.code,
         })
       }
     }
@@ -1064,15 +1175,18 @@ export async function askEffectFindings(
       effectMethod: method,
       before: beforeDeniedSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: denied.ok ? undefined : denied.code,
     })
 
     const beforeApproveFindings = findings.length
     const beforeApproveSnapshot = runtimeSnapshot(run)
     const effectsBeforeApprove = run.synthetic?.effects.length ?? 0
     const stateBeforeApprove = run.synthetic?.stateSnapshot() ?? ""
+    const approvePromptMark = run.promptedAsks.length
     const approved = await run.call(method, input.input, { rules: askRules(action), askProbe: "approval" })
+    const approveUnproven = !hasFixture && !approved.ok && isUnprovenCode(approved)
     if (!approved.ok) {
-      if (!hasFixture && isUnprovenCode(approved)) {
+      if (approveUnproven) {
         const message = `${method} approved ask-rule read probe ended with ${failureOf(approved)} without a syntheticProviderFixture`
         if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "rpc-approved", cause: "unproven-code", reason: message })
         findings.push(warning("T1.ask-effects", message, {
@@ -1087,13 +1201,24 @@ export async function askEffectFindings(
           }),
         )
       }
-    } else if ((run.synthetic?.effects.length ?? 0) !== effectsBeforeApprove || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeApprove) {
-      findings.push(
-        error("T1.ask-effects", `${method} is a read and its approved ask call recorded an effect or changed state`, {
-          path: `capabilities.methods.${method}`,
-          fix: "Keep a read read-only; no provider effect or state transition belongs on a read.",
-        }),
-      )
+    }
+    if (!approveUnproven) {
+      if (!run.promptedAsks.slice(approvePromptMark).some((entry) => entry.action === action && entry.decision === "approve")) {
+        findings.push(
+          error("T1.ask-effects", `${method} with its ask approved did not prompt the fake person (approved) before running`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Gate reads through ctx.permission.assert so an approved ask prompts and answers approve before the handler runs.",
+          }),
+        )
+      }
+      if (approved.ok && ((run.synthetic?.effects.length ?? 0) !== effectsBeforeApprove || (run.synthetic?.stateSnapshot() ?? "") !== stateBeforeApprove)) {
+        findings.push(
+          error("T1.ask-effects", `${method} is a read and its approved ask call recorded an effect or changed state`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Keep a read read-only; no provider effect or state transition belongs on a read.",
+          }),
+        )
+      }
     }
     recordStepEvidence(evidence, findings, beforeApproveFindings, {
       check: "T1.ask-effects",
@@ -1103,14 +1228,20 @@ export async function askEffectFindings(
       effectMethod: method,
       before: beforeApproveSnapshot,
       after: runtimeSnapshot(run),
-      cause: !hasFixture && !approved.ok && isUnprovenCode(approved) ? "unproven-code" : undefined,
+      cause: approveUnproven ? "unproven-code" : undefined,
+      failureCode: approved.ok ? undefined : approved.code,
     })
 
     const beforeToolFindings = findings.length
     const beforeToolSnapshot = runtimeSnapshot(run)
+    const toolEffectsBefore = run.synthetic?.effects.length ?? 0
+    const toolRequestsBefore = run.synthetic?.requests.length ?? 0
+    const toolStateBefore = run.synthetic?.stateSnapshot() ?? ""
+    const toolPromptMark = run.promptedAsks.length
     const toolDenied = await run.invokeTool(action, input.input, { rules: askRules(action), codemode: true, askProbe: "refusal" })
+    const toolUnproven = !hasFixture && !toolDenied.ok && isUnprovenCode(toolDenied)
     if (toolDenied.ok || toolDenied.code !== "PERMISSION_DENIED") {
-      if (!hasFixture && isUnprovenCode(toolDenied)) {
+      if (toolUnproven) {
         const message = `${method} ask-rule Code Mode probe ended with ${failureOf(toolDenied)} without a syntheticProviderFixture`
         if (unproven !== undefined) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "tool-denied", cause: "unproven-code", reason: message })
         findings.push(warning("T1.ask-effects", message, {
@@ -1126,6 +1257,24 @@ export async function askEffectFindings(
         )
       }
     }
+    if (!toolUnproven) {
+      if (!run.promptedAsks.slice(toolPromptMark).some((entry) => entry.action === action && entry.decision === "deny")) {
+        findings.push(
+          error("T1.ask-effects", `${method} with an ask rule on Code Mode did not prompt the fake person (denied) before refusing`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Gate reads through ctx.permission.assert on the tool and Code Mode doors so a denied ask prompts before refusing.",
+          }),
+        )
+      }
+      if ((run.synthetic?.effects.length ?? 0) !== toolEffectsBefore || (run.synthetic?.requests.length ?? 0) !== toolRequestsBefore || (run.synthetic?.stateSnapshot() ?? "") !== toolStateBefore) {
+        findings.push(
+          error("T1.ask-effects", `${method} ran provider work or changed state after its Code Mode ask was denied`, {
+            path: `capabilities.methods.${method}`,
+            fix: "Run the permission gate before the handler and provider call on the tool and Code Mode doors too.",
+          }),
+        )
+      }
+    }
     recordStepEvidence(evidence, findings, beforeToolFindings, {
       check: "T1.ask-effects",
       path: `capabilities.methods.${method}`,
@@ -1134,7 +1283,8 @@ export async function askEffectFindings(
       effectMethod: method,
       before: beforeToolSnapshot,
       after: runtimeSnapshot(run),
-      cause: !hasFixture && !toolDenied.ok && isUnprovenCode(toolDenied) ? "unproven-code" : undefined,
+      cause: toolUnproven ? "unproven-code" : undefined,
+      failureCode: toolDenied.ok ? undefined : toolDenied.code,
     })
   }
   return { findings, checks: [...checks] }
@@ -1254,6 +1404,11 @@ export async function mcpMutationFindings(
   const backend = spec?.mcp
   if (mcpEntries.length === 0 && backend === undefined) return { findings, checks: [] }
   checks.add("T1.mcp-mutations")
+  const declaredNotRun = (cause: EvidenceCause, reason: string): void => {
+    for (const [check, path, probe] of declaredMcpProbeEntries(manifest)) {
+      evidence?.record({ check, path, probe, status: "not-run", cause, reason, host: run.version })
+    }
+  }
   if (mcpEntries.length > 0 && (synthetic === undefined || backend === undefined)) {
     const missing = error("T1.mcp-mutations", `${name} declares raw MCP methods (${mcpEntries.map(([method]) => method).join(", ")}) and the synthetic fixture supplies no controlled mock MCP backend; missing raw MCP tools are not skipped`, {
       path: "capabilities.methods",
@@ -1261,6 +1416,7 @@ export async function mcpMutationFindings(
     })
     findings.push(missing)
     evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.methods", probe: "mcp-backend", status: "failed", cause: "missing-tool", reason: missing.message, host: run.version })
+    declaredNotRun("missing-tool", "the mock MCP backend prerequisite was missing")
     return { findings, checks: [...checks] }
   }
   if (synthetic === undefined || run.invokeMcp === undefined) {
@@ -1270,6 +1426,7 @@ export async function mcpMutationFindings(
     })
     findings.push(missing)
     evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.methods", probe: "mcp-dispatch", status: "failed", cause: "failed-check", reason: missing.message, host: run.version })
+    declaredNotRun("check-not-reached", "the controlled mock MCP dispatch was missing")
     return { findings, checks: [...checks] }
   }
   const context = fixtureContext(fixture, aliases)
@@ -1284,6 +1441,7 @@ export async function mcpMutationFindings(
     })
     findings.push(missing)
     evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.accounts", probe: "mcp-account", status: "failed", cause: "missing-input", reason: missing.message, host: run.version })
+    declaredNotRun("missing-input", "no account alias was available for mock MCP calls")
     return { findings, checks: [...checks] }
   }
   const tools = backend?.tools ?? []
@@ -1305,6 +1463,9 @@ export async function mcpMutationFindings(
       })
       findings.push(missing)
       evidence?.record({ check: "T1.mcp-mutations", path: `capabilities.methods.${method}`, probe: `mcp:${toolName}:declared`, status: "failed", cause: "missing-tool", reason: missing.message, host: run.version, effectMethod: `mcp:${toolName}` })
+      for (const [check, path, probe] of mcpMutationProbeEntries(`capabilities.methods.${method}`, toolName, manifest.methods[method]?.effect === "deny")) {
+        evidence?.record({ check, path, probe, status: "not-run", cause: "missing-tool", reason: "the mock MCP backend did not list this declared tool", host: run.version, effectMethod: `mcp:${toolName}` })
+      }
     }
   }
   const state = (): string => synthetic.stateSnapshot()
@@ -1327,6 +1488,10 @@ export async function mcpMutationFindings(
       })
       findings.push(unprotected)
       evidence?.record({ check: "T1.mcp-mutations", path: unprotected.path ?? "capabilities.methods", probe: `mcp:${tool.name}:classification`, status: "failed", cause: "failed-check", reason: unprotected.message, host: run.version, effectMethod: `mcp:${tool.name}` })
+      const unprotectedPath = `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`
+      for (const [check, path, probe] of mcpMutationProbeEntries(unprotectedPath, tool.name)) {
+        evidence?.record({ check, path, probe, status: "not-run", cause: "failed-check", reason: "the mock MCP mutation classification was unprotected before probing", host: run.version, effectMethod: `mcp:${tool.name}` })
+      }
       continue
     }
     const action = toolAction(server, tool.name)
@@ -1392,6 +1557,7 @@ export async function mcpMutationFindings(
     const effectsBeforeAskDeny = synthetic.effects.length
     const callsBeforeAskDeny = synthetic.mcpCalls.length
     const stateBeforeAskDeny = state()
+    const askDeniedPromptMark = run.promptedAsks.length
     const askDenied = await run.invokeMcp({ ...base, rules: askRules(action), askProbe: "refusal" })
     if (askDenied.ok || askDenied.code !== "PERMISSION_DENIED") {
       findings.push(
@@ -1401,7 +1567,7 @@ export async function mcpMutationFindings(
         }),
       )
     }
-    if (!run.promptedAsks.some((entry) => entry.action === action && entry.decision === "deny")) {
+    if (!run.promptedAsks.slice(askDeniedPromptMark).some((entry) => entry.action === action && entry.decision === "deny")) {
       findings.push(
         error("T1.mcp-mutations", `mock MCP mutation ${tool.name} did not prompt (denied) before refusing`, {
           path: "capabilities.methods",
@@ -1433,10 +1599,19 @@ export async function mcpMutationFindings(
     const effectsBeforeApprove = synthetic.effects.length
     const callsBeforeApprove = synthetic.mcpCalls.length
     const stateBeforeApprove = JSON.parse(state()) as Record<string, unknown>
+    const approvePromptMark = run.promptedAsks.length
     const approved = await run.invokeMcp({ ...base, rules: askRules(action), askProbe: "approval" })
     const approveDelta = synthetic.effects.slice(effectsBeforeApprove)
     const approveCalls = synthetic.mcpCalls.length - callsBeforeApprove
     const approveTransition = stateTransitionProblem(stateBeforeApprove, JSON.parse(state()) as Record<string, unknown>, expected)
+    if (!run.promptedAsks.slice(approvePromptMark).some((entry) => entry.action === action && entry.decision === "approve")) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} did not prompt (approved) before running`, {
+          path: "capabilities.methods",
+          fix: "Route the approved MCP mutation through ctx.permission.assert with its generated access rule so the prompt is answered before dispatch.",
+        }),
+      )
+    }
     if (!approved.ok) {
       findings.push(
         error("T1.mcp-mutations", `mock MCP mutation ${tool.name} did not succeed with its ask approved (${failureOf(approved)})`, {
@@ -1486,12 +1661,21 @@ export async function mcpMutationFindings(
     const callsBeforeReplay = synthetic.mcpCalls.length
     const effectsBeforeReplay = synthetic.effects.length
     const stateBeforeReplay = state()
+    const replayPromptMark = run.promptedAsks.length
     const replayedDenied = await run.invokeMcp({ ...base, rules: askRules(action), askProbe: "refusal" })
     if (replayedDenied.ok || replayedDenied.code !== "PERMISSION_DENIED") {
       findings.push(
         error("T1.mcp-mutations", `mock MCP mutation ${tool.name} replayed with a denied ask answered ${failureOf(replayedDenied)}, not PERMISSION_DENIED`, {
           path: "capabilities.methods",
           fix: "A prior approval is never replayed; each mutation asks again and a denial makes no backend call.",
+        }),
+      )
+    }
+    if (!run.promptedAsks.slice(replayPromptMark).some((entry) => entry.action === action && entry.decision === "deny")) {
+      findings.push(
+        error("T1.mcp-mutations", `mock MCP mutation ${tool.name} replay with a denied ask did not prompt (denied) before refusing`, {
+          path: "capabilities.methods",
+          fix: "A prior approval is never replayed; each mutation asks again and a prompt is answered before refusing.",
         }),
       )
     }
@@ -1582,12 +1766,71 @@ export async function mcpMutationFindings(
  * Cursor portability across processes: a cursor returned by an events source read in one plugin process must be
  * accepted (not rejected as invalid/in-memory-only) when passed back in a fresh process / plugin instance.
  */
+/** The validated continuation page expected for one captured cursor. */
+export interface ExpectedCursorPage {
+  readonly source: string
+  readonly account: string
+  readonly owner: string
+  readonly events: string
+  readonly ids: readonly string[]
+  readonly more: boolean
+  readonly trust: string
+}
+
 /** One captured initial cursor ready for fresh-process replay. */
 export interface CapturedEventCursor {
   readonly source: Extract<Manifest["sources"][number], { kind: "events" }>
   readonly method: string
   readonly input: Record<string, unknown>
   readonly cursor: string
+  readonly initialIds: readonly string[]
+  readonly expected: ExpectedCursorPage
+}
+
+interface CursorPageParts {
+  readonly source: string
+  readonly account: string
+  readonly owner: string
+  readonly events: string
+  readonly ids: readonly string[]
+  readonly more: boolean
+  readonly trust: string
+}
+
+function cursorPageParts(value: unknown, expectedAccount: string | undefined): { readonly ok: true; readonly page: CursorPageParts } | { readonly ok: false; readonly reason: string } {
+  if (!plain(value)) return { ok: false, reason: "the page is not an object" }
+  const { source, account, owner, events, cursor, more, trust } = value
+  if (typeof source !== "string" || source === "") return { ok: false, reason: "the page has no source" }
+  if (typeof account !== "string" || account === "") return { ok: false, reason: "the page has no account" }
+  if (expectedAccount !== undefined && account !== expectedAccount) return { ok: false, reason: `the page account ${JSON.stringify(account)} does not match the requested account ${JSON.stringify(expectedAccount)}` }
+  if (!plain(owner)) return { ok: false, reason: "the page has no owner" }
+  if (!Array.isArray(events)) return { ok: false, reason: "the page has no events array" }
+  const ids: string[] = []
+  for (const [index, event] of events.entries()) {
+    const externalId = plain(event) ? event["external_id"] : undefined
+    if (typeof externalId !== "string" || externalId === "") return { ok: false, reason: `event ${index} has no external_id` }
+    ids.push(externalId)
+  }
+  if (typeof cursor !== "string" || cursor.length === 0) return { ok: false, reason: "the page has no durable cursor" }
+  if (typeof more !== "boolean") return { ok: false, reason: "the page has no boolean more flag" }
+  if (trust !== "untrusted") return { ok: false, reason: "the page is not marked trust: untrusted" }
+  return { ok: true, page: { source, account, owner: canonicalJson(owner), events: canonicalJson(events), ids, more, trust } }
+}
+
+function expectedCursorPage(page: CursorPageParts): ExpectedCursorPage {
+  return { source: page.source, account: page.account, owner: page.owner, events: page.events, ids: [...page.ids], more: page.more, trust: page.trust }
+}
+
+function cursorReplayProblem(entry: CapturedEventCursor, actual: CursorPageParts): string | undefined {
+  if (actual.source !== entry.expected.source || actual.account !== entry.expected.account || actual.owner !== entry.expected.owner || actual.trust !== entry.expected.trust || actual.more !== entry.expected.more) {
+    return "the fresh process returned different page metadata than the requested continuation"
+  }
+  if (actual.events !== entry.expected.events || canonicalJson(actual.ids) !== canonicalJson(entry.expected.ids)) {
+    return `the fresh process returned events ${JSON.stringify(actual.ids)} instead of the expected continuation ${JSON.stringify(entry.expected.ids)}`
+  }
+  const overlap = actual.ids.filter((id) => entry.initialIds.includes(id))
+  if (overlap.length > 0) return `the fresh process continuation repeated initial-page event(s) ${JSON.stringify(overlap)}`
+  return undefined
 }
 
 /** Capture initial unscoped cursors from an open `HostRun` for every eligible non-MCP `events` source. */
@@ -1612,15 +1855,26 @@ export async function captureEventCursors(
   const captured: CapturedEventCursor[] = []
   if (sources.length === 0) return { captured, findings, checks: [] }
   if (first.failure !== undefined || first.refusal !== undefined) {
+    const message = `${manifest.plugin.name} failed to start for cursor persistence check: ${first.failure ?? first.refusal}`
     findings.push(
-      error("T1.cursor-persistence", `${manifest.plugin.name} failed to start for cursor persistence check: ${first.failure ?? first.refusal}`, {
+      error("T1.cursor-persistence", message, {
         path: first.entry ?? "package.json",
         fix: "Ensure the plugin starts cleanly so events source cursors can be read and replayed.",
       }),
     )
+    recordNotRunEvidence(options.evidence, first.version, "plugin-not-loaded", "the plugin did not start before cursor capture", sources.flatMap((source) => [
+      ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `capture:${source.id}`] as const,
+      ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`] as const,
+    ]))
     return { captured, findings, checks: ["T1.cursor-persistence"] }
   }
-  if (first.rpc === undefined) return { captured, findings, checks: [] }
+  if (first.rpc === undefined) {
+    recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the plugin registers no RPC door for cursor persistence", sources.flatMap((source) => [
+      ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `capture:${source.id}`] as const,
+      ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`] as const,
+    ]))
+    return { captured, findings, checks: [] }
+  }
   for (const source of sources) {
     const method = source.method
     const methodItem = manifest.methods[method]
@@ -1652,6 +1906,9 @@ export async function captureEventCursors(
           }),
         )
       }
+      recordNotRunEvidence(options.evidence, first.version, !hasFixture && isUnprovenCode(answer) ? "unproven-code" : "check-not-reached", "the initial cursor read failed before replay", [
+        ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
+      ])
       recordStepEvidence(options.evidence, findings, beforeFindings, {
         check: "T1.cursor-persistence",
         path: `capabilities.sources.${source.id}`,
@@ -1661,13 +1918,69 @@ export async function captureEventCursors(
         before: beforeSnapshot,
         after: runtimeSnapshot(first),
         cause: !hasFixture && isUnprovenCode(answer) ? "unproven-code" : undefined,
+        failureCode: answer.ok ? undefined : answer.code,
       })
       continue
     }
     const cursor = plain(answer.output) ? answer.output["cursor"] : undefined
+    const expectedAccount = typeof input["account"] === "string" ? input["account"] : undefined
     if (typeof cursor === "string" && cursor.length > 0) {
       checks.add("T1.cursor-persistence")
-      captured.push({ source, method, input, cursor })
+      const initialValidation = cursorPageParts(answer.output, expectedAccount)
+      if (!initialValidation.ok) {
+        const message = `${source.id}: initial ${method} page is not a valid events page: ${initialValidation.reason}`
+        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Return a complete events page with source, account, owner, events, a durable cursor, more and trust: untrusted." }))
+        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the initial page was invalid before continuation replay", [
+          ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
+        ])
+        recordStepEvidence(options.evidence, findings, beforeFindings, {
+          check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe: `capture:${source.id}`, host: first.version, effectMethod: method,
+          before: beforeSnapshot, after: runtimeSnapshot(first), cause: "failed-check", reason: message,
+        })
+        continue
+      }
+      const beforeContinuation = runtimeSnapshot(first)
+      const continuation = await first.call(method, { ...input, cursor }, { rules: ALLOW_ALL, askProbe: "approval" })
+      if (!continuation.ok) {
+        const message = `${source.id}: first-process ${method} cursor continuation failed (${failureOf(continuation)})`
+        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Make the cursor read continuation succeed without depending on process memory." }))
+        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation failed", [
+          ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
+        ])
+        recordStepEvidence(options.evidence, findings, beforeFindings, {
+          check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe: `capture:${source.id}`, host: first.version, effectMethod: method,
+          before: beforeSnapshot, after: runtimeSnapshot(first), cause: "failed-check", reason: message, failureCode: continuation.ok ? undefined : continuation.code,
+        })
+        void beforeContinuation
+        continue
+      }
+      const expectedValidation = cursorPageParts(continuation.output, expectedAccount)
+      if (!expectedValidation.ok) {
+        const message = `${source.id}: first-process ${method} cursor continuation page is invalid: ${expectedValidation.reason}`
+        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Return a complete events page for the requested continuation." }))
+        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation page was invalid", [
+          ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
+        ])
+        recordStepEvidence(options.evidence, findings, beforeFindings, {
+          check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe: `capture:${source.id}`, host: first.version, effectMethod: method,
+          before: beforeSnapshot, after: runtimeSnapshot(first), cause: "failed-check", reason: message,
+        })
+        continue
+      }
+      const overlap = expectedValidation.page.ids.filter((id) => initialValidation.page.ids.includes(id))
+      if (overlap.length > 0) {
+        const message = `${source.id}: ${method} cursor continuation repeated initial-page event(s) ${JSON.stringify(overlap)}`
+        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "A cursor resumes after the page's last event and never repeats events already delivered." }))
+        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation overlapped the initial page", [
+          ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
+        ])
+        recordStepEvidence(options.evidence, findings, beforeFindings, {
+          check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe: `capture:${source.id}`, host: first.version, effectMethod: method,
+          before: beforeSnapshot, after: runtimeSnapshot(first), cause: "failed-check", reason: message,
+        })
+        continue
+      }
+      captured.push({ source, method, input, cursor, initialIds: [...initialValidation.page.ids], expected: expectedCursorPage(expectedValidation.page) })
       recordStepEvidence(options.evidence, findings, beforeFindings, {
         check: "T1.cursor-persistence",
         path: `capabilities.sources.${source.id}`,
@@ -1686,6 +1999,9 @@ export async function captureEventCursors(
           fix: "Return the page's non-empty durable cursor on every events read, empty pages included.",
         }),
       )
+      recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "no initial cursor was available for replay", [
+        ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
+      ])
       recordStepEvidence(options.evidence, findings, beforeFindings, {
         check: "T1.cursor-persistence",
         path: `capabilities.sources.${source.id}`,
@@ -1716,12 +2032,25 @@ export async function replayEventCursors(
   const fresh = await createFresh()
   try {
     if (fresh.failure !== undefined || fresh.refusal !== undefined) {
+      const message = `${manifest.plugin.name} failed to start in a fresh process for cursor persistence check: ${fresh.failure ?? fresh.refusal}`
       findings.push(
-        error("T1.cursor-persistence", `${manifest.plugin.name} failed to start in a fresh process for cursor persistence check: ${fresh.failure ?? fresh.refusal}`, {
+        error("T1.cursor-persistence", message, {
           path: fresh.entry ?? "package.json",
           fix: "Ensure the plugin starts cleanly in a fresh process.",
         }),
       )
+      for (const entry of captured) {
+        options.evidence?.record({
+          check: "T1.cursor-persistence",
+          path: `capabilities.sources.${entry.source.id}`,
+          probe: `replay:${entry.source.id}`,
+          status: "not-run",
+          cause: "plugin-not-loaded",
+          reason: "the plugin did not start in a fresh process before cursor replay",
+          host: fresh.version,
+          effectMethod: entry.method,
+        })
+      }
       return { findings }
     }
     for (const entry of captured) {
@@ -1747,15 +2076,25 @@ export async function replayEventCursors(
           )
         }
       } else {
-        const answeredAccount = plain(resumed.output) ? resumed.output["account"] : undefined
-        const expectedAccount = entry.input["account"]
-        if (typeof answeredAccount === "string" && typeof expectedAccount === "string" && answeredAccount !== expectedAccount) {
+        const expectedAccount = typeof entry.input["account"] === "string" ? entry.input["account"] : undefined
+        const actualPage = cursorPageParts(resumed.output, expectedAccount)
+        if (!actualPage.ok) {
           findings.push(
-            error("T1.cursor-persistence", `${entry.source.id}: replayed cursor for ${entry.method} under account ${expectedAccount} answered account ${answeredAccount}`, {
+            error("T1.cursor-persistence", `${entry.source.id}: fresh-process ${entry.method} cursor continuation returned an invalid page: ${actualPage.reason}`, {
               path: `capabilities.methods.${entry.method}`,
-              fix: "Bind the durable cursor to its account and answer only that account's page.",
+              fix: "Return the requested events continuation page with source, account, owner, events, a durable cursor, more and trust: untrusted.",
             }),
           )
+        } else {
+          const problem = cursorReplayProblem(entry, actualPage.page)
+          if (problem !== undefined) {
+            findings.push(
+              error("T1.cursor-persistence", `${entry.source.id}: ${problem}`, {
+                path: `capabilities.methods.${entry.method}`,
+                fix: "Persist the exact continuation cursor state and return the same requested page in a fresh process without repeating initial events.",
+              }),
+            )
+          }
         }
       }
       recordStepEvidence(options.evidence, findings, beforeFindings, {
@@ -1767,6 +2106,7 @@ export async function replayEventCursors(
         before: beforeSnapshot,
         after: runtimeSnapshot(fresh),
         cause: !hasFixture && !resumed.ok && resumed.code !== "CURSOR_INVALID" && isUnprovenCode(resumed) ? "unproven-code" : undefined,
+        failureCode: resumed.ok ? undefined : resumed.code,
       })
     }
   } finally {

@@ -1392,16 +1392,17 @@ describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never 
   test("a host that asks never answers: the check reports TIMEOUT after its bound instead of hanging", async () => {
     const { manifest, aliases, cases } = fenceOf()
     const run = stubRun((input, rules) => (evaluate(rules, input.action, "*") === "allow" ? Promise.resolve({ ok: true }) : new Promise<AssertResult>(() => {})))
+    const assertTimeoutMs = 20
     const started = Date.now()
     const evidence = new EvidenceCollector({ directory: fixtureDirectory })
-    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence)
+    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence, { assertTimeoutMs })
     const elapsed = Date.now() - started
     assert.equal(found.length, cases.length * aliases.length * (aliases.length - 1))
-    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /TIMEOUT/.test(finding.message)))
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /TIMEOUT/.test(finding.message) && new RegExp(`within ${assertTimeoutMs} ms`).test(finding.message)), JSON.stringify(found))
     assert.ok(found.some((finding) => /personal's tool/.test(finding.message)))
     assert.ok(found.some((finding) => /work's tool/.test(finding.message)))
-    assert.ok(elapsed >= GRANT_ASSERT_TIMEOUT_MS - 50, `the check waited ${elapsed} ms for the host's answer`)
-    assert.ok(elapsed < GRANT_ASSERT_TIMEOUT_MS * 12, `the check did not hang: ${elapsed} ms`)
+    assert.ok(elapsed >= assertTimeoutMs, `the check waited ${elapsed} ms for the host's bounded answer`)
+    assert.ok(elapsed < assertTimeoutMs * (found.length + 2) + 500, `the check did not hang: ${elapsed} ms`)
     assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "failed" && entry.failureCode === "TIMEOUT").length, found.length)
   })
 
@@ -1580,7 +1581,7 @@ describe("beta.9 conformance checks", () => {
         Promise.resolve(
           stubRpcRun(async (_method, input) => {
             seenInputs.push(input)
-            return { ok: true, output: { cursor: "cur_durable_1", events: [], more: false } }
+            return { ok: true, output: { source: "messages", account: "work", owner: { id: "work" }, events: [], cursor: "cur_durable_1", more: false, trust: "untrusted" } }
           }, () => firstClosed++),
         ),
       () =>
@@ -1588,7 +1589,7 @@ describe("beta.9 conformance checks", () => {
           stubRpcRun(async (_method, input) => {
             const payload = input as Record<string, unknown>
             return payload["cursor"] === "cur_durable_1"
-              ? { ok: true, output: { cursor: "cur_durable_2", events: [], more: false } }
+              ? { ok: true, output: { source: "messages", account: "work", owner: { id: "work" }, events: [], cursor: "cur_durable_2", more: false, trust: "untrusted" } }
               : { ok: false, code: "CURSOR_INVALID", message: "missing cursor" }
           }, () => freshClosed++),
         ),
@@ -1603,7 +1604,7 @@ describe("beta.9 conformance checks", () => {
     assert.deepEqual(seenInputs[0], { source: "messages", account: "work" })
 
     // In-memory-only cursor rejected with CURSOR_INVALID in a fresh instance fails even without hasFixture.
-    const callerRun = stubRpcRun(async () => ({ ok: true, output: { cursor: "cur_mem_1", events: [], more: false } }), () => firstClosed++)
+    const callerRun = stubRpcRun(async () => ({ ok: true, output: { source: "messages", account: "work", owner: { id: "work" }, events: [], cursor: "cur_mem_1", more: false, trust: "untrusted" } }), () => firstClosed++)
     const inMemory = await cursorPersistenceFindings(
       manifest,
       callerRun,
@@ -1631,6 +1632,62 @@ describe("beta.9 conformance checks", () => {
     assert.equal(errors(unavailable.findings).length, 0)
     assert.ok(unavailable.findings.some((finding) => finding.id === "T1.cursor-persistence" && finding.level === "warning"))
     assert.ok(unproven.some((entry) => entry.id === "T1.cursor-persistence"))
+
+    // A fresh process answering {} or an earlier page is not proof of the requested continuation page.
+    const continuationPage = (account: string, cursor: string, events: Array<{ readonly external_id: string }>) => ({
+      source: "messages",
+      account,
+      owner: { id: account },
+      events,
+      cursor,
+      more: false,
+      trust: "untrusted",
+    })
+    const freshFor = (answer: () => { readonly ok: true; readonly output: unknown }): HostRun =>
+      stubRpcRun(async () => answer())
+    const firstFor = (initialEvents: Array<{ readonly external_id: string }>, nextEvents: Array<{ readonly external_id: string }>): HostRun =>
+      stubRpcRun(async (_method, input) => {
+        const payload = input as Record<string, unknown>
+        return { ok: true, output: continuationPage("work", "cur_1", typeof payload["cursor"] === "string" ? nextEvents : initialEvents) }
+      })
+    const empty = await cursorPersistenceFindings(
+      manifest,
+      firstFor([{ external_id: "m-work" }], []),
+      () => Promise.resolve(freshFor(() => ({ ok: true, output: {} }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(empty.findings.some((finding) => finding.id === "T1.cursor-persistence" && /invalid page/.test(finding.message)), JSON.stringify(empty.findings))
+    const overlapped = await cursorPersistenceFindings(
+      manifest,
+      firstFor([{ external_id: "m-work" }], []),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", [{ external_id: "m-work" }]) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(overlapped.findings.some((finding) => finding.id === "T1.cursor-persistence" && /expected continuation|repeated initial-page/.test(finding.message)), JSON.stringify(overlapped.findings))
+    const wrongAccount = await cursorPersistenceFindings(
+      manifest,
+      firstFor([{ external_id: "m-work" }], []),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("personal", "cur_1", []) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(wrongAccount.findings.some((finding) => finding.id === "T1.cursor-persistence" && /does not match the requested account/.test(finding.message)), JSON.stringify(wrongAccount.findings))
+  })
+
+  test("runConformance records cursor not-run evidence when an earlier host failure skips cursor checks", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeFileSync(join(directory, "index.js"), 'export default { id: "fixture", async setup() { throw new Error("fixture setup failed") } }\n')
+    const report = await runConformance(directory, { hosts: ["2.6.7"] })
+    assert.equal(report.ok, false)
+    assert.ok(report.findings.some((finding) => finding.id === "T1.load" && finding.level === "error"))
+    const cursor = (report.evidence ?? []).filter((entry) => entry.check === "T1.cursor-persistence" && entry.path === "capabilities.sources.fixture.messages")
+    assert.deepEqual(cursor.map((entry) => entry.probe).sort(), ["capture:fixture.messages", "replay:fixture.messages"])
+    assert.ok(cursor.every((entry) => entry.status === "not-run" && entry.cause === "check-not-reached"), JSON.stringify(cursor))
   })
 
   test("runConformance and t1 validate explicit entry paths instead of ignoring them", async () => {

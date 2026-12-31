@@ -50,6 +50,7 @@ export type EvidenceCause =
   | "check-not-reached"
   | "no-cursor"
   | "missing-tool"
+  | "input-mismatch"
   | "failed-check"
 
 /** The fixture identity behind a probe: proven by a digest, or explicitly unknown. */
@@ -72,8 +73,9 @@ export interface EvidenceExpectedEffect {
   readonly account: string
   readonly target: string
   readonly state: {
-    readonly path: readonly string[]
-    readonly identityKeys?: readonly string[] | undefined
+    /** Safe structural metadata only: no raw path segments or identity key names can leak private state. */
+    readonly pathLength: number
+    readonly identityFields: number
     readonly hasBefore: boolean
     readonly hasAfter: boolean
   }

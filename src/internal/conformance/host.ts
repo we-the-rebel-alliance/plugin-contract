@@ -665,7 +665,7 @@ export async function replayFindings(
   const account = aliases[0]
   const name = manifest.plugin.name
   const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }])
-  const recordStep = (beforeFindings: number, probe: string, method: string, before: ReturnType<typeof runtimeSnapshot>, status?: "measured" | "unproven" | "failed", cause?: ReturnType<typeof causeFromReason>, reason?: string): void => {
+  const recordStep = (beforeFindings: number, probe: string, method: string, before: ReturnType<typeof runtimeSnapshot>, status?: "measured" | "unproven" | "failed", cause?: ReturnType<typeof causeFromReason>, reason?: string, failureCode?: string): void => {
     if (evidence === undefined) return
     const added = findings.slice(beforeFindings)
     const errorFinding = added.find((finding) => finding.level === "error")
@@ -679,6 +679,7 @@ export async function replayFindings(
       status: finalStatus,
       ...(finalStatus === "measured" ? {} : { cause: cause ?? (finalStatus === "unproven" ? "unproven-code" as const : "failed-check" as const) }),
       ...(finalReason === undefined ? {} : { reason: finalReason }),
+      ...(failureCode === undefined ? {} : { failureCode }),
       host: run.version,
       effectMethod: method,
       observed: evidenceDelta(before, runtimeSnapshot(run)),
@@ -713,13 +714,15 @@ export async function replayFindings(
           }),
         )
       }
-      recordStep(beforePlanFindings, "plan", method, beforePlan, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code") : "failed-check", message)
+      recordStep(beforePlanFindings, "plan", method, beforePlan, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code") : "failed-check", message, planned.ok ? undefined : planned.code)
       continue
     }
     recordStep(beforePlanFindings, "plan", method, beforePlan)
     const beforeFirstFindings = findings.length
     const beforeFirst = runtimeSnapshot(run)
     const first = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" })
+    const afterFirst = runtimeSnapshot(run)
+    const firstEffects = afterFirst.effects - beforeFirst.effects
     if (!first.ok) {
       const message = `${method} could not commit a valid plan under an allow rule (${callFailure(first)}), so its positive operation is unproven`
       if (!hasFixture && isUnprovenCode(first)) {
@@ -738,13 +741,18 @@ export async function replayFindings(
           }),
         )
       }
-      recordStep(beforeFirstFindings, "commit", method, beforeFirst, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenCode(first) ? "unproven-code" : "failed-check", message)
+      recordStep(beforeFirstFindings, "commit", method, beforeFirst, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenCode(first) ? "unproven-code" : "failed-check", message, first.ok ? undefined : first.code)
       continue
     }
     recordStep(beforeFirstFindings, "commit", method, beforeFirst)
     const beforeSecondFindings = findings.length
-    const beforeSecond = runtimeSnapshot(run)
+    const beforeSecond = afterFirst
     const second = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" })
+    const afterSecond = runtimeSnapshot(run)
+    const secondEffects = afterSecond.effects - beforeSecond.effects
+    const secondRequests = afterSecond.requests - beforeSecond.requests
+    const secondMcpCalls = afterSecond.mcpCalls - beforeSecond.mcpCalls
+    const replayReexecuted = run.synthetic !== undefined && (secondEffects !== 0 || secondRequests !== 0 || secondMcpCalls !== 0 || afterSecond.state !== beforeSecond.state)
     if (!second.ok || !sameJson(first.output, second.output)) {
       findings.push(
         error(
@@ -757,7 +765,19 @@ export async function replayFindings(
         ),
       )
     }
-    recordStep(beforeSecondFindings, "replay", method, beforeSecond)
+    if (replayReexecuted) {
+      findings.push(
+        error(
+          "T1.replay-safe",
+          `${method} replayed the same planId and recorded ${secondEffects} new provider effect(s), ${secondRequests} request(s) and ${secondMcpCalls} MCP call(s) after the first invocation recorded ${firstEffects} effect(s)`,
+          {
+            path: `capabilities.methods.${method}`,
+            fix: "Return the first result before the handler and provider run on replay; a repeated planId must record no second effect, request or state change.",
+          },
+        ),
+      )
+    }
+    recordStep(beforeSecondFindings, "replay", method, beforeSecond, undefined, undefined, undefined, second.ok ? undefined : second.code)
   }
   return findings
 }
@@ -804,7 +824,7 @@ export async function rpcFindings(
   const findings: Finding[] = []
   const rules: PermissionRule[] = [{ action: "*", resource: "*", effect: "allow" }]
   const account = aliases[0]
-  const recordStep = (beforeFindings: number, probe: string, method: string, before: ReturnType<typeof runtimeSnapshot>, cause?: ReturnType<typeof causeFromReason>, reason?: string): void => {
+  const recordStep = (beforeFindings: number, probe: string, method: string, before: ReturnType<typeof runtimeSnapshot>, cause?: ReturnType<typeof causeFromReason>, reason?: string, failureCode?: string): void => {
     if (evidence === undefined) return
     const added = findings.slice(beforeFindings)
     const errorFinding = added.find((finding) => finding.level === "error")
@@ -818,6 +838,7 @@ export async function rpcFindings(
       status,
       ...(status === "measured" ? {} : { cause: cause ?? (status === "unproven" ? "unproven-code" as const : "failed-check" as const) }),
       ...(finalReason === undefined ? {} : { reason: finalReason }),
+      ...(failureCode === undefined ? {} : { failureCode }),
       host: run.version,
       effectMethod: method,
       observed: evidenceDelta(before, runtimeSnapshot(run)),
@@ -856,7 +877,7 @@ export async function rpcFindings(
             }),
           )
         }
-        recordStep(beforePlanFindings, "plan", method, beforePlan, !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code") : "failed-check", message)
+        recordStep(beforePlanFindings, "plan", method, beforePlan, !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code") : "failed-check", message, planned.ok ? undefined : planned.code)
         continue
       }
       const plannedMethod = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { readonly method?: unknown }).method : undefined
@@ -868,7 +889,7 @@ export async function rpcFindings(
             fix: `Make ${planMethod} answer method: "${method}".`,
           }),
         )
-        recordStep(beforePlanFindings, "plan", method, beforePlan, "failed-check", message)
+        recordStep(beforePlanFindings, "plan", method, beforePlan, "failed-check", message, planned.ok ? undefined : planned.code)
         continue
       }
       recordStep(beforePlanFindings, "plan", method, beforePlan)
@@ -898,7 +919,7 @@ export async function rpcFindings(
               }),
             )
           }
-          recordStep(beforePositiveFindings, "positive", method, beforePositive, !hasFixture && isUnprovenCode(positive) ? "unproven-code" : "failed-check", message)
+          recordStep(beforePositiveFindings, "positive", method, beforePositive, !hasFixture && isUnprovenCode(positive) ? "unproven-code" : "failed-check", message, positive.ok ? undefined : positive.code)
           continue
         }
         recordStep(beforePositiveFindings, "positive", method, beforePositive)
@@ -912,7 +933,7 @@ export async function rpcFindings(
       if (answer.ok || answer.code !== "PERMISSION_DENIED") {
         findings.push(error("T1.rpc-confirmation", `${method} is effect: deny and its RPC call ran with an allow rule${answer.ok ? "" : ` (${answer.code})`}`, { path: `capabilities.methods.${method}`, fix: "Refuse effect: deny over RPC before any permission gate or handler run." }))
       }
-      recordStep(beforeDeny, "rpc-deny", method, beforeDenyCounts)
+      recordStep(beforeDeny, "rpc-deny", method, beforeDenyCounts, undefined, undefined, answer.ok ? undefined : answer.code)
       continue
     }
     const beforeAsk = findings.length
@@ -921,14 +942,14 @@ export async function rpcFindings(
     if (askRefused.ok || askRefused.code !== "PERMISSION_DENIED") {
       findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran when a permission ask rule was rejected${askRefused.ok ? "" : ` (${askRefused.code})`}`, { path: `capabilities.methods.${method}`, fix: "Gate every RPC method through ctx.permission.assert so a rejected ask refuses with PERMISSION_DENIED." }))
     }
-    recordStep(beforeAsk, "rpc-ask-refusal", method, beforeAskCounts)
+    recordStep(beforeAsk, "rpc-ask-refusal", method, beforeAskCounts, undefined, undefined, askRefused.ok ? undefined : askRefused.code)
     const beforeDenyRule = findings.length
     const beforeDenyRuleCounts = runtimeSnapshot(run)
     const denyRefused = await run.call(method, input, { rules: [{ action, resource: "*", effect: "deny" }] })
     if (denyRefused.ok || denyRefused.code !== "PERMISSION_DENIED") {
       findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran under a permission deny rule${denyRefused.ok ? "" : ` (${denyRefused.code})`}`, { path: `capabilities.methods.${method}`, fix: "Gate every RPC method through ctx.permission.assert so a deny rule refuses with PERMISSION_DENIED." }))
     }
-    recordStep(beforeDenyRule, "rpc-deny-rule", method, beforeDenyRuleCounts)
+    recordStep(beforeDenyRule, "rpc-deny-rule", method, beforeDenyRuleCounts, undefined, undefined, denyRefused.ok ? undefined : denyRefused.code)
   }
   return findings
 }
@@ -1018,10 +1039,10 @@ function grantAliasApplies(manifest: Manifest, aliases: readonly string[]): bool
 export const GRANT_ASSERT_TIMEOUT_MS = 1_500
 
 /** One assert, answered by the host or by the clock; a never-answering ask is a `TIMEOUT`, never a hang. */
-async function assertWithin(run: HostRun, input: { readonly sessionID: string; readonly action: string; readonly resources: readonly string[] }): Promise<AssertResult> {
+async function assertWithin(run: HostRun, input: { readonly sessionID: string; readonly action: string; readonly resources: readonly string[] }, timeoutMs: number): Promise<AssertResult> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<AssertResult>((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, code: "TIMEOUT", message: `the host did not answer the assert for ${input.action} within ${GRANT_ASSERT_TIMEOUT_MS} ms` }), GRANT_ASSERT_TIMEOUT_MS)
+    timer = setTimeout(() => resolve({ ok: false, code: "TIMEOUT", message: `the host did not answer the assert for ${input.action} within ${timeoutMs} ms` }), timeoutMs)
   })
   const asked = Promise.resolve(run.assert(input)).catch(() => ({ ok: false as const, code: "UNAVAILABLE", message: "the host's assert threw instead of answering; a host failure is reported as UNAVAILABLE" }))
   try {
@@ -1042,8 +1063,10 @@ export async function grantAliasFindings(
   hasFixture = false,
   unproven: UnprovenCheck[] = [],
   evidence?: EvidenceSink,
+  options: { readonly assertTimeoutMs?: number | undefined } = {},
 ): Promise<Finding[]> {
   if (!grantAliasApplies(manifest, aliases)) return []
+  const timeoutMs = options.assertTimeoutMs !== undefined && Number.isFinite(options.assertTimeoutMs) && options.assertTimeoutMs > 0 ? options.assertTimeoutMs : GRANT_ASSERT_TIMEOUT_MS
   const all = grantAliasCandidates(manifest)
   const nonAsk = all.filter((candidate) => !candidate.asks)
   const candidates = nonAsk.length > 0 ? nonAsk : all
@@ -1065,7 +1088,7 @@ export async function grantAliasFindings(
       const sessionID = await run.session(fenced.value)
       const beforeOwnFindings = findings.length
       const beforeOwn = runtimeSnapshot(run)
-      const own = await assertWithin(run, { sessionID, action: allowed, resources: ["*"] })
+      const own = await assertWithin(run, { sessionID, action: allowed, resources: ["*"] }, timeoutMs)
       if (!own.ok) {
         if (!hasFixture && asks && own.code === "PERMISSION_DENIED" && /denied this ask/i.test(own.message)) {
           const message = `a grant for ${first} could not prove its own effect: ask tool ${allowed} without an approved syntheticProviderFixture ask`
@@ -1094,6 +1117,7 @@ export async function grantAliasFindings(
         probe: `own:${source.id}:${operation}:${first}`,
         status: ownError !== undefined ? "failed" : ownWarning !== undefined ? "unproven" : "measured",
         ...(ownError !== undefined ? { cause: "failed-check" as const, reason: ownError.message } : ownWarning !== undefined ? { cause: "unproven-code" as const, reason: ownWarning.message } : {}),
+        ...(!own.ok ? { failureCode: own.code } : {}),
         host: run.version,
         observed: evidenceDelta(beforeOwn, runtimeSnapshot(run)),
       })
@@ -1103,7 +1127,7 @@ export async function grantAliasFindings(
         const denied = toolAction(otherServer.value, operation)
         const beforeCrossFindings = findings.length
         const beforeCross = runtimeSnapshot(run)
-        const crossed = await assertWithin(run, { sessionID, action: denied, resources: ["*"] })
+        const crossed = await assertWithin(run, { sessionID, action: denied, resources: ["*"] }, timeoutMs)
         if (crossed.ok) {
           findings.push(
             error("T1.grant-alias", `a grant for ${first} allows ${other}'s tool ${denied}, so one alias can reach another alias's tools`, {
@@ -1126,6 +1150,7 @@ export async function grantAliasFindings(
           probe: `cross:${source.id}:${operation}:${first}:${other}`,
           status: crossError === undefined ? "measured" : "failed",
           ...(crossError === undefined ? {} : { cause: "failed-check" as const, reason: crossError.message }),
+          ...(!crossed.ok ? { failureCode: crossed.code } : {}),
           host: run.version,
           observed: evidenceDelta(beforeCross, runtimeSnapshot(run)),
         })
@@ -1151,7 +1176,7 @@ export async function accountFindings(
   const method = preferred !== undefined && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"))
   if (method === undefined) return []
   const findings: Finding[] = []
-  const recordStep = (beforeFindings: number, probe: string, path: string, before: ReturnType<typeof runtimeSnapshot>, cause?: ReturnType<typeof causeFromReason>, reason?: string): void => {
+  const recordStep = (beforeFindings: number, probe: string, path: string, before: ReturnType<typeof runtimeSnapshot>, cause?: ReturnType<typeof causeFromReason>, reason?: string, failureCode?: string): void => {
     if (evidence === undefined) return
     const added = findings.slice(beforeFindings)
     const errorFinding = added.find((finding) => finding.level === "error")
@@ -1165,6 +1190,7 @@ export async function accountFindings(
       status,
       ...(status === "measured" ? {} : { cause: cause ?? (status === "unproven" ? "unproven-code" as const : "failed-check" as const) }),
       ...(finalReason === undefined ? {} : { reason: finalReason }),
+      ...(failureCode === undefined ? {} : { failureCode }),
       host: run.version,
       effectMethod: method,
       observed: evidenceDelta(before, runtimeSnapshot(run)),
@@ -1175,12 +1201,12 @@ export async function accountFindings(
   const beforeMissing = runtimeSnapshot(run)
   const missing = await run.call(method, base, {})
   if (missing.ok || missing.code !== "ACCOUNT_REQUIRED") findings.push(error("T1.accounts", `${method} with two aliases and no account answered ${missing.ok ? "a result" : missing.code}, not ACCOUNT_REQUIRED`, { path: `capabilities.methods.${method}.accounts` }))
-  recordStep(beforeMissingFindings, "missing-account", `capabilities.methods.${method}.accounts`, beforeMissing)
+  recordStep(beforeMissingFindings, "missing-account", `capabilities.methods.${method}.accounts`, beforeMissing, undefined, undefined, missing.ok ? undefined : missing.code)
   const beforeUnknownFindings = findings.length
   const beforeUnknown = runtimeSnapshot(run)
   const unknown = await run.call(method, { ...base, account: "nobodyhere" }, {})
   if (unknown.ok || unknown.code !== "ACCOUNT_UNKNOWN") findings.push(error("T1.accounts", `${method} with the unknown alias nobodyhere answered ${unknown.ok ? "a result" : unknown.code}, not ACCOUNT_UNKNOWN`, { path: `capabilities.methods.${method}.accounts` }))
-  recordStep(beforeUnknownFindings, "unknown-account", `capabilities.methods.${method}.accounts`, beforeUnknown)
+  recordStep(beforeUnknownFindings, "unknown-account", `capabilities.methods.${method}.accounts`, beforeUnknown, undefined, undefined, unknown.ok ? undefined : unknown.code)
   for (const alias of aliases) {
     const beforePositiveFindings = findings.length
     const beforePositive = runtimeSnapshot(run)
@@ -1197,14 +1223,14 @@ export async function accountFindings(
       }
     } else {
       const answeredAccount = positive.output !== null && typeof positive.output === "object" && !Array.isArray(positive.output) ? (positive.output as { readonly account?: unknown }).account : undefined
-      if (typeof answeredAccount === "string" && answeredAccount !== alias) {
-        findings.push(error("T1.accounts", `${method} positive account probe for ${alias} answered for account ${JSON.stringify(answeredAccount)} instead of ${JSON.stringify(alias)}`, {
+      if (answeredAccount !== alias) {
+        findings.push(error("T1.accounts", `${method} positive account probe for ${alias} answered ${answeredAccount === undefined ? "without" : `for ${JSON.stringify(answeredAccount)}, not`} its own alias ${JSON.stringify(alias)}`, {
           path: `capabilities.methods.${method}.accounts`,
-          fix: "Resolve each alias's own profile and credential and answer that alias, never another account's data.",
+          fix: "Resolve each alias's own profile and credential and answer that alias, never another account's data or an accountless result.",
         }))
       }
     }
-    recordStep(beforePositiveFindings, `account:${alias}`, `capabilities.methods.${method}.accounts`, beforePositive, cause)
+    recordStep(beforePositiveFindings, `account:${alias}`, `capabilities.methods.${method}.accounts`, beforePositive, cause, undefined, positive.ok ? undefined : positive.code)
   }
   const cursorMethod = typeof cursor?.method === "string" && manifest.methods[cursor.method] !== undefined ? cursor.method : method === "events_list" ? method : undefined
   const first = typeof cursor?.account === "string" && aliases.includes(cursor.account) ? cursor.account : aliases[0]
@@ -1230,13 +1256,13 @@ export async function accountFindings(
         fix: "Return the page's non-empty durable cursor, as the events contract requires.",
       }))
     }
-    recordStep(beforeIssueFindings, `cursor-issue:${first}`, `capabilities.methods.${cursorMethod}.accounts`, beforeIssue, issueCause)
+    recordStep(beforeIssueFindings, `cursor-issue:${first}`, `capabilities.methods.${cursorMethod}.accounts`, beforeIssue, issueCause, undefined, issued.ok ? undefined : issued.code)
     if (issued.ok && typeof token === "string" && token.length > 0) {
       const beforeCrossFindings = findings.length
       const beforeCross = runtimeSnapshot(run)
       const crossed = await run.call(cursorMethod, { ...(inputs[cursorMethod] ?? {}), account: second, cursor: token }, {})
       if (crossed.ok || crossed.code !== "CURSOR_INVALID") findings.push(error("T1.accounts", `${first}'s cursor read under ${second} answered ${crossed.ok ? "a page" : crossed.code}, not CURSOR_INVALID`, { path: `capabilities.methods.${cursorMethod}.accounts` }))
-      recordStep(beforeCrossFindings, `cursor-cross:${first}:${second}`, `capabilities.methods.${cursorMethod}.accounts`, beforeCross)
+      recordStep(beforeCrossFindings, `cursor-cross:${first}:${second}`, `capabilities.methods.${cursorMethod}.accounts`, beforeCross, undefined, undefined, crossed.ok ? undefined : crossed.code)
     }
   }
   return findings

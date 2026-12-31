@@ -33,7 +33,7 @@ export interface UnprovenCheck {
 /** Whether a probe was measured, could not be proven, failed, or was not run. */
 export type EvidenceStatus = "measured" | "unproven" | "failed" | "not-run";
 /** Why a probe has no measured evidence. */
-export type EvidenceCause = "no-fixture" | "fixture-invalid" | "missing-input" | "missing-expectation" | "unproven-code" | "unconfigured-options" | "no-host" | "host-unavailable" | "plugin-not-loaded" | "check-not-reached" | "no-cursor" | "missing-tool" | "failed-check";
+export type EvidenceCause = "no-fixture" | "fixture-invalid" | "missing-input" | "missing-expectation" | "unproven-code" | "unconfigured-options" | "no-host" | "host-unavailable" | "plugin-not-loaded" | "check-not-reached" | "no-cursor" | "missing-tool" | "input-mismatch" | "failed-check";
 /** The fixture identity behind a probe: proven by a digest, or explicitly unknown. */
 export interface EvidenceFixture {
     readonly kind: "synthetic" | "recorded" | "none";
@@ -53,8 +53,9 @@ export interface EvidenceExpectedEffect {
     readonly account: string;
     readonly target: string;
     readonly state: {
-        readonly path: readonly string[];
-        readonly identityKeys?: readonly string[] | undefined;
+        /** Safe structural metadata only: no raw path segments or identity key names can leak private state. */
+        readonly pathLength: number;
+        readonly identityFields: number;
         readonly hasBefore: boolean;
         readonly hasAfter: boolean;
     };

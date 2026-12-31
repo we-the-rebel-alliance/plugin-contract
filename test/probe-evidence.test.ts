@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, test } from "node:test"
 import { runConformance, syntheticProviderFixture } from "../src/conformance.ts"
-import { EvidenceCollector, causeFromReason, evidenceDelta, recordUnprovenEvidence, runtimeSnapshot, type EvidenceSink } from "../src/internal/conformance/evidence.ts"
+import { EvidenceCollector, causeFromReason, evidenceDelta, failureCodeOf, recordUnprovenEvidence, runtimeSnapshot, type EvidenceSink } from "../src/internal/conformance/evidence.ts"
 import type { ProbeEvidence } from "../src/internal/conformance/report.ts"
 import type { HostRun } from "../src/internal/host/index.ts"
 
@@ -50,14 +50,14 @@ describe("per-probe evidence", () => {
     const fixture = syntheticProviderFixture({
       plugin: "fixture",
       accounts: [{ alias: "work", credential: "synthetic-work-token" }],
-      state: { payload: canary },
+      state: { [canary]: { [canary]: canary } },
       inputs: { send: {} },
       expectedEffects: {
         send: {
           operation: "private.op",
           account: "work",
           target: "payload",
-          state: { path: ["payload"], identity: { id: canary }, before: canary, after: "changed" },
+          state: { path: ["payload", canary], identity: { [canary]: "payload" }, before: canary, after: "changed" },
         },
       },
     })
@@ -75,8 +75,14 @@ describe("per-probe evidence", () => {
     const entry = collector.entries[0]
     assert.equal(entry?.failureCode, "UNAVAILABLE")
     assert.equal(Object.hasOwn(entry ?? {}, "reason"), false, "raw failure text is not stored")
-    assert.deepEqual(entry?.expectedEffect?.state, { path: ["payload"], identityKeys: ["id"], hasBefore: true, hasAfter: true })
-    assert.equal(JSON.stringify(collector.entries).includes(canary), false, "no raw state value or failure text reaches evidence")
+    assert.deepEqual(entry?.expectedEffect?.state, { pathLength: 2, identityFields: 1, hasBefore: true, hasAfter: true })
+    assert.equal(JSON.stringify(collector.entries).includes(canary), false, "no raw state path/key/value or failure text reaches evidence")
+    assert.equal(failureCodeOf("answered UNAVAILABLE, not PERMISSION_DENIED"), "UNAVAILABLE")
+    assert.equal(failureCodeOf("the tool answered UNAVAILABLE without a syntheticProviderFixture"), "UNAVAILABLE")
+    assert.equal(failureCodeOf("did not answer PERMISSION_DENIED"), undefined)
+    const structured = new EvidenceCollector({ fixture })
+    structured.record({ check: "T1.effect-approved", path: "capabilities.methods.send", probe: "approved", status: "failed", cause: "failed-check", reason: "answered PERMISSION_DENIED, not UNAVAILABLE", failureCode: "UNAVAILABLE", effectMethod: "send", host: "2.6.7" })
+    assert.equal(structured.entries[0]?.failureCode, "UNAVAILABLE", "structured failure code wins over ambiguous prose")
   })
 
   test("RPC and tool calls are measured separately", () => {

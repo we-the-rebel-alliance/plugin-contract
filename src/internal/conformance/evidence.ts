@@ -46,6 +46,7 @@ export interface EvidenceInput {
   readonly host?: string | undefined
   readonly effectMethod?: string | undefined
   readonly expectedEffect?: EvidenceExpectedEffect | undefined
+  readonly failureCode?: string | undefined
   readonly observed?: EvidenceCounts | undefined
 }
 
@@ -149,8 +150,8 @@ function expectedEffectFor(fixture: SyntheticProviderFixture | undefined, method
     account: expected.account,
     target: expected.target,
     state: {
-      path: [...transition.path],
-      ...(transition.identity === undefined ? {} : { identityKeys: Object.keys(transition.identity).sort() }),
+      pathLength: transition.path.length,
+      identityFields: transition.identity === undefined ? 0 : Object.keys(transition.identity).length,
       hasBefore: Object.prototype.hasOwnProperty.call(transition, "before"),
       hasAfter: Object.prototype.hasOwnProperty.call(transition, "after"),
     },
@@ -159,15 +160,25 @@ function expectedEffectFor(fixture: SyntheticProviderFixture | undefined, method
 
 const SAFE_FAILURE_CODES = new Set<string>([...ERROR_CODES, "TIMEOUT", "HOST_TIMEOUT"])
 
-/** Extract only a whitelisted contract failure code from a message; never return the message itself. */
+/** Preserve a structured, whitelisted contract failure code; never return raw failure text. */
+export function safeFailureCode(code: string | undefined): string | undefined {
+  return code !== undefined && SAFE_FAILURE_CODES.has(code) ? code : undefined
+}
+
+/** Extract the actual whitelisted failure code from a finding's reason context, never the expected code after "not". */
 export function failureCodeOf(reason: string | undefined): string | undefined {
   if (reason === undefined) return undefined
-  let found: string | undefined
+  let fallback: string | undefined
   for (const match of reason.matchAll(/[A-Za-z][A-Za-z0-9_.]*/g)) {
     const token = match[0]
-    if (SAFE_FAILURE_CODES.has(token)) found = token
+    if (!SAFE_FAILURE_CODES.has(token)) continue
+    const start = match.index ?? 0
+    const before = reason.slice(Math.max(0, start - 24), start)
+    if (/(?:\bnot|\binstead of|\brather than)\s+(?:\w+\s+){0,2}$/i.test(before)) continue
+    if (/(?:\banswered|\breturned|\bended with|\bfailed with|\breplied(?: with)?|\bcode)\s+$/i.test(before)) return token
+    fallback ??= token
   }
-  return found
+  return fallback
 }
 
 /** Collect per-probe evidence for one conformance report. */
@@ -192,7 +203,7 @@ export class EvidenceCollector implements EvidenceSink {
   /** Record one probe with the run's shared fixture, SDK and release metadata. */
   record(entry: EvidenceInput): void {
     const expected = entry.expectedEffect ?? (entry.effectMethod === undefined ? undefined : this.expectedEffect(entry.effectMethod))
-    const failureCode = failureCodeOf(entry.reason)
+    const failureCode = safeFailureCode(entry.failureCode) ?? failureCodeOf(entry.reason)
     const value: ProbeEvidence = {
       check: entry.check,
       ...(entry.path === undefined ? {} : { path: entry.path }),

@@ -21,7 +21,7 @@
  */
 import { realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
-import { hostInRange, readInstalledManifest } from "./manifest.ts"
+import { hostInRange, readInstalledManifest, type Manifest } from "./manifest.ts"
 import { createHost } from "./internal/host/index.ts"
 import { syntheticFixtureSpec, type SyntheticProviderFixture } from "./internal/synthetic.ts"
 import { accountFindings } from "./internal/conformance/accounts.ts"
@@ -343,15 +343,14 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
     if (identityRefused) {
       evidence.record({ check: "T1.host", path: "capabilities", probe: "not-reached", status: "not-run", cause: "check-not-reached", reason: "an earlier identity proof error stopped before the host run" })
     }
-    const cursorEligible =
-      !identityRefused &&
-      manifest.sources.some(
-        (source) =>
-          source.kind === "events" &&
-          !source.method.startsWith("mcp:") &&
-          manifest.methods[source.method] !== undefined &&
-          manifest.methods[source.method]?.effect !== "deny",
-      )
+    const cursorSources = manifest.sources.filter(
+      (source): source is Extract<Manifest["sources"][number], { kind: "events" }> =>
+        source.kind === "events" &&
+        !source.method.startsWith("mcp:") &&
+        manifest.methods[source.method] !== undefined &&
+        manifest.methods[source.method]?.effect !== "deny",
+    )
+    const cursorEligible = !identityRefused && cursorSources.length > 0
     let cursorChecked = false
     if (!identityRefused) {
       for (const host of hosts) {
@@ -433,6 +432,19 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
             ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
           })),
         )
+      }
+    }
+    if (cursorSources.length > 0 && !cursorChecked) {
+      const cause = identityRefused ? "check-not-reached" as const : hosts.length === 0 ? "no-host" as const : "check-not-reached" as const
+      const reason = identityRefused
+        ? "an earlier identity proof error stopped before the host run, so cursor persistence was not checked"
+        : hosts.length === 0
+          ? "no host was run, so cursor persistence was not checked"
+          : "an earlier host or check failure prevented cursor persistence from running"
+      for (const source of cursorSources) {
+        for (const probe of [`capture:${source.id}`, `replay:${source.id}`]) {
+          evidence.record({ check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe, status: "not-run", cause, reason })
+        }
       }
     }
   }

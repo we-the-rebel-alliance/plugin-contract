@@ -30,7 +30,7 @@ interface ProbeEvidence {
   cause?: EvidenceCause; failureCode?: string
   fixture: { kind: "synthetic" | "recorded" | "none"; identity: "proven" | "unknown"; unknownReason?: "adapter-callbacks" | "digest-unavailable" | "no-fixture"; digest?: string; recordedDigest?: string }
   host?: string; sdk: string; archiveDigest?: string; ciRun?: string
-  expectedEffect?: { method: string; operation: string; account: string; target: string; state: { path: string[]; identityKeys?: string[]; hasBefore: boolean; hasAfter: boolean } }
+  expectedEffect?: { method: string; operation: string; account: string; target: string; state: { pathLength: number; identityFields: number; hasBefore: boolean; hasAfter: boolean } }
   observed?: { effects: number; requests: number; prompts: number; mcpCalls: number; rpcCalls: number; toolCalls: number; stateChanged: boolean }
 }
 interface EvidenceOptions { archiveDigest?: string; ciRun?: string }
@@ -57,7 +57,7 @@ Issue `plugin-contract#236` tracks adding programmatic fixtures across all 39 pl
 probes become hard errors again. What `plugin-kit check` does not try yet (planned for the next beta): a refusal of a change
 at the tool door (only RPC refusal is tried today), an operator `deny` policy for a change (only one method, typically
 `status`, is tried), whether two accounts return different answers (probe owners are not compared across accounts),
-double writes inside a single commit, a second effect when the same `planId` replays with the same answer, a read that
+double writes inside a single commit, a read that
 mutates a provider, methods the check never calls (so a crash, network call or change in them is not seen), secrets
 constructed into a description at runtime, account checks when `accounts.real` is absent, tools registered beside
 `register` (hidden tools sharing a permission or differing tool names across doors), and worker exits delayed more than
@@ -273,16 +273,16 @@ adapter callbacks are present (their opposite decisions cannot share a claimed d
 `fixtures/conformance.json`, or `none`. The record also carries `host`, the embedded `sdk` version, and the caller's
 `archiveDigest` and `ciRun` when supplied through `evidence: { archiveDigest: "sha256:...", ciRun: "..." }` or
 `plugin-kit check/conformance --archive-digest ... --ci-run ...`.
-A mutation record carries the safe `expectedEffect` metadata (operation, account, target, state path, identity keys,
-whether before/after values exist, never the raw state values) and `observed` counts (`effects`, `requests`, `prompts`,
+A mutation record carries the safe `expectedEffect` metadata (operation, account, target, state path length,
+identity field count, whether before/after values exist, never raw state path/key names or state values) and `observed` counts (`effects`, `requests`, `prompts`,
 `mcpCalls`, `rpcCalls`, `toolCalls`, `stateChanged`) when a synthetic runtime measured them; RPC and tool door calls
 are counted separately. Without a synthetic runtime `observed` is absent, never a manufactured zero. Failure metadata is
 limited to the cause and a whitelisted contract `failureCode`, never the raw failure message.
 
-Missing evidence causes are `no-fixture`, `fixture-invalid`, `missing-input`, `missing-expectation`, `unproven-code`,
+Missing evidence causes are `no-fixture`, `fixture-invalid`, `missing-input`, `input-mismatch`, `missing-expectation`, `unproven-code`,
 `unconfigured-options`, `no-host`, `host-unavailable`, `plugin-not-loaded`, `check-not-reached`, `no-cursor`,
 `missing-tool` and `failed-check`. A provider-dependent plugin run without a fixture keeps each unexecuted effect probe
-visible as `not-run` with `cause: "no-fixture"`, using the same probe labels as the fixture-backed run. Positive and
+visible as `not-run` with `cause: "no-fixture"`, using the same probe labels as the fixture-backed run; probes suppressed by an earlier input, plan or host failure also stay visible as `not-run` with the same labels. Positive and
 negative controls cover a second effect, an effect on decline, the wrong account, a missing durable cursor and an
 undeclared effect.
 

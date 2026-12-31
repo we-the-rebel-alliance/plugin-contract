@@ -18,6 +18,7 @@ const owners = {
 const cursor = (account) => Buffer.from(JSON.stringify({ account, source: "messages" }), "utf8").toString("base64url")
 
 function page(account, input = {}) {
+  const continuation = typeof input["cursor"] === "string"
   const event = makeEvent({
     source: "messages",
     account,
@@ -35,7 +36,7 @@ function page(account, input = {}) {
     source: "messages",
     account,
     owner: owners[account] ?? owners.work,
-    events: [event],
+    events: continuation ? [] : [event],
     cursor: cursor(account),
     more: false,
     trust: "untrusted",

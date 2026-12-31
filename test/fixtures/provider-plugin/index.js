@@ -15,12 +15,13 @@ const owners = {
   personal: { id: "mailto:personal@example.test", label: "Personal" },
 }
 const cursor = (account) => Buffer.from(JSON.stringify({ account, source: "messages" }), "utf8").toString("base64url")
-function page(account) {
+function page(account, input = {}) {
+  const continuation = typeof input["cursor"] === "string"
   return {
     source: "messages",
     account,
     owner: owners[account] ?? owners.work,
-    events: [
+    events: continuation ? [] : [
       makeEvent({
         source: "messages",
         account,
@@ -104,7 +105,7 @@ export default {
               throw new Error("CURSOR_INVALID: the cursor belongs to another account or source. Next step: read again without a cursor.")
             }
           }
-          return page(call.account)
+          return page(call.account, input)
         },
       },
       read_message: {

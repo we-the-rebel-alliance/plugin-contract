@@ -1105,6 +1105,12 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
         assert.equal(missing?.status, "failed")
         assert.equal(missing?.cause, "missing-tool")
       }
+      if (options.noExpected === true) {
+        const suppressed = evidence.entries.filter((entry) => entry.path === "capabilities.methods.send_message" && entry.status === "not-run").map((entry) => entry.probe)
+        for (const probe of ["rpc-deny-rule", "rpc-ask-refusal", "approved", "replay", "uncertain", "uncertain-replay"]) {
+          assert.ok(suppressed.includes(probe), `suppressed probe ${probe} is visible as not-run: ${suppressed.join(", ")}`)
+        }
+      }
     }
   })
 
@@ -1137,7 +1143,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     assert.equal(approved?.expectedEffect?.operation, "message.send")
     assert.equal(approved?.expectedEffect?.account, "work")
     assert.equal(approved?.expectedEffect?.target, "C1")
-    assert.deepEqual(approved?.expectedEffect?.state, { path: ["messages"], identityKeys: ["channel"], hasBefore: false, hasAfter: true })
+    assert.deepEqual(approved?.expectedEffect?.state, { pathLength: 1, identityFields: 1, hasBefore: false, hasAfter: true })
     assert.deepEqual(approved?.observed, { effects: 1, requests: 1, prompts: 1, mcpCalls: 0, rpcCalls: 1, toolCalls: 0, stateChanged: true })
     const plan = evidence.find((entry) => entry.check === "T1.effect-plan" && entry.path === "capabilities.methods.plan_send" && entry.probe === "plan:initial")
     assert.equal(plan?.observed?.rpcCalls, 0, "plan ran through the tool door")
