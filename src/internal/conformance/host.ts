@@ -325,24 +325,32 @@ function recordMissingFixtureEvidence(evidence: EvidenceSink | undefined, manife
   }
   for (const [method, item] of Object.entries(manifest.methods)) {
     if (method.startsWith("mcp:")) {
-      if (method === "mcp:*" || item.effect === "deny" || !isMutatingMethod(item)) continue
       const path = `capabilities.methods.${method}`
-      record("T1.mcp-mutations", path, "mcp-ask-refusal")
-      record("T1.mcp-mutations", path, "mcp-approved")
-      record("T1.mcp-mutations", path, "mcp-uncertain")
+      const toolName = method.slice("mcp:".length)
+      if (item.effect === "deny") {
+        record("T1.mcp-mutations", path, `mcp:${toolName}:deny`)
+        continue
+      }
+      if (!isMutatingMethod(item)) continue
+      record("T1.mcp-mutations", path, `mcp:${toolName}:ask-refusal`)
+      record("T1.mcp-mutations", path, `mcp:${toolName}:approved`)
+      record("T1.mcp-mutations", path, `mcp:${toolName}:replay-denied`)
+      record("T1.mcp-mutations", path, `mcp:${toolName}:uncertain`)
       continue
     }
     if (item.effect === "deny") continue
+    const path = `capabilities.methods.${method}`
     if (item.commits !== undefined) {
       const planMethod = item.commits
-      record("T1.effect-plan", `capabilities.methods.${planMethod}`, "plan")
-      const path = `capabilities.methods.${method}`
+      for (const label of ["initial", "approved", "uncertain"]) record("T1.effect-plan", `capabilities.methods.${planMethod}`, `plan:${label}`)
+      record("T1.effect-refusal", path, "rpc-deny-rule")
       record("T1.effect-refusal", path, "rpc-ask-refusal")
       record("T1.effect-approved", path, "approved")
       record("T1.effect-replay", path, "replay")
       record("T1.effect-uncertain", path, "uncertain")
+      record("T1.effect-uncertain", path, "uncertain-replay")
     } else if (isMutatingMethod(item)) {
-      const path = `capabilities.methods.${method}`
+      record("T1.effect-refusal", path, "rpc-deny-rule")
       record("T1.effect-refusal", path, "rpc-ask-refusal")
       record("T1.effect-approved", path, "approved")
       record("T1.effect-uncertain", path, "uncertain")
@@ -1036,86 +1044,94 @@ export async function grantAliasFindings(
   evidence?: EvidenceSink,
 ): Promise<Finding[]> {
   if (!grantAliasApplies(manifest, aliases)) return []
-  const chosen = grantAliasCandidates(manifest)[0]
-  const first = aliases[0]
-  const second = aliases[1]
-  if (chosen === undefined || first === undefined || second === undefined) return []
-  const { source, operation, asks } = chosen
-  const works = serverOf(manifest.plugin.name, first, aliases)
-  const other = serverOf(manifest.plugin.name, second, aliases)
-  if (!works.ok || !other.ok) return []
-  const fenced = sessionRules(source, { source: source.id, account: first }, aliases)
-  if (!fenced.ok) {
-    const message = `a grant for ${first} could not compile to session rules: ${fenced.problems.join("; ")}`
-    evidence?.record({ check: "T1.grant-alias", path: `capabilities.sources.${source.id}`, probe: `compile:${operation}`, status: "failed", cause: "failed-check", reason: message, host: run.version })
-    return [error("T1.grant-alias", message, { path: `capabilities.sources.${source.id}`, fix: "Declare an operation that derives a fenced rule for each alias." })]
-  }
-  const allowed = toolAction(works.value, operation)
-  const denied = toolAction(other.value, operation)
-  const sessionID = await run.session(fenced.value)
+  const all = grantAliasCandidates(manifest)
+  const nonAsk = all.filter((candidate) => !candidate.asks)
+  const candidates = nonAsk.length > 0 ? nonAsk : all
   const findings: Finding[] = []
-  const beforeOwnFindings = findings.length
-  const beforeOwn = runtimeSnapshot(run)
-  const own = await assertWithin(run, { sessionID, action: allowed, resources: ["*"] })
-  if (!own.ok) {
-    if (!hasFixture && asks && own.code === "PERMISSION_DENIED" && /denied this ask/i.test(own.message)) {
-      const message = `a grant for ${first} could not prove its own effect: ask tool ${allowed} without an approved syntheticProviderFixture ask`
-      recordUnproven(unproven, { id: "T1.grant-alias", path: `capabilities.sources.${source.id}`, probe: `own:${operation}`, cause: "unproven-code", reason: message })
-      findings.push(
-        warning("T1.grant-alias", message, {
+  for (const { source, operation, asks } of candidates) {
+    for (const first of aliases) {
+      const others = aliases.filter((alias) => alias !== first)
+      if (others.length === 0) continue
+      const works = serverOf(manifest.plugin.name, first, aliases)
+      if (!works.ok) continue
+      const fenced = sessionRules(source, { source: source.id, account: first }, aliases)
+      if (!fenced.ok) {
+        const message = `a grant for ${first} could not compile to session rules: ${fenced.problems.join("; ")}`
+        findings.push(error("T1.grant-alias", message, { path: `capabilities.sources.${source.id}`, fix: "Declare an operation that derives a fenced rule for each alias." }))
+        evidence?.record({ check: "T1.grant-alias", path: `capabilities.sources.${source.id}`, probe: `compile:${source.id}:${operation}:${first}`, status: "failed", cause: "failed-check", reason: message, host: run.version })
+        continue
+      }
+      const allowed = toolAction(works.value, operation)
+      const sessionID = await run.session(fenced.value)
+      const beforeOwnFindings = findings.length
+      const beforeOwn = runtimeSnapshot(run)
+      const own = await assertWithin(run, { sessionID, action: allowed, resources: ["*"] })
+      if (!own.ok) {
+        if (!hasFixture && asks && own.code === "PERMISSION_DENIED" && /denied this ask/i.test(own.message)) {
+          const message = `a grant for ${first} could not prove its own effect: ask tool ${allowed} without an approved syntheticProviderFixture ask`
+          recordUnproven(unproven, { id: "T1.grant-alias", path: `capabilities.sources.${source.id}`, probe: `own:${source.id}:${operation}:${first}`, cause: "unproven-code", reason: message })
+          findings.push(
+            warning("T1.grant-alias", message, {
+              path: `capabilities.sources.${source.id}`,
+              fix: "Pass a trusted syntheticProviderFixture approving the ask to prove the grant allows its own forced-ask tool.",
+            }),
+          )
+        } else {
+          findings.push(
+            error("T1.grant-alias", `a grant for ${first} does not allow its own tool ${allowed} (${own.code}: ${own.message})`, {
+              path: `capabilities.sources.${source.id}`,
+              fix: "Derive the fenced rule from operationRule, so the granted alias's MCP tool is allowed.",
+            }),
+          )
+        }
+      }
+      const ownAdded = findings.slice(beforeOwnFindings)
+      const ownError = ownAdded.find((finding) => finding.level === "error")
+      const ownWarning = ownAdded.find((finding) => finding.level === "warning")
+      evidence?.record({
+        check: "T1.grant-alias",
+        path: `capabilities.sources.${source.id}`,
+        probe: `own:${source.id}:${operation}:${first}`,
+        status: ownError !== undefined ? "failed" : ownWarning !== undefined ? "unproven" : "measured",
+        ...(ownError !== undefined ? { cause: "failed-check" as const, reason: ownError.message } : ownWarning !== undefined ? { cause: "unproven-code" as const, reason: ownWarning.message } : {}),
+        host: run.version,
+        observed: evidenceDelta(beforeOwn, runtimeSnapshot(run)),
+      })
+      for (const other of others) {
+        const otherServer = serverOf(manifest.plugin.name, other, aliases)
+        if (!otherServer.ok) continue
+        const denied = toolAction(otherServer.value, operation)
+        const beforeCrossFindings = findings.length
+        const beforeCross = runtimeSnapshot(run)
+        const crossed = await assertWithin(run, { sessionID, action: denied, resources: ["*"] })
+        if (crossed.ok) {
+          findings.push(
+            error("T1.grant-alias", `a grant for ${first} allows ${other}'s tool ${denied}, so one alias can reach another alias's tools`, {
+              path: `capabilities.sources.${source.id}`,
+              fix: "Compile the grant to the granted alias's server only, never to a wildcard that matches another alias.",
+            }),
+          )
+        } else if (crossed.code !== "PERMISSION_DENIED") {
+          findings.push(
+            error("T1.grant-alias", `a grant for ${first} does not deny ${other}'s tool ${denied} with PERMISSION_DENIED: the host answered ${crossed.code} (${crossed.message})`, {
+              path: `capabilities.sources.${source.id}`,
+              fix: "Compile the grant to a deny for every other alias's server, so the other alias's tool is refused, not asked.",
+            }),
+          )
+        }
+        const crossError = findings.slice(beforeCrossFindings).find((finding) => finding.level === "error")
+        evidence?.record({
+          check: "T1.grant-alias",
           path: `capabilities.sources.${source.id}`,
-          fix: "Pass a trusted syntheticProviderFixture approving the ask to prove the grant allows its own forced-ask tool.",
-        }),
-      )
-    } else {
-      findings.push(
-        error("T1.grant-alias", `a grant for ${first} does not allow its own tool ${allowed} (${own.code}: ${own.message})`, {
-          path: `capabilities.sources.${source.id}`,
-          fix: "Derive the fenced rule from operationRule, so the granted alias's MCP tool is allowed.",
-        }),
-      )
+          probe: `cross:${source.id}:${operation}:${first}:${other}`,
+          status: crossError === undefined ? "measured" : "failed",
+          ...(crossError === undefined ? {} : { cause: "failed-check" as const, reason: crossError.message }),
+          host: run.version,
+          observed: evidenceDelta(beforeCross, runtimeSnapshot(run)),
+        })
+      }
     }
   }
-  const ownAdded = findings.slice(beforeOwnFindings)
-  const ownError = ownAdded.find((finding) => finding.level === "error")
-  const ownWarning = ownAdded.find((finding) => finding.level === "warning")
-  evidence?.record({
-    check: "T1.grant-alias",
-    path: `capabilities.sources.${source.id}`,
-    probe: `own:${operation}`,
-    status: ownError !== undefined ? "failed" : ownWarning !== undefined ? "unproven" : "measured",
-    ...(ownError !== undefined ? { cause: "failed-check" as const, reason: ownError.message } : ownWarning !== undefined ? { cause: "unproven-code" as const, reason: ownWarning.message } : {}),
-    host: run.version,
-    observed: evidenceDelta(beforeOwn, runtimeSnapshot(run)),
-  })
-  const beforeCrossFindings = findings.length
-  const beforeCross = runtimeSnapshot(run)
-  const crossed = await assertWithin(run, { sessionID, action: denied, resources: ["*"] })
-  if (crossed.ok) {
-    findings.push(
-      error("T1.grant-alias", `a grant for ${first} allows ${second}'s tool ${denied}, so one alias can reach another alias's tools`, {
-        path: `capabilities.sources.${source.id}`,
-        fix: "Compile the grant to the granted alias's server only, never to a wildcard that matches another alias.",
-      }),
-    )
-  } else if (crossed.code !== "PERMISSION_DENIED") {
-    findings.push(
-      error("T1.grant-alias", `a grant for ${first} does not deny ${second}'s tool ${denied} with PERMISSION_DENIED: the host answered ${crossed.code} (${crossed.message})`, {
-        path: `capabilities.sources.${source.id}`,
-        fix: "Compile the grant to a deny for every other alias's server, so the other alias's tool is refused, not asked.",
-      }),
-    )
-  }
-  const crossError = findings.slice(beforeCrossFindings).find((finding) => finding.level === "error")
-  evidence?.record({
-    check: "T1.grant-alias",
-    path: `capabilities.sources.${source.id}`,
-    probe: `cross:${operation}`,
-    status: crossError === undefined ? "measured" : "failed",
-    ...(crossError === undefined ? {} : { cause: "failed-check" as const, reason: crossError.message }),
-    host: run.version,
-    observed: evidenceDelta(beforeCross, runtimeSnapshot(run)),
-  })
   return findings
 }
 
@@ -1198,14 +1214,24 @@ export async function accountFindings(
     const beforeIssue = runtimeSnapshot(run)
     const issued = await run.call(cursorMethod, { ...(inputs[cursorMethod] ?? {}), account: first }, {})
     const token = issued.ok && issued.output !== null && typeof issued.output === "object" ? (issued.output as { cursor?: unknown }).cursor : undefined
-    if (issued.ok && (typeof token !== "string" || token.length === 0)) {
+    let issueCause: ReturnType<typeof causeFromReason> | undefined
+    if (!issued.ok) {
+      const message = `${first}'s ${cursorMethod} read failed (${callFailure(issued)}), so cross-account cursor isolation is unproven`
+      if (!hasFixture && isUnprovenCode(issued)) {
+        issueCause = "unproven-code"
+        recordUnproven(unproven, { id: "T1.accounts", path: `capabilities.methods.${cursorMethod}.accounts`, probe: `cursor-issue:${first}`, cause: issueCause, reason: message })
+        findings.push(warning("T1.accounts", message, { path: `capabilities.methods.${cursorMethod}.accounts`, fix: "Pass a trusted syntheticProviderFixture supplying each alias's profile/credential and valid synthetic input." }))
+      } else {
+        findings.push(error("T1.accounts", message, { path: `capabilities.methods.${cursorMethod}.accounts`, fix: "Make the events cursor read succeed for each account and return a durable cursor." }))
+      }
+    } else if (typeof token !== "string" || token.length === 0) {
       findings.push(error("T1.accounts", `${first}'s ${cursorMethod} read returned no cursor, so cross-account cursor isolation is unproven`, {
         path: `capabilities.methods.${cursorMethod}.accounts`,
         fix: "Return the page's non-empty durable cursor, as the events contract requires.",
       }))
     }
-    recordStep(beforeIssueFindings, `cursor-issue:${first}`, `capabilities.methods.${cursorMethod}.accounts`, beforeIssue)
-    if (typeof token === "string" && token.length > 0) {
+    recordStep(beforeIssueFindings, `cursor-issue:${first}`, `capabilities.methods.${cursorMethod}.accounts`, beforeIssue, issueCause)
+    if (issued.ok && typeof token === "string" && token.length > 0) {
       const beforeCrossFindings = findings.length
       const beforeCross = runtimeSnapshot(run)
       const crossed = await run.call(cursorMethod, { ...(inputs[cursorMethod] ?? {}), account: second, cursor: token }, {})

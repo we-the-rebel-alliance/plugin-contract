@@ -1,11 +1,17 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { evaluate, type PermissionRule } from "../src/access.ts"
 import { checkManifest } from "../src/manifest.ts"
 import type { HostRun } from "../src/internal/host/index.ts"
 import { accountFindings, grantAliasFindings, replayFindings, rpcFindings } from "../src/internal/conformance/host.ts"
 import { isOk, type UnprovenCheck } from "../src/internal/conformance/report.ts"
+import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
 import { askEffectFindings } from "../src/internal/conformance/synthetic-checks.ts"
+
+const fixturePluginDirectory = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fixture-plugin")
 
 const MANIFEST = (() => {
   const pkg = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
@@ -36,6 +42,28 @@ function stubRun(handlers: {
     call: handlers.call ?? (async () => ({ ok: false, code: "PERMISSION_DENIED", message: "denied" })),
     invokeTool: handlers.invokeTool ?? (async () => ({ ok: false, code: "PERMISSION_DENIED", message: "denied" })),
     async close() {},
+  } as unknown as HostRun
+}
+
+/** A session-aware stub run: grant fencing follows the real session rules, not a hard-coded alias name. */
+function fenceRun(options: { readonly message?: string; readonly onAssert?: (action: string) => void } = {}): HostRun {
+  const sessions = new Map<string, readonly PermissionRule[]>()
+  let next = 0
+  const base = stubRun({})
+  return {
+    ...base,
+    async session(rules: readonly PermissionRule[]) {
+      const id = `ses_fence_${++next}`
+      sessions.set(id, rules)
+      return id
+    },
+    async assert(input: { readonly sessionID: string; readonly action: string; readonly resources?: readonly string[] }) {
+      options.onAssert?.(input.action)
+      const rules = sessions.get(input.sessionID) ?? []
+      if (evaluate(rules, input.action, "*") !== "allow") return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      if (options.message === "denied this ask") return { ok: false, code: "PERMISSION_DENIED", message: "denied this ask" }
+      return { ok: true }
+    },
   } as unknown as HostRun
 }
 
@@ -181,12 +209,7 @@ describe("unproven CLI probes versus hard errors", () => {
     const askOnly = checkManifest(askOnlyRaw)
     assert.equal(askOnly.ok, true, askOnly.ok ? "" : askOnly.problems.join("\n"))
     if (!askOnly.ok) return
-    const ownAllowedRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const ownAllowedRun = fenceRun()
     assert.deepEqual(await grantAliasFindings(askOnly.value, ownAllowedRun, ["work", "personal"], false, []), [])
     const leakedRun = {
       ...stubRun({}),
@@ -219,13 +242,7 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(override.ok, true, override.ok ? "" : override.problems.join("\n"))
     if (!override.ok) return
     const checkedActions: string[] = []
-    const overrideRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        checkedActions.push(input.action)
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const overrideRun = fenceRun({ onAssert: (action) => checkedActions.push(action) })
     assert.deepEqual(await grantAliasFindings(override.value, overrideRun, ["work", "personal"], false, []), [])
     assert.equal(checkedActions[0]?.endsWith("_allowed_op"), true, `expected allowed_op first, got ${checkedActions[0]}`)
   })
@@ -239,13 +256,7 @@ describe("unproven CLI probes versus hard errors", () => {
     const wildAsk = checkManifest(wildAskRaw)
     assert.equal(wildAsk.ok, true, wildAsk.ok ? "" : wildAsk.problems.join("\n"))
     if (!wildAsk.ok) return
-    const ownAskDeniedRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        if (input.action.includes("-work_")) return { ok: false, code: "PERMISSION_DENIED", message: "denied this ask" }
-        return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const ownAskDeniedRun = fenceRun({ message: "denied this ask" })
     const unproven: UnprovenCheck[] = []
     const ownAskDenied = await grantAliasFindings(wildAsk.value, ownAskDeniedRun, ["work", "personal"], false, unproven)
     assert.equal(isOk(ownAskDenied), true, JSON.stringify(ownAskDenied))
@@ -263,13 +274,7 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(mixed.ok, true, mixed.ok ? "" : mixed.problems.join("\n"))
     if (!mixed.ok) return
     const checkedActions: string[] = []
-    const mixedRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        checkedActions.push(input.action)
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const mixedRun = fenceRun({ onAssert: (action) => checkedActions.push(action) })
     const mixedUnproven: UnprovenCheck[] = []
     assert.deepEqual(await grantAliasFindings(mixed.value, mixedRun, ["work", "personal"], false, mixedUnproven), [])
     assert.equal(checkedActions[0]?.endsWith("_safe_read"), true, `expected safe_read first, got ${checkedActions[0]}`)
@@ -317,22 +322,11 @@ describe("unproven CLI probes versus hard errors", () => {
     const checked = checkManifest(baseRaw.capabilities)
     assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
     if (!checked.ok) return
-    const ownAllowedRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const ownAllowedRun = fenceRun()
     assert.deepEqual(await grantAliasFindings(checked.value, ownAllowedRun, ["work", "personal"], false, []), [])
 
     // A metered source operation whose own assert asks is unproven without a fixture, not a false error.
-    const meteredAskDeniedRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        if (input.action.includes("-work_")) return { ok: false, code: "PERMISSION_DENIED", message: "denied this ask" }
-        return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const meteredAskDeniedRun = fenceRun({ message: "denied this ask" })
     const meteredUnproven: UnprovenCheck[] = []
     const meteredWarnings = await grantAliasFindings(checked.value, meteredAskDeniedRun, ["work", "personal"], false, meteredUnproven)
     assert.equal(isOk(meteredWarnings), true, JSON.stringify(meteredWarnings))
@@ -348,5 +342,61 @@ describe("unproven CLI probes versus hard errors", () => {
     const leaked = await grantAliasFindings(checked.value, leakedRun, ["work", "personal"], false, [])
     assert.equal(isOk(leaked), false)
     assert.ok(leaked.some((f) => f.id === "T1.grant-alias" && f.level === "error"))
+  })
+
+  test("grantAliasFindings covers every non-ask candidate and every alias as grant holder and every other alias as denied", async () => {
+    const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+    const raw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    raw.sources = [{ ...raw.sources[0]!, operations: ["safe_read", "other_read"] }]
+    raw.methods["events_list"] = { ...raw.methods["events_list"]!, operations: ["fixture.messages.list", "fixture.users.get", "safe_read", "other_read"] }
+    raw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
+    raw.methods["mcp:safe_read"] = { class: "read", accounts: "optional", operations: ["safe_read"] }
+    raw.methods["mcp:other_read"] = { class: "read", accounts: "optional", operations: ["other_read"] }
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    const aliases = ["work", "personal", "third"]
+    const actions: string[] = []
+    const run = fenceRun({ onAssert: (action) => actions.push(action) })
+    const evidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    assert.deepEqual(await grantAliasFindings(checked.value, run, aliases, false, [], evidence), [])
+    const own = evidence.entries.filter((entry) => entry.probe.startsWith("own:"))
+    const cross = evidence.entries.filter((entry) => entry.probe.startsWith("cross:"))
+    assert.equal(own.length, 6, "two operations times three grant holders")
+    assert.equal(cross.length, 12, "each holder denies the other two aliases for both operations")
+    assert.ok(own.every((entry) => entry.status === "measured"))
+    assert.ok(cross.every((entry) => entry.status === "measured"))
+    assert.equal(actions.some((action) => action.includes("-third_other_read")), true, "third alias was covered as a target and holder")
+  })
+
+  test("accountFindings reports failed cursor issuance with accurate status and cause instead of measured", async () => {
+    const run = stubRun({
+      call: async (method, input) => {
+        const rec = input as { account?: string }
+        if (method !== "events_list") return { ok: false, code: "PERMISSION_DENIED", message: "not used" }
+        if (rec.account === undefined) return { ok: false, code: "ACCOUNT_REQUIRED", message: "account required" }
+        if (rec.account === "nobodyhere") return { ok: false, code: "ACCOUNT_UNKNOWN", message: "unknown" }
+        if (rec.account === "work") return { ok: false, code: "UNAVAILABLE", message: "cursor read unavailable" }
+        return { ok: true, output: { account: "personal", cursor: "tok_personal", items: [] } }
+      },
+    })
+    const cursor = { method: "events_list", account: "work", other: "personal" }
+    const noFixture = new EvidenceCollector({ directory: fixturePluginDirectory })
+    const unproven: UnprovenCheck[] = []
+    const warnings = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", cursor, false, unproven, noFixture)
+    assert.equal(isOk(warnings), true, JSON.stringify(warnings))
+    const issue = noFixture.entries.find((entry) => entry.probe === "cursor-issue:work")
+    assert.equal(issue?.status, "unproven")
+    assert.equal(issue?.cause, "unproven-code")
+    assert.equal(issue?.failureCode, "UNAVAILABLE")
+    assert.ok(unproven.some((entry) => entry.probe === "cursor-issue:work" && entry.cause === "unproven-code"))
+
+    const withFixture = new EvidenceCollector({ directory: fixturePluginDirectory })
+    const errors = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", cursor, true, [], withFixture)
+    assert.equal(isOk(errors), false, JSON.stringify(errors))
+    const failed = withFixture.entries.find((entry) => entry.probe === "cursor-issue:work")
+    assert.equal(failed?.status, "failed")
+    assert.equal(failed?.failureCode, "UNAVAILABLE")
+    assert.ok(errors.some((finding) => finding.id === "T1.accounts" && /read failed/.test(finding.message)))
   })
 })

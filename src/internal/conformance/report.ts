@@ -49,12 +49,17 @@ export type EvidenceCause =
   | "plugin-not-loaded"
   | "check-not-reached"
   | "no-cursor"
+  | "missing-tool"
   | "failed-check"
 
-/** The exact fixture identity behind a probe: a programmatic synthetic fixture, the recorded file, or neither. */
+/** The fixture identity behind a probe: proven by a digest, or explicitly unknown. */
 export interface EvidenceFixture {
   readonly kind: "synthetic" | "recorded" | "none"
-  /** SHA-256 of the canonical programmatic fixture data, or of the raw recorded fixture file. */
+  /** `proven` only when `digest` covers the whole fixture; adapter callbacks are never claimed as proven by data alone. */
+  readonly identity: "proven" | "unknown"
+  /** Why identity is unknown: adapter behaviour cannot be hashed, digest failed, or no fixture exists. */
+  readonly unknownReason?: "adapter-callbacks" | "digest-unavailable" | "no-fixture" | undefined
+  /** SHA-256 of the canonical programmatic fixture data (data-only fixtures only), or of the raw recorded fixture file. */
   readonly digest?: string | undefined
   /** SHA-256 of `fixtures/conformance.json` when the file is present beside a synthetic fixture. */
   readonly recordedDigest?: string | undefined
@@ -68,9 +73,9 @@ export interface EvidenceExpectedEffect {
   readonly target: string
   readonly state: {
     readonly path: readonly string[]
-    readonly identity?: Readonly<Record<string, unknown>> | undefined
-    readonly before?: unknown
-    readonly after?: unknown
+    readonly identityKeys?: readonly string[] | undefined
+    readonly hasBefore: boolean
+    readonly hasAfter: boolean
   }
 }
 
@@ -81,6 +86,7 @@ export interface EvidenceCounts {
   readonly prompts: number
   readonly mcpCalls: number
   readonly rpcCalls: number
+  readonly toolCalls: number
   readonly stateChanged: boolean
 }
 
@@ -94,7 +100,8 @@ export interface ProbeEvidence {
   readonly probe: string
   readonly status: EvidenceStatus
   readonly cause?: EvidenceCause | undefined
-  readonly reason?: string | undefined
+  /** A contract failure code only; never the raw failure message or provider text. */
+  readonly failureCode?: string | undefined
   readonly fixture: EvidenceFixture
   readonly host?: string | undefined
   /** The embedded `@opencode/sdk` version the probe ran in. */

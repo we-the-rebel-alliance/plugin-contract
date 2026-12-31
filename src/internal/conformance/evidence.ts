@@ -3,12 +3,14 @@
  * expected and what it actually measured, or why no evidence exists.
  *
  * The collector only records facts the run already measured. It never upgrades an unproven probe to measured and
- * never stores credentials or fixture payloads; fixture identity is a canonical SHA-256 digest.
+ * never stores credentials, raw fixture state or raw failure text. Fixture identity is a canonical SHA-256 digest for
+ * data-only fixtures and recorded files, and explicitly unknown when adapter callbacks make data alone insufficient.
  */
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { HostRun } from "../host/index.ts"
+import { ERROR_CODES } from "../events.ts"
 import { manifestHash } from "../../manifest/canonical.ts"
 import { serializeSyntheticFixture, syntheticFixtureSpec, type SyntheticProviderFixture } from "../synthetic.ts"
 import type {
@@ -57,24 +59,42 @@ export function recordedFixtureDigest(directory: string | undefined): string | u
   }
 }
 
-/** The fixture identity for one run: programmatic fixture digest first, recorded file digest second. */
+/** True when the fixture carries executable adapter callbacks whose behaviour its serialized data cannot prove. */
+function fixtureHasAdapters(fixture: SyntheticProviderFixture): boolean {
+  const spec = syntheticFixtureSpec(fixture)
+  return spec !== undefined && (spec.fetch !== undefined || spec.answerAsk !== undefined || spec.mcp?.call !== undefined)
+}
+
+/** The fixture identity for one run: proven by digest for data-only fixtures and recorded files, unknown otherwise. */
 export function evidenceFixture(fixture: SyntheticProviderFixture | undefined, directory?: string): EvidenceFixture {
   const recordedDigest = recordedFixtureDigest(directory)
   if (fixture !== undefined && syntheticFixtureSpec(fixture) !== undefined) {
+    if (fixtureHasAdapters(fixture)) {
+      return {
+        kind: "synthetic",
+        identity: "unknown",
+        unknownReason: "adapter-callbacks",
+        ...(recordedDigest === undefined ? {} : { recordedDigest }),
+      }
+    }
     let digest: string | undefined
     try {
       digest = manifestHash(serializeSyntheticFixture(fixture).serialized)
     } catch {
       digest = undefined
     }
+    if (digest === undefined) {
+      return { kind: "synthetic", identity: "unknown", unknownReason: "digest-unavailable", ...(recordedDigest === undefined ? {} : { recordedDigest }) }
+    }
     return {
       kind: "synthetic",
-      ...(digest === undefined ? {} : { digest }),
+      identity: "proven",
+      digest,
       ...(recordedDigest === undefined ? {} : { recordedDigest }),
     }
   }
-  if (recordedDigest !== undefined) return { kind: "recorded", digest: recordedDigest, recordedDigest }
-  return { kind: "none" }
+  if (recordedDigest !== undefined) return { kind: "recorded", identity: "proven", digest: recordedDigest, recordedDigest }
+  return { kind: "none", identity: "unknown", unknownReason: "no-fixture" }
 }
 
 /** A snapshot of the observable counters around one probe. */
@@ -85,18 +105,21 @@ export interface RuntimeSnapshot {
   readonly prompts: number
   readonly mcpCalls: number
   readonly rpcCalls: number
+  readonly toolCalls: number
   readonly state: string
 }
 
-/** Capture the current probe counters from a host run. */
+/** Capture the current probe counters from a host run, separating RPC and tool door calls. */
 export function runtimeSnapshot(run: HostRun | undefined): RuntimeSnapshot {
+  const calls = run?.calls ?? []
   return {
     hasSynthetic: run?.synthetic !== undefined,
     effects: run?.synthetic?.effects.length ?? 0,
     requests: run?.synthetic?.requests.length ?? 0,
     prompts: run?.promptedAsks.length ?? 0,
     mcpCalls: run?.synthetic?.mcpCalls.length ?? 0,
-    rpcCalls: run?.calls.length ?? 0,
+    rpcCalls: calls.filter((call) => call.door !== "tool").length,
+    toolCalls: calls.filter((call) => call.door === "tool").length,
     state: run?.synthetic?.stateSnapshot() ?? "",
   }
 }
@@ -110,6 +133,7 @@ export function evidenceDelta(before: RuntimeSnapshot | undefined, after: Runtim
     prompts: Math.max(0, after.prompts - before.prompts),
     mcpCalls: Math.max(0, after.mcpCalls - before.mcpCalls),
     rpcCalls: Math.max(0, after.rpcCalls - before.rpcCalls),
+    toolCalls: Math.max(0, after.toolCalls - before.toolCalls),
     stateChanged: before.state !== after.state,
   }
 }
@@ -118,13 +142,31 @@ function expectedEffectFor(fixture: SyntheticProviderFixture | undefined, method
   const spec = fixture === undefined ? undefined : syntheticFixtureSpec(fixture)
   const expected = spec?.expectedEffects?.[method]
   if (expected === undefined) return undefined
+  const transition = expected.state
   return {
     method,
     operation: expected.operation,
     account: expected.account,
     target: expected.target,
-    state: expected.state,
+    state: {
+      path: [...transition.path],
+      ...(transition.identity === undefined ? {} : { identityKeys: Object.keys(transition.identity).sort() }),
+      hasBefore: Object.prototype.hasOwnProperty.call(transition, "before"),
+      hasAfter: Object.prototype.hasOwnProperty.call(transition, "after"),
+    },
   }
+}
+
+const SAFE_FAILURE_CODES = new Set<string>([...ERROR_CODES, "TIMEOUT", "HOST_TIMEOUT"])
+
+/** Extract only a whitelisted contract failure code from a message; never return the message itself. */
+export function failureCodeOf(reason: string | undefined): string | undefined {
+  if (reason === undefined) return undefined
+  for (const code of SAFE_FAILURE_CODES) {
+    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    if (new RegExp(`(^|[^A-Za-z0-9_])${escaped}([^A-Za-z0-9_]|$)`).test(reason)) return code
+  }
+  return undefined
 }
 
 /** Collect per-probe evidence for one conformance report. */
@@ -149,13 +191,14 @@ export class EvidenceCollector implements EvidenceSink {
   /** Record one probe with the run's shared fixture, SDK and release metadata. */
   record(entry: EvidenceInput): void {
     const expected = entry.expectedEffect ?? (entry.effectMethod === undefined ? undefined : this.expectedEffect(entry.effectMethod))
+    const failureCode = failureCodeOf(entry.reason)
     const value: ProbeEvidence = {
       check: entry.check,
       ...(entry.path === undefined ? {} : { path: entry.path }),
       probe: entry.probe,
       status: entry.status,
       ...(entry.cause === undefined ? {} : { cause: entry.cause }),
-      ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+      ...(failureCode === undefined ? {} : { failureCode }),
       fixture: this.fixture,
       ...(entry.host === undefined ? {} : { host: entry.host }),
       sdk: EMBEDDED_SDK_VERSION,

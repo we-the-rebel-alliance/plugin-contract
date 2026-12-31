@@ -53,9 +53,10 @@ refusals matching `has access read` or `no write roots are configured`, and an o
 `denied this ask`) are reported as warnings and listed in `unproven` right next to `ok` in the JSON report, with the
 unproven count printed in text output; `ok: true` means nothing failed, not that those probes were proven. Wrong answers
 stay hard errors with or without a fixture, and with a `fixture` every unresolved probe stays a hard error. The JSON
-report also carries `evidence`: one record per probe with its check, declared path, stable probe label, fixture digest,
-host, SDK version, optional archive digest and CI run, expected effect and observed counts, or its status and missing
-cause. `--archive-digest` and `--ci-run` supply the release metadata. Issue `#236` tracks adding fixtures across all 39
+report also carries `evidence`: one record per probe with its check, declared path, stable probe label, fixture identity
+(proven digest or unknown for adapter callbacks), host, SDK version, optional archive digest and CI run, safe expected
+effect metadata, observed counts or its status, missing cause and whitelisted failure code. `--archive-digest` and
+`--ci-run` supply the release metadata. Issue `#236` tracks adding fixtures across all 39
 plugins so hard errors can be restored. Programmatic
 tests call `runConformance(dir, { fixture: syntheticProviderFixture({ ... }) })` or `t1(dir, "2.6.7", { fixture })`, supplying
 simulated provider state, inputs, accounts/profiles, synthetic credentials, fake asks, exact `expectedEffects`

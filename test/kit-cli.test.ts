@@ -33,7 +33,7 @@ describe("plugin-kit's command line", () => {
   test("check JSON places unproven next to ok and prints the unproven count in text mode", async () => {
     const plugin = fullPlugin()
     const unproven = [{ id: "T1.synthetic-fixture", path: "capabilities", reason: "no syntheticProviderFixture supplied" }]
-    const evidence = [{ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "unproven" as const, cause: "no-fixture" as const, reason: "no syntheticProviderFixture supplied", fixture: { kind: "none" as const }, host: "2.6.7", sdk: "2.6.7" }]
+    const evidence = [{ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "unproven" as const, cause: "no-fixture" as const, fixture: { kind: "none" as const, identity: "unknown" as const, unknownReason: "no-fixture" as const }, host: "2.6.7", sdk: "2.6.7" }]
     const fake = fakeConformance({
       report: {
         ok: true,

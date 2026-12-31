@@ -3,14 +3,15 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, test } from "node:test"
 import { runConformance, syntheticProviderFixture } from "../src/conformance.ts"
-import { EvidenceCollector, causeFromReason, recordUnprovenEvidence, type EvidenceSink } from "../src/internal/conformance/evidence.ts"
+import { EvidenceCollector, causeFromReason, evidenceDelta, recordUnprovenEvidence, runtimeSnapshot, type EvidenceSink } from "../src/internal/conformance/evidence.ts"
 import type { ProbeEvidence } from "../src/internal/conformance/report.ts"
+import type { HostRun } from "../src/internal/host/index.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const fixtureDirectory = join(here, "fixtures", "fixture-plugin")
 
 describe("per-probe evidence", () => {
-  test("fixture digest is canonical, changes with fixture data, and keeps the recorded file digest", () => {
+  test("data-only fixture digest is canonical and changes with fixture data", () => {
     const first = syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work-token" }], state: { b: 1, a: 2 }, inputs: { status: { x: 1, y: 2 } } })
     const reordered = syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work-token" }], state: { a: 2, b: 1 }, inputs: { status: { y: 2, x: 1 } } })
     const changed = syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work-token" }], state: { a: 3, b: 1 }, inputs: { status: { y: 2, x: 1 } } })
@@ -21,11 +22,79 @@ describe("per-probe evidence", () => {
     b.record({ check: "T1.example", path: "capabilities.methods.status", probe: "one", status: "measured", host: "2.6.7" })
     c.record({ check: "T1.example", path: "capabilities.methods.status", probe: "one", status: "measured", host: "2.6.7" })
     assert.equal(a.entries[0]?.fixture.kind, "synthetic")
+    assert.equal(a.entries[0]?.fixture.identity, "proven")
     assert.match(a.entries[0]?.fixture.digest ?? "", /^sha256:[0-9a-f]{64}$/)
     assert.equal(a.entries[0]?.fixture.digest, b.entries[0]?.fixture.digest, "key order does not change the fixture digest")
     assert.notEqual(a.entries[0]?.fixture.digest, c.entries[0]?.fixture.digest, "a different fixture gets a different digest")
     assert.match(a.entries[0]?.fixture.recordedDigest ?? "", /^sha256:[0-9a-f]{64}$/)
     assert.equal(a.entries[0]?.sdk, "2.6.7")
+  })
+
+  test("fixtures with adapter callbacks mark identity unknown instead of claiming opposite ask decisions share a digest", () => {
+    const approve = syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work-token" }], state: {}, answerAsk: () => "approve" })
+    const deny = syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work-token" }], state: {}, answerAsk: () => "deny" })
+    const a = new EvidenceCollector({ fixture: approve })
+    const b = new EvidenceCollector({ fixture: deny })
+    a.record({ check: "T1.example", path: "capabilities.methods.status", probe: "one", status: "measured", host: "2.6.7" })
+    b.record({ check: "T1.example", path: "capabilities.methods.status", probe: "one", status: "measured", host: "2.6.7" })
+    for (const entry of [...a.entries, ...b.entries]) {
+      assert.equal(entry.fixture.kind, "synthetic")
+      assert.equal(entry.fixture.identity, "unknown")
+      assert.equal(entry.fixture.unknownReason, "adapter-callbacks")
+      assert.equal(entry.fixture.digest, undefined, "adapter behaviour is never claimed as a proven data digest")
+    }
+  })
+
+  test("evidence whitelists fixture state metadata and failure codes so a private canary never reaches the report", () => {
+    const canary = "CANARY_PRIVATE_VALUE_7f3a9c"
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [{ alias: "work", credential: "synthetic-work-token" }],
+      state: { payload: canary },
+      inputs: { send: {} },
+      expectedEffects: {
+        send: {
+          operation: "private.op",
+          account: "work",
+          target: "payload",
+          state: { path: ["payload"], identity: { id: canary }, before: canary, after: "changed" },
+        },
+      },
+    })
+    const collector = new EvidenceCollector({ fixture })
+    collector.record({
+      check: "T1.effect-approved",
+      path: "capabilities.methods.send",
+      probe: "approved",
+      status: "failed",
+      cause: "failed-check",
+      reason: `UNAVAILABLE: provider echoed ${canary} from state`,
+      effectMethod: "send",
+      host: "2.6.7",
+    })
+    const entry = collector.entries[0]
+    assert.equal(entry?.failureCode, "UNAVAILABLE")
+    assert.equal(Object.hasOwn(entry ?? {}, "reason"), false, "raw failure text is not stored")
+    assert.deepEqual(entry?.expectedEffect?.state, { path: ["payload"], identityKeys: ["id"], hasBefore: true, hasAfter: true })
+    assert.equal(JSON.stringify(collector.entries).includes(canary), false, "no raw state value or failure text reaches evidence")
+  })
+
+  test("RPC and tool calls are measured separately", () => {
+    const calls: Array<{ readonly method: string; readonly ok: boolean; readonly door?: "rpc" | "tool" }> = [{ method: "rpc_one", ok: true, door: "rpc" }]
+    const run = {
+      calls,
+      promptedAsks: [],
+      synthetic: { effects: [], requests: [], mcpCalls: [], stateSnapshot: () => "{}" },
+    } as unknown as HostRun
+    const before = runtimeSnapshot(run)
+    calls.push({ method: "tool_one", ok: true, door: "tool" }, { method: "rpc_two", ok: false, door: "rpc" })
+    const after = runtimeSnapshot(run)
+    const delta = evidenceDelta(before, after)
+    assert.equal(before.rpcCalls, 1)
+    assert.equal(before.toolCalls, 0)
+    assert.equal(after.rpcCalls, 2)
+    assert.equal(after.toolCalls, 1)
+    assert.deepEqual(delta, { effects: 0, requests: 0, prompts: 0, mcpCalls: 0, rpcCalls: 1, toolCalls: 1, stateChanged: false })
   })
 
   test("missing evidence causes and unproven records stay distinct by check, path and probe", () => {
@@ -41,7 +110,7 @@ describe("per-probe evidence", () => {
     assert.equal(collector.entries.length, 2)
     assert.notEqual(collector.entries[0]?.probe, collector.entries[1]?.probe)
     const fallback: ProbeEvidence[] = []
-    const sink: EvidenceSink = { record: (entry) => fallback.push({ ...entry, fixture: { kind: "none" }, sdk: "2.6.7" } as ProbeEvidence) }
+    const sink: EvidenceSink = { record: (entry) => fallback.push({ ...entry, fixture: { kind: "none", identity: "unknown", unknownReason: "no-fixture" }, sdk: "2.6.7" } as ProbeEvidence) }
     recordUnprovenEvidence(sink, [
       { id: "T1.replay-safe", path: "capabilities.methods.send_message", probe: "plan", reason: "no fixture", cause: "no-fixture" },
       { id: "T1.rpc-confirmation", path: "capabilities.methods.send_message", probe: "plan", reason: "no fixture", cause: "no-fixture" },

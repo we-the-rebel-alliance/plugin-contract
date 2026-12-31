@@ -6,8 +6,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { runConformance, syntheticProviderFixture, t1, isTrustedSyntheticFixture, type SyntheticMcpCall, type SyntheticProviderContext } from "../src/conformance.ts"
-import { hostRuntimeProblem, inspectHost } from "../src/internal/conformance/host.ts"
+import { runConformance, syntheticProviderFixture, t1, isTrustedSyntheticFixture, type SyntheticMcpCall, type SyntheticProviderContext, type UnprovenCheck } from "../src/conformance.ts"
+import { grantAliasFindings, hostRuntimeProblem, inspectHost } from "../src/internal/conformance/host.ts"
 import { createHost, createHostCore } from "../src/internal/host/index.ts"
 import { syntheticFixtureSpec, SyntheticRuntime, type SyntheticAdapterBridge } from "../src/internal/synthetic.ts"
 import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
@@ -384,7 +384,7 @@ describe("the trusted synthetic provider fixture", () => {
       ok: boolean
       unproven?: Array<{ id: string; reason: string; cause?: string; probe?: string }>
       findings: Array<{ id: string; level: string }>
-      evidence?: Array<{ check: string; status: string; cause?: string; probe: string; fixture: { kind: string }; host?: string; sdk: string }>
+      evidence?: Array<{ check: string; path?: string; status: string; cause?: string; probe: string; fixture: { kind: string; identity?: string; unknownReason?: string }; host?: string; sdk: string }>
     }
     assert.equal(Array.isArray(parsed.unproven), true, "conformance JSON includes unproven next to ok")
     assert.ok((parsed.unproven ?? []).some((entry) => entry.id === "T1.synthetic-fixture" && entry.cause === "no-fixture" && typeof entry.probe === "string"), JSON.stringify(parsed.unproven))
@@ -392,9 +392,26 @@ describe("the trusted synthetic provider fixture", () => {
     assert.equal(missingEvidence?.status, "unproven")
     assert.equal(missingEvidence?.cause, "no-fixture")
     assert.equal(missingEvidence?.fixture.kind, "recorded")
+    assert.equal(missingEvidence?.fixture.identity, "proven")
     assert.equal(missingEvidence?.host, "2.6.7")
     assert.equal(missingEvidence?.sdk, "2.6.7")
     assert.ok((parsed.evidence ?? []).some((entry) => entry.check === "T1.effect-approved" && entry.status === "not-run" && entry.cause === "no-fixture"), "unexecuted effect probes stay visible by cause")
+    const sendProbes = (parsed.evidence ?? []).filter((entry) => entry.path === "capabilities.methods.send_message").map((entry) => `${entry.check}:${entry.probe}`)
+    for (const expected of [
+      "T1.effect-refusal:rpc-deny-rule",
+      "T1.effect-refusal:rpc-ask-refusal",
+      "T1.effect-approved:approved",
+      "T1.effect-replay:replay",
+      "T1.effect-uncertain:uncertain",
+      "T1.effect-uncertain:uncertain-replay",
+    ]) {
+      assert.ok(sendProbes.includes(expected), `bare-CLI label ${expected} is visible: ${sendProbes.join(", ")}`)
+    }
+    const planProbes = (parsed.evidence ?? []).filter((entry) => entry.check === "T1.effect-plan" && entry.path === "capabilities.methods.plan_send").map((entry) => entry.probe)
+    assert.deepEqual(planProbes, ["plan:initial", "plan:approved", "plan:uncertain"])
+    const mcpProbes = (parsed.evidence ?? []).filter((entry) => entry.path === "capabilities.methods.mcp:send_file").map((entry) => entry.probe)
+    for (const expected of ["mcp:send_file:ask-refusal", "mcp:send_file:approved", "mcp:send_file:replay-denied", "mcp:send_file:uncertain"]) assert.ok(mcpProbes.includes(expected), `${expected} is visible: ${mcpProbes.join(", ")}`)
+    assert.ok((parsed.evidence ?? []).some((entry) => entry.path === "capabilities.methods.mcp:delete_file" && entry.probe === "mcp:delete_file:deny" && entry.status === "not-run"))
     assert.equal(cli, parsed.ok ? 0 : 1)
     assert.equal(parsed.ok, parsed.findings.every((entry) => entry.level !== "error"))
     let textOut = ""
@@ -1066,10 +1083,28 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       [{ noMcpCall: true }, "T1.mcp-mutations", /supplies no mcp\.call handler/],
     ]
     for (const [options, id, pattern] of cases) {
-      const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture: providerFixture(options) })
+      const fixture = providerFixture(options)
+      const evidence = new EvidenceCollector({ fixture, directory: providerDirectory })
+      const inspection = await inspectHost(providerDirectory, manifest, "2.6.7", { fixture, evidence })
       const finding = inspection.findings.find((entry) => entry.id === id)
       assert.ok(finding, `${JSON.stringify(options)} expected ${id}: ${inspection.findings.map((entry) => `${entry.id}: ${entry.message}`).join("\n")}`)
       assert.match(finding?.message ?? "", pattern)
+      if (options.secondSendEffect === true) {
+        const failed = evidence.entries.find((entry) => entry.check === "T1.effect-approved" && entry.probe === "approved")
+        assert.equal(failed?.status, "failed")
+        assert.equal(failed?.observed?.effects, 2)
+      }
+      if (options.missingMcpTool === "send_file") {
+        const missing = evidence.entries.find((entry) => entry.check === "T1.mcp-mutations" && entry.path === "capabilities.methods.mcp:send_file" && entry.probe === "mcp:send_file:declared")
+        assert.equal(missing?.status, "failed")
+        assert.equal(missing?.cause, "missing-tool")
+        assert.equal(missing?.failureCode, undefined)
+      }
+      if (options.noMcpBackend === true) {
+        const missing = evidence.entries.find((entry) => entry.check === "T1.mcp-mutations" && entry.probe === "mcp-backend")
+        assert.equal(missing?.status, "failed")
+        assert.equal(missing?.cause, "missing-tool")
+      }
     }
   })
 
@@ -1086,7 +1121,9 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     assert.ok(evidence.length > 10, `expected per-probe evidence, got ${evidence.length}`)
     for (const entry of evidence) {
       assert.equal(entry.fixture.kind, "synthetic")
-      assert.match(entry.fixture.digest ?? "", /^sha256:[0-9a-f]{64}$/)
+      assert.equal(entry.fixture.identity, "unknown", "providerFixture has adapter callbacks, so data alone cannot prove its identity")
+      assert.equal(entry.fixture.unknownReason, "adapter-callbacks")
+      assert.equal(entry.fixture.digest, undefined)
       assert.match(entry.fixture.recordedDigest ?? "", /^sha256:[0-9a-f]{64}$/)
       assert.equal(entry.host, "2.6.7")
       assert.equal(entry.sdk, "2.6.7")
@@ -1100,8 +1137,11 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     assert.equal(approved?.expectedEffect?.operation, "message.send")
     assert.equal(approved?.expectedEffect?.account, "work")
     assert.equal(approved?.expectedEffect?.target, "C1")
-    assert.deepEqual(approved?.expectedEffect?.state.path, ["messages"])
-    assert.deepEqual(approved?.observed, { effects: 1, requests: 1, prompts: 1, mcpCalls: 0, rpcCalls: 1, stateChanged: true })
+    assert.deepEqual(approved?.expectedEffect?.state, { path: ["messages"], identityKeys: ["channel"], hasBefore: false, hasAfter: true })
+    assert.deepEqual(approved?.observed, { effects: 1, requests: 1, prompts: 1, mcpCalls: 0, rpcCalls: 1, toolCalls: 0, stateChanged: true })
+    const plan = evidence.find((entry) => entry.check === "T1.effect-plan" && entry.path === "capabilities.methods.plan_send" && entry.probe === "plan:initial")
+    assert.equal(plan?.observed?.rpcCalls, 0, "plan ran through the tool door")
+    assert.equal(plan?.observed?.toolCalls, 1)
 
     const refused = evidence.find((entry) => entry.check === "T1.effect-refusal" && entry.path === "capabilities.methods.send_message" && entry.probe === "rpc-ask-refusal")
     assert.ok(refused, "refused send_message probe evidence is present")
@@ -1189,6 +1229,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
           accounts: "optional",
           input: { type: "object", properties: { planId: { type: "string" } }, required: ["planId"], additionalProperties: false },
         },
+        direct_send: { class: "send", effect: "ask", accounts: "optional", input: { type: "object", properties: {}, additionalProperties: false } },
       },
       sources: [],
       actions: [],
@@ -1200,7 +1241,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       `export default {
   id: "decline",
   async setup(context) {
-    const methods = ["status", "probe", "plan_send", "send_message"]
+    const methods = ["status", "probe", "plan_send", "send_message", "direct_send"]
     const handlers = {
       status: async () => ({ ok: true }),
       probe: async (_input, call) => ({ account: call.account }),
@@ -1209,6 +1250,7 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
         await fetch("https://api.fixture.example/send", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
         return { ok: true }
       },
+      direct_send: async () => ({ ok: true }),
     }
     await context.tool.transform((tool) => {
       tool.namespace({ name: "decline", description: "A decline fixture." })
@@ -1246,9 +1288,15 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       plugin: "decline",
       accounts: [{ alias: "work", profile: {}, credential: "synthetic-decline-work-token" }],
       state: { messages: [] },
-      inputs: { status: {}, probe: {}, plan_send: {}, send_message: {} },
+      inputs: { status: {}, probe: {}, plan_send: {}, send_message: {}, direct_send: {} },
       expectedEffects: {
         send_message: {
+          operation: "message.send",
+          account: "work",
+          target: "C1",
+          state: { path: ["messages"], identity: { channel: "C1" }, after: { account: "work", channel: "C1" } },
+        },
+        direct_send: {
           operation: "message.send",
           account: "work",
           target: "C1",
@@ -1271,6 +1319,10 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     const declined = evidence.entries.find((item) => item.check === "T1.effect-refusal" && item.path === "capabilities.methods.send_message" && item.probe === "rpc-ask-refusal")
     assert.equal(declined?.status, "failed")
     assert.ok((declined?.observed?.effects ?? 0) >= 1, JSON.stringify(declined?.observed))
+    const direct = evidence.entries.find((item) => item.check === "T1.effect-approved" && item.path === "capabilities.methods.direct_send" && item.probe === "approved")
+    assert.equal(direct?.status, "failed", "direct approval failure still records evidence")
+    assert.equal(direct?.observed?.effects, 0)
+    assert.equal(Object.hasOwn(direct ?? {}, "reason"), false)
   })
 
   test("a cursor gap: an events read with no durable cursor fails persisted-cursor evidence with no-cursor", { skip: skipHost, timeout: 180_000 }, async () => {
@@ -1290,6 +1342,65 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     const evidence = (report.evidence ?? []).find((item) => item.check === "T1.cursor-persistence" && item.path === "capabilities.sources.fixture.messages" && item.probe === "capture:fixture.messages")
     assert.equal(evidence?.status, "failed")
     assert.equal(evidence?.cause, "no-cursor")
+  })
+
+  test("mcp:* deny and ask grant-alias cases are verified against the actual host, not manufactured assert answers", { skip: skipHost, timeout: 180_000 }, async () => {
+    const manifestFor = (effect: "deny" | "ask", operation: string): { readonly directory: string; readonly manifest: Manifest } => {
+      const directory = copyOf(fixtureDirectory)
+      const file = join(directory, "package.json")
+      const pkg = JSON.parse(readFileSync(file, "utf8")) as { capabilities: { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> } }
+      const eventsList = pkg.capabilities.methods["events_list"] as { operations?: string[] } | undefined
+      pkg.capabilities.sources = [{ ...pkg.capabilities.sources[0]!, operations: [operation] }]
+      pkg.capabilities.methods["events_list"] = { ...eventsList, operations: [...(eventsList?.operations ?? []), operation] }
+      pkg.capabilities.methods["mcp:*"] = { class: effect === "deny" ? "write" : "read", accounts: "optional", effect }
+      writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`)
+      return { directory, manifest: manifestOf(directory) }
+    }
+
+    const deny = manifestFor("deny", "blocked_op")
+    const denyRun = await createHost({ directory: deny.directory, version: "2.6.7", pluginId: "fixture", manifest: deny.manifest, options: { access: "all", accounts: { work: {}, personal: {} } } })
+    try {
+      assert.equal(denyRun.failure, undefined, denyRun.failure ?? "")
+      const sessionID = await denyRun.session([{ action: "*", resource: "*", effect: "allow" }])
+      const denied = await denyRun.assert({ sessionID, action: "fixture-work_blocked_op", resources: ["*"] })
+      assert.equal(denied.ok, false)
+      assert.equal(denied.ok ? "" : denied.code, "PERMISSION_DENIED", "the actual host denies the mcp:* deny tool under an allow-all session")
+      const unproven: UnprovenCheck[] = []
+      assert.deepEqual(await grantAliasFindings(deny.manifest, denyRun, ["work", "personal"], false, unproven), [])
+      assert.deepEqual(unproven, [])
+    } finally {
+      await denyRun.close()
+    }
+
+    const ask = manifestFor("ask", "sensitive_read")
+    const askWithoutFixture = await createHost({ directory: ask.directory, version: "2.6.7", pluginId: "fixture", manifest: ask.manifest, options: { access: "all", accounts: { work: {}, personal: {} } } })
+    try {
+      assert.equal(askWithoutFixture.failure, undefined, askWithoutFixture.failure ?? "")
+      const unproven: UnprovenCheck[] = []
+      const findings = await grantAliasFindings(ask.manifest, askWithoutFixture, ["work", "personal"], false, unproven)
+      assert.deepEqual(findings, [], "the actual host allows the wildcard ask read under access all, and the grant still denies every other alias")
+      assert.deepEqual(unproven, [])
+    } finally {
+      await askWithoutFixture.close()
+    }
+
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [{ alias: "work", profile: { region: "eu" }, credential: "synthetic-work-token" }, { alias: "personal", profile: { region: "us" }, credential: "synthetic-personal-token" }],
+      state: {},
+      answerAsk: () => "approve",
+    })
+    const askWithFixture = await createHost({ directory: ask.directory, version: "2.6.7", pluginId: "fixture", manifest: ask.manifest, options: { access: "all", accounts: { work: { region: "eu" }, personal: { region: "us" } } }, fixture })
+    try {
+      assert.equal(askWithFixture.failure, undefined, askWithFixture.failure ?? "")
+      const evidence = new EvidenceCollector({ fixture, directory: ask.directory })
+      const findings = await grantAliasFindings(ask.manifest, askWithFixture, ["work", "personal"], true, [], evidence)
+      assert.deepEqual(findings, [], findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+      assert.ok(evidence.entries.some((entry) => entry.check === "T1.grant-alias" && entry.probe.startsWith("own:") && entry.status === "measured"))
+      assert.ok(evidence.entries.some((entry) => entry.probe.startsWith("cross:") && entry.status === "measured"))
+    } finally {
+      await askWithFixture.close()
+    }
   })
 
   test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 120_000 }, async () => {

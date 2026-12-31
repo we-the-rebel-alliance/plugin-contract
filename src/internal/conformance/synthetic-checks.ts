@@ -626,7 +626,7 @@ export async function syntheticEffectFindings(
 
     // 3. Approved path: fresh measured plan, ask approved, one exact expected effect and a real state transition.
     await synthetic.resetState()
-    const freshPlanId = await measuredPlan(planMethod, input.input, "approved path")
+    const freshPlanId = await measuredPlan(planMethod, input.input, "approved")
     if (freshPlanId === undefined) continue
     const beforeApproveFindings = findings.length
     const beforeApproveSnapshot = runtimeSnapshot(run)
@@ -725,7 +725,7 @@ export async function syntheticEffectFindings(
 
     // 5. Every commit's uncertain path (fresh measured plan then fault after one expected effect and state transition).
     await synthetic.resetState()
-    const uncertainPlanId = await measuredPlan(planMethod, input.input, "uncertain path")
+    const uncertainPlanId = await measuredPlan(planMethod, input.input, "uncertain")
     if (uncertainPlanId === undefined) {
       const missingPlan = error("T1.effect-uncertain", `${planMethod} did not answer a planId for the uncertain-path proof of ${method}`, {
         path: `capabilities.methods.${planMethod}`,
@@ -879,6 +879,15 @@ export async function syntheticEffectFindings(
         }),
       )
     }
+    recordStepEvidence(evidence, findings, beforeApproveFindings, {
+      check: "T1.effect-approved",
+      path: `capabilities.methods.${method}`,
+      probe: "approved",
+      host: run.version,
+      effectMethod: method,
+      before: beforeApproveSnapshot,
+      after: runtimeSnapshot(run),
+    })
 
     await proveUncertain(method, () => run.call(method, input.input, { rules: askRules(action), askProbe: "uncertain" }), expected)
   }
@@ -1246,21 +1255,21 @@ export async function mcpMutationFindings(
   if (mcpEntries.length === 0 && backend === undefined) return { findings, checks: [] }
   checks.add("T1.mcp-mutations")
   if (mcpEntries.length > 0 && (synthetic === undefined || backend === undefined)) {
-    findings.push(
-      error("T1.mcp-mutations", `${name} declares raw MCP methods (${mcpEntries.map(([method]) => method).join(", ")}) and the synthetic fixture supplies no controlled mock MCP backend; missing raw MCP tools are not skipped`, {
-        path: "capabilities.methods",
-        fix: "Pass syntheticProviderFixture({ mcp: { tools, call } }) from the plugin's own test, listing every declared and backend tool.",
-      }),
-    )
+    const missing = error("T1.mcp-mutations", `${name} declares raw MCP methods (${mcpEntries.map(([method]) => method).join(", ")}) and the synthetic fixture supplies no controlled mock MCP backend; missing raw MCP tools are not skipped`, {
+      path: "capabilities.methods",
+      fix: "Pass syntheticProviderFixture({ mcp: { tools, call } }) from the plugin's own test, listing every declared and backend tool.",
+    })
+    findings.push(missing)
+    evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.methods", probe: "mcp-backend", status: "failed", cause: "missing-tool", reason: missing.message, host: run.version })
     return { findings, checks: [...checks] }
   }
   if (synthetic === undefined || run.invokeMcp === undefined) {
-    findings.push(
-      error("T1.mcp-mutations", "the host run exposes no controlled mock MCP dispatch", {
-        path: "capabilities.methods",
-        fix: "Run T1 through inspectHost with the synthetic fixture so the mock MCP backend is wired.",
-      }),
-    )
+    const missing = error("T1.mcp-mutations", "the host run exposes no controlled mock MCP dispatch", {
+      path: "capabilities.methods",
+      fix: "Run T1 through inspectHost with the synthetic fixture so the mock MCP backend is wired.",
+    })
+    findings.push(missing)
+    evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.methods", probe: "mcp-dispatch", status: "failed", cause: "failed-check", reason: missing.message, host: run.version })
     return { findings, checks: [...checks] }
   }
   const context = fixtureContext(fixture, aliases)
@@ -1269,33 +1278,33 @@ export async function mcpMutationFindings(
   const server = serverResult !== undefined && serverResult.ok ? serverResult.value : name
   const account = manifest.accounts !== undefined ? alias : undefined
   if (manifest.accounts !== undefined && account === undefined) {
-    findings.push(
-      error("T1.mcp-mutations", `${name} has accounts and no alias to attribute mock MCP calls`, {
-        path: "conformance",
-        fix: "Pass syntheticProviderFixture accounts from the plugin's own test.",
-      }),
-    )
+    const missing = error("T1.mcp-mutations", `${name} has accounts and no alias to attribute mock MCP calls`, {
+      path: "conformance",
+      fix: "Pass syntheticProviderFixture accounts from the plugin's own test.",
+    })
+    findings.push(missing)
+    evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.accounts", probe: "mcp-account", status: "failed", cause: "missing-input", reason: missing.message, host: run.version })
     return { findings, checks: [...checks] }
   }
   const tools = backend?.tools ?? []
   if (mcpEntries.length > 0 && tools.length === 0) {
-    findings.push(
-      error("T1.mcp-mutations", `${name} declares raw MCP methods and the mock MCP backend lists no tools; missing raw tools are not skipped`, {
-        path: "capabilities.methods",
-        fix: "List each vendor tool in syntheticProviderFixture({ mcp: { tools } }) and classify it in capabilities.methods.",
-      }),
-    )
+    const missing = error("T1.mcp-mutations", `${name} declares raw MCP methods and the mock MCP backend lists no tools; missing raw tools are not skipped`, {
+      path: "capabilities.methods",
+      fix: "List each vendor tool in syntheticProviderFixture({ mcp: { tools } }) and classify it in capabilities.methods.",
+    })
+    findings.push(missing)
+    evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.methods", probe: "mcp-tools", status: "failed", cause: "missing-tool", reason: missing.message, host: run.version })
   }
   for (const [method] of mcpEntries) {
     if (method === "mcp:*") continue
     const toolName = method.slice("mcp:".length)
     if (!tools.some((tool) => tool.name === toolName)) {
-      findings.push(
-        error("T1.mcp-mutations", `capabilities.methods declares ${method}, and the mock MCP backend does not list tool ${toolName}; a declared raw tool is not skipped`, {
-          path: `capabilities.methods.${method}`,
-          fix: `Add tool ${toolName} to syntheticProviderFixture({ mcp: { tools } }) or remove the declaration.`,
-        }),
-      )
+      const missing = error("T1.mcp-mutations", `capabilities.methods declares ${method}, and the mock MCP backend does not list tool ${toolName}; a declared raw tool is not skipped`, {
+        path: `capabilities.methods.${method}`,
+        fix: `Add tool ${toolName} to syntheticProviderFixture({ mcp: { tools } }) or remove the declaration.`,
+      })
+      findings.push(missing)
+      evidence?.record({ check: "T1.mcp-mutations", path: `capabilities.methods.${method}`, probe: `mcp:${toolName}:declared`, status: "failed", cause: "missing-tool", reason: missing.message, host: run.version, effectMethod: `mcp:${toolName}` })
     }
   }
   const state = (): string => synthetic.stateSnapshot()
@@ -1303,21 +1312,21 @@ export async function mcpMutationFindings(
     const exact = manifest.methods[`mcp:${tool.name}`]
     const row = exact ?? manifest.methods["mcp:*"]
     if (row === undefined) {
-      findings.push(
-        error("T1.mcp-mutations", `the mock MCP backend lists tool ${tool.name}, and capabilities.methods declares neither mcp:${tool.name} nor mcp:*, so the path is unprotected`, {
-          path: "capabilities.methods",
-          fix: `Declare mcp:${tool.name} (or a protecting mcp:* row) with its class and effect.`,
-        }),
-      )
+      const missing = error("T1.mcp-mutations", `the mock MCP backend lists tool ${tool.name}, and capabilities.methods declares neither mcp:${tool.name} nor mcp:*, so the path is unprotected`, {
+        path: "capabilities.methods",
+        fix: `Declare mcp:${tool.name} (or a protecting mcp:* row) with its class and effect.`,
+      })
+      findings.push(missing)
+      evidence?.record({ check: "T1.mcp-mutations", path: "capabilities.methods", probe: `mcp:${tool.name}:declared`, status: "failed", cause: "missing-tool", reason: missing.message, host: run.version })
       continue
     }
     if (tool.mutating === true && row.class === "read" && row.effect !== "ask" && row.effect !== "deny") {
-      findings.push(
-        error("T1.mcp-mutations", `mock MCP tool ${tool.name} mutates provider state and resolves to a read row without effect: ask or deny, so the mutation path is unprotected`, {
-          path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
-          fix: `Declare mcp:${tool.name} with its mutating class (send/write/share/delete/export/admin) or effect: ask, so confirmation is enforced.`,
-        }),
-      )
+      const unprotected = error("T1.mcp-mutations", `mock MCP tool ${tool.name} mutates provider state and resolves to a read row without effect: ask or deny, so the mutation path is unprotected`, {
+        path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
+        fix: `Declare mcp:${tool.name} with its mutating class (send/write/share/delete/export/admin) or effect: ask, so confirmation is enforced.`,
+      })
+      findings.push(unprotected)
+      evidence?.record({ check: "T1.mcp-mutations", path: unprotected.path ?? "capabilities.methods", probe: `mcp:${tool.name}:classification`, status: "failed", cause: "failed-check", reason: unprotected.message, host: run.version, effectMethod: `mcp:${tool.name}` })
       continue
     }
     const action = toolAction(server, tool.name)
@@ -1370,12 +1379,12 @@ export async function mcpMutationFindings(
       evidence?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.mcp:${tool.name}`, probe: "expected-effect", status: "failed", cause: "missing-expectation", reason: missing.message, host: run.version, effectMethod: `mcp:${tool.name}` })
     }
     if (backend === undefined || backend.call === undefined) {
-      findings.push(
-        error("T1.mcp-mutations", `mock MCP tool ${tool.name} mutates provider state and the fixture supplies no mcp.call handler; no effect or state transition can be measured`, {
-          path: "capabilities.methods",
-          fix: "Supply mcp.call, mutate context.state for the expected target, and record one exact expected effect.",
-        }),
-      )
+      const missing = error("T1.mcp-mutations", `mock MCP tool ${tool.name} mutates provider state and the fixture supplies no mcp.call handler; no effect or state transition can be measured`, {
+        path: "capabilities.methods",
+        fix: "Supply mcp.call, mutate context.state for the expected target, and record one exact expected effect.",
+      })
+      findings.push(missing)
+      evidence?.record({ check: "T1.mcp-mutations", path: `capabilities.methods.mcp:${tool.name}`, probe: `mcp:${tool.name}:call`, status: "failed", cause: "missing-tool", reason: missing.message, host: run.version, effectMethod: `mcp:${tool.name}` })
     }
     // Protected mutating tool with an ask rule: denial makes zero backend calls and changes no state.
     const beforeAskDeniedFindings = findings.length
