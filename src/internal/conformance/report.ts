@@ -27,6 +27,101 @@ export interface UnprovenCheck {
   readonly reason: string
   /** The file or manifest path the unproven check is about. */
   readonly path?: string
+  /** Stable probe label when a check has more than one probe for the same path. */
+  readonly probe?: string
+  /** Why the probe has no measured evidence, such as `no-fixture` or `unproven-code`. */
+  readonly cause?: EvidenceCause | undefined
+}
+
+/** Whether a probe was measured, could not be proven, failed, or was not run. */
+export type EvidenceStatus = "measured" | "unproven" | "failed" | "not-run"
+
+/** Why a probe has no measured evidence. */
+export type EvidenceCause =
+  | "no-fixture"
+  | "fixture-invalid"
+  | "missing-input"
+  | "missing-expectation"
+  | "unproven-code"
+  | "unconfigured-options"
+  | "no-host"
+  | "host-unavailable"
+  | "plugin-not-loaded"
+  | "check-not-reached"
+  | "no-cursor"
+  | "missing-tool"
+  | "input-mismatch"
+  | "failed-check"
+
+/** The fixture identity behind a probe: proven by a digest, or explicitly unknown. */
+export interface EvidenceFixture {
+  readonly kind: "synthetic" | "recorded" | "none"
+  /** `proven` only when `digest` covers the whole fixture; adapter callbacks are never claimed as proven by data alone. */
+  readonly identity: "proven" | "unknown"
+  /** Why identity is unknown: adapter behaviour cannot be hashed, digest failed, or no fixture exists. */
+  readonly unknownReason?: "adapter-callbacks" | "digest-unavailable" | "no-fixture" | undefined
+  /** SHA-256 of the canonical programmatic fixture data (data-only fixtures only), or of the raw recorded fixture file. */
+  readonly digest?: string | undefined
+  /** SHA-256 of `fixtures/conformance.json` when the file is present beside a synthetic fixture. */
+  readonly recordedDigest?: string | undefined
+}
+
+/** The exact expected effect a mutation probe checks. */
+export interface EvidenceExpectedEffect {
+  readonly method: string
+  readonly operation: string
+  readonly account: string
+  readonly target: string
+  readonly state: {
+    /** Safe structural metadata only: no raw path segments or identity key names can leak private state. */
+    readonly pathLength: number
+    readonly identityFields: number
+    readonly hasBefore: boolean
+    readonly hasAfter: boolean
+  }
+}
+
+/** What a probe observed in the isolated synthetic runtime, as counts and whether provider state changed. */
+export interface EvidenceCounts {
+  readonly effects: number
+  readonly requests: number
+  readonly prompts: number
+  readonly mcpCalls: number
+  readonly rpcCalls: number
+  readonly toolCalls: number
+  readonly stateChanged: boolean
+}
+
+/** One probe's independently discoverable evidence. */
+export interface ProbeEvidence {
+  /** The stable check id, such as `T1.effect-approved` or `T1.rpc-confirmation`. */
+  readonly check: string
+  /** The declared path the probe is about, such as `capabilities.methods.send_message`. */
+  readonly path?: string | undefined
+  /** Stable label that keeps repeated paths distinct, such as `approved`, `rpc-ask-refusal` or `capture:fixture.messages`. */
+  readonly probe: string
+  readonly status: EvidenceStatus
+  readonly cause?: EvidenceCause | undefined
+  /** A contract failure code only; never the raw failure message or provider text. */
+  readonly failureCode?: string | undefined
+  readonly fixture: EvidenceFixture
+  readonly host?: string | undefined
+  /** The embedded `@opencode/sdk` version the probe ran in. */
+  readonly sdk: string
+  /** The packed plugin archive digest supplied by the caller, `sha256:...`, when known. */
+  readonly archiveDigest?: string | undefined
+  /** The CI run identifier or URL supplied by the caller, when known. */
+  readonly ciRun?: string | undefined
+  readonly expectedEffect?: EvidenceExpectedEffect | undefined
+  readonly observed?: EvidenceCounts | undefined
+}
+
+/** Optional release metadata attached to every evidence record in a report. */
+export interface EvidenceOptions {
+  /** SHA-256 of the packed plugin archive: `sha256:` and 64 lowercase hex digits. */
+  readonly archiveDigest?: string | undefined
+  /** CI run identifier or URL for the report's probes. */
+  readonly ciRun?: string | undefined
 }
 
 /** The result of `runConformance`. */
@@ -37,6 +132,8 @@ export interface ConformanceReport {
   readonly findings: Finding[]
   /** The T1 check ids the run actually performed, such as `T1.grant-alias`. */
   readonly checks?: readonly string[] | undefined
+  /** Per-probe evidence, including measured effects, unproven probes and missing evidence by cause. */
+  readonly evidence?: readonly ProbeEvidence[] | undefined
 }
 
 /** Record one unproven check when the same id, path and reason have not been recorded yet. */

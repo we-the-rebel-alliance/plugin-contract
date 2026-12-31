@@ -1,5 +1,5 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-TKANTUAU.js";
+import "./chunks/chunk-ECEAYW5Z.js";
 import {
   HINT_SCHEMA
 } from "./chunks/chunk-NDS3NX2Y.js";
@@ -13,9 +13,9 @@ import {
 } from "./chunks/chunk-BAER5QII.js";
 import {
   AUDIT_SCHEMA
-} from "./chunks/chunk-DW53VTPF.js";
+} from "./chunks/chunk-C3OAENSY.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-4HOKUU2Q.js";
+import "./chunks/chunk-NZSHD274.js";
 import {
   AUDIT_RECORD_SCHEMA,
   BRICK_CATALOGUE_SCHEMA,

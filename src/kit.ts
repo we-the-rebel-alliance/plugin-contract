@@ -11,7 +11,7 @@
 export { COMMANDS, HELP, main } from "./kit/cli.ts"
 export { KIT_BUNDLE_MARKER } from "./kit/bundled.ts"
 export type { Command, MainOptions } from "./kit/cli.ts"
-export type { ConformanceOptions, ConformanceReport, ConformanceRunner, Finding, Git, GitResult, Io } from "./kit/types.ts"
+export type { ConformanceOptions, ConformanceReport, ConformanceRunner, EvidenceOptions, Finding, Git, GitResult, Io, ProbeEvidence } from "./kit/types.ts"
 export { KitError } from "./kit/types.ts"
 export { indexPresentation } from "./kit/presentation.ts"
 export { checkPlugin } from "./kit/check.ts"

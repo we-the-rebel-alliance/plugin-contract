@@ -33,19 +33,22 @@ describe("plugin-kit's command line", () => {
   test("check JSON places unproven next to ok and prints the unproven count in text mode", async () => {
     const plugin = fullPlugin()
     const unproven = [{ id: "T1.synthetic-fixture", path: "capabilities", reason: "no syntheticProviderFixture supplied" }]
+    const evidence = [{ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "unproven" as const, cause: "no-fixture" as const, fixture: { kind: "none" as const, identity: "unknown" as const, unknownReason: "no-fixture" as const }, host: "2.6.7", sdk: "2.6.7" }]
     const fake = fakeConformance({
       report: {
         ok: true,
         unproven,
+        evidence,
         findings: [finding({ id: "T1.synthetic-fixture", level: "warning", message: "no syntheticProviderFixture supplied", path: "capabilities" })],
       },
     })
     const conformance = async () => fake
     const json = await run(["check", "--dir", plugin.dir, "--json"], { conformance })
     assert.equal(json.code, 0)
-    const parsed = JSON.parse(json.out) as { command: string; ok: boolean; unproven: typeof unproven }
+    const parsed = JSON.parse(json.out) as { command: string; ok: boolean; unproven: typeof unproven; evidence: typeof evidence }
     assert.equal(parsed.ok, true)
     assert.deepEqual(parsed.unproven, unproven)
+    assert.deepEqual(parsed.evidence, evidence)
     const text = await run(["check", "--dir", plugin.dir], { conformance })
     assert.equal(text.code, 0)
     assert.match(text.out, /check: ok \(1 unproven without syntheticProviderFixture\)/)
@@ -178,6 +181,25 @@ describe("plugin-kit's command line", () => {
       assert.equal(answer.code, 1)
       assert.deepEqual(runner.calls.run, [{ dir: plugin.dir, options: { hosts: ["2.4.0"] } }])
       assert.match(answer.err, /ERROR T0\.namespace-length/)
+    } finally {
+      plugin.cleanup()
+    }
+  })
+
+  test("check and conformance pass archive digest and CI run evidence options to the one report", async () => {
+    const plugin = fullPlugin()
+    try {
+      const archiveDigest = `sha256:${"b".repeat(64)}`
+      const runner = fakeConformance()
+      const check = await run(["check", "--dir", plugin.dir, "--archive-digest", archiveDigest, "--ci-run", "https://ci.example.test/runs/9", "--json"], { conformance: async () => runner })
+      assert.equal(check.code, 0)
+      assert.deepEqual(runner.calls.run.at(-1), { dir: plugin.dir, options: { evidence: { archiveDigest, ciRun: "https://ci.example.test/runs/9" } } })
+      const conformance = await run(["conformance", "--dir", plugin.dir, "--archive-digest", archiveDigest, "--ci-run", "run-10", "--json"], { conformance: async () => runner })
+      assert.equal(conformance.code, 0)
+      assert.deepEqual(runner.calls.run.at(-1), { dir: plugin.dir, options: { evidence: { archiveDigest, ciRun: "run-10" } } })
+      const usages = await run(["check", "--dir", plugin.dir, "--archive-digest"], { conformance: async () => runner })
+      assert.equal(usages.code, 2)
+      assert.match(usages.err, /KIT_USAGE: --archive-digest needs a value/)
     } finally {
       plugin.cleanup()
     }

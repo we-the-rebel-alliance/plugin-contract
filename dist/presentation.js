@@ -4,7 +4,7 @@ import {
   connectionPage,
   connectionView,
   defineConnectionElement
-} from "./chunks/chunk-TKANTUAU.js";
+} from "./chunks/chunk-ECEAYW5Z.js";
 import {
   PRESENTATION_SCHEMA,
   parsePresentation

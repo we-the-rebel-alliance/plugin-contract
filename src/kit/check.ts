@@ -18,24 +18,28 @@ import { packageFindings, sumsFindings } from "./package-rules.ts"
 import { presentationFindings } from "./presentation.ts"
 import { readPlugin } from "./plugin.ts"
 import { print } from "./output.ts"
-import type { CommandContext, Finding, UnprovenCheck } from "./types.ts"
+import type { CommandContext, Finding, ProbeEvidence, UnprovenCheck } from "./types.ts"
+import type { EvidenceOptions } from "../internal/conformance/report.ts"
 import { hasError, sortFindings } from "./types.ts"
 
 /** Run the conformance gate and the kit's repository checks: docs, contract links, forbidden text, package rules, sums and bundle. */
-export async function checkPluginDetailed(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly entry?: string | undefined; readonly fixture?: SyntheticProviderFixture | undefined } = {}): Promise<{ readonly findings: Finding[]; readonly unproven: readonly UnprovenCheck[] }> {
+export async function checkPluginDetailed(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly entry?: string | undefined; readonly fixture?: SyntheticProviderFixture | undefined; readonly evidence?: EvidenceOptions | undefined } = {}): Promise<{ readonly findings: Finding[]; readonly unproven: readonly UnprovenCheck[]; readonly evidence: readonly ProbeEvidence[] }> {
   const plugin = readPlugin(context.dir)
   const hosts = options.hosts === undefined || options.hosts.length === 0 ? [] : [...options.hosts]
   const findings: Finding[] = []
   const unproven: UnprovenCheck[] = []
+  const evidence: ProbeEvidence[] = []
   try {
     const runner = await context.conformance()
     const report = await runner.runConformance(context.dir, {
       ...(hosts.length === 0 ? {} : { hosts }),
       ...(options.entry === undefined ? {} : { entry: options.entry }),
       ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
+      ...(options.evidence === undefined ? {} : { evidence: options.evidence }),
     })
     findings.push(...report.findings)
     unproven.push(...(report.unproven ?? []))
+    evidence.push(...(report.evidence ?? []))
   } catch (error) {
     findings.push({
       id: "KIT_CONFORMANCE",
@@ -51,19 +55,19 @@ export async function checkPluginDetailed(context: CommandContext, options: { re
   findings.push(...presentationFindings(plugin))
   findings.push(...sumsFindings(context.dir))
   findings.push(...bundledFindings(context.dir))
-  return { findings: sortFindings(findings), unproven }
+  return { findings: sortFindings(findings), unproven, evidence }
 }
 
 /** Run the conformance gate and the kit's repository checks, returning findings only. */
-export async function checkPlugin(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly entry?: string | undefined; readonly fixture?: SyntheticProviderFixture | undefined } = {}): Promise<Finding[]> {
+export async function checkPlugin(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly entry?: string | undefined; readonly fixture?: SyntheticProviderFixture | undefined; readonly evidence?: EvidenceOptions | undefined } = {}): Promise<Finding[]> {
   return (await checkPluginDetailed(context, options)).findings
 }
 
 /** `plugin-kit check`: run the gates and print one report. */
-export async function runCheck(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly entry?: string | undefined; readonly fixture?: SyntheticProviderFixture | undefined } = {}): Promise<number> {
-  const { findings, unproven } = await checkPluginDetailed(context, options)
+export async function runCheck(context: CommandContext, options: { readonly hosts?: readonly string[] | undefined; readonly entry?: string | undefined; readonly fixture?: SyntheticProviderFixture | undefined; readonly evidence?: EvidenceOptions | undefined } = {}): Promise<number> {
+  const { findings, unproven, evidence } = await checkPluginDetailed(context, options)
   if (context.json) {
-    context.io.stdout(`${JSON.stringify({ command: "check", ok: !hasError(findings), unproven, findings }, null, 2)}\n`)
+    context.io.stdout(`${JSON.stringify({ command: "check", ok: !hasError(findings), unproven, evidence, findings }, null, 2)}\n`)
     return hasError(findings) ? 1 : 0
   }
   const suffix = unproven.length > 0 ? ` (${unproven.length} unproven without syntheticProviderFixture)` : ""

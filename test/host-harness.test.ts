@@ -4,7 +4,7 @@ import type { Mcp, Plugin } from "@opencode/plugin"
 import type { Tool } from "@opencode/schema/tool"
 import { automationApi, createAutomation, runAutomation, type AutomationApi, type AutomationSpec } from "../src/internal/host/automation.ts"
 import type { ToolCallLike } from "../src/internal/host/codemode.ts"
-import { waitForActivation } from "../src/internal/host/activation.ts"
+import { requestActivation, waitForActivation } from "../src/internal/host/activation.ts"
 import { createCodeMode, PSYCHOSCRIPT_CONFINEMENT, PSYCHOSCRIPT_PIN } from "../src/internal/host/codemode.ts"
 import { assertFailure } from "../src/internal/host/index.ts"
 import { connectMcpServer } from "../src/internal/host/mcp.ts"
@@ -22,6 +22,16 @@ describe("the host harness: activation before the first RPC", () => {
   test("fails at the bound with a code and a next step", async () => {
     let time = 0
     await assert.rejects(waitForActivation({ isActive: () => false, now: () => time, sleep: async (ms) => void (time += ms), pollMs: 10, timeoutMs: 50 }), /HOST_TIMEOUT: the plugin did not become active within 50 ms\. Next step: /)
+  })
+
+  test("queues activation without resuming a model turn and propagates prompt failures", async () => {
+    const calls: Record<string, unknown>[] = []
+    const host = { sessions: { prompt: async (input: Record<string, unknown>) => void calls.push(input) } }
+    await requestActivation(host, "ses_activation")
+    assert.deepEqual(calls, [{ sessionID: "ses_activation", text: "activate the conformance plugin", delivery: "queue", resume: false }])
+
+    const failed = { sessions: { prompt: async () => Promise.reject(new Error("activation queue refused")) } }
+    await assert.rejects(requestActivation(failed, "ses_activation"), /activation queue refused/)
   })
 })
 

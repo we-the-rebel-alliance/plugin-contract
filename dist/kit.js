@@ -22,16 +22,16 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-RK65QIOB.js";
+} from "./chunks/chunk-PVA6TYKU.js";
 import "./chunks/chunk-TG33T56H.js";
 import "./chunks/chunk-5AR5FGK4.js";
 import "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-MGQG5PC4.js";
+import "./chunks/chunk-RQEXPAYK.js";
 import "./chunks/chunk-5E4HDGAO.js";
-import "./chunks/chunk-O7LAXUZR.js";
+import "./chunks/chunk-S4DTOV2O.js";
 import "./chunks/chunk-GROS6JRZ.js";
-import "./chunks/chunk-4HOKUU2Q.js";
+import "./chunks/chunk-NZSHD274.js";
 import {
   TELEMETRY_EVENT_SCHEMA,
   toOtlpExportRequest,
@@ -1096,15 +1096,18 @@ async function checkPluginDetailed(context, options = {}) {
   const hosts2 = options.hosts === void 0 || options.hosts.length === 0 ? [] : [...options.hosts];
   const findings = [];
   const unproven = [];
+  const evidence = [];
   try {
     const runner = await context.conformance();
     const report = await runner.runConformance(context.dir, {
       ...hosts2.length === 0 ? {} : { hosts: hosts2 },
       ...options.entry === void 0 ? {} : { entry: options.entry },
-      ...options.fixture === void 0 ? {} : { fixture: options.fixture }
+      ...options.fixture === void 0 ? {} : { fixture: options.fixture },
+      ...options.evidence === void 0 ? {} : { evidence: options.evidence }
     });
     findings.push(...report.findings);
     unproven.push(...report.unproven ?? []);
+    evidence.push(...report.evidence ?? []);
   } catch (error) {
     findings.push({
       id: "KIT_CONFORMANCE",
@@ -1120,15 +1123,15 @@ async function checkPluginDetailed(context, options = {}) {
   findings.push(...presentationFindings(plugin));
   findings.push(...sumsFindings(context.dir));
   findings.push(...bundledFindings(context.dir));
-  return { findings: sortFindings(findings), unproven };
+  return { findings: sortFindings(findings), unproven, evidence };
 }
 async function checkPlugin(context, options = {}) {
   return (await checkPluginDetailed(context, options)).findings;
 }
 async function runCheck(context, options = {}) {
-  const { findings, unproven } = await checkPluginDetailed(context, options);
+  const { findings, unproven, evidence } = await checkPluginDetailed(context, options);
   if (context.json) {
-    context.io.stdout(`${JSON.stringify({ command: "check", ok: !hasError(findings), unproven, findings }, null, 2)}
+    context.io.stdout(`${JSON.stringify({ command: "check", ok: !hasError(findings), unproven, evidence, findings }, null, 2)}
 `);
     return hasError(findings) ? 1 : 0;
   }
@@ -1157,7 +1160,8 @@ async function runConformance(context, options = {}) {
   const report = await runner.runConformance(context.dir, {
     ...options.hosts === void 0 || options.hosts.length === 0 ? {} : { hosts: options.hosts },
     ...options.entry === void 0 ? {} : { entry: options.entry },
-    ...options.record === true ? { record: true } : {}
+    ...options.record === true ? { record: true } : {},
+    ...options.evidence === void 0 ? {} : { evidence: options.evidence }
   });
   if (context.json) {
     context.io.stdout(`${JSON.stringify(report, null, 2)}
@@ -2320,6 +2324,8 @@ Options:
   --help                    this text, or a command's options
   --host <release>          a host for check or conformance (repeatable)
   --entry <path>            entry file for T1 (default: auto-detect dist/plugin.js beside a lazy dist/index.js)
+  --archive-digest <sha256> packed plugin archive digest recorded in evidence, sha256:<64 hex>
+  --ci-run <id-or-url>      CI run identifier or URL recorded in evidence
   --check                   report drift only (docs, record)
   --account <alias>         the account a recording belongs to
   --record                  record while running conformance
@@ -2332,7 +2338,7 @@ Options:
   --interval <seconds>      poll interval in seconds for ship --watch (default: 30)
   --batch <n>               maximum events per OTLP batch for ship (default: 100, max: 1000)
 `;
-var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "entry", "account", "wave", "status", "endpoint", "interval", "batch"]);
+var VALUE_FLAGS = /* @__PURE__ */ new Set(["dir", "host", "entry", "archive-digest", "ci-run", "account", "wave", "status", "endpoint", "interval", "batch"]);
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set(["json", "check", "record", "dry-run", "help", "once", "watch"]);
 function parse(argv) {
   if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) return "help";
@@ -2418,15 +2424,21 @@ async function main(argv, options = {}) {
   try {
     const command = parsed.command;
     if (command !== "release" && parsed.positionals.length > 0) throw usage(`${command} takes no positional arguments`);
+    const evidence = (() => {
+      const archiveDigest = flag(parsed, "archive-digest");
+      const ciRun = flag(parsed, "ci-run");
+      if (archiveDigest === void 0 && ciRun === void 0) return void 0;
+      return { ...archiveDigest === void 0 ? {} : { archiveDigest }, ...ciRun === void 0 ? {} : { ciRun } };
+    })();
     switch (command) {
       case "check":
-        return await runCheck(context, { hosts: hosts(parsed), entry: flag(parsed, "entry") });
+        return await runCheck(context, { hosts: hosts(parsed), entry: flag(parsed, "entry"), ...evidence === void 0 ? {} : { evidence } });
       case "docs":
         return await runDocs(context, { check: bool(parsed, "check") });
       case "record":
         return await runRecord(context, { account: flag(parsed, "account"), check: bool(parsed, "check") });
       case "conformance":
-        return await runConformance(context, { hosts: hosts(parsed), entry: flag(parsed, "entry"), record: bool(parsed, "record") });
+        return await runConformance(context, { hosts: hosts(parsed), entry: flag(parsed, "entry"), record: bool(parsed, "record"), ...evidence === void 0 ? {} : { evidence } });
       case "hosts":
         return await runHosts(context);
       case "release": {

@@ -54,7 +54,7 @@ import {
   type SyntheticRuntimeView,
   type SyntheticSerializedFixture,
 } from "../synthetic.ts"
-import { waitForActivation } from "./activation.ts"
+import { requestActivation, waitForActivation } from "./activation.ts"
 import { HostError } from "./errors.ts"
 
 export { waitForActivation, type ActivationOptions } from "./activation.ts"
@@ -100,6 +100,8 @@ export interface RecordedAgent {
 export interface HostCall {
   readonly method: string
   readonly ok: boolean
+  /** Which door made the call; older recorded callers may omit it. */
+  readonly door?: "rpc" | "tool"
 }
 
 /** One permission ask the embedded host actually prompted, and the fake answer used. */
@@ -677,8 +679,8 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
       permissions: options.sessionRules ?? [],
     })
     sessionID = session.id
-    // A prompt is what makes the SDK acquire the session's plugin instance.
-    await host.sessions.prompt({ sessionID: session.id, text: "activate the conformance plugin", delivery: "queue" }).catch(() => undefined)
+    // A prompt is what makes the SDK acquire the session's plugin instance, without resuming a model turn.
+    await requestActivation(host, session.id)
     await waitForActivation({
       isActive: () => setupDone || setupError !== undefined,
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
@@ -792,12 +794,12 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
             host.rpc.call({ rpcID: definition.id, method, input: { sessionID: id, input }, location: { directory: options.directory } }),
           ),
         )
-        calls.push({ method, ok: true })
+        calls.push({ method, ok: true, door: "rpc" })
         return { ok: true, output: answer?.output }
       } catch (cause) {
         const error = cause as { type?: string; message?: string; data?: { code?: string } }
         const code = error.data?.code ?? error.type ?? "UNAVAILABLE"
-        calls.push({ method, ok: false })
+        calls.push({ method, ok: false, door: "rpc" })
         return { ok: false, code, message: error.message ?? String(cause) }
       }
     },
@@ -823,11 +825,11 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
           ),
         )
         const output = raw !== null && typeof raw === "object" && "output" in raw ? (raw as { output: unknown }).output : raw
-        calls.push({ method, ok: true })
+        calls.push({ method, ok: true, door: "tool" })
         return { ok: true, output }
       } catch (cause) {
         const failure = assertFailure(cause)
-        calls.push({ method, ok: false })
+        calls.push({ method, ok: false, door: "tool" })
         return { ok: false, code: failure.ok ? "UNAVAILABLE" : failure.code, message: failure.ok ? "" : failure.message }
       }
     },

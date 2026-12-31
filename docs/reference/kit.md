@@ -21,10 +21,10 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 
 | Command | What it does | Options |
 |---|---|---|
-| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, untested host), the doc file set, the contract links in `AGENTS.md`, forbidden patterns, the package rules, a local `SHA256SUMS`, no bundled kit | `--host <release>` (repeatable), `--json` |
+| `check` | everything a pull request needs: the conformance report (T0/T1, accounts, grants, events, telemetry, untested host), the doc file set, the contract links in `AGENTS.md`, forbidden patterns, the package rules, a local `SHA256SUMS`, no bundled kit | `--host <release>` (repeatable), `--archive-digest <sha256>`, `--ci-run <id-or-url>`, `--json` |
 | `docs` | writes each conformance-rendered section between its generated block | `--check`, `--json` |
 | `record` | runs the conformance record pass, then redacts `fixtures/conformance.json` | `--account <alias>`, `--check`, `--json` |
-| `conformance` | the whole conformance report | `--host <release>`, `--record`, `--json` |
+| `conformance` | the whole conformance report | `--host <release>`, `--record`, `--archive-digest <sha256>`, `--ci-run <id-or-url>`, `--json` |
 | `hosts` | the OpenCode release matrix: `[2.6.7]` | `--json` |
 | `release <version>` | checks, then a local `vX.Y.Z` tag for `X.Y.Z`; CI publishes the Release | `--dry-run`, `--json` |
 | `supported` | this plugin's row for `SUPPORTED.md` | `--wave <name>`, `--status <state>`, `--json` |
@@ -49,11 +49,15 @@ scan and `KIT_BUNDLED` around it.
 The CLI does not accept a fixture path or import fixture code. When no programmatic `fixture` is supplied, a
 provider-dependent plugin (declaring `egress` hosts or mutating MCP rows) and any probe that cannot run or ends with
 `UNAVAILABLE`, `INPUT_INVALID`, `OPTIONS_INVALID`, `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED`
-refusals matching `has access read` or `no write roots are configured`) are reported as warnings and listed in `unproven`
-right next to `ok` in
-the JSON report, with the unproven count printed in text output; `ok: true` means nothing failed, not that those probes
-were proven. Wrong answers stay hard errors with or without a fixture, and with a `fixture` every unresolved probe stays
-a hard error. Issue `#236` tracks adding fixtures across all 39 plugins so hard errors can be restored. Programmatic
+refusals matching `has access read` or `no write roots are configured`, and an own `effect: "ask"` grant denial answering
+`denied this ask`) are reported as warnings and listed in `unproven` right next to `ok` in the JSON report, with the
+unproven count printed in text output; `ok: true` means nothing failed, not that those probes were proven. Wrong answers
+stay hard errors with or without a fixture, and with a `fixture` every unresolved probe stays a hard error. The JSON
+report also carries `evidence`: one record per probe with its check, declared path, stable probe label, fixture identity
+(proven digest or unknown for adapter callbacks), host, SDK version, optional archive digest and CI run, safe expected
+effect metadata, observed counts or its status, missing cause and whitelisted failure code. `--archive-digest` and
+`--ci-run` supply the release metadata. Issue `#236` tracks adding fixtures across all 39
+plugins so hard errors can be restored. Programmatic
 tests call `runConformance(dir, { fixture: syntheticProviderFixture({ ... }) })` or `t1(dir, "2.6.7", { fixture })`, supplying
 simulated provider state, inputs, accounts/profiles, synthetic credentials, fake asks, exact `expectedEffects`
 operation/account/target and independent `state` path/identity before/after transition for every mutation, and measured
@@ -284,7 +288,7 @@ is how this package's tests run every command without a network or a repository.
 |---|---|
 | `COMMANDS`, `HELP`, `main`, `Command`, `MainOptions`, `KitError` | the binary's command table, its help, and the programmatic entry |
 | `indexPresentation` | validate [presentation metadata](presentation.md) and index the packaged artwork and hashes without running the plugin |
-| `checkPlugin`, `forbiddenFindings`, `ForbiddenOptions`, `loadConformance`, `ConformanceOptions`, `ConformanceReport`, `ConformanceRunner`, `Finding` | the checks the kit runs without spawning a process |
+| `checkPlugin`, `forbiddenFindings`, `ForbiddenOptions`, `loadConformance`, `ConformanceOptions`, `ConformanceReport`, `ConformanceRunner`, `EvidenceOptions`, `Finding`, `ProbeEvidence` | the checks the kit runs without spawning a process |
 | `SUPPORTED_HEADERS`, `supportedCells`, `supportedRow` | the `SUPPORTED.md` columns and the row `supported` prints, as a program builds it |
 | `defaultPluginDataDir`, `formatFrictionSummary`, `summarizeFriction`, `FrictionCluster`, `FrictionSummary`, `RefusalCluster` | local PII-free spool summary for `plugin.refused@1` and `tool.friction@1` |
 | `DEFAULT_SHIP_BATCH`, `MAX_SHIP_BATCH`, `DEFAULT_SHIP_INTERVAL_SEC`, `SHIP_STATE_FILENAME`, `resolveShipEndpoint`, `parseOtlpHeaders`, `resolveShipConfig`, `readShipState`, `writeShipState`, `encodeOtlpLogs`, `shipSpools`, `formatShipSummary`, `runShip`, `RunShipOptions`, `ShipAuthMode`, `ShipConfig`, `ShipConfigInput`, `ShipFileCursor`, `ShipFileSummary`, `ShipSpoolsOptions`, `ShipState`, `ShipSummary` | standalone OTLP/HTTP JSON spool shipper (`plugin-kit ship`) and durable byte-cursor helpers |

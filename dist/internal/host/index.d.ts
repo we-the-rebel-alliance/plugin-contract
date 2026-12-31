@@ -46,6 +46,8 @@ export interface RecordedAgent {
 export interface HostCall {
     readonly method: string;
     readonly ok: boolean;
+    /** Which door made the call; older recorded callers may omit it. */
+    readonly door?: "rpc" | "tool";
 }
 /** One permission ask the embedded host actually prompted, and the fake answer used. */
 export interface PromptedAsk {

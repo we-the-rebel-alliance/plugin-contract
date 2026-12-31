@@ -5,12 +5,13 @@ import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { IDENTITY_MAX, REASON_MAX } from "../src/accounts.ts"
-import { serverOf, toolAction } from "../src/access.ts"
+import { evaluate, serverOf, toolAction, type PermissionRule } from "../src/access.ts"
 import { runConformance, t0, t1 } from "../src/conformance.ts"
 import { checkManifest, readInstalledManifest, type Manifest } from "../src/manifest.ts"
 import { eventHash } from "../src/events.ts"
 import { staticFindings } from "../src/internal/conformance/static.ts"
 import { grantAliasFindings, GRANT_ASSERT_TIMEOUT_MS, hostRuntimeProblem, RECOMMENDED_HOST, SUPPORTED_HOST, UNSUPPORTED_HOST } from "../src/internal/conformance/host.ts"
+import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
 import type { AssertResult, HostRun } from "../src/internal/host/index.ts"
 import { declarationFindings, optionsFindings } from "../src/internal/conformance/declaration.ts"
 import { accountFindings } from "../src/internal/conformance/accounts.ts"
@@ -1320,27 +1321,41 @@ describe("recorded sources, accounts, status, actions and grants", () => {
 })
 
 describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never a hang", () => {
-  /** The mcp example's fence: two aliases, each own MCP server, and the operation the grant names. */
-  let fence: { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string } | undefined
-  function fenceOf(): { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string } {
+  interface FenceCase {
+    readonly operation: string
+    readonly byAlias: Readonly<Record<string, string>>
+  }
+  /** The mcp example's fence: two aliases, each own MCP server, and every non-ask bare operation the grant names. */
+  let fence: { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string; cases: readonly FenceCase[] } | undefined
+  function fenceOf(): { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string; cases: readonly FenceCase[] } {
     if (fence !== undefined) return fence
     const installed = readInstalledManifest(join(here, "..", "examples", "mcp"))
     assert.ok(installed.ok, installed.ok ? "" : installed.problems.join("\n"))
     const manifest = installed.value.manifest
     const aliases = ["work", "personal"] as const
-    const source = manifest.sources.find((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")))
-    assert.ok(source, "the mcp example declares a source with a bare MCP operation")
-    const operation = (source.operations ?? []).find((entry) => !entry.includes("."))
-    assert.ok(operation)
+    const sources = manifest.sources.filter((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")))
+    const operations = [...new Set(sources.flatMap((source) => (source.operations ?? []).filter((operation) => !operation.includes(".")).map(String)))]
+    assert.ok(operations.length >= 1, "the mcp example declares a source with a bare MCP operation")
     const work = serverOf(manifest.plugin.name, aliases[0], aliases)
     const personal = serverOf(manifest.plugin.name, aliases[1], aliases)
     assert.ok(work.ok && personal.ok)
-    fence = { manifest, aliases, allowed: toolAction(work.value, operation), denied: toolAction(personal.value, operation) }
+    const cases = operations
+      .filter((operation) => (manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"])?.effect !== "deny")
+      .filter((operation) => (manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"])?.effect !== "ask")
+      .map((operation) => ({
+        operation,
+        byAlias: { work: toolAction(work.value, operation), personal: toolAction(personal.value, operation) },
+      }))
+    assert.ok(cases.length >= 1)
+    const first = cases[0]!
+    fence = { manifest, aliases, allowed: first.byAlias["work"]!, denied: first.byAlias["personal"]!, cases }
     return fence
   }
 
-  /** The host a grant-alias check reads: a session id and the assert answers the test scripts; nothing else is used. */
-  function stubRun(assert: HostRun["assert"]): HostRun {
+  /** The host a grant-alias check reads: unique sessions carry the real fence rules into the scripted assert answers. */
+  function stubRun(assert: (input: { readonly sessionID: string; readonly action: string; readonly resources?: readonly string[] | undefined }, rules: readonly PermissionRule[]) => AssertResult | Promise<AssertResult>): HostRun {
+    const sessions = new Map<string, readonly PermissionRule[]>()
+    let next = 0
     return {
       host: "embedded-sdk",
       version: "2.6.7",
@@ -1352,50 +1367,97 @@ describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never 
       calls: [],
       call: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no RPC" }),
       invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no tool" }),
-      session: async () => "ses_grant_alias",
-      assert,
+      session: async (rules) => {
+        const id = `ses_grant_alias_${++next}`
+        sessions.set(id, rules)
+        return id
+      },
+      assert: async (input) => assert(input, sessions.get(input.sessionID) ?? []),
       close: async () => {},
     }
   }
 
   test("a leaky host that allows the other alias's tool is a T1.grant-alias error", async () => {
-    const { manifest, aliases, denied } = fenceOf()
-    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: true })), aliases)
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, new RegExp(`allows personal's tool ${denied}`))
+    const { manifest, aliases, cases, denied } = fenceOf()
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: true })), aliases, false, [], evidence)
+    assert.equal(found.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias"))
+    assert.ok(found.some((finding) => new RegExp(`allows personal's tool ${denied}`).test(finding.message)))
+    assert.ok(found.some((finding) => /allows work's tool/.test(finding.message)))
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "failed").length, cases.length * aliases.length * (aliases.length - 1))
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("own:") && entry.status === "measured").length, cases.length * aliases.length)
   })
 
   test("a host that asks never answers: the check reports TIMEOUT after its bound instead of hanging", async () => {
-    const { manifest, aliases, allowed } = fenceOf()
-    const run = stubRun((input) => (input.action === allowed ? Promise.resolve({ ok: true }) : new Promise<AssertResult>(() => {})))
+    const { manifest, aliases, cases } = fenceOf()
+    const run = stubRun((input, rules) => (evaluate(rules, input.action, "*") === "allow" ? Promise.resolve({ ok: true }) : new Promise<AssertResult>(() => {})))
+    const assertTimeoutMs = 20
     const started = Date.now()
-    const found = await grantAliasFindings(manifest, run, aliases)
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence, { assertTimeoutMs })
     const elapsed = Date.now() - started
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, /TIMEOUT/)
-    assert.ok(elapsed >= GRANT_ASSERT_TIMEOUT_MS - 50, `the check waited ${elapsed} ms for the host's answer`)
-    assert.ok(elapsed < GRANT_ASSERT_TIMEOUT_MS * 8, `the check did not hang: ${elapsed} ms`)
+    assert.equal(found.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /TIMEOUT/.test(finding.message) && new RegExp(`within ${assertTimeoutMs} ms`).test(finding.message)), JSON.stringify(found))
+    assert.ok(found.some((finding) => /personal's tool/.test(finding.message)))
+    assert.ok(found.some((finding) => /work's tool/.test(finding.message)))
+    assert.ok(elapsed >= assertTimeoutMs, `the check waited ${elapsed} ms for the host's bounded answer`)
+    assert.ok(elapsed < assertTimeoutMs * (found.length + 2) + 500, `the check did not hang: ${elapsed} ms`)
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "failed" && entry.failureCode === "TIMEOUT").length, found.length)
   })
 
   test("a host that denies the other alias with PERMISSION_DENIED passes", async () => {
-    const { manifest, aliases, allowed } = fenceOf()
-    const run = stubRun(async (input) => (input.action === allowed ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "Permission denied" }))
-    assert.deepEqual(await grantAliasFindings(manifest, run, aliases), [])
+    const { manifest, aliases, cases } = fenceOf()
+    const run = stubRun(async (input, rules) => (evaluate(rules, input.action, "*") === "allow" ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "Permission denied" }))
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    assert.deepEqual(await grantAliasFindings(manifest, run, aliases, false, [], evidence), [])
+    assert.equal(evidence.entries.length, cases.length * aliases.length * aliases.length)
+    assert.ok(evidence.entries.every((entry) => entry.status === "measured"))
   })
 
   test("a deny with another code is a finding: only PERMISSION_DENIED proves the fence", async () => {
-    const { manifest, aliases, allowed } = fenceOf()
-    const run = stubRun(async (input) => (input.action === allowed ? { ok: true } : { ok: false, code: "UNAVAILABLE", message: "the tool failed" }))
-    const found = await grantAliasFindings(manifest, run, aliases)
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, /does not deny personal's tool .* with PERMISSION_DENIED: the host answered UNAVAILABLE/)
+    const { manifest, aliases, cases } = fenceOf()
+    const run = stubRun(async (input, rules) => (evaluate(rules, input.action, "*") === "allow" ? { ok: true } : { ok: false, code: "UNAVAILABLE", message: "the tool failed" }))
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence)
+    assert.equal(found.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /does not deny .* with PERMISSION_DENIED: the host answered UNAVAILABLE/.test(finding.message)))
+    assert.ok(found.some((finding) => /does not deny personal's tool/.test(finding.message)))
+    assert.ok(found.some((finding) => /does not deny work's tool/.test(finding.message)))
+    const failed = evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "failed")
+    assert.equal(failed.length, found.length)
+    assert.ok(failed.every((entry) => entry.failureCode === "UNAVAILABLE"))
   })
 
   test("a host that denies the granted alias's own tool is a finding", async () => {
-    const { manifest, aliases } = fenceOf()
-    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: false, code: "PERMISSION_DENIED", message: "Permission denied" })), aliases)
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, /does not allow its own tool/)
+    const { manifest, aliases, cases } = fenceOf()
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: false, code: "PERMISSION_DENIED", message: "Permission denied" })), aliases, false, [], evidence)
+    assert.equal(found.length, cases.length * aliases.length)
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /does not allow its own tool/.test(finding.message)))
+    assert.ok(found.some((finding) => /a grant for work/.test(finding.message)))
+    assert.ok(found.some((finding) => /a grant for personal/.test(finding.message)))
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("own:") && entry.status === "failed").length, cases.length * aliases.length)
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "measured").length, cases.length * aliases.length * (aliases.length - 1))
+  })
+
+  test("a single leaking alias pair is reported precisely while each other holder and other alias passes", async () => {
+    const { manifest, aliases, cases } = fenceOf()
+    const leakCase = cases[0]!
+    const leakAction = leakCase.byAlias["personal"]!
+    const run = stubRun(async (input, rules) => {
+      if (input.action === leakAction) return { ok: true }
+      if (evaluate(rules, input.action, "*") !== "allow") return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      return { ok: true }
+    })
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence)
+    assert.equal(found.length, 1, JSON.stringify(found))
+    assert.match(found[0]!.message, new RegExp(`allows personal's tool ${leakAction}`))
+    const cross = evidence.entries.filter((entry) => entry.probe.startsWith("cross:"))
+    assert.equal(cross.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.equal(cross.filter((entry) => entry.status === "failed").length, 1)
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("own:") && entry.status === "measured").length, cases.length * aliases.length)
   })
 
   test("one alias is no fence to prove: the check asserts nothing", async () => {
@@ -1519,7 +1581,7 @@ describe("beta.9 conformance checks", () => {
         Promise.resolve(
           stubRpcRun(async (_method, input) => {
             seenInputs.push(input)
-            return { ok: true, output: { cursor: "cur_durable_1", events: [], more: false } }
+            return { ok: true, output: { source: "messages", account: "work", owner: { id: "mailto:work@example.test", label: "Work" }, events: [], cursor: "cur_durable_1", more: false, trust: "untrusted" } }
           }, () => firstClosed++),
         ),
       () =>
@@ -1527,7 +1589,7 @@ describe("beta.9 conformance checks", () => {
           stubRpcRun(async (_method, input) => {
             const payload = input as Record<string, unknown>
             return payload["cursor"] === "cur_durable_1"
-              ? { ok: true, output: { cursor: "cur_durable_2", events: [], more: false } }
+              ? { ok: true, output: { source: "messages", account: "work", owner: { id: "mailto:work@example.test", label: "Work" }, events: [], cursor: "cur_durable_2", more: false, trust: "untrusted" } }
               : { ok: false, code: "CURSOR_INVALID", message: "missing cursor" }
           }, () => freshClosed++),
         ),
@@ -1542,7 +1604,7 @@ describe("beta.9 conformance checks", () => {
     assert.deepEqual(seenInputs[0], { source: "messages", account: "work" })
 
     // In-memory-only cursor rejected with CURSOR_INVALID in a fresh instance fails even without hasFixture.
-    const callerRun = stubRpcRun(async () => ({ ok: true, output: { cursor: "cur_mem_1", events: [], more: false } }), () => firstClosed++)
+    const callerRun = stubRpcRun(async () => ({ ok: true, output: { source: "messages", account: "work", owner: { id: "mailto:work@example.test", label: "Work" }, events: [], cursor: "cur_mem_1", more: false, trust: "untrusted" } }), () => firstClosed++)
     const inMemory = await cursorPersistenceFindings(
       manifest,
       callerRun,
@@ -1570,6 +1632,214 @@ describe("beta.9 conformance checks", () => {
     assert.equal(errors(unavailable.findings).length, 0)
     assert.ok(unavailable.findings.some((finding) => finding.id === "T1.cursor-persistence" && finding.level === "warning"))
     assert.ok(unproven.some((entry) => entry.id === "T1.cursor-persistence"))
+
+    // A fresh process answering {} or an earlier page is not proof of the requested continuation page.
+    const continuationPage = (account: string, cursor: string, events: Array<{ readonly external_id: string }>, overrides: { readonly source?: string; readonly owner?: unknown; readonly scope?: unknown } = {}) => ({
+      source: overrides.source ?? "messages",
+      account,
+      owner: overrides.owner ?? { id: `mailto:${account}@example.test`, label: account },
+      events,
+      cursor,
+      more: false,
+      trust: "untrusted",
+      ...(overrides.scope === undefined ? {} : { scope: overrides.scope }),
+    })
+    const freshFor = (answer: () => { readonly ok: true; readonly output: unknown }): HostRun =>
+      stubRpcRun(async () => answer())
+    const firstFor = (initialEvents: Array<{ readonly external_id: string }>, nextEvents: Array<{ readonly external_id: string }>): HostRun =>
+      stubRpcRun(async (_method, input) => {
+        const payload = input as Record<string, unknown>
+        return { ok: true, output: continuationPage("work", "cur_1", typeof payload["cursor"] === "string" ? nextEvents : initialEvents) }
+      })
+    const empty = await cursorPersistenceFindings(
+      manifest,
+      firstFor([{ external_id: "m-work" }], []),
+      () => Promise.resolve(freshFor(() => ({ ok: true, output: {} }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(empty.findings.some((finding) => finding.id === "T1.cursor-persistence" && /invalid page/.test(finding.message)), JSON.stringify(empty.findings))
+    const overlapped = await cursorPersistenceFindings(
+      manifest,
+      firstFor([{ external_id: "m-work" }], []),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", [{ external_id: "m-work" }]) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(overlapped.findings.some((finding) => finding.id === "T1.cursor-persistence" && /expected continuation|repeated initial-page/.test(finding.message)), JSON.stringify(overlapped.findings))
+    const wrongAccount = await cursorPersistenceFindings(
+      manifest,
+      firstFor([{ external_id: "m-work" }], []),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("personal", "cur_1", []) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(wrongAccount.findings.some((finding) => finding.id === "T1.cursor-persistence" && /does not match the requested account/.test(finding.message)), JSON.stringify(wrongAccount.findings))
+    const emptyOwner = await cursorPersistenceFindings(
+      manifest,
+      stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", [{ external_id: "m-work" }], { owner: {} }) })),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", []) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(emptyOwner.findings.some((finding) => finding.id === "T1.cursor-persistence" && /owner\.id must be|owner.*must be an object/.test(finding.message)), JSON.stringify(emptyOwner.findings))
+    const switchedSourceRun = stubRpcRun(async (_method, input) => {
+      const payload = input as Record<string, unknown>
+      return {
+        ok: true,
+        output: continuationPage("work", "cur_1", typeof payload["cursor"] === "string" ? [] : [{ external_id: "m-work" }], typeof payload["cursor"] === "string" ? { source: "other" } : {}),
+      }
+    })
+    const switchedSource = await cursorPersistenceFindings(
+      manifest,
+      switchedSourceRun,
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", []) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(switchedSource.findings.some((finding) => finding.id === "T1.cursor-persistence" && /requested source|continuation source/.test(finding.message)), JSON.stringify(switchedSource.findings))
+    const switchedScopeRun = stubRpcRun(async (_method, input) => {
+      const payload = input as Record<string, unknown>
+      return {
+        ok: true,
+        output: continuationPage("work", "cur_1", typeof payload["cursor"] === "string" ? [] : [{ external_id: "m-work" }], { scope: { channels: [typeof payload["cursor"] === "string" ? "C2" : "C1"] } }),
+      }
+    })
+    const scopedManifest = clone(manifest)
+    const scopedSource = scopedManifest.sources.find((source) => source.id === "fixture.messages")
+    assert.ok(scopedSource !== undefined)
+    if (scopedSource !== undefined) (scopedSource as { input?: Record<string, unknown> }).input = { ...(scopedSource.input ?? {}), scope: { channels: ["C1"] } }
+    const switchedScope = await cursorPersistenceFindings(
+      scopedManifest,
+      switchedScopeRun,
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", [], { scope: { channels: ["C1"] } }) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(switchedScope.findings.some((finding) => finding.id === "T1.cursor-persistence" && /scope does not match/.test(finding.message)), JSON.stringify(switchedScope.findings))
+    const unscopedWithScope = await cursorPersistenceFindings(
+      manifest,
+      stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", [{ external_id: "m-work" }], { scope: { channels: ["C1"] } }) })),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", []) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(unscopedWithScope.findings.some((finding) => finding.id === "T1.cursor-persistence" && /page has a scope but the request was unscoped/.test(finding.message)), JSON.stringify(unscopedWithScope.findings))
+
+    // Bare CLI policy: a continuation UNAVAILABLE without a fixture stays an unproven warning, not a hard error.
+    const unprovenContinuation: { id: string; reason: string; probe?: string }[] = []
+    const continuationUnavailable = await cursorPersistenceFindings(
+      manifest,
+      stubRpcRun(async (_method, input) => {
+        const payload = input as Record<string, unknown>
+        return typeof payload["cursor"] === "string"
+          ? { ok: false, code: "UNAVAILABLE", message: "provider unavailable on continuation" }
+          : { ok: true, output: continuationPage("work", "cur_1", [{ external_id: "m-work" }]) }
+      }),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", []) }))),
+      {},
+      ["work", "personal"],
+      { unproven: unprovenContinuation },
+    )
+    assert.equal(errors(continuationUnavailable.findings).length, 0, JSON.stringify(continuationUnavailable.findings))
+    assert.ok(continuationUnavailable.findings.some((finding) => finding.id === "T1.cursor-persistence" && finding.level === "warning" && /continuation failed \(UNAVAILABLE/.test(finding.message)), JSON.stringify(continuationUnavailable.findings))
+    assert.ok(unprovenContinuation.some((entry) => entry.id === "T1.cursor-persistence" && entry.probe === "capture:fixture.messages"))
+
+    // A substituted owner.id that stays consistent across both later reads is rejected against the initial page owner.id; the ordinary same-owner path still passes.
+    const workOwner = { id: "mailto:work@example.test", label: "Work" }
+    const otherOwner = { id: "mailto:someone-else@example.test", label: "Other" }
+    const substitutedFirst = stubRpcRun(async (_method, input) => {
+      const payload = input as Record<string, unknown>
+      const continuation = typeof payload["cursor"] === "string"
+      return {
+        ok: true,
+        output: {
+          source: "messages",
+          account: "work",
+          owner: continuation ? otherOwner : workOwner,
+          events: continuation ? [] : [{ external_id: "m-work" }],
+          cursor: "cur_1",
+          more: false,
+          trust: "untrusted",
+        },
+      }
+    })
+    const substitutedFresh = stubRpcRun(async () => ({
+      ok: true,
+      output: { source: "messages", account: "work", owner: otherOwner, events: [], cursor: "cur_1", more: false, trust: "untrusted" },
+    }))
+    const substitutedEvidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const substituted = await cursorPersistenceFindings(
+      manifest,
+      substitutedFirst,
+      () => Promise.resolve(substitutedFresh),
+      {},
+      ["work", "personal"],
+      { hasFixture: true, evidence: substitutedEvidence },
+    )
+    assert.ok(
+      substituted.findings.some(
+        (finding) =>
+          finding.id === "T1.cursor-persistence" &&
+          finding.level === "error" &&
+          /owner\.id.*mailto:someone-else@example\.test.*disagrees.*mailto:work@example\.test/.test(finding.message),
+      ),
+      JSON.stringify(substituted.findings),
+    )
+    const captureEvidence = substitutedEvidence.entries.find((entry) => entry.check === "T1.cursor-persistence" && entry.probe === "capture:fixture.messages")
+    assert.equal(captureEvidence?.status, "failed")
+    const replayEvidence = substitutedEvidence.entries.find((entry) => entry.check === "T1.cursor-persistence" && entry.probe === "replay:fixture.messages")
+    assert.equal(replayEvidence?.status, "not-run")
+    assert.equal(replayEvidence?.cause, "check-not-reached")
+
+    const sameOwnerFirst = stubRpcRun(async (_method, input) => {
+      const payload = input as Record<string, unknown>
+      const continuation = typeof payload["cursor"] === "string"
+      return {
+        ok: true,
+        output: {
+          source: "messages",
+          account: "work",
+          owner: workOwner,
+          events: continuation ? [] : [{ external_id: "m-work" }],
+          cursor: "cur_1",
+          more: false,
+          trust: "untrusted",
+        },
+      }
+    })
+    const sameOwnerFresh = stubRpcRun(async () => ({
+      ok: true,
+      output: { source: "messages", account: "work", owner: workOwner, events: [], cursor: "cur_1", more: false, trust: "untrusted" },
+    }))
+    const sameOwner = await cursorPersistenceFindings(
+      manifest,
+      sameOwnerFirst,
+      () => Promise.resolve(sameOwnerFresh),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.deepEqual(sameOwner.findings, [])
+    assert.ok(sameOwner.checks.includes("T1.cursor-persistence"))
+  })
+
+  test("runConformance records cursor not-run evidence when an earlier host failure skips cursor checks", { skip: skipHost, timeout: 60_000 }, async () => {
+    const directory = copy()
+    writeFileSync(join(directory, "index.js"), 'export default { id: "fixture", async setup() { throw new Error("fixture setup failed") } }\n')
+    const report = await runConformance(directory, { hosts: ["2.6.7"] })
+    assert.equal(report.ok, false)
+    assert.ok(report.findings.some((finding) => finding.id === "T1.load" && finding.level === "error"))
+    const cursor = (report.evidence ?? []).filter((entry) => entry.check === "T1.cursor-persistence" && entry.path === "capabilities.sources.fixture.messages")
+    assert.deepEqual(cursor.map((entry) => entry.probe).sort(), ["capture:fixture.messages", "replay:fixture.messages"])
+    assert.ok(cursor.every((entry) => entry.status === "not-run" && entry.cause === "check-not-reached"), JSON.stringify(cursor))
   })
 
   test("runConformance and t1 validate explicit entry paths instead of ignoring them", async () => {

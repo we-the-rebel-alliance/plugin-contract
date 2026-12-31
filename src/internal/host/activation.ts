@@ -19,6 +19,14 @@ export interface ActivationOptions {
 
 const sleepFor = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * Queue the activation prompt without resuming a model turn. The session's plugin instance is acquired from the prompt
+ * admission; a rejected prompt propagates as a host failure instead of being swallowed.
+ */
+export async function requestActivation(host: { readonly sessions: { prompt(input: Record<string, unknown>): Promise<unknown> } }, sessionID: string): Promise<void> {
+  await host.sessions.prompt({ sessionID, text: "activate the conformance plugin", delivery: "queue", resume: false })
+}
+
 /** Wait until the plugin is active, and refuse at the bound. */
 export async function waitForActivation(options: ActivationOptions): Promise<void> {
   const timeoutMs = options.timeoutMs ?? 10_000

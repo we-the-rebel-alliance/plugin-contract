@@ -24197,6 +24197,9 @@ var HostError = class extends Error {
 
 // src/internal/host/activation.ts
 var sleepFor = (ms) => new Promise((resolve4) => setTimeout(resolve4, ms));
+async function requestActivation(host2, sessionID) {
+  await host2.sessions.prompt({ sessionID, text: "activate the conformance plugin", delivery: "queue", resume: false });
+}
 async function waitForActivation(options) {
   const timeoutMs = options.timeoutMs ?? 1e4;
   const pollMs = options.pollMs ?? 25;
@@ -24626,7 +24629,7 @@ async function createHostCore(options, synthetic) {
       permissions: options.sessionRules ?? []
     });
     sessionID = session.id;
-    await host2.sessions.prompt({ sessionID: session.id, text: "activate the conformance plugin", delivery: "queue" }).catch(() => void 0);
+    await requestActivation(host2, session.id);
     await waitForActivation({
       isActive: () => setupDone || setupError !== void 0,
       ...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs }
@@ -24735,12 +24738,12 @@ async function createHostCore(options, synthetic) {
             () => host2.rpc.call({ rpcID: definition.id, method, input: { sessionID: id, input }, location: { directory: options.directory } })
           )
         );
-        calls.push({ method, ok: true });
+        calls.push({ method, ok: true, door: "rpc" });
         return { ok: true, output: answer?.output };
       } catch (cause) {
         const error2 = cause;
         const code = error2.data?.code ?? error2.type ?? "UNAVAILABLE";
-        calls.push({ method, ok: false });
+        calls.push({ method, ok: false, door: "rpc" });
         return { ok: false, code, message: error2.message ?? String(cause) };
       }
     },
@@ -24770,11 +24773,11 @@ async function createHostCore(options, synthetic) {
           )
         );
         const output = raw !== null && typeof raw === "object" && "output" in raw ? raw.output : raw;
-        calls.push({ method, ok: true });
+        calls.push({ method, ok: true, door: "tool" });
         return { ok: true, output };
       } catch (cause) {
         const failure5 = assertFailure(cause);
-        calls.push({ method, ok: false });
+        calls.push({ method, ok: false, door: "tool" });
         return { ok: false, code: failure5.ok ? "UNAVAILABLE" : failure5.code, message: failure5.ok ? "" : failure5.message };
       }
     },

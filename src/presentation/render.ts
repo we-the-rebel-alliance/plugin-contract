@@ -41,7 +41,9 @@ const css = `
 .pc .info{margin-top:22px;border-radius:12px;background:var(--well);padding:0 16px}
 .pc .account,.pc details{font-size:14px;padding:13px 0}
 .pc .account{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 12px}
-.pc .account+details{border-top:1px solid var(--line)}
+.pc .account+details,.pc .selection .account+.account{border-top:1px solid var(--line)}
+.pc .selection{margin-top:22px;border:1px solid var(--line);border-radius:12px;padding:0 16px}
+.pc .selection+.info{margin-top:12px}
 .pc .account span{color:var(--quiet)}
 .pc summary{font-weight:570;cursor:pointer}
 .pc ul{padding-left:18px;margin:9px 0 0}.pc li+li{margin-top:8px}
@@ -69,6 +71,9 @@ function card(input: ConnectionInput, view: ConnectionView, action?: string): st
   const mark = png(brand?.icon)
   const plate = (input.providerBackground ?? input.presentation.artwork.find(a => a.size)?.background) === "dark" ? "dark" : "light"
   const theme = input.theme === "light" || input.theme === "dark" ? input.theme : "auto"
+  const selection = view.selection
+    ? `<div class="selection" data-selection="intended"><div class="account"><span>Intended site</span><b>${escape(view.selection.site)}</b></div><div class="account"><span>Intended account</span><b>${escape(view.selection.account)}</b></div></div>`
+    : ""
   const account = view.account ? `<div class="account"><span>${escape(view.accountLabel!)}</span><b>${escape(view.account)}</b></div>` : ""
   const list = view.access.map(({ description, scope }) =>
     `<li>${escape(description)}${scope === description ? "" : `<code>${escape(scope)}</code>`}</li>`).join("")
@@ -79,8 +84,8 @@ function card(input: ConnectionInput, view: ConnectionView, action?: string): st
   ${brand ? `<span class="brand">${mark ? image(mark) : ""}${escape(brand.name)}</span>` : ""}</header>
   <div class="point">${escape(view.provider)}</div>
   <div role="status"><h1>${escape(view.title)}</h1><p>${escape(view.body)}</p></div>
-  ${account || access ? `<div class="info">${account}${access}</div>` : ""}
-  ${action && view.stage === input.stage ? `<button type="button" class="act" part="action">${escape(action)}</button>` : ""}
+  ${selection}${account || access ? `<div class="info">${account}${access}</div>` : ""}
+  ${action && view.stage === input.stage && view.stage !== "failed" ? `<button type="button" class="act" part="action">${escape(action)}</button>` : ""}
   </div></section>`
 }
 
