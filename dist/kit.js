@@ -22,16 +22,16 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-UDPAVSRU.js";
+} from "./chunks/chunk-OUX652WI.js";
 import "./chunks/chunk-TG33T56H.js";
 import "./chunks/chunk-5AR5FGK4.js";
 import "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-OQYG75YP.js";
+import "./chunks/chunk-BL34Q77O.js";
 import "./chunks/chunk-5E4HDGAO.js";
-import "./chunks/chunk-NZDQZTZK.js";
+import "./chunks/chunk-JLS4IAB5.js";
 import "./chunks/chunk-GROS6JRZ.js";
-import "./chunks/chunk-NYHCJX2S.js";
+import "./chunks/chunk-2L56CO37.js";
 import {
   TELEMETRY_EVENT_SCHEMA,
   toOtlpExportRequest,
@@ -41,7 +41,7 @@ import {
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-S3OVIPUA.js";
+} from "./chunks/chunk-V3T7KZXA.js";
 import "./chunks/chunk-6IW6MCE7.js";
 import "./chunks/chunk-D2G3UR3D.js";
 import "./chunks/chunk-OEGEIO4J.js";

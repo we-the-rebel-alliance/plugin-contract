@@ -30,7 +30,7 @@ import { operationIdFieldBounds } from "../internal/operation-id.ts"
 import { writeOnlyInputValues } from "../internal/execution/write-only.ts"
 import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
-import { attachInputProblem, FRICTION_NUDGE_CODES, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
+import { attachInputProblem, DECLINED_NEXT_STEP, FRICTION_NUDGE_CODES, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
 import { methodEntries, type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.ts"
 import type { CallTrace, RegisterTelemetry } from "./telemetry.ts"
 import { validate, validateCommitInput, validatePlanAnswer, validateWithDetails } from "./validate.ts"
@@ -229,7 +229,12 @@ function secretsContainMatch(value: unknown, secrets: readonly string[]): boolea
 function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[]): boolean {
   if (privateValues.length === 0 || value === null || value === undefined) return false
   if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues))
-  if (plain(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues))
+  if (plain(value)) {
+    return Object.entries(value).some(([key, held]) => {
+      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret)
+      return privateKey || containsWriteOnlyValue(held, privateValues)
+    })
+  }
   if (typeof value === "string") {
     return privateValues.some((secret) => {
       if (typeof secret === "string") return secret !== "" && value.includes(secret)
@@ -243,25 +248,42 @@ function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[
   return false
 }
 
+const SAFE_LIBRARY_NEXT = new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT])
+const SAFE_PRIVATE_NEXT = "Use an authorised status lookup to confirm the outcome."
+
 function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unknown[], environment: CallEnvironment, entry: MethodEntry): unknown {
   if (privateValues.length === 0) return error
   const own = refusalOf(error)
   if (own !== undefined) {
-    if (!containsWriteOnlyValue(own.what, privateValues)) return error
+    const unsafeWhat = containsWriteOnlyValue(own.what, privateValues)
+    const unsafeNext = !SAFE_LIBRARY_NEXT.has(own.next) && containsWriteOnlyValue(own.next, privateValues)
+    const unsafeAccount = own.account !== undefined && containsWriteOnlyValue(own.account, privateValues)
+    const unsafeShortfall = own.shortfall !== undefined && containsWriteOnlyValue(own.shortfall, privateValues)
+    if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error
     return new RegisterError(
-      refusal(own.code, `${entry.name} failed with an error containing a writeOnly input value`, own.next, {
-        ...(own.account === undefined ? {} : { account: own.account }),
-        ...(own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
-        ...(own.retryAfterSec === undefined ? {} : { retryAfterSec: own.retryAfterSec }),
-        ...(isNothingWritten(own) ? { nothingWritten: true } : {}),
-      }),
+      refusal(
+        own.code,
+        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own.what,
+        unsafeNext ? SAFE_PRIVATE_NEXT : own.next,
+        {
+          ...(unsafeAccount || own.account === undefined ? {} : { account: own.account }),
+          ...(unsafeShortfall || own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
+          ...(own.retryAfterSec === undefined ? {} : { retryAfterSec: own.retryAfterSec }),
+          ...(isNothingWritten(own) ? { nothingWritten: true } : {}),
+        },
+      ),
     )
   }
   if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."))
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
   }
-  if (error instanceof Error && containsWriteOnlyValue(error.message, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."))
+  if (error instanceof Error) {
+    return containsWriteOnlyValue(error.message, privateValues)
+      ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+      : error
+  }
+  if (typeof error === "object" && error !== null && containsWriteOnlyValue(error, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
   }
   return error
 }
@@ -1322,22 +1344,27 @@ export async function execute(
     }
     const privateInputValues = entry.item.operationIdField === undefined ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
     // The handler's approved method scope covers the vendor calls it makes, so they run without a second question.
-    const rawResult = await runWithMethodAllowance(
-      {
-        plugin: environment.name,
-        method: entry.name,
-        methodClass: entry.item.class,
-        asked: options?.asked === true,
-        ...(options?.fencedSourceOperations === undefined ? {} : { fencedSourceOperations: options.fencedSourceOperations }),
-        hasAccounts: environment.manifest.accounts !== undefined,
-        sessionID: call.sessionID,
-        agent: call.agent,
-        messageID: call.messageID,
-        account: entry.item.accounts === "none" && entry.item.commits === undefined && environment.manifest.accounts !== undefined ? undefined : prepared.account,
-        methodOperations: entry.item.operations,
-      },
-      () => entry.handler.run(prepared.input, handlerCall),
-    )
+    let rawResult: unknown
+    try {
+      rawResult = await runWithMethodAllowance(
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          ...(options?.fencedSourceOperations === undefined ? {} : { fencedSourceOperations: options.fencedSourceOperations }),
+          hasAccounts: environment.manifest.accounts !== undefined,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID,
+          account: entry.item.accounts === "none" && entry.item.commits === undefined && environment.manifest.accounts !== undefined ? undefined : prepared.account,
+          methodOperations: entry.item.operations,
+        },
+        () => entry.handler.run(prepared.input, handlerCall),
+      )
+    } catch (error) {
+      throw entry.item.operationIdField === undefined ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry)
+    }
     // Take the secret out before validation, so that no validation error names it, and copy it before recordPlan.
     let previewSecret: { readonly hasSecret: boolean; readonly value: unknown } = { hasSecret: false, value: undefined }
     let resultToValidate: unknown = rawResult
@@ -1433,11 +1460,7 @@ export async function execute(
     }
     return { value, replayed: false, ...(statusHandle === undefined ? {} : { statusHandle }) }
   } catch (thrown) {
-    let error = withoutSecrets(thrown, secretStrings)
-    if (entry.item.operationIdField !== undefined) {
-      const privateValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
-      error = sanitizePrivateHandlerError(error, privateValues, environment, entry)
-    }
+    const error = withoutSecrets(thrown, secretStrings)
     if (claim !== undefined) {
       const failedClaim = claim
       claim = undefined

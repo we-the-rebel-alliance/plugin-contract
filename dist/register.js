@@ -26,11 +26,11 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-TCNGAWO2.js";
+} from "./chunks/chunk-2RFNKF3B.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-XBI4LLKU.js";
+} from "./chunks/chunk-GQOHN3PC.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -43,12 +43,12 @@ import {
   verifyGrantProof
 } from "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-OQYG75YP.js";
+import "./chunks/chunk-BL34Q77O.js";
 import "./chunks/chunk-5E4HDGAO.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-NZDQZTZK.js";
+} from "./chunks/chunk-JLS4IAB5.js";
 import "./chunks/chunk-GROS6JRZ.js";
 import {
   SHORTFALL_FIXES,
@@ -71,7 +71,7 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-NYHCJX2S.js";
+} from "./chunks/chunk-2L56CO37.js";
 import {
   createEvent,
   createEventLog
@@ -80,7 +80,7 @@ import {
   MANIFEST_SCHEMA,
   operationIdFieldBounds,
   operationIdFieldSchemaProblem
-} from "./chunks/chunk-S3OVIPUA.js";
+} from "./chunks/chunk-V3T7KZXA.js";
 import "./chunks/chunk-6IW6MCE7.js";
 import "./chunks/chunk-D2G3UR3D.js";
 import {
@@ -1041,7 +1041,12 @@ function secretsContainMatch(value, secrets) {
 function containsWriteOnlyValue(value, privateValues) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues));
-  if (plain2(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues));
+  if (plain2(value)) {
+    return Object.entries(value).some(([key, held]) => {
+      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret);
+      return privateKey || containsWriteOnlyValue(held, privateValues);
+    });
+  }
   if (typeof value === "string") {
     return privateValues.some((secret) => {
       if (typeof secret === "string") return secret !== "" && value.includes(secret);
@@ -1054,25 +1059,39 @@ function containsWriteOnlyValue(value, privateValues) {
   }
   return false;
 }
+var SAFE_LIBRARY_NEXT = /* @__PURE__ */ new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT]);
+var SAFE_PRIVATE_NEXT = "Use an authorised status lookup to confirm the outcome.";
 function sanitizePrivateHandlerError(error, privateValues, environment, entry) {
   if (privateValues.length === 0) return error;
   const own = refusalOf(error);
   if (own !== void 0) {
-    if (!containsWriteOnlyValue(own.what, privateValues)) return error;
+    const unsafeWhat = containsWriteOnlyValue(own.what, privateValues);
+    const unsafeNext = !SAFE_LIBRARY_NEXT.has(own.next) && containsWriteOnlyValue(own.next, privateValues);
+    const unsafeAccount = own.account !== void 0 && containsWriteOnlyValue(own.account, privateValues);
+    const unsafeShortfall = own.shortfall !== void 0 && containsWriteOnlyValue(own.shortfall, privateValues);
+    if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error;
     return new RegisterError(
-      refusal(own.code, `${entry.name} failed with an error containing a writeOnly input value`, own.next, {
-        ...own.account === void 0 ? {} : { account: own.account },
-        ...own.shortfall === void 0 ? {} : { shortfall: own.shortfall },
-        ...own.retryAfterSec === void 0 ? {} : { retryAfterSec: own.retryAfterSec },
-        ...isNothingWritten(own) ? { nothingWritten: true } : {}
-      })
+      refusal(
+        own.code,
+        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own.what,
+        unsafeNext ? SAFE_PRIVATE_NEXT : own.next,
+        {
+          ...unsafeAccount || own.account === void 0 ? {} : { account: own.account },
+          ...unsafeShortfall || own.shortfall === void 0 ? {} : { shortfall: own.shortfall },
+          ...own.retryAfterSec === void 0 ? {} : { retryAfterSec: own.retryAfterSec },
+          ...isNothingWritten(own) ? { nothingWritten: true } : {}
+        }
+      )
     );
   }
   if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
   }
-  if (error instanceof Error && containsWriteOnlyValue(error.message, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+  if (error instanceof Error) {
+    return containsWriteOnlyValue(error.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT)) : error;
+  }
+  if (typeof error === "object" && error !== null && containsWriteOnlyValue(error, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
   }
   return error;
 }
@@ -1925,22 +1944,27 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       })
     };
     const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
-    const rawResult = await runWithMethodAllowance(
-      {
-        plugin: environment.name,
-        method: entry.name,
-        methodClass: entry.item.class,
-        asked: options?.asked === true,
-        ...options?.fencedSourceOperations === void 0 ? {} : { fencedSourceOperations: options.fencedSourceOperations },
-        hasAccounts: environment.manifest.accounts !== void 0,
-        sessionID: call.sessionID,
-        agent: call.agent,
-        messageID: call.messageID,
-        account: entry.item.accounts === "none" && entry.item.commits === void 0 && environment.manifest.accounts !== void 0 ? void 0 : prepared.account,
-        methodOperations: entry.item.operations
-      },
-      () => entry.handler.run(prepared.input, handlerCall)
-    );
+    let rawResult;
+    try {
+      rawResult = await runWithMethodAllowance(
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          ...options?.fencedSourceOperations === void 0 ? {} : { fencedSourceOperations: options.fencedSourceOperations },
+          hasAccounts: environment.manifest.accounts !== void 0,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID,
+          account: entry.item.accounts === "none" && entry.item.commits === void 0 && environment.manifest.accounts !== void 0 ? void 0 : prepared.account,
+          methodOperations: entry.item.operations
+        },
+        () => entry.handler.run(prepared.input, handlerCall)
+      );
+    } catch (error) {
+      throw entry.item.operationIdField === void 0 ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry);
+    }
     let previewSecret = { hasSecret: false, value: void 0 };
     let resultToValidate = rawResult;
     if (entry.item.plans === true && plain2(rawResult)) {
@@ -2031,11 +2055,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     }
     return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
   } catch (thrown) {
-    let error = withoutSecrets(thrown, secretStrings);
-    if (entry.item.operationIdField !== void 0) {
-      const privateValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
-      error = sanitizePrivateHandlerError(error, privateValues, environment, entry);
-    }
+    const error = withoutSecrets(thrown, secretStrings);
     if (claim !== void 0) {
       const failedClaim = claim;
       claim = void 0;

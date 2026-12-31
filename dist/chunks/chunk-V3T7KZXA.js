@@ -180,7 +180,7 @@ function schemaMarksPrivate(root, node, seenObjects = /* @__PURE__ */ new Set(),
     return node.some((item) => schemaMarksPrivate(root, item, seenObjects, seenRefs));
   }
   if (!plain(node)) return false;
-  if (node["writeOnly"] === true) return true;
+  if (node["writeOnly"] === true || node["private"] === true) return true;
   if (seenObjects.has(node)) return false;
   seenObjects.add(node);
   if (typeof node["$ref"] === "string") {
@@ -248,7 +248,7 @@ function propertyBounds(root, property, field) {
         return { ok: false, problem: `the input property "${field}" must be one plain bounded string schema without combinators or nested schemas` };
       }
     }
-    if (node["writeOnly"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+    if (node["writeOnly"] === true || node["private"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
     const type = node["type"];
     if (type !== void 0) {
       if (type !== "string") return { ok: false, problem: `the input property "${field}" must have type "string"` };

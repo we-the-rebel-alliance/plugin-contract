@@ -108,9 +108,20 @@ export function writeOnlyInputValues(value: unknown, schema: unknown): unknown[]
     try {
       if (Array.isArray(current)) {
         const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : []
+        const tupleItems = Array.isArray(node["items"]) ? node["items"] : undefined
+        const singleItems = isRecord(node["items"]) ? (node["items"] as Record<string, unknown>) : undefined
+        const additionalItems = isRecord(node["additionalItems"]) ? (node["additionalItems"] as Record<string, unknown>) : undefined
+        const contains = isRecord(node["contains"]) ? (node["contains"] as Record<string, unknown>) : undefined
         for (let index = 0; index < current.length; index += 1) {
-          const itemSchema = isRecord(prefix[index]) ? (prefix[index] as Record<string, unknown>) : isRecord(node["items"]) ? (node["items"] as Record<string, unknown>) : undefined
+          let itemSchema: Record<string, unknown> | undefined
+          if (isRecord(prefix[index])) itemSchema = prefix[index] as Record<string, unknown>
+          else if (tupleItems !== undefined) {
+            const tuple = index < tupleItems.length ? tupleItems[index] : undefined
+            if (isRecord(tuple)) itemSchema = tuple as Record<string, unknown>
+            else if (additionalItems !== undefined) itemSchema = additionalItems
+          } else if (singleItems !== undefined) itemSchema = singleItems
           if (itemSchema !== undefined) walk(current[index], itemSchema, new Set())
+          if (contains !== undefined) walk(current[index], contains, new Set())
         }
       } else {
         const properties = isRecord(node["properties"]) ? (node["properties"] as Record<string, unknown>) : {}

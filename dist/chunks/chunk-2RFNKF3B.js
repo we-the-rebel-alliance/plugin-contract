@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-XBI4LLKU.js";
+} from "./chunk-GQOHN3PC.js";
 import {
   verifyGrantProof
 } from "./chunk-YY7HMINI.js";
@@ -15,13 +15,13 @@ import {
   RECONCILIATION_NEXT,
   failure,
   shortfallOf
-} from "./chunk-NZDQZTZK.js";
+} from "./chunk-JLS4IAB5.js";
 import {
   redactReason
-} from "./chunk-NYHCJX2S.js";
+} from "./chunk-2L56CO37.js";
 import {
   findAction
-} from "./chunk-S3OVIPUA.js";
+} from "./chunk-V3T7KZXA.js";
 import {
   errorCodeOf
 } from "./chunk-LIVEREO5.js";
@@ -320,9 +320,20 @@ function writeOnlyInputValues(value, schema) {
     try {
       if (Array.isArray(current)) {
         const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : [];
+        const tupleItems = Array.isArray(node["items"]) ? node["items"] : void 0;
+        const singleItems = isRecord(node["items"]) ? node["items"] : void 0;
+        const additionalItems = isRecord(node["additionalItems"]) ? node["additionalItems"] : void 0;
+        const contains = isRecord(node["contains"]) ? node["contains"] : void 0;
         for (let index = 0; index < current.length; index += 1) {
-          const itemSchema = isRecord(prefix[index]) ? prefix[index] : isRecord(node["items"]) ? node["items"] : void 0;
+          let itemSchema;
+          if (isRecord(prefix[index])) itemSchema = prefix[index];
+          else if (tupleItems !== void 0) {
+            const tuple = index < tupleItems.length ? tupleItems[index] : void 0;
+            if (isRecord(tuple)) itemSchema = tuple;
+            else if (additionalItems !== void 0) itemSchema = additionalItems;
+          } else if (singleItems !== void 0) itemSchema = singleItems;
           if (itemSchema !== void 0) walk(current[index], itemSchema, /* @__PURE__ */ new Set());
+          if (contains !== void 0) walk(current[index], contains, /* @__PURE__ */ new Set());
         }
       } else {
         const properties = isRecord(node["properties"]) ? node["properties"] : {};

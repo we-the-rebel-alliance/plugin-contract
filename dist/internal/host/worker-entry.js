@@ -11597,7 +11597,7 @@ function schemaMarksPrivate(root, node2, seenObjects = /* @__PURE__ */ new Set()
     return node2.some((item2) => schemaMarksPrivate(root, item2, seenObjects, seenRefs));
   }
   if (!plain2(node2)) return false;
-  if (node2["writeOnly"] === true) return true;
+  if (node2["writeOnly"] === true || node2["private"] === true) return true;
   if (seenObjects.has(node2)) return false;
   seenObjects.add(node2);
   if (typeof node2["$ref"] === "string") {
@@ -11665,7 +11665,7 @@ function propertyBounds(root, property, field) {
         return { ok: false, problem: `the input property "${field}" must be one plain bounded string schema without combinators or nested schemas` };
       }
     }
-    if (node2["writeOnly"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+    if (node2["writeOnly"] === true || node2["private"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
     const type = node2["type"];
     if (type !== void 0) {
       if (type !== "string") return { ok: false, problem: `the input property "${field}" must have type "string"` };
@@ -16780,9 +16780,20 @@ function writeOnlyInputValues(value, schema) {
     try {
       if (Array.isArray(current)) {
         const prefix = Array.isArray(node2["prefixItems"]) ? node2["prefixItems"] : [];
+        const tupleItems = Array.isArray(node2["items"]) ? node2["items"] : void 0;
+        const singleItems = isRecord2(node2["items"]) ? node2["items"] : void 0;
+        const additionalItems = isRecord2(node2["additionalItems"]) ? node2["additionalItems"] : void 0;
+        const contains = isRecord2(node2["contains"]) ? node2["contains"] : void 0;
         for (let index = 0; index < current.length; index += 1) {
-          const itemSchema = isRecord2(prefix[index]) ? prefix[index] : isRecord2(node2["items"]) ? node2["items"] : void 0;
+          let itemSchema;
+          if (isRecord2(prefix[index])) itemSchema = prefix[index];
+          else if (tupleItems !== void 0) {
+            const tuple2 = index < tupleItems.length ? tupleItems[index] : void 0;
+            if (isRecord2(tuple2)) itemSchema = tuple2;
+            else if (additionalItems !== void 0) itemSchema = additionalItems;
+          } else if (singleItems !== void 0) itemSchema = singleItems;
           if (itemSchema !== void 0) walk(current[index], itemSchema, /* @__PURE__ */ new Set());
+          if (contains !== void 0) walk(current[index], contains, /* @__PURE__ */ new Set());
         }
       } else {
         const properties = isRecord2(node2["properties"]) ? node2["properties"] : {};
@@ -21237,7 +21248,12 @@ function secretsContainMatch(value, secrets) {
 function containsWriteOnlyValue(value, privateValues) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (Array.isArray(value)) return value.some((item2) => containsWriteOnlyValue(item2, privateValues));
-  if (plain15(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues));
+  if (plain15(value)) {
+    return Object.entries(value).some(([key, held]) => {
+      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret);
+      return privateKey || containsWriteOnlyValue(held, privateValues);
+    });
+  }
   if (typeof value === "string") {
     return privateValues.some((secret) => {
       if (typeof secret === "string") return secret !== "" && value.includes(secret);
@@ -21254,21 +21270,33 @@ function sanitizePrivateHandlerError(error2, privateValues, environment, entry) 
   if (privateValues.length === 0) return error2;
   const own2 = refusalOf(error2);
   if (own2 !== void 0) {
-    if (!containsWriteOnlyValue(own2.what, privateValues)) return error2;
+    const unsafeWhat = containsWriteOnlyValue(own2.what, privateValues);
+    const unsafeNext = !SAFE_LIBRARY_NEXT.has(own2.next) && containsWriteOnlyValue(own2.next, privateValues);
+    const unsafeAccount = own2.account !== void 0 && containsWriteOnlyValue(own2.account, privateValues);
+    const unsafeShortfall = own2.shortfall !== void 0 && containsWriteOnlyValue(own2.shortfall, privateValues);
+    if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error2;
     return new RegisterError(
-      refusal(own2.code, `${entry.name} failed with an error containing a writeOnly input value`, own2.next, {
-        ...own2.account === void 0 ? {} : { account: own2.account },
-        ...own2.shortfall === void 0 ? {} : { shortfall: own2.shortfall },
-        ...own2.retryAfterSec === void 0 ? {} : { retryAfterSec: own2.retryAfterSec },
-        ...isNothingWritten(own2) ? { nothingWritten: true } : {}
-      })
+      refusal(
+        own2.code,
+        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own2.what,
+        unsafeNext ? SAFE_PRIVATE_NEXT : own2.next,
+        {
+          ...unsafeAccount || own2.account === void 0 ? {} : { account: own2.account },
+          ...unsafeShortfall || own2.shortfall === void 0 ? {} : { shortfall: own2.shortfall },
+          ...own2.retryAfterSec === void 0 ? {} : { retryAfterSec: own2.retryAfterSec },
+          ...isNothingWritten(own2) ? { nothingWritten: true } : {}
+        }
+      )
     );
   }
   if (typeof error2 === "string" && containsWriteOnlyValue(error2, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
   }
-  if (error2 instanceof Error && containsWriteOnlyValue(error2.message, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+  if (error2 instanceof Error) {
+    return containsWriteOnlyValue(error2.message, privateValues) ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT)) : error2;
+  }
+  if (typeof error2 === "object" && error2 !== null && containsWriteOnlyValue(error2, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT));
   }
   return error2;
 }
@@ -22117,22 +22145,27 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
       })
     };
     const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
-    const rawResult = await runWithMethodAllowance(
-      {
-        plugin: environment.name,
-        method: entry.name,
-        methodClass: entry.item.class,
-        asked: options?.asked === true,
-        ...options?.fencedSourceOperations === void 0 ? {} : { fencedSourceOperations: options.fencedSourceOperations },
-        hasAccounts: environment.manifest.accounts !== void 0,
-        sessionID: call.sessionID,
-        agent: call.agent,
-        messageID: call.messageID,
-        account: entry.item.accounts === "none" && entry.item.commits === void 0 && environment.manifest.accounts !== void 0 ? void 0 : prepared.account,
-        methodOperations: entry.item.operations
-      },
-      () => entry.handler.run(prepared.input, handlerCall)
-    );
+    let rawResult;
+    try {
+      rawResult = await runWithMethodAllowance(
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          ...options?.fencedSourceOperations === void 0 ? {} : { fencedSourceOperations: options.fencedSourceOperations },
+          hasAccounts: environment.manifest.accounts !== void 0,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID,
+          account: entry.item.accounts === "none" && entry.item.commits === void 0 && environment.manifest.accounts !== void 0 ? void 0 : prepared.account,
+          methodOperations: entry.item.operations
+        },
+        () => entry.handler.run(prepared.input, handlerCall)
+      );
+    } catch (error2) {
+      throw entry.item.operationIdField === void 0 ? error2 : sanitizePrivateHandlerError(error2, privateInputValues, environment, entry);
+    }
     let previewSecret = { hasSecret: false, value: void 0 };
     let resultToValidate = rawResult;
     if (entry.item.plans === true && plain15(rawResult)) {
@@ -22223,11 +22256,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     }
     return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
   } catch (thrown) {
-    let error2 = withoutSecrets(thrown, secretStrings);
-    if (entry.item.operationIdField !== void 0) {
-      const privateValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
-      error2 = sanitizePrivateHandlerError(error2, privateValues, environment, entry);
-    }
+    const error2 = withoutSecrets(thrown, secretStrings);
     if (claim2 !== void 0) {
       const failedClaim = claim2;
       claim2 = void 0;
@@ -22261,7 +22290,7 @@ function toolCall(context, door, trace) {
     ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
   };
 }
-var plain15, validRetryAfterSec2, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, FRICTION_TRACK_LIMIT, validationRefusals, PLAN_FIELDS, RETRY_WORDING;
+var plain15, validRetryAfterSec2, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, SAFE_LIBRARY_NEXT, SAFE_PRIVATE_NEXT, FRICTION_TRACK_LIMIT, validationRefusals, PLAN_FIELDS, RETRY_WORDING;
 var init_invoke = __esm({
   "src/register/invoke.ts"() {
     "use strict";
@@ -22288,6 +22317,8 @@ var init_invoke = __esm({
     validRetryAfterSec2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
     PLAN_SECRET_MAX = 1e3;
     MIN_SECRET_SEARCH_LENGTH = 8;
+    SAFE_LIBRARY_NEXT = /* @__PURE__ */ new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT]);
+    SAFE_PRIVATE_NEXT = "Use an authorised status lookup to confirm the outcome.";
     FRICTION_TRACK_LIMIT = 1e3;
     validationRefusals = /* @__PURE__ */ new WeakSet();
     PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"];

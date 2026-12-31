@@ -16,7 +16,7 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-S3OVIPUA.js";
+} from "./chunks/chunk-V3T7KZXA.js";
 import "./chunks/chunk-6IW6MCE7.js";
 import "./chunks/chunk-D2G3UR3D.js";
 import "./chunks/chunk-APLWWAYC.js";

@@ -100,7 +100,7 @@ same holds for the receipt of a direct grant. A mark inside `default`, `examples
 
 - Set it in the method's `input` and in the `input` of the action that uses the method. If only one of them has it, a host
   that runs the action refuses the preview. For host-signed previews, update the host first, then the plugin.
-- It covers the digest only. The existing output contract stores and replays ordinary handler answers; do not repeat a writeOnly input value in an answer. For opted-in direct writes, `register` refuses an answer or failure that repeats a writeOnly input value (including short embedded strings, matching `patternProperties` and recursive `$ref` paths) before it is returned, stored or replayed, leaving other methods unchanged; preview secrets pass only through the in-memory `secret` field.
+- It covers the digest only. The existing output contract stores and replays ordinary handler answers; do not repeat a writeOnly input value in an answer. For opted-in direct writes, `register` refuses an answer or sanitises a handler failure that repeats a writeOnly input value (including short embedded strings, matching `patternProperties`, recursive `$ref` paths, array `items` and `contains` forms) before it is returned, stored or replayed, leaving other methods unchanged and preserving safe library advice; preview secrets pass only through the in-memory `secret` field.
 - The key is new after each restart. A host that then repeats a direct call with the same operation id gets `PLAN_USED`
   and the advice to look up the outcome at the provider, and nothing runs again. The same happens in another window.
 

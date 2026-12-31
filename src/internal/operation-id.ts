@@ -100,7 +100,7 @@ function schemaMarksPrivate(root: Record<string, unknown>, node: unknown, seenOb
     return node.some((item) => schemaMarksPrivate(root, item, seenObjects, seenRefs))
   }
   if (!plain(node)) return false
-  if (node["writeOnly"] === true) return true
+  if (node["writeOnly"] === true || node["private"] === true) return true
   if (seenObjects.has(node)) return false
   seenObjects.add(node)
   if (typeof node["$ref"] === "string") {
@@ -172,7 +172,7 @@ function propertyBounds(root: Record<string, unknown>, property: Record<string, 
         return { ok: false, problem: `the input property "${field}" must be one plain bounded string schema without combinators or nested schemas` }
       }
     }
-    if (node["writeOnly"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` }
+    if (node["writeOnly"] === true || node["private"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` }
     const type = node["type"]
     if (type !== undefined) {
       if (type !== "string") return { ok: false, problem: `the input property "${field}" must have type "string"` }
