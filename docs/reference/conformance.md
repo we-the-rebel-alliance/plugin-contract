@@ -277,7 +277,7 @@ A mutation record carries the safe `expectedEffect` metadata (operation, account
 identity field count, whether before/after values exist, never raw state path/key names or state values) and `observed` counts (`effects`, `requests`, `prompts`,
 `mcpCalls`, `rpcCalls`, `toolCalls`, `stateChanged`) when a synthetic runtime measured them; RPC and tool door calls
 are counted separately. Without a synthetic runtime `observed` is absent, never a manufactured zero. Failure metadata is
-limited to the cause and a whitelisted contract `failureCode`, never the raw failure message.
+limited to the cause and a whitelisted contract `failureCode` propagated from the structured answer code, never inferred from provider-derived prose or the raw failure message.
 
 Missing evidence causes are `no-fixture`, `fixture-invalid`, `missing-input`, `input-mismatch`, `missing-expectation`, `unproven-code`,
 `unconfigured-options`, `no-host`, `host-unavailable`, `plugin-not-loaded`, `check-not-reached`, `no-cursor`,

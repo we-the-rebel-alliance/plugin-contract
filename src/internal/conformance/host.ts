@@ -698,6 +698,7 @@ export async function replayFindings(
     const planId = planIdOf(planned)
     if (planId === undefined) {
       const message = `${method} commits ${planMethod}, whose tool-door plan ${callFailure(planned)}, so the commit's positive operation is unproven`
+      const planCause = !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" as const : "unproven-code" as const) : "failed-check" as const
       if (!hasFixture && isUnprovenPlanFailure(planned)) {
         recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, probe: "plan", cause: unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code", reason: message })
         findings.push(
@@ -714,7 +715,10 @@ export async function replayFindings(
           }),
         )
       }
-      recordStep(beforePlanFindings, "plan", method, beforePlan, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code") : "failed-check", message, planned.ok ? undefined : planned.code)
+      recordStep(beforePlanFindings, "plan", method, beforePlan, findings.at(-1)?.level === "warning" ? "unproven" : "failed", planCause, message, planned.ok ? undefined : planned.code)
+      for (const probe of ["commit", "replay"]) {
+        evidence?.record({ check: "T1.replay-safe", path: `capabilities.methods.${method}`, probe, status: "not-run", cause: planCause, reason: message, host: run.version, effectMethod: method })
+      }
       continue
     }
     recordStep(beforePlanFindings, "plan", method, beforePlan)
@@ -725,6 +729,7 @@ export async function replayFindings(
     const firstEffects = afterFirst.effects - beforeFirst.effects
     if (!first.ok) {
       const message = `${method} could not commit a valid plan under an allow rule (${callFailure(first)}), so its positive operation is unproven`
+      const commitCause = !hasFixture && isUnprovenCode(first) ? "unproven-code" as const : "failed-check" as const
       if (!hasFixture && isUnprovenCode(first)) {
         recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, probe: "commit", cause: "unproven-code", reason: message })
         findings.push(
@@ -741,7 +746,8 @@ export async function replayFindings(
           }),
         )
       }
-      recordStep(beforeFirstFindings, "commit", method, beforeFirst, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenCode(first) ? "unproven-code" : "failed-check", message, first.ok ? undefined : first.code)
+      recordStep(beforeFirstFindings, "commit", method, beforeFirst, findings.at(-1)?.level === "warning" ? "unproven" : "failed", commitCause, message, first.ok ? undefined : first.code)
+      evidence?.record({ check: "T1.replay-safe", path: `capabilities.methods.${method}`, probe: "replay", status: "not-run", cause: commitCause, reason: message, host: run.version, effectMethod: method })
       continue
     }
     recordStep(beforeFirstFindings, "commit", method, beforeFirst)
@@ -844,6 +850,13 @@ export async function rpcFindings(
       observed: evidenceDelta(before, runtimeSnapshot(run)),
     })
   }
+  const recordSuppressedRpc = (method: string, effect: string | undefined, cause: ReturnType<typeof causeFromReason>, reason: string): void => {
+    if (evidence === undefined) return
+    const probes = effect === "deny" ? ["rpc-deny"] : ["rpc-ask-refusal", "rpc-deny-rule"]
+    for (const probe of probes) {
+      evidence.record({ check: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, probe, status: "not-run", cause, reason, host: run.version, effectMethod: method })
+    }
+  }
   for (const [method, item] of nonRead) {
     const kind = item.commits !== undefined ? "a commit" : `class ${item.class}`
     let input = { ...((inputs[method] ?? {}) as Record<string, unknown>) }
@@ -861,6 +874,7 @@ export async function rpcFindings(
       const planId = planIdOf(planned)
       if (planId === undefined) {
         const message = `${method} commits ${planMethod}, whose RPC plan ${callFailure(planned)}; without a valid planId the confirmation refusal is unproven`
+        const planCause = !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" as const : "unproven-code" as const) : "failed-check" as const
         if (!hasFixture && isUnprovenPlanFailure(planned)) {
           recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, probe: "plan", cause: unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code", reason: message })
           findings.push(
@@ -877,7 +891,8 @@ export async function rpcFindings(
             }),
           )
         }
-        recordStep(beforePlanFindings, "plan", method, beforePlan, !hasFixture && isUnprovenPlanFailure(planned) ? (unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code") : "failed-check", message, planned.ok ? undefined : planned.code)
+        recordStep(beforePlanFindings, "plan", method, beforePlan, planCause, message, planned.ok ? undefined : planned.code)
+        recordSuppressedRpc(method, item.effect, planCause, message)
         continue
       }
       const plannedMethod = planned.ok && planned.output !== null && typeof planned.output === "object" ? (planned.output as { readonly method?: unknown }).method : undefined
@@ -890,6 +905,7 @@ export async function rpcFindings(
           }),
         )
         recordStep(beforePlanFindings, "plan", method, beforePlan, "failed-check", message, planned.ok ? undefined : planned.code)
+        recordSuppressedRpc(method, item.effect, "failed-check", message)
         continue
       }
       recordStep(beforePlanFindings, "plan", method, beforePlan)
@@ -919,7 +935,9 @@ export async function rpcFindings(
               }),
             )
           }
-          recordStep(beforePositiveFindings, "positive", method, beforePositive, !hasFixture && isUnprovenCode(positive) ? "unproven-code" : "failed-check", message, positive.ok ? undefined : positive.code)
+          const positiveCause = !hasFixture && isUnprovenCode(positive) ? "unproven-code" as const : "failed-check" as const
+          recordStep(beforePositiveFindings, "positive", method, beforePositive, positiveCause, message, positive.ok ? undefined : positive.code)
+          recordSuppressedRpc(method, item.effect, positiveCause, message)
           continue
         }
         recordStep(beforePositiveFindings, "positive", method, beforePositive)
@@ -977,6 +995,7 @@ export async function deniedFindings(manifest: Manifest, run: HostRun, inputs: R
         probe: "rpc",
         status: failed === undefined ? "measured" : "failed",
         ...(failed === undefined ? {} : { cause: "failed-check" as const, reason: failed.message }),
+        ...(answer.ok ? {} : { failureCode: answer.code }),
         host: run.version,
         effectMethod: method,
         observed: evidenceDelta(beforeRpc, runtimeSnapshot(run)),
@@ -995,6 +1014,7 @@ export async function deniedFindings(manifest: Manifest, run: HostRun, inputs: R
       probe: "tool",
       status: failedTool === undefined ? "measured" : "failed",
       ...(failedTool === undefined ? {} : { cause: "failed-check" as const, reason: failedTool.message }),
+      ...(called.ok ? {} : { failureCode: called.code }),
       host: run.version,
       effectMethod: method,
       observed: evidenceDelta(beforeTool, runtimeSnapshot(run)),

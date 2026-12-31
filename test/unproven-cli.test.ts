@@ -481,6 +481,93 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.ok(planNotRun.includes("plan:initial"), `suppressed plan probe stays visible as not-run: ${planNotRun.join(", ")}`)
   })
 
+  test("missing plans and ask inputs enumerate every blocked probe individually as not-run", async () => {
+    const missingPlanRun = stubRun({
+      invokeTool: async (action) => (action.startsWith("fixture.plan_") ? { ok: true, output: { method: "send_message" } } : { ok: false, code: "UNAVAILABLE", message: "not used" }),
+      call: async (method) => (method.startsWith("plan_") ? { ok: true, output: { method: "send_message" } } : { ok: false, code: "UNAVAILABLE", message: "not used" }),
+    })
+    const replayEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    await replayFindings(MANIFEST, missingPlanRun, {}, ["work", "personal"], true, [], replayEvidence)
+    const replayBlocked = replayEvidence.entries
+      .filter((entry) => entry.check === "T1.replay-safe" && entry.path === "capabilities.methods.send_message" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(replayBlocked, ["commit", "replay"], JSON.stringify(replayBlocked))
+
+    const rpcEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    await rpcFindings(MANIFEST, missingPlanRun, {}, ["work", "personal"], true, [], rpcEvidence)
+    const rpcBlocked = rpcEvidence.entries
+      .filter((entry) => entry.check === "T1.rpc-confirmation" && entry.path === "capabilities.methods.send_message" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(rpcBlocked, ["rpc-ask-refusal", "rpc-deny-rule"], JSON.stringify(rpcBlocked))
+
+    const directRun = stubRun({
+      invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "positive unavailable" }),
+      call: async () => ({ ok: false, code: "UNAVAILABLE", message: "not used" }),
+    })
+    const directEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    const directManifest = (() => {
+      const raw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+      const cap = structuredClone(raw.capabilities) as { methods: Record<string, Record<string, unknown>> }
+      cap.methods["direct_write"] = { class: "write", effect: "ask", accounts: "optional", description: "Direct write.", input: { type: "object", properties: {}, additionalProperties: false } }
+      const parsed = checkManifest(cap)
+      assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.problems.join("\n"))
+      return parsed.ok ? parsed.value : (() => { throw new Error("unreachable") })()
+    })()
+    await rpcFindings(directManifest, directRun, {}, ["work"], true, [], directEvidence)
+    const directBlocked = directEvidence.entries
+      .filter((entry) => entry.check === "T1.rpc-confirmation" && entry.path === "capabilities.methods.direct_write" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(directBlocked, ["rpc-ask-refusal", "rpc-deny-rule"], JSON.stringify(directBlocked))
+
+    const askEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    await askEffectFindings(MANIFEST, stubRun({}), {}, ["work"], { hasFixture: true, evidence: askEvidence })
+    const askBlocked = askEvidence.entries
+      .filter((entry) => entry.check === "T1.ask-effects" && entry.path === "capabilities.methods.peek" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(askBlocked, ["rpc-approved", "rpc-denied", "tool-denied"], JSON.stringify(askBlocked))
+    assert.ok(askEvidence.entries.filter((entry) => entry.check === "T1.ask-effects" && entry.path === "capabilities.methods.peek" && entry.status === "not-run").every((entry) => entry.cause === "missing-input"))
+  })
+
+  test("structured failure codes are propagated from answers instead of inferred from misleading provider prose", async () => {
+    const raw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+    const cap = structuredClone(raw.capabilities) as { methods: Record<string, Record<string, unknown>> }
+    cap.methods["direct_send"] = { class: "send", effect: "ask", accounts: "optional", description: "Direct send.", input: { type: "object", properties: {}, additionalProperties: false } }
+    const parsed = checkManifest(cap)
+    assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.problems.join("\n"))
+    const manifest = parsed.ok ? parsed.value : (() => { throw new Error("unreachable") })()
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [{ alias: "work", credential: "synthetic-work" }],
+      state: { messages: [] },
+      inputs: { plan_send: {}, direct_send: {} },
+      expectedEffects: {
+        send_message: { operation: "message.send", account: "work", target: "C1", state: { path: ["messages"], identity: { channel: "C1" }, after: { account: "work", channel: "C1" } } },
+        direct_send: { operation: "message.send", account: "work", target: "C1", state: { path: ["messages"], identity: { channel: "C1" }, after: { account: "work", channel: "C1" } } },
+      },
+    })
+    const synthetic = { effects: [], requests: [], mcpCalls: [], stateSnapshot: () => "{}", resetState: async () => {}, clearUncertain: () => {}, armUncertain: () => {} } as unknown as HostRun["synthetic"]
+    const run = stubRun({
+      synthetic,
+      invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "provider answered PERMISSION_DENIED after UNAVAILABLE" }),
+      call: async (_method, _input, options) =>
+        options?.askProbe === "approval"
+          ? { ok: false, code: "UNAVAILABLE", message: "provider answered PERMISSION_DENIED after UNAVAILABLE" }
+          : { ok: false, code: "PERMISSION_DENIED", message: "denied" },
+    })
+    const evidence = new EvidenceCollector({ fixture })
+    await syntheticEffectFindings(manifest, run, fixture, ["work"], evidence)
+    const plan = evidence.entries.find((entry) => entry.check === "T1.effect-plan" && entry.path === "capabilities.methods.plan_send" && entry.probe === "plan:initial")
+    assert.equal(plan?.status, "failed")
+    assert.equal(plan?.failureCode, "UNAVAILABLE", "measuredPlan propagates planned.code, not a code named in provider prose")
+    const direct = evidence.entries.find((entry) => entry.check === "T1.effect-approved" && entry.path === "capabilities.methods.direct_send" && entry.probe === "approved")
+    assert.equal(direct?.status, "failed")
+    assert.equal(direct?.failureCode, "UNAVAILABLE", "direct approval propagates approved.code, not a code named in provider prose")
+  })
+
   test("accountFindings reports failed cursor issuance with accurate status and cause instead of measured", async () => {
     const run = stubRun({
       call: async (method, input) => {

@@ -165,20 +165,18 @@ export function safeFailureCode(code: string | undefined): string | undefined {
   return code !== undefined && SAFE_FAILURE_CODES.has(code) ? code : undefined
 }
 
-/** Extract the actual whitelisted failure code from a finding's reason context, never the expected code after "not". */
+/** Extract the first actual whitelisted code from a message; never prefer a later expected code after "not". */
 export function failureCodeOf(reason: string | undefined): string | undefined {
   if (reason === undefined) return undefined
-  let fallback: string | undefined
   for (const match of reason.matchAll(/[A-Za-z][A-Za-z0-9_.]*/g)) {
     const token = match[0]
     if (!SAFE_FAILURE_CODES.has(token)) continue
     const start = match.index ?? 0
     const before = reason.slice(Math.max(0, start - 24), start)
     if (/(?:\bnot|\binstead of|\brather than)\s+(?:\w+\s+){0,2}$/i.test(before)) continue
-    if (/(?:\banswered|\breturned|\bended with|\bfailed with|\breplied(?: with)?|\bcode)\s+$/i.test(before)) return token
-    fallback ??= token
+    return token
   }
-  return fallback
+  return undefined
 }
 
 /** Collect per-probe evidence for one conformance report. */
@@ -203,7 +201,7 @@ export class EvidenceCollector implements EvidenceSink {
   /** Record one probe with the run's shared fixture, SDK and release metadata. */
   record(entry: EvidenceInput): void {
     const expected = entry.expectedEffect ?? (entry.effectMethod === undefined ? undefined : this.expectedEffect(entry.effectMethod))
-    const failureCode = safeFailureCode(entry.failureCode) ?? failureCodeOf(entry.reason)
+    const failureCode = safeFailureCode(entry.failureCode)
     const value: ProbeEvidence = {
       check: entry.check,
       ...(entry.path === undefined ? {} : { path: entry.path }),

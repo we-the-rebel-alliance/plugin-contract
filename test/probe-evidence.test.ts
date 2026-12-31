@@ -69,6 +69,7 @@ describe("per-probe evidence", () => {
       status: "failed",
       cause: "failed-check",
       reason: `UNAVAILABLE: provider echoed ${canary} from state`,
+      failureCode: "UNAVAILABLE",
       effectMethod: "send",
       host: "2.6.7",
     })
@@ -79,10 +80,14 @@ describe("per-probe evidence", () => {
     assert.equal(JSON.stringify(collector.entries).includes(canary), false, "no raw state path/key/value or failure text reaches evidence")
     assert.equal(failureCodeOf("answered UNAVAILABLE, not PERMISSION_DENIED"), "UNAVAILABLE")
     assert.equal(failureCodeOf("the tool answered UNAVAILABLE without a syntheticProviderFixture"), "UNAVAILABLE")
+    assert.equal(failureCodeOf("UNAVAILABLE: provider answered PERMISSION_DENIED"), "UNAVAILABLE")
     assert.equal(failureCodeOf("did not answer PERMISSION_DENIED"), undefined)
+    const proseOnly = new EvidenceCollector({ fixture })
+    proseOnly.record({ check: "T1.effect-approved", path: "capabilities.methods.send", probe: "approved", status: "failed", cause: "failed-check", reason: "UNAVAILABLE: provider answered PERMISSION_DENIED", effectMethod: "send", host: "2.6.7" })
+    assert.equal(proseOnly.entries[0]?.failureCode, undefined, "provider-derived prose is never parsed for a failure code")
     const structured = new EvidenceCollector({ fixture })
-    structured.record({ check: "T1.effect-approved", path: "capabilities.methods.send", probe: "approved", status: "failed", cause: "failed-check", reason: "answered PERMISSION_DENIED, not UNAVAILABLE", failureCode: "UNAVAILABLE", effectMethod: "send", host: "2.6.7" })
-    assert.equal(structured.entries[0]?.failureCode, "UNAVAILABLE", "structured failure code wins over ambiguous prose")
+    structured.record({ check: "T1.effect-approved", path: "capabilities.methods.send", probe: "approved", status: "failed", cause: "failed-check", reason: "UNAVAILABLE: provider answered PERMISSION_DENIED", failureCode: "UNAVAILABLE", effectMethod: "send", host: "2.6.7" })
+    assert.equal(structured.entries[0]?.failureCode, "UNAVAILABLE", "the actual structured code is preserved despite misleading provider prose")
   })
 
   test("RPC and tool calls are measured separately", () => {

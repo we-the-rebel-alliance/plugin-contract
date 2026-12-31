@@ -6,7 +6,7 @@
  * controlled mock backend under the actual host permission rules. None of these checks trust recorded JSON or a
  * counter without an expectation and a state transition.
  */
-import { canonicalJson, type Manifest } from "../../manifest.ts"
+import { canonicalJson, ownerProblems, type Manifest } from "../../manifest.ts"
 import { isMutatingMethod, serverOf, toolAction, type PermissionRule } from "../../access.ts"
 import type { HostRun, InvokeMcpInput, RpcAnswer } from "../host/index.ts"
 import {
@@ -20,6 +20,7 @@ import {
 } from "../synthetic.ts"
 import { error, recordUnproven, warning, type EvidenceCause, type Finding, type UnprovenCheck } from "./report.ts"
 import { evidenceDelta, runtimeSnapshot, type EvidenceSink, type RuntimeSnapshot } from "./evidence.ts"
+import { SOURCE_PATTERN, scopeProblems } from "../events.ts"
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -476,6 +477,7 @@ export async function syntheticEffectFindings(
       effectMethod: planMethod,
       before: beforeSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: planned.ok ? undefined : planned.code,
     })
     return planId
   }
@@ -539,6 +541,7 @@ export async function syntheticEffectFindings(
       effectMethod: method,
       before: beforeSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: answer.ok ? undefined : answer.code,
     })
     if (replay !== undefined) {
       const beforeReplayFindings = findings.length
@@ -580,6 +583,7 @@ export async function syntheticEffectFindings(
         effectMethod: method,
         before: beforeReplaySnapshot,
         after: runtimeSnapshot(run),
+        failureCode: replayAnswer.ok ? undefined : replayAnswer.code,
       })
     }
   }
@@ -662,6 +666,7 @@ export async function syntheticEffectFindings(
       effectMethod: method,
       before: beforeDenyRuleSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: denyRefused.ok ? undefined : denyRefused.code,
     })
 
     // 2b. Ask denied: refusal, zero effects/requests, unchanged state, fake ask prompted.
@@ -705,6 +710,7 @@ export async function syntheticEffectFindings(
       effectMethod: method,
       before: beforeAskDeniedSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: askRefused.ok ? undefined : askRefused.code,
     })
 
     // 3. Approved path: fresh measured plan, ask approved, one exact expected effect and a real state transition.
@@ -820,6 +826,7 @@ export async function syntheticEffectFindings(
       effectMethod: method,
       before: beforeRepeatSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: repeated.ok ? undefined : repeated.code,
     })
 
     // 5. Every commit's uncertain path (fresh measured plan then fault after one expected effect and state transition).
@@ -899,6 +906,7 @@ export async function syntheticEffectFindings(
       effectMethod: method,
       before: beforeDenyRuleSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: denyRuleRefused.ok ? undefined : denyRuleRefused.code,
     })
 
     const beforeAskDeniedFindings = findings.length
@@ -941,6 +949,7 @@ export async function syntheticEffectFindings(
       effectMethod: method,
       before: beforeAskDeniedSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: askRefused.ok ? undefined : askRefused.code,
     })
 
     await synthetic.resetState()
@@ -994,6 +1003,7 @@ export async function syntheticEffectFindings(
       effectMethod: method,
       before: beforeApproveSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: approved.ok ? undefined : approved.code,
     })
 
     await proveUncertain(method, () => run.call(method, input.input, { rules: askRules(action), askProbe: "uncertain" }), expected)
@@ -1115,6 +1125,11 @@ export async function askEffectFindings(
         )
         evidence?.record({ check: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "input", status: "failed", cause: "missing-input", reason: message, host: run.version, effectMethod: method })
       }
+      recordNotRunEvidence(evidence, run.version, input.cause ?? "missing-input", "the ask read input prerequisite was missing or mismatched", [
+        ["T1.ask-effects", `capabilities.methods.${method}`, "rpc-denied"],
+        ["T1.ask-effects", `capabilities.methods.${method}`, "rpc-approved"],
+        ["T1.ask-effects", `capabilities.methods.${method}`, "tool-denied"],
+      ])
       continue
     }
     const beforeDeniedFindings = findings.length
@@ -1141,7 +1156,12 @@ export async function askEffectFindings(
           before: beforeDeniedSnapshot,
           after: runtimeSnapshot(run),
           cause: "unproven-code",
+          failureCode: denied.ok ? undefined : denied.code,
         })
+        recordNotRunEvidence(evidence, run.version, "unproven-code", "the RPC denial probe was unproven before approval and Code Mode probes", [
+          ["T1.ask-effects", `capabilities.methods.${method}`, "rpc-approved"],
+          ["T1.ask-effects", `capabilities.methods.${method}`, "tool-denied"],
+        ])
         continue
       }
       findings.push(
@@ -1316,10 +1336,12 @@ export async function deniedRouteFindings(
     const effectsBefore = run.synthetic?.effects.length ?? 0
     const requestsBefore = run.synthetic?.requests.length ?? 0
     const stateBefore = run.synthetic?.stateSnapshot() ?? ""
+    let refusalCode: string | undefined
     if (run.rpc !== undefined) {
       const beforeRpcFindings = findings.length
       const beforeRpc = runtimeSnapshot(run)
       const answer = await run.call(method, input, { rules: ALLOW_ALL, askProbe: "refusal" })
+      refusalCode = answer.ok ? undefined : answer.code
       if (answer.ok || answer.code !== "PERMISSION_DENIED") {
         findings.push(
           error("T1.denied-routes", `${method} is effect: deny and its RPC call with an allow-all session answered ${failureOf(answer)}, not PERMISSION_DENIED`, {
@@ -1336,11 +1358,13 @@ export async function deniedRouteFindings(
         effectMethod: method,
         before: beforeRpc,
         after: runtimeSnapshot(run),
+        failureCode: answer.ok ? undefined : answer.code,
       })
     }
     const beforeToolFindings = findings.length
     const beforeTool = runtimeSnapshot(run)
     const called = await run.invokeTool(action, input, { rules: ALLOW_ALL, codemode: true, askProbe: "refusal" })
+    refusalCode = called.ok ? refusalCode : called.code
     if (called.ok || called.code !== "PERMISSION_DENIED") {
       findings.push(
         error("T1.denied-routes", `${method} is effect: deny and its tool call with an allow-all session answered ${failureOf(called)}, not PERMISSION_DENIED`, {
@@ -1357,6 +1381,7 @@ export async function deniedRouteFindings(
       effectMethod: method,
       before: beforeTool,
       after: runtimeSnapshot(run),
+      failureCode: called.ok ? undefined : called.code,
     })
     if ((run.synthetic?.effects.length ?? 0) !== effectsBefore || (run.synthetic?.requests.length ?? 0) !== requestsBefore || (run.synthetic?.stateSnapshot() ?? "") !== stateBefore) {
       findings.push(
@@ -1374,6 +1399,7 @@ export async function deniedRouteFindings(
         effectMethod: method,
         before: beforeAllSnapshot,
         after: runtimeSnapshot(run),
+        failureCode: refusalCode,
       })
     }
   }
@@ -1533,6 +1559,7 @@ export async function mcpMutationFindings(
         effectMethod: `mcp:${tool.name}`,
         before: beforeDenySnapshot,
         after: runtimeSnapshot(run),
+        failureCode: deny.ok ? undefined : deny.code,
       })
       continue
     }
@@ -1591,6 +1618,7 @@ export async function mcpMutationFindings(
       effectMethod: `mcp:${tool.name}`,
       before: beforeAskDeniedSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: askDenied.ok ? undefined : askDenied.code,
     })
     // Approved ask: exactly one backend call, one exact expected effect, and an independent state transition.
     await synthetic.resetState()
@@ -1654,6 +1682,7 @@ export async function mcpMutationFindings(
       effectMethod: `mcp:${tool.name}`,
       before: beforeApproveSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: approved.ok ? undefined : approved.code,
     })
     // Replay with a denied ask: an approval is not cached, so no extra backend call/effect/state transition.
     const beforeReplayFindings = findings.length
@@ -1695,6 +1724,7 @@ export async function mcpMutationFindings(
       effectMethod: `mcp:${tool.name}`,
       before: beforeReplaySnapshot,
       after: runtimeSnapshot(run),
+      failureCode: replayedDenied.ok ? undefined : replayedDenied.code,
     })
     // Every protected MCP mutation's uncertain path: fail closed after one expected effect and state transition, no retry.
     synthetic.clearUncertain()
@@ -1757,6 +1787,7 @@ export async function mcpMutationFindings(
       effectMethod: `mcp:${tool.name}`,
       before: beforeUncertainSnapshot,
       after: runtimeSnapshot(run),
+      failureCode: uncertain.ok ? undefined : uncertain.code,
     })
   }
   return { findings, checks: [...checks] }
@@ -1775,6 +1806,7 @@ export interface ExpectedCursorPage {
   readonly ids: readonly string[]
   readonly more: boolean
   readonly trust: string
+  readonly scope: string | undefined
 }
 
 /** One captured initial cursor ready for fresh-process replay. */
@@ -1784,6 +1816,9 @@ export interface CapturedEventCursor {
   readonly input: Record<string, unknown>
   readonly cursor: string
   readonly initialIds: readonly string[]
+  readonly sourceName: string | undefined
+  readonly scopeKeys: readonly string[]
+  readonly requestedScope: unknown
   readonly expected: ExpectedCursorPage
 }
 
@@ -1795,15 +1830,36 @@ interface CursorPageParts {
   readonly ids: readonly string[]
   readonly more: boolean
   readonly trust: string
+  readonly scope: string | undefined
 }
 
-function cursorPageParts(value: unknown, expectedAccount: string | undefined): { readonly ok: true; readonly page: CursorPageParts } | { readonly ok: false; readonly reason: string } {
+interface CursorPageExpectations {
+  readonly account?: string | undefined
+  readonly source?: string | undefined
+  readonly scopeKeys?: readonly string[] | undefined
+  readonly scope?: unknown
+}
+
+function cursorPageParts(value: unknown, expected: CursorPageExpectations = {}): { readonly ok: true; readonly page: CursorPageParts } | { readonly ok: false; readonly reason: string } {
   if (!plain(value)) return { ok: false, reason: "the page is not an object" }
   const { source, account, owner, events, cursor, more, trust } = value
-  if (typeof source !== "string" || source === "") return { ok: false, reason: "the page has no source" }
+  if (typeof source !== "string" || source === "" || !SOURCE_PATTERN.test(source)) return { ok: false, reason: "the page has no valid lowercase source name" }
+  if (expected.source !== undefined && source !== expected.source) return { ok: false, reason: `the page source ${JSON.stringify(source)} does not match the requested source ${JSON.stringify(expected.source)}` }
   if (typeof account !== "string" || account === "") return { ok: false, reason: "the page has no account" }
-  if (expectedAccount !== undefined && account !== expectedAccount) return { ok: false, reason: `the page account ${JSON.stringify(account)} does not match the requested account ${JSON.stringify(expectedAccount)}` }
-  if (!plain(owner)) return { ok: false, reason: "the page has no owner" }
+  if (expected.account !== undefined && account !== expected.account) return { ok: false, reason: `the page account ${JSON.stringify(account)} does not match the requested account ${JSON.stringify(expected.account)}` }
+  const ownerIssue = ownerProblems(owner, "the page's owner")
+  if (ownerIssue.length > 0) return { ok: false, reason: ownerIssue.join("; ") }
+  const scopeValue = value["scope"]
+  let scope: string | undefined
+  if (scopeValue !== undefined) {
+    const scopeIssue = scopeProblems(scopeValue, expected.scopeKeys ?? [])
+    if (scopeIssue.length > 0) return { ok: false, reason: scopeIssue.join("; ") }
+    scope = canonicalJson(scopeValue)
+  }
+  if (expected.scope !== undefined) {
+    if (scopeValue === undefined) return { ok: false, reason: "the page has no scope matching the requested scope" }
+    if (scope !== canonicalJson(expected.scope)) return { ok: false, reason: "the page scope does not match the requested scope" }
+  }
   if (!Array.isArray(events)) return { ok: false, reason: "the page has no events array" }
   const ids: string[] = []
   for (const [index, event] of events.entries()) {
@@ -1814,16 +1870,16 @@ function cursorPageParts(value: unknown, expectedAccount: string | undefined): {
   if (typeof cursor !== "string" || cursor.length === 0) return { ok: false, reason: "the page has no durable cursor" }
   if (typeof more !== "boolean") return { ok: false, reason: "the page has no boolean more flag" }
   if (trust !== "untrusted") return { ok: false, reason: "the page is not marked trust: untrusted" }
-  return { ok: true, page: { source, account, owner: canonicalJson(owner), events: canonicalJson(events), ids, more, trust } }
+  return { ok: true, page: { source, account, owner: canonicalJson(owner), events: canonicalJson(events), ids, more, trust, scope } }
 }
 
 function expectedCursorPage(page: CursorPageParts): ExpectedCursorPage {
-  return { source: page.source, account: page.account, owner: page.owner, events: page.events, ids: [...page.ids], more: page.more, trust: page.trust }
+  return { source: page.source, account: page.account, owner: page.owner, events: page.events, ids: [...page.ids], more: page.more, trust: page.trust, scope: page.scope }
 }
 
 function cursorReplayProblem(entry: CapturedEventCursor, actual: CursorPageParts): string | undefined {
-  if (actual.source !== entry.expected.source || actual.account !== entry.expected.account || actual.owner !== entry.expected.owner || actual.trust !== entry.expected.trust || actual.more !== entry.expected.more) {
-    return "the fresh process returned different page metadata than the requested continuation"
+  if (actual.source !== entry.expected.source || actual.account !== entry.expected.account || actual.owner !== entry.expected.owner || actual.trust !== entry.expected.trust || actual.more !== entry.expected.more || actual.scope !== entry.expected.scope) {
+    return "the fresh process returned different page metadata or scope than the requested continuation"
   }
   if (actual.events !== entry.expected.events || canonicalJson(actual.ids) !== canonicalJson(entry.expected.ids)) {
     return `the fresh process returned events ${JSON.stringify(actual.ids)} instead of the expected continuation ${JSON.stringify(entry.expected.ids)}`
@@ -1884,6 +1940,16 @@ export async function captureEventCursors(
     const input: Record<string, unknown> = { ...rawBase, ...(source.input ?? {}) }
     if (methodItem?.accounts === "none") delete input["account"]
     else if (aliases[0] !== undefined && input["account"] === undefined) input["account"] = aliases[0]
+    const expectedAccount = typeof input["account"] === "string" ? input["account"] : undefined
+    const sourceName = typeof input["source"] === "string" ? input["source"] : typeof source.input?.["source"] === "string" ? source.input["source"] : undefined
+    const scopeKeys = (source.scope?.keys ?? []).map((entry) => (typeof entry === "string" ? entry : entry.key))
+    const requestedScope = input["scope"]
+    const pageExpectations: CursorPageExpectations = {
+      ...(expectedAccount === undefined ? {} : { account: expectedAccount }),
+      ...(sourceName === undefined ? {} : { source: sourceName }),
+      scopeKeys,
+      ...(requestedScope === undefined ? {} : { scope: requestedScope }),
+    }
     const beforeFindings = findings.length
     const beforeSnapshot = runtimeSnapshot(first)
     const answer = await first.call(method, input, { rules: ALLOW_ALL, askProbe: "approval" })
@@ -1923,10 +1989,9 @@ export async function captureEventCursors(
       continue
     }
     const cursor = plain(answer.output) ? answer.output["cursor"] : undefined
-    const expectedAccount = typeof input["account"] === "string" ? input["account"] : undefined
     if (typeof cursor === "string" && cursor.length > 0) {
       checks.add("T1.cursor-persistence")
-      const initialValidation = cursorPageParts(answer.output, expectedAccount)
+      const initialValidation = cursorPageParts(answer.output, pageExpectations)
       if (!initialValidation.ok) {
         const message = `${source.id}: initial ${method} page is not a valid events page: ${initialValidation.reason}`
         findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Return a complete events page with source, account, owner, events, a durable cursor, more and trust: untrusted." }))
@@ -1943,22 +2008,51 @@ export async function captureEventCursors(
       const continuation = await first.call(method, { ...input, cursor }, { rules: ALLOW_ALL, askProbe: "approval" })
       if (!continuation.ok) {
         const message = `${source.id}: first-process ${method} cursor continuation failed (${failureOf(continuation)})`
-        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Make the cursor read continuation succeed without depending on process memory." }))
-        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation failed", [
+        const continuationUnproven = !hasFixture && isUnprovenCode(continuation)
+        if (continuationUnproven) {
+          if (unproven !== undefined) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${method}`, probe: `capture:${source.id}`, cause: "unproven-code", reason: message })
+          findings.push(
+            warning("T1.cursor-persistence", message, {
+              path: `capabilities.methods.${method}`,
+              fix: "Pass a trusted syntheticProviderFixture so cursor continuation can be verified.",
+            }),
+          )
+        } else {
+          findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Make the cursor read continuation succeed without depending on process memory." }))
+        }
+        recordNotRunEvidence(options.evidence, first.version, continuationUnproven ? "unproven-code" : "check-not-reached", "the first-process continuation failed", [
           ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
         ])
         recordStepEvidence(options.evidence, findings, beforeFindings, {
           check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe: `capture:${source.id}`, host: first.version, effectMethod: method,
-          before: beforeSnapshot, after: runtimeSnapshot(first), cause: "failed-check", reason: message, failureCode: continuation.ok ? undefined : continuation.code,
+          before: beforeSnapshot, after: runtimeSnapshot(first), cause: continuationUnproven ? "unproven-code" : "failed-check", reason: message, failureCode: continuation.ok ? undefined : continuation.code,
         })
         void beforeContinuation
         continue
       }
-      const expectedValidation = cursorPageParts(continuation.output, expectedAccount)
+      const expectedValidation = cursorPageParts(continuation.output, pageExpectations)
       if (!expectedValidation.ok) {
         const message = `${source.id}: first-process ${method} cursor continuation page is invalid: ${expectedValidation.reason}`
         findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Return a complete events page for the requested continuation." }))
         recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation page was invalid", [
+          ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
+        ])
+        recordStepEvidence(options.evidence, findings, beforeFindings, {
+          check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe: `capture:${source.id}`, host: first.version, effectMethod: method,
+          before: beforeSnapshot, after: runtimeSnapshot(first), cause: "failed-check", reason: message,
+        })
+        continue
+      }
+      const switchedSource = expectedValidation.page.source !== initialValidation.page.source
+        ? `the continuation source ${JSON.stringify(expectedValidation.page.source)} does not match the initial page source ${JSON.stringify(initialValidation.page.source)}`
+        : undefined
+      const switchedScope = expectedValidation.page.scope !== initialValidation.page.scope
+        ? `the continuation scope ${expectedValidation.page.scope ?? "absent"} does not match the initial page scope ${initialValidation.page.scope ?? "absent"}`
+        : undefined
+      if (switchedSource !== undefined || switchedScope !== undefined) {
+        const message = `${source.id}: ${method} cursor continuation ${switchedSource ?? switchedScope}`
+        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Keep the requested source and scope on every continuation page; a cursor must never switch source or widen/narrow scope." }))
+        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation changed source or scope", [
           ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
         ])
         recordStepEvidence(options.evidence, findings, beforeFindings, {
@@ -1980,7 +2074,17 @@ export async function captureEventCursors(
         })
         continue
       }
-      captured.push({ source, method, input, cursor, initialIds: [...initialValidation.page.ids], expected: expectedCursorPage(expectedValidation.page) })
+      captured.push({
+        source,
+        method,
+        input,
+        cursor,
+        initialIds: [...initialValidation.page.ids],
+        sourceName,
+        scopeKeys,
+        requestedScope,
+        expected: expectedCursorPage(expectedValidation.page),
+      })
       recordStepEvidence(options.evidence, findings, beforeFindings, {
         check: "T1.cursor-persistence",
         path: `capabilities.sources.${source.id}`,
@@ -2077,7 +2181,13 @@ export async function replayEventCursors(
         }
       } else {
         const expectedAccount = typeof entry.input["account"] === "string" ? entry.input["account"] : undefined
-        const actualPage = cursorPageParts(resumed.output, expectedAccount)
+        const expectations: CursorPageExpectations = {
+          ...(expectedAccount === undefined ? {} : { account: expectedAccount }),
+          ...(entry.sourceName === undefined ? {} : { source: entry.sourceName }),
+          scopeKeys: entry.scopeKeys,
+          ...(entry.requestedScope === undefined ? {} : { scope: entry.requestedScope }),
+        }
+        const actualPage = cursorPageParts(resumed.output, expectations)
         if (!actualPage.ok) {
           findings.push(
             error("T1.cursor-persistence", `${entry.source.id}: fresh-process ${entry.method} cursor continuation returned an invalid page: ${actualPage.reason}`, {
