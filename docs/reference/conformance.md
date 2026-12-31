@@ -18,13 +18,22 @@ manifest.
 ## The interface
 
 ```ts
-runConformance(pluginDir: string, options?: { hosts?: string[]; record?: boolean; fixture?: SyntheticProviderFixture }): Promise<ConformanceReport>
+runConformance(pluginDir: string, options?: { hosts?: string[]; record?: boolean; fixture?: SyntheticProviderFixture; evidence?: EvidenceOptions }): Promise<ConformanceReport>
 t0(pluginDir: string): Promise<Finding[]>
 t1(pluginDir: string, host: string, options?: { fixture?: SyntheticProviderFixture }): Promise<Finding[]>
 
-interface ConformanceReport { ok: boolean; unproven?: UnprovenCheck[]; findings: Finding[]; checks?: string[] }
-interface UnprovenCheck { id: string; reason: string; path?: string }
+interface ConformanceReport { ok: boolean; unproven?: UnprovenCheck[]; findings: Finding[]; checks?: string[]; evidence?: ProbeEvidence[] }
+interface UnprovenCheck { id: string; reason: string; path?: string; probe?: string; cause?: EvidenceCause }
 interface Finding { id: string; level: "error" | "warning"; message: string; path?: string; fix?: string }
+interface ProbeEvidence {
+  check: string; path?: string; probe: string; status: "measured" | "unproven" | "failed" | "not-run"
+  cause?: EvidenceCause; failureCode?: string
+  fixture: { kind: "synthetic" | "recorded" | "none"; identity: "proven" | "unknown"; unknownReason?: "adapter-callbacks" | "digest-unavailable" | "no-fixture"; digest?: string; recordedDigest?: string }
+  host?: string; sdk: string; archiveDigest?: string; ciRun?: string
+  expectedEffect?: { method: string; operation: string; account: string; target: string; state: { pathLength: number; identityFields: number; hasBefore: boolean; hasAfter: boolean } }
+  observed?: { effects: number; requests: number; prompts: number; mcpCalls: number; rpcCalls: number; toolCalls: number; stateChanged: boolean }
+}
+interface EvidenceOptions { archiveDigest?: string; ciRun?: string }
 ```
 
 The optional `fixture` is created in a plugin's own programmatic test with `syntheticProviderFixture(...)`; it is the only
@@ -38,12 +47,17 @@ programmatic `fixture` is supplied, probes that cannot run without one or end wi
 `OPTIONS_INVALID`, `rpc.invalid_input` or `NEEDS_SIGN_IN` (plus unconfigured-option `plan_*` `PERMISSION_DENIED` refusals matching
 `has access read` or `no write roots are configured`) become `warning` findings and are listed in `unproven` right next
 to `ok`, each with its reason, and text
-output prints how many checks are unproven. Issue
-`plugin-contract#236` tracks adding programmatic fixtures across all 39 plugins so missing-fixture and unproven probes
-become hard errors again. What `plugin-kit check` does not try yet (planned for the next beta): a refusal of a change
+output prints how many checks are unproven. `evidence` maps every probe to its check, declared path and stable probe
+label, so repeated paths representing different sources, cases or steps stay distinct; each record carries the fixture
+identity (`proven` digest for data-only programmatic fixtures and recorded files, or `unknown` with a reason when adapter
+callbacks are present and data alone cannot prove them), host, embedded SDK version, optional archive digest and CI run,
+expected effect metadata, observed counts and state change, or its status, missing cause and whitelisted failure code.
+Raw fixture state values and raw failure messages are never copied into evidence.
+Issue `plugin-contract#236` tracks adding programmatic fixtures across all 39 plugins so missing-fixture and unproven
+probes become hard errors again. What `plugin-kit check` does not try yet (planned for the next beta): a refusal of a change
 at the tool door (only RPC refusal is tried today), an operator `deny` policy for a change (only one method, typically
 `status`, is tried), whether two accounts return different answers (probe owners are not compared across accounts),
-double writes inside a single commit, a second effect when the same `planId` replays with the same answer, a read that
+double writes inside a single commit, a read that
 mutates a provider, methods the check never calls (so a crash, network call or change in them is not seen), secrets
 constructed into a description at runtime, account checks when `accounts.real` is absent, tools registered beside
 `register` (hidden tools sharing a permission or differing tool names across doors), and worker exits delayed more than
@@ -123,8 +137,9 @@ and non-string fields rather than following them.
 | `T1.mcp-mutations` | against a **controlled mock MCP backend** under the actual host permission rules in the embedded SDK host: unclassified or read-without-ask/deny mutating tools are reported unprotected, missing backends/tools are errors not skips, an `effect: deny` MCP tool refuses through the generated host deny rule with zero calls, a denied ask makes zero backend calls, an approved ask makes one backend call and one exact expected effect with state transition, a denied replay makes no second call, and every protected MCP mutation has its own fail-closed uncertain path. This does not prove a stock host or the vendor's real MCP server |
 | `T1.embedded-host` | the T1 checks ran in the embedded SDK host; this is not an observation of a stock binary and does not prove `host.tested` |
 | `T1.worker-alive` | after the last check and a 1 s wait, opening one more session on the conformance host worker still answers (catches delayed crashes or exits within that window) |
-| `T1.grant-alias` | a grant for one account alias allows that alias's MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that hangs or returns an unexpected error is a finding; `effect: "deny"` operations are skipped and non-`ask` operations are preferred; without a `fixture`, an own `effect: "ask"` denial (`denied this ask`) is recorded as a warning in `unproven`, while cross-alias leaks and non-`PERMISSION_DENIED` answers stay hard errors; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a non-denied bare tool operation |
-| `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, a positive probe succeeds for each alias, and a cursor does not cross accounts; a plugin declaring accounts with no aliases/options is an error instead of a silent default probe |
+| `T1.grant-alias` | for every non-ask candidate operation (or every candidate when all are ask), every alias as grant holder allows its own MCP tool, and the host denies every other alias's with exactly `PERMISSION_DENIED`, each assert bounded to 1.5 s so a rule that hangs or returns an unexpected error is a finding; each operation resolves `mcp:<tool>` then `mcp:*` for `effect: "deny"` and `effect: "ask"`, `deny` operations are skipped and non-`ask` operations are preferred; without a `fixture`, an own `effect: "ask"` denial (`denied this ask`) is recorded as a warning in `unproven`, while cross-alias leaks and non-`PERMISSION_DENIED` answers stay hard errors; it runs when the manifest declares `mcp:*` or `mcp:<tool>`, the fixture records two aliases, and a source declares a non-denied bare tool operation |
+| `T1.accounts` | with two aliases and `accounts.real`, a missing account is `ACCOUNT_REQUIRED`, an unknown one is `ACCOUNT_UNKNOWN`, a positive probe succeeds for its own alias and unlike another alias, a cursor does not cross accounts, and a failed or missing cursor issuance is a finding (unproven warning without a fixture, hard error with one) instead of silently measured; a plugin declaring accounts with no aliases/options is an error instead of a silent default probe |
+| `T1.cursor-persistence` | an eligible events source read returns a non-empty durable cursor that a fresh process accepts with the same account; a missing cursor is a `no-cursor` finding and an in-memory-only cursor is rejected |
 
 Host brokers and raw pass-through MCP tools are outside this repository's `register` door: the host must apply the same
 `effect: deny`, fresh confirmation, read-class and metered checks and duplicate-dispatch protection explicitly. The
@@ -245,6 +260,47 @@ mutation checks use the actual host permission rule evaluation (`ctx.permission.
 never a manifest lookup that manufactures a denial, and no declared raw tool or backend tool is skipped. They do not
 prove a stock OpenCode binary, a vendor MCP server, a real provider or a cold installed package; keep those proofs
 separate.
+
+## Per-probe evidence and reproduction
+
+Each `runConformance` report carries `evidence`, one record per probe. A consumer can tell a measured effect from a probe
+that could not run without reading free text: `status` is `measured`, `unproven`, `failed` or `not-run`, and a
+non-measured record names its `cause`. `check` and `path` point at the stable check id and declared manifest path;
+`probe` keeps repeated paths distinct (`approved`, `rpc-ask-refusal`, `account:work`, `capture:<source>`, `replay:<source>`).
+`fixture` names the fixture identity: `synthetic` with `identity: "proven"` and the SHA-256 of the canonical data-only
+programmatic fixture, `synthetic` with `identity: "unknown"` and `unknownReason: "adapter-callbacks"` when executable
+adapter callbacks are present (their opposite decisions cannot share a claimed digest), `recorded` with the SHA-256 of
+`fixtures/conformance.json`, or `none`. The record also carries `host`, the embedded `sdk` version, and the caller's
+`archiveDigest` and `ciRun` when supplied through `evidence: { archiveDigest: "sha256:...", ciRun: "..." }` or
+`plugin-kit check/conformance --archive-digest ... --ci-run ...`.
+A mutation record carries the safe `expectedEffect` metadata (operation, account, target, state path length,
+identity field count, whether before/after values exist, never raw state path/key names or state values) and `observed` counts (`effects`, `requests`, `prompts`,
+`mcpCalls`, `rpcCalls`, `toolCalls`, `stateChanged`) when a synthetic runtime measured them; RPC and tool door calls
+are counted separately. Without a synthetic runtime `observed` is absent, never a manufactured zero. Failure metadata is
+limited to the cause and a whitelisted contract `failureCode` propagated from the structured answer code, never inferred from provider-derived prose or the raw failure message.
+
+Missing evidence causes are `no-fixture`, `fixture-invalid`, `missing-input`, `input-mismatch`, `missing-expectation`, `unproven-code`,
+`unconfigured-options`, `no-host`, `host-unavailable`, `plugin-not-loaded`, `check-not-reached`, `no-cursor`,
+`missing-tool` and `failed-check`. A provider-dependent plugin run without a fixture keeps each unexecuted effect probe
+visible as `not-run` with `cause: "no-fixture"`, using the same probe labels as the fixture-backed run; probes suppressed by an earlier input, plan or host failure also stay visible as `not-run` with the same labels. Positive and
+negative controls cover a second effect, an effect on decline, the wrong account, a missing durable cursor and an
+undeclared effect.
+
+To reproduce one failing probe from the same release without credentials, private payloads or a live provider:
+
+1. Check out the exact release tag and run the plugin's own programmatic fixture test with its trusted
+   `syntheticProviderFixture(...)`; copy the one `check`, `path` and `probe` from the report.
+2. Run the plugin's own programmatic test narrowed to that probe with
+   `runConformance(dir, { hosts: ["2.6.7"], fixture })` and filter `evidence` by the copied `check`, `path` and
+   `probe`. When the release report's `fixture.identity` is `proven`, the new `fixture.digest` must equal it. When it is
+   `unknown` because of adapter callbacks, use the exact source tag and release `archiveDigest` as the identity, and
+   require the same `host`/`sdk`, `expectedEffect` metadata and probe labels.
+3. Compare the failing record's `observed` counts and state change with the release report. Comparing the fixture-backed
+   report with the release asset (`conformance.json` plus `SHA256SUMS` from the Release, or the packed archive whose
+   digest is the report's `archiveDigest`) shows whether the same fixture source, host/SDK and effect produced the same
+   result. A changed proven digest, source/archive identity, host/SDK, expected effect or observed count is a different
+   probe, not a passing rerun. The report carries digests and whitelisted metadata, never credentials, raw state or
+   provider payloads, so downstream maintainers need no account access.
 
 ## The declaration
 
@@ -463,4 +519,4 @@ and fails when a block is missing or differs from the manifest.
 | `renderGeneratedDocs` | the generated sections `plugin-kit docs` writes and T0 compares |
 | `syntheticProviderFixture`, `isTrustedSyntheticFixture` | create and identify the trusted, typed programmatic synthetic provider fixture |
 | `SyntheticAccountSpec`, `SyntheticAsk`, `SyntheticAskDecision`, `SyntheticAskHandler`, `SyntheticAskProbe`, `SyntheticEffect`, `SyntheticEffectInput`, `SyntheticExpectedEffect`, `SyntheticFetchRequest`, `SyntheticFetchResponse`, `SyntheticMcpBackend`, `SyntheticMcpCall`, `SyntheticMcpCallRecord`, `SyntheticMcpTool`, `SyntheticPromptRecord`, `SyntheticProviderContext`, `SyntheticProviderFixture`, `SyntheticProviderFixtureSpec`, `SyntheticRequestRecord`, `SyntheticRuntimeView`, `SyntheticStateTransition` | the synthetic provider fixture's spec and measurement types |
-| `ConformanceOptions`, `ConformanceReport`, `Finding`, `UnprovenCheck` | the options (including the optional trusted `fixture`), the report, one finding and one unproven check |
+| `ConformanceOptions`, `ConformanceReport`, `EvidenceCause`, `EvidenceCounts`, `EvidenceExpectedEffect`, `EvidenceFixture`, `EvidenceOptions`, `EvidenceStatus`, `Finding`, `ProbeEvidence`, `UnprovenCheck` | the options (including the optional trusted `fixture` and release evidence metadata), the report, its per-probe evidence types, one finding and one unproven check |

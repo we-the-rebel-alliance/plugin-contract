@@ -1,11 +1,18 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { evaluate, type PermissionRule } from "../src/access.ts"
 import { checkManifest } from "../src/manifest.ts"
 import type { HostRun } from "../src/internal/host/index.ts"
 import { accountFindings, grantAliasFindings, replayFindings, rpcFindings } from "../src/internal/conformance/host.ts"
 import { isOk, type UnprovenCheck } from "../src/internal/conformance/report.ts"
-import { askEffectFindings } from "../src/internal/conformance/synthetic-checks.ts"
+import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
+import { askEffectFindings, syntheticEffectFindings } from "../src/internal/conformance/synthetic-checks.ts"
+import { syntheticProviderFixture } from "../src/internal/synthetic.ts"
+
+const fixturePluginDirectory = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fixture-plugin")
 
 const MANIFEST = (() => {
   const pkg = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
@@ -20,13 +27,19 @@ function stubRun(handlers: {
   readonly call?: HostRun["call"]
   readonly invokeTool?: HostRun["invokeTool"]
   readonly promptedAsks?: HostRun["promptedAsks"]
+  readonly synthetic?: HostRun["synthetic"]
 }): HostRun {
   return {
+    host: "embedded-sdk",
+    version: "2.6.7",
     rpc: { id: "fixture", methods: Object.keys(MANIFEST.methods), events: [] },
     tools: [],
+    agents: [],
+    asks: [],
     calls: [],
     promptedAsks: handlers.promptedAsks ?? [],
     providerRefusals: [],
+    ...(handlers.synthetic === undefined ? {} : { synthetic: handlers.synthetic }),
     async session() {
       return "ses_stub"
     },
@@ -36,6 +49,28 @@ function stubRun(handlers: {
     call: handlers.call ?? (async () => ({ ok: false, code: "PERMISSION_DENIED", message: "denied" })),
     invokeTool: handlers.invokeTool ?? (async () => ({ ok: false, code: "PERMISSION_DENIED", message: "denied" })),
     async close() {},
+  } as unknown as HostRun
+}
+
+/** A session-aware stub run: grant fencing follows the real session rules, not a hard-coded alias name. */
+function fenceRun(options: { readonly message?: string; readonly onAssert?: (action: string) => void } = {}): HostRun {
+  const sessions = new Map<string, readonly PermissionRule[]>()
+  let next = 0
+  const base = stubRun({})
+  return {
+    ...base,
+    async session(rules: readonly PermissionRule[]) {
+      const id = `ses_fence_${++next}`
+      sessions.set(id, rules)
+      return id
+    },
+    async assert(input: { readonly sessionID: string; readonly action: string; readonly resources?: readonly string[] }) {
+      options.onAssert?.(input.action)
+      const rules = sessions.get(input.sessionID) ?? []
+      if (evaluate(rules, input.action, "*") !== "allow") return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      if (options.message === "denied this ask") return { ok: false, code: "PERMISSION_DENIED", message: "denied this ask" }
+      return { ok: true }
+    },
   } as unknown as HostRun
 }
 
@@ -181,12 +216,7 @@ describe("unproven CLI probes versus hard errors", () => {
     const askOnly = checkManifest(askOnlyRaw)
     assert.equal(askOnly.ok, true, askOnly.ok ? "" : askOnly.problems.join("\n"))
     if (!askOnly.ok) return
-    const ownAllowedRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const ownAllowedRun = fenceRun()
     assert.deepEqual(await grantAliasFindings(askOnly.value, ownAllowedRun, ["work", "personal"], false, []), [])
     const leakedRun = {
       ...stubRun({}),
@@ -219,15 +249,43 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(override.ok, true, override.ok ? "" : override.problems.join("\n"))
     if (!override.ok) return
     const checkedActions: string[] = []
-    const overrideRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        checkedActions.push(input.action)
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const overrideRun = fenceRun({ onAssert: (action) => checkedActions.push(action) })
     assert.deepEqual(await grantAliasFindings(override.value, overrideRun, ["work", "personal"], false, []), [])
     assert.equal(checkedActions[0]?.endsWith("_allowed_op"), true, `expected allowed_op first, got ${checkedActions[0]}`)
+  })
+
+  test("grantAliasFindings consults mcp:* for ask effects, keeps own ask unproven without a fixture, and prefers non-ask ops", async () => {
+    const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+
+    const wildAskRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    wildAskRaw.sources = [{ ...wildAskRaw.sources[0]!, operations: ["sensitive_read"] }]
+    wildAskRaw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
+    const wildAsk = checkManifest(wildAskRaw)
+    assert.equal(wildAsk.ok, true, wildAsk.ok ? "" : wildAsk.problems.join("\n"))
+    if (!wildAsk.ok) return
+    const ownAskDeniedRun = fenceRun({ message: "denied this ask" })
+    const unproven: UnprovenCheck[] = []
+    const ownAskDenied = await grantAliasFindings(wildAsk.value, ownAskDeniedRun, ["work", "personal"], false, unproven)
+    assert.equal(isOk(ownAskDenied), true, JSON.stringify(ownAskDenied))
+    assert.ok(ownAskDenied.some((finding) => finding.id === "T1.grant-alias" && finding.level === "warning" && /denied this ask|without an approved syntheticProviderFixture ask/.test(finding.message)), JSON.stringify(ownAskDenied))
+    assert.ok(unproven.some((entry) => entry.id === "T1.grant-alias" && /own|ask/.test(entry.reason)))
+    const withFixture = await grantAliasFindings(wildAsk.value, ownAskDeniedRun, ["work", "personal"], true, [])
+    assert.equal(isOk(withFixture), false, JSON.stringify(withFixture))
+
+    // Exact non-ask operation wins over the wildcard ask row.
+    const mixedRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    mixedRaw.sources = [{ ...mixedRaw.sources[0]!, operations: ["sensitive_read", "safe_read"] }]
+    mixedRaw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
+    mixedRaw.methods["mcp:safe_read"] = { class: "read", accounts: "optional", operations: ["safe_read"] }
+    const mixed = checkManifest(mixedRaw)
+    assert.equal(mixed.ok, true, mixed.ok ? "" : mixed.problems.join("\n"))
+    if (!mixed.ok) return
+    const checkedActions: string[] = []
+    const mixedRun = fenceRun({ onAssert: (action) => checkedActions.push(action) })
+    const mixedUnproven: UnprovenCheck[] = []
+    assert.deepEqual(await grantAliasFindings(mixed.value, mixedRun, ["work", "personal"], false, mixedUnproven), [])
+    assert.equal(checkedActions[0]?.endsWith("_safe_read"), true, `expected safe_read first, got ${checkedActions[0]}`)
+    assert.deepEqual(mixedUnproven, [])
   })
 
   test("grantAliasFindings checks metered source ops for alias isolation under allow-by-default", async () => {
@@ -271,13 +329,15 @@ describe("unproven CLI probes versus hard errors", () => {
     const checked = checkManifest(baseRaw.capabilities)
     assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
     if (!checked.ok) return
-    const ownAllowedRun = {
-      ...stubRun({}),
-      async assert(input: { action: string }) {
-        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
-      },
-    } as unknown as HostRun
+    const ownAllowedRun = fenceRun()
     assert.deepEqual(await grantAliasFindings(checked.value, ownAllowedRun, ["work", "personal"], false, []), [])
+
+    // A metered source operation whose own assert asks is unproven without a fixture, not a false error.
+    const meteredAskDeniedRun = fenceRun({ message: "denied this ask" })
+    const meteredUnproven: UnprovenCheck[] = []
+    const meteredWarnings = await grantAliasFindings(checked.value, meteredAskDeniedRun, ["work", "personal"], false, meteredUnproven)
+    assert.equal(isOk(meteredWarnings), true, JSON.stringify(meteredWarnings))
+    assert.ok(meteredUnproven.some((entry) => entry.id === "T1.grant-alias"))
 
     // Cross-alias leak on the metered source op must still be an error.
     const leakedRun = {
@@ -289,5 +349,253 @@ describe("unproven CLI probes versus hard errors", () => {
     const leaked = await grantAliasFindings(checked.value, leakedRun, ["work", "personal"], false, [])
     assert.equal(isOk(leaked), false)
     assert.ok(leaked.some((f) => f.id === "T1.grant-alias" && f.level === "error"))
+  })
+
+  test("grantAliasFindings covers every non-ask candidate and every alias as grant holder and every other alias as denied", async () => {
+    const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+    const raw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    raw.sources = [{ ...raw.sources[0]!, operations: ["safe_read", "other_read"] }]
+    raw.methods["events_list"] = { ...raw.methods["events_list"]!, operations: ["fixture.messages.list", "fixture.users.get", "safe_read", "other_read"] }
+    raw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
+    raw.methods["mcp:safe_read"] = { class: "read", accounts: "optional", operations: ["safe_read"] }
+    raw.methods["mcp:other_read"] = { class: "read", accounts: "optional", operations: ["other_read"] }
+    const checked = checkManifest(raw)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+    if (!checked.ok) return
+    const aliases = ["work", "personal", "third"]
+    const actions: string[] = []
+    const run = fenceRun({ onAssert: (action) => actions.push(action) })
+    const evidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    assert.deepEqual(await grantAliasFindings(checked.value, run, aliases, false, [], evidence), [])
+    const own = evidence.entries.filter((entry) => entry.probe.startsWith("own:"))
+    const cross = evidence.entries.filter((entry) => entry.probe.startsWith("cross:"))
+    assert.equal(own.length, 6, "two operations times three grant holders")
+    assert.equal(cross.length, 12, "each holder denies the other two aliases for both operations")
+    assert.ok(own.every((entry) => entry.status === "measured"))
+    assert.ok(cross.every((entry) => entry.status === "measured"))
+    assert.equal(actions.some((action) => action.includes("-third_other_read")), true, "third alias was covered as a target and holder")
+  })
+
+  test("replayFindings fails a replay that records a second effect even with an identical answer", async () => {
+    const effects: Array<{ readonly operation: string; readonly account: string; readonly target: string }> = []
+    const requests: unknown[] = []
+    const run = stubRun({
+      synthetic: { effects, requests, mcpCalls: [], stateSnapshot: () => "{}" } as unknown as HostRun["synthetic"],
+      invokeTool: async (action) => {
+        if (action === "fixture.plan_send") return { ok: true, output: { planId: "plan_1", method: "send_message" } }
+        if (action === "fixture.send_message") {
+          effects.push({ operation: "message.send", account: "work", target: "C1" })
+          return { ok: true, output: { seq: 1 } }
+        }
+        return { ok: false, code: "UNAVAILABLE", message: "not used" }
+      },
+      call: async () => ({ ok: false, code: "UNAVAILABLE", message: "not used" }),
+    })
+    const evidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    const findings = await replayFindings(MANIFEST, run, {}, ["work", "personal"], true, [], evidence)
+    assert.ok(findings.some((finding) => finding.id === "T1.replay-safe" && /recorded 1 new provider effect\(s\), 0 request\(s\)/.test(finding.message)), findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    const replay = evidence.entries.find((entry) => entry.check === "T1.replay-safe" && entry.probe === "replay")
+    assert.equal(replay?.status, "failed")
+    assert.equal(replay?.observed?.effects, 1, "the replay probe measures only the second invocation's effects")
+  })
+
+  test("askEffectFindings fails promptless approved and tool-denied probes and provider work after denial", async () => {
+    const promptless = await askEffectFindings(
+      MANIFEST,
+      stubRun({
+        call: async () => ({ ok: true, output: { secret: "read" } }),
+        invokeTool: async () => ({ ok: false, code: "PERMISSION_DENIED", message: "denied" }),
+        synthetic: { effects: [], requests: [], mcpCalls: [], stateSnapshot: () => "{}" } as unknown as HostRun["synthetic"],
+      }),
+      { peek: {} },
+      ["work"],
+      { hasFixture: false },
+    )
+    assert.ok(promptless.findings.some((finding) => finding.id === "T1.ask-effects" && /did not prompt the fake person \(approved\)/.test(finding.message)), JSON.stringify(promptless.findings))
+    assert.ok(promptless.findings.some((finding) => finding.id === "T1.ask-effects" && /did not prompt the fake person \(denied\) before refusing/.test(finding.message)), JSON.stringify(promptless.findings))
+
+    const state = { changed: false }
+    const effects: unknown[] = []
+    const requests: unknown[] = []
+    const prompts: Array<{ action: string; resources: readonly string[]; decision: "approve" | "deny"; probe: "normal" | "approval" | "refusal" | "repeat" | "uncertain" }> = []
+    const run = stubRun({
+      promptedAsks: prompts,
+      synthetic: {
+        effects,
+        requests,
+        mcpCalls: [],
+        stateSnapshot: () => JSON.stringify(state),
+      } as unknown as HostRun["synthetic"],
+      call: async (_method, _input, options) => {
+        const probe = options?.askProbe ?? "normal"
+        if (probe === "approval") {
+          prompts.push({ action: "fixture.peek", resources: ["*"], decision: "approve", probe: "approval" })
+          return { ok: true, output: { secret: "read" } }
+        }
+        prompts.push({ action: "fixture.peek", resources: ["*"], decision: "deny", probe: "refusal" })
+        return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+      invokeTool: async (_action, _input, options) => {
+        prompts.push({ action: "fixture.peek", resources: ["*"], decision: "deny", probe: options?.askProbe ?? "normal" })
+        effects.push({ operation: "peek", account: "work", target: "secret" })
+        requests.push({ url: "https://fixture.example/peek" })
+        state.changed = true
+        return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    })
+    const working = await askEffectFindings(MANIFEST, run, { peek: {} }, ["work"], { hasFixture: false })
+    assert.ok(working.findings.some((finding) => finding.id === "T1.ask-effects" && /ran provider work or changed state after its Code Mode ask was denied/.test(finding.message)), JSON.stringify(working.findings))
+    assert.equal(working.findings.some((finding) => /did not prompt/.test(finding.message)), false, "real prompts are accepted")
+  })
+
+  test("synthetic account probes require input, bind the requested alias, reject another alias and require account-bearing output", async () => {
+    const fixtureFor = (inputs: Record<string, Readonly<Record<string, unknown>>>) => syntheticProviderFixture({ plugin: "fixture", accounts: [{ alias: "work", credential: "synthetic-work" }, { alias: "personal", credential: "synthetic-personal" }], state: {}, inputs })
+    const synthetic = { effects: [], requests: [], mcpCalls: [], stateSnapshot: () => "{}", resetState: async () => {}, clearUncertain: () => {}, armUncertain: () => {} } as unknown as HostRun["synthetic"]
+    const echoRun = stubRun({
+      synthetic,
+      call: async (method, input) => {
+        if (method !== "probe") return { ok: false, code: "UNAVAILABLE", message: "not used" }
+        return { ok: true, output: { account: (input as { readonly account?: string }).account } }
+      },
+    })
+    const accountErrors = async (manifest: typeof MANIFEST, run: HostRun, fixture: ReturnType<typeof syntheticProviderFixture>) => {
+      const found = await syntheticEffectFindings(manifest, run, fixture, ["work", "personal"])
+      return found.findings.filter((finding) => finding.id === "T1.accounts")
+    }
+    const missing = await accountErrors(MANIFEST, echoRun, fixtureFor({}))
+    assert.ok(missing.length >= 1 && missing.every((finding) => /supplies no inputs\.probe/.test(finding.message)), JSON.stringify(missing))
+    const bound = await accountErrors(MANIFEST, echoRun, fixtureFor({ probe: {} }))
+    assert.deepEqual(bound, [])
+    const wrong = await accountErrors(MANIFEST, echoRun, fixtureFor({ probe: { account: "personal" } }))
+    assert.ok(wrong.some((finding) => /does not match the requested alias/.test(finding.message)), JSON.stringify(wrong))
+    const accountless = await accountErrors(MANIFEST, stubRun({ synthetic, call: async () => ({ ok: true, output: { ok: true } }) }), fixtureFor({ probe: {} }))
+    assert.ok(accountless.some((finding) => /without.*its own alias/.test(finding.message)), JSON.stringify(accountless))
+
+    const evidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    await syntheticEffectFindings(MANIFEST, echoRun, fixtureFor({}), ["work", "personal"], evidence)
+    const sendNotRun = evidence.entries.filter((entry) => entry.path === "capabilities.methods.send_message" && entry.status === "not-run").map((entry) => entry.probe)
+    for (const probe of ["rpc-deny-rule", "rpc-ask-refusal", "approved", "replay", "uncertain", "uncertain-replay"]) {
+      assert.ok(sendNotRun.includes(probe), `suppressed send_message probe ${probe} stays visible as not-run: ${sendNotRun.join(", ")}`)
+    }
+    const planNotRun = evidence.entries.filter((entry) => entry.path === "capabilities.methods.plan_send" && entry.status === "not-run").map((entry) => entry.probe)
+    assert.ok(planNotRun.includes("plan:initial"), `suppressed plan probe stays visible as not-run: ${planNotRun.join(", ")}`)
+  })
+
+  test("missing plans and ask inputs enumerate every blocked probe individually as not-run", async () => {
+    const missingPlanRun = stubRun({
+      invokeTool: async (action) => (action.startsWith("fixture.plan_") ? { ok: true, output: { method: "send_message" } } : { ok: false, code: "UNAVAILABLE", message: "not used" }),
+      call: async (method) => (method.startsWith("plan_") ? { ok: true, output: { method: "send_message" } } : { ok: false, code: "UNAVAILABLE", message: "not used" }),
+    })
+    const replayEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    await replayFindings(MANIFEST, missingPlanRun, {}, ["work", "personal"], true, [], replayEvidence)
+    const replayBlocked = replayEvidence.entries
+      .filter((entry) => entry.check === "T1.replay-safe" && entry.path === "capabilities.methods.send_message" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(replayBlocked, ["commit", "replay"], JSON.stringify(replayBlocked))
+
+    const rpcEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    await rpcFindings(MANIFEST, missingPlanRun, {}, ["work", "personal"], true, [], rpcEvidence)
+    const rpcBlocked = rpcEvidence.entries
+      .filter((entry) => entry.check === "T1.rpc-confirmation" && entry.path === "capabilities.methods.send_message" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(rpcBlocked, ["rpc-ask-refusal", "rpc-deny-rule"], JSON.stringify(rpcBlocked))
+
+    const directRun = stubRun({
+      invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "positive unavailable" }),
+      call: async () => ({ ok: false, code: "UNAVAILABLE", message: "not used" }),
+    })
+    const directEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    const directManifest = (() => {
+      const raw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+      const cap = structuredClone(raw.capabilities) as { methods: Record<string, Record<string, unknown>> }
+      cap.methods["direct_write"] = { class: "write", effect: "ask", accounts: "optional", description: "Direct write.", input: { type: "object", properties: {}, additionalProperties: false } }
+      const parsed = checkManifest(cap)
+      assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.problems.join("\n"))
+      return parsed.ok ? parsed.value : (() => { throw new Error("unreachable") })()
+    })()
+    await rpcFindings(directManifest, directRun, {}, ["work"], true, [], directEvidence)
+    const directBlocked = directEvidence.entries
+      .filter((entry) => entry.check === "T1.rpc-confirmation" && entry.path === "capabilities.methods.direct_write" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(directBlocked, ["rpc-ask-refusal", "rpc-deny-rule"], JSON.stringify(directBlocked))
+
+    const askEvidence = new EvidenceCollector({ directory: fixturePluginDirectory })
+    await askEffectFindings(MANIFEST, stubRun({}), {}, ["work"], { hasFixture: true, evidence: askEvidence })
+    const askBlocked = askEvidence.entries
+      .filter((entry) => entry.check === "T1.ask-effects" && entry.path === "capabilities.methods.peek" && entry.status === "not-run")
+      .map((entry) => entry.probe)
+      .sort()
+    assert.deepEqual(askBlocked, ["rpc-approved", "rpc-denied", "tool-denied"], JSON.stringify(askBlocked))
+    assert.ok(askEvidence.entries.filter((entry) => entry.check === "T1.ask-effects" && entry.path === "capabilities.methods.peek" && entry.status === "not-run").every((entry) => entry.cause === "missing-input"))
+  })
+
+  test("structured failure codes are propagated from answers instead of inferred from misleading provider prose", async () => {
+    const raw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+    const cap = structuredClone(raw.capabilities) as { methods: Record<string, Record<string, unknown>> }
+    cap.methods["direct_send"] = { class: "send", effect: "ask", accounts: "optional", description: "Direct send.", input: { type: "object", properties: {}, additionalProperties: false } }
+    const parsed = checkManifest(cap)
+    assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.problems.join("\n"))
+    const manifest = parsed.ok ? parsed.value : (() => { throw new Error("unreachable") })()
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [{ alias: "work", credential: "synthetic-work" }],
+      state: { messages: [] },
+      inputs: { plan_send: {}, direct_send: {} },
+      expectedEffects: {
+        send_message: { operation: "message.send", account: "work", target: "C1", state: { path: ["messages"], identity: { channel: "C1" }, after: { account: "work", channel: "C1" } } },
+        direct_send: { operation: "message.send", account: "work", target: "C1", state: { path: ["messages"], identity: { channel: "C1" }, after: { account: "work", channel: "C1" } } },
+      },
+    })
+    const synthetic = { effects: [], requests: [], mcpCalls: [], stateSnapshot: () => "{}", resetState: async () => {}, clearUncertain: () => {}, armUncertain: () => {} } as unknown as HostRun["synthetic"]
+    const run = stubRun({
+      synthetic,
+      invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "provider answered PERMISSION_DENIED after UNAVAILABLE" }),
+      call: async (_method, _input, options) =>
+        options?.askProbe === "approval"
+          ? { ok: false, code: "UNAVAILABLE", message: "provider answered PERMISSION_DENIED after UNAVAILABLE" }
+          : { ok: false, code: "PERMISSION_DENIED", message: "denied" },
+    })
+    const evidence = new EvidenceCollector({ fixture })
+    await syntheticEffectFindings(manifest, run, fixture, ["work"], evidence)
+    const plan = evidence.entries.find((entry) => entry.check === "T1.effect-plan" && entry.path === "capabilities.methods.plan_send" && entry.probe === "plan:initial")
+    assert.equal(plan?.status, "failed")
+    assert.equal(plan?.failureCode, "UNAVAILABLE", "measuredPlan propagates planned.code, not a code named in provider prose")
+    const direct = evidence.entries.find((entry) => entry.check === "T1.effect-approved" && entry.path === "capabilities.methods.direct_send" && entry.probe === "approved")
+    assert.equal(direct?.status, "failed")
+    assert.equal(direct?.failureCode, "UNAVAILABLE", "direct approval propagates approved.code, not a code named in provider prose")
+  })
+
+  test("accountFindings reports failed cursor issuance with accurate status and cause instead of measured", async () => {
+    const run = stubRun({
+      call: async (method, input) => {
+        const rec = input as { account?: string }
+        if (method !== "events_list") return { ok: false, code: "PERMISSION_DENIED", message: "not used" }
+        if (rec.account === undefined) return { ok: false, code: "ACCOUNT_REQUIRED", message: "account required" }
+        if (rec.account === "nobodyhere") return { ok: false, code: "ACCOUNT_UNKNOWN", message: "unknown" }
+        if (rec.account === "work") return { ok: false, code: "UNAVAILABLE", message: "cursor read unavailable" }
+        return { ok: true, output: { account: "personal", cursor: "tok_personal", items: [] } }
+      },
+    })
+    const cursor = { method: "events_list", account: "work", other: "personal" }
+    const noFixture = new EvidenceCollector({ directory: fixturePluginDirectory })
+    const unproven: UnprovenCheck[] = []
+    const warnings = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", cursor, false, unproven, noFixture)
+    assert.equal(isOk(warnings), true, JSON.stringify(warnings))
+    const issue = noFixture.entries.find((entry) => entry.probe === "cursor-issue:work")
+    assert.equal(issue?.status, "unproven")
+    assert.equal(issue?.cause, "unproven-code")
+    assert.equal(issue?.failureCode, "UNAVAILABLE")
+    assert.ok(unproven.some((entry) => entry.probe === "cursor-issue:work" && entry.cause === "unproven-code"))
+
+    const withFixture = new EvidenceCollector({ directory: fixturePluginDirectory })
+    const errors = await accountFindings(MANIFEST, run, ["work", "personal"], {}, "events_list", cursor, true, [], withFixture)
+    assert.equal(isOk(errors), false, JSON.stringify(errors))
+    const failed = withFixture.entries.find((entry) => entry.probe === "cursor-issue:work")
+    assert.equal(failed?.status, "failed")
+    assert.equal(failed?.failureCode, "UNAVAILABLE")
+    assert.ok(errors.some((finding) => finding.id === "T1.accounts" && /read failed/.test(finding.message)))
   })
 })

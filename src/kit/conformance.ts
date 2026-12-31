@@ -5,6 +5,7 @@
  * not publish `runConformance`, `t0` and `t1` is one clear error rather than a missing gate. The kit never re-implements
  * a check and never imports a check's internals.
  */
+import type { EvidenceOptions } from "../internal/conformance/report.ts"
 import { KitError, type CommandContext, type ConformanceRunner } from "./types.ts"
 import { printFinding } from "./output.ts"
 
@@ -29,13 +30,14 @@ export async function loadConformance(importModule: () => Promise<unknown> = () 
 /** `plugin-kit conformance`: run every check the conformance module has, and print its report. */
 export async function runConformance(
   context: CommandContext,
-  options: { readonly hosts?: string[] | undefined; readonly entry?: string | undefined; readonly record?: boolean | undefined } = {},
+  options: { readonly hosts?: string[] | undefined; readonly entry?: string | undefined; readonly record?: boolean | undefined; readonly evidence?: EvidenceOptions | undefined } = {},
 ): Promise<number> {
   const runner = await context.conformance()
   const report = await runner.runConformance(context.dir, {
     ...(options.hosts === undefined || options.hosts.length === 0 ? {} : { hosts: options.hosts }),
     ...(options.entry === undefined ? {} : { entry: options.entry }),
     ...(options.record === true ? { record: true } : {}),
+    ...(options.evidence === undefined ? {} : { evidence: options.evidence }),
   })
   if (context.json) {
     context.io.stdout(`${JSON.stringify(report, null, 2)}\n`)

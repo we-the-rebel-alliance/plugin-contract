@@ -21,7 +21,7 @@
  */
 import { realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
-import { hostInRange, readInstalledManifest } from "./manifest.ts"
+import { hostInRange, readInstalledManifest, type Manifest } from "./manifest.ts"
 import { createHost } from "./internal/host/index.ts"
 import { syntheticFixtureSpec, type SyntheticProviderFixture } from "./internal/synthetic.ts"
 import { accountFindings } from "./internal/conformance/accounts.ts"
@@ -31,7 +31,8 @@ import { readFixture } from "./internal/conformance/fixture.ts"
 import { grantFindings, rpcConfirmationFindings } from "./internal/conformance/grants.ts"
 import { hostFindings, inspectHost, SUPPORTED_HOST, UNSUPPORTED_HOST } from "./internal/conformance/host.ts"
 import { detectLazyDistEntry, lazyStubFindings } from "./internal/conformance/lazy.ts"
-import { error, isOk, recordUnproven, warning, type ConformanceReport, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
+import { error, isOk, recordUnproven, warning, type ConformanceReport, type EvidenceOptions, type Finding, type UnprovenCheck } from "./internal/conformance/report.ts"
+import { ARCHIVE_DIGEST_PATTERN, EvidenceCollector, recordUnprovenEvidence } from "./internal/conformance/evidence.ts"
 import { staticFindings } from "./internal/conformance/static.ts"
 import { busFindings, ownerConsistencyFindings, statusFindings } from "./internal/conformance/status.ts"
 import { captureEventCursors, replayEventCursors, type CapturedEventCursor } from "./internal/conformance/synthetic-checks.ts"
@@ -39,7 +40,18 @@ import { refusalFindings } from "./internal/conformance/shortfalls.ts"
 import { resourceTokenFindings, serviceDeclarationFindings } from "./internal/conformance/tokens.ts"
 import { detailFindings, eventsFindings, missingServiceFindings, probeFindings, snapshotFindings, suggestFindings } from "./internal/events-conformance.ts"
 
-export type { ConformanceReport, Finding, UnprovenCheck } from "./internal/conformance/report.ts"
+export type {
+  ConformanceReport,
+  EvidenceCause,
+  EvidenceCounts,
+  EvidenceExpectedEffect,
+  EvidenceFixture,
+  EvidenceOptions,
+  EvidenceStatus,
+  Finding,
+  ProbeEvidence,
+  UnprovenCheck,
+} from "./internal/conformance/report.ts"
 export { renderGeneratedDocs } from "./internal/conformance/docs.ts"
 export {
   isTrustedSyntheticFixture,
@@ -84,6 +96,11 @@ export interface ConformanceOptions {
    * this and never imports a fixture path; a provider-dependent plugin without it fails T1 clearly.
    */
   readonly fixture?: SyntheticProviderFixture | undefined
+  /**
+   * Optional release metadata copied onto every per-probe evidence record: the packed archive digest (`sha256:...`)
+   * and the CI run identifier or URL.
+   */
+  readonly evidence?: EvidenceOptions | undefined
 }
 
 /**
@@ -192,6 +209,32 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   const unproven: UnprovenCheck[] = []
   const checks = new Set<string>()
   const record = options.record === true
+  const archiveDigestValid = options.evidence?.archiveDigest !== undefined && ARCHIVE_DIGEST_PATTERN.test(options.evidence.archiveDigest)
+  if (options.evidence?.archiveDigest !== undefined && !archiveDigestValid) {
+    findings.push(
+      error("evidence.archiveDigest", `archiveDigest ${JSON.stringify(options.evidence.archiveDigest)} is not sha256: followed by 64 lowercase hex digits`, {
+        path: "conformance",
+        fix: 'Pass evidence: { archiveDigest: "sha256:<64 hex>" } for the packed plugin archive.',
+      }),
+    )
+  }
+  const ciRunValid = options.evidence?.ciRun !== undefined && options.evidence.ciRun.trim() !== "" && !/[\x00-\x1f\x7f]/.test(options.evidence.ciRun)
+  if (options.evidence?.ciRun !== undefined && !ciRunValid) {
+    findings.push(
+      error("evidence.ciRun", "ciRun must be a non-empty CI run identifier or URL without control characters", {
+        path: "conformance",
+        fix: 'Pass evidence: { ciRun: "<run id or URL>" } for this CI run.',
+      }),
+    )
+  }
+  const evidence = new EvidenceCollector({
+    fixture: options.fixture,
+    directory,
+    options: {
+      ...(archiveDigestValid ? { archiveDigest: options.evidence?.archiveDigest } : {}),
+      ...(ciRunValid ? { ciRun: options.evidence?.ciRun } : {}),
+    },
+  })
 
   findings.push(...declarationFindings(installed.value))
   findings.push(...optionsFindings(manifest))
@@ -200,8 +243,11 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   const fixture = read.fixture
   if (read.problem !== undefined) {
     findings.push(error("fixture.read", read.problem, { path: "fixtures/conformance.json", fix: "Fix the JSON, then run conformance again." }))
+    evidence.record({ check: "fixture.read", path: "fixtures/conformance.json", probe: "read", status: "failed", cause: "fixture-invalid", reason: read.problem })
   } else if (fixture?.plugin !== undefined && fixture.plugin !== packageName) {
-    findings.push(error("fixture.plugin", `the fixture was recorded for ${fixture.plugin}, not ${packageName}`, { path: "fixtures/conformance.json" }))
+    const mismatch = `the fixture was recorded for ${fixture.plugin}, not ${packageName}`
+    findings.push(error("fixture.plugin", mismatch, { path: "fixtures/conformance.json" }))
+    evidence.record({ check: "fixture.plugin", path: "fixtures/conformance.json", probe: "plugin", status: "failed", cause: "fixture-invalid", reason: mismatch })
   }
   const aliases = fixture?.accounts?.aliases ?? []
   const account = aliases[0] ?? "default"
@@ -281,6 +327,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
   let namespace: string | undefined
   if (entryProblem !== undefined) {
     findings.push(entryProblem)
+    evidence.record({ check: "T1.entry", path: entryProblem.path ?? "conformance", probe: "entry", status: "failed", cause: "failed-check", reason: entryProblem.message })
   } else {
     const effectiveEntry = options.entry ?? detectLazyDistEntry(directory)
     if (effectiveEntry !== undefined && resolve(directory, effectiveEntry) !== resolve(directory, "dist", "index.js")) {
@@ -288,18 +335,22 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
       checks.add("T1.lazy-stub")
     }
     if (hosts.length === 0) {
-      findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: "Pass hosts: [\"2.6.7\"], or run plugin-kit hosts." }))
+      const unchecked = "no host was run, so the doors, permissions and LD-5 were not proven"
+      findings.push(warning("T1.unchecked", unchecked, { fix: "Pass hosts: [\"2.6.7\"], or run plugin-kit hosts." }))
+      evidence.record({ check: "T1.unchecked", path: "capabilities", probe: "host", status: "not-run", cause: "no-host", reason: unchecked })
     }
     const identityRefused = findings.some((finding) => finding.level === "error" && finding.id === "sources.service")
-    const cursorEligible =
-      !identityRefused &&
-      manifest.sources.some(
-        (source) =>
-          source.kind === "events" &&
-          !source.method.startsWith("mcp:") &&
-          manifest.methods[source.method] !== undefined &&
-          manifest.methods[source.method]?.effect !== "deny",
-      )
+    if (identityRefused) {
+      evidence.record({ check: "T1.host", path: "capabilities", probe: "not-reached", status: "not-run", cause: "check-not-reached", reason: "an earlier identity proof error stopped before the host run" })
+    }
+    const cursorSources = manifest.sources.filter(
+      (source): source is Extract<Manifest["sources"][number], { kind: "events" }> =>
+        source.kind === "events" &&
+        !source.method.startsWith("mcp:") &&
+        manifest.methods[source.method] !== undefined &&
+        manifest.methods[source.method]?.effect !== "deny",
+    )
+    const cursorEligible = !identityRefused && cursorSources.length > 0
     let cursorChecked = false
     if (!identityRefused) {
       for (const host of hosts) {
@@ -320,6 +371,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
           ...(fixture?.principals === undefined ? {} : { principals: fixture.principals }),
           ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
           ...(effectiveEntry === undefined ? {} : { entry: effectiveEntry }),
+          evidence,
           beforeClose: async (run, runFindings) => {
             if (
               cursorChecked ||
@@ -336,6 +388,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
             capturedCursors = await captureEventCursors(manifest, run, hostInputs, hostAliases, {
               hasFixture: options.fixture !== undefined,
               unproven,
+              evidence,
             })
           },
         })
@@ -365,7 +418,7 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
                   ...(options.fixture === undefined ? {} : { fixture: options.fixture }),
                   options: hostPluginOptions,
                 }),
-              { hasFixture: options.fixture !== undefined, unproven },
+              { hasFixture: options.fixture !== undefined, unproven, evidence },
             )
             findings.push(...replay.findings)
           }
@@ -381,9 +434,26 @@ export async function runConformance(pluginDir: string, options: ConformanceOpti
         )
       }
     }
+    if (cursorSources.length > 0 && !cursorChecked) {
+      const cause = identityRefused ? "check-not-reached" as const : hosts.length === 0 ? "no-host" as const : "check-not-reached" as const
+      const reason = identityRefused
+        ? "an earlier identity proof error stopped before the host run, so cursor persistence was not checked"
+        : hosts.length === 0
+          ? "no host was run, so cursor persistence was not checked"
+          : "an earlier host or check failure prevented cursor persistence from running"
+      for (const source of cursorSources) {
+        for (const probe of [`capture:${source.id}`, `replay:${source.id}`]) {
+          evidence.record({ check: "T1.cursor-persistence", path: `capabilities.sources.${source.id}`, probe, status: "not-run", cause, reason })
+        }
+      }
+    }
   }
   const recordedNamespace = namespace ?? fixture?.namespace
   findings.unshift(...staticFindings(directory, manifest, { ...(recordedNamespace === undefined ? {} : { namespace: recordedNamespace }), record }))
+  const missingUnproven = unproven.filter(
+    (entry) => !evidence.entries.some((recorded) => recorded.check === entry.id && (entry.path === undefined || recorded.path === entry.path)),
+  )
+  recordUnprovenEvidence(evidence, missingUnproven, options.fixture !== undefined)
 
-  return { ok: isOk(findings), unproven, findings, ...(checks.size === 0 ? {} : { checks: [...checks] }) }
+  return { ok: isOk(findings), unproven, findings, evidence: evidence.entries, ...(checks.size === 0 ? {} : { checks: [...checks] }) }
 }
