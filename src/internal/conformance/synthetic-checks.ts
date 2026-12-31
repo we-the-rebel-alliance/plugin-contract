@@ -1802,6 +1802,7 @@ export interface ExpectedCursorPage {
   readonly source: string
   readonly account: string
   readonly owner: string
+  readonly ownerId: string
   readonly events: string
   readonly ids: readonly string[]
   readonly more: boolean
@@ -1826,6 +1827,7 @@ interface CursorPageParts {
   readonly source: string
   readonly account: string
   readonly owner: string
+  readonly ownerId: string
   readonly events: string
   readonly ids: readonly string[]
   readonly more: boolean
@@ -1849,6 +1851,8 @@ function cursorPageParts(value: unknown, expected: CursorPageExpectations = {}):
   if (expected.account !== undefined && account !== expected.account) return { ok: false, reason: `the page account ${JSON.stringify(account)} does not match the requested account ${JSON.stringify(expected.account)}` }
   const ownerIssue = ownerProblems(owner, "the page's owner")
   if (ownerIssue.length > 0) return { ok: false, reason: ownerIssue.join("; ") }
+  const ownerId = (owner as Record<string, unknown>)["id"]
+  if (typeof ownerId !== "string" || ownerId === "") return { ok: false, reason: "the page owner has no id" }
   const scopeValue = value["scope"]
   let scope: string | undefined
   if (scopeValue !== undefined) {
@@ -1859,6 +1863,8 @@ function cursorPageParts(value: unknown, expected: CursorPageExpectations = {}):
   if (expected.scope !== undefined) {
     if (scopeValue === undefined) return { ok: false, reason: "the page has no scope matching the requested scope" }
     if (scope !== canonicalJson(expected.scope)) return { ok: false, reason: "the page scope does not match the requested scope" }
+  } else if (scopeValue !== undefined) {
+    return { ok: false, reason: "the page has a scope but the request was unscoped" }
   }
   if (!Array.isArray(events)) return { ok: false, reason: "the page has no events array" }
   const ids: string[] = []
@@ -1870,16 +1876,16 @@ function cursorPageParts(value: unknown, expected: CursorPageExpectations = {}):
   if (typeof cursor !== "string" || cursor.length === 0) return { ok: false, reason: "the page has no durable cursor" }
   if (typeof more !== "boolean") return { ok: false, reason: "the page has no boolean more flag" }
   if (trust !== "untrusted") return { ok: false, reason: "the page is not marked trust: untrusted" }
-  return { ok: true, page: { source, account, owner: canonicalJson(owner), events: canonicalJson(events), ids, more, trust, scope } }
+  return { ok: true, page: { source, account, owner: canonicalJson(owner), ownerId, events: canonicalJson(events), ids, more, trust, scope } }
 }
 
 function expectedCursorPage(page: CursorPageParts): ExpectedCursorPage {
-  return { source: page.source, account: page.account, owner: page.owner, events: page.events, ids: [...page.ids], more: page.more, trust: page.trust, scope: page.scope }
+  return { source: page.source, account: page.account, owner: page.owner, ownerId: page.ownerId, events: page.events, ids: [...page.ids], more: page.more, trust: page.trust, scope: page.scope }
 }
 
 function cursorReplayProblem(entry: CapturedEventCursor, actual: CursorPageParts): string | undefined {
-  if (actual.source !== entry.expected.source || actual.account !== entry.expected.account || actual.owner !== entry.expected.owner || actual.trust !== entry.expected.trust || actual.more !== entry.expected.more || actual.scope !== entry.expected.scope) {
-    return "the fresh process returned different page metadata or scope than the requested continuation"
+  if (actual.source !== entry.expected.source || actual.account !== entry.expected.account || actual.owner !== entry.expected.owner || actual.ownerId !== entry.expected.ownerId || actual.trust !== entry.expected.trust || actual.more !== entry.expected.more || actual.scope !== entry.expected.scope) {
+    return "the fresh process returned different page metadata, owner or scope than the requested continuation"
   }
   if (actual.events !== entry.expected.events || canonicalJson(actual.ids) !== canonicalJson(entry.expected.ids)) {
     return `the fresh process returned events ${JSON.stringify(actual.ids)} instead of the expected continuation ${JSON.stringify(entry.expected.ids)}`
@@ -2049,10 +2055,13 @@ export async function captureEventCursors(
       const switchedScope = expectedValidation.page.scope !== initialValidation.page.scope
         ? `the continuation scope ${expectedValidation.page.scope ?? "absent"} does not match the initial page scope ${initialValidation.page.scope ?? "absent"}`
         : undefined
-      if (switchedSource !== undefined || switchedScope !== undefined) {
-        const message = `${source.id}: ${method} cursor continuation ${switchedSource ?? switchedScope}`
-        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Keep the requested source and scope on every continuation page; a cursor must never switch source or widen/narrow scope." }))
-        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation changed source or scope", [
+      const switchedOwner = expectedValidation.page.ownerId !== initialValidation.page.ownerId
+        ? `the continuation owner.id ${JSON.stringify(expectedValidation.page.ownerId)} disagrees with the initial page owner.id ${JSON.stringify(initialValidation.page.ownerId)}`
+        : undefined
+      if (switchedSource !== undefined || switchedScope !== undefined || switchedOwner !== undefined) {
+        const message = `${source.id}: ${method} cursor continuation ${switchedOwner ?? switchedSource ?? switchedScope}`
+        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Return the same scheme-qualified owner.id for the same account on every continuation page, and keep the requested source and scope; a cursor must never switch owner, source or scope." }))
+        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation changed owner, source or scope", [
           ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`],
         ])
         recordStepEvidence(options.evidence, findings, beforeFindings, {

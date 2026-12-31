@@ -1710,15 +1710,28 @@ describe("beta.9 conformance checks", () => {
         output: continuationPage("work", "cur_1", typeof payload["cursor"] === "string" ? [] : [{ external_id: "m-work" }], { scope: { channels: [typeof payload["cursor"] === "string" ? "C2" : "C1"] } }),
       }
     })
+    const scopedManifest = clone(manifest)
+    const scopedSource = scopedManifest.sources.find((source) => source.id === "fixture.messages")
+    assert.ok(scopedSource !== undefined)
+    if (scopedSource !== undefined) (scopedSource as { input?: Record<string, unknown> }).input = { ...(scopedSource.input ?? {}), scope: { channels: ["C1"] } }
     const switchedScope = await cursorPersistenceFindings(
-      manifest,
+      scopedManifest,
       switchedScopeRun,
       () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", [], { scope: { channels: ["C1"] } }) }))),
       {},
       ["work", "personal"],
       { hasFixture: true },
     )
-    assert.ok(switchedScope.findings.some((finding) => finding.id === "T1.cursor-persistence" && /continuation scope.*does not match the initial page scope/.test(finding.message)), JSON.stringify(switchedScope.findings))
+    assert.ok(switchedScope.findings.some((finding) => finding.id === "T1.cursor-persistence" && /scope does not match/.test(finding.message)), JSON.stringify(switchedScope.findings))
+    const unscopedWithScope = await cursorPersistenceFindings(
+      manifest,
+      stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", [{ external_id: "m-work" }], { scope: { channels: ["C1"] } }) })),
+      () => Promise.resolve(stubRpcRun(async () => ({ ok: true, output: continuationPage("work", "cur_1", []) }))),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.ok(unscopedWithScope.findings.some((finding) => finding.id === "T1.cursor-persistence" && /page has a scope but the request was unscoped/.test(finding.message)), JSON.stringify(unscopedWithScope.findings))
 
     // Bare CLI policy: a continuation UNAVAILABLE without a fixture stays an unproven warning, not a hard error.
     const unprovenContinuation: { id: string; reason: string; probe?: string }[] = []
@@ -1738,6 +1751,84 @@ describe("beta.9 conformance checks", () => {
     assert.equal(errors(continuationUnavailable.findings).length, 0, JSON.stringify(continuationUnavailable.findings))
     assert.ok(continuationUnavailable.findings.some((finding) => finding.id === "T1.cursor-persistence" && finding.level === "warning" && /continuation failed \(UNAVAILABLE/.test(finding.message)), JSON.stringify(continuationUnavailable.findings))
     assert.ok(unprovenContinuation.some((entry) => entry.id === "T1.cursor-persistence" && entry.probe === "capture:fixture.messages"))
+
+    // A substituted owner.id that stays consistent across both later reads is rejected against the initial page owner.id; the ordinary same-owner path still passes.
+    const workOwner = { id: "mailto:work@example.test", label: "Work" }
+    const otherOwner = { id: "mailto:someone-else@example.test", label: "Other" }
+    const substitutedFirst = stubRpcRun(async (_method, input) => {
+      const payload = input as Record<string, unknown>
+      const continuation = typeof payload["cursor"] === "string"
+      return {
+        ok: true,
+        output: {
+          source: "messages",
+          account: "work",
+          owner: continuation ? otherOwner : workOwner,
+          events: continuation ? [] : [{ external_id: "m-work" }],
+          cursor: "cur_1",
+          more: false,
+          trust: "untrusted",
+        },
+      }
+    })
+    const substitutedFresh = stubRpcRun(async () => ({
+      ok: true,
+      output: { source: "messages", account: "work", owner: otherOwner, events: [], cursor: "cur_1", more: false, trust: "untrusted" },
+    }))
+    const substitutedEvidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const substituted = await cursorPersistenceFindings(
+      manifest,
+      substitutedFirst,
+      () => Promise.resolve(substitutedFresh),
+      {},
+      ["work", "personal"],
+      { hasFixture: true, evidence: substitutedEvidence },
+    )
+    assert.ok(
+      substituted.findings.some(
+        (finding) =>
+          finding.id === "T1.cursor-persistence" &&
+          finding.level === "error" &&
+          /owner\.id.*mailto:someone-else@example\.test.*disagrees.*mailto:work@example\.test/.test(finding.message),
+      ),
+      JSON.stringify(substituted.findings),
+    )
+    const captureEvidence = substitutedEvidence.entries.find((entry) => entry.check === "T1.cursor-persistence" && entry.probe === "capture:fixture.messages")
+    assert.equal(captureEvidence?.status, "failed")
+    const replayEvidence = substitutedEvidence.entries.find((entry) => entry.check === "T1.cursor-persistence" && entry.probe === "replay:fixture.messages")
+    assert.equal(replayEvidence?.status, "not-run")
+    assert.equal(replayEvidence?.cause, "check-not-reached")
+
+    const sameOwnerFirst = stubRpcRun(async (_method, input) => {
+      const payload = input as Record<string, unknown>
+      const continuation = typeof payload["cursor"] === "string"
+      return {
+        ok: true,
+        output: {
+          source: "messages",
+          account: "work",
+          owner: workOwner,
+          events: continuation ? [] : [{ external_id: "m-work" }],
+          cursor: "cur_1",
+          more: false,
+          trust: "untrusted",
+        },
+      }
+    })
+    const sameOwnerFresh = stubRpcRun(async () => ({
+      ok: true,
+      output: { source: "messages", account: "work", owner: workOwner, events: [], cursor: "cur_1", more: false, trust: "untrusted" },
+    }))
+    const sameOwner = await cursorPersistenceFindings(
+      manifest,
+      sameOwnerFirst,
+      () => Promise.resolve(sameOwnerFresh),
+      {},
+      ["work", "personal"],
+      { hasFixture: true },
+    )
+    assert.deepEqual(sameOwner.findings, [])
+    assert.ok(sameOwner.checks.includes("T1.cursor-persistence"))
   })
 
   test("runConformance records cursor not-run evidence when an earlier host failure skips cursor checks", { skip: skipHost, timeout: 60_000 }, async () => {

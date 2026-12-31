@@ -18422,6 +18422,8 @@ function cursorPageParts(value, expected = {}) {
   if (expected.account !== void 0 && account !== expected.account) return { ok: false, reason: `the page account ${JSON.stringify(account)} does not match the requested account ${JSON.stringify(expected.account)}` };
   const ownerIssue = ownerProblems(owner, "the page's owner");
   if (ownerIssue.length > 0) return { ok: false, reason: ownerIssue.join("; ") };
+  const ownerId = owner["id"];
+  if (typeof ownerId !== "string" || ownerId === "") return { ok: false, reason: "the page owner has no id" };
   const scopeValue = value["scope"];
   let scope;
   if (scopeValue !== void 0) {
@@ -18432,6 +18434,8 @@ function cursorPageParts(value, expected = {}) {
   if (expected.scope !== void 0) {
     if (scopeValue === void 0) return { ok: false, reason: "the page has no scope matching the requested scope" };
     if (scope !== canonicalJson(expected.scope)) return { ok: false, reason: "the page scope does not match the requested scope" };
+  } else if (scopeValue !== void 0) {
+    return { ok: false, reason: "the page has a scope but the request was unscoped" };
   }
   if (!Array.isArray(events)) return { ok: false, reason: "the page has no events array" };
   const ids = [];
@@ -18443,14 +18447,14 @@ function cursorPageParts(value, expected = {}) {
   if (typeof cursor !== "string" || cursor.length === 0) return { ok: false, reason: "the page has no durable cursor" };
   if (typeof more !== "boolean") return { ok: false, reason: "the page has no boolean more flag" };
   if (trust !== "untrusted") return { ok: false, reason: "the page is not marked trust: untrusted" };
-  return { ok: true, page: { source, account, owner: canonicalJson(owner), events: canonicalJson(events), ids, more, trust, scope } };
+  return { ok: true, page: { source, account, owner: canonicalJson(owner), ownerId, events: canonicalJson(events), ids, more, trust, scope } };
 }
 function expectedCursorPage(page) {
-  return { source: page.source, account: page.account, owner: page.owner, events: page.events, ids: [...page.ids], more: page.more, trust: page.trust, scope: page.scope };
+  return { source: page.source, account: page.account, owner: page.owner, ownerId: page.ownerId, events: page.events, ids: [...page.ids], more: page.more, trust: page.trust, scope: page.scope };
 }
 function cursorReplayProblem(entry, actual) {
-  if (actual.source !== entry.expected.source || actual.account !== entry.expected.account || actual.owner !== entry.expected.owner || actual.trust !== entry.expected.trust || actual.more !== entry.expected.more || actual.scope !== entry.expected.scope) {
-    return "the fresh process returned different page metadata or scope than the requested continuation";
+  if (actual.source !== entry.expected.source || actual.account !== entry.expected.account || actual.owner !== entry.expected.owner || actual.ownerId !== entry.expected.ownerId || actual.trust !== entry.expected.trust || actual.more !== entry.expected.more || actual.scope !== entry.expected.scope) {
+    return "the fresh process returned different page metadata, owner or scope than the requested continuation";
   }
   if (actual.events !== entry.expected.events || canonicalJson(actual.ids) !== canonicalJson(entry.expected.ids)) {
     return `the fresh process returned events ${JSON.stringify(actual.ids)} instead of the expected continuation ${JSON.stringify(entry.expected.ids)}`;
@@ -18626,10 +18630,11 @@ async function captureEventCursors(manifest, first, inputs, aliases, options = {
       }
       const switchedSource = expectedValidation.page.source !== initialValidation.page.source ? `the continuation source ${JSON.stringify(expectedValidation.page.source)} does not match the initial page source ${JSON.stringify(initialValidation.page.source)}` : void 0;
       const switchedScope = expectedValidation.page.scope !== initialValidation.page.scope ? `the continuation scope ${expectedValidation.page.scope ?? "absent"} does not match the initial page scope ${initialValidation.page.scope ?? "absent"}` : void 0;
-      if (switchedSource !== void 0 || switchedScope !== void 0) {
-        const message = `${source.id}: ${method} cursor continuation ${switchedSource ?? switchedScope}`;
-        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Keep the requested source and scope on every continuation page; a cursor must never switch source or widen/narrow scope." }));
-        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation changed source or scope", [
+      const switchedOwner = expectedValidation.page.ownerId !== initialValidation.page.ownerId ? `the continuation owner.id ${JSON.stringify(expectedValidation.page.ownerId)} disagrees with the initial page owner.id ${JSON.stringify(initialValidation.page.ownerId)}` : void 0;
+      if (switchedSource !== void 0 || switchedScope !== void 0 || switchedOwner !== void 0) {
+        const message = `${source.id}: ${method} cursor continuation ${switchedOwner ?? switchedSource ?? switchedScope}`;
+        findings.push(error("T1.cursor-persistence", message, { path: `capabilities.methods.${method}`, fix: "Return the same scheme-qualified owner.id for the same account on every continuation page, and keep the requested source and scope; a cursor must never switch owner, source or scope." }));
+        recordNotRunEvidence(options.evidence, first.version, "check-not-reached", "the first-process continuation changed owner, source or scope", [
           ["T1.cursor-persistence", `capabilities.sources.${source.id}`, `replay:${source.id}`]
         ]);
         recordStepEvidence(options.evidence, findings, beforeFindings, {
