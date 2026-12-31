@@ -57,6 +57,8 @@ export interface CallEnvironment {
     readonly integration?: ResourceTokenIntegrationContext | undefined;
     /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
     readonly principal?: HostPrincipalSource | undefined;
+    /** Canonical JSON binding context for a direct write, folded into the durable record only as a digest. */
+    readonly bindingContext?: DirectBindingContext | undefined;
     /** Host tool list reader, when the host exposes one, for host-gated friction wording (#207). */
     readonly hostTools?: HostToolList | undefined;
     /** Consecutive eligible refusal count per `(session, method)` for second-error friction nudges (decision 0060). */
@@ -83,12 +85,28 @@ export declare function clearPlanSecrets(planSecrets: Map<string, {
     readonly timer?: ReturnType<typeof setTimeout> | undefined;
 }>): void;
 export type BusReader = () => Bus;
+/** What a plugin's direct binding context reader sees for one call. */
+export interface DirectBindingContextCall {
+    readonly method: string;
+    readonly input: Readonly<Record<string, unknown>>;
+    readonly account: string;
+    readonly consumer: string;
+    readonly sessionID: string;
+    readonly agent: string;
+    readonly messageID: string;
+    readonly door: Door;
+}
+/**
+ * Canonical JSON binding context for a direct write, either declared once or read per call from the plugin's own
+ * display/screen/control state. The contract folds only its digest into the journal and never stores the raw value.
+ */
+export type DirectBindingContext = Readonly<Record<string, unknown>> | ((call: DirectBindingContextCall) => Readonly<Record<string, unknown>> | undefined | Promise<Readonly<Record<string, unknown>> | undefined>);
 /** The handler table and account set, validated once at setup. */
 export declare function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry, telemetryWiring: import("./telemetry.js").TelemetryWiring | undefined, options: Readonly<Record<string, unknown>> | undefined, integration: ResourceTokenIntegrationContext | undefined, principal: HostPrincipalSource | undefined, hostTools: HostToolList | undefined, execution: ExecutionJournal, executionPackage: string, hostExecution?: HostExecutionProvider | undefined, authenticateInvocation?: CallEnvironment["authenticateInvocation"], localMachine?: boolean, planSecrets?: Map<string, {
     readonly value: unknown;
     readonly expiresAt: number;
     readonly timer?: ReturnType<typeof setTimeout> | undefined;
-}>, getAccounts?: CallEnvironment["getAccounts"]): CallEnvironment;
+}>, getAccounts?: CallEnvironment["getAccounts"], bindingContext?: CallEnvironment["bindingContext"]): CallEnvironment;
 /** The scope key a fresh ask shares with the permission evaluate hook, independent of Code Mode's rewritten source id. */
 export declare function freshAskScopeKey(sessionID: string, action: string, resources: readonly string[]): string;
 /** Hold one fresh-ask scope; concurrent calls sharing the key keep it active until every holder releases it. */

@@ -4,7 +4,7 @@
 export { createHostRegistration, register } from "./register/register.ts"
 export { createMcpActionAllowance } from "./register/mcp-guard.ts"
 export type { McpActionAllowance, McpActionAllowanceOptions, McpActionRoute, McpActionRouteInput, McpCallClassification, McpCallClassifier, McpGuardWiring } from "./register/mcp-guard.ts"
-export type { ExecutionWiring, HostCapability, HostInvocationMetadata, HostInvocationRequest, HostRegistration, RegisterContext, RegisterWiring, Registration } from "./register/register.ts"
+export type { DirectBindingContext, DirectBindingContextCall, ExecutionWiring, HostCapability, HostInvocationMetadata, HostInvocationRequest, HostRegistration, RegisterContext, RegisterWiring, Registration } from "./register/register.ts"
 export type { HostPrincipalSource } from "./register/invoke.ts"
 export type { AllowedBy, CallTrace, TelemetryFailClosed, TelemetryWiring } from "./register/telemetry.ts"
 export { assertHost, hostTestStatus, hostInRange, missingHostApis } from "./register/host.ts"

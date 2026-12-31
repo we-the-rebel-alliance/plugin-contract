@@ -9,6 +9,7 @@ import { connectorToken, resolveCredential, resourceToken, type AccountCredentia
 import type { Bus } from "../bus.ts"
 import { manifestHash, canonicalJson, type Manifest } from "../manifest.ts"
 import {
+  digestValue,
   effectsForMethod,
   type ExecutionBinding,
   type ExecutionClaim,
@@ -24,9 +25,12 @@ import { parseHostCostCeiling, type UsdMicros } from "../internal/execution/cost
 import { checkHostMeasurementAvailable, measureHostExecution } from "../internal/execution/measurement.ts"
 import type { ErrorCode } from "../internal/events.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
+import { bindingContextProblem } from "../internal/plain-json.ts"
+import { operationIdFieldBounds } from "../internal/operation-id.ts"
+import { privateEchoInOutput, writeOnlyInputValues } from "../internal/execution/write-only.ts"
 import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
-import { attachInputProblem, FRICTION_NUDGE_CODES, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
+import { attachInputProblem, DECLINED_NEXT_STEP, FRICTION_NUDGE_CODES, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
 import { methodEntries, type Door, type HandlerTable, type MethodCall, type MethodEntry } from "./handlers.ts"
 import type { CallTrace, RegisterTelemetry } from "./telemetry.ts"
 import { validate, validateCommitInput, validatePlanAnswer, validateWithDetails } from "./validate.ts"
@@ -115,6 +119,8 @@ export interface CallEnvironment {
   readonly integration?: ResourceTokenIntegrationContext | undefined
   /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
   readonly principal?: HostPrincipalSource | undefined
+  /** Canonical JSON binding context for a direct write, folded into the durable record only as a digest. */
+  readonly bindingContext?: DirectBindingContext | undefined
   /** Host tool list reader, when the host exposes one, for host-gated friction wording (#207). */
   readonly hostTools?: HostToolList | undefined
   /** Consecutive eligible refusal count per `(session, method)` for second-error friction nudges (decision 0060). */
@@ -220,6 +226,68 @@ function secretsContainMatch(value: unknown, secrets: readonly string[]): boolea
   return secrets.some((secret) => secret !== "" && text.includes(secret))
 }
 
+function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[]): boolean {
+  if (privateValues.length === 0 || value === null || value === undefined) return false
+  if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues))
+  if (plain(value)) {
+    return Object.entries(value).some(([key, held]) => {
+      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret)
+      return privateKey || containsWriteOnlyValue(held, privateValues)
+    })
+  }
+  if (typeof value === "string") {
+    return privateValues.some((secret) => {
+      if (typeof secret === "string") return secret !== "" && value.includes(secret)
+      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret))
+      return false
+    })
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value))
+  }
+  return false
+}
+
+const SAFE_LIBRARY_NEXT = new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT])
+const SAFE_PRIVATE_NEXT = "Use an authorised status lookup to confirm the outcome."
+
+function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unknown[], environment: CallEnvironment, entry: MethodEntry): unknown {
+  if (privateValues.length === 0) return error
+  const own = refusalOf(error)
+  if (own !== undefined) {
+    const unsafeWhat = containsWriteOnlyValue(own.what, privateValues)
+    const unsafeNext = !SAFE_LIBRARY_NEXT.has(own.next) && containsWriteOnlyValue(own.next, privateValues)
+    const unsafeAccount = own.account !== undefined && containsWriteOnlyValue(own.account, privateValues)
+    const unsafeShortfall = own.shortfall !== undefined && containsWriteOnlyValue(own.shortfall, privateValues)
+    if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error
+    return new RegisterError(
+      refusal(
+        own.code,
+        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own.what,
+        unsafeNext ? SAFE_PRIVATE_NEXT : own.next,
+        {
+          ...(unsafeAccount || own.account === undefined ? {} : { account: own.account }),
+          ...(unsafeShortfall || own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
+          ...(own.retryAfterSec === undefined ? {} : { retryAfterSec: own.retryAfterSec }),
+          ...(isNothingWritten(own) ? { nothingWritten: true } : {}),
+        },
+      ),
+    )
+  }
+  if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+  }
+  if (error instanceof Error) {
+    return containsWriteOnlyValue(error.message, privateValues)
+      ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+      : error
+  }
+  if (typeof error === "object" && error !== null && containsWriteOnlyValue(error, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+  }
+  return error
+}
+
 function previewFieldsWithoutContractWords(value: unknown): unknown {
   if (!plain(value)) return value
   const copy: Record<string, unknown> = {}
@@ -264,6 +332,26 @@ function replaceSecretsInValue(value: unknown, secrets: readonly string[], mark 
 
 export type BusReader = () => Bus
 
+/** What a plugin's direct binding context reader sees for one call. */
+export interface DirectBindingContextCall {
+  readonly method: string
+  readonly input: Readonly<Record<string, unknown>>
+  readonly account: string
+  readonly consumer: string
+  readonly sessionID: string
+  readonly agent: string
+  readonly messageID: string
+  readonly door: Door
+}
+
+/**
+ * Canonical JSON binding context for a direct write, either declared once or read per call from the plugin's own
+ * display/screen/control state. The contract folds only its digest into the journal and never stores the raw value.
+ */
+export type DirectBindingContext =
+  | Readonly<Record<string, unknown>>
+  | ((call: DirectBindingContextCall) => Readonly<Record<string, unknown>> | undefined | Promise<Readonly<Record<string, unknown>> | undefined>)
+
 /** The handler table and account set, validated once at setup. */
 export function prepare(
   manifest: Manifest,
@@ -284,6 +372,7 @@ export function prepare(
   localMachine = false,
   planSecrets: Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }> = new Map(),
   getAccounts?: CallEnvironment["getAccounts"],
+  bindingContext?: CallEnvironment["bindingContext"],
 ): CallEnvironment {
   return {
     name: manifest.plugin.name,
@@ -304,6 +393,7 @@ export function prepare(
     localMachine,
     integration,
     principal,
+    ...(bindingContext === undefined ? {} : { bindingContext }),
     hostTools,
     consecutiveFrictionRefusals: new Map(),
     freshAsks: new Set(),
@@ -966,6 +1056,59 @@ export interface ExecuteResult {
   readonly statusHandle?: string | undefined
 }
 
+/** Resolve a direct write's opt-in operation id from its declared input field, bound to trusted authority. */
+function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, binding: ExecutionBinding): string | undefined {
+  const field = entry.item.operationIdField
+  if (field === undefined || !Object.hasOwn(prepared.input, field)) return undefined
+  const value = prepared.input[field]
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be a non-empty operation id`, `Pass a non-empty string in ${field}.`))
+  }
+  const bounds = operationIdFieldBounds(entry.handler.input, field)
+  if (value.length < bounds.min || value.length > bounds.max) {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`))
+  }
+  if (binding.authoritySource === "plugin-local") return value
+  if (binding.operationId === undefined) {
+    throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
+  }
+  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`
+}
+
+/** Resolve the plugin's canonical JSON binding context for a direct write, if it declares one. */
+async function directBindingContextFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, authorization: CallAuthorization): Promise<unknown> {
+  const source = entry.handler.bindingContext ?? environment.bindingContext
+  if (source === undefined) return undefined
+  let value: unknown
+  if (typeof source === "function") {
+    try {
+      value = await source({
+        method: entry.name,
+        input: prepared.input,
+        account: prepared.account,
+        consumer: authorization.consumer,
+        sessionID: authorization.sessionID,
+        agent: authorization.agent,
+        messageID: authorization.messageID,
+        door: authorization.door,
+      })
+    } catch {
+      throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} could not read its direct binding context`, "Fix the plugin's binding context reader and retry."))
+    }
+  } else {
+    value = source
+  }
+  if (typeof source === "function" && value === undefined) {
+    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} bindingContext reader returned no context`, "Return a plain JSON object from the binding context reader."))
+  }
+  if (value === undefined) return undefined
+  const problem = bindingContextProblem(value)
+  if (problem !== undefined) {
+    throw new RegisterError(refusal("OPTIONS_INVALID", `${environment.name}.${entry.name} bindingContext ${problem}`, "Return a plain JSON object without cycles, undefined values or non-finite numbers."))
+  }
+  return value
+}
+
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
 export async function execute(
   environment: CallEnvironment,
@@ -1068,7 +1211,15 @@ export async function execute(
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."))
     if (binding.operationId === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
-    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input, grant: grantClaims })
+    const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization)
+    const begun = environment.execution.beginDirect({
+      ...binding,
+      operationId: binding.operationId,
+      input: prepared.executionInput ?? prepared.input,
+      inputSchema: entry.input,
+      ...(bindingContext === undefined ? {} : { bindingContext }),
+      grant: grantClaims,
+    })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
@@ -1078,7 +1229,15 @@ export async function execute(
   } else if (entry.item.commits === undefined && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."))
-    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input })
+    const operationId = directOperationIdFor(environment, entry, prepared, binding)
+    const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization)
+    const begun = environment.execution.beginDirect({
+      ...binding,
+      operationId,
+      input: prepared.executionInput ?? prepared.input,
+      inputSchema: entry.input,
+      ...(bindingContext === undefined ? {} : { bindingContext }),
+    })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
@@ -1183,23 +1342,29 @@ export async function execute(
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
           }),
     }
+    const privateInputValues = entry.item.operationIdField === undefined ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
     // The handler's approved method scope covers the vendor calls it makes, so they run without a second question.
-    const rawResult = await runWithMethodAllowance(
-      {
-        plugin: environment.name,
-        method: entry.name,
-        methodClass: entry.item.class,
-        asked: options?.asked === true,
-        ...(options?.fencedSourceOperations === undefined ? {} : { fencedSourceOperations: options.fencedSourceOperations }),
-        hasAccounts: environment.manifest.accounts !== undefined,
-        sessionID: call.sessionID,
-        agent: call.agent,
-        messageID: call.messageID,
-        account: entry.item.accounts === "none" && entry.item.commits === undefined && environment.manifest.accounts !== undefined ? undefined : prepared.account,
-        methodOperations: entry.item.operations,
-      },
-      () => entry.handler.run(prepared.input, handlerCall),
-    )
+    let rawResult: unknown
+    try {
+      rawResult = await runWithMethodAllowance(
+        {
+          plugin: environment.name,
+          method: entry.name,
+          methodClass: entry.item.class,
+          asked: options?.asked === true,
+          ...(options?.fencedSourceOperations === undefined ? {} : { fencedSourceOperations: options.fencedSourceOperations }),
+          hasAccounts: environment.manifest.accounts !== undefined,
+          sessionID: call.sessionID,
+          agent: call.agent,
+          messageID: call.messageID,
+          account: entry.item.accounts === "none" && entry.item.commits === undefined && environment.manifest.accounts !== undefined ? undefined : prepared.account,
+          methodOperations: entry.item.operations,
+        },
+        () => entry.handler.run(prepared.input, handlerCall),
+      )
+    } catch (error) {
+      throw entry.item.operationIdField === undefined ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry)
+    }
     // Take the secret out before validation, so that no validation error names it, and copy it before recordPlan.
     let previewSecret: { readonly hasSecret: boolean; readonly value: unknown } = { hasSecret: false, value: undefined }
     let resultToValidate: unknown = rawResult
@@ -1219,6 +1384,9 @@ export async function execute(
     }
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`)
+    }
+    if (entry.item.operationIdField !== undefined && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`)
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings)
     // The commit method and the trust of a preview are the contract's own words, never a secret.

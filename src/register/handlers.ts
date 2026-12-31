@@ -10,7 +10,10 @@ import type { UnguardedAgentsResult } from "../access/agents.ts"
 import type { Bus } from "../bus.ts"
 import type { AccountCredentialValue, ConnectorTokenCallOptions, ConnectorTokenResult, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.ts"
 import type { JsonSchema, Manifest, MethodItem } from "../manifest.ts"
+import { operationIdFieldSchemaProblem } from "../internal/operation-id.ts"
+import { bindingContextProblem } from "../internal/plain-json.ts"
 import { refuse } from "./errors.ts"
+import type { DirectBindingContext } from "./invoke.ts"
 import { inputSchemaProblems, outputSchemaProblems, PLAN_OUTPUT, toolInputSchema } from "./validate.ts"
 
 /** Which door a call came through. */
@@ -64,6 +67,8 @@ export interface MethodHandler {
   readonly input: JsonSchema
   /** The answer's schema. For `plans`, the register checks the answer's method and mints the planId for `PLAN_OUTPUT`. */
   readonly output: JsonSchema
+  /** Optional canonical JSON binding context for this direct write, or a per-call reader; the journal keeps only its digest. */
+  readonly bindingContext?: DirectBindingContext | undefined
   run(input: Readonly<Record<string, unknown>>, call: MethodCall): Promise<unknown>
 }
 
@@ -154,6 +159,22 @@ function shapes(name: string, method: string, item: MethodItem, handler: MethodH
   const inputProblems = item.commits === undefined ? inputSchemaProblems(handler.input) : []
   if (inputProblems.length > 0) {
     refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems.join("; ")}`, "Give the handler a JSON Schema object for its input.")
+  }
+  if (handler.bindingContext !== undefined && typeof handler.bindingContext !== "function") {
+    const problem = bindingContextProblem(handler.bindingContext)
+    if (problem !== undefined) {
+      refuse("OPTIONS_INVALID", `${name}.${method}'s bindingContext ${problem}`, "Pass a plain JSON object or a reader function for the direct binding context.")
+    }
+  }
+  if (item.operationIdField !== undefined) {
+    const operationIdProblem = operationIdFieldSchemaProblem(handler.input, item.operationIdField)
+    if (operationIdProblem !== undefined) {
+      refuse(
+        "OPTIONS_INVALID",
+        `${name}.${method} declares operationIdField "${item.operationIdField}", but ${operationIdProblem}`,
+        "Declare an optional bounded non-empty string input property for the operation id field.",
+      )
+    }
   }
   const outputProblems = outputSchemaProblems(handler.output)
   if (outputProblems.length > 0) {

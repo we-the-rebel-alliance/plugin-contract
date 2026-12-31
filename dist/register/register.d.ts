@@ -5,13 +5,14 @@ import type { ResourceTokenIntegrationContext } from "../credentials.js";
 import { type GrantWiring, type RpcContext } from "./rpc.js";
 import { type ToolContext } from "./tools.js";
 import { type McpActionAllowance, type McpCallClassifier, type McpGuardWiring } from "./mcp-guard.js";
-import { type HostPrincipalSource } from "./invoke.js";
+import { type DirectBindingContext, type HostPrincipalSource } from "./invoke.js";
 import type { HandlerTable } from "./handlers.js";
 import { type TelemetryWiring } from "./telemetry.js";
 import { type ExecutionJournal } from "../execution.js";
 import type { HostCapability } from "../internal/execution/host.js";
 import { type Bus } from "../bus.js";
 export type { HostCapability, HostInvocationMetadata, HostInvocationRequest } from "../internal/execution/host.js";
+export type { DirectBindingContext, DirectBindingContextCall } from "./invoke.js";
 /**
  * A private host-side registrar closure created at construction. It carries the host-controlled capability in its
  * closure and performs the actual registration callback itself; there is no public install-on-context step and public
@@ -77,6 +78,8 @@ export interface RegisterWiring {
     readonly classifyMcpCall?: McpCallClassifier | undefined;
     /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
     readonly getAccounts?: (() => readonly AccountProfile[]) | undefined;
+    /** Canonical JSON binding context for direct writes, or a per-call reader; only its digest enters the journal. */
+    readonly bindingContext?: DirectBindingContext | undefined;
     /**
      * When false, `register` skips tool and Code Mode namespace registration until `registration.setConnected(true)`
      * is called. Defaults to true for backwards compatibility.

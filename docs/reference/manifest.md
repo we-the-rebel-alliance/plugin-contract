@@ -196,9 +196,12 @@ One table covers every callable, so a consumer knows how risky a call is before 
 | `operations` | The provider operations the method may assert, for grants and session rules. |
 | `plans` | `true` for a method that dry-runs a change; the register mints its `planId`, and the plan commits once, only through that method. |
 | `commits` | The planning method this method commits. It then takes only `{ planId }`. |
+| `operationIdField` | Optional caller operation identity input field for a direct `write` method without `plans` or `commits`; the input schema must declare it as a bounded non-empty string. Absent on a call, the call stays keyless. |
 | `effect` | A narrowing of `access`: `ask` or `deny`, never `allow`. |
 | `pinned` | `true` for the one method Code Mode sends on every turn. |
 | `intent` | `true` for an evidence-gated escape-hatch method (such as SQL, raw HTTP or `script_run`) that accepts a short `intent` string captured only in `content`. |
+
+A method declares `operationIdField` only when it is class `write`, has neither `plans` nor `commits`, and is not a pass-through MCP row. When the manifest carries `input`, that schema and the handler input schema must satisfy the conservative supported subset: the field is declared directly in `properties` and resolves through local refs to one plain string schema with explicit `minLength` at least 1 and `maxLength` at most 320. The field must not be listed in `required`, `dependentRequired`, `dependencies` or `dependentSchemas` at the root or any wrapper/referenced schema; schemas using `minProperties` to force presence, root combinators, matching `patternProperties`, or applicable object `additionalProperties` are refused. It must not be private (`private: true`) or `writeOnly` at the root, property, matching pattern, applicable additional schema, wrapper, variant or referenced schema; a private operation id is refused because the durable value is stored. Pass-through MCP rows cannot declare it.
 
 A plugin fills `description` and `input` from its tool definitions at build time, so an app can show how to call a method
 before the provider is connected. On a register method, `T1.methods` checks each declared value against the live tool.

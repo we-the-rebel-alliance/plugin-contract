@@ -93,7 +93,257 @@ function identityServiceOf(source2) {
 // src/manifest/schema.ts
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+// src/internal/operation-id.ts
+var FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+var OPERATION_ID_FIELD_MAX = 64;
+var OPERATION_ID_VALUE_MAX = 320;
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var UNSUPPORTED_PROPERTY_KEYS = /* @__PURE__ */ new Set([
+  "$ref",
+  "$dynamicRef",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "then",
+  "else",
+  "dependentSchemas",
+  "dependentRequired",
+  "dependencies",
+  "properties",
+  "patternProperties",
+  "additionalProperties",
+  "unevaluatedProperties",
+  "propertyNames",
+  "items",
+  "prefixItems",
+  "contains"
+]);
+function operationIdFieldNameProblem(value) {
+  if (typeof value !== "string" || !FIELD_NAME.test(value)) {
+    return `must be a field name of letters, digits or underscores, at most ${OPERATION_ID_FIELD_MAX} characters`;
+  }
+  if (value === "account" || value === "intent") return `must not name the register's ${value} selector`;
+  return void 0;
+}
+function resolveRef(root, ref) {
+  if (!ref.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of ref.slice(2).split("/")) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!plain(current) || !Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return plain(current) ? current : void 0;
+}
+function schemaChildren(node) {
+  const out = [];
+  for (const key of ["allOf", "anyOf", "oneOf"]) {
+    const branches = node[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) if (plain(branch)) out.push({ node: branch, combinator: true });
+  }
+  for (const key of ["if", "then", "else"]) {
+    const branch = node[key];
+    if (plain(branch)) out.push({ node: branch, combinator: true });
+  }
+  const dependent = node["dependentSchemas"];
+  if (plain(dependent)) {
+    for (const branch of Object.values(dependent)) if (plain(branch)) out.push({ node: branch, combinator: true });
+  }
+  return out;
+}
+function rootSchemas(root) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const visit = (current, combinator) => {
+    out.push({ node: current, combinator });
+    if (typeof current["$ref"] === "string") {
+      const target = resolveRef(root, current["$ref"]);
+      if (target !== void 0 && !seen.has(current["$ref"])) {
+        seen.add(current["$ref"]);
+        visit(target, combinator);
+      }
+    }
+    for (const child of schemaChildren(current)) visit(child.node, true);
+  };
+  visit(root, false);
+  return out;
+}
+function schemaMarksPrivate(root, node, seenObjects = /* @__PURE__ */ new Set(), seenRefs = /* @__PURE__ */ new Set()) {
+  if (typeof node !== "object" || node === null) return false;
+  if (Array.isArray(node)) {
+    if (seenObjects.has(node)) return false;
+    seenObjects.add(node);
+    return node.some((item) => schemaMarksPrivate(root, item, seenObjects, seenRefs));
+  }
+  if (!plain(node)) return false;
+  if (node["writeOnly"] === true || node["private"] === true) return true;
+  if (seenObjects.has(node)) return false;
+  seenObjects.add(node);
+  if (typeof node["$ref"] === "string") {
+    const target = resolveRef(root, node["$ref"]);
+    if (target !== void 0 && !seenRefs.has(node["$ref"])) {
+      const next = new Set(seenRefs);
+      next.add(node["$ref"]);
+      if (schemaMarksPrivate(root, target, seenObjects, next)) return true;
+    }
+  }
+  for (const held of Object.values(node)) {
+    if (schemaMarksPrivate(root, held, seenObjects, seenRefs)) return true;
+  }
+  return false;
+}
+function requiredField(node, field) {
+  if (Array.isArray(node["required"]) && node["required"].includes(field)) return true;
+  const dependent = node["dependentRequired"];
+  if (plain(dependent) && Object.values(dependent).some((held) => Array.isArray(held) && held.includes(field))) return true;
+  const legacy = node["dependencies"];
+  if (plain(legacy) && Object.values(legacy).some((held) => Array.isArray(held) && held.includes(field))) return true;
+  return false;
+}
+function matchingPatterns(node, field) {
+  const patterns = node["patternProperties"];
+  if (!plain(patterns)) return [];
+  const matched = [];
+  for (const [pattern, schema] of Object.entries(patterns)) {
+    try {
+      if (new RegExp(pattern, "u").test(field)) matched.push({ schema });
+    } catch {
+      matched.push({ schema, invalid: pattern });
+    }
+  }
+  return matched;
+}
+function propertyResolver(root, property) {
+  const nodes = [];
+  const seenRefs = /* @__PURE__ */ new Set();
+  let current = property;
+  while (current !== void 0) {
+    nodes.push(current);
+    if (typeof current["$ref"] === "string") {
+      if (seenRefs.has(current["$ref"])) return { nodes, problem: "the operation id property schema has a recursive $ref" };
+      seenRefs.add(current["$ref"]);
+      const target = resolveRef(root, current["$ref"]);
+      if (target === void 0) return { nodes, problem: "the operation id property schema references a schema that cannot be resolved" };
+      current = target;
+      continue;
+    }
+    current = void 0;
+  }
+  return { nodes };
+}
+function propertyBounds(root, property, field) {
+  const resolved = propertyResolver(root, property);
+  if (resolved.problem !== void 0) return { ok: false, problem: resolved.problem };
+  let sawString = false;
+  let minLength = 0;
+  let maxLength = Number.POSITIVE_INFINITY;
+  for (const node of resolved.nodes) {
+    for (const key of Object.keys(node)) {
+      if (key === "$ref") continue;
+      if (UNSUPPORTED_PROPERTY_KEYS.has(key)) {
+        return { ok: false, problem: `the input property "${field}" must be one plain bounded string schema without combinators or nested schemas` };
+      }
+    }
+    if (node["writeOnly"] === true || node["private"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+    const type = node["type"];
+    if (type !== void 0) {
+      if (type !== "string") return { ok: false, problem: `the input property "${field}" must have type "string"` };
+      sawString = true;
+    }
+    const min = node["minLength"];
+    if (min !== void 0) {
+      if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return { ok: false, problem: `the input property "${field}" must declare minLength at least 1` };
+      minLength = Math.max(minLength, min);
+    }
+    const max = node["maxLength"];
+    if (max !== void 0) {
+      if (!(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= OPERATION_ID_VALUE_MAX)) {
+        return { ok: false, problem: `the input property "${field}" must declare maxLength from 1 to ${OPERATION_ID_VALUE_MAX}` };
+      }
+      maxLength = Math.min(maxLength, max);
+    }
+  }
+  if (!sawString) return { ok: false, problem: `the input property "${field}" must have type "string"` };
+  if (minLength < 1) return { ok: false, problem: `the input property "${field}" must declare minLength at least 1` };
+  if (!Number.isFinite(maxLength)) return { ok: false, problem: `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}` };
+  if (maxLength < minLength) return { ok: false, problem: `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}` };
+  return { ok: true, min: minLength, max: maxLength };
+}
+function analyzeOperationIdField(schema, field) {
+  if (!plain(schema)) return { ok: false, problem: "the input schema must be an object" };
+  const roots = rootSchemas(schema);
+  for (const { node } of roots) {
+    if (node["writeOnly"] === true) return { ok: false, problem: "the input schema cannot be writeOnly while carrying a durable operation id" };
+    if (node["private"] === true) return { ok: false, problem: "the input schema cannot be private while carrying a durable operation id" };
+    if (requiredField(node, field)) return { ok: false, problem: `the input property "${field}" must be optional; remove it from required` };
+    const minProperties = node["minProperties"];
+    if (typeof minProperties === "number" && minProperties > 0) {
+      return { ok: false, problem: `the input schema cannot use minProperties while carrying an optional "${field}"` };
+    }
+    const propertyNames = node["propertyNames"];
+    if (propertyNames !== void 0 && plain(propertyNames) && schemaMarksPrivate(schema, propertyNames)) {
+      return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+    }
+  }
+  const propertyDeclarations = [];
+  for (const { node, combinator } of roots) {
+    const properties = node["properties"];
+    const declared = plain(properties) && Object.hasOwn(properties, field) ? properties[field] : void 0;
+    if (declared !== void 0) {
+      if (!plain(declared)) return { ok: false, problem: `the input property "${field}" must be a JSON Schema object` };
+      if (schemaMarksPrivate(schema, declared)) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+      propertyDeclarations.push({ combinator, pattern: false, child: declared });
+    }
+    const patterns = matchingPatterns(node, field);
+    for (const matched of patterns) {
+      if (matched.invalid !== void 0) return { ok: false, problem: `the input schema has an invalid patternProperties pattern` };
+      if (schemaMarksPrivate(schema, matched.schema)) {
+        return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+      }
+    }
+    if (patterns.length > 0) return { ok: false, problem: `the input property "${field}" cannot be declared or constrained by patternProperties` };
+    const covered = declared !== void 0 || patterns.length > 0;
+    const additional = node["additionalProperties"];
+    if (!covered && plain(additional)) {
+      if (schemaMarksPrivate(schema, additional)) {
+        return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+      }
+      return { ok: false, problem: `the input property "${field}" cannot be constrained by additionalProperties` };
+    }
+  }
+  if (propertyDeclarations.length === 0) return { ok: false, problem: `the input schema must declare the property "${field}"` };
+  if (propertyDeclarations.some((entry) => entry.combinator)) {
+    return { ok: false, problem: `the input schema must declare "${field}" directly, not through a combinator` };
+  }
+  if (roots.some((entry) => entry.combinator)) {
+    return { ok: false, problem: `the input schema must not use combinators while declaring "${field}"` };
+  }
+  let min = 1;
+  let max = OPERATION_ID_VALUE_MAX;
+  for (const declaration of propertyDeclarations) {
+    const bounds = propertyBounds(schema, declaration.child, field);
+    if (!bounds.ok) return bounds;
+    min = Math.max(min, bounds.min);
+    max = Math.min(max, bounds.max);
+  }
+  if (max < min) return { ok: false, problem: `the input property "${field}" must declare maxLength from ${min} to ${OPERATION_ID_VALUE_MAX}` };
+  return { ok: true, bounds: { min, max } };
+}
+function operationIdFieldSchemaProblem(schema, field) {
+  const analyzed = analyzeOperationIdField(schema, field);
+  return analyzed.ok ? void 0 : analyzed.problem;
+}
+function operationIdFieldBounds(schema, field) {
+  const analyzed = analyzeOperationIdField(schema, field);
+  return analyzed.ok ? analyzed.bounds : { min: 1, max: OPERATION_ID_VALUE_MAX };
+}
+
+// src/manifest/schema.ts
+var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
 var SOURCE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
@@ -115,7 +365,7 @@ function emptyJsonValueProblem(value, where) {
     }
     return void 0;
   }
-  if (plain(value)) {
+  if (plain2(value)) {
     const keys = Object.keys(value);
     if (keys.length === 0) return `${where} must not be empty`;
     for (const key of keys) {
@@ -200,6 +450,7 @@ var methodItem = strictObject({
   operations: array(string().regex(OPERATION, { error: "must be a provider operation of letters, digits, dots, underscores or hyphens" })).min(1).optional(),
   plans: literal(true).optional().describe("The method dry-runs a change and answers { planId, method }."),
   commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
+  operationIdField: string().optional().describe("The optional input field that carries a stable caller operation id for a grantless direct write."),
   effect: _enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
   pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
   intent: literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string.")
@@ -211,6 +462,20 @@ var methodItem = strictObject({
   }
   if (value.operations !== void 0 && new Set(value.operations).size !== value.operations.length) {
     context.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" });
+  }
+  if (value.operationIdField !== void 0) {
+    const fieldProblem = operationIdFieldNameProblem(value.operationIdField);
+    if (fieldProblem !== void 0) context.addIssue({ code: "custom", path: ["operationIdField"], message: fieldProblem });
+    if (value.class !== "write") {
+      context.addIssue({ code: "custom", path: ["operationIdField"], message: "only a write method may declare operationIdField" });
+    }
+    if (value.plans === true || value.commits !== void 0) {
+      context.addIssue({ code: "custom", path: ["operationIdField"], message: "a direct write without plans or commits is required for operationIdField" });
+    }
+    if (fieldProblem === void 0 && value.input !== void 0) {
+      const schemaProblem = operationIdFieldSchemaProblem(value.input, value.operationIdField);
+      if (schemaProblem !== void 0) context.addIssue({ code: "custom", path: ["input"], message: schemaProblem });
+    }
   }
 }).describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.");
 var serviceProduct = strictObject({
@@ -487,16 +752,16 @@ function inlineProblems(schema) {
   return inline.check === void 0 ? [inline.problem ?? "must be a JSON Schema object"] : [];
 }
 function optionProblems(schema) {
-  if (!plain(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];
+  if (!plain2(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];
   if (schema["type"] !== "object") return [{ path: ["type"], message: 'options must be a JSON Schema object, with "type": "object"' }];
   const properties = schema["properties"];
-  if (!plain(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }];
+  if (!plain2(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }];
   const problems = [];
   if (!Object.hasOwn(properties, "access")) problems.push({ path: ["properties", "access"], message: "the options schema must include access" });
-  else if (!plain(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" });
+  else if (!plain2(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" });
   for (const key of ["access", "accounts", "allowUntestedHost"]) {
     const property = properties[key];
-    if (property !== void 0 && !plain(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" });
+    if (property !== void 0 && !plain2(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" });
   }
   if (problems.length > 0) return problems;
   try {
@@ -606,9 +871,9 @@ var top = looseObject({
   events: eventsField,
   errors: errorsField.optional()
 });
-var asObject = (value) => plain(value) ? value : void 0;
+var asObject = (value) => plain2(value) ? value : void 0;
 var objectRecord = (value) => asObject(value) ?? {};
-var objectList = (value) => Array.isArray(value) ? value.filter(plain) : [];
+var objectList = (value) => Array.isArray(value) ? value.filter(plain2) : [];
 var declaredMethod = (methods, name) => METHOD_NAME.test(name) && Object.hasOwn(methods, name) ? asObject(methods[name]) : void 0;
 function crossProblems(value, parsed) {
   const problems = [];
@@ -635,7 +900,7 @@ function crossProblems(value, parsed) {
     else if (!Object.hasOwn(properties, "accounts")) issue(["options", "properties", "accounts"], "an account-taking plugin declares accounts in its options schema");
     else {
       const accountSchema = asObject(properties["accounts"]);
-      if (accountSchema === void 0 || !plain(accountSchema["additionalProperties"])) {
+      if (accountSchema === void 0 || !plain2(accountSchema["additionalProperties"])) {
         issue(["options", "properties", "accounts", "additionalProperties"], "must define the profile schema every alias is checked against");
       }
     }
@@ -649,6 +914,7 @@ function crossProblems(value, parsed) {
     if (methodNameValue.startsWith("mcp:")) {
       if (record2["plans"] === true) issue(["methods", methodNameValue, "plans"], "a pass-through MCP declaration cannot be a plugin plan");
       if (record2["commits"] !== void 0) issue(["methods", methodNameValue, "commits"], "a pass-through MCP declaration cannot commit a plugin plan");
+      if (record2["operationIdField"] !== void 0) issue(["methods", methodNameValue, "operationIdField"], "a pass-through MCP declaration cannot declare operationIdField");
     }
     if (record2["pinned"] === true) pinned++;
     if (record2["input"] !== void 0) for (const problem of jsonSchemaProblems(record2["input"], "input")) issue(["methods", methodNameValue, "input"], problem.replace(/^input: /, ""));
@@ -749,7 +1015,7 @@ function crossProblems(value, parsed) {
   const actionCommits = /* @__PURE__ */ new Map();
   const actions = objectList(value["actions"]);
   function form(schema, path, seen = /* @__PURE__ */ new Set()) {
-    if (!plain(schema) || seen.has(schema)) return;
+    if (!plain2(schema) || seen.has(schema)) return;
     seen.add(schema);
     for (const [key, field] of Object.entries(objectRecord(schema["properties"]))) {
       const child = [...path, "properties", key];
@@ -966,7 +1232,7 @@ function problemsOf(error) {
   return problems;
 }
 function checkManifest(value) {
-  if (!plain(value)) return { ok: false, problems: ["capabilities: must be an object"] };
+  if (!plain2(value)) return { ok: false, problems: ["capabilities: must be an object"] };
   let rawProblems;
   try {
     rawProblems = rawValueProblems(value);
@@ -1041,7 +1307,7 @@ function readInstalledManifest(directory, options = {}) {
     const reason = error.code === "ENOENT" ? "there is no package.json there" : "its package.json is not JSON";
     return { ok: false, problems: [`no manifest at ${directory}: ${reason}`] };
   }
-  if (!plain(pkg)) return { ok: false, problems: [`no manifest at ${directory}: its package.json is not an object`] };
+  if (!plain2(pkg)) return { ok: false, problems: [`no manifest at ${directory}: its package.json is not an object`] };
   const { name, version, capabilities } = pkg;
   if (typeof name !== "string" || typeof version !== "string") return { ok: false, problems: [`no manifest at ${directory}: its package.json has no name and version`] };
   if (options.version !== void 0 && options.version !== version) {
@@ -1112,6 +1378,8 @@ export {
   sourceCategoryOf,
   productOf,
   identityServiceOf,
+  operationIdFieldSchemaProblem,
+  operationIdFieldBounds,
   checkManifest,
   manifestProblems,
   MANIFEST_SCHEMA,

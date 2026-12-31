@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-BRT5WLRR.js";
+} from "./chunk-H2FKL4QB.js";
 import {
   verifyGrantProof
 } from "./chunk-YY7HMINI.js";
@@ -15,13 +15,13 @@ import {
   RECONCILIATION_NEXT,
   failure,
   shortfallOf
-} from "./chunk-XFWYZ7FC.js";
+} from "./chunk-GDK5LUBN.js";
 import {
   redactReason
-} from "./chunk-4UWTPGUC.js";
+} from "./chunk-KLDYWWE6.js";
 import {
   findAction
-} from "./chunk-CABVFN7D.js";
+} from "./chunk-V3T7KZXA.js";
 import {
   errorCodeOf
 } from "./chunk-LIVEREO5.js";
@@ -38,6 +38,56 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+// src/internal/plain-json.ts
+function isPlainObject(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function jsonValueProblem(value, seen) {
+  if (value === null) return void 0;
+  if (typeof value === "string" || typeof value === "boolean") return void 0;
+  if (typeof value === "number") return Number.isFinite(value) ? void 0 : "must not contain a non-finite number";
+  if (typeof value === "undefined") return "must not contain undefined values";
+  if (typeof value !== "object") return `must contain only JSON values, not ${typeof value}`;
+  if (seen.has(value)) return "must not contain a cycle";
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) return "must contain only plain arrays";
+    if (Object.getOwnPropertySymbols(value).length > 0) return "must not contain symbol keys";
+    seen.add(value);
+    try {
+      for (let index = 0; index < value.length; index += 1) {
+        if (!Object.hasOwn(value, index)) return "must not contain sparse arrays";
+        const problem = jsonValueProblem(value[index], seen);
+        if (problem !== void 0) return problem;
+      }
+    } finally {
+      seen.delete(value);
+    }
+    return void 0;
+  }
+  if (!isPlainObject(value)) return "must contain only plain JSON objects and arrays";
+  if (Object.getOwnPropertySymbols(value).length > 0) return "must not contain symbol keys";
+  seen.add(value);
+  try {
+    for (const held of Object.values(value)) {
+      const problem = jsonValueProblem(held, seen);
+      if (problem !== void 0) return problem;
+    }
+  } finally {
+    seen.delete(value);
+  }
+  return void 0;
+}
+function bindingContextProblem(value) {
+  if (!isPlainObject(value)) return "must be a plain JSON object";
+  try {
+    return jsonValueProblem(value, /* @__PURE__ */ new Set());
+  } catch {
+    return "must be readable plain JSON";
+  }
+}
 
 // src/internal/execution/measurement.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -211,6 +261,349 @@ function redactWriteOnly(value, schema, key) {
   if (value === void 0 || !isRecord(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return value;
   return hmacMarker(value, key);
 }
+function resolveRef(root, ref) {
+  if (!ref.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of ref.slice(2).split("/")) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!isRecord(current) || !Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return isRecord(current) ? current : void 0;
+}
+function collectLeaves(value, out, seen = /* @__PURE__ */ new Set()) {
+  if (value === null) return;
+  if (typeof value === "string") {
+    if (value !== "") out.add(value);
+    return;
+  }
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.add(value);
+    return;
+  }
+  if (typeof value === "boolean") {
+    out.add(value);
+    return;
+  }
+  if (typeof value !== "object") return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) for (const item of value) collectLeaves(item, out, seen);
+  else {
+    for (const [key, held] of Object.entries(value)) {
+      if (key !== "") out.add(key);
+      collectLeaves(held, out, seen);
+    }
+  }
+}
+function writeOnlyInputValues(value, schema) {
+  if (!isRecord(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return [];
+  const root = schema;
+  const out = /* @__PURE__ */ new Set();
+  const activeValues = /* @__PURE__ */ new Set();
+  const walk = (current, node, refs) => {
+    if (node["writeOnly"] === true) {
+      collectLeaves(current, out);
+      return;
+    }
+    if (typeof node["$ref"] === "string") {
+      const target = resolveRef(root, node["$ref"]);
+      if (target !== void 0 && !refs.has(node["$ref"])) {
+        const next = new Set(refs);
+        next.add(node["$ref"]);
+        walk(current, target, next);
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = node[key];
+      if (!Array.isArray(branches)) continue;
+      for (const branch of branches) if (isRecord(branch)) walk(current, branch, new Set(refs));
+    }
+    if (typeof current !== "object" || current === null) return;
+    if (activeValues.has(current)) return;
+    activeValues.add(current);
+    try {
+      if (Array.isArray(current)) {
+        const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : [];
+        const tupleItems = Array.isArray(node["items"]) ? node["items"] : void 0;
+        const singleItems = isRecord(node["items"]) ? node["items"] : void 0;
+        const additionalItems = isRecord(node["additionalItems"]) ? node["additionalItems"] : void 0;
+        const contains = isRecord(node["contains"]) ? node["contains"] : void 0;
+        for (let index = 0; index < current.length; index += 1) {
+          let itemSchema;
+          if (isRecord(prefix[index])) itemSchema = prefix[index];
+          else if (tupleItems !== void 0) {
+            const tuple = index < tupleItems.length ? tupleItems[index] : void 0;
+            if (isRecord(tuple)) itemSchema = tuple;
+            else if (additionalItems !== void 0) itemSchema = additionalItems;
+          } else if (singleItems !== void 0) itemSchema = singleItems;
+          if (itemSchema !== void 0) walk(current[index], itemSchema, /* @__PURE__ */ new Set());
+          if (contains !== void 0) walk(current[index], contains, /* @__PURE__ */ new Set());
+        }
+      } else {
+        const properties = isRecord(node["properties"]) ? node["properties"] : {};
+        const patterns = isRecord(node["patternProperties"]) ? node["patternProperties"] : {};
+        const additional = isRecord(node["additionalProperties"]) ? node["additionalProperties"] : void 0;
+        for (const [key, held] of Object.entries(current)) {
+          const applicable = [];
+          if (Object.hasOwn(properties, key) && isRecord(properties[key])) applicable.push(properties[key]);
+          for (const [pattern, patternSchema] of Object.entries(patterns)) {
+            if (!isRecord(patternSchema)) continue;
+            try {
+              if (new RegExp(pattern, "u").test(key)) applicable.push(patternSchema);
+            } catch {
+            }
+          }
+          if (applicable.length === 0 && additional !== void 0) applicable.push(additional);
+          for (const child of applicable) walk(held, child, /* @__PURE__ */ new Set());
+        }
+      }
+    } finally {
+      activeValues.delete(current);
+    }
+  };
+  walk(value, root, /* @__PURE__ */ new Set());
+  return [...out];
+}
+function stringContainsPrivate(value, privateValues) {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret);
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
+    return false;
+  });
+}
+function scalarMatchesPrivate(value, privateValues) {
+  return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
+}
+var ANNOTATION_KEYS = /* @__PURE__ */ new Set(["$schema", "$id", "$comment", "title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly", "$defs", "definitions"]);
+var KNOWN_BRANCH_KEYS = /* @__PURE__ */ new Set([
+  "$ref",
+  "type",
+  "const",
+  "enum",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "properties",
+  "required",
+  "additionalProperties",
+  "patternProperties",
+  "minProperties",
+  "maxProperties"
+]);
+function typeMatches(type, value) {
+  const allowed = Array.isArray(type) ? type : [type];
+  return allowed.some((entry) => {
+    if (entry === "null") return value === null;
+    if (entry === "array") return Array.isArray(value);
+    if (entry === "object") return isRecord(value);
+    if (entry === "integer") return typeof value === "number" && Number.isInteger(value);
+    if (entry === "number") return typeof value === "number" && Number.isFinite(value);
+    return typeof value === entry;
+  });
+}
+function branchState(root, schema, value, active = /* @__PURE__ */ new Set()) {
+  if (schema === true) return "yes";
+  if (schema === false) return "no";
+  if (!isRecord(schema)) return "unknown";
+  let state = "yes";
+  const merge = (next) => {
+    if (next === "no") state = "no";
+    else if (next === "unknown" && state !== "no") state = "unknown";
+  };
+  if (typeof schema["$ref"] === "string") {
+    if (active.has(schema["$ref"])) return "unknown";
+    const target = resolveRef(root, schema["$ref"]);
+    if (target === void 0) return "unknown";
+    const next = new Set(active);
+    next.add(schema["$ref"]);
+    merge(branchState(root, target, value, next));
+  }
+  if (schema["type"] !== void 0 && !typeMatches(schema["type"], value)) return "no";
+  if (schema["const"] !== void 0 && !Object.is(schema["const"], value)) return "no";
+  if (Array.isArray(schema["enum"]) && !schema["enum"].some((item) => Object.is(item, value))) return "no";
+  for (const key of ["allOf"]) {
+    const branches = schema[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) merge(branchState(root, branch, value, new Set(active)));
+  }
+  for (const key of ["anyOf", "oneOf"]) {
+    const branches = schema[key];
+    if (!Array.isArray(branches)) continue;
+    const states = branches.map((branch) => branchState(root, branch, value, new Set(active)));
+    if (states.includes("no") && states.every((entry) => entry === "no")) return "no";
+    if (key === "anyOf") {
+      if (states.includes("yes")) {
+      } else if (states.includes("unknown")) merge("unknown");
+      else return "no";
+    } else {
+      const yes = states.filter((entry) => entry === "yes").length;
+      const unknown = states.includes("unknown");
+      if (yes === 1 && !unknown) {
+      } else if (yes > 1) return "no";
+      else merge("unknown");
+    }
+  }
+  if (isRecord(value)) {
+    if (Array.isArray(schema["required"])) {
+      for (const key of schema["required"]) if (typeof key === "string" && !Object.hasOwn(value, key)) return "no";
+    }
+    const minProperties = schema["minProperties"];
+    if (typeof minProperties === "number" && Object.keys(value).length < minProperties) return "no";
+    const maxProperties = schema["maxProperties"];
+    if (typeof maxProperties === "number" && Object.keys(value).length > maxProperties) return "no";
+    const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
+    const patterns = isRecord(schema["patternProperties"]) ? schema["patternProperties"] : {};
+    const matchedPatternKeys = /* @__PURE__ */ new Map();
+    for (const [pattern, patternSchema] of Object.entries(patterns)) {
+      if (!isRecord(patternSchema)) continue;
+      for (const key of Object.keys(value)) {
+        try {
+          if (new RegExp(pattern, "u").test(key)) {
+            const list = matchedPatternKeys.get(key) ?? [];
+            list.push(patternSchema);
+            matchedPatternKeys.set(key, list);
+          }
+        } catch {
+        }
+      }
+    }
+    for (const [key, held] of Object.entries(value)) {
+      if (isRecord(properties) && Object.hasOwn(properties, key)) merge(branchState(root, properties[key], held, new Set(active)));
+      for (const patternSchema of matchedPatternKeys.get(key) ?? []) merge(branchState(root, patternSchema, held, new Set(active)));
+      const covered = Object.hasOwn(properties, key) || matchedPatternKeys.has(key);
+      if (!covered) {
+        const additional = schema["additionalProperties"];
+        if (additional === false) return "no";
+        if (isRecord(additional)) merge(branchState(root, additional, held, new Set(active)));
+      }
+    }
+  }
+  for (const key of Object.keys(schema)) {
+    if (KNOWN_BRANCH_KEYS.has(key) || ANNOTATION_KEYS.has(key)) continue;
+    merge("unknown");
+  }
+  return state;
+}
+function selectNodesForValue(root, schema, value, refs = /* @__PURE__ */ new Set()) {
+  if (!isRecord(schema)) return [];
+  const out = [];
+  const visit = (node, active) => {
+    out.push(node);
+    if (typeof node["$ref"] === "string" && !active.has(node["$ref"])) {
+      const target = resolveRef(root, node["$ref"]);
+      if (target !== void 0) {
+        const next = new Set(active);
+        next.add(node["$ref"]);
+        visit(target, next);
+      }
+    }
+    const allOf = node["allOf"];
+    if (Array.isArray(allOf)) {
+      for (const branch of allOf) if (isRecord(branch)) visit(branch, new Set(active));
+    }
+    for (const key of ["anyOf", "oneOf"]) {
+      const branches = node[key];
+      if (!Array.isArray(branches)) continue;
+      const states = branches.map((branch) => branchState(root, branch, value));
+      const yes = states.filter((entry) => entry === "yes").length;
+      const proven = yes === 1 && states.every((entry) => entry === "yes" || entry === "no");
+      if (proven) {
+        const chosen = branches[states.indexOf("yes")];
+        if (isRecord(chosen)) visit(chosen, new Set(active));
+      }
+    }
+    if (isRecord(node["if"])) {
+      const condition = branchState(root, node["if"], value);
+      if (condition === "yes" && isRecord(node["then"])) visit(node["then"], new Set(active));
+      else if (condition === "no" && isRecord(node["else"])) visit(node["else"], new Set(active));
+    }
+  };
+  visit(schema, refs);
+  return out;
+}
+function schemaConstrainsScalar(nodes, value) {
+  for (const node of nodes) {
+    if (node["const"] !== void 0 && Object.is(node["const"], value)) return true;
+    if (Array.isArray(node["enum"]) && node["enum"].some((item) => Object.is(item, value))) return true;
+  }
+  return false;
+}
+function childSchemaNodes(root, nodes, key, value) {
+  const child = [];
+  for (const node of nodes) {
+    const properties = node["properties"];
+    if (isRecord(properties) && Object.hasOwn(properties, key)) child.push(...selectNodesForValue(root, properties[key], value));
+    const patterns = node["patternProperties"];
+    if (isRecord(patterns)) {
+      for (const [pattern, schema] of Object.entries(patterns)) {
+        try {
+          if (new RegExp(pattern, "u").test(key)) child.push(...selectNodesForValue(root, schema, value));
+        } catch {
+        }
+      }
+    }
+  }
+  if (child.length === 0) {
+    for (const node of nodes) {
+      const additional = node["additionalProperties"];
+      if (isRecord(additional)) child.push(...selectNodesForValue(root, additional, value));
+    }
+  }
+  return child;
+}
+function arrayItemSchemaNodes(root, nodes, index, value) {
+  const child = [];
+  for (const node of nodes) {
+    const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : [];
+    if (prefix.length > 0 && index < prefix.length) {
+      if (isRecord(prefix[index])) child.push(...selectNodesForValue(root, prefix[index], value));
+    } else {
+      const items = node["items"];
+      if (Array.isArray(items)) {
+        const tuple = index < items.length ? items[index] : node["additionalItems"];
+        if (isRecord(tuple)) child.push(...selectNodesForValue(root, tuple, value));
+      } else if (isRecord(items)) {
+        child.push(...selectNodesForValue(root, items, value));
+      }
+    }
+  }
+  return child;
+}
+function declaredKeys(nodes) {
+  const keys = /* @__PURE__ */ new Set();
+  for (const node of nodes) {
+    const properties = node["properties"];
+    if (isRecord(properties)) for (const key of Object.keys(properties)) keys.add(key);
+  }
+  return keys;
+}
+function privateEchoAt(root, value, schema, privateValues, nodes = selectNodesForValue(root, schema, value)) {
+  if (privateValues.length === 0 || value === null || value === void 0) return false;
+  if (typeof value === "string") {
+    if (schemaConstrainsScalar(nodes, value)) return false;
+    return stringContainsPrivate(value, privateValues);
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    if (nodes.length > 0 && schemaConstrainsScalar(nodes, value)) return false;
+    return scalarMatchesPrivate(value, privateValues);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item, index) => privateEchoAt(root, item, void 0, privateValues, arrayItemSchemaNodes(root, nodes, index, item)));
+  }
+  if (!isRecord(value)) return false;
+  const declared = declaredKeys(nodes);
+  for (const [key, held] of Object.entries(value)) {
+    if (!declared.has(key) && stringContainsPrivate(key, privateValues)) return true;
+    if (privateEchoAt(root, held, void 0, privateValues, childSchemaNodes(root, nodes, key, held))) return true;
+  }
+  return false;
+}
+function privateEchoInOutput(value, schema, privateValues) {
+  if (privateValues.length === 0) return false;
+  const root = isRecord(schema) ? schema : {};
+  return privateEchoAt(root, value, schema, privateValues);
+}
 
 // src/internal/execution/journal.ts
 var PLAN_TTL_MS = 15 * 6e4;
@@ -322,6 +715,16 @@ function inputDigestOf(value) {
     return { ok: true, digest: `sha256:${createHash("sha256").update(text).digest("hex")}`, text };
   } catch {
     return refuse("INPUT_INVALID", "the execution input is not JSON", "Pass a JSON input to the plan.");
+  }
+}
+function bindingContextDigestOf(value) {
+  if (value === void 0) return { ok: true, digest: null };
+  const problem = bindingContextProblem(value);
+  if (problem !== void 0) return refuse("SCHEMA_VIOLATION", `the direct binding context ${problem}`, "Pass a plain JSON binding context object.");
+  try {
+    return { ok: true, digest: `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}` };
+  } catch {
+    return refuse("SCHEMA_VIOLATION", "the direct binding context is not JSON", "Pass a plain JSON binding context.");
   }
 }
 function jsonText(value, what) {
@@ -495,6 +898,7 @@ CREATE TABLE IF NOT EXISTS executions (
   cost_bound_micros INTEGER,
   input_digest TEXT NOT NULL,
   preview_digest TEXT NOT NULL,
+  context_digest TEXT,
   plan_json TEXT,
   plan_bytes INTEGER NOT NULL DEFAULT 0,
   has_secret INTEGER NOT NULL DEFAULT 0,
@@ -891,6 +1295,7 @@ function openExecutionJournal(options) {
     "owner_instance",
     "authority_source",
     "operation_id",
+    "context_digest",
     "has_secret"
   ];
   const columnsOf = () => new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
@@ -908,6 +1313,7 @@ function openExecutionJournal(options) {
       }
       if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT");
       if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT");
+      if (!columns.has("context_digest")) db.exec("ALTER TABLE executions ADD COLUMN context_digest TEXT");
       if (!columns.has("has_secret")) db.exec("ALTER TABLE executions ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0");
       db.exec("COMMIT");
     } catch (error) {
@@ -1029,6 +1435,49 @@ function openExecutionJournal(options) {
     };
     const changed = Number(db.prepare("INSERT OR IGNORE INTO grant_uses (jti, plan_id, kind, claims_json, first_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(claims.jti, planId, kind, canonicalJson(receipt), at, claims.exp * 1e3).changes);
     return changed === 1;
+  };
+  const insertDirectRow = (planId, binding, operationId, grantJti, inputDigest, contextDigest, claimant, intent, at, expiresAt) => {
+    db.prepare(
+      `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, context_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      planId,
+      process.pid,
+      CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+      journalInstance,
+      binding.authoritySource,
+      operationId,
+      binding.package,
+      binding.plugin,
+      binding.manifest,
+      binding.action,
+      binding.capability,
+      binding.previewMethod,
+      binding.commitMethod,
+      binding.consumer,
+      binding.account,
+      binding.principalText,
+      binding.tenant,
+      binding.credential,
+      binding.policyVersion,
+      binding.authorityText,
+      binding.targetsText,
+      JSON.stringify(binding.effects),
+      binding.maxCostUsdMicros,
+      null,
+      inputDigest,
+      inputDigest,
+      contextDigest,
+      claimant,
+      intent,
+      grantJti,
+      at,
+      at,
+      expiresAt,
+      binding.actorExpiresAt,
+      binding.credentialExpiresAt,
+      binding.authorityExpiresAt
+    );
   };
   const checkGrantForRow = (row, claims, at) => {
     if (claims.aud !== row.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
@@ -1494,6 +1943,8 @@ function openExecutionJournal(options) {
       const digestableInput = record.inputSchema !== void 0 ? redactWriteOnly(record.input, record.inputSchema, writeOnlyKey) : record.input;
       const input = inputDigestOf(digestableInput);
       if (!input.ok) return input;
+      const context = bindingContextDigestOf(record.bindingContext);
+      if (!context.ok) return context;
       const grant = record.grant;
       const grantless = grant === void 0;
       if (grantless && binding.authoritySource === null) {
@@ -1505,88 +1956,55 @@ function openExecutionJournal(options) {
       if (!grantless && binding.operationId === grant.jti) {
         return refuse("GRANT_INVALID", "the operation id must be distinct from the grant", "Have the host issue a stable operation id that is not the grant jti.");
       }
-      const operationId = grantless ? null : binding.operationId;
-      const planId = grantless ? `direct:${randomUUID()}` : directPlanIdOf(binding);
-      const existingOfOperation = (operationId2) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(operationId2);
+      const retryableGrantless = grantless && binding.operationId !== null;
+      const operationId = grantless ? retryableGrantless ? binding.operationId : null : binding.operationId;
+      const planId = grantless && !retryableGrantless ? `direct:${randomUUID()}` : directPlanIdOf(binding);
+      const existingOfOperation = (heldOperationId) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(heldOperationId);
       return transaction(() => {
         const at = now();
-        if (grantless) {
+        if (grantless && !retryableGrantless) {
           const boundExpiry2 = earliestBindingExpiry(binding);
           const expiresAt2 = boundExpiry2 === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry2, at + PLAN_TTL_MS);
           if (expiresAt2 <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
           const claimant2 = randomUUID();
           const intent2 = canonicalJson({
             at,
-            operation_id: operationId,
+            operation_id: null,
             method: binding.commitMethod,
             capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
             action: binding.action ?? null,
             input_digest: input.digest,
+            context_digest: context.digest,
             grant_jti: null,
             authority_source: binding.authoritySource,
             effects: binding.effects
           });
-          db.prepare(
-            `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
-             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, NULL, ?, ?, ?, ?, ?, ?)`
-          ).run(
-            planId,
-            process.pid,
-            CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
-            journalInstance,
-            binding.authoritySource,
-            binding.package,
-            binding.plugin,
-            binding.manifest,
-            binding.action,
-            binding.capability,
-            binding.previewMethod,
-            binding.commitMethod,
-            binding.consumer,
-            binding.account,
-            binding.principalText,
-            binding.tenant,
-            binding.credential,
-            binding.policyVersion,
-            binding.authorityText,
-            binding.targetsText,
-            JSON.stringify(binding.effects),
-            binding.maxCostUsdMicros,
-            null,
-            input.digest,
-            input.digest,
-            claimant2,
-            intent2,
-            at,
-            at,
-            expiresAt2,
-            binding.actorExpiresAt,
-            binding.credentialExpiresAt,
-            binding.authorityExpiresAt
-          );
+          insertDirectRow(planId, binding, null, null, input.digest, context.digest, claimant2, intent2, at, expiresAt2);
           return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId)) };
         }
         const boundExpiry = earliestBindingExpiry(binding);
         const expiresAt = boundExpiry === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry, at + PLAN_TTL_MS);
         if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
-        if (grant.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh single-use grant.");
-        if (grant.aud !== binding.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
-        if (grant.consumer !== binding.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
-        if (grant.account !== binding.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account", "Issue the grant for the confirmed account.");
-        if (grant.manifest !== binding.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Issue a fresh grant for the installed manifest.");
-        const capability = binding.capability ?? binding.commitMethod;
-        if (grant.capability !== capability) return refuse("GRANT_INVALID", "the grant is for another capability", "Issue a fresh grant for this method.");
-        const expectedAct = binding.action ?? capability;
-        if (grant.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Issue a fresh grant for this action.");
-        let digest;
-        try {
-          digest = digestInput(record.input);
-        } catch {
-          return refuse("GRANT_INVALID", "the input cannot be canonicalised", "Use a JSON input this grant can cover.");
-        }
-        if (grant.digest !== digest) return refuse("GRANT_INVALID", "the grant is not for this input", "Issue a fresh grant for the exact input.");
-        if (!(binding.effects.length === 1 && binding.effects[0] === "local") && grant.cfm !== true) {
-          return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+        if (grant !== void 0) {
+          if (grant.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh single-use grant.");
+          if (grant.aud !== binding.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
+          if (grant.consumer !== binding.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
+          if (grant.account !== binding.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account", "Issue the grant for the confirmed account.");
+          if (grant.manifest !== binding.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Issue a fresh grant for the installed manifest.");
+          const capability = binding.capability ?? binding.commitMethod;
+          if (grant.capability !== capability) return refuse("GRANT_INVALID", "the grant is for another capability", "Issue a fresh grant for this method.");
+          const expectedAct = binding.action ?? capability;
+          if (grant.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Issue a fresh grant for this action.");
+          let digest;
+          try {
+            digest = digestInput(record.input);
+          } catch {
+            return refuse("GRANT_INVALID", "the input cannot be canonicalised", "Use a JSON input this grant can cover.");
+          }
+          if (grant.digest !== digest) return refuse("GRANT_INVALID", "the grant is not for this input", "Issue a fresh grant for the exact input.");
+          if (!(binding.effects.length === 1 && binding.effects[0] === "local") && grant.cfm !== true) {
+            return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+          }
         }
         const legacyCandidates = db.prepare("SELECT * FROM executions WHERE operation_id IS NULL AND authority_source IS NULL AND plan_id LIKE 'direct:%' AND state IN ('executing','uncertain','succeeded') AND input_digest = ?").all(input.digest);
         if (legacyCandidates.some((row) => matchesLegacyDirectRequest(row, binding, input.digest))) {
@@ -1598,9 +2016,20 @@ function openExecutionJournal(options) {
         }
         const existing = existingOfOperation(operationId);
         if (existing !== void 0) {
-          const context = contextOfNormalized(binding);
-          if (existing.plan_id !== planId || !sameIdentity(existing, context)) {
+          const claimContext = contextOfNormalized(binding);
+          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
+          }
+          if ((existing.authority_source ?? null) !== binding.authoritySource) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.");
+          }
+          const existingNeedsGrant = existing.grant_jti !== null;
+          if (existingNeedsGrant !== (grant !== void 0)) {
+            return refuse(
+              "PLAN_INVALID",
+              existingNeedsGrant ? "this operation id was recorded with a single-use grant and cannot be replayed without a fresh grant" : "this operation id was recorded without a single-use grant",
+              "Use the original confirmation mode, or obtain a distinct operation id for a new operation."
+            );
           }
           if (digestableInput !== record.input && existing.input_digest !== input.digest && existing.owner_instance !== journalInstance) {
             if (existing.state === "failed") {
@@ -1608,15 +2037,17 @@ function openExecutionJournal(options) {
             }
             return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}, and its writeOnly input cannot be compared in this process; nothing ran again`, RECONCILIATION_NEXT);
           }
-          if ((context.policyVersion ?? void 0) !== (existing.policy_version ?? void 0) || (context.maxCostUsdMicros ?? void 0) !== (existing.max_cost_usd_micros ?? void 0) || !sameJson(context.authority ?? {}, parseJson(existing.authority_json)) || !sameJson(context.targets ?? {}, parseJson(existing.targets_json)) || context.effects !== void 0 && !sameJson([...context.effects], JSON.parse(existing.effects_json)) || existing.input_digest !== input.digest) {
-            return refuse("PLAN_INVALID", "this operation id is already bound to a different input, target, policy or authority", "Use the original approved input and immutable targets, or obtain a distinct operation id for a new operation.");
+          if ((claimContext.policyVersion ?? void 0) !== (existing.policy_version ?? void 0) || (claimContext.maxCostUsdMicros ?? void 0) !== (existing.max_cost_usd_micros ?? void 0) || (existing.context_digest ?? null) !== context.digest || !sameJson(claimContext.authority ?? {}, parseJson(existing.authority_json)) || !sameJson(claimContext.targets ?? {}, parseJson(existing.targets_json)) || claimContext.effects !== void 0 && !sameJson([...claimContext.effects], JSON.parse(existing.effects_json)) || existing.input_digest !== input.digest) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to a different input, target, policy, authority or context", "Use the original approved input, context and immutable targets, or obtain a distinct operation id for a new operation.");
           }
           if (!renewalCompatible(existing.actor_expires_at, binding.actorExpiresAt) || !renewalCompatible(existing.credential_expires_at, binding.credentialExpiresAt) || !renewalCompatible(existing.authority_expires_at, binding.authorityExpiresAt)) {
             return refuse("PLAN_INVALID", "this operation id's bound expiry was removed or shortened instead of renewed", "Renew each bound expiry or obtain a distinct operation id for a new operation.");
           }
           if (existing.state === "succeeded") {
-            if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
-            if (!insertGrant(grant, existing.plan_id, "replay", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            if (grant !== void 0) {
+              if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+              if (!insertGrant(grant, existing.plan_id, "replay", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            }
             if (existing.result_json === null) {
               return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.");
             }
@@ -1634,7 +2065,9 @@ function openExecutionJournal(options) {
           }
           return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}; do not retry it automatically`, RECONCILIATION_NEXT);
         }
-        if (!insertGrant(grant, planId, "direct", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        if (grant !== void 0) {
+          if (!insertGrant(grant, planId, "direct", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        }
         const claimant = randomUUID();
         const intent = canonicalJson({
           at,
@@ -1643,50 +2076,13 @@ function openExecutionJournal(options) {
           capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
           action: binding.action ?? null,
           input_digest: input.digest,
-          grant_jti: grant.jti,
+          context_digest: context.digest,
+          grant_jti: grant?.jti ?? null,
+          authority_source: binding.authoritySource,
           effects: binding.effects
         });
-        db.prepare(
-          `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          planId,
-          process.pid,
-          CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
-          journalInstance,
-          binding.authoritySource,
-          binding.operationId,
-          binding.package,
-          binding.plugin,
-          binding.manifest,
-          binding.action,
-          binding.capability,
-          binding.previewMethod,
-          binding.commitMethod,
-          binding.consumer,
-          binding.account,
-          binding.principalText,
-          binding.tenant,
-          binding.credential,
-          binding.policyVersion,
-          binding.authorityText,
-          binding.targetsText,
-          JSON.stringify(binding.effects),
-          binding.maxCostUsdMicros,
-          null,
-          input.digest,
-          input.digest,
-          claimant,
-          intent,
-          grant.jti,
-          at,
-          at,
-          expiresAt,
-          binding.actorExpiresAt,
-          binding.credentialExpiresAt,
-          binding.authorityExpiresAt
-        );
-        return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId), grant.jti) };
+        insertDirectRow(planId, binding, binding.operationId, grant?.jti ?? null, input.digest, context.digest, claimant, intent, at, expiresAt);
+        return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId), grant?.jti) };
       });
     },
     consumeGrant(claims) {
@@ -2662,8 +3058,11 @@ async function executionStatus(host, request) {
 }
 
 export {
+  bindingContextProblem,
   checkHostMeasurementAvailable,
   measureHostExecution,
+  writeOnlyInputValues,
+  privateEchoInOutput,
   PLAN_TTL_MS,
   PLAN_ID_BYTES,
   PLAN_MAX_BYTES,

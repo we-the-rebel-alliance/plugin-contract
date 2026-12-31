@@ -10,6 +10,7 @@ import type { UnguardedAgentsResult } from "../access/agents.js";
 import type { Bus } from "../bus.js";
 import type { AccountCredentialValue, ConnectorTokenCallOptions, ConnectorTokenResult, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.js";
 import type { JsonSchema, Manifest, MethodItem } from "../manifest.js";
+import type { DirectBindingContext } from "./invoke.js";
 /** Which door a call came through. */
 export type Door = "tool" | "codemode" | "rpc";
 /** What a handler knows about the call it runs: the session, agent, resolved account, W3C trace, bus and door. */
@@ -59,6 +60,8 @@ export interface MethodHandler {
     readonly input: JsonSchema;
     /** The answer's schema. For `plans`, the register checks the answer's method and mints the planId for `PLAN_OUTPUT`. */
     readonly output: JsonSchema;
+    /** Optional canonical JSON binding context for this direct write, or a per-call reader; the journal keeps only its digest. */
+    readonly bindingContext?: DirectBindingContext | undefined;
     run(input: Readonly<Record<string, unknown>>, call: MethodCall): Promise<unknown>;
 }
 /** Every method's handler, by the method's name in the manifest. */
