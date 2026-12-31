@@ -535,3 +535,17 @@ test("success and recovery states keep their intended cues beside an opt-in sele
   assert.equal(verifying.selection, undefined)
   assert.doesNotMatch(connectionCard(verifyingInput, "Continue"), /Connected|Authorised|<button/)
 })
+
+test("intended site and account labels refuse embedded control and bidi characters on both surfaces", () => {
+  for (const character of ["\u0085", "\u200e", "\u200f", "\u061c"]) {
+    for (const field of ["site", "account"] as const) {
+      const label = field === "site" ? `Work${character}site` : `Design${character}er`
+      const selection = { target, site: "Work site", account: "Design", [field]: label }
+      const codePoint = "U+" + character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")
+      const message = `${field} ${codePoint}`
+      assert.throws(() => connectionView({ ...input, selection }), /Invalid connection selection/, message)
+      assert.throws(() => connectionCard({ ...input, selection }, "Continue"), /Invalid connection selection/, message)
+      assert.throws(() => connectionPage({ ...input, selection }), /Invalid connection selection/, message)
+    }
+  }
+})
