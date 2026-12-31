@@ -1,7 +1,7 @@
 /**
  * `SUPPORTED.md` is the programme's claim at this contract version, and each row is the `plugin-kit supported` row for a
  * plugin's package at its listed tag. The table's shape, all 41 plugins (released v2 rows plus pending clean-tag rows)
- * and the two MCP marks are pinned here, so a stale cell or a wrong status fails the suite instead of going out as a
+ * and the MCP marks are pinned here, so a stale cell or a wrong status fails the suite instead of going out as a
  * claim.
  */
 import assert from "node:assert/strict"
@@ -22,7 +22,7 @@ const ROWS: Record<string, string[]> = {
   affinity: ["affinity","`affinity-plugin`","v0.0.11","mcp (profile per alias)","affinity.meetings (events: meeting), affinity.companies (snapshot: table), affinity.lists (snapshot: table), affinity.people (snapshot: table), affinity.opportunities (snapshot: table), affinity.reminders (snapshot: list), affinity.notes (snapshot: table)","write, send, share, delete, export, admin","none","2 min","A","supported"],
   artifacts: ["artifacts","`artifacts-plugin`","v0.0.11","integration (profile per alias)","artifacts.files (snapshot: table), artifacts.folders (snapshot: table), artifacts.versions (snapshot: table), artifacts.change-requests (snapshot: table), artifacts.quota (snapshot: table), artifacts.documents (events: doc)","write, send, share, delete, export","bus","15 min","core","supported"],
   ashby: ["ashby","`ashby-plugin`","v0.0.13","mcp (profile per alias)","ashby.interviews (events: meeting), ashby.tasks (snapshot: list), ashby.pipeline (snapshot: table), ashby.candidates (snapshot: table), ashby.jobs (snapshot: table), ashby.feedback-forms (snapshot: list)","write, send, admin","bus","2 min","A","supported"],
-  baku: ["baku","`baku-plugin`","v0.0.10","none","none","write, delete, export, admin","none","none","C","supported"],
+  baku: ["baku","`baku-plugin`","v0.0.12","none","none","write, delete, export, admin","none","none","C","supported"],
   bigquery: ["bigquery","`bigquery-plugin`","v0.0.10","integration (profile per alias)","bigquery.jobs (events: x-bigquery/job), bigquery.datasets (snapshot: list), bigquery.tables (snapshot: list), bigquery.routines (snapshot: list), bigquery.saved (snapshot: table), bigquery.query (snapshot: table)","write, share, delete, export, admin","bus","5 min","B","supported"],
   boxd: ["boxd","`boxd-plugin`","v0.1.9","none","boxd.works (events: x-boxd/work), boxd.works.list (snapshot: list), boxd.machines.list (snapshot: x-boxd/machines)","write, delete, export, admin","bus","1 min","C","supported"],
   browse: ["browse","`browse-plugin`","v0.0.15","none","none","write, export, admin","none","none","C","supported"],
@@ -47,7 +47,7 @@ const ROWS: Record<string, string[]> = {
   notion: ["notion","`notion-plugin`","v0.0.15","mcp (profile per alias)","notion.pages (events: doc), notion.calendar (snapshot: agenda), notion.databases (snapshot: table), notion.comments (snapshot: table), notion.users (snapshot: table)","write, send, share, delete, export, admin","bus","10 min","A","supported"],
   nova: ["nova","`nova-plugin`","v0.0.13","mcp (profile per alias)","nova.recipe (snapshot: x-nova/recipe)","write, admin","bus","none","core","supported"],
   openrouter: ["openrouter","`openrouter-plugin`","v0.0.12","mcp (profile per alias)","openrouter.credits (snapshot: metric), openrouter.models (snapshot: table), openrouter.providers (snapshot: table), openrouter.keys (snapshot: table), openrouter.presets (snapshot: list), openrouter.batches (snapshot: table)","write, send","bus","none","C","supported"],
-  pdf: ["pdf","`pdf-plugin`","v0.0.7","none","none","write, delete, export","none","none","none","supported"],
+  pdf: ["pdf","`pdf-plugin`","v0.0.9","none","none","write, delete, export","none","none","none","supported"],
   plaud: ["plaud","`plaud-plugin`","v0.0.10","mcp (profile per alias)","plaud.recordings (events: meeting), plaud.recent (snapshot: list)","export, admin","none","15 min","A","supported"],
   psychoengine: ["psychoengine","`psychoengine-plugin`","v0.0.6","none","none","write, send, share, delete, export, admin","none","none","C","supported"],
   slack: ["slack","`slack-plugin`","v0.0.17","mcp (profile per alias)","slack.channels (snapshot: table), slack.users (snapshot: table), slack.workspace (events: message), slack.mentions (events: message), slack.direct (events: message)","write, send, share, delete","bus","2 min","pilot","supported"],
@@ -88,7 +88,7 @@ function pendingRows(text: string): string[][] {
 
 const MCP_PLUGINS = ["affinity", "artifacts", "ashby", "baku", "bigquery", "boxd", "browse", "catalog", "charts", "colab", "computer", "databricks", "decisions", "docusign", "elevenlabs", "engineering", "github", "granola", "gws", "inference", "jira", "linear", "memory", "messaging", "metaview", "model", "notion", "nova", "openrouter", "pdf", "plaud", "psychoengine", "slack", "specter", "speech", "tavily", "telegram", "telemetry", "utilities", "wisprflow", "x"]
 const BUILT_ON = ["affinity", "ashby", "colab", "docusign", "elevenlabs", "github", "granola", "jira", "linear", "metaview", "notion", "openrouter", "plaud", "slack", "specter", "tavily", "wisprflow", "x"]
-const NO_SERVER = ["artifacts", "baku", "bigquery", "boxd", "browse", "catalog", "charts", "computer", "databricks", "decisions", "engineering", "gws", "inference", "memory", "messaging", "model", "nova", "pdf", "psychoengine", "speech", "telegram", "telemetry", "utilities"]
+const NO_SERVER = ["artifacts", "bigquery", "boxd", "browse", "catalog", "charts", "computer", "databricks", "decisions", "engineering", "gws", "inference", "memory", "messaging", "model", "nova", "psychoengine", "speech", "telegram", "telemetry", "utilities"]
 
 const STATUSES = ["planned", "in progress", "supported", "failing"]
 
@@ -135,7 +135,20 @@ describe("the MCP server marks", () => {
     for (const cells of rows) assert.equal(cells.length, 4, `the ${cells[0]} mark has ${cells.length} cells`)
   })
 
-  test("every built-on-it plugin has the mcp account mechanism and a server", () => {
+  test("local servers distinguish the Baku MCP transport from direct Darkline commands", () => {
+    const accounts = new Map(pluginRows(matrix).map((cells) => [cells[0], cells[3]]))
+    for (const [name, command, mark] of [
+      ["baku", "ba mcp", "built on it"],
+      ["pdf", "darkline mcp", "uses the CLI directly"],
+    ] as const) {
+      const cells = byPlugin.get(name)
+      assert.equal(cells?.[2], `\`${command}\` (local stdio)`)
+      assert.ok(cells?.[3]?.startsWith(`**${mark}**: `))
+      assert.equal(accounts.get(name), "none")
+    }
+  })
+
+  test("every plugin built on a hosted server has the mcp account mechanism and a server URL", () => {
     const accounts = new Map(pluginRows(matrix).map((cells) => [cells[0] ?? "", cells[3] ?? ""]))
     for (const name of BUILT_ON) {
       const cells = byPlugin.get(name)
