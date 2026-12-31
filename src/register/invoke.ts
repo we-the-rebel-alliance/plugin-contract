@@ -26,6 +26,7 @@ import { checkHostMeasurementAvailable, measureHostExecution } from "../internal
 import type { ErrorCode } from "../internal/events.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import { bindingContextProblem } from "../internal/plain-json.ts"
+import { operationIdFieldBounds } from "../internal/operation-id.ts"
 import { writeOnlyInputValues } from "../internal/execution/write-only.ts"
 import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
@@ -231,8 +232,8 @@ function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[
   if (plain(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues))
   if (typeof value === "string") {
     return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret.length >= 8 ? value.includes(secret) : value === secret
-      if (typeof secret === "number" || typeof secret === "boolean") return value === String(secret)
+      if (typeof secret === "string") return secret !== "" && value.includes(secret)
+      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret))
       return false
     })
   }
@@ -240,6 +241,29 @@ function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value))
   }
   return false
+}
+
+function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unknown[], environment: CallEnvironment, entry: MethodEntry): unknown {
+  if (privateValues.length === 0) return error
+  const own = refusalOf(error)
+  if (own !== undefined) {
+    if (!containsWriteOnlyValue(own.what, privateValues)) return error
+    return new RegisterError(
+      refusal(own.code, `${entry.name} failed with an error containing a writeOnly input value`, own.next, {
+        ...(own.account === undefined ? {} : { account: own.account }),
+        ...(own.shortfall === undefined ? {} : { shortfall: own.shortfall }),
+        ...(own.retryAfterSec === undefined ? {} : { retryAfterSec: own.retryAfterSec }),
+        ...(isNothingWritten(own) ? { nothingWritten: true } : {}),
+      }),
+    )
+  }
+  if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."))
+  }
+  if (error instanceof Error && containsWriteOnlyValue(error.message, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."))
+  }
+  return error
 }
 
 function previewFieldsWithoutContractWords(value: unknown): unknown {
@@ -1018,6 +1042,10 @@ function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, 
   if (typeof value !== "string" || value.trim() === "") {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be a non-empty operation id`, `Pass a non-empty string in ${field}.`))
   }
+  const bounds = operationIdFieldBounds(entry.handler.input, field)
+  if (value.length < bounds.min || value.length > bounds.max) {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`))
+  }
   if (binding.authoritySource === "plugin-local") return value
   if (binding.operationId === undefined) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
@@ -1047,6 +1075,9 @@ async function directBindingContextFor(environment: CallEnvironment, entry: Meth
     }
   } else {
     value = source
+  }
+  if (typeof source === "function" && value === undefined) {
+    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} bindingContext reader returned no context`, "Return a plain JSON object from the binding context reader."))
   }
   if (value === undefined) return undefined
   const problem = bindingContextProblem(value)
@@ -1289,10 +1320,7 @@ export async function execute(
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
           }),
     }
-    const privateInputValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
-    for (const privateValue of privateInputValues) {
-      if (typeof privateValue === "string") secretStrings.push(privateValue)
-    }
+    const privateInputValues = entry.item.operationIdField === undefined ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
     // The handler's approved method scope covers the vendor calls it makes, so they run without a second question.
     const rawResult = await runWithMethodAllowance(
       {
@@ -1330,7 +1358,7 @@ export async function execute(
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`)
     }
-    if (containsWriteOnlyValue(rawPublic, privateInputValues)) {
+    if (entry.item.operationIdField !== undefined && containsWriteOnlyValue(rawPublic, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`)
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings)
@@ -1405,7 +1433,11 @@ export async function execute(
     }
     return { value, replayed: false, ...(statusHandle === undefined ? {} : { statusHandle }) }
   } catch (thrown) {
-    const error = withoutSecrets(thrown, secretStrings)
+    let error = withoutSecrets(thrown, secretStrings)
+    if (entry.item.operationIdField !== undefined) {
+      const privateValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
+      error = sanitizePrivateHandlerError(error, privateValues, environment, entry)
+    }
     if (claim !== undefined) {
       const failedClaim = claim
       claim = undefined

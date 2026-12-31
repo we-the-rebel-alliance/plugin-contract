@@ -6,7 +6,7 @@ import {
 import {
   checkManifest,
   findMethod
-} from "./chunk-ASWD4VGY.js";
+} from "./chunk-S3OVIPUA.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,

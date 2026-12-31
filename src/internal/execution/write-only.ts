@@ -100,7 +100,7 @@ export function writeOnlyInputValues(value: unknown, schema: unknown): unknown[]
     for (const key of ["allOf", "anyOf", "oneOf"] as const) {
       const branches = node[key]
       if (!Array.isArray(branches)) continue
-      for (const branch of branches) if (isRecord(branch)) walk(current, branch, refs)
+      for (const branch of branches) if (isRecord(branch)) walk(current, branch, new Set(refs))
     }
     if (typeof current !== "object" || current === null) return
     if (activeValues.has(current)) return
@@ -110,14 +110,25 @@ export function writeOnlyInputValues(value: unknown, schema: unknown): unknown[]
         const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : []
         for (let index = 0; index < current.length; index += 1) {
           const itemSchema = isRecord(prefix[index]) ? (prefix[index] as Record<string, unknown>) : isRecord(node["items"]) ? (node["items"] as Record<string, unknown>) : undefined
-          if (itemSchema !== undefined) walk(current[index], itemSchema, refs)
+          if (itemSchema !== undefined) walk(current[index], itemSchema, new Set())
         }
       } else {
         const properties = isRecord(node["properties"]) ? (node["properties"] as Record<string, unknown>) : {}
+        const patterns = isRecord(node["patternProperties"]) ? (node["patternProperties"] as Record<string, unknown>) : {}
         const additional = isRecord(node["additionalProperties"]) ? (node["additionalProperties"] as Record<string, unknown>) : undefined
         for (const [key, held] of Object.entries(current as Record<string, unknown>)) {
-          const child = Object.hasOwn(properties, key) ? properties[key] : additional
-          if (isRecord(child)) walk(held, child, refs)
+          const applicable: Record<string, unknown>[] = []
+          if (Object.hasOwn(properties, key) && isRecord(properties[key])) applicable.push(properties[key] as Record<string, unknown>)
+          for (const [pattern, patternSchema] of Object.entries(patterns)) {
+            if (!isRecord(patternSchema)) continue
+            try {
+              if (new RegExp(pattern, "u").test(key)) applicable.push(patternSchema)
+            } catch {
+              // An invalid pattern cannot match a key; schema validation reports it elsewhere.
+            }
+          }
+          if (applicable.length === 0 && additional !== undefined) applicable.push(additional)
+          for (const child of applicable) walk(held, child, new Set())
         }
       }
     } finally {

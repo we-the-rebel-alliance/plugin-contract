@@ -26,11 +26,11 @@ import {
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-ELLRZZA5.js";
+} from "./chunks/chunk-TCNGAWO2.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-WHRNZOAZ.js";
+} from "./chunks/chunk-XBI4LLKU.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -43,12 +43,12 @@ import {
   verifyGrantProof
 } from "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-EOJQINCM.js";
+import "./chunks/chunk-OQYG75YP.js";
 import "./chunks/chunk-5E4HDGAO.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-C4RND3NX.js";
+} from "./chunks/chunk-NZDQZTZK.js";
 import "./chunks/chunk-GROS6JRZ.js";
 import {
   SHORTFALL_FIXES,
@@ -71,15 +71,16 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-MXFHE4HD.js";
+} from "./chunks/chunk-NYHCJX2S.js";
 import {
   createEvent,
   createEventLog
 } from "./chunks/chunk-2HYOMBZT.js";
 import {
   MANIFEST_SCHEMA,
+  operationIdFieldBounds,
   operationIdFieldSchemaProblem
-} from "./chunks/chunk-ASWD4VGY.js";
+} from "./chunks/chunk-S3OVIPUA.js";
 import "./chunks/chunk-6IW6MCE7.js";
 import "./chunks/chunk-D2G3UR3D.js";
 import {
@@ -1043,8 +1044,8 @@ function containsWriteOnlyValue(value, privateValues) {
   if (plain2(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues));
   if (typeof value === "string") {
     return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret.length >= 8 ? value.includes(secret) : value === secret;
-      if (typeof secret === "number" || typeof secret === "boolean") return value === String(secret);
+      if (typeof secret === "string") return secret !== "" && value.includes(secret);
+      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
       return false;
     });
   }
@@ -1052,6 +1053,28 @@ function containsWriteOnlyValue(value, privateValues) {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
   }
   return false;
+}
+function sanitizePrivateHandlerError(error, privateValues, environment, entry) {
+  if (privateValues.length === 0) return error;
+  const own = refusalOf(error);
+  if (own !== void 0) {
+    if (!containsWriteOnlyValue(own.what, privateValues)) return error;
+    return new RegisterError(
+      refusal(own.code, `${entry.name} failed with an error containing a writeOnly input value`, own.next, {
+        ...own.account === void 0 ? {} : { account: own.account },
+        ...own.shortfall === void 0 ? {} : { shortfall: own.shortfall },
+        ...own.retryAfterSec === void 0 ? {} : { retryAfterSec: own.retryAfterSec },
+        ...isNothingWritten(own) ? { nothingWritten: true } : {}
+      })
+    );
+  }
+  if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+  }
+  if (error instanceof Error && containsWriteOnlyValue(error.message, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+  }
+  return error;
 }
 function previewFieldsWithoutContractWords(value) {
   if (!plain2(value)) return value;
@@ -1651,6 +1674,10 @@ function directOperationIdFor(environment, entry, prepared, binding) {
   if (typeof value !== "string" || value.trim() === "") {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be a non-empty operation id`, `Pass a non-empty string in ${field}.`));
   }
+  const bounds = operationIdFieldBounds(entry.handler.input, field);
+  if (value.length < bounds.min || value.length > bounds.max) {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`));
+  }
   if (binding.authoritySource === "plugin-local") return value;
   if (binding.operationId === void 0) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
@@ -1678,6 +1705,9 @@ async function directBindingContextFor(environment, entry, prepared, authorizati
     }
   } else {
     value = source;
+  }
+  if (typeof source === "function" && value === void 0) {
+    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} bindingContext reader returned no context`, "Return a plain JSON object from the binding context reader."));
   }
   if (value === void 0) return void 0;
   const problem = bindingContextProblem(value);
@@ -1894,10 +1924,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
-    const privateInputValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
-    for (const privateValue of privateInputValues) {
-      if (typeof privateValue === "string") secretStrings.push(privateValue);
-    }
+    const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
     const rawResult = await runWithMethodAllowance(
       {
         plugin: environment.name,
@@ -1933,7 +1960,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
     }
-    if (containsWriteOnlyValue(rawPublic, privateInputValues)) {
+    if (entry.item.operationIdField !== void 0 && containsWriteOnlyValue(rawPublic, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
@@ -2004,7 +2031,11 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     }
     return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
   } catch (thrown) {
-    const error = withoutSecrets(thrown, secretStrings);
+    let error = withoutSecrets(thrown, secretStrings);
+    if (entry.item.operationIdField !== void 0) {
+      const privateValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
+      error = sanitizePrivateHandlerError(error, privateValues, environment, entry);
+    }
     if (claim !== void 0) {
       const failedClaim = claim;
       claim = void 0;

@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-WHRNZOAZ.js";
+} from "./chunk-XBI4LLKU.js";
 import {
   verifyGrantProof
 } from "./chunk-YY7HMINI.js";
@@ -15,13 +15,13 @@ import {
   RECONCILIATION_NEXT,
   failure,
   shortfallOf
-} from "./chunk-C4RND3NX.js";
+} from "./chunk-NZDQZTZK.js";
 import {
   redactReason
-} from "./chunk-MXFHE4HD.js";
+} from "./chunk-NYHCJX2S.js";
 import {
   findAction
-} from "./chunk-ASWD4VGY.js";
+} from "./chunk-S3OVIPUA.js";
 import {
   errorCodeOf
 } from "./chunk-LIVEREO5.js";
@@ -312,7 +312,7 @@ function writeOnlyInputValues(value, schema) {
     for (const key of ["allOf", "anyOf", "oneOf"]) {
       const branches = node[key];
       if (!Array.isArray(branches)) continue;
-      for (const branch of branches) if (isRecord(branch)) walk(current, branch, refs);
+      for (const branch of branches) if (isRecord(branch)) walk(current, branch, new Set(refs));
     }
     if (typeof current !== "object" || current === null) return;
     if (activeValues.has(current)) return;
@@ -322,14 +322,24 @@ function writeOnlyInputValues(value, schema) {
         const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : [];
         for (let index = 0; index < current.length; index += 1) {
           const itemSchema = isRecord(prefix[index]) ? prefix[index] : isRecord(node["items"]) ? node["items"] : void 0;
-          if (itemSchema !== void 0) walk(current[index], itemSchema, refs);
+          if (itemSchema !== void 0) walk(current[index], itemSchema, /* @__PURE__ */ new Set());
         }
       } else {
         const properties = isRecord(node["properties"]) ? node["properties"] : {};
+        const patterns = isRecord(node["patternProperties"]) ? node["patternProperties"] : {};
         const additional = isRecord(node["additionalProperties"]) ? node["additionalProperties"] : void 0;
         for (const [key, held] of Object.entries(current)) {
-          const child = Object.hasOwn(properties, key) ? properties[key] : additional;
-          if (isRecord(child)) walk(held, child, refs);
+          const applicable = [];
+          if (Object.hasOwn(properties, key) && isRecord(properties[key])) applicable.push(properties[key]);
+          for (const [pattern, patternSchema] of Object.entries(patterns)) {
+            if (!isRecord(patternSchema)) continue;
+            try {
+              if (new RegExp(pattern, "u").test(key)) applicable.push(patternSchema);
+            } catch {
+            }
+          }
+          if (applicable.length === 0 && additional !== void 0) applicable.push(additional);
+          for (const child of applicable) walk(held, child, /* @__PURE__ */ new Set());
         }
       }
     } finally {

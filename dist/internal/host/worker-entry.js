@@ -11560,48 +11560,33 @@ function schemaChildren2(node2) {
   for (const key of ["allOf", "anyOf", "oneOf"]) {
     const branches = node2[key];
     if (!Array.isArray(branches)) continue;
-    for (const branch of branches) if (plain2(branch)) out.push(branch);
+    for (const branch of branches) if (plain2(branch)) out.push({ node: branch, combinator: true });
   }
   for (const key of ["if", "then", "else"]) {
     const branch = node2[key];
-    if (plain2(branch)) out.push(branch);
+    if (plain2(branch)) out.push({ node: branch, combinator: true });
   }
   const dependent = node2["dependentSchemas"];
   if (plain2(dependent)) {
-    for (const branch of Object.values(dependent)) if (plain2(branch)) out.push(branch);
+    for (const branch of Object.values(dependent)) if (plain2(branch)) out.push({ node: branch, combinator: true });
   }
   return out;
 }
-function rootSchemas(root, node2 = root, seen = /* @__PURE__ */ new Set()) {
+function rootSchemas(root) {
   const out = [];
-  const visit = (current) => {
-    out.push(current);
+  const seen = /* @__PURE__ */ new Set();
+  const visit = (current, combinator) => {
+    out.push({ node: current, combinator });
     if (typeof current["$ref"] === "string") {
       const target = resolveRef3(root, current["$ref"]);
       if (target !== void 0 && !seen.has(current["$ref"])) {
         seen.add(current["$ref"]);
-        visit(target);
+        visit(target, combinator);
       }
     }
-    for (const child of schemaChildren2(current)) visit(child);
+    for (const child of schemaChildren2(current)) visit(child.node, true);
   };
-  visit(node2);
-  return out;
-}
-function propertySchemas(root, node2, seen = /* @__PURE__ */ new Set()) {
-  const out = [];
-  const visit = (current) => {
-    out.push(current);
-    if (typeof current["$ref"] === "string") {
-      const target = resolveRef3(root, current["$ref"]);
-      if (target !== void 0 && !seen.has(current["$ref"])) {
-        seen.add(current["$ref"]);
-        visit(target);
-      }
-    }
-    for (const child of schemaChildren2(current)) visit(child);
-  };
-  visit(node2);
+  visit(root, false);
   return out;
 }
 function schemaMarksPrivate(root, node2, seenObjects = /* @__PURE__ */ new Set(), seenRefs = /* @__PURE__ */ new Set()) {
@@ -11618,8 +11603,9 @@ function schemaMarksPrivate(root, node2, seenObjects = /* @__PURE__ */ new Set()
   if (typeof node2["$ref"] === "string") {
     const target = resolveRef3(root, node2["$ref"]);
     if (target !== void 0 && !seenRefs.has(node2["$ref"])) {
-      seenRefs.add(node2["$ref"]);
-      if (schemaMarksPrivate(root, target, seenObjects, seenRefs)) return true;
+      const next = new Set(seenRefs);
+      next.add(node2["$ref"]);
+      if (schemaMarksPrivate(root, target, seenObjects, next)) return true;
     }
   }
   for (const held of Object.values(node2)) {
@@ -11635,57 +11621,144 @@ function requiredField(node2, field) {
   if (plain2(legacy) && Object.values(legacy).some((held) => Array.isArray(held) && held.includes(field))) return true;
   return false;
 }
-function operationIdFieldSchemaProblem(schema, field) {
-  if (!plain2(schema)) return "the input schema must be an object";
-  const roots = rootSchemas(schema);
-  for (const node2 of roots) {
-    if (node2["writeOnly"] === true) return "the input schema cannot be writeOnly while carrying a durable operation id";
-    if (requiredField(node2, field)) return `the input property "${field}" must be optional; remove it from required`;
+function matchingPatterns(node2, field) {
+  const patterns = node2["patternProperties"];
+  if (!plain2(patterns)) return [];
+  const matched = [];
+  for (const [pattern, schema] of Object.entries(patterns)) {
+    try {
+      if (new RegExp(pattern, "u").test(field)) matched.push({ schema });
+    } catch {
+      matched.push({ schema, invalid: pattern });
+    }
   }
-  const properties = [];
-  for (const node2 of roots) {
-    const declared = node2["properties"];
-    if (!plain2(declared) || !Object.hasOwn(declared, field)) continue;
-    const property = declared[field];
-    if (!plain2(property)) return `the input property "${field}" must be a JSON Schema object`;
-    properties.push(property);
+  return matched;
+}
+function propertyResolver(root, property) {
+  const nodes = [];
+  const seenRefs = /* @__PURE__ */ new Set();
+  let current = property;
+  while (current !== void 0) {
+    nodes.push(current);
+    if (typeof current["$ref"] === "string") {
+      if (seenRefs.has(current["$ref"])) return { nodes, problem: "the operation id property schema has a recursive $ref" };
+      seenRefs.add(current["$ref"]);
+      const target = resolveRef3(root, current["$ref"]);
+      if (target === void 0) return { nodes, problem: "the operation id property schema references a schema that cannot be resolved" };
+      current = target;
+      continue;
+    }
+    current = void 0;
   }
-  if (properties.length === 0) return `the input schema must declare the property "${field}"`;
-  for (const property of properties) {
-    if (schemaMarksPrivate(schema, property)) return `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably`;
-  }
-  const nodes = properties.flatMap((property) => propertySchemas(schema, property));
+  return { nodes };
+}
+function propertyBounds(root, property, field) {
+  const resolved = propertyResolver(root, property);
+  if (resolved.problem !== void 0) return { ok: false, problem: resolved.problem };
   let sawString = false;
   let minLength = 0;
   let maxLength = Number.POSITIVE_INFINITY;
-  for (const node2 of nodes) {
-    if (node2["writeOnly"] === true) return `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably`;
+  for (const node2 of resolved.nodes) {
+    for (const key of Object.keys(node2)) {
+      if (key === "$ref") continue;
+      if (UNSUPPORTED_PROPERTY_KEYS.has(key)) {
+        return { ok: false, problem: `the input property "${field}" must be one plain bounded string schema without combinators or nested schemas` };
+      }
+    }
+    if (node2["writeOnly"] === true) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
     const type = node2["type"];
     if (type !== void 0) {
-      const allowed = Array.isArray(type) ? type : [type];
-      if (allowed.length !== 1 || allowed[0] !== "string") return `the input property "${field}" must have type "string"`;
+      if (type !== "string") return { ok: false, problem: `the input property "${field}" must have type "string"` };
       sawString = true;
     }
     const min = node2["minLength"];
     if (min !== void 0) {
-      if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return `the input property "${field}" must declare minLength at least 1`;
+      if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return { ok: false, problem: `the input property "${field}" must declare minLength at least 1` };
       minLength = Math.max(minLength, min);
     }
     const max = node2["maxLength"];
     if (max !== void 0) {
       if (!(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= OPERATION_ID_VALUE_MAX)) {
-        return `the input property "${field}" must declare maxLength from 1 to ${OPERATION_ID_VALUE_MAX}`;
+        return { ok: false, problem: `the input property "${field}" must declare maxLength from 1 to ${OPERATION_ID_VALUE_MAX}` };
       }
       maxLength = Math.min(maxLength, max);
     }
   }
-  if (!sawString) return `the input property "${field}" must have type "string"`;
-  if (minLength < 1) return `the input property "${field}" must declare minLength at least 1`;
-  if (!Number.isFinite(maxLength)) return `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}`;
-  if (maxLength < minLength) return `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}`;
-  return void 0;
+  if (!sawString) return { ok: false, problem: `the input property "${field}" must have type "string"` };
+  if (minLength < 1) return { ok: false, problem: `the input property "${field}" must declare minLength at least 1` };
+  if (!Number.isFinite(maxLength)) return { ok: false, problem: `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}` };
+  if (maxLength < minLength) return { ok: false, problem: `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}` };
+  return { ok: true, min: minLength, max: maxLength };
 }
-var FIELD_NAME, OPERATION_ID_FIELD_MAX, OPERATION_ID_VALUE_MAX, plain2;
+function analyzeOperationIdField(schema, field) {
+  if (!plain2(schema)) return { ok: false, problem: "the input schema must be an object" };
+  const roots = rootSchemas(schema);
+  for (const { node: node2 } of roots) {
+    if (node2["writeOnly"] === true) return { ok: false, problem: "the input schema cannot be writeOnly while carrying a durable operation id" };
+    if (node2["private"] === true) return { ok: false, problem: "the input schema cannot be private while carrying a durable operation id" };
+    if (requiredField(node2, field)) return { ok: false, problem: `the input property "${field}" must be optional; remove it from required` };
+    const minProperties = node2["minProperties"];
+    if (typeof minProperties === "number" && minProperties > 0) {
+      return { ok: false, problem: `the input schema cannot use minProperties while carrying an optional "${field}"` };
+    }
+    const propertyNames = node2["propertyNames"];
+    if (propertyNames !== void 0 && plain2(propertyNames) && schemaMarksPrivate(schema, propertyNames)) {
+      return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+    }
+  }
+  const propertyDeclarations = [];
+  for (const { node: node2, combinator } of roots) {
+    const properties = node2["properties"];
+    const declared = plain2(properties) && Object.hasOwn(properties, field) ? properties[field] : void 0;
+    if (declared !== void 0) {
+      if (!plain2(declared)) return { ok: false, problem: `the input property "${field}" must be a JSON Schema object` };
+      if (schemaMarksPrivate(schema, declared)) return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+      propertyDeclarations.push({ combinator, pattern: false, child: declared });
+    }
+    const patterns = matchingPatterns(node2, field);
+    for (const matched of patterns) {
+      if (matched.invalid !== void 0) return { ok: false, problem: `the input schema has an invalid patternProperties pattern` };
+      if (schemaMarksPrivate(schema, matched.schema)) {
+        return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+      }
+    }
+    if (patterns.length > 0) return { ok: false, problem: `the input property "${field}" cannot be declared or constrained by patternProperties` };
+    const covered = declared !== void 0 || patterns.length > 0;
+    const additional = node2["additionalProperties"];
+    if (!covered && plain2(additional)) {
+      if (schemaMarksPrivate(schema, additional)) {
+        return { ok: false, problem: `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably` };
+      }
+      return { ok: false, problem: `the input property "${field}" cannot be constrained by additionalProperties` };
+    }
+  }
+  if (propertyDeclarations.length === 0) return { ok: false, problem: `the input schema must declare the property "${field}"` };
+  if (propertyDeclarations.some((entry) => entry.combinator)) {
+    return { ok: false, problem: `the input schema must declare "${field}" directly, not through a combinator` };
+  }
+  if (roots.some((entry) => entry.combinator)) {
+    return { ok: false, problem: `the input schema must not use combinators while declaring "${field}"` };
+  }
+  let min = 1;
+  let max = OPERATION_ID_VALUE_MAX;
+  for (const declaration of propertyDeclarations) {
+    const bounds = propertyBounds(schema, declaration.child, field);
+    if (!bounds.ok) return bounds;
+    min = Math.max(min, bounds.min);
+    max = Math.min(max, bounds.max);
+  }
+  if (max < min) return { ok: false, problem: `the input property "${field}" must declare maxLength from ${min} to ${OPERATION_ID_VALUE_MAX}` };
+  return { ok: true, bounds: { min, max } };
+}
+function operationIdFieldSchemaProblem(schema, field) {
+  const analyzed = analyzeOperationIdField(schema, field);
+  return analyzed.ok ? void 0 : analyzed.problem;
+}
+function operationIdFieldBounds(schema, field) {
+  const analyzed = analyzeOperationIdField(schema, field);
+  return analyzed.ok ? analyzed.bounds : { min: 1, max: OPERATION_ID_VALUE_MAX };
+}
+var FIELD_NAME, OPERATION_ID_FIELD_MAX, OPERATION_ID_VALUE_MAX, plain2, UNSUPPORTED_PROPERTY_KEYS;
 var init_operation_id = __esm({
   "src/internal/operation-id.ts"() {
     "use strict";
@@ -11693,6 +11766,28 @@ var init_operation_id = __esm({
     OPERATION_ID_FIELD_MAX = 64;
     OPERATION_ID_VALUE_MAX = 320;
     plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+    UNSUPPORTED_PROPERTY_KEYS = /* @__PURE__ */ new Set([
+      "$ref",
+      "$dynamicRef",
+      "allOf",
+      "anyOf",
+      "oneOf",
+      "not",
+      "if",
+      "then",
+      "else",
+      "dependentSchemas",
+      "dependentRequired",
+      "dependencies",
+      "properties",
+      "patternProperties",
+      "additionalProperties",
+      "unevaluatedProperties",
+      "propertyNames",
+      "items",
+      "prefixItems",
+      "contains"
+    ]);
   }
 });
 
@@ -16677,7 +16772,7 @@ function writeOnlyInputValues(value, schema) {
     for (const key of ["allOf", "anyOf", "oneOf"]) {
       const branches = node2[key];
       if (!Array.isArray(branches)) continue;
-      for (const branch of branches) if (isRecord2(branch)) walk(current, branch, refs);
+      for (const branch of branches) if (isRecord2(branch)) walk(current, branch, new Set(refs));
     }
     if (typeof current !== "object" || current === null) return;
     if (activeValues.has(current)) return;
@@ -16687,14 +16782,24 @@ function writeOnlyInputValues(value, schema) {
         const prefix = Array.isArray(node2["prefixItems"]) ? node2["prefixItems"] : [];
         for (let index = 0; index < current.length; index += 1) {
           const itemSchema = isRecord2(prefix[index]) ? prefix[index] : isRecord2(node2["items"]) ? node2["items"] : void 0;
-          if (itemSchema !== void 0) walk(current[index], itemSchema, refs);
+          if (itemSchema !== void 0) walk(current[index], itemSchema, /* @__PURE__ */ new Set());
         }
       } else {
         const properties = isRecord2(node2["properties"]) ? node2["properties"] : {};
+        const patterns = isRecord2(node2["patternProperties"]) ? node2["patternProperties"] : {};
         const additional = isRecord2(node2["additionalProperties"]) ? node2["additionalProperties"] : void 0;
         for (const [key, held] of Object.entries(current)) {
-          const child = Object.hasOwn(properties, key) ? properties[key] : additional;
-          if (isRecord2(child)) walk(held, child, refs);
+          const applicable = [];
+          if (Object.hasOwn(properties, key) && isRecord2(properties[key])) applicable.push(properties[key]);
+          for (const [pattern, patternSchema] of Object.entries(patterns)) {
+            if (!isRecord2(patternSchema)) continue;
+            try {
+              if (new RegExp(pattern, "u").test(key)) applicable.push(patternSchema);
+            } catch {
+            }
+          }
+          if (applicable.length === 0 && additional !== void 0) applicable.push(additional);
+          for (const child of applicable) walk(held, child, /* @__PURE__ */ new Set());
         }
       }
     } finally {
@@ -21135,8 +21240,8 @@ function containsWriteOnlyValue(value, privateValues) {
   if (plain15(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues));
   if (typeof value === "string") {
     return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret.length >= 8 ? value.includes(secret) : value === secret;
-      if (typeof secret === "number" || typeof secret === "boolean") return value === String(secret);
+      if (typeof secret === "string") return secret !== "" && value.includes(secret);
+      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
       return false;
     });
   }
@@ -21144,6 +21249,28 @@ function containsWriteOnlyValue(value, privateValues) {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
   }
   return false;
+}
+function sanitizePrivateHandlerError(error2, privateValues, environment, entry) {
+  if (privateValues.length === 0) return error2;
+  const own2 = refusalOf(error2);
+  if (own2 !== void 0) {
+    if (!containsWriteOnlyValue(own2.what, privateValues)) return error2;
+    return new RegisterError(
+      refusal(own2.code, `${entry.name} failed with an error containing a writeOnly input value`, own2.next, {
+        ...own2.account === void 0 ? {} : { account: own2.account },
+        ...own2.shortfall === void 0 ? {} : { shortfall: own2.shortfall },
+        ...own2.retryAfterSec === void 0 ? {} : { retryAfterSec: own2.retryAfterSec },
+        ...isNothingWritten(own2) ? { nothingWritten: true } : {}
+      })
+    );
+  }
+  if (typeof error2 === "string" && containsWriteOnlyValue(error2, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+  }
+  if (error2 instanceof Error && containsWriteOnlyValue(error2.message, privateValues)) {
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, "Reconcile the outcome before retrying."));
+  }
+  return error2;
 }
 function previewFieldsWithoutContractWords(value) {
   if (!plain15(value)) return value;
@@ -21739,6 +21866,10 @@ function directOperationIdFor(environment, entry, prepared, binding) {
   if (typeof value !== "string" || value.trim() === "") {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be a non-empty operation id`, `Pass a non-empty string in ${field}.`));
   }
+  const bounds = operationIdFieldBounds(entry.handler.input, field);
+  if (value.length < bounds.min || value.length > bounds.max) {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`));
+  }
   if (binding.authoritySource === "plugin-local") return value;
   if (binding.operationId === void 0) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
@@ -21766,6 +21897,9 @@ async function directBindingContextFor(environment, entry, prepared, authorizati
     }
   } else {
     value = source2;
+  }
+  if (typeof source2 === "function" && value === void 0) {
+    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} bindingContext reader returned no context`, "Return a plain JSON object from the binding context reader."));
   }
   if (value === void 0) return void 0;
   const problem = bindingContextProblem(value);
@@ -21982,10 +22116,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
-    const privateInputValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
-    for (const privateValue of privateInputValues) {
-      if (typeof privateValue === "string") secretStrings.push(privateValue);
-    }
+    const privateInputValues = entry.item.operationIdField === void 0 ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
     const rawResult = await runWithMethodAllowance(
       {
         plugin: environment.name,
@@ -22021,7 +22152,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
     }
-    if (containsWriteOnlyValue(rawPublic, privateInputValues)) {
+    if (entry.item.operationIdField !== void 0 && containsWriteOnlyValue(rawPublic, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
@@ -22092,7 +22223,11 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     }
     return { value, replayed: false, ...statusHandle === void 0 ? {} : { statusHandle } };
   } catch (thrown) {
-    const error2 = withoutSecrets(thrown, secretStrings);
+    let error2 = withoutSecrets(thrown, secretStrings);
+    if (entry.item.operationIdField !== void 0) {
+      const privateValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
+      error2 = sanitizePrivateHandlerError(error2, privateValues, environment, entry);
+    }
     if (claim2 !== void 0) {
       const failedClaim = claim2;
       claim2 = void 0;
@@ -22142,6 +22277,7 @@ var init_invoke = __esm({
     init_measurement();
     init_failure();
     init_plain_json();
+    init_operation_id();
     init_write_only();
     init_shortfall();
     init_errors3();
