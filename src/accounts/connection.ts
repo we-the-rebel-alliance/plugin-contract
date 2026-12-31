@@ -28,19 +28,21 @@ function normalizeConnectionId(raw: unknown): string | undefined {
   return trimmed
 }
 
-async function withTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promise<T | undefined> {
+type TimedResult<T> = { readonly timedOut: true } | { readonly timedOut: false; readonly value: T | undefined }
+
+async function withTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promise<TimedResult<T>> {
   const effectiveMs =
     typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 1
       ? Math.min(Math.floor(timeoutMs), MAX_CONNECTION_ID_TIMEOUT_MS)
       : DEFAULT_CONNECTION_ID_TIMEOUT_MS
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
-  const guard = new Promise<undefined>((resolve) => {
+  const guard = new Promise<TimedResult<T>>((resolve) => {
     timer = setTimeout(() => {
       if (settled) return
       settled = true
       timer = undefined
-      resolve(undefined)
+      resolve({ timedOut: true })
     }, effectiveMs)
   })
   let pending: Promise<T>
@@ -49,13 +51,13 @@ async function withTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promis
   } catch {
     settled = true
     if (timer !== undefined) clearTimeout(timer)
-    return undefined
+    return { timedOut: false, value: undefined }
   }
   pending.catch(() => undefined)
   try {
-    return await Promise.race([pending, guard])
+    return await Promise.race([pending.then((value): TimedResult<T> => ({ timedOut: false, value })), guard])
   } catch {
-    return undefined
+    return { timedOut: false, value: undefined }
   } finally {
     settled = true
     if (timer !== undefined) {
@@ -157,7 +159,8 @@ export async function resolveActiveConnectionId(
     const budget = remainingMs()
     if (budget <= 0) return undefined
     const listed = await withTimeout(() => listFn.call(host.mcp), budget)
-    const entries = extractMcpEntries(listed)
+    if (listed.timedOut) return undefined
+    const entries = extractMcpEntries(listed.value)
     for (const candidateServer of serverCandidates) {
       const match = entries.find((entry) => Object.hasOwn(entry, "name") && entry["name"] === candidateServer)
       if (match !== undefined && Object.hasOwn(match, "integrationID")) {
@@ -183,7 +186,8 @@ export async function resolveActiveConnectionId(
     const budget = remainingMs()
     if (budget <= 0) return undefined
     const activeConn = await withTimeout(() => activeFn(integrationID), budget)
-    const id = extractConnectionId(activeConn)
+    if (activeConn.timedOut) return undefined
+    const id = extractConnectionId(activeConn.value)
     if (id !== undefined) return id
   }
   return undefined

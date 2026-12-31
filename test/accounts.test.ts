@@ -756,4 +756,112 @@ describe("resolveActiveConnectionId", () => {
       undefined,
     )
   })
+
+  test("an early timeout guard stops list and active work without spending leftover budget, while genuine fallbacks remain", async () => {
+    const realSetTimeout = globalThis.setTimeout
+    const realClearTimeout = globalThis.clearTimeout
+    const realNow = Date.now
+    let now = 1_000
+    let nextId = 1
+    const timers = new Map<number, { readonly cb: () => void; readonly delay: number }>()
+    const microtasks = async (): Promise<void> => {
+      for (let index = 0; index < 20; index += 1) await Promise.resolve()
+    }
+    try {
+      Date.now = () => now
+      globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+        const id = nextId
+        nextId += 1
+        timers.set(id, { cb: () => callback(...args), delay: typeof delay === "number" ? delay : 0 })
+        return id as unknown as ReturnType<typeof setTimeout>
+      }) as typeof setTimeout
+      globalThis.clearTimeout = ((handle: unknown) => {
+        timers.delete(handle as number)
+      }) as typeof clearTimeout
+
+      let earlyActiveCalls = 0
+      const earlyList = resolveActiveConnectionId(
+        {
+          mcp: { list: () => new Promise<unknown>(() => {}) },
+          integration: { connection: { active: async () => { earlyActiveCalls += 1; return { id: "late" } } } },
+        },
+        "fixture",
+        "default",
+        { manifestAuthId: "auth-fixture", timeoutMs: 100 },
+      )
+      await microtasks()
+      const listTimer = [...timers.values()][0]
+      assert.ok(listTimer)
+      assert.equal(listTimer?.delay, 100, "list receives the whole timeout budget")
+      now += 30
+      listTimer?.cb()
+      assert.equal(await earlyList, undefined)
+      assert.equal(earlyActiveCalls, 0, "a fired list guard stops before fallback active")
+
+      timers.clear()
+      let sharedActiveCalls = 0
+      const activeIds: string[] = []
+      let resolveList!: (value: unknown) => void
+      const shared = resolveActiveConnectionId(
+        {
+          mcp: { list: () => new Promise<unknown>((resolve) => { resolveList = resolve }) },
+          integration: {
+            connection: {
+              active: async (id: string) => {
+                sharedActiveCalls += 1
+                activeIds.push(id)
+                return new Promise<unknown>(() => {})
+              },
+            },
+          },
+        },
+        "fixture",
+        "default",
+        { manifestAuthId: "auth-fixture", timeoutMs: 100 },
+      )
+      await microtasks()
+      const listGuard = [...timers.values()][0]
+      assert.ok(listGuard)
+      assert.equal(listGuard?.delay, 100)
+      now += 40
+      resolveList([])
+      await microtasks()
+      assert.equal(sharedActiveCalls, 1)
+      const activeGuard = [...timers.values()][0]
+      assert.ok(activeGuard)
+      assert.equal(activeGuard?.delay, 60, "active receives only the remaining shared budget")
+      now += 10
+      activeGuard?.cb()
+      assert.equal(await shared, undefined)
+      assert.equal(sharedActiveCalls, 1, "a fired active guard stops before another integration candidate")
+      assert.equal(activeIds.length, 1)
+    } finally {
+      Date.now = realNow
+      globalThis.setTimeout = realSetTimeout
+      globalThis.clearTimeout = realClearTimeout
+    }
+
+    const emptyFallback = {
+      mcp: { list: async () => [] },
+      integration: { connection: { active: async (id: string) => (id === "auth-fixture" ? { id: "conn_fb" } : undefined) } },
+    }
+    assert.equal(await resolveActiveConnectionId(emptyFallback, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 100 }), "conn_fb")
+    const thrownList = {
+      mcp: { list: async () => { throw new Error("boom") } },
+      integration: { connection: { active: async () => ({ id: "conn_throw_list" }) } },
+    }
+    assert.equal(await resolveActiveConnectionId(thrownList, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 100 }), "conn_throw_list")
+    const thrownActive = {
+      mcp: { list: async () => [] },
+      integration: {
+        connection: {
+          active: async (id: string) => {
+            if (id === "fixture") throw new Error("boom")
+            return id === "auth-fixture" ? { id: "conn_throw_active" } : undefined
+          },
+        },
+      },
+    }
+    assert.equal(await resolveActiveConnectionId(thrownActive, "fixture", "default", { manifestAuthId: "auth-fixture", timeoutMs: 100 }), "conn_throw_active")
+  })
 })
