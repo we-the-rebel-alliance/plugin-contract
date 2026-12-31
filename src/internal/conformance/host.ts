@@ -350,6 +350,11 @@ function recordMissingFixtureEvidence(evidence: EvidenceSink | undefined, manife
   }
 }
 
+/** True for the shared Decision 0060 top-level `report_friction` tool registered outside a plugin's own namespace. */
+function isSharedFrictionTool(tool: HostRun["tools"][number]): boolean {
+  return tool.permission === "report_friction" && (tool.name === "report_friction" || tool.id.endsWith("_report_friction"))
+}
+
 /** Every declared non-MCP method is a tool and an RPC method, and nothing else is. */
 function doorFindings(manifest: Manifest, run: HostRun): Finding[] {
   const findings: Finding[] = []
@@ -361,6 +366,7 @@ function doorFindings(manifest: Manifest, run: HostRun): Finding[] {
     if (run.rpc === undefined || !run.rpc.methods.includes(method)) findings.push(error("T1.doors", `${method} is declared and the RPC registration ${run.rpc?.id ?? "(none)"} does not carry it`, { path: `capabilities.methods.${method}`, fix: "Register every method through contract.register, whose one RPC registration carries them all." }))
   }
   for (const tool of run.tools) {
+    if (isSharedFrictionTool(tool)) continue
     if (tool.permission === "") {
       findings.push(error("T1.doors", `the tool ${tool.id} carries no permission, and every tool is permitted as ${name}.<method>`, { path: run.entry }))
       continue
@@ -384,6 +390,7 @@ function doorFindings(manifest: Manifest, run: HostRun): Finding[] {
 function codemodeFindings(manifest: Manifest, run: HostRun): Finding[] {
   const findings: Finding[] = []
   for (const tool of run.tools) {
+    if (isSharedFrictionTool(tool)) continue
     const method = tool.permission.startsWith(`${manifest.plugin.name}.`) ? tool.permission.slice(manifest.plugin.name.length + 1) : undefined
     if (tool.codemode === false) findings.push(error("T1.codemode", `${tool.permission || tool.id} is not exposed to Code Mode`, { path: method === undefined ? undefined : `capabilities.methods.${method}`, fix: "Every method is in Code Mode (§9); do not pass codemode: false." }))
     const pinned = typeof tool.codemode === "object" && tool.codemode !== null && tool.codemode.pinned === true

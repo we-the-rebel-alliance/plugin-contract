@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   BUNDLE_SCHEMA,
   COMMIT_OID_PATTERN,
@@ -40,8 +40,8 @@ import {
   sha256Hex,
   stagedLockFromDirectory,
   verifyStagedDirectory
-} from "./chunks/chunk-Z3OO4VZL.js";
-import "./chunks/chunk-Z7FSSLSW.js";
+} from "./chunks/chunk-SCMDOZ45.js";
+import "./chunks/chunk-YDSBVU62.js";
 export {
   BUNDLE_SCHEMA,
   COMMIT_OID_PATTERN,

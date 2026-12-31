@@ -10,6 +10,7 @@
  *   plugin-kit supported      this plugin's SUPPORTED.md row
  *   plugin-kit forbidden      app names, main-branch links, secrets, grant emails
  *   plugin-kit friction       summarise local plugin.refused@1 and tool.friction@1 spools
+ *   plugin-kit ship           ship local telemetry spools to an OTLP/HTTP JSON collector
  *
  * Every command runs from a plugin directory, or with --dir. The kit is a devDependency: it is never bundled into a
  * plugin, and it calls `src/conformance.ts` for every check instead of keeping a check of its own.
@@ -24,12 +25,13 @@ import { runFriction } from "./friction.ts"
 import { runHosts } from "./hosts.ts"
 import { runRecord } from "./record.ts"
 import { runRelease } from "./release.ts"
+import { runShip } from "./ship.ts"
 import { runSupported } from "./supported.ts"
 import type { CommandContext, ConformanceRunner, Git } from "./types.ts"
 import { KitError } from "./types.ts"
 
 /** The commands, for help and for a typo's next step. */
-export const COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction"] as const
+export const COMMANDS = ["check", "docs", "record", "conformance", "hosts", "release", "supported", "forbidden", "friction", "ship"] as const
 export type Command = (typeof COMMANDS)[number]
 
 /** The process's `git`: its exit code, stdout and stderr, never a throw for a failing command. */
@@ -67,9 +69,10 @@ Commands:
   supported                 print this plugin's SUPPORTED.md row
   forbidden                 check app names, main-branch links, secrets and grant emails
   friction                  summarise local plugin.refused@1 and tool.friction@1 spools
+  ship                      ship local telemetry spools to an OTLP/HTTP JSON collector
 
 Options:
-  --dir <path>              the plugin directory (default: the working directory)
+  --dir <path>              the plugin or spool directory (default: working directory, or XDG plugin-data for ship)
   --json                    print one JSON object instead of a report
   --help                    this text, or a command's options
   --host <release>          a host for check or conformance (repeatable)
@@ -79,9 +82,14 @@ Options:
   --check                   report drift only (docs, record)
   --account <alias>         the account a recording belongs to
   --record                  record while running conformance
-  --dry-run                 write nothing (release)
+  --dry-run                 write nothing (release, ship)
   --wave <name>             the SUPPORTED.md wave cell
   --status <state>          the SUPPORTED.md status cell
+  --endpoint <url>          OTLP collector base or /v1/logs URL for ship (or OTEL_EXPORTER_OTLP_ENDPOINT)
+  --once                    ship once and exit (default for ship)
+  --watch                   poll and ship continuously until SIGINT/SIGTERM (ship)
+  --interval <seconds>      poll interval in seconds for ship --watch (default: 30)
+  --batch <n>               maximum events per OTLP batch for ship (default: 100, max: 1000)
 `
 
 interface Parsed {
@@ -90,8 +98,8 @@ interface Parsed {
   readonly flags: ReadonlyMap<string, string | true | readonly string[]>
 }
 
-const VALUE_FLAGS = new Set(["dir", "host", "entry", "archive-digest", "ci-run", "account", "wave", "status"])
-const BOOLEAN_FLAGS = new Set(["json", "check", "record", "dry-run", "help"])
+const VALUE_FLAGS = new Set(["dir", "host", "entry", "archive-digest", "ci-run", "account", "wave", "status", "endpoint", "interval", "batch"])
+const BOOLEAN_FLAGS = new Set(["json", "check", "record", "dry-run", "help", "once", "watch"])
 
 function parse(argv: readonly string[]): Parsed | "help" {
   if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) return "help"
@@ -216,6 +224,30 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
         return await runForbidden(context)
       case "friction":
         return await runFriction(context)
+      case "ship": {
+        const rawBatch = flag(parsed, "batch")
+        let batchSize: number | undefined
+        if (rawBatch !== undefined) {
+          if (!/^\d+$/.test(rawBatch)) throw usage("--batch must be an integer between 1 and 1000")
+          batchSize = Number(rawBatch)
+        }
+        const rawInterval = flag(parsed, "interval")
+        let intervalSec: number | undefined
+        if (rawInterval !== undefined) {
+          const parsedInterval = Number(rawInterval)
+          if (!Number.isFinite(parsedInterval) || parsedInterval <= 0) throw usage("--interval must be a positive number of seconds")
+          intervalSec = parsedInterval
+        }
+        return await runShip(context, {
+          dataDir: flag(parsed, "dir") !== undefined ? context.dir : undefined,
+          endpoint: flag(parsed, "endpoint"),
+          batchSize,
+          intervalSec,
+          once: bool(parsed, "once"),
+          watch: bool(parsed, "watch"),
+          dryRun: bool(parsed, "dry-run"),
+        })
+      }
     }
   } catch (error) {
     if (context.json) io.stdout(`${JSON.stringify(errorObject(error), null, 2)}\n`)

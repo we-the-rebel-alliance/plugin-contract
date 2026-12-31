@@ -1,6 +1,7 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   DECLINED_NEXT_STEP,
+  FRICTION_NUDGE_CODES,
   PLAN_MAX_BYTES,
   RegisterError,
   attachInputProblem,
@@ -22,11 +23,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-7TIPB6EB.js";
+} from "./chunks/chunk-LG3V4DKH.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-2HOXIOIO.js";
+} from "./chunks/chunk-XLRFMW2E.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -34,18 +35,18 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-2WML7MCQ.js";
+} from "./chunks/chunk-WPYB3MRD.js";
 import {
   verifyGrantProof
-} from "./chunks/chunk-L6WYZBNJ.js";
-import "./chunks/chunk-YLVFRWOM.js";
-import "./chunks/chunk-WAMLTBC4.js";
-import "./chunks/chunk-MVUUSDTF.js";
+} from "./chunks/chunk-YY7HMINI.js";
+import "./chunks/chunk-VQQMBJLM.js";
+import "./chunks/chunk-RQEXPAYK.js";
+import "./chunks/chunk-5E4HDGAO.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-PV4RWJL6.js";
-import "./chunks/chunk-KESMNLIO.js";
+} from "./chunks/chunk-S4DTOV2O.js";
+import "./chunks/chunk-GROS6JRZ.js";
 import {
   SHORTFALL_FIXES,
   accountProblem,
@@ -67,41 +68,41 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-5CKO4LAB.js";
+} from "./chunks/chunk-NZSHD274.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-7PIB7SHP.js";
+} from "./chunks/chunk-2HYOMBZT.js";
 import {
   MANIFEST_SCHEMA
-} from "./chunks/chunk-ZJGIC7FH.js";
-import "./chunks/chunk-A3SHAU65.js";
-import "./chunks/chunk-U6X3T5CN.js";
+} from "./chunks/chunk-CABVFN7D.js";
+import "./chunks/chunk-6IW6MCE7.js";
+import "./chunks/chunk-D2G3UR3D.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
   connectorToken,
   resolveCredential,
   resourceToken
-} from "./chunks/chunk-WGX4OAFP.js";
+} from "./chunks/chunk-OEGEIO4J.js";
 import {
   continueTraceparent,
   isTraceparent,
   isTracestate,
   startTraceparent
-} from "./chunks/chunk-DB4IE4PM.js";
-import "./chunks/chunk-MPKKO6FE.js";
-import "./chunks/chunk-LSTLP6V5.js";
+} from "./chunks/chunk-L5LIVR7G.js";
+import "./chunks/chunk-APLWWAYC.js";
+import "./chunks/chunk-LIVEREO5.js";
 import {
   METHOD_CLASSES,
   hostInRange
-} from "./chunks/chunk-7FXZEOGH.js";
+} from "./chunks/chunk-IGIPZYRA.js";
 import {
   SECRET_SCAN_LIMIT,
   boundedSecretKinds,
   secretKinds
-} from "./chunks/chunk-MC5SX2TN.js";
-import "./chunks/chunk-7DK4STNQ.js";
+} from "./chunks/chunk-C5BCA6AI.js";
+import "./chunks/chunk-6KQAGICJ.js";
 import {
   canonicalJson,
   exactSchemaEvaluatorSupported,
@@ -109,10 +110,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-CDDJRICI.js";
+} from "./chunks/chunk-CNJQ3PVG.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-2BKPWRU4.js";
+} from "./chunks/chunk-X56YRRWL.js";
 import {
   array,
   literal,
@@ -120,8 +121,8 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-WVKTZH6T.js";
-import "./chunks/chunk-Z7FSSLSW.js";
+} from "./chunks/chunk-2UPJXCU7.js";
+import "./chunks/chunk-YDSBVU62.js";
 
 // src/register/register.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
@@ -1077,7 +1078,7 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     integration,
     principal,
     hostTools,
-    consecutiveInputInvalid: /* @__PURE__ */ new Map(),
+    consecutiveFrictionRefusals: /* @__PURE__ */ new Map(),
     freshAsks: /* @__PURE__ */ new Set(),
     freshAskScopes: /* @__PURE__ */ new Map(),
     grantedCalls: /* @__PURE__ */ new Set(),
@@ -1096,7 +1097,7 @@ function releaseFreshAskScope(environment, key) {
   if (count <= 1) environment.freshAskScopes.delete(key);
   else environment.freshAskScopes.set(key, count - 1);
 }
-var INPUT_INVALID_TRACK_LIMIT = 1e3;
+var FRICTION_TRACK_LIMIT = 1e3;
 async function hostOffersTool(environment, tool) {
   if (environment.hostTools === void 0) return false;
   try {
@@ -1113,16 +1114,17 @@ async function hostOffersTool(environment, tool) {
 async function recordCallOutcome(environment, sessionID, method, failure) {
   if (sessionID === "" || sessionID === "unknown") return failure;
   const key = `${sessionID}\0${method}`;
-  if (failure === void 0 || failure.code !== "INPUT_INVALID") {
-    environment.consecutiveInputInvalid.delete(key);
+  if (failure === void 0 || !FRICTION_NUDGE_CODES.has(failure.code)) {
+    environment.consecutiveFrictionRefusals.delete(key);
     return failure;
   }
-  const next = (environment.consecutiveInputInvalid.get(key) ?? 0) + 1;
-  if (!environment.consecutiveInputInvalid.has(key) && environment.consecutiveInputInvalid.size >= INPUT_INVALID_TRACK_LIMIT) {
-    const oldest = environment.consecutiveInputInvalid.keys().next().value;
-    if (oldest !== void 0) environment.consecutiveInputInvalid.delete(oldest);
+  const previous = environment.consecutiveFrictionRefusals.get(key);
+  const next = previous !== void 0 && previous.code === failure.code ? previous.count + 1 : 1;
+  if (!environment.consecutiveFrictionRefusals.has(key) && environment.consecutiveFrictionRefusals.size >= FRICTION_TRACK_LIMIT) {
+    const oldest = environment.consecutiveFrictionRefusals.keys().next().value;
+    if (oldest !== void 0) environment.consecutiveFrictionRefusals.delete(oldest);
   }
-  environment.consecutiveInputInvalid.set(key, next);
+  environment.consecutiveFrictionRefusals.set(key, { code: failure.code, count: next });
   if (next < 2) return failure;
   return withFrictionNudge(failure, { hostOffersReportFriction: await hostOffersTool(environment, "report_friction") });
 }

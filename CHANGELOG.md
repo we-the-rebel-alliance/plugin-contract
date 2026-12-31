@@ -4,6 +4,17 @@ Releases are regular GitHub Releases on the plain deterministic `vX.Y.Z` line (D
 `github:we-the-rebel-alliance/plugin-contract#v<version>`. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.4] - 2026-12-30
+
+**Page/manifest field changes:** none. No new field is added to any page or manifest schema.
+
+- **Expanded reactive friction nudges (`register`, Decision 0060):**
+  - Extended `recordCallOutcome` and `withFrictionNudge` (`src/register/invoke.ts`, `src/register/errors.ts`) to append the concise, host-gated friction nudge on the second consecutive `SCHEMA_VIOLATION` or `SOURCE_UNKNOWN` refusal per `(session, method)` in addition to `INPUT_INVALID`. `PERMISSION_DENIED` and all other refusal codes are strictly never modified.
+- **Standalone OTLP spool shipper (`kit`, Decision 0060):**
+  - Added `plugin-kit ship` (`src/kit/ship.ts`, wired into `src/kit/cli.ts` and exported from `src/kit.ts`) to ship local `$XDG_DATA_HOME/opencode/plugin-data/*/events.jsonl` spools (overridable via `--dir`) as Decision 0053 OTLP/HTTP JSON (`<endpoint>/v1/logs`).
+  - Persists durable per-file byte cursors (`{ inode, size, offset }`) atomically in `<dir>/.ship-state.json` (`0o600`), resetting on file rotation or truncation, skipping malformed complete lines, and leaving partial trailing lines and failed batches unadvanced.
+  - Enforces `validateCollectorAddress` (honouring `TELEMETRY_OTLP_ALLOW_PRIVATE=true` and refusing public plain HTTP, metadata/link-local addresses and HTTP redirects via `redirect: "error"`), honours `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `TELEMETRY_OTLP_AUTH` (`none` or `bearer-file`) and per-batch reloaded `TELEMETRY_OTLP_BEARER_TOKEN_FILE`, and supports `--once`, `--watch`, `--interval`, `--batch`, `--dry-run` and `--json`.
+
 ## [0.8.3] - 2026-12-30
 
 **Page/manifest field changes:** none. No new field is added to any page or manifest schema.

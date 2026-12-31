@@ -1,10 +1,10 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   GRANT_CODES,
   signGrant,
   verifyGrant,
   verifyGrantProof
-} from "./chunks/chunk-L6WYZBNJ.js";
+} from "./chunks/chunk-YY7HMINI.js";
 import {
   DEFAULT_CLOCK_SKEW_SEC,
   DEFAULT_MAX_LIFETIME_SEC,
@@ -20,9 +20,9 @@ import {
   canonicalJson,
   canonicalScope,
   digestInput
-} from "./chunks/chunk-YLVFRWOM.js";
-import "./chunks/chunk-MPKKO6FE.js";
-import "./chunks/chunk-Z7FSSLSW.js";
+} from "./chunks/chunk-VQQMBJLM.js";
+import "./chunks/chunk-APLWWAYC.js";
+import "./chunks/chunk-YDSBVU62.js";
 export {
   DEFAULT_CLOCK_SKEW_SEC,
   DEFAULT_MAX_LIFETIME_SEC,

@@ -30,6 +30,7 @@ command exits `0` when it passes, `1` when a finding is an error, and `2` for a 
 | `supported` | this plugin's row for `SUPPORTED.md` | `--wave <name>`, `--status <state>`, `--json` |
 | `forbidden` | app identifiers, `main`-branch links, secrets and real emails in verified grant cases | `--json` |
 | `friction` | summarise local `$XDG_DATA_HOME/opencode/plugin-data/<plugin>/events.jsonl` spools without PII | `--json` |
+| `ship` | ship local `$XDG_DATA_HOME/opencode/plugin-data/<plugin>/events.jsonl` spools to an OTLP/HTTP JSON collector | `--dir <path>`, `--endpoint <url>`, `--once`, `--watch`, `--interval <seconds>`, `--batch <n>`, `--dry-run`, `--json` |
 
 `check` does not typecheck, build or run the plugin's unit tests: those are the plugin's own commands, and its CI runs
 them beside the kit. T0 and T1 are hard gates (plugin standard §0.2 rule 8); a conformance call that throws becomes a
@@ -204,6 +205,12 @@ data, so they are flags; the defaults are `none` and `supported`. `supportedCell
 for a program, such as the check that compares every matrix row with its plugin's manifest. The canonical release reader,
 staged pins, bundles and receipts are in [release](release.md).
 
+### `ship`
+
+`ship` is the standalone OTLP/HTTP JSON spool shipper for machines without a managed collector agent (decision 0053 §§3, 13; decision 0060). It scans `$XDG_DATA_HOME/opencode/plugin-data/*/events.jsonl` (or `--dir <path>`), parses complete valid CloudEvents 1.0 lines while leaving partial trailing lines unadvanced, encodes batches as exact Decision 0053 `ExportLogsServiceRequest` JSON targeting `<endpoint>/v1/logs`, and persists durable per-file cursors (`{ inode, size, offset }`) atomically in `<dir>/.ship-state.json` (`0o600`), resetting on rotation or truncation (`stat.ino !== inode` or `stat.size < offset`).
+
+Collector URLs are validated with `validateCollectorAddress` (`TELEMETRY_OTLP_ALLOW_PRIVATE=true` enables private targets; plain HTTP to public hosts, link-local/cloud metadata addresses and HTTP redirects are refused). Authentication honours `OTEL_EXPORTER_OTLP_ENDPOINT` (or `--endpoint`), `OTEL_EXPORTER_OTLP_HEADERS`, `TELEMETRY_OTLP_AUTH` (`none` or `bearer-file`) and `TELEMETRY_OTLP_BEARER_TOKEN_FILE` (re-read on each batch so rotated tokens apply without restart). `--once` (default) flushes once and exits; `--watch` polls every `--interval <seconds>` (default `30`) until `SIGINT` or `SIGTERM`; `--batch <n>` sets the batch size (default `100`, maximum `1000`); `--dry-run` validates and encodes without sending HTTP requests or advancing cursors.
+
 ## The host harness
 
 The harness lives in `src/internal/host/`, beside conformance's real T1 host. The kit re-exports it from the same dev
@@ -283,6 +290,7 @@ is how this package's tests run every command without a network or a repository.
 | `checkPlugin`, `forbiddenFindings`, `ForbiddenOptions`, `loadConformance`, `ConformanceOptions`, `ConformanceReport`, `ConformanceRunner`, `EvidenceOptions`, `Finding`, `ProbeEvidence` | the checks the kit runs without spawning a process |
 | `SUPPORTED_HEADERS`, `supportedCells`, `supportedRow` | the `SUPPORTED.md` columns and the row `supported` prints, as a program builds it |
 | `defaultPluginDataDir`, `formatFrictionSummary`, `summarizeFriction`, `FrictionCluster`, `FrictionSummary`, `RefusalCluster` | local PII-free spool summary for `plugin.refused@1` and `tool.friction@1` |
+| `DEFAULT_SHIP_BATCH`, `MAX_SHIP_BATCH`, `DEFAULT_SHIP_INTERVAL_SEC`, `SHIP_STATE_FILENAME`, `resolveShipEndpoint`, `parseOtlpHeaders`, `resolveShipConfig`, `readShipState`, `writeShipState`, `encodeOtlpLogs`, `shipSpools`, `formatShipSummary`, `runShip`, `RunShipOptions`, `ShipAuthMode`, `ShipConfig`, `ShipConfigInput`, `ShipFileCursor`, `ShipFileSummary`, `ShipSpoolsOptions`, `ShipState`, `ShipSummary` | standalone OTLP/HTTP JSON spool shipper (`plugin-kit ship`) and durable byte-cursor helpers |
 | `redactText`, `redactValue` | the fixture redaction `record` applies |
 | `KIT_BUNDLE_MARKER` | the marker that catches the kit bundled into a plugin |
 | `createHost`, `createAutomation`, `runAutomation`, `automationApi`, `connectMcpServer`, `createCodeMode`, `mcpAddress`, `TurnLog`, `waitForActivation` | the OpenCode 2.6.7 host harness |

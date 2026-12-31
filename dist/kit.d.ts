@@ -19,6 +19,8 @@ export { forbiddenFindings } from "./kit/forbidden.js";
 export { SUPPORTED_HEADERS, supportedCells, supportedRow } from "./kit/supported.js";
 export { defaultPluginDataDir, formatFrictionSummary, summarizeFriction } from "./kit/friction.js";
 export type { FrictionCluster, FrictionSummary, RefusalCluster } from "./kit/friction.js";
+export { DEFAULT_SHIP_BATCH, DEFAULT_SHIP_INTERVAL_SEC, encodeOtlpLogs, formatShipSummary, MAX_SHIP_BATCH, parseOtlpHeaders, readShipState, resolveShipConfig, resolveShipEndpoint, runShip, SHIP_STATE_FILENAME, shipSpools, writeShipState, } from "./kit/ship.js";
+export type { RunShipOptions, ShipAuthMode, ShipConfig, ShipConfigInput, ShipFileCursor, ShipFileSummary, ShipSpoolsOptions, ShipState, ShipSummary, } from "./kit/ship.js";
 export type { ForbiddenOptions } from "./kit/forbidden.js";
 export { redactText, redactValue } from "./kit/record.js";
 export { loadConformance } from "./kit/conformance.js";

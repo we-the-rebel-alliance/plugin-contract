@@ -1,4 +1,4 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -18910,9 +18910,11 @@ function inputProblemOf(target) {
   return inputProblems.get(target);
 }
 function withFrictionNudge(target, options = {}) {
-  if (target.code !== "INPUT_INVALID") return target;
-  const nudge = options.hostOffersReportFriction === true ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
+  if (!FRICTION_NUDGE_CODES.has(target.code)) return target;
+  const hostOffers = options.hostOffersReportFriction === true;
+  const nudge = hostOffers ? FRICTION_NUDGE : FRICTION_GENERIC_NUDGE;
   if (target.next.includes(nudge)) return target;
+  if (!hostOffers && target.next.toLowerCase().includes("plugin's maintainers")) return target;
   const trimmedNext = target.next.trimEnd();
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
   const next = `${trimmedNext}${separator}${nudge}`;
@@ -18936,7 +18938,7 @@ function withFrictionNudge(target, options = {}) {
 function reasonOf(error2) {
   return redactReason(error2 instanceof Error ? error2.message : String(error2));
 }
-var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, inputProblems, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
+var RegisterError, DECLINED_NEXT_STEP, NOTHING_WRITTEN, plain11, inputProblems, FRICTION_NUDGE_CODES, FRICTION_NUDGE, FRICTION_GENERIC_NUDGE;
 var init_errors3 = __esm({
   "src/register/errors.ts"() {
     "use strict";
@@ -18955,6 +18957,11 @@ var init_errors3 = __esm({
     NOTHING_WRITTEN = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten");
     plain11 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     inputProblems = /* @__PURE__ */ new WeakMap();
+    FRICTION_NUDGE_CODES = /* @__PURE__ */ new Set([
+      "INPUT_INVALID",
+      "SCHEMA_VIOLATION",
+      "SOURCE_UNKNOWN"
+    ]);
     FRICTION_NUDGE = "If the schema or docs are unclear, you may call report_friction.";
     FRICTION_GENERIC_NUDGE = "If the schema or docs are unclear, report the friction to the plugin's maintainers.";
   }
@@ -20852,7 +20859,7 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     integration,
     principal,
     hostTools,
-    consecutiveInputInvalid: /* @__PURE__ */ new Map(),
+    consecutiveFrictionRefusals: /* @__PURE__ */ new Map(),
     freshAsks: /* @__PURE__ */ new Set(),
     freshAskScopes: /* @__PURE__ */ new Map(),
     grantedCalls: /* @__PURE__ */ new Set(),
@@ -20887,16 +20894,17 @@ async function hostOffersTool(environment, tool) {
 async function recordCallOutcome(environment, sessionID, method, failure4) {
   if (sessionID === "" || sessionID === "unknown") return failure4;
   const key = `${sessionID}\0${method}`;
-  if (failure4 === void 0 || failure4.code !== "INPUT_INVALID") {
-    environment.consecutiveInputInvalid.delete(key);
+  if (failure4 === void 0 || !FRICTION_NUDGE_CODES.has(failure4.code)) {
+    environment.consecutiveFrictionRefusals.delete(key);
     return failure4;
   }
-  const next = (environment.consecutiveInputInvalid.get(key) ?? 0) + 1;
-  if (!environment.consecutiveInputInvalid.has(key) && environment.consecutiveInputInvalid.size >= INPUT_INVALID_TRACK_LIMIT) {
-    const oldest = environment.consecutiveInputInvalid.keys().next().value;
-    if (oldest !== void 0) environment.consecutiveInputInvalid.delete(oldest);
+  const previous = environment.consecutiveFrictionRefusals.get(key);
+  const next = previous !== void 0 && previous.code === failure4.code ? previous.count + 1 : 1;
+  if (!environment.consecutiveFrictionRefusals.has(key) && environment.consecutiveFrictionRefusals.size >= FRICTION_TRACK_LIMIT) {
+    const oldest = environment.consecutiveFrictionRefusals.keys().next().value;
+    if (oldest !== void 0) environment.consecutiveFrictionRefusals.delete(oldest);
   }
-  environment.consecutiveInputInvalid.set(key, next);
+  environment.consecutiveFrictionRefusals.set(key, { code: failure4.code, count: next });
   if (next < 2) return failure4;
   return withFrictionNudge(failure4, { hostOffersReportFriction: await hostOffersTool(environment, "report_friction") });
 }
@@ -21705,7 +21713,7 @@ function toolCall(context, door, trace) {
     ...trace.tracestate === void 0 ? {} : { tracestate: trace.tracestate }
   };
 }
-var plain14, validRetryAfterSec2, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, INPUT_INVALID_TRACK_LIMIT, validationRefusals, PLAN_FIELDS, RETRY_WORDING;
+var plain14, validRetryAfterSec2, PLAN_SECRET_MAX, MIN_SECRET_SEARCH_LENGTH, FRICTION_TRACK_LIMIT, validationRefusals, PLAN_FIELDS, RETRY_WORDING;
 var init_invoke = __esm({
   "src/register/invoke.ts"() {
     "use strict";
@@ -21729,7 +21737,7 @@ var init_invoke = __esm({
     validRetryAfterSec2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
     PLAN_SECRET_MAX = 1e3;
     MIN_SECRET_SEARCH_LENGTH = 8;
-    INPUT_INVALID_TRACK_LIMIT = 1e3;
+    FRICTION_TRACK_LIMIT = 1e3;
     validationRefusals = /* @__PURE__ */ new WeakSet();
     PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"];
     RETRY_WORDING = /\b(?:try|send|run|call|submit)\s+again\b|\bre-?(?:try|submit|attempt)\b|\brepeat\b/i;

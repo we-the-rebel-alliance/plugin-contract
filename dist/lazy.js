@@ -1,11 +1,11 @@
-// @we-the-rebel-alliance/plugin-contract 0.8.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   assertLazySignInParity,
   buildLazyStubSource,
   createLazyEntry,
   diffLazySignIn
-} from "./chunks/chunk-ZURQ4HAL.js";
-import "./chunks/chunk-Z7FSSLSW.js";
+} from "./chunks/chunk-5AR5FGK4.js";
+import "./chunks/chunk-YDSBVU62.js";
 export {
   assertLazySignInParity,
   buildLazyStubSource,
