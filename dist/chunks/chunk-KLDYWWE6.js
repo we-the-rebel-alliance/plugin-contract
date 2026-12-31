@@ -2733,7 +2733,7 @@ async function withTimeout(work, timeoutMs) {
       if (settled) return;
       settled = true;
       timer = void 0;
-      resolve(void 0);
+      resolve({ timedOut: true });
     }, effectiveMs);
   });
   let pending;
@@ -2742,13 +2742,13 @@ async function withTimeout(work, timeoutMs) {
   } catch {
     settled = true;
     if (timer !== void 0) clearTimeout(timer);
-    return void 0;
+    return { timedOut: false, value: void 0 };
   }
   pending.catch(() => void 0);
   try {
-    return await Promise.race([pending, guard]);
+    return await Promise.race([pending.then((value) => ({ timedOut: false, value })), guard]);
   } catch {
-    return void 0;
+    return { timedOut: false, value: void 0 };
   } finally {
     settled = true;
     if (timer !== void 0) {
@@ -2800,7 +2800,8 @@ async function resolveActiveConnectionId(host, pluginName, account, options = {}
     const budget = remainingMs();
     if (budget <= 0) return void 0;
     const listed = await withTimeout(() => listFn.call(host.mcp), budget);
-    const entries = extractMcpEntries(listed);
+    if (listed.timedOut) return void 0;
+    const entries = extractMcpEntries(listed.value);
     for (const candidateServer of serverCandidates) {
       const match = entries.find((entry) => Object.hasOwn(entry, "name") && entry["name"] === candidateServer);
       if (match !== void 0 && Object.hasOwn(match, "integrationID")) {
@@ -2824,7 +2825,8 @@ async function resolveActiveConnectionId(host, pluginName, account, options = {}
     const budget = remainingMs();
     if (budget <= 0) return void 0;
     const activeConn = await withTimeout(() => activeFn(integrationID), budget);
-    const id = extractConnectionId(activeConn);
+    if (activeConn.timedOut) return void 0;
+    const id = extractConnectionId(activeConn.value);
     if (id !== void 0) return id;
   }
   return void 0;

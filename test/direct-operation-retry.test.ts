@@ -1303,6 +1303,71 @@ describe("register direct write retry identity", () => {
     })
   })
 
+  test("a declared numeric or boolean output type alone does not permit a private number or boolean echo", async () => {
+    await withTempJournal(async (path) => {
+      const schema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+          secretNumber: { type: "number", writeOnly: true },
+          secretFlag: { type: "boolean", writeOnly: true },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const output = {
+        type: "object",
+        properties: {
+          count: { type: "integer" },
+          flag: { type: "boolean" },
+        },
+        required: ["count", "flag"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: schema }
+      })
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({
+          input: schema,
+          output,
+          run: async (input) => {
+            runs += 1
+            return { count: input["secretNumber"], flag: input["secretFlag"] }
+          },
+        }),
+        { execution: { journal } },
+      )
+      try {
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-num", target: "button", secretNumber: 987654321, secretFlag: false }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-bool", target: "button", secretNumber: 123, secretFlag: true }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        assert.equal(runs, 2)
+        const db = new DatabaseSync(path)
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          assert.equal(rows.includes("987654321"), false)
+          assert.equal(rows.includes('"flag":true'), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
+
   test("a generic typed-write fixture accepts schema-constrained invariants and declared keys while rejecting free-form strings and computed keys", async () => {
     const typeInput = {
       type: "object",

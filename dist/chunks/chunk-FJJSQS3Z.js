@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-GQOHN3PC.js";
+} from "./chunk-H2FKL4QB.js";
 import {
   verifyGrantProof
 } from "./chunk-YY7HMINI.js";
@@ -15,10 +15,10 @@ import {
   RECONCILIATION_NEXT,
   failure,
   shortfallOf
-} from "./chunk-JLS4IAB5.js";
+} from "./chunk-GDK5LUBN.js";
 import {
   redactReason
-} from "./chunk-2L56CO37.js";
+} from "./chunk-KLDYWWE6.js";
 import {
   findAction
 } from "./chunk-V3T7KZXA.js";
@@ -400,9 +400,6 @@ function schemaConstrainsScalar(nodes, value) {
   for (const node of nodes) {
     if (node["const"] !== void 0 && Object.is(node["const"], value)) return true;
     if (Array.isArray(node["enum"]) && node["enum"].some((item) => Object.is(item, value))) return true;
-    const type = node["type"];
-    if (typeof value === "boolean" && (type === "boolean" || Array.isArray(type) && type.includes("boolean"))) return true;
-    if (typeof value === "number" && (type === "number" || type === "integer" || Array.isArray(type) && (type.includes("number") || type.includes("integer")))) return true;
   }
   return false;
 }

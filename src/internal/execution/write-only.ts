@@ -193,9 +193,6 @@ function schemaConstrainsScalar(nodes: readonly Record<string, unknown>[], value
   for (const node of nodes) {
     if (node["const"] !== undefined && Object.is(node["const"], value)) return true
     if (Array.isArray(node["enum"]) && node["enum"].some((item) => Object.is(item, value))) return true
-    const type = node["type"]
-    if (typeof value === "boolean" && (type === "boolean" || (Array.isArray(type) && type.includes("boolean")))) return true
-    if (typeof value === "number" && (type === "number" || type === "integer" || (Array.isArray(type) && (type.includes("number") || type.includes("integer"))))) return true
   }
   return false
 }

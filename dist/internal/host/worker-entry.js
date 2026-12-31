@@ -16860,9 +16860,6 @@ function schemaConstrainsScalar(nodes, value) {
   for (const node2 of nodes) {
     if (node2["const"] !== void 0 && Object.is(node2["const"], value)) return true;
     if (Array.isArray(node2["enum"]) && node2["enum"].some((item2) => Object.is(item2, value))) return true;
-    const type = node2["type"];
-    if (typeof value === "boolean" && (type === "boolean" || Array.isArray(type) && type.includes("boolean"))) return true;
-    if (typeof value === "number" && (type === "number" || type === "integer" || Array.isArray(type) && (type.includes("number") || type.includes("integer")))) return true;
   }
   return false;
 }
