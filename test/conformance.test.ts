@@ -5,12 +5,13 @@ import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { IDENTITY_MAX, REASON_MAX } from "../src/accounts.ts"
-import { serverOf, toolAction } from "../src/access.ts"
+import { evaluate, serverOf, toolAction, type PermissionRule } from "../src/access.ts"
 import { runConformance, t0, t1 } from "../src/conformance.ts"
 import { checkManifest, readInstalledManifest, type Manifest } from "../src/manifest.ts"
 import { eventHash } from "../src/events.ts"
 import { staticFindings } from "../src/internal/conformance/static.ts"
 import { grantAliasFindings, GRANT_ASSERT_TIMEOUT_MS, hostRuntimeProblem, RECOMMENDED_HOST, SUPPORTED_HOST, UNSUPPORTED_HOST } from "../src/internal/conformance/host.ts"
+import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
 import type { AssertResult, HostRun } from "../src/internal/host/index.ts"
 import { declarationFindings, optionsFindings } from "../src/internal/conformance/declaration.ts"
 import { accountFindings } from "../src/internal/conformance/accounts.ts"
@@ -1320,27 +1321,41 @@ describe("recorded sources, accounts, status, actions and grants", () => {
 })
 
 describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never a hang", () => {
-  /** The mcp example's fence: two aliases, each own MCP server, and the operation the grant names. */
-  let fence: { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string } | undefined
-  function fenceOf(): { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string } {
+  interface FenceCase {
+    readonly operation: string
+    readonly byAlias: Readonly<Record<string, string>>
+  }
+  /** The mcp example's fence: two aliases, each own MCP server, and every non-ask bare operation the grant names. */
+  let fence: { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string; cases: readonly FenceCase[] } | undefined
+  function fenceOf(): { manifest: Manifest; aliases: readonly string[]; allowed: string; denied: string; cases: readonly FenceCase[] } {
     if (fence !== undefined) return fence
     const installed = readInstalledManifest(join(here, "..", "examples", "mcp"))
     assert.ok(installed.ok, installed.ok ? "" : installed.problems.join("\n"))
     const manifest = installed.value.manifest
     const aliases = ["work", "personal"] as const
-    const source = manifest.sources.find((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")))
-    assert.ok(source, "the mcp example declares a source with a bare MCP operation")
-    const operation = (source.operations ?? []).find((entry) => !entry.includes("."))
-    assert.ok(operation)
+    const sources = manifest.sources.filter((entry) => (entry.operations ?? []).some((operation) => !operation.includes(".")))
+    const operations = [...new Set(sources.flatMap((source) => (source.operations ?? []).filter((operation) => !operation.includes(".")).map(String)))]
+    assert.ok(operations.length >= 1, "the mcp example declares a source with a bare MCP operation")
     const work = serverOf(manifest.plugin.name, aliases[0], aliases)
     const personal = serverOf(manifest.plugin.name, aliases[1], aliases)
     assert.ok(work.ok && personal.ok)
-    fence = { manifest, aliases, allowed: toolAction(work.value, operation), denied: toolAction(personal.value, operation) }
+    const cases = operations
+      .filter((operation) => (manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"])?.effect !== "deny")
+      .filter((operation) => (manifest.methods[`mcp:${operation}`] ?? manifest.methods["mcp:*"])?.effect !== "ask")
+      .map((operation) => ({
+        operation,
+        byAlias: { work: toolAction(work.value, operation), personal: toolAction(personal.value, operation) },
+      }))
+    assert.ok(cases.length >= 1)
+    const first = cases[0]!
+    fence = { manifest, aliases, allowed: first.byAlias["work"]!, denied: first.byAlias["personal"]!, cases }
     return fence
   }
 
-  /** The host a grant-alias check reads: a session id and the assert answers the test scripts; nothing else is used. */
-  function stubRun(assert: HostRun["assert"]): HostRun {
+  /** The host a grant-alias check reads: unique sessions carry the real fence rules into the scripted assert answers. */
+  function stubRun(assert: (input: { readonly sessionID: string; readonly action: string; readonly resources?: readonly string[] | undefined }, rules: readonly PermissionRule[]) => AssertResult | Promise<AssertResult>): HostRun {
+    const sessions = new Map<string, readonly PermissionRule[]>()
+    let next = 0
     return {
       host: "embedded-sdk",
       version: "2.6.7",
@@ -1352,50 +1367,96 @@ describe("T1.grant-alias: the deny side is exactly PERMISSION_DENIED, and never 
       calls: [],
       call: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no RPC" }),
       invokeTool: async () => ({ ok: false, code: "UNAVAILABLE", message: "the stub has no tool" }),
-      session: async () => "ses_grant_alias",
-      assert,
+      session: async (rules) => {
+        const id = `ses_grant_alias_${++next}`
+        sessions.set(id, rules)
+        return id
+      },
+      assert: async (input) => assert(input, sessions.get(input.sessionID) ?? []),
       close: async () => {},
     }
   }
 
   test("a leaky host that allows the other alias's tool is a T1.grant-alias error", async () => {
-    const { manifest, aliases, denied } = fenceOf()
-    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: true })), aliases)
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, new RegExp(`allows personal's tool ${denied}`))
+    const { manifest, aliases, cases, denied } = fenceOf()
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: true })), aliases, false, [], evidence)
+    assert.equal(found.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias"))
+    assert.ok(found.some((finding) => new RegExp(`allows personal's tool ${denied}`).test(finding.message)))
+    assert.ok(found.some((finding) => /allows work's tool/.test(finding.message)))
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "failed").length, cases.length * aliases.length * (aliases.length - 1))
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("own:") && entry.status === "measured").length, cases.length * aliases.length)
   })
 
   test("a host that asks never answers: the check reports TIMEOUT after its bound instead of hanging", async () => {
-    const { manifest, aliases, allowed } = fenceOf()
-    const run = stubRun((input) => (input.action === allowed ? Promise.resolve({ ok: true }) : new Promise<AssertResult>(() => {})))
+    const { manifest, aliases, cases } = fenceOf()
+    const run = stubRun((input, rules) => (evaluate(rules, input.action, "*") === "allow" ? Promise.resolve({ ok: true }) : new Promise<AssertResult>(() => {})))
     const started = Date.now()
-    const found = await grantAliasFindings(manifest, run, aliases)
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence)
     const elapsed = Date.now() - started
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, /TIMEOUT/)
+    assert.equal(found.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /TIMEOUT/.test(finding.message)))
+    assert.ok(found.some((finding) => /personal's tool/.test(finding.message)))
+    assert.ok(found.some((finding) => /work's tool/.test(finding.message)))
     assert.ok(elapsed >= GRANT_ASSERT_TIMEOUT_MS - 50, `the check waited ${elapsed} ms for the host's answer`)
-    assert.ok(elapsed < GRANT_ASSERT_TIMEOUT_MS * 8, `the check did not hang: ${elapsed} ms`)
+    assert.ok(elapsed < GRANT_ASSERT_TIMEOUT_MS * 12, `the check did not hang: ${elapsed} ms`)
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "failed" && entry.failureCode === "TIMEOUT").length, found.length)
   })
 
   test("a host that denies the other alias with PERMISSION_DENIED passes", async () => {
-    const { manifest, aliases, allowed } = fenceOf()
-    const run = stubRun(async (input) => (input.action === allowed ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "Permission denied" }))
-    assert.deepEqual(await grantAliasFindings(manifest, run, aliases), [])
+    const { manifest, aliases, cases } = fenceOf()
+    const run = stubRun(async (input, rules) => (evaluate(rules, input.action, "*") === "allow" ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "Permission denied" }))
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    assert.deepEqual(await grantAliasFindings(manifest, run, aliases, false, [], evidence), [])
+    assert.equal(evidence.entries.length, cases.length * aliases.length * aliases.length)
+    assert.ok(evidence.entries.every((entry) => entry.status === "measured"))
   })
 
   test("a deny with another code is a finding: only PERMISSION_DENIED proves the fence", async () => {
-    const { manifest, aliases, allowed } = fenceOf()
-    const run = stubRun(async (input) => (input.action === allowed ? { ok: true } : { ok: false, code: "UNAVAILABLE", message: "the tool failed" }))
-    const found = await grantAliasFindings(manifest, run, aliases)
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, /does not deny personal's tool .* with PERMISSION_DENIED: the host answered UNAVAILABLE/)
+    const { manifest, aliases, cases } = fenceOf()
+    const run = stubRun(async (input, rules) => (evaluate(rules, input.action, "*") === "allow" ? { ok: true } : { ok: false, code: "UNAVAILABLE", message: "the tool failed" }))
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence)
+    assert.equal(found.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /does not deny .* with PERMISSION_DENIED: the host answered UNAVAILABLE/.test(finding.message)))
+    assert.ok(found.some((finding) => /does not deny personal's tool/.test(finding.message)))
+    assert.ok(found.some((finding) => /does not deny work's tool/.test(finding.message)))
+    const failed = evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "failed")
+    assert.equal(failed.length, found.length)
+    assert.ok(failed.every((entry) => entry.failureCode === "UNAVAILABLE"))
   })
 
   test("a host that denies the granted alias's own tool is a finding", async () => {
-    const { manifest, aliases } = fenceOf()
-    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: false, code: "PERMISSION_DENIED", message: "Permission denied" })), aliases)
-    assert.deepEqual(ids(found), ["T1.grant-alias"])
-    assert.match(found[0]!.message, /does not allow its own tool/)
+    const { manifest, aliases, cases } = fenceOf()
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, stubRun(async () => ({ ok: false, code: "PERMISSION_DENIED", message: "Permission denied" })), aliases, false, [], evidence)
+    assert.equal(found.length, cases.length * aliases.length)
+    assert.ok(found.every((finding) => finding.id === "T1.grant-alias" && /does not allow its own tool/.test(finding.message)))
+    assert.ok(found.some((finding) => /a grant for work/.test(finding.message)))
+    assert.ok(found.some((finding) => /a grant for personal/.test(finding.message)))
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("own:") && entry.status === "failed").length, cases.length * aliases.length)
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("cross:") && entry.status === "measured").length, cases.length * aliases.length * (aliases.length - 1))
+  })
+
+  test("a single leaking alias pair is reported precisely while each other holder and other alias passes", async () => {
+    const { manifest, aliases, cases } = fenceOf()
+    const leakCase = cases[0]!
+    const leakAction = leakCase.byAlias["personal"]!
+    const run = stubRun(async (input, rules) => {
+      if (input.action === leakAction) return { ok: true }
+      if (evaluate(rules, input.action, "*") !== "allow") return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      return { ok: true }
+    })
+    const evidence = new EvidenceCollector({ directory: fixtureDirectory })
+    const found = await grantAliasFindings(manifest, run, aliases, false, [], evidence)
+    assert.equal(found.length, 1, JSON.stringify(found))
+    assert.match(found[0]!.message, new RegExp(`allows personal's tool ${leakAction}`))
+    const cross = evidence.entries.filter((entry) => entry.probe.startsWith("cross:"))
+    assert.equal(cross.length, cases.length * aliases.length * (aliases.length - 1))
+    assert.equal(cross.filter((entry) => entry.status === "failed").length, 1)
+    assert.equal(evidence.entries.filter((entry) => entry.probe.startsWith("own:") && entry.status === "measured").length, cases.length * aliases.length)
   })
 
   test("one alias is no fence to prove: the check asserts nothing", async () => {

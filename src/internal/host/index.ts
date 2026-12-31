@@ -54,7 +54,7 @@ import {
   type SyntheticRuntimeView,
   type SyntheticSerializedFixture,
 } from "../synthetic.ts"
-import { waitForActivation } from "./activation.ts"
+import { requestActivation, waitForActivation } from "./activation.ts"
 import { HostError } from "./errors.ts"
 
 export { waitForActivation, type ActivationOptions } from "./activation.ts"
@@ -679,8 +679,8 @@ export async function createHostCore(options: HostOptions, synthetic?: Synthetic
       permissions: options.sessionRules ?? [],
     })
     sessionID = session.id
-    // A prompt is what makes the SDK acquire the session's plugin instance.
-    await host.sessions.prompt({ sessionID: session.id, text: "activate the conformance plugin", delivery: "queue" }).catch(() => undefined)
+    // A prompt is what makes the SDK acquire the session's plugin instance, without resuming a model turn.
+    await requestActivation(host, session.id)
     await waitForActivation({
       isActive: () => setupDone || setupError !== undefined,
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),

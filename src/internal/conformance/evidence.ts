@@ -162,11 +162,12 @@ const SAFE_FAILURE_CODES = new Set<string>([...ERROR_CODES, "TIMEOUT", "HOST_TIM
 /** Extract only a whitelisted contract failure code from a message; never return the message itself. */
 export function failureCodeOf(reason: string | undefined): string | undefined {
   if (reason === undefined) return undefined
-  for (const code of SAFE_FAILURE_CODES) {
-    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    if (new RegExp(`(^|[^A-Za-z0-9_])${escaped}([^A-Za-z0-9_]|$)`).test(reason)) return code
+  let found: string | undefined
+  for (const match of reason.matchAll(/[A-Za-z][A-Za-z0-9_.]*/g)) {
+    const token = match[0]
+    if (SAFE_FAILURE_CODES.has(token)) found = token
   }
-  return undefined
+  return found
 }
 
 /** Collect per-probe evidence for one conformance report. */
