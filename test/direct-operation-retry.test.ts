@@ -1737,6 +1737,148 @@ describe("register direct write retry identity", () => {
     })
   })
 
+  test("contains and unproven conditional branches grant no output exemptions to other elements or branches", async () => {
+    await withTempJournal(async (path) => {
+      const inputSchema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+          text: { type: "string", writeOnly: true },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const containsOutput = {
+        type: "object",
+        properties: {
+          rows: {
+            type: "array",
+            contains: {
+              type: "object",
+              properties: {
+                kind: { const: "fixed" },
+                pending: { type: "boolean" },
+                message: { type: "string", enum: ["pending"] },
+              },
+              required: ["kind", "message"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["rows"],
+        additionalProperties: false,
+      } as const
+      const conditionalOutput = {
+        anyOf: [
+          {
+            type: "object",
+            properties: {
+              kind: { const: "fixed" },
+              message: { type: "string", enum: ["pending"] },
+            },
+            required: ["kind", "message"],
+            additionalProperties: false,
+          },
+          true,
+        ],
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: inputSchema }
+        m.methods.direct_conditional = { class: "write", accounts: "none", operationIdField: "operation_id", input: inputSchema }
+      })
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const handlers: Record<string, MethodHandler> = {
+        ...baseHandlers({
+          input: inputSchema,
+          output: containsOutput,
+          run: async (input) => {
+            runs += 1
+            const fixed = { kind: "fixed", message: "pending", pending: false }
+            if (input["operation_id"] === "op-contains-message") return { rows: [fixed, { kind: "free", message: "pending" }] }
+            if (input["operation_id"] === "op-contains-key") return { rows: [fixed, { kind: "free", pending: true }] }
+            return { rows: [fixed] }
+          },
+        }),
+        direct_conditional: handler({
+          description: "Direct conditional.",
+          input: inputSchema,
+          output: conditionalOutput,
+          run: async () => {
+            runs += 1
+            return { kind: "free", message: "pending" }
+          },
+        }),
+      }
+      const registration = await h.register(own, handlers, { execution: { journal } })
+      try {
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-contains-message", target: "button", text: "pending" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-contains-key", target: "button", text: "pending" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        await assert.rejects(
+          h.tools.get("demo_direct_conditional")!.tool.execute({ operation_id: "op-true-branch", target: "button", text: "pending" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        assert.equal(runs, 3)
+        const db = new DatabaseSync(path)
+        try {
+          const rows = db.prepare("SELECT operation_id, state, result_json FROM executions ORDER BY operation_id").all() as { readonly operation_id: string; readonly state: string; readonly result_json: string | null }[]
+          assert.equal(rows.length, 3)
+          for (const row of rows) {
+            assert.equal(row.state, "uncertain")
+            assert.equal(row.result_json, null)
+          }
+          assert.equal(JSON.stringify(rows).includes("pending"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+      const reopenedJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let reopenedRuns = 0
+      const reopened = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: reopenedJournal })
+      const reopenedRegistration = await reopened.register(
+        own,
+        {
+          ...handlers,
+          direct_write: handler({
+            description: "Direct write.",
+            input: inputSchema,
+            output: containsOutput,
+            run: async () => ((reopenedRuns += 1), { rows: [{ kind: "fixed", message: "pending", pending: false }, { kind: "free", message: "pending" }] }),
+          }),
+        },
+        { execution: { journal: reopenedJournal } },
+      )
+      try {
+        await assert.rejects(
+          reopened.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-contains-message", target: "button", text: "pending" }, context()),
+          /PLAN_USED/,
+        )
+        assert.equal(reopenedRuns, 0)
+        const db = new DatabaseSync(path, { readOnly: true })
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          assert.equal(rows.includes("pending"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await reopenedRegistration.dispose()
+        reopenedJournal.close()
+      }
+    })
+  })
+
   test("fresh permission asks still run before a retry replay and a denial stops it", async () => {
     await withTempJournal(async (path) => {
       const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })

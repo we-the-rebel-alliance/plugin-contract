@@ -403,6 +403,8 @@ function typeMatches(type, value) {
   });
 }
 function branchState(root, schema, value, active = /* @__PURE__ */ new Set()) {
+  if (schema === true) return "yes";
+  if (schema === false) return "no";
   if (!isRecord(schema)) return "unknown";
   let state = "yes";
   const merge = (next) => {
@@ -503,9 +505,13 @@ function selectNodesForValue(root, schema, value, refs = /* @__PURE__ */ new Set
     for (const key of ["anyOf", "oneOf"]) {
       const branches = node[key];
       if (!Array.isArray(branches)) continue;
-      const records = branches.filter(isRecord);
-      const possible = records.filter((branch) => branchState(root, branch, value) !== "no");
-      if (possible.length === 1) visit(possible[0], new Set(active));
+      const states = branches.map((branch) => branchState(root, branch, value));
+      const yes = states.filter((entry) => entry === "yes").length;
+      const proven = yes === 1 && states.every((entry) => entry === "yes" || entry === "no");
+      if (proven) {
+        const chosen = branches[states.indexOf("yes")];
+        if (isRecord(chosen)) visit(chosen, new Set(active));
+      }
     }
     if (isRecord(node["if"])) {
       const condition = branchState(root, node["if"], value);
@@ -550,15 +556,17 @@ function arrayItemSchemaNodes(root, nodes, index, value) {
   const child = [];
   for (const node of nodes) {
     const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : [];
-    if (isRecord(prefix[index])) child.push(...selectNodesForValue(root, prefix[index], value));
-    const items = node["items"];
-    if (Array.isArray(items)) {
-      const tuple = index < items.length ? items[index] : node["additionalItems"];
-      if (isRecord(tuple)) child.push(...selectNodesForValue(root, tuple, value));
-    } else if (isRecord(items)) {
-      child.push(...selectNodesForValue(root, items, value));
+    if (prefix.length > 0 && index < prefix.length) {
+      if (isRecord(prefix[index])) child.push(...selectNodesForValue(root, prefix[index], value));
+    } else {
+      const items = node["items"];
+      if (Array.isArray(items)) {
+        const tuple = index < items.length ? items[index] : node["additionalItems"];
+        if (isRecord(tuple)) child.push(...selectNodesForValue(root, tuple, value));
+      } else if (isRecord(items)) {
+        child.push(...selectNodesForValue(root, items, value));
+      }
     }
-    if (isRecord(node["contains"])) child.push(...selectNodesForValue(root, node["contains"], value));
   }
   return child;
 }

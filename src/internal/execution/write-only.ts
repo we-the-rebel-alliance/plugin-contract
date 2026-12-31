@@ -199,6 +199,8 @@ function typeMatches(type: unknown, value: unknown): boolean {
 type BranchState = "no" | "yes" | "unknown"
 
 function branchState(root: Record<string, unknown>, schema: unknown, value: unknown, active = new Set<string>()): BranchState {
+  if (schema === true) return "yes"
+  if (schema === false) return "no"
   if (!isRecord(schema)) return "unknown"
   let state: BranchState = "yes"
   const merge = (next: BranchState): void => {
@@ -301,11 +303,15 @@ function selectNodesForValue(root: Record<string, unknown>, schema: unknown, val
     for (const key of ["anyOf", "oneOf"] as const) {
       const branches = node[key]
       if (!Array.isArray(branches)) continue
-      const records = branches.filter(isRecord)
-      const possible = records.filter((branch) => branchState(root, branch, value) !== "no")
-      // Only one non-contradicted branch is applicable; ambiguous branches are handled conservatively by
-      // keeping only constraints outside the alternatives.
-      if (possible.length === 1) visit(possible[0] as Record<string, unknown>, new Set(active))
+      const states = branches.map((branch) => branchState(root, branch, value))
+      const yes = states.filter((entry) => entry === "yes").length
+      const proven = yes === 1 && states.every((entry) => entry === "yes" || entry === "no")
+      // Grant a branch's exemptions only when it is the one fully proven branch and every other branch is
+      // proven not to match. Unknown or multiple matching branches stay conservative without exemptions.
+      if (proven) {
+        const chosen = branches[states.indexOf("yes")]
+        if (isRecord(chosen)) visit(chosen, new Set(active))
+      }
     }
     if (isRecord(node["if"])) {
       const condition = branchState(root, node["if"], value)
@@ -354,15 +360,17 @@ function arrayItemSchemaNodes(root: Record<string, unknown>, nodes: readonly Rec
   const child: Record<string, unknown>[] = []
   for (const node of nodes) {
     const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : []
-    if (isRecord(prefix[index])) child.push(...selectNodesForValue(root, prefix[index], value))
-    const items = node["items"]
-    if (Array.isArray(items)) {
-      const tuple = index < items.length ? items[index] : node["additionalItems"]
-      if (isRecord(tuple)) child.push(...selectNodesForValue(root, tuple, value))
-    } else if (isRecord(items)) {
-      child.push(...selectNodesForValue(root, items, value))
+    if (prefix.length > 0 && index < prefix.length) {
+      if (isRecord(prefix[index])) child.push(...selectNodesForValue(root, prefix[index], value))
+    } else {
+      const items = node["items"]
+      if (Array.isArray(items)) {
+        const tuple = index < items.length ? items[index] : node["additionalItems"]
+        if (isRecord(tuple)) child.push(...selectNodesForValue(root, tuple, value))
+      } else if (isRecord(items)) {
+        child.push(...selectNodesForValue(root, items, value))
+      }
     }
-    if (isRecord(node["contains"])) child.push(...selectNodesForValue(root, node["contains"], value))
   }
   return child
 }
@@ -400,8 +408,10 @@ function privateEchoAt(root: Record<string, unknown>, value: unknown, schema: un
 
 /**
  * Whether a handler output leaks a private input value through an untrusted free-form string or computed key. Structural
- * keys declared by the output schema and scalar values constrained by the schema (enum, const or declared primitive
- * type) are not treated as echoes; nested objects and arrays are followed structurally.
+ * keys declared by the output schema and values constrained by an applicable or universal enum or const are not treated
+ * as echoes. Branch exemptions are granted only when the branch is proven applicable; conditions, boolean branches,
+ * `contains` and other conditional schemas get no speculative exemptions. Nested objects and arrays are followed
+ * structurally.
  */
 export function privateEchoInOutput(value: unknown, schema: unknown, privateValues: readonly unknown[]): boolean {
   if (privateValues.length === 0) return false
