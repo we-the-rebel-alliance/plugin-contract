@@ -76,7 +76,7 @@ Legend:
 
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| baku | `baku-plugin` | v0.0.11 | none | none | write, delete, export, admin | none | none | C | supported |
+| baku | `baku-plugin` | v0.0.12 | none | none | write, delete, export, admin | none | none | C | supported |
 | browse | `browse-plugin` | v0.0.15 | none | none | write, export, admin | none | none | C | supported |
 | catalog | `catalog-plugin` | v0.0.9 | none | none | write | none | none | 6 | supported |
 | computer | `computer-plugin` | v0.0.8 | none | none | write | none | none | core | supported |
