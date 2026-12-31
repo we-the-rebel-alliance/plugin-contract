@@ -77,6 +77,7 @@ Legend:
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | baku | `baku-plugin` | v0.0.12 | none | none | write, delete, export, admin | none | none | C | supported |
+| bloodshot | `bloodshot-plugin` | v0.0.2 | none | none | write | none | none | none | supported |
 | browse | `browse-plugin` | v0.0.15 | none | none | write, export, admin | none | none | C | supported |
 | catalog | `catalog-plugin` | v0.0.9 | none | none | write | none | none | 6 | supported |
 | computer | `computer-plugin` | v0.0.8 | none | none | write | none | none | core | supported |
@@ -135,6 +136,7 @@ Plugins merged on `master` at `plugin-contract` **v0.8.3** whose repository tag-
 | computer | none (ours) | none | **no server to build on**: our own code |
 | model | none (ours) | none | **no server to build on**: our own code |
 | baku | [Baku](https://github.com/anomalyco/baku) | `ba mcp` (local stdio) | **built on it**: the plugin starts the local server with a configured session and no account |
+| bloodshot | [Bloodshot](https://github.com/anomalyco/bloodshot) | none | **no server to build on**: the [standalone release](https://github.com/anomalyco/bloodshot/blob/v0.1.1/src/cli/bloodshot.blood) exposes local film and media commands through its CLI |
 | nova | none (ours) | none | **no server to build on**: our own code |
 | psychoengine | none (ours) | none | **no server to build on**: our own code |
 | telemetry | none (ours) | none | **no server to build on**: our own code |
