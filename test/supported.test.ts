@@ -47,7 +47,7 @@ const ROWS: Record<string, string[]> = {
   notion: ["notion","`notion-plugin`","v0.0.15","mcp (profile per alias)","notion.pages (events: doc), notion.calendar (snapshot: agenda), notion.databases (snapshot: table), notion.comments (snapshot: table), notion.users (snapshot: table)","write, send, share, delete, export, admin","bus","10 min","A","supported"],
   nova: ["nova","`nova-plugin`","v0.0.13","mcp (profile per alias)","nova.recipe (snapshot: x-nova/recipe)","write, admin","bus","none","core","supported"],
   openrouter: ["openrouter","`openrouter-plugin`","v0.0.12","mcp (profile per alias)","openrouter.credits (snapshot: metric), openrouter.models (snapshot: table), openrouter.providers (snapshot: table), openrouter.keys (snapshot: table), openrouter.presets (snapshot: list), openrouter.batches (snapshot: table)","write, send","bus","none","C","supported"],
-  pdf: ["pdf","`pdf-plugin`","v0.0.8","none","none","write, delete, export","none","none","none","supported"],
+  pdf: ["pdf","`pdf-plugin`","v0.0.9","none","none","write, delete, export","none","none","none","supported"],
   plaud: ["plaud","`plaud-plugin`","v0.0.10","mcp (profile per alias)","plaud.recordings (events: meeting), plaud.recent (snapshot: list)","export, admin","none","15 min","A","supported"],
   psychoengine: ["psychoengine","`psychoengine-plugin`","v0.0.6","none","none","write, send, share, delete, export, admin","none","none","C","supported"],
   slack: ["slack","`slack-plugin`","v0.0.17","mcp (profile per alias)","slack.channels (snapshot: table), slack.users (snapshot: table), slack.workspace (events: message), slack.mentions (events: message), slack.direct (events: message)","write, send, share, delete","bus","2 min","pilot","supported"],

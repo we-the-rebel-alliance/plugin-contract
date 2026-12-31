@@ -81,7 +81,7 @@ Legend:
 | catalog | `catalog-plugin` | v0.0.9 | none | none | write | none | none | 6 | supported |
 | computer | `computer-plugin` | v0.0.8 | none | none | write | none | none | core | supported |
 | inference | `inference-plugin` | v0.0.15 | integration (profile per alias) | none | send | none | none | C | supported |
-| pdf | `pdf-plugin` | v0.0.8 | none | none | write, delete, export | none | none | none | supported |
+| pdf | `pdf-plugin` | v0.0.9 | none | none | write, delete, export | none | none | none | supported |
 | psychoengine | `psychoengine-plugin` | v0.0.6 | none | none | write, send, share, delete, export, admin | none | none | C | supported |
 | speech | `speech-plugin` | v0.0.9 | none | none | write | none | none | C | supported |
 | tavily | `tavily-plugin` | v0.0.16 | mcp (profile per alias) | none | write | none | none | C | supported |
