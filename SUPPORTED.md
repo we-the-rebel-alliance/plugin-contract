@@ -76,12 +76,13 @@ Legend:
 
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| baku | `baku-plugin` | v0.0.10 | none | none | write, delete, export, admin | none | none | C | supported |
+| baku | `baku-plugin` | v0.0.12 | none | none | write, delete, export, admin | none | none | C | supported |
+| bloodshot | `bloodshot-plugin` | v0.0.2 | none | none | write | none | none | none | supported |
 | browse | `browse-plugin` | v0.0.15 | none | none | write, export, admin | none | none | C | supported |
 | catalog | `catalog-plugin` | v0.0.9 | none | none | write | none | none | 6 | supported |
 | computer | `computer-plugin` | v0.0.8 | none | none | write | none | none | core | supported |
 | inference | `inference-plugin` | v0.0.15 | integration (profile per alias) | none | send | none | none | C | supported |
-| pdf | `pdf-plugin` | v0.0.7 | none | none | write, delete, export | none | none | none | supported |
+| pdf | `pdf-plugin` | v0.0.9 | none | none | write, delete, export | none | none | none | supported |
 | psychoengine | `psychoengine-plugin` | v0.0.6 | none | none | write, send, share, delete, export, admin | none | none | C | supported |
 | speech | `speech-plugin` | v0.0.9 | none | none | write | none | none | C | supported |
 | tavily | `tavily-plugin` | v0.0.16 | mcp (profile per alias) | none | write | none | none | C | supported |
@@ -134,11 +135,12 @@ Plugins merged on `master` at `plugin-contract` **v0.8.3** whose repository tag-
 | messaging | none (ours) | none | **no server to build on**: our own code |
 | computer | none (ours) | none | **no server to build on**: our own code |
 | model | none (ours) | none | **no server to build on**: our own code |
-| baku | none (ours) | none | **no server to build on**: our own code |
+| baku | [Baku](https://github.com/anomalyco/baku) | `ba mcp` (local stdio) | **built on it**: the plugin starts the local server with a configured session and no account |
+| bloodshot | [Bloodshot](https://github.com/anomalyco/bloodshot) | none | **no server to build on**: the [standalone release](https://github.com/anomalyco/bloodshot/blob/v0.1.1/src/cli/bloodshot.blood) exposes local film and media commands through its CLI |
 | nova | none (ours) | none | **no server to build on**: our own code |
 | psychoengine | none (ours) | none | **no server to build on**: our own code |
 | telemetry | none (ours) | none | **no server to build on**: our own code |
-| pdf | Darkline | none | **no server to build on**: [Darkline](https://github.com/anomalyco/darkline) is a local CLI with no MCP server |
+| pdf | [Darkline](https://github.com/anomalyco/darkline) | `darkline mcp` (local stdio) | **uses the CLI directly**: the plugin limits commands and flags, confines paths and stages writes against the reviewed inputs |
 
 ## Not on the contract
 | Repository (today) | Why |
