@@ -20,6 +20,8 @@ export interface Finding {
 }
 
 import type { SyntheticProviderFixture } from "../internal/synthetic.ts"
+import type { EvidenceOptions, ProbeEvidence } from "../internal/conformance/report.ts"
+export type { EvidenceOptions, ProbeEvidence } from "../internal/conformance/report.ts"
 
 /** What the conformance module answers: whether the plugin conforms, every finding, and the T1 checks that ran. */
 /** One check that could not be proven because no programmatic synthetic provider fixture was supplied. */
@@ -34,6 +36,7 @@ export interface ConformanceReport {
   readonly unproven?: readonly UnprovenCheck[] | undefined
   readonly findings: Finding[]
   readonly checks?: readonly string[] | undefined
+  readonly evidence?: readonly ProbeEvidence[] | undefined
 }
 
 /** The options the conformance module takes, exactly as `src/conformance.ts` publishes them. */
@@ -46,6 +49,8 @@ export interface ConformanceOptions {
   entry?: string | undefined
   /** Programmatic trusted synthetic provider fixture; the CLI never accepts or imports a fixture path. */
   fixture?: SyntheticProviderFixture | undefined
+  /** Packed archive digest and CI run metadata copied into each evidence record. */
+  evidence?: EvidenceOptions | undefined
 }
 
 /**

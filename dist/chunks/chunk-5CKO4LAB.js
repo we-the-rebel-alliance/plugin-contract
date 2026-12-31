@@ -1748,6 +1748,25 @@ function effectFor(method, level) {
   if (method.effect === "deny") return "deny";
   return isMutatingMethod(method) ? level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny" : "allow";
 }
+function spendingOperations(manifest) {
+  const operations = /* @__PURE__ */ new Set();
+  const add = (operation) => operations.add(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation);
+  for (const action of manifest.actions) {
+    if (!action.effects.includes("spend")) continue;
+    for (const operation of manifest.methods[action.commit]?.operations ?? []) add(operation);
+  }
+  for (const source of manifest.sources) {
+    if (source.cost.class !== "metered" && source.cost.class !== "billed") continue;
+    for (const operation of source.operations ?? []) add(String(operation));
+  }
+  return operations;
+}
+function isMcpSpending(manifest, method, item, operations = spendingOperations(manifest)) {
+  if (!isMcpMethod(method)) return false;
+  const tool = method.slice("mcp:".length);
+  if (tool !== "*" && operations.has(tool)) return true;
+  return (item.operations ?? []).some((operation) => operations.has(operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation));
+}
 function effectForMethod(manifest, method, level, _localMachineMcp = manifest.plugin.localMachine === true) {
   const item = manifest.methods[method];
   if (item === void 0) return "deny";
@@ -2821,6 +2840,7 @@ export {
   toolAction,
   isMutatingMethod,
   effectFor,
+  isMcpSpending,
   effectForMethod,
   serverOf,
   aliasesFrom,

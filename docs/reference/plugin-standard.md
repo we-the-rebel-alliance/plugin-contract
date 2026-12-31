@@ -231,7 +231,10 @@ operation/account/target and independently declared target-bearing path/identity
 every mutation; existing-entity updates, inserts, deletions and ordered values are checked exactly, while a no-op,
 property reorder, restored value, unrelated counter/literal, extra entry or metadata-only change is not proof, and
 no-effect paths observe exact state restoration. The CLI never accepts a fixture path and fails clearly when the adapter
-is missing. Host checks run in a fresh disposable child process with a minimal environment allowlist and empty
+is missing. The conformance report carries per-probe `evidence`: the exact fixture, host, SDK, optional archive digest
+and CI run, expected effect, observed counts or missing cause, with distinct probe labels for repeated paths, so a
+reviewer can reproduce a failing probe without credentials or a live provider. Host checks run in a fresh disposable
+child process with a minimal environment allowlist and empty
 disposable HOME/TMP/XDG directories, so synthetic credentials, fetch guards and network-client isolation never overlap
 parent or parallel runs; other network clients are blocked and cannot qualify.
 

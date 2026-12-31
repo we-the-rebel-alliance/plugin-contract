@@ -230,6 +230,52 @@ describe("unproven CLI probes versus hard errors", () => {
     assert.equal(checkedActions[0]?.endsWith("_allowed_op"), true, `expected allowed_op first, got ${checkedActions[0]}`)
   })
 
+  test("grantAliasFindings consults mcp:* for ask effects, keeps own ask unproven without a fixture, and prefers non-ask ops", async () => {
+    const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: Record<string, unknown> }
+
+    const wildAskRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    wildAskRaw.sources = [{ ...wildAskRaw.sources[0]!, operations: ["sensitive_read"] }]
+    wildAskRaw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
+    const wildAsk = checkManifest(wildAskRaw)
+    assert.equal(wildAsk.ok, true, wildAsk.ok ? "" : wildAsk.problems.join("\n"))
+    if (!wildAsk.ok) return
+    const ownAskDeniedRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        if (input.action.includes("-work_")) return { ok: false, code: "PERMISSION_DENIED", message: "denied this ask" }
+        return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    const unproven: UnprovenCheck[] = []
+    const ownAskDenied = await grantAliasFindings(wildAsk.value, ownAskDeniedRun, ["work", "personal"], false, unproven)
+    assert.equal(isOk(ownAskDenied), true, JSON.stringify(ownAskDenied))
+    assert.ok(ownAskDenied.some((finding) => finding.id === "T1.grant-alias" && finding.level === "warning" && /denied this ask|without an approved syntheticProviderFixture ask/.test(finding.message)), JSON.stringify(ownAskDenied))
+    assert.ok(unproven.some((entry) => entry.id === "T1.grant-alias" && /own|ask/.test(entry.reason)))
+    const withFixture = await grantAliasFindings(wildAsk.value, ownAskDeniedRun, ["work", "personal"], true, [])
+    assert.equal(isOk(withFixture), false, JSON.stringify(withFixture))
+
+    // Exact non-ask operation wins over the wildcard ask row.
+    const mixedRaw = structuredClone(baseRaw.capabilities) as { sources: Array<{ operations?: string[] }>; methods: Record<string, Record<string, unknown>> }
+    mixedRaw.sources = [{ ...mixedRaw.sources[0]!, operations: ["sensitive_read", "safe_read"] }]
+    mixedRaw.methods["mcp:*"] = { class: "read", accounts: "optional", effect: "ask" }
+    mixedRaw.methods["mcp:safe_read"] = { class: "read", accounts: "optional", operations: ["safe_read"] }
+    const mixed = checkManifest(mixedRaw)
+    assert.equal(mixed.ok, true, mixed.ok ? "" : mixed.problems.join("\n"))
+    if (!mixed.ok) return
+    const checkedActions: string[] = []
+    const mixedRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        checkedActions.push(input.action)
+        return input.action.includes("-work_") ? { ok: true } : { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    const mixedUnproven: UnprovenCheck[] = []
+    assert.deepEqual(await grantAliasFindings(mixed.value, mixedRun, ["work", "personal"], false, mixedUnproven), [])
+    assert.equal(checkedActions[0]?.endsWith("_safe_read"), true, `expected safe_read first, got ${checkedActions[0]}`)
+    assert.deepEqual(mixedUnproven, [])
+  })
+
   test("grantAliasFindings checks metered source ops for alias isolation under allow-by-default", async () => {
     const baseRaw = JSON.parse(readFileSync(new URL("./fixtures/fixture-plugin/package.json", import.meta.url), "utf8")) as { capabilities: { plugin: Record<string, unknown>; sources: Array<Record<string, unknown>>; actions: Array<Record<string, unknown>>; methods: Record<string, Record<string, unknown>> } }
     baseRaw.capabilities.plugin["name"] = "affinity"
@@ -278,6 +324,19 @@ describe("unproven CLI probes versus hard errors", () => {
       },
     } as unknown as HostRun
     assert.deepEqual(await grantAliasFindings(checked.value, ownAllowedRun, ["work", "personal"], false, []), [])
+
+    // A metered source operation whose own assert asks is unproven without a fixture, not a false error.
+    const meteredAskDeniedRun = {
+      ...stubRun({}),
+      async assert(input: { action: string }) {
+        if (input.action.includes("-work_")) return { ok: false, code: "PERMISSION_DENIED", message: "denied this ask" }
+        return { ok: false, code: "PERMISSION_DENIED", message: "denied" }
+      },
+    } as unknown as HostRun
+    const meteredUnproven: UnprovenCheck[] = []
+    const meteredWarnings = await grantAliasFindings(checked.value, meteredAskDeniedRun, ["work", "personal"], false, meteredUnproven)
+    assert.equal(isOk(meteredWarnings), true, JSON.stringify(meteredWarnings))
+    assert.ok(meteredUnproven.some((entry) => entry.id === "T1.grant-alias"))
 
     // Cross-alias leak on the metered source op must still be an error.
     const leakedRun = {

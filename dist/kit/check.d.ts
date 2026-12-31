@@ -10,25 +10,30 @@
  * every local `SHA256SUMS` names bare files, and the kit is not in a runtime build.
  */
 import type { SyntheticProviderFixture } from "../internal/synthetic.js";
-import type { CommandContext, Finding, UnprovenCheck } from "./types.js";
+import type { CommandContext, Finding, ProbeEvidence, UnprovenCheck } from "./types.js";
+import type { EvidenceOptions } from "../internal/conformance/report.js";
 /** Run the conformance gate and the kit's repository checks: docs, contract links, forbidden text, package rules, sums and bundle. */
 export declare function checkPluginDetailed(context: CommandContext, options?: {
     readonly hosts?: readonly string[] | undefined;
     readonly entry?: string | undefined;
     readonly fixture?: SyntheticProviderFixture | undefined;
+    readonly evidence?: EvidenceOptions | undefined;
 }): Promise<{
     readonly findings: Finding[];
     readonly unproven: readonly UnprovenCheck[];
+    readonly evidence: readonly ProbeEvidence[];
 }>;
 /** Run the conformance gate and the kit's repository checks, returning findings only. */
 export declare function checkPlugin(context: CommandContext, options?: {
     readonly hosts?: readonly string[] | undefined;
     readonly entry?: string | undefined;
     readonly fixture?: SyntheticProviderFixture | undefined;
+    readonly evidence?: EvidenceOptions | undefined;
 }): Promise<Finding[]>;
 /** `plugin-kit check`: run the gates and print one report. */
 export declare function runCheck(context: CommandContext, options?: {
     readonly hosts?: readonly string[] | undefined;
     readonly entry?: string | undefined;
     readonly fixture?: SyntheticProviderFixture | undefined;
+    readonly evidence?: EvidenceOptions | undefined;
 }): Promise<number>;

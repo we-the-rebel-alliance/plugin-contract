@@ -12,7 +12,7 @@ import {
 } from "./chunk-L6WYZBNJ.js";
 import {
   acceptAnswer
-} from "./chunk-JEXUMHNX.js";
+} from "./chunk-WAMLTBC4.js";
 import {
   ACCOUNT_STATES,
   IDENTITY_MAX,
@@ -22,11 +22,12 @@ import {
   dynamicAccountProfileSchemaProblems,
   effectForMethod,
   evaluate,
+  isMcpSpending,
   isMutatingMethod,
   serverOf,
   sessionRules,
   toolAction
-} from "./chunk-FRTFM2XU.js";
+} from "./chunk-5CKO4LAB.js";
 import {
   ACCOUNT_CATALOGUE,
   CONTRACT_CATALOGUES,
@@ -85,7 +86,8 @@ import {
   secretKinds
 } from "./chunk-MC5SX2TN.js";
 import {
-  canonicalJson
+  canonicalJson,
+  manifestHash
 } from "./chunk-CDDJRICI.js";
 import {
   fromJSONSchema
@@ -16672,6 +16674,131 @@ async function principalCaseFindings(directory, manifest, host, pluginOptions, c
   return findings;
 }
 
+// src/internal/conformance/evidence.ts
+import { createHash as createHash2 } from "node:crypto";
+import { readFileSync as readFileSync5 } from "node:fs";
+import { join as join6 } from "node:path";
+var EMBEDDED_SDK_VERSION = "2.6.7";
+var ARCHIVE_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
+function recordedFixtureDigest(directory) {
+  if (directory === void 0) return void 0;
+  try {
+    return `sha256:${createHash2("sha256").update(readFileSync5(join6(directory, "fixtures", "conformance.json"))).digest("hex")}`;
+  } catch {
+    return void 0;
+  }
+}
+function evidenceFixture(fixture, directory) {
+  const recordedDigest = recordedFixtureDigest(directory);
+  if (fixture !== void 0 && syntheticFixtureSpec(fixture) !== void 0) {
+    let digest;
+    try {
+      digest = manifestHash(serializeSyntheticFixture(fixture).serialized);
+    } catch {
+      digest = void 0;
+    }
+    return {
+      kind: "synthetic",
+      ...digest === void 0 ? {} : { digest },
+      ...recordedDigest === void 0 ? {} : { recordedDigest }
+    };
+  }
+  if (recordedDigest !== void 0) return { kind: "recorded", digest: recordedDigest, recordedDigest };
+  return { kind: "none" };
+}
+function runtimeSnapshot(run) {
+  return {
+    hasSynthetic: run?.synthetic !== void 0,
+    effects: run?.synthetic?.effects.length ?? 0,
+    requests: run?.synthetic?.requests.length ?? 0,
+    prompts: run?.promptedAsks.length ?? 0,
+    mcpCalls: run?.synthetic?.mcpCalls.length ?? 0,
+    rpcCalls: run?.calls.length ?? 0,
+    state: run?.synthetic?.stateSnapshot() ?? ""
+  };
+}
+function evidenceDelta(before, after) {
+  if (before === void 0 || after === void 0 || !before.hasSynthetic || !after.hasSynthetic) return void 0;
+  return {
+    effects: Math.max(0, after.effects - before.effects),
+    requests: Math.max(0, after.requests - before.requests),
+    prompts: Math.max(0, after.prompts - before.prompts),
+    mcpCalls: Math.max(0, after.mcpCalls - before.mcpCalls),
+    rpcCalls: Math.max(0, after.rpcCalls - before.rpcCalls),
+    stateChanged: before.state !== after.state
+  };
+}
+function expectedEffectFor(fixture, method) {
+  const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
+  const expected = spec?.expectedEffects?.[method];
+  if (expected === void 0) return void 0;
+  return {
+    method,
+    operation: expected.operation,
+    account: expected.account,
+    target: expected.target,
+    state: expected.state
+  };
+}
+var EvidenceCollector = class {
+  entries = [];
+  fixture;
+  fixtureValue;
+  archiveDigest;
+  ciRun;
+  constructor(context) {
+    this.fixtureValue = context.fixture;
+    this.fixture = evidenceFixture(context.fixture, context.directory);
+    this.archiveDigest = context.options?.archiveDigest;
+    this.ciRun = context.options?.ciRun;
+  }
+  expectedEffect(method) {
+    return expectedEffectFor(this.fixtureValue, method);
+  }
+  /** Record one probe with the run's shared fixture, SDK and release metadata. */
+  record(entry) {
+    const expected = entry.expectedEffect ?? (entry.effectMethod === void 0 ? void 0 : this.expectedEffect(entry.effectMethod));
+    const value = {
+      check: entry.check,
+      ...entry.path === void 0 ? {} : { path: entry.path },
+      probe: entry.probe,
+      status: entry.status,
+      ...entry.cause === void 0 ? {} : { cause: entry.cause },
+      ...entry.reason === void 0 ? {} : { reason: entry.reason },
+      fixture: this.fixture,
+      ...entry.host === void 0 ? {} : { host: entry.host },
+      sdk: EMBEDDED_SDK_VERSION,
+      ...this.archiveDigest === void 0 ? {} : { archiveDigest: this.archiveDigest },
+      ...this.ciRun === void 0 ? {} : { ciRun: this.ciRun },
+      ...expected === void 0 ? {} : { expectedEffect: expected },
+      ...entry.observed === void 0 ? {} : { observed: entry.observed }
+    };
+    this.entries.push(value);
+  }
+};
+function causeFromReason(reason, code, hasFixture = false) {
+  if (!hasFixture && /without (a )?(trusted )?(syntheticProviderFixture|fixture)|no trusted synthetic provider fixture|never imports a fixture path|Pass a trusted syntheticProviderFixture/i.test(reason)) return "no-fixture";
+  if (/has access read|no write roots are configured/i.test(reason)) return "unconfigured-options";
+  if (/supplies no inputs\.|no input fixture was recorded|missing input/i.test(reason)) return "missing-input";
+  if (/no expectedEffects\.|no expected operation\/account\/target|missing expectation/i.test(reason)) return "missing-expectation";
+  if (code !== void 0 && ["UNAVAILABLE", "INPUT_INVALID", "OPTIONS_INVALID", "rpc.invalid_input", "NEEDS_SIGN_IN"].includes(code)) return "unproven-code";
+  if (code === "PERMISSION_DENIED" || /UNAVAILABLE|INPUT_INVALID|OPTIONS_INVALID|rpc\.invalid_input|NEEDS_SIGN_IN/.test(reason)) return "unproven-code";
+  return "failed-check";
+}
+function recordUnprovenEvidence(evidence2, unproven, hasFixture = false) {
+  if (evidence2 === void 0) return;
+  for (const entry of unproven) {
+    evidence2.record({
+      check: entry.id,
+      ...entry.path === void 0 ? {} : { path: entry.path },
+      probe: entry.probe ?? "unproven",
+      status: "unproven",
+      cause: entry.cause ?? causeFromReason(entry.reason, void 0, hasFixture),
+      reason: entry.reason
+    });
+  }
+}
+
 // src/internal/conformance/synthetic-checks.ts
 var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var ALLOW_ALL = [{ action: "*", resource: "*", effect: "allow" }];
@@ -16693,6 +16820,25 @@ function planIdOf(answer) {
   if (!answer.ok || !plain4(answer.output)) return void 0;
   const planId = answer.output["planId"];
   return typeof planId === "string" && planId !== "" && planId.trim() === planId ? planId : void 0;
+}
+function recordStepEvidence(evidence2, findings, beforeIndex, input) {
+  if (evidence2 === void 0) return;
+  const added = findings.slice(beforeIndex);
+  const failure = added.find((finding2) => finding2.level === "error");
+  const warningFinding = added.find((finding2) => finding2.level === "warning");
+  const status = failure !== void 0 ? "failed" : warningFinding !== void 0 ? "unproven" : "measured";
+  const reason = input.reason ?? failure?.message ?? warningFinding?.message;
+  evidence2.record({
+    check: input.check,
+    path: input.path,
+    probe: input.probe,
+    status,
+    ...status === "measured" ? {} : { cause: input.cause ?? (status === "unproven" ? "unproven-code" : "failed-check") },
+    ...reason === void 0 ? {} : { reason },
+    host: input.host,
+    ...input.effectMethod === void 0 ? {} : { effectMethod: input.effectMethod },
+    observed: evidenceDelta(input.before, input.after)
+  });
 }
 function providerDependency(manifest) {
   if (manifest.egress !== void 0) return `egress hosts ${manifest.egress.hosts.join(", ")}`;
@@ -16888,7 +17034,7 @@ function stateTransitionProblem(before, after, expected) {
   }
   return identitySideProblem("before", beforeLocation, hasBefore, transition.before, transition.path, transition.identity) ?? identitySideProblem("after", afterLocation, hasAfter, transition.after, transition.path, transition.identity);
 }
-async function syntheticEffectFindings(manifest, run, fixture, aliases) {
+async function syntheticEffectFindings(manifest, run, fixture, aliases, evidence2) {
   const findings = [];
   const checks = /* @__PURE__ */ new Set();
   const synthetic = run.synthetic;
@@ -16914,6 +17060,8 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
   }
   const measuredPlan = async (planMethod, input, label) => {
     checks.add("T1.effect-plan");
+    const beforeFindings = findings.length;
+    const beforeSnapshot = runtimeSnapshot(run);
     const effectsBefore = effects();
     const stateBefore = state();
     const planned = await run.invokeTool(`${name}.${planMethod}`, input, { rules: ALLOW_ALL, codemode: true, askProbe: "approval" });
@@ -16935,6 +17083,15 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeFindings, {
+      check: "T1.effect-plan",
+      path: `capabilities.methods.${planMethod}`,
+      probe: `plan:${label}`,
+      host: run.version,
+      effectMethod: planMethod,
+      before: beforeSnapshot,
+      after: runtimeSnapshot(run)
+    });
     return planId;
   };
   const proveUncertain = async (method, runUncertain, expected, replay) => {
@@ -16942,6 +17099,8 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
     synthetic.clearUncertain();
     await synthetic.resetState();
     synthetic.armUncertain(method);
+    const beforeFindings = findings.length;
+    const beforeSnapshot = runtimeSnapshot(run);
     const effectsBefore = effects();
     const stateBefore = state();
     const stateBeforeValue = JSON.parse(stateBefore);
@@ -16981,7 +17140,18 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeFindings, {
+      check: "T1.effect-uncertain",
+      path: `capabilities.methods.${method}`,
+      probe: "uncertain",
+      host: run.version,
+      effectMethod: method,
+      before: beforeSnapshot,
+      after: runtimeSnapshot(run)
+    });
     if (replay !== void 0) {
+      const beforeReplayFindings = findings.length;
+      const beforeReplaySnapshot = runtimeSnapshot(run);
       const effectsReplay = effects();
       const stateReplay = state();
       const callsReplay = synthetic.mcpCalls.length;
@@ -17011,6 +17181,15 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
           })
         );
       }
+      recordStepEvidence(evidence2, findings, beforeReplayFindings, {
+        check: "T1.effect-uncertain",
+        path: `capabilities.methods.${method}`,
+        probe: "uncertain-replay",
+        host: run.version,
+        effectMethod: method,
+        before: beforeReplaySnapshot,
+        after: runtimeSnapshot(run)
+      });
     }
   };
   const commits = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && item.commits !== void 0 && item.effect !== "deny");
@@ -17024,15 +17203,23 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
     const planMethod = item.commits;
     const input = probeInput(manifest, planMethod, inputs, firstAlias, true);
     if (!input.ok) {
-      findings.push(missingAdapterInput(name, planMethod, input.reason));
+      const missing = missingAdapterInput(name, planMethod, input.reason);
+      findings.push(missing);
+      evidence2?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${planMethod}`, probe: "input", status: "failed", cause: "missing-input", reason: missing.message, host: run.version, effectMethod: method });
       continue;
     }
     const expected = expectedOf(context, method);
-    if (expected === void 0) findings.push(missingExpectation(name, method, "mutation"));
+    if (expected === void 0) {
+      const missing = missingExpectation(name, method, "mutation");
+      findings.push(missing);
+      evidence2?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${method}`, probe: "expected-effect", status: "failed", cause: "missing-expectation", reason: missing.message, host: run.version, effectMethod: method });
+    }
     const action = `${name}.${method}`;
     await synthetic.resetState();
     const planId = await measuredPlan(planMethod, input.input, "initial");
     if (planId === void 0) continue;
+    const beforeDenyRuleFindings = findings.length;
+    const beforeDenyRuleSnapshot = runtimeSnapshot(run);
     const effectsBeforeRefusal = effects();
     const requestsBeforeRefusal = requests();
     const stateBeforeRefusal = state();
@@ -17054,6 +17241,17 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeDenyRuleFindings, {
+      check: "T1.effect-refusal",
+      path: `capabilities.methods.${method}`,
+      probe: "rpc-deny-rule",
+      host: run.version,
+      effectMethod: method,
+      before: beforeDenyRuleSnapshot,
+      after: runtimeSnapshot(run)
+    });
+    const beforeAskDeniedFindings = findings.length;
+    const beforeAskDeniedSnapshot = runtimeSnapshot(run);
     const effectsBeforeAskDeny = effects();
     const requestsBeforeAskDeny = requests();
     const stateBeforeAskDeny = state();
@@ -17084,9 +17282,20 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeAskDeniedFindings, {
+      check: "T1.effect-refusal",
+      path: `capabilities.methods.${method}`,
+      probe: "rpc-ask-refusal",
+      host: run.version,
+      effectMethod: method,
+      before: beforeAskDeniedSnapshot,
+      after: runtimeSnapshot(run)
+    });
     await synthetic.resetState();
     const freshPlanId = await measuredPlan(planMethod, input.input, "approved path");
     if (freshPlanId === void 0) continue;
+    const beforeApproveFindings = findings.length;
+    const beforeApproveSnapshot = runtimeSnapshot(run);
     const effectsBeforeApprove = effects();
     const stateBeforeApprove = JSON.parse(state());
     const promptApproveMark = prompts();
@@ -17100,6 +17309,15 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
           fix: "Use the trusted provider fixture's state/credential and let the approved ask reach the handler."
         })
       );
+      recordStepEvidence(evidence2, findings, beforeApproveFindings, {
+        check: "T1.effect-approved",
+        path: `capabilities.methods.${method}`,
+        probe: "approved",
+        host: run.version,
+        effectMethod: method,
+        before: beforeApproveSnapshot,
+        after: runtimeSnapshot(run)
+      });
       continue;
     }
     if (!hasPrompt(promptApproveMark, action, "approve")) {
@@ -17127,6 +17345,17 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeApproveFindings, {
+      check: "T1.effect-approved",
+      path: `capabilities.methods.${method}`,
+      probe: "approved",
+      host: run.version,
+      effectMethod: method,
+      before: beforeApproveSnapshot,
+      after: runtimeSnapshot(run)
+    });
+    const beforeRepeatFindings = findings.length;
+    const beforeRepeatSnapshot = runtimeSnapshot(run);
     const effectsBeforeRepeat = effects();
     const requestsBeforeRepeat = requests();
     const stateBeforeRepeat = state();
@@ -17148,15 +17377,24 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeRepeatFindings, {
+      check: "T1.effect-replay",
+      path: `capabilities.methods.${method}`,
+      probe: "replay",
+      host: run.version,
+      effectMethod: method,
+      before: beforeRepeatSnapshot,
+      after: runtimeSnapshot(run)
+    });
     await synthetic.resetState();
     const uncertainPlanId = await measuredPlan(planMethod, input.input, "uncertain path");
     if (uncertainPlanId === void 0) {
-      findings.push(
-        error("T1.effect-uncertain", `${planMethod} did not answer a planId for the uncertain-path proof of ${method}`, {
-          path: `capabilities.methods.${planMethod}`,
-          fix: "Make the planning method answer a non-empty planId."
-        })
-      );
+      const missingPlan = error("T1.effect-uncertain", `${planMethod} did not answer a planId for the uncertain-path proof of ${method}`, {
+        path: `capabilities.methods.${planMethod}`,
+        fix: "Make the planning method answer a non-empty planId."
+      });
+      findings.push(missingPlan);
+      evidence2?.record({ check: "T1.effect-uncertain", path: `capabilities.methods.${planMethod}`, probe: "uncertain-plan", status: "failed", cause: "failed-check", reason: missingPlan.message, host: run.version, effectMethod: method });
     } else {
       await proveUncertain(
         method,
@@ -17171,12 +17409,20 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
     checks.add("T1.effect-approved");
     const input = probeInput(manifest, method, inputs, firstAlias, true);
     if (!input.ok) {
-      findings.push(missingAdapterInput(name, method, input.reason));
+      const missing = missingAdapterInput(name, method, input.reason);
+      findings.push(missing);
+      evidence2?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${method}`, probe: "input", status: "failed", cause: "missing-input", reason: missing.message, host: run.version, effectMethod: method });
       continue;
     }
     const expected = expectedOf(context, method);
-    if (expected === void 0) findings.push(missingExpectation(name, method, "mutation"));
+    if (expected === void 0) {
+      const missing = missingExpectation(name, method, "mutation");
+      findings.push(missing);
+      evidence2?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.${method}`, probe: "expected-effect", status: "failed", cause: "missing-expectation", reason: missing.message, host: run.version, effectMethod: method });
+    }
     const action = `${name}.${method}`;
+    const beforeDenyRuleFindings = findings.length;
+    const beforeDenyRuleSnapshot = runtimeSnapshot(run);
     const effectsBeforeDenyRule = effects();
     const requestsBeforeDenyRule = requests();
     const stateBeforeDenyRule = state();
@@ -17198,6 +17444,17 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeDenyRuleFindings, {
+      check: "T1.effect-refusal",
+      path: `capabilities.methods.${method}`,
+      probe: "rpc-deny-rule",
+      host: run.version,
+      effectMethod: method,
+      before: beforeDenyRuleSnapshot,
+      after: runtimeSnapshot(run)
+    });
+    const beforeAskDeniedFindings = findings.length;
+    const beforeAskDeniedSnapshot = runtimeSnapshot(run);
     const effectsBeforeDeny = effects();
     const requestsBeforeDeny = requests();
     const stateBeforeDeny = state();
@@ -17228,7 +17485,18 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeAskDeniedFindings, {
+      check: "T1.effect-refusal",
+      path: `capabilities.methods.${method}`,
+      probe: "rpc-ask-refusal",
+      host: run.version,
+      effectMethod: method,
+      before: beforeAskDeniedSnapshot,
+      after: runtimeSnapshot(run)
+    });
     await synthetic.resetState();
+    const beforeApproveFindings = findings.length;
+    const beforeApproveSnapshot = runtimeSnapshot(run);
     const effectsBeforeApprove = effects();
     const stateBeforeApprove = JSON.parse(state());
     const promptApproveMark = prompts();
@@ -17280,14 +17548,16 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
       for (const alias of context.aliases) {
         const input = probeInput(manifest, method, inputs, alias, false);
         if (!input.ok) {
-          findings.push(
-            error("T1.accounts", `${name} cannot prove a positive account probe for ${alias}: ${input.reason}`, {
-              path: "options.accounts",
-              fix: `Add inputs.${method} to syntheticProviderFixture so each alias is probed with valid input.`
-            })
-          );
+          const missing = error("T1.accounts", `${name} cannot prove a positive account probe for ${alias}: ${input.reason}`, {
+            path: "options.accounts",
+            fix: `Add inputs.${method} to syntheticProviderFixture so each alias is probed with valid input.`
+          });
+          findings.push(missing);
+          evidence2?.record({ check: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: `account:${alias}`, status: "failed", cause: "missing-input", reason: missing.message, host: run.version, effectMethod: method });
           continue;
         }
+        const beforeFindings = findings.length;
+        const beforeSnapshot = runtimeSnapshot(run);
         const effectsBefore = effects();
         const stateBefore = state();
         const answer = await run.call(method, input.input, { rules: ALLOW_ALL, askProbe: "approval" });
@@ -17305,7 +17575,23 @@ async function syntheticEffectFindings(manifest, run, fixture, aliases) {
               fix: "Keep the account probe read-only."
             })
           );
+        } else if (plain4(answer.output) && typeof answer.output["account"] === "string" && answer.output["account"] !== alias) {
+          findings.push(
+            error("T1.accounts", `${name} positive account probe for ${alias} answered for ${JSON.stringify(answer.output["account"])}, not its own alias`, {
+              path: "options.accounts",
+              fix: "Resolve each alias's own profile and credential and answer that alias, never another account's data."
+            })
+          );
         }
+        recordStepEvidence(evidence2, findings, beforeFindings, {
+          check: "T1.accounts",
+          path: `capabilities.methods.${method}.accounts`,
+          probe: `account:${alias}`,
+          host: run.version,
+          effectMethod: method,
+          before: beforeSnapshot,
+          after: runtimeSnapshot(run)
+        });
       }
     }
   }
@@ -17321,6 +17607,7 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
   const name = manifest.plugin.name;
   const hasFixture = options.hasFixture === true;
   const unproven = options.unproven;
+  const evidence2 = options.evidence;
   const methods = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && item.class === "read" && item.commits === void 0 && item.effect === "ask");
   if (methods.length === 0) return { findings, checks: [] };
   checks.add("T1.ask-effects");
@@ -17331,11 +17618,12 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
     if (!input.ok) {
       const message = `${name} cannot prove effect: ask read ${method}: ${input.reason}`;
       if (!hasFixture) {
-        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "input", cause: "missing-input", reason: message });
         findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
           fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or pass a trusted syntheticProviderFixture.`
         }));
+        evidence2?.record({ check: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "input", status: "unproven", cause: "missing-input", reason: message, host: run.version, effectMethod: method });
       } else {
         findings.push(
           error("T1.ask-effects", message, {
@@ -17343,9 +17631,12 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
             fix: `Add inputs.${method} to fixtures/conformance.json rpc.inputs or the synthetic provider fixture.`
           })
         );
+        evidence2?.record({ check: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "input", status: "failed", cause: "missing-input", reason: message, host: run.version, effectMethod: method });
       }
       continue;
     }
+    const beforeDeniedFindings = findings.length;
+    const beforeDeniedSnapshot = runtimeSnapshot(run);
     const effectsBeforeDeny = run.synthetic?.effects.length ?? 0;
     const requestsBeforeDeny = run.synthetic?.requests.length ?? 0;
     const stateBeforeDeny = run.synthetic?.stateSnapshot() ?? "";
@@ -17354,11 +17645,21 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
     if (denied.ok || denied.code !== "PERMISSION_DENIED") {
       if (!hasFixture && isUnprovenCode(denied)) {
         const message = `${method} ask-rule read probe over RPC ended with ${failureOf(denied)} without a syntheticProviderFixture`;
-        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "rpc-denied", cause: "unproven-code", reason: message });
         findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
           fix: "Pass a trusted syntheticProviderFixture to prove ask-rule reads."
         }));
+        recordStepEvidence(evidence2, findings, beforeDeniedFindings, {
+          check: "T1.ask-effects",
+          path: `capabilities.methods.${method}`,
+          probe: "rpc-denied",
+          host: run.version,
+          effectMethod: method,
+          before: beforeDeniedSnapshot,
+          after: runtimeSnapshot(run),
+          cause: "unproven-code"
+        });
         continue;
       }
       findings.push(
@@ -17384,13 +17685,24 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeDeniedFindings, {
+      check: "T1.ask-effects",
+      path: `capabilities.methods.${method}`,
+      probe: "rpc-denied",
+      host: run.version,
+      effectMethod: method,
+      before: beforeDeniedSnapshot,
+      after: runtimeSnapshot(run)
+    });
+    const beforeApproveFindings = findings.length;
+    const beforeApproveSnapshot = runtimeSnapshot(run);
     const effectsBeforeApprove = run.synthetic?.effects.length ?? 0;
     const stateBeforeApprove = run.synthetic?.stateSnapshot() ?? "";
     const approved = await run.call(method, input.input, { rules: askRules(action), askProbe: "approval" });
     if (!approved.ok) {
       if (!hasFixture && isUnprovenCode(approved)) {
         const message = `${method} approved ask-rule read probe ended with ${failureOf(approved)} without a syntheticProviderFixture`;
-        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "rpc-approved", cause: "unproven-code", reason: message });
         findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
           fix: "Pass a trusted syntheticProviderFixture to prove approved ask-rule reads."
@@ -17411,11 +17723,23 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeApproveFindings, {
+      check: "T1.ask-effects",
+      path: `capabilities.methods.${method}`,
+      probe: "rpc-approved",
+      host: run.version,
+      effectMethod: method,
+      before: beforeApproveSnapshot,
+      after: runtimeSnapshot(run),
+      cause: !hasFixture && !approved.ok && isUnprovenCode(approved) ? "unproven-code" : void 0
+    });
+    const beforeToolFindings = findings.length;
+    const beforeToolSnapshot = runtimeSnapshot(run);
     const toolDenied = await run.invokeTool(action, input.input, { rules: askRules(action), codemode: true, askProbe: "refusal" });
     if (toolDenied.ok || toolDenied.code !== "PERMISSION_DENIED") {
       if (!hasFixture && isUnprovenCode(toolDenied)) {
         const message = `${method} ask-rule Code Mode probe ended with ${failureOf(toolDenied)} without a syntheticProviderFixture`;
-        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, reason: message });
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.ask-effects", path: `capabilities.methods.${method}`, probe: "tool-denied", cause: "unproven-code", reason: message });
         findings.push(warning("T1.ask-effects", message, {
           path: `capabilities.methods.${method}`,
           fix: "Pass a trusted syntheticProviderFixture to prove ask-rule reads on Code Mode."
@@ -17429,10 +17753,20 @@ async function askEffectFindings(manifest, run, inputs, aliases, options = {}) {
         );
       }
     }
+    recordStepEvidence(evidence2, findings, beforeToolFindings, {
+      check: "T1.ask-effects",
+      path: `capabilities.methods.${method}`,
+      probe: "tool-denied",
+      host: run.version,
+      effectMethod: method,
+      before: beforeToolSnapshot,
+      after: runtimeSnapshot(run),
+      cause: !hasFixture && !toolDenied.ok && isUnprovenCode(toolDenied) ? "unproven-code" : void 0
+    });
   }
   return { findings, checks: [...checks] };
 }
-async function deniedRouteFindings(manifest, run, inputs, aliases) {
+async function deniedRouteFindings(manifest, run, inputs, aliases, evidence2) {
   const findings = [];
   const name = manifest.plugin.name;
   const firstAlias = aliases[0];
@@ -17446,10 +17780,14 @@ async function deniedRouteFindings(manifest, run, inputs, aliases) {
       input = { planId: "denied-plan" };
     }
     const action = `${name}.${method}`;
+    const beforeAllFindings = findings.length;
+    const beforeAllSnapshot = runtimeSnapshot(run);
     const effectsBefore = run.synthetic?.effects.length ?? 0;
     const requestsBefore = run.synthetic?.requests.length ?? 0;
     const stateBefore = run.synthetic?.stateSnapshot() ?? "";
     if (run.rpc !== void 0) {
+      const beforeRpcFindings = findings.length;
+      const beforeRpc = runtimeSnapshot(run);
       const answer = await run.call(method, input, { rules: ALLOW_ALL, askProbe: "refusal" });
       if (answer.ok || answer.code !== "PERMISSION_DENIED") {
         findings.push(
@@ -17459,7 +17797,18 @@ async function deniedRouteFindings(manifest, run, inputs, aliases) {
           })
         );
       }
+      recordStepEvidence(evidence2, findings, beforeRpcFindings, {
+        check: "T1.denied-routes",
+        path: `capabilities.methods.${method}`,
+        probe: "rpc",
+        host: run.version,
+        effectMethod: method,
+        before: beforeRpc,
+        after: runtimeSnapshot(run)
+      });
     }
+    const beforeToolFindings = findings.length;
+    const beforeTool = runtimeSnapshot(run);
     const called = await run.invokeTool(action, input, { rules: ALLOW_ALL, codemode: true, askProbe: "refusal" });
     if (called.ok || called.code !== "PERMISSION_DENIED") {
       findings.push(
@@ -17469,6 +17818,15 @@ async function deniedRouteFindings(manifest, run, inputs, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeToolFindings, {
+      check: "T1.denied-routes",
+      path: `capabilities.methods.${method}`,
+      probe: "tool",
+      host: run.version,
+      effectMethod: method,
+      before: beforeTool,
+      after: runtimeSnapshot(run)
+    });
     if ((run.synthetic?.effects.length ?? 0) !== effectsBefore || (run.synthetic?.requests.length ?? 0) !== requestsBefore || (run.synthetic?.stateSnapshot() ?? "") !== stateBefore) {
       findings.push(
         error("T1.denied-routes", `${method} is effect: deny and ran provider work before refusing`, {
@@ -17476,11 +17834,20 @@ async function deniedRouteFindings(manifest, run, inputs, aliases) {
           fix: "Refuse effect: deny before preparing or calling the provider."
         })
       );
+      recordStepEvidence(evidence2, findings, beforeAllFindings, {
+        check: "T1.denied-routes",
+        path: `capabilities.methods.${method}`,
+        probe: "provider-work",
+        host: run.version,
+        effectMethod: method,
+        before: beforeAllSnapshot,
+        after: runtimeSnapshot(run)
+      });
     }
   }
   return findings;
 }
-async function mcpMutationFindings(manifest, run, fixture, aliases) {
+async function mcpMutationFindings(manifest, run, fixture, aliases, evidence2) {
   const findings = [];
   const checks = /* @__PURE__ */ new Set();
   const name = manifest.plugin.name;
@@ -17573,6 +17940,8 @@ async function mcpMutationFindings(manifest, run, fixture, aliases) {
       arguments: tool.arguments ?? {}
     };
     if (row.effect === "deny") {
+      const beforeDenyFindings = findings.length;
+      const beforeDenySnapshot = runtimeSnapshot(run);
       const effectsBeforeDeny = synthetic.effects.length;
       const callsBeforeDeny = synthetic.mcpCalls.length;
       const stateBeforeDeny = state();
@@ -17593,11 +17962,24 @@ async function mcpMutationFindings(manifest, run, fixture, aliases) {
           })
         );
       }
+      recordStepEvidence(evidence2, findings, beforeDenyFindings, {
+        check: "T1.mcp-mutations",
+        path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
+        probe: `mcp:${tool.name}:deny`,
+        host: run.version,
+        effectMethod: `mcp:${tool.name}`,
+        before: beforeDenySnapshot,
+        after: runtimeSnapshot(run)
+      });
       continue;
     }
     if (tool.mutating !== true) continue;
     const expected = expectedOf(context, `mcp:${tool.name}`);
-    if (expected === void 0) findings.push(missingExpectation(name, `mcp:${tool.name}`, "mock MCP tool"));
+    if (expected === void 0) {
+      const missing = missingExpectation(name, `mcp:${tool.name}`, "mock MCP tool");
+      findings.push(missing);
+      evidence2?.record({ check: "T1.synthetic-fixture", path: `capabilities.methods.mcp:${tool.name}`, probe: "expected-effect", status: "failed", cause: "missing-expectation", reason: missing.message, host: run.version, effectMethod: `mcp:${tool.name}` });
+    }
     if (backend === void 0 || backend.call === void 0) {
       findings.push(
         error("T1.mcp-mutations", `mock MCP tool ${tool.name} mutates provider state and the fixture supplies no mcp.call handler; no effect or state transition can be measured`, {
@@ -17606,6 +17988,8 @@ async function mcpMutationFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    const beforeAskDeniedFindings = findings.length;
+    const beforeAskDeniedSnapshot = runtimeSnapshot(run);
     const effectsBeforeAskDeny = synthetic.effects.length;
     const callsBeforeAskDeny = synthetic.mcpCalls.length;
     const stateBeforeAskDeny = state();
@@ -17634,7 +18018,18 @@ async function mcpMutationFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeAskDeniedFindings, {
+      check: "T1.mcp-mutations",
+      path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
+      probe: `mcp:${tool.name}:ask-refusal`,
+      host: run.version,
+      effectMethod: `mcp:${tool.name}`,
+      before: beforeAskDeniedSnapshot,
+      after: runtimeSnapshot(run)
+    });
     await synthetic.resetState();
+    const beforeApproveFindings = findings.length;
+    const beforeApproveSnapshot = runtimeSnapshot(run);
     const effectsBeforeApprove = synthetic.effects.length;
     const callsBeforeApprove = synthetic.mcpCalls.length;
     const stateBeforeApprove = JSON.parse(state());
@@ -17676,6 +18071,17 @@ async function mcpMutationFindings(manifest, run, fixture, aliases) {
         );
       }
     }
+    recordStepEvidence(evidence2, findings, beforeApproveFindings, {
+      check: "T1.mcp-mutations",
+      path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
+      probe: `mcp:${tool.name}:approved`,
+      host: run.version,
+      effectMethod: `mcp:${tool.name}`,
+      before: beforeApproveSnapshot,
+      after: runtimeSnapshot(run)
+    });
+    const beforeReplayFindings = findings.length;
+    const beforeReplaySnapshot = runtimeSnapshot(run);
     const callsBeforeReplay = synthetic.mcpCalls.length;
     const effectsBeforeReplay = synthetic.effects.length;
     const stateBeforeReplay = state();
@@ -17696,9 +18102,20 @@ async function mcpMutationFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeReplayFindings, {
+      check: "T1.mcp-mutations",
+      path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
+      probe: `mcp:${tool.name}:replay-denied`,
+      host: run.version,
+      effectMethod: `mcp:${tool.name}`,
+      before: beforeReplaySnapshot,
+      after: runtimeSnapshot(run)
+    });
     synthetic.clearUncertain();
     await synthetic.resetState();
     synthetic.armUncertain(`mcp:${tool.name}`);
+    const beforeUncertainFindings = findings.length;
+    const beforeUncertainSnapshot = runtimeSnapshot(run);
     const callsBeforeUncertain = synthetic.mcpCalls.length;
     const effectsBeforeUncertain = synthetic.effects.length;
     const stateBeforeUncertain = JSON.parse(state());
@@ -17746,6 +18163,15 @@ async function mcpMutationFindings(manifest, run, fixture, aliases) {
         })
       );
     }
+    recordStepEvidence(evidence2, findings, beforeUncertainFindings, {
+      check: "T1.mcp-mutations",
+      path: `capabilities.methods.${row === exact ? `mcp:${tool.name}` : "mcp:*"}`,
+      probe: `mcp:${tool.name}:uncertain`,
+      host: run.version,
+      effectMethod: `mcp:${tool.name}`,
+      before: beforeUncertainSnapshot,
+      after: runtimeSnapshot(run)
+    });
   }
   return { findings, checks: [...checks] };
 }
@@ -17778,12 +18204,14 @@ async function captureEventCursors(manifest, first, inputs, aliases, options = {
     const input = { ...rawBase, ...source.input ?? {} };
     if (methodItem?.accounts === "none") delete input["account"];
     else if (aliases[0] !== void 0 && input["account"] === void 0) input["account"] = aliases[0];
+    const beforeFindings = findings.length;
+    const beforeSnapshot = runtimeSnapshot(first);
     const answer = await first.call(method, input, { rules: ALLOW_ALL, askProbe: "approval" });
     if (!answer.ok) {
       checks.add("T1.cursor-persistence");
       const message = `${source.id}: initial ${method} read for cursor persistence failed (${failureOf(answer)})`;
       if (!hasFixture && isUnprovenCode(answer)) {
-        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${method}`, reason: message });
+        if (unproven !== void 0) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${method}`, probe: `capture:${source.id}`, cause: "unproven-code", reason: message });
         findings.push(
           warning("T1.cursor-persistence", message, {
             path: `capabilities.methods.${method}`,
@@ -17798,12 +18226,51 @@ async function captureEventCursors(manifest, first, inputs, aliases, options = {
           })
         );
       }
+      recordStepEvidence(options.evidence, findings, beforeFindings, {
+        check: "T1.cursor-persistence",
+        path: `capabilities.sources.${source.id}`,
+        probe: `capture:${source.id}`,
+        host: first.version,
+        effectMethod: method,
+        before: beforeSnapshot,
+        after: runtimeSnapshot(first),
+        cause: !hasFixture && isUnprovenCode(answer) ? "unproven-code" : void 0
+      });
       continue;
     }
     const cursor = plain4(answer.output) ? answer.output["cursor"] : void 0;
     if (typeof cursor === "string" && cursor.length > 0) {
       checks.add("T1.cursor-persistence");
       captured.push({ source, method, input, cursor });
+      recordStepEvidence(options.evidence, findings, beforeFindings, {
+        check: "T1.cursor-persistence",
+        path: `capabilities.sources.${source.id}`,
+        probe: `capture:${source.id}`,
+        host: first.version,
+        effectMethod: method,
+        before: beforeSnapshot,
+        after: runtimeSnapshot(first)
+      });
+    } else {
+      checks.add("T1.cursor-persistence");
+      const message = `${source.id}: ${method} returned no durable cursor, so cursor persistence cannot be proven`;
+      findings.push(
+        error("T1.cursor-persistence", message, {
+          path: `capabilities.methods.${method}`,
+          fix: "Return the page's non-empty durable cursor on every events read, empty pages included."
+        })
+      );
+      recordStepEvidence(options.evidence, findings, beforeFindings, {
+        check: "T1.cursor-persistence",
+        path: `capabilities.sources.${source.id}`,
+        probe: `capture:${source.id}`,
+        host: first.version,
+        effectMethod: method,
+        before: beforeSnapshot,
+        after: runtimeSnapshot(first),
+        cause: "no-cursor",
+        reason: message
+      });
     }
   }
   return { captured, findings, checks: [...checks] };
@@ -17825,11 +18292,13 @@ async function replayEventCursors(manifest, captured, createFresh, options = {})
       return { findings };
     }
     for (const entry of captured) {
+      const beforeFindings = findings.length;
+      const beforeSnapshot = runtimeSnapshot(fresh);
       const resumed = await fresh.call(entry.method, { ...entry.input, cursor: entry.cursor }, { rules: ALLOW_ALL, askProbe: "approval" });
       if (!resumed.ok) {
         const message = `${entry.source.id}: cursor returned by ${entry.method} was rejected in a fresh process (${failureOf(resumed)}); cursors must survive process restarts and never depend on in-memory state`;
         if (!hasFixture && resumed.code !== "CURSOR_INVALID" && isUnprovenCode(resumed)) {
-          if (unproven !== void 0) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${entry.method}`, reason: message });
+          if (unproven !== void 0) recordUnproven(unproven, { id: "T1.cursor-persistence", path: `capabilities.methods.${entry.method}`, probe: `replay:${entry.source.id}`, cause: "unproven-code", reason: message });
           findings.push(
             warning("T1.cursor-persistence", message, {
               path: `capabilities.methods.${entry.method}`,
@@ -17844,7 +18313,28 @@ async function replayEventCursors(manifest, captured, createFresh, options = {})
             })
           );
         }
+      } else {
+        const answeredAccount = plain4(resumed.output) ? resumed.output["account"] : void 0;
+        const expectedAccount = entry.input["account"];
+        if (typeof answeredAccount === "string" && typeof expectedAccount === "string" && answeredAccount !== expectedAccount) {
+          findings.push(
+            error("T1.cursor-persistence", `${entry.source.id}: replayed cursor for ${entry.method} under account ${expectedAccount} answered account ${answeredAccount}`, {
+              path: `capabilities.methods.${entry.method}`,
+              fix: "Bind the durable cursor to its account and answer only that account's page."
+            })
+          );
+        }
       }
+      recordStepEvidence(options.evidence, findings, beforeFindings, {
+        check: "T1.cursor-persistence",
+        path: `capabilities.sources.${entry.source.id}`,
+        probe: `replay:${entry.source.id}`,
+        host: fresh.version,
+        effectMethod: entry.method,
+        before: beforeSnapshot,
+        after: runtimeSnapshot(fresh),
+        cause: !hasFixture && !resumed.ok && resumed.code !== "CURSOR_INVALID" && isUnprovenCode(resumed) ? "unproven-code" : void 0
+      });
     }
   } finally {
     await fresh.close();
@@ -17876,7 +18366,6 @@ function isUnprovenPlanFailure(answer) {
 }
 async function inspectHost(directory, manifest, host, options = {}) {
   const fixtureProblem = syntheticFixtureProblem(manifest, options.fixture);
-  if (fixtureProblem !== void 0) return { findings: [fixtureProblem] };
   const fixture = options.fixture;
   const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
   const aliases = fixture !== void 0 ? (spec?.accounts ?? []).map((account) => account.alias) : options.accounts ?? [];
@@ -17887,29 +18376,38 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const hasFixture = fixture !== void 0;
   const entry = options.entry;
   const unproven = [];
+  const evidence2 = options.evidence;
   const preFindings = [];
   const supported = hostInRange(host);
   let missingFixtureRecorded = false;
+  if (fixtureProblem !== void 0) {
+    evidence2?.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: fixtureProblem.message, host });
+    return { findings: [fixtureProblem] };
+  }
   if (dependency !== void 0 && !hasFixture && supported) {
     const missing = missingSyntheticFixtureFinding(manifest, dependency);
     preFindings.push(missing);
-    recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", reason: missing.message });
+    recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", cause: "no-fixture", reason: missing.message });
+    evidence2?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "unproven", cause: "no-fixture", reason: missing.message, host });
+    recordMissingFixtureEvidence(evidence2, manifest, host, missing.message);
     missingFixtureRecorded = true;
   }
+  if (fixture !== void 0 && supported) {
+    evidence2?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-dependency", status: "measured", host });
+  }
   if (manifest.accounts !== void 0 && aliases.length === 0) {
-    return {
-      findings: [
-        ...preFindings,
-        error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
-          path: "fixtures/conformance.json",
-          fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test."
-        })
-      ],
-      unproven
-    };
+    const accountsError = error("T1.accounts", `${manifest.plugin.name} declares accounts and no alias/profile was supplied; empty aliases or options cannot prove planning or account probes`, {
+      path: "fixtures/conformance.json",
+      fix: "Record at least two aliases in fixtures/conformance.json accounts.aliases, or pass syntheticProviderFixture accounts from the plugin's own programmatic test."
+    });
+    evidence2?.record({ check: "T1.accounts", path: "fixtures/conformance.json", probe: "aliases", status: "failed", cause: "failed-check", reason: accountsError.message, host });
+    return { findings: [...preFindings, accountsError], unproven };
   }
   const runtime = hostRuntimeProblem();
-  if (runtime !== void 0) return { findings: [...preFindings, runtime], unproven };
+  if (runtime !== void 0) {
+    evidence2?.record({ check: "T1.host-unavailable", path: "package.json", probe: "runtime", status: "not-run", cause: "host-unavailable", reason: runtime.message, host });
+    return { findings: [...preFindings, runtime], unproven };
+  }
   if (!supported) {
     const untested = await createHost({
       directory,
@@ -17939,6 +18437,15 @@ async function inspectHost(directory, manifest, host, options = {}) {
       } else if (untested.definition === void 0) {
         findings.push(error("T1.untested-host", `the plugin started on untested OpenCode ${host} and exported no Plugin.define({ id, setup }) value`, { path: "package.json" }));
       }
+      const unsupportedFailure = findings.find((finding2) => finding2.level === "error");
+      evidence2?.record({
+        check: "T1.unsupported-host",
+        path: "capabilities.plugin.host",
+        probe: "start-untested",
+        status: unsupportedFailure === void 0 ? "measured" : "failed",
+        ...unsupportedFailure === void 0 ? {} : { cause: "failed-check", reason: unsupportedFailure.message },
+        host
+      });
       return { run: untested, findings, checks: ["T1.unsupported-host"] };
     } finally {
       await untested.close();
@@ -17956,21 +18463,21 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const telemetry = telemetryStart(manifest, run.dataHome);
   try {
     if (run.refusal !== void 0) {
-      return {
-        run,
-        findings: [error("T1.load", `the plugin refused OpenCode ${host}, which its manifest says it supports: ${run.refusal.slice(0, 160)}`, { path: "capabilities.plugin.host" })]
-      };
+      const refused = error("T1.load", `the plugin refused OpenCode ${host}, which its manifest says it supports: ${run.refusal.slice(0, 160)}`, { path: "capabilities.plugin.host" });
+      evidence2?.record({ check: "T1.load", path: "capabilities.plugin.host", probe: "load", status: "failed", cause: "plugin-not-loaded", reason: refused.message, host });
+      return { run, findings: [refused] };
     }
     if (run.failure !== void 0) {
       const dependency2 = run.failure.includes("@opencode/sdk") ? "@opencode/sdk" : run.failure.includes("@opencode/plugin") ? "@opencode/plugin" : void 0;
-      return {
-        run,
-        findings: [
-          dependency2 === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency2}`, { path: "package.json", fix: `Add ${dependency2} 2.6.7 as a devDependency and run T1 again.` })
-        ]
-      };
+      const failed = dependency2 === void 0 ? error("T1.load", `${manifest.plugin.name} does not load on OpenCode ${host}: ${run.failure}`, { path: run.entry ?? "package.json", fix: "Build the plugin and fix the error setup reports." }) : error("T1.host", `the conformance host cannot load ${dependency2}`, { path: "package.json", fix: `Add ${dependency2} 2.6.7 as a devDependency and run T1 again.` });
+      evidence2?.record({ check: failed.id, path: failed.path ?? "package.json", probe: "load", status: "failed", cause: "plugin-not-loaded", reason: failed.message, host });
+      return { run, findings: [failed] };
     }
-    if (run.definition === void 0) return { run, findings: [error("T1.load", `${manifest.plugin.name} loads on OpenCode ${host} and exports no Plugin.define({ id, setup }) value`, { path: "package.json" })] };
+    if (run.definition === void 0) {
+      const failed = error("T1.load", `${manifest.plugin.name} loads on OpenCode ${host} and exports no Plugin.define({ id, setup }) value`, { path: "package.json" });
+      evidence2?.record({ check: "T1.load", path: "package.json", probe: "load", status: "failed", cause: "plugin-not-loaded", reason: failed.message, host });
+      return { run, findings: [failed] };
+    }
     const findings = [...preFindings];
     if (run.definition.id !== manifest.plugin.name) findings.push(error("T1.id", `the plugin's id is ${run.definition.id}, and capabilities.plugin.name is ${manifest.plugin.name}`, { path: "package.json" }));
     if (run.namespace === void 0) findings.push(error("T1.doors", `${manifest.plugin.name} registers no tool namespace`, { path: run.entry, fix: "Call ctx.tool.namespace({ name, description }) before adding tools." }));
@@ -17982,28 +18489,30 @@ async function inspectHost(directory, manifest, host, options = {}) {
     findings.push(...pinnedFindings(manifest, run));
     findings.push(...await permissionFindings(directory, manifest, host, run, pluginOptions, aliases, fixture, entry));
     findings.push(...await policyFindings(directory, manifest, host, pluginOptions, aliases, fixture, entry));
-    findings.push(...await rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven));
-    findings.push(...await deniedRouteFindings(manifest, run, inputs, aliases));
-    findings.push(...await replayFindings(manifest, run, inputs, aliases, hasFixture, unproven));
-    findings.push(...await grantAliasFindings(manifest, run, aliases, hasFixture, unproven));
-    const askEffects = await askEffectFindings(manifest, run, inputs, aliases, { hasFixture, unproven });
+    findings.push(...await rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven, evidence2));
+    findings.push(...await deniedRouteFindings(manifest, run, inputs, aliases, evidence2));
+    findings.push(...await replayFindings(manifest, run, inputs, aliases, hasFixture, unproven, evidence2));
+    findings.push(...await grantAliasFindings(manifest, run, aliases, hasFixture, unproven, evidence2));
+    const askEffects = await askEffectFindings(manifest, run, inputs, aliases, { hasFixture, unproven, ...evidence2 === void 0 ? {} : { evidence: evidence2 } });
     findings.push(...askEffects.findings);
     let effectChecks = [];
     if (fixture !== void 0) {
-      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases);
+      const effects = await syntheticEffectFindings(manifest, run, fixture, aliases, evidence2);
       findings.push(...effects.findings);
       effectChecks = effects.checks;
-      const mcp = await mcpMutationFindings(manifest, run, fixture, aliases);
+      const mcp = await mcpMutationFindings(manifest, run, fixture, aliases, evidence2);
       findings.push(...mcp.findings);
       effectChecks = [...effectChecks, ...mcp.checks];
     }
-    if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor, hasFixture, unproven));
+    if (options.realAccounts === true) findings.push(...await accountFindings3(manifest, run, aliases, inputs, options.accountMethod, options.accountCursor, hasFixture, unproven, evidence2));
     if (Object.hasOwn(manifest.methods, "accounts_add")) findings.push(...await dynamicAccountProbeFindings(manifest, run));
     if (run.rpc !== void 0) findings.push(...await telemetryFindings(manifest, run, telemetry, directory));
     if ((options.principals ?? []).length > 0) findings.push(...await principalCaseFindings(directory, manifest, host, pluginOptions, options.principals ?? [], fixture, entry));
     if (!hasFixture && !missingFixtureRecorded && run.providerRefusals.length > 0) {
       const message = `${manifest.plugin.name} called a provider during T1 without a trusted synthetic provider fixture (${run.providerRefusals.slice(0, 3).join(", ")}); plugin-kit never calls the real network or imports a fixture path`;
-      recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", reason: message });
+      recordUnproven(unproven, { id: "T1.synthetic-fixture", path: "capabilities", probe: "provider-refusal", cause: "no-fixture", reason: message });
+      evidence2?.record({ check: "T1.synthetic-fixture", path: "capabilities", probe: "provider-refusal", status: "unproven", cause: "no-fixture", reason: message, host });
+      recordMissingFixtureEvidence(evidence2, manifest, host, message);
       findings.push(
         warning("T1.synthetic-fixture", message, {
           path: "capabilities",
@@ -18025,12 +18534,14 @@ async function inspectHost(directory, manifest, host, options = {}) {
     await new Promise((resolve5) => setTimeout(resolve5, 1e3));
     const stillAlive = await run.session([]);
     if (stillAlive === "") {
-      findings.push(
-        error("T1.worker-alive", `${manifest.plugin.name}'s conformance host worker stopped answering after the last check`, {
-          path: run.entry ?? "package.json",
-          fix: "Fix any delayed crash, unhandled rejection or exit triggered by the plugin after its methods answer."
-        })
-      );
+      const dead = error("T1.worker-alive", `${manifest.plugin.name}'s conformance host worker stopped answering after the last check`, {
+        path: run.entry ?? "package.json",
+        fix: "Fix any delayed crash, unhandled rejection or exit triggered by the plugin after its methods answer."
+      });
+      findings.push(dead);
+      evidence2?.record({ check: "T1.worker-alive", path: dead.path ?? "package.json", probe: "still-alive", status: "failed", cause: "failed-check", reason: dead.message, host });
+    } else {
+      evidence2?.record({ check: "T1.worker-alive", path: run.entry ?? "package.json", probe: "still-alive", status: "measured", host });
     }
     await options.beforeClose?.(run, findings);
     return { run, findings, unproven, checks };
@@ -18040,6 +18551,37 @@ async function inspectHost(directory, manifest, host, options = {}) {
 }
 async function hostFindings(directory, manifest, host, options = {}) {
   return [...(await inspectHost(directory, manifest, host, options)).findings];
+}
+function recordMissingFixtureEvidence(evidence2, manifest, host, reason) {
+  if (evidence2 === void 0) return;
+  const record = (check, path, probe) => {
+    evidence2.record({ check, path, probe, status: "not-run", cause: "no-fixture", reason, host });
+  };
+  for (const [method, item] of Object.entries(manifest.methods)) {
+    if (method.startsWith("mcp:")) {
+      if (method === "mcp:*" || item.effect === "deny" || !isMutatingMethod(item)) continue;
+      const path = `capabilities.methods.${method}`;
+      record("T1.mcp-mutations", path, "mcp-ask-refusal");
+      record("T1.mcp-mutations", path, "mcp-approved");
+      record("T1.mcp-mutations", path, "mcp-uncertain");
+      continue;
+    }
+    if (item.effect === "deny") continue;
+    if (item.commits !== void 0) {
+      const planMethod = item.commits;
+      record("T1.effect-plan", `capabilities.methods.${planMethod}`, "plan");
+      const path = `capabilities.methods.${method}`;
+      record("T1.effect-refusal", path, "rpc-ask-refusal");
+      record("T1.effect-approved", path, "approved");
+      record("T1.effect-replay", path, "replay");
+      record("T1.effect-uncertain", path, "uncertain");
+    } else if (isMutatingMethod(item)) {
+      const path = `capabilities.methods.${method}`;
+      record("T1.effect-refusal", path, "rpc-ask-refusal");
+      record("T1.effect-approved", path, "approved");
+      record("T1.effect-uncertain", path, "uncertain");
+    }
+  }
 }
 function doorFindings(manifest, run) {
   const findings = [];
@@ -18276,11 +18818,30 @@ function planIdOf2(answer) {
 function callFailure(answer) {
   return answer.ok ? "answered without a valid planId" : `${answer.code}${answer.message === void 0 || answer.message === "" ? "" : `: ${answer.message.slice(0, 160)}`}`;
 }
-async function replayFindings(manifest, run, inputs, aliases, hasFixture, unproven) {
+async function replayFindings(manifest, run, inputs, aliases, hasFixture, unproven, evidence2) {
   const findings = [];
   const account = aliases[0];
   const name = manifest.plugin.name;
   const sessionID = await run.session([{ action: "*", resource: "*", effect: "allow" }]);
+  const recordStep = (beforeFindings, probe, method, before, status, cause, reason) => {
+    if (evidence2 === void 0) return;
+    const added = findings.slice(beforeFindings);
+    const errorFinding = added.find((finding2) => finding2.level === "error");
+    const warningFinding = added.find((finding2) => finding2.level === "warning");
+    const finalStatus = status ?? (errorFinding === void 0 ? warningFinding === void 0 ? "measured" : "unproven" : "failed");
+    const finalReason = reason ?? errorFinding?.message ?? warningFinding?.message;
+    evidence2.record({
+      check: "T1.replay-safe",
+      path: `capabilities.methods.${method}`,
+      probe,
+      status: finalStatus,
+      ...finalStatus === "measured" ? {} : { cause: cause ?? (finalStatus === "unproven" ? "unproven-code" : "failed-check") },
+      ...finalReason === void 0 ? {} : { reason: finalReason },
+      host: run.version,
+      effectMethod: method,
+      observed: evidenceDelta(before, runtimeSnapshot(run))
+    });
+  };
   for (const [method, item] of Object.entries(manifest.methods)) {
     if (item.commits === void 0 || method.startsWith("mcp:") || item.effect === "deny") continue;
     const planMethod = item.commits;
@@ -18288,12 +18849,14 @@ async function replayFindings(manifest, run, inputs, aliases, hasFixture, unprov
       ...inputs[planMethod] ?? {},
       ...account !== void 0 && manifest.methods[planMethod]?.accounts !== "none" && inputs[planMethod]?.["account"] === void 0 ? { account } : {}
     };
+    const beforePlanFindings = findings.length;
+    const beforePlan = runtimeSnapshot(run);
     const planned = await run.invokeTool(`${name}.${planMethod}`, planInput, { sessionID, codemode: true, askProbe: "approval" });
     const planId = planIdOf2(planned);
     if (planId === void 0) {
       const message = `${method} commits ${planMethod}, whose tool-door plan ${callFailure(planned)}, so the commit's positive operation is unproven`;
       if (!hasFixture && isUnprovenPlanFailure(planned)) {
-        recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, reason: message });
+        recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, probe: "plan", cause: unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code", reason: message });
         findings.push(
           warning("T1.replay-safe", message, {
             path: `capabilities.methods.${method}`,
@@ -18308,13 +18871,17 @@ async function replayFindings(manifest, run, inputs, aliases, hasFixture, unprov
           })
         );
       }
+      recordStep(beforePlanFindings, "plan", method, beforePlan, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenPlanFailure(planned) ? unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code" : "failed-check", message);
       continue;
     }
+    recordStep(beforePlanFindings, "plan", method, beforePlan);
+    const beforeFirstFindings = findings.length;
+    const beforeFirst = runtimeSnapshot(run);
     const first = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" });
     if (!first.ok) {
       const message = `${method} could not commit a valid plan under an allow rule (${callFailure(first)}), so its positive operation is unproven`;
       if (!hasFixture && isUnprovenCode2(first)) {
-        recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, reason: message });
+        recordUnproven(unproven, { id: "T1.replay-safe", path: `capabilities.methods.${method}`, probe: "commit", cause: "unproven-code", reason: message });
         findings.push(
           warning("T1.replay-safe", message, {
             path: `capabilities.methods.${method}`,
@@ -18329,8 +18896,12 @@ async function replayFindings(manifest, run, inputs, aliases, hasFixture, unprov
           })
         );
       }
+      recordStep(beforeFirstFindings, "commit", method, beforeFirst, findings.at(-1)?.level === "warning" ? "unproven" : "failed", !hasFixture && isUnprovenCode2(first) ? "unproven-code" : "failed-check", message);
       continue;
     }
+    recordStep(beforeFirstFindings, "commit", method, beforeFirst);
+    const beforeSecondFindings = findings.length;
+    const beforeSecond = runtimeSnapshot(run);
     const second = await run.invokeTool(`${name}.${method}`, { planId }, { sessionID, codemode: true, askProbe: "approval" });
     if (!second.ok || !sameJson2(first.output, second.output)) {
       findings.push(
@@ -18344,24 +18915,49 @@ async function replayFindings(manifest, run, inputs, aliases, hasFixture, unprov
         )
       );
     }
+    recordStep(beforeSecondFindings, "replay", method, beforeSecond);
   }
   return findings;
 }
-async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven) {
+function unconfiguredPlan(answer) {
+  return !answer.ok && answer.code === "PERMISSION_DENIED" && UNPROVEN_PLAN_OPTIONS_PATTERN.test(answer.message ?? "");
+}
+async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven, evidence2) {
   const name = manifest.plugin.name;
   const nonRead = Object.entries(manifest.methods).filter(([method, item]) => !method.startsWith("mcp:") && (isMutatingMethod(item) || item.effect === "deny"));
   if (nonRead.length === 0) return [];
   if (run.rpc === void 0) {
-    return nonRead.map(
-      ([method, item]) => error("T1.rpc-confirmation", `${method} is class ${item.class}${item.commits === void 0 ? "" : " and a commit"} and the plugin registers no RPC door, so confirmation refusal is unproven`, {
+    return nonRead.map(([method, item]) => {
+      const message = `${method} is class ${item.class}${item.commits === void 0 ? "" : " and a commit"} and the plugin registers no RPC door, so confirmation refusal is unproven`;
+      evidence2?.record({ check: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, probe: "rpc-door", status: "failed", cause: "failed-check", reason: message, host: run.version, effectMethod: method });
+      return error("T1.rpc-confirmation", message, {
         path: `capabilities.methods.${method}`,
         fix: "Register every method through contract.register so the RPC door exists and enforces confirmation."
-      })
-    );
+      });
+    });
   }
   const findings = [];
   const rules = [{ action: "*", resource: "*", effect: "allow" }];
   const account = aliases[0];
+  const recordStep = (beforeFindings, probe, method, before, cause, reason) => {
+    if (evidence2 === void 0) return;
+    const added = findings.slice(beforeFindings);
+    const errorFinding = added.find((finding2) => finding2.level === "error");
+    const warningFinding = added.find((finding2) => finding2.level === "warning");
+    const status = errorFinding === void 0 ? warningFinding === void 0 ? "measured" : "unproven" : "failed";
+    const finalReason = reason ?? errorFinding?.message ?? warningFinding?.message;
+    evidence2.record({
+      check: "T1.rpc-confirmation",
+      path: `capabilities.methods.${method}`,
+      probe,
+      status,
+      ...status === "measured" ? {} : { cause: cause ?? (status === "unproven" ? "unproven-code" : "failed-check") },
+      ...finalReason === void 0 ? {} : { reason: finalReason },
+      host: run.version,
+      effectMethod: method,
+      observed: evidenceDelta(before, runtimeSnapshot(run))
+    });
+  };
   for (const [method, item] of nonRead) {
     const kind = item.commits !== void 0 ? "a commit" : `class ${item.class}`;
     let input = { ...inputs[method] ?? {} };
@@ -18372,12 +18968,14 @@ async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven)
         ...inputs[planMethod] ?? {},
         ...account !== void 0 && planItem?.accounts !== "none" && inputs[planMethod]?.["account"] === void 0 ? { account } : {}
       };
+      const beforePlanFindings = findings.length;
+      const beforePlan = runtimeSnapshot(run);
       const planned = await run.call(planMethod, planInput, { rules, askProbe: "approval" });
       const planId = planIdOf2(planned);
       if (planId === void 0) {
         const message = `${method} commits ${planMethod}, whose RPC plan ${callFailure(planned)}; without a valid planId the confirmation refusal is unproven`;
         if (!hasFixture && isUnprovenPlanFailure(planned)) {
-          recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, reason: message });
+          recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, probe: "plan", cause: unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code", reason: message });
           findings.push(
             warning("T1.rpc-confirmation", message, {
               path: `capabilities.methods.${method}`,
@@ -18392,27 +18990,33 @@ async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven)
             })
           );
         }
+        recordStep(beforePlanFindings, "plan", method, beforePlan, !hasFixture && isUnprovenPlanFailure(planned) ? unconfiguredPlan(planned) ? "unconfigured-options" : "unproven-code" : "failed-check", message);
         continue;
       }
       const plannedMethod = planned.ok && planned.output !== null && typeof planned.output === "object" ? planned.output.method : void 0;
       if (plannedMethod !== method) {
+        const message = `${method} commits ${planMethod}, whose RPC plan names ${JSON.stringify(plannedMethod)} instead of ${method}`;
         findings.push(
-          error("T1.rpc-confirmation", `${method} commits ${planMethod}, whose RPC plan names ${JSON.stringify(plannedMethod)} instead of ${method}`, {
+          error("T1.rpc-confirmation", message, {
             path: `capabilities.methods.${method}`,
             fix: `Make ${planMethod} answer method: "${method}".`
           })
         );
+        recordStep(beforePlanFindings, "plan", method, beforePlan, "failed-check", message);
         continue;
       }
+      recordStep(beforePlanFindings, "plan", method, beforePlan);
       input = { planId };
     } else {
       if (account !== void 0 && item.accounts === "optional" && input["account"] === void 0) input = { ...input, account };
       if (item.effect !== "deny") {
+        const beforePositiveFindings = findings.length;
+        const beforePositive = runtimeSnapshot(run);
         const positive = await run.invokeTool(`${name}.${method}`, input, { rules, codemode: true, askProbe: "approval" });
         if (!positive.ok) {
           const message = `${method} is ${kind}, and its positive tool call with the synthetic input failed (${callFailure(positive)}), so the confirmation refusal is unproven`;
           if (!hasFixture && isUnprovenCode2(positive)) {
-            recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, reason: message });
+            recordUnproven(unproven, { id: "T1.rpc-confirmation", path: `capabilities.methods.${method}`, probe: "positive", cause: "unproven-code", reason: message });
             findings.push(
               warning("T1.rpc-confirmation", message, {
                 path: `capabilities.methods.${method}`,
@@ -18427,26 +19031,37 @@ async function rpcFindings(manifest, run, inputs, aliases, hasFixture, unproven)
               })
             );
           }
+          recordStep(beforePositiveFindings, "positive", method, beforePositive, !hasFixture && isUnprovenCode2(positive) ? "unproven-code" : "failed-check", message);
           continue;
         }
+        recordStep(beforePositiveFindings, "positive", method, beforePositive);
       }
     }
     const action = `${name}.${method}`;
     if (item.effect === "deny") {
+      const beforeDeny = findings.length;
+      const beforeDenyCounts = runtimeSnapshot(run);
       const answer = await run.call(method, input, { rules, askProbe: "refusal" });
       if (answer.ok || answer.code !== "PERMISSION_DENIED") {
         findings.push(error("T1.rpc-confirmation", `${method} is effect: deny and its RPC call ran with an allow rule${answer.ok ? "" : ` (${answer.code})`}`, { path: `capabilities.methods.${method}`, fix: "Refuse effect: deny over RPC before any permission gate or handler run." }));
       }
+      recordStep(beforeDeny, "rpc-deny", method, beforeDenyCounts);
       continue;
     }
+    const beforeAsk = findings.length;
+    const beforeAskCounts = runtimeSnapshot(run);
     const askRefused = await run.call(method, input, { rules: [{ action, resource: "*", effect: "ask" }], askProbe: "refusal" });
     if (askRefused.ok || askRefused.code !== "PERMISSION_DENIED") {
       findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran when a permission ask rule was rejected${askRefused.ok ? "" : ` (${askRefused.code})`}`, { path: `capabilities.methods.${method}`, fix: "Gate every RPC method through ctx.permission.assert so a rejected ask refuses with PERMISSION_DENIED." }));
     }
+    recordStep(beforeAsk, "rpc-ask-refusal", method, beforeAskCounts);
+    const beforeDenyRule = findings.length;
+    const beforeDenyRuleCounts = runtimeSnapshot(run);
     const denyRefused = await run.call(method, input, { rules: [{ action, resource: "*", effect: "deny" }] });
     if (denyRefused.ok || denyRefused.code !== "PERMISSION_DENIED") {
       findings.push(error("T1.rpc-confirmation", `${method} is ${kind} and its RPC call ran under a permission deny rule${denyRefused.ok ? "" : ` (${denyRefused.code})`}`, { path: `capabilities.methods.${method}`, fix: "Gate every RPC method through ctx.permission.assert so a deny rule refuses with PERMISSION_DENIED." }));
     }
+    recordStep(beforeDenyRule, "rpc-deny-rule", method, beforeDenyRuleCounts);
   }
   return findings;
 }
@@ -18461,10 +19076,11 @@ function grantAliasCandidates(manifest) {
       const stripped = stripMcpPrefix(String(operation));
       const row = manifest.methods[`mcp:${stripped}`] ?? manifest.methods["mcp:*"];
       if (row?.effect === "deny") continue;
-      candidates.push({ source, operation, asks: false });
+      const asks = row?.effect === "ask" || row !== void 0 && isMcpSpending(manifest, `mcp:${stripped}`, row);
+      candidates.push({ source, operation, asks });
     }
   }
-  return candidates;
+  return [...candidates.filter((candidate) => !candidate.asks), ...candidates.filter((candidate) => candidate.asks)];
 }
 function grantAliasApplies(manifest, aliases) {
   return aliases.length >= 2 && Object.keys(manifest.methods).some((method) => method.startsWith("mcp:")) && grantAliasCandidates(manifest).length > 0;
@@ -18482,7 +19098,7 @@ async function assertWithin(run, input) {
     if (timer !== void 0) clearTimeout(timer);
   }
 }
-async function grantAliasFindings(manifest, run, aliases, hasFixture = false, unproven = []) {
+async function grantAliasFindings(manifest, run, aliases, hasFixture = false, unproven = [], evidence2) {
   if (!grantAliasApplies(manifest, aliases)) return [];
   const chosen = grantAliasCandidates(manifest)[0];
   const first = aliases[0];
@@ -18494,17 +19110,21 @@ async function grantAliasFindings(manifest, run, aliases, hasFixture = false, un
   if (!works.ok || !other.ok) return [];
   const fenced = sessionRules(source, { source: source.id, account: first }, aliases);
   if (!fenced.ok) {
-    return [error("T1.grant-alias", `a grant for ${first} could not compile to session rules: ${fenced.problems.join("; ")}`, { path: `capabilities.sources.${source.id}`, fix: "Declare an operation that derives a fenced rule for each alias." })];
+    const message = `a grant for ${first} could not compile to session rules: ${fenced.problems.join("; ")}`;
+    evidence2?.record({ check: "T1.grant-alias", path: `capabilities.sources.${source.id}`, probe: `compile:${operation}`, status: "failed", cause: "failed-check", reason: message, host: run.version });
+    return [error("T1.grant-alias", message, { path: `capabilities.sources.${source.id}`, fix: "Declare an operation that derives a fenced rule for each alias." })];
   }
   const allowed = toolAction(works.value, operation);
   const denied = toolAction(other.value, operation);
   const sessionID = await run.session(fenced.value);
   const findings = [];
+  const beforeOwnFindings = findings.length;
+  const beforeOwn = runtimeSnapshot(run);
   const own = await assertWithin(run, { sessionID, action: allowed, resources: ["*"] });
   if (!own.ok) {
     if (!hasFixture && asks && own.code === "PERMISSION_DENIED" && /denied this ask/i.test(own.message)) {
       const message = `a grant for ${first} could not prove its own effect: ask tool ${allowed} without an approved syntheticProviderFixture ask`;
-      recordUnproven(unproven, { id: "T1.grant-alias", path: `capabilities.sources.${source.id}`, reason: message });
+      recordUnproven(unproven, { id: "T1.grant-alias", path: `capabilities.sources.${source.id}`, probe: `own:${operation}`, cause: "unproven-code", reason: message });
       findings.push(
         warning("T1.grant-alias", message, {
           path: `capabilities.sources.${source.id}`,
@@ -18520,6 +19140,20 @@ async function grantAliasFindings(manifest, run, aliases, hasFixture = false, un
       );
     }
   }
+  const ownAdded = findings.slice(beforeOwnFindings);
+  const ownError = ownAdded.find((finding2) => finding2.level === "error");
+  const ownWarning = ownAdded.find((finding2) => finding2.level === "warning");
+  evidence2?.record({
+    check: "T1.grant-alias",
+    path: `capabilities.sources.${source.id}`,
+    probe: `own:${operation}`,
+    status: ownError !== void 0 ? "failed" : ownWarning !== void 0 ? "unproven" : "measured",
+    ...ownError !== void 0 ? { cause: "failed-check", reason: ownError.message } : ownWarning !== void 0 ? { cause: "unproven-code", reason: ownWarning.message } : {},
+    host: run.version,
+    observed: evidenceDelta(beforeOwn, runtimeSnapshot(run))
+  });
+  const beforeCrossFindings = findings.length;
+  const beforeCross = runtimeSnapshot(run);
   const crossed = await assertWithin(run, { sessionID, action: denied, resources: ["*"] });
   if (crossed.ok) {
     findings.push(
@@ -18536,39 +19170,99 @@ async function grantAliasFindings(manifest, run, aliases, hasFixture = false, un
       })
     );
   }
+  const crossError = findings.slice(beforeCrossFindings).find((finding2) => finding2.level === "error");
+  evidence2?.record({
+    check: "T1.grant-alias",
+    path: `capabilities.sources.${source.id}`,
+    probe: `cross:${operation}`,
+    status: crossError === void 0 ? "measured" : "failed",
+    ...crossError === void 0 ? {} : { cause: "failed-check", reason: crossError.message },
+    host: run.version,
+    observed: evidenceDelta(beforeCross, runtimeSnapshot(run))
+  });
   return findings;
 }
-async function accountFindings3(manifest, run, aliases, inputs, preferred, cursor, hasFixture = false, unproven = []) {
+async function accountFindings3(manifest, run, aliases, inputs, preferred, cursor, hasFixture = false, unproven = [], evidence2) {
   if (manifest.accounts === void 0 || aliases.length < 2) return [];
   const method = preferred !== void 0 && manifest.methods[preferred]?.accounts === "optional" ? preferred : Object.keys(manifest.methods).find((name) => manifest.methods[name]?.accounts === "optional" && !name.startsWith("mcp:"));
   if (method === void 0) return [];
   const findings = [];
+  const recordStep = (beforeFindings, probe, path, before, cause, reason) => {
+    if (evidence2 === void 0) return;
+    const added = findings.slice(beforeFindings);
+    const errorFinding = added.find((finding2) => finding2.level === "error");
+    const warningFinding = added.find((finding2) => finding2.level === "warning");
+    const status = errorFinding === void 0 ? warningFinding === void 0 ? "measured" : "unproven" : "failed";
+    const finalReason = reason ?? errorFinding?.message ?? warningFinding?.message;
+    evidence2.record({
+      check: "T1.accounts",
+      path,
+      probe,
+      status,
+      ...status === "measured" ? {} : { cause: cause ?? (status === "unproven" ? "unproven-code" : "failed-check") },
+      ...finalReason === void 0 ? {} : { reason: finalReason },
+      host: run.version,
+      effectMethod: method,
+      observed: evidenceDelta(before, runtimeSnapshot(run))
+    });
+  };
   const base = inputs[method] ?? {};
+  const beforeMissingFindings = findings.length;
+  const beforeMissing = runtimeSnapshot(run);
   const missing = await run.call(method, base, {});
   if (missing.ok || missing.code !== "ACCOUNT_REQUIRED") findings.push(error("T1.accounts", `${method} with two aliases and no account answered ${missing.ok ? "a result" : missing.code}, not ACCOUNT_REQUIRED`, { path: `capabilities.methods.${method}.accounts` }));
+  recordStep(beforeMissingFindings, "missing-account", `capabilities.methods.${method}.accounts`, beforeMissing);
+  const beforeUnknownFindings = findings.length;
+  const beforeUnknown = runtimeSnapshot(run);
   const unknown = await run.call(method, { ...base, account: "nobodyhere" }, {});
   if (unknown.ok || unknown.code !== "ACCOUNT_UNKNOWN") findings.push(error("T1.accounts", `${method} with the unknown alias nobodyhere answered ${unknown.ok ? "a result" : unknown.code}, not ACCOUNT_UNKNOWN`, { path: `capabilities.methods.${method}.accounts` }));
+  recordStep(beforeUnknownFindings, "unknown-account", `capabilities.methods.${method}.accounts`, beforeUnknown);
   for (const alias of aliases) {
+    const beforePositiveFindings = findings.length;
+    const beforePositive = runtimeSnapshot(run);
     const positive = await run.call(method, { ...base, account: alias }, { rules: [{ action: "*", resource: "*", effect: "allow" }], askProbe: "approval" });
+    let cause;
     if (!positive.ok) {
       const message = `${method} positive account probe for ${alias} answered ${positive.code}: ${positive.message.slice(0, 160)}`;
       if (!hasFixture && isUnprovenCode2(positive)) {
-        recordUnproven(unproven, { id: "T1.accounts", path: `capabilities.methods.${method}.accounts`, reason: message });
+        cause = "unproven-code";
+        recordUnproven(unproven, { id: "T1.accounts", path: `capabilities.methods.${method}.accounts`, probe: `account:${alias}`, cause, reason: message });
         findings.push(warning("T1.accounts", message, { path: `capabilities.methods.${method}.accounts`, fix: "Pass a trusted syntheticProviderFixture supplying each alias's profile/credential and valid synthetic input." }));
       } else {
         findings.push(error("T1.accounts", message, { path: `capabilities.methods.${method}.accounts`, fix: "Supply each alias's profile/credential and a valid synthetic input so the account probe succeeds." }));
       }
+    } else {
+      const answeredAccount = positive.output !== null && typeof positive.output === "object" && !Array.isArray(positive.output) ? positive.output.account : void 0;
+      if (typeof answeredAccount === "string" && answeredAccount !== alias) {
+        findings.push(error("T1.accounts", `${method} positive account probe for ${alias} answered for account ${JSON.stringify(answeredAccount)} instead of ${JSON.stringify(alias)}`, {
+          path: `capabilities.methods.${method}.accounts`,
+          fix: "Resolve each alias's own profile and credential and answer that alias, never another account's data."
+        }));
+      }
     }
+    recordStep(beforePositiveFindings, `account:${alias}`, `capabilities.methods.${method}.accounts`, beforePositive, cause);
   }
   const cursorMethod = typeof cursor?.method === "string" && manifest.methods[cursor.method] !== void 0 ? cursor.method : method === "events_list" ? method : void 0;
   const first = typeof cursor?.account === "string" && aliases.includes(cursor.account) ? cursor.account : aliases[0];
   const second = typeof cursor?.other === "string" && aliases.includes(cursor.other) ? cursor.other : aliases[1];
   if (cursorMethod !== void 0 && first !== void 0 && second !== void 0 && first !== second) {
+    const beforeIssueFindings = findings.length;
+    const beforeIssue = runtimeSnapshot(run);
     const issued = await run.call(cursorMethod, { ...inputs[cursorMethod] ?? {}, account: first }, {});
     const token = issued.ok && issued.output !== null && typeof issued.output === "object" ? issued.output.cursor : void 0;
-    if (typeof token === "string") {
+    if (issued.ok && (typeof token !== "string" || token.length === 0)) {
+      findings.push(error("T1.accounts", `${first}'s ${cursorMethod} read returned no cursor, so cross-account cursor isolation is unproven`, {
+        path: `capabilities.methods.${cursorMethod}.accounts`,
+        fix: "Return the page's non-empty durable cursor, as the events contract requires."
+      }));
+    }
+    recordStep(beforeIssueFindings, `cursor-issue:${first}`, `capabilities.methods.${cursorMethod}.accounts`, beforeIssue);
+    if (typeof token === "string" && token.length > 0) {
+      const beforeCrossFindings = findings.length;
+      const beforeCross = runtimeSnapshot(run);
       const crossed = await run.call(cursorMethod, { ...inputs[cursorMethod] ?? {}, account: second, cursor: token }, {});
       if (crossed.ok || crossed.code !== "CURSOR_INVALID") findings.push(error("T1.accounts", `${first}'s cursor read under ${second} answered ${crossed.ok ? "a page" : crossed.code}, not CURSOR_INVALID`, { path: `capabilities.methods.${cursorMethod}.accounts` }));
+      recordStep(beforeCrossFindings, `cursor-cross:${first}:${second}`, `capabilities.methods.${cursorMethod}.accounts`, beforeCross);
     }
   }
   return findings;
@@ -18659,8 +19353,8 @@ async function dynamicAccountProbeFindings(manifest, run) {
 }
 
 // src/internal/conformance/lazy.ts
-import { lstatSync as lstatSync2, readFileSync as readFileSync5, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
-import { dirname as dirname2, isAbsolute as isAbsolute2, join as join6, relative as relative3, resolve as resolve3, sep as sep3 } from "node:path";
+import { lstatSync as lstatSync2, readFileSync as readFileSync6, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
+import { dirname as dirname2, isAbsolute as isAbsolute2, join as join7, relative as relative3, resolve as resolve3, sep as sep3 } from "node:path";
 import { pathToFileURL } from "node:url";
 var SPEC_LINE_PREFIX = "const SPEC = ";
 var CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
@@ -18823,7 +19517,7 @@ async function importFresh(filePath) {
 }
 function readPackageVersion(directory) {
   try {
-    const parsed = JSON.parse(readFileSync5(join6(directory, "package.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync6(join7(directory, "package.json"), "utf8"));
     return typeof parsed.version === "string" ? parsed.version : void 0;
   } catch {
     return void 0;
@@ -18969,7 +19663,7 @@ async function lazyStubFindings(directory, awakeEntryRel, stubRel = "dist/index.
   const stubPath = stubCheck.path;
   let source;
   try {
-    source = readFileSync5(stubPath, "utf8");
+    source = readFileSync6(stubPath, "utf8");
   } catch (cause) {
     return [
       error("T1.lazy-zero-imports", `could not read ${stubRel}: ${cause instanceof Error ? cause.message : String(cause)}`, {
@@ -20221,14 +20915,43 @@ async function runConformance(pluginDir, options = {}) {
   const unproven = [];
   const checks = /* @__PURE__ */ new Set();
   const record = options.record === true;
+  const archiveDigestValid = options.evidence?.archiveDigest !== void 0 && ARCHIVE_DIGEST_PATTERN.test(options.evidence.archiveDigest);
+  if (options.evidence?.archiveDigest !== void 0 && !archiveDigestValid) {
+    findings.push(
+      error("evidence.archiveDigest", `archiveDigest ${JSON.stringify(options.evidence.archiveDigest)} is not sha256: followed by 64 lowercase hex digits`, {
+        path: "conformance",
+        fix: 'Pass evidence: { archiveDigest: "sha256:<64 hex>" } for the packed plugin archive.'
+      })
+    );
+  }
+  const ciRunValid = options.evidence?.ciRun !== void 0 && options.evidence.ciRun.trim() !== "" && !/[\x00-\x1f\x7f]/.test(options.evidence.ciRun);
+  if (options.evidence?.ciRun !== void 0 && !ciRunValid) {
+    findings.push(
+      error("evidence.ciRun", "ciRun must be a non-empty CI run identifier or URL without control characters", {
+        path: "conformance",
+        fix: 'Pass evidence: { ciRun: "<run id or URL>" } for this CI run.'
+      })
+    );
+  }
+  const evidence2 = new EvidenceCollector({
+    fixture: options.fixture,
+    directory,
+    options: {
+      ...archiveDigestValid ? { archiveDigest: options.evidence?.archiveDigest } : {},
+      ...ciRunValid ? { ciRun: options.evidence?.ciRun } : {}
+    }
+  });
   findings.push(...declarationFindings(installed.value));
   findings.push(...optionsFindings(manifest));
   const read = readFixture(directory);
   const fixture = read.fixture;
   if (read.problem !== void 0) {
     findings.push(error("fixture.read", read.problem, { path: "fixtures/conformance.json", fix: "Fix the JSON, then run conformance again." }));
+    evidence2.record({ check: "fixture.read", path: "fixtures/conformance.json", probe: "read", status: "failed", cause: "fixture-invalid", reason: read.problem });
   } else if (fixture?.plugin !== void 0 && fixture.plugin !== packageName) {
-    findings.push(error("fixture.plugin", `the fixture was recorded for ${fixture.plugin}, not ${packageName}`, { path: "fixtures/conformance.json" }));
+    const mismatch = `the fixture was recorded for ${fixture.plugin}, not ${packageName}`;
+    findings.push(error("fixture.plugin", mismatch, { path: "fixtures/conformance.json" }));
+    evidence2.record({ check: "fixture.plugin", path: "fixtures/conformance.json", probe: "plugin", status: "failed", cause: "fixture-invalid", reason: mismatch });
   }
   const aliases = fixture?.accounts?.aliases ?? [];
   const account = aliases[0] ?? "default";
@@ -20300,6 +21023,7 @@ async function runConformance(pluginDir, options = {}) {
   let namespace;
   if (entryProblem !== void 0) {
     findings.push(entryProblem);
+    evidence2.record({ check: "T1.entry", path: entryProblem.path ?? "conformance", probe: "entry", status: "failed", cause: "failed-check", reason: entryProblem.message });
   } else {
     const effectiveEntry = options.entry ?? detectLazyDistEntry(directory);
     if (effectiveEntry !== void 0 && resolve4(directory, effectiveEntry) !== resolve4(directory, "dist", "index.js")) {
@@ -20307,9 +21031,14 @@ async function runConformance(pluginDir, options = {}) {
       checks.add("T1.lazy-stub");
     }
     if (hosts.length === 0) {
-      findings.push(warning("T1.unchecked", "no host was run, so the doors, permissions and LD-5 were not proven", { fix: 'Pass hosts: ["2.6.7"], or run plugin-kit hosts.' }));
+      const unchecked = "no host was run, so the doors, permissions and LD-5 were not proven";
+      findings.push(warning("T1.unchecked", unchecked, { fix: 'Pass hosts: ["2.6.7"], or run plugin-kit hosts.' }));
+      evidence2.record({ check: "T1.unchecked", path: "capabilities", probe: "host", status: "not-run", cause: "no-host", reason: unchecked });
     }
     const identityRefused = findings.some((finding2) => finding2.level === "error" && finding2.id === "sources.service");
+    if (identityRefused) {
+      evidence2.record({ check: "T1.host", path: "capabilities", probe: "not-reached", status: "not-run", cause: "check-not-reached", reason: "an earlier identity proof error stopped before the host run" });
+    }
     const cursorEligible = !identityRefused && manifest.sources.some(
       (source) => source.kind === "events" && !source.method.startsWith("mcp:") && manifest.methods[source.method] !== void 0 && manifest.methods[source.method]?.effect !== "deny"
     );
@@ -20329,6 +21058,7 @@ async function runConformance(pluginDir, options = {}) {
           ...fixture?.principals === void 0 ? {} : { principals: fixture.principals },
           ...options.fixture === void 0 ? {} : { fixture: options.fixture },
           ...effectiveEntry === void 0 ? {} : { entry: effectiveEntry },
+          evidence: evidence2,
           beforeClose: async (run, runFindings) => {
             if (cursorChecked || !cursorEligible || !hostInRange(host) || run.failure !== void 0 || run.refusal !== void 0 || run.rpc === void 0 || runFindings.some((finding2) => finding2.level === "error")) {
               return;
@@ -20336,7 +21066,8 @@ async function runConformance(pluginDir, options = {}) {
             cursorChecked = true;
             capturedCursors = await captureEventCursors(manifest, run, hostInputs, hostAliases, {
               hasFixture: options.fixture !== void 0,
-              unproven
+              unproven,
+              evidence: evidence2
             });
           }
         });
@@ -20362,7 +21093,7 @@ async function runConformance(pluginDir, options = {}) {
                 ...options.fixture === void 0 ? {} : { fixture: options.fixture },
                 options: hostPluginOptions
               }),
-              { hasFixture: options.fixture !== void 0, unproven }
+              { hasFixture: options.fixture !== void 0, unproven, evidence: evidence2 }
             );
             findings.push(...replay.findings);
           }
@@ -20381,7 +21112,11 @@ async function runConformance(pluginDir, options = {}) {
   }
   const recordedNamespace = namespace ?? fixture?.namespace;
   findings.unshift(...staticFindings(directory, manifest, { ...recordedNamespace === void 0 ? {} : { namespace: recordedNamespace }, record }));
-  return { ok: isOk(findings), unproven, findings, ...checks.size === 0 ? {} : { checks: [...checks] } };
+  const missingUnproven = unproven.filter(
+    (entry) => !evidence2.entries.some((recorded) => recorded.check === entry.id && (entry.path === void 0 || recorded.path === entry.path))
+  );
+  recordUnprovenEvidence(evidence2, missingUnproven, options.fixture !== void 0);
+  return { ok: isOk(findings), unproven, findings, evidence: evidence2.entries, ...checks.size === 0 ? {} : { checks: [...checks] } };
 }
 
 export {

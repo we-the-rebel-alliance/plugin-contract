@@ -1,6 +1,6 @@
 import { type SyntheticProviderFixture } from "./internal/synthetic.js";
-import { type ConformanceReport, type Finding } from "./internal/conformance/report.js";
-export type { ConformanceReport, Finding, UnprovenCheck } from "./internal/conformance/report.js";
+import { type ConformanceReport, type EvidenceOptions, type Finding } from "./internal/conformance/report.js";
+export type { ConformanceReport, EvidenceCause, EvidenceCounts, EvidenceExpectedEffect, EvidenceFixture, EvidenceOptions, EvidenceStatus, Finding, ProbeEvidence, UnprovenCheck, } from "./internal/conformance/report.js";
 export { renderGeneratedDocs } from "./internal/conformance/docs.js";
 export { isTrustedSyntheticFixture, syntheticProviderFixture, type SyntheticAccountSpec, type SyntheticAsk, type SyntheticAskDecision, type SyntheticAskHandler, type SyntheticAskProbe, type SyntheticEffect, type SyntheticEffectInput, type SyntheticExpectedEffect, type SyntheticStateTransition, type SyntheticFetchRequest, type SyntheticFetchResponse, type SyntheticMcpBackend, type SyntheticMcpCall, type SyntheticMcpCallRecord, type SyntheticMcpTool, type SyntheticPromptRecord, type SyntheticProviderContext, type SyntheticProviderFixture, type SyntheticProviderFixtureSpec, type SyntheticRequestRecord, type SyntheticRuntimeView, } from "./internal/synthetic.js";
 /** What `runConformance` checks that the caller chooses. */
@@ -20,6 +20,11 @@ export interface ConformanceOptions {
      * this and never imports a fixture path; a provider-dependent plugin without it fails T1 clearly.
      */
     readonly fixture?: SyntheticProviderFixture | undefined;
+    /**
+     * Optional release metadata copied onto every per-probe evidence record: the packed archive digest (`sha256:...`)
+     * and the CI run identifier or URL.
+     */
+    readonly evidence?: EvidenceOptions | undefined;
 }
 /**
  * T0, the static gate: the namespace line, each skill description, every tool a text names, a pinned method's

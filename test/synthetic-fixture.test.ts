@@ -10,6 +10,7 @@ import { runConformance, syntheticProviderFixture, t1, isTrustedSyntheticFixture
 import { hostRuntimeProblem, inspectHost } from "../src/internal/conformance/host.ts"
 import { createHost, createHostCore } from "../src/internal/host/index.ts"
 import { syntheticFixtureSpec, SyntheticRuntime, type SyntheticAdapterBridge } from "../src/internal/synthetic.ts"
+import { EvidenceCollector } from "../src/internal/conformance/evidence.ts"
 import { main } from "../src/kit.ts"
 import { readInstalledManifest, type Manifest } from "../src/manifest.ts"
 
@@ -44,6 +45,8 @@ const owners = {
 
 interface FixtureOptions {
   readonly recordSendEffect?: boolean
+  readonly secondSendEffect?: boolean
+  readonly undeclaredSendEffect?: boolean
   readonly swallowUncertain?: boolean
   readonly askAlwaysApprove?: boolean
   readonly extraTool?: boolean
@@ -218,7 +221,12 @@ function providerFixture(options: FixtureOptions = {}) {
             context.state["messages"] = added
           }
           if (recordSendEffect) {
-            const effect = { operation: "message.send", target: sendTarget, account: tokenAccount, detail: { channel: "C1" } }
+            const effect = {
+              operation: options.undeclaredSendEffect === true ? "message.undeclared" : "message.send",
+              target: sendTarget,
+              account: tokenAccount,
+              detail: { channel: "C1" },
+            }
             if (swallowUncertain) {
               try {
                 context.recordEffect(effect)
@@ -227,6 +235,7 @@ function providerFixture(options: FixtureOptions = {}) {
               }
             } else {
               context.recordEffect(effect)
+              if (options.secondSendEffect === true) context.recordEffect(effect)
             }
           }
           return { status: 200, body: { ok: true } }
@@ -371,9 +380,21 @@ describe("the trusted synthetic provider fixture", () => {
     let out = ""
     let err = ""
     const cli = await main(["conformance", "--dir", providerDirectory, "--json"], { stdout: (text) => (out += text), stderr: (text) => (err += text) })
-    const parsed = JSON.parse(out) as { ok: boolean; unproven?: Array<{ id: string; reason: string }>; findings: Array<{ id: string; level: string }> }
+    const parsed = JSON.parse(out) as {
+      ok: boolean
+      unproven?: Array<{ id: string; reason: string; cause?: string; probe?: string }>
+      findings: Array<{ id: string; level: string }>
+      evidence?: Array<{ check: string; status: string; cause?: string; probe: string; fixture: { kind: string }; host?: string; sdk: string }>
+    }
     assert.equal(Array.isArray(parsed.unproven), true, "conformance JSON includes unproven next to ok")
-    assert.ok((parsed.unproven ?? []).some((entry) => entry.id === "T1.synthetic-fixture"), JSON.stringify(parsed.unproven))
+    assert.ok((parsed.unproven ?? []).some((entry) => entry.id === "T1.synthetic-fixture" && entry.cause === "no-fixture" && typeof entry.probe === "string"), JSON.stringify(parsed.unproven))
+    const missingEvidence = (parsed.evidence ?? []).find((entry) => entry.check === "T1.synthetic-fixture" && entry.probe === "provider-dependency")
+    assert.equal(missingEvidence?.status, "unproven")
+    assert.equal(missingEvidence?.cause, "no-fixture")
+    assert.equal(missingEvidence?.fixture.kind, "recorded")
+    assert.equal(missingEvidence?.host, "2.6.7")
+    assert.equal(missingEvidence?.sdk, "2.6.7")
+    assert.ok((parsed.evidence ?? []).some((entry) => entry.check === "T1.effect-approved" && entry.status === "not-run" && entry.cause === "no-fixture"), "unexecuted effect probes stay visible by cause")
     assert.equal(cli, parsed.ok ? 0 : 1)
     assert.equal(parsed.ok, parsed.findings.every((entry) => entry.level !== "error"))
     let textOut = ""
@@ -1025,6 +1046,8 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     const manifest = manifestOf(providerDirectory)
     const cases: readonly (readonly [FixtureOptions, string, RegExp])[] = [
       [{ recordSendEffect: false }, "T1.effect-approved", /recorded 0 provider effects/],
+      [{ secondSendEffect: true }, "T1.effect-approved", /recorded 2 provider effects, not exactly one/],
+      [{ undeclaredSendEffect: true }, "T1.effect-approved", /does not match expected message\.send\/work\/C1/],
       [{ noopSendState: true }, "T1.effect-approved", /left the independent synthetic provider state unchanged/],
       [{ reorderSendState: true }, "T1.effect-approved", /left the independent synthetic provider state unchanged/],
       [{ restoreSendState: true }, "T1.effect-approved", /left the independent synthetic provider state unchanged/],
@@ -1048,6 +1071,225 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       assert.ok(finding, `${JSON.stringify(options)} expected ${id}: ${inspection.findings.map((entry) => `${entry.id}: ${entry.message}`).join("\n")}`)
       assert.match(finding?.message ?? "", pattern)
     }
+  })
+
+  test("runConformance returns reproducible per-probe evidence mapped to fixture, host, SDK, archive, expected effects and observed counts", { skip: skipHost, timeout: 180_000 }, async () => {
+    const archiveDigest = `sha256:${"a".repeat(64)}`
+    const ciRun = "https://ci.example.test/runs/236"
+    const report = await runConformance(providerDirectory, {
+      hosts: ["2.6.7"],
+      fixture: providerFixture(),
+      evidence: { archiveDigest, ciRun },
+    })
+    assert.deepEqual(report.findings.filter((finding) => finding.level === "error"), [], report.findings.map((finding) => `${finding.id}: ${finding.message}`).join("\n"))
+    const evidence = report.evidence ?? []
+    assert.ok(evidence.length > 10, `expected per-probe evidence, got ${evidence.length}`)
+    for (const entry of evidence) {
+      assert.equal(entry.fixture.kind, "synthetic")
+      assert.match(entry.fixture.digest ?? "", /^sha256:[0-9a-f]{64}$/)
+      assert.match(entry.fixture.recordedDigest ?? "", /^sha256:[0-9a-f]{64}$/)
+      assert.equal(entry.host, "2.6.7")
+      assert.equal(entry.sdk, "2.6.7")
+      assert.equal(entry.archiveDigest, archiveDigest)
+      assert.equal(entry.ciRun, ciRun)
+    }
+
+    const approved = evidence.find((entry) => entry.check === "T1.effect-approved" && entry.path === "capabilities.methods.send_message" && entry.probe === "approved")
+    assert.ok(approved, "approved send_message probe evidence is present")
+    assert.equal(approved?.status, "measured")
+    assert.equal(approved?.expectedEffect?.operation, "message.send")
+    assert.equal(approved?.expectedEffect?.account, "work")
+    assert.equal(approved?.expectedEffect?.target, "C1")
+    assert.deepEqual(approved?.expectedEffect?.state.path, ["messages"])
+    assert.deepEqual(approved?.observed, { effects: 1, requests: 1, prompts: 1, mcpCalls: 0, rpcCalls: 1, stateChanged: true })
+
+    const refused = evidence.find((entry) => entry.check === "T1.effect-refusal" && entry.path === "capabilities.methods.send_message" && entry.probe === "rpc-ask-refusal")
+    assert.ok(refused, "refused send_message probe evidence is present")
+    assert.equal(refused?.status, "measured")
+    assert.equal(refused?.observed?.effects, 0)
+    assert.equal(refused?.observed?.requests, 0)
+    assert.equal(refused?.observed?.prompts, 1)
+    assert.equal(refused?.observed?.stateChanged, false)
+
+    const replay = evidence.find((entry) => entry.check === "T1.effect-replay" && entry.path === "capabilities.methods.send_message" && entry.probe === "replay")
+    assert.ok(replay)
+    assert.equal(replay?.observed?.effects, 0)
+    assert.equal(replay?.observed?.requests, 0)
+    assert.equal(replay?.observed?.stateChanged, false)
+
+    const askApproved = evidence.find((entry) => entry.check === "T1.ask-effects" && entry.path === "capabilities.methods.ask_read" && entry.probe === "rpc-approved")
+    assert.ok(askApproved)
+    assert.equal(askApproved?.status, "measured")
+    assert.equal(askApproved?.observed?.effects, 0)
+    assert.equal(askApproved?.observed?.requests, 1)
+    assert.equal(askApproved?.observed?.stateChanged, false)
+
+    const confirmation = evidence.filter((entry) => entry.check === "T1.rpc-confirmation" && entry.path === "capabilities.methods.send_message").map((entry) => entry.probe)
+    for (const probe of ["plan", "rpc-ask-refusal", "rpc-deny-rule"]) assert.ok(confirmation.includes(probe), `rpc-confirmation probe ${probe} is distinct: ${confirmation.join(", ")}`)
+    assert.equal(new Set(confirmation).size, confirmation.length, "repeated paths keep distinct probe evidence")
+
+    const cursor = evidence.filter((entry) => entry.check === "T1.cursor-persistence" && entry.path === "capabilities.sources.fixture.messages").map((entry) => entry.probe)
+    assert.ok(cursor.includes("capture:fixture.messages"), JSON.stringify(cursor))
+    assert.ok(cursor.includes("replay:fixture.messages"), JSON.stringify(cursor))
+
+    const accountProbes = evidence.filter((entry) => entry.check === "T1.accounts" && entry.path === "capabilities.methods.probe.accounts" && entry.probe.startsWith("account:"))
+    assert.deepEqual(accountProbes.map((entry) => entry.probe).sort(), ["account:personal", "account:work"])
+    assert.ok(accountProbes.every((entry) => entry.status === "measured" && entry.observed?.effects === 0))
+  })
+
+  test("a plugin that sends under the wrong account fails effect evidence with the wrong account observed", { skip: skipHost, timeout: 120_000 }, async () => {
+    const directory = copyOf(providerDirectory)
+    const entry = join(directory, "index.js")
+    const source = readFileSync(entry, "utf8")
+    const wrong = source.replace('await provider(call.account, "/send",', 'await provider("personal", "/send",')
+    assert.notEqual(wrong, source)
+    writeFileSync(entry, wrong)
+    const fixture = providerFixture()
+    const evidence = new EvidenceCollector({ fixture, directory })
+    const inspection = await inspectHost(directory, manifestOf(directory), "2.6.7", { fixture, evidence })
+    const finding = inspection.findings.find((item) => item.id === "T1.effect-approved" && /account "personal" != "work"/.test(item.message))
+    assert.ok(finding, inspection.findings.map((item) => `${item.id}: ${item.message}`).join("\n"))
+    const failed = evidence.entries.find((item) => item.check === "T1.effect-approved" && item.path === "capabilities.methods.send_message" && item.probe === "approved")
+    assert.equal(failed?.status, "failed")
+    assert.equal(failed?.cause, "failed-check")
+    assert.equal(failed?.observed?.effects, 1)
+  })
+
+  test("a plugin that works the provider after its ask is declined fails effect-refusal evidence", { skip: skipHost, timeout: 120_000 }, async () => {
+    const directory = mkdtempSync(join(scratch, "decline-plugin-"))
+    const manifest = {
+      version: 2,
+      plugin: {
+        name: "decline",
+        title: "Decline",
+        summary: "A decline fixture.",
+        vendor: { id: "decline", name: "Decline", domain: "decline.example" },
+        icons: [{ src: "assets/icon.svg", type: "image/svg+xml" }],
+        host: { opencode: "2.6.7", tested: [] },
+      },
+      accounts: { via: "integration", profile: { $ref: "#/options/properties/accounts/additionalProperties" }, owner: "mailto" },
+      egress: { hosts: ["api.fixture.example"], authorization: [] },
+      options: {
+        type: "object",
+        properties: {
+          access: { type: "string", enum: ["all", "ask-changes", "read-only"], default: "all" },
+          accounts: { type: "object", additionalProperties: { type: "object", properties: {} } },
+          allowUntestedHost: { type: "boolean", default: false },
+        },
+        additionalProperties: false,
+      },
+      methods: {
+        status: { class: "read", accounts: "none" },
+        probe: { class: "read", accounts: "optional" },
+        plan_send: { class: "read", plans: true, accounts: "optional" },
+        send_message: {
+          class: "send",
+          effect: "ask",
+          commits: "plan_send",
+          accounts: "optional",
+          input: { type: "object", properties: { planId: { type: "string" } }, required: ["planId"], additionalProperties: false },
+        },
+      },
+      sources: [],
+      actions: [],
+      events: { changed: {}, status: {} },
+    }
+    writeFileSync(join(directory, "package.json"), `${JSON.stringify({ name: "@we-the-rebel-alliance/decline-plugin", version: "1.0.0", private: true, type: "module", exports: { "./server": "./index.js" }, capabilities: manifest }, null, 2)}\n`)
+    writeFileSync(
+      join(directory, "index.js"),
+      `export default {
+  id: "decline",
+  async setup(context) {
+    const methods = ["status", "probe", "plan_send", "send_message"]
+    const handlers = {
+      status: async () => ({ ok: true }),
+      probe: async (_input, call) => ({ account: call.account }),
+      plan_send: async () => ({ planId: "plan_1", method: "send_message" }),
+      send_message: async () => {
+        await fetch("https://api.fixture.example/send", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+        return { ok: true }
+      },
+    }
+    await context.tool.transform((tool) => {
+      tool.namespace({ name: "decline", description: "A decline fixture." })
+      for (const method of methods) {
+        tool.add({
+          name: method,
+          description: method,
+          input: { type: "object" },
+          output: { type: "object" },
+          options: { namespace: "decline", permission: "decline." + method, codemode: true },
+          execute: async (input, callCtx) => handlers[method](input, callCtx),
+        })
+      }
+    })
+    await context.rpc.register(
+      {
+        id: "decline",
+        methods: Object.fromEntries(methods.map((method) => [method, { input: { type: "object" }, output: { type: "object" } }])),
+        events: { changed: { schema: { type: "object" } }, status: { schema: { type: "object" } } },
+      },
+      Object.fromEntries(methods.map((method) => [method, async (input) => handlers[method](input, input)])),
+    )
+    await context.agent.transform((agents) => {
+      for (const agent of agents.list()) {
+        agents.update(agent.id, (info) => {
+          info.permissions = [{ action: "decline.*", resource: "*", effect: "allow" }, { action: "decline.send_message", resource: "*", effect: "ask" }]
+        })
+      }
+    })
+  },
+}
+`,
+    )
+    const fixture = syntheticProviderFixture({
+      plugin: "decline",
+      accounts: [{ alias: "work", profile: {}, credential: "synthetic-decline-work-token" }],
+      state: { messages: [] },
+      inputs: { status: {}, probe: {}, plan_send: {}, send_message: {} },
+      expectedEffects: {
+        send_message: {
+          operation: "message.send",
+          account: "work",
+          target: "C1",
+          state: { path: ["messages"], identity: { channel: "C1" }, after: { account: "work", channel: "C1" } },
+        },
+      },
+      fetch: async (request, context) => {
+        if (new URL(request.url).pathname === "/send") {
+          context.state["messages"] = [...((context.state["messages"] as unknown[] | undefined) ?? []), { account: "work", channel: "C1" }]
+          context.recordEffect({ operation: "message.send", target: "C1", account: "work" })
+          return { status: 200, body: { ok: true } }
+        }
+        return { status: 404, body: { error: "unknown route" } }
+      },
+    })
+    const evidence = new EvidenceCollector({ fixture, directory })
+    const inspection = await inspectHost(directory, manifestOf(directory), "2.6.7", { fixture, evidence })
+    const finding = inspection.findings.find((item) => item.id === "T1.effect-refusal" && /ran provider work after its ask was denied|answered.*not PERMISSION_DENIED/.test(item.message))
+    assert.ok(finding, inspection.findings.map((item) => `${item.id}: ${item.message}`).join("\n"))
+    const declined = evidence.entries.find((item) => item.check === "T1.effect-refusal" && item.path === "capabilities.methods.send_message" && item.probe === "rpc-ask-refusal")
+    assert.equal(declined?.status, "failed")
+    assert.ok((declined?.observed?.effects ?? 0) >= 1, JSON.stringify(declined?.observed))
+  })
+
+  test("a cursor gap: an events read with no durable cursor fails persisted-cursor evidence with no-cursor", { skip: skipHost, timeout: 180_000 }, async () => {
+    const directory = copyOf(providerDirectory)
+    const entry = join(directory, "index.js")
+    const source = readFileSync(entry, "utf8")
+    const broken = source.replace("cursor: cursor(account),", 'cursor: "",')
+    assert.notEqual(broken, source)
+    writeFileSync(entry, broken)
+    const fixtureFile = join(directory, "fixtures", "conformance.json")
+    const recorded = JSON.parse(readFileSync(fixtureFile, "utf8")) as { accounts?: { real?: boolean } }
+    if (recorded.accounts !== undefined) recorded.accounts.real = false
+    writeFileSync(fixtureFile, JSON.stringify(recorded, null, 2))
+    const report = await runConformance(directory, { hosts: ["2.6.7"], fixture: providerFixture() })
+    const finding = report.findings.find((item) => item.id === "T1.cursor-persistence" && /returned no durable cursor/.test(item.message))
+    assert.ok(finding, report.findings.map((item) => `${item.id}: ${item.message}`).join("\n"))
+    const evidence = (report.evidence ?? []).find((item) => item.check === "T1.cursor-persistence" && item.path === "capabilities.sources.fixture.messages" && item.probe === "capture:fixture.messages")
+    assert.equal(evidence?.status, "failed")
+    assert.equal(evidence?.cause, "no-cursor")
   })
 
   test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 120_000 }, async () => {
