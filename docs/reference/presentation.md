@@ -52,6 +52,25 @@ or sanitise vectors. Validate images before distribution. Never inline package S
 Sidecars are limited to 64 KiB and each image to 98,280 bytes. The browser accepts PNG data URLs up to 131,072 characters
 and 1024 pixels per side. The product mark belongs to the host. A missing brand gives a neutral page.
 
+## Show the intended target
+
+A host that already knows the intended site and account can pass human-facing labels in `selection`, with a copy of the
+original `target`. The selection is opt-in. It is accepted only when its `target` matches the original target, and the
+opaque target fields are never rendered. On `review`, `expired` and `failed` the view exposes the labels as a separate
+`selection`, and the page and card show it separately from any confirmed account or access. A mismatch never shows
+observed values, granted scopes, connected copy or an action. Callers that omit `selection` keep the earlier output.
+Malformed labels, control characters or a selection for another target are refused.
+
+```js
+const selection = { target, site: "Work site", account: "Design" }
+const model = connectionView({ ...input, selection })
+const failed = connectionView({
+  presentation, stage: "connected", target, selection,
+  observation: { target: { ...target, workspace: "other" }, state: "ready", grantedScopes: [] },
+})
+// failed.stage is "failed", failed.account is undefined, failed.selection is { site: "Work site", account: "Design" }
+```
+
 ## Show a connection
 
 Pass only reviewed copy and the methods and permissions the host will actually request. The scope dictionary explains
@@ -91,7 +110,7 @@ The existing `signInPage` helper remains available.
 | Export | Does |
 |---|---|
 | `PluginPresentation`, `PRESENTATION_SCHEMA`, `parsePresentation` | type, structural validator and parser that checks the sidecar against validated capabilities |
-| `ConnectionBrand`, `ConnectionInput`, `ConnectionStage`, `ConnectionTarget`, `ConnectionView` | deployment identity, render inputs, flow states, account binding and native display model |
+| `ConnectionBrand`, `ConnectionInput`, `ConnectionSelection`, `ConnectionSelectionInput`, `ConnectionStage`, `ConnectionTarget`, `ConnectionView` | deployment identity, render inputs, flow states, account binding, opt-in target labels and native display model |
 | `connectionView` | resolve a state and the access to display |
 | `connectionCard`, `connectionPage` | escaped HTML fragment and passive browser page |
 | `defineConnectionElement` | register the optional browser component |

@@ -13,13 +13,35 @@ var messages = {
   failed: ["Connection failed", "Return to the app to review the account and try again."],
   ready: ["Ready", "This plugin needs no separate sign-in."]
 };
+var targetKeys = ["host", "subject", "workspace", "provider", "alias", "attempt"];
+function validTarget(target) {
+  if (typeof target !== "object" || target === null || Array.isArray(target)) return false;
+  const value = target;
+  return targetKeys.every((k) => Object.hasOwn(target, k) && typeof value[k] === "string" && value[k].trim() !== "");
+}
+function exactTarget(target) {
+  return validTarget(target) && Object.keys(target).length === targetKeys.length;
+}
+function sameTarget(left, right) {
+  return targetKeys.every((k) => left[k] === right[k]);
+}
 function hasEvidence(input) {
   const { target, observation } = input;
-  if (!target || observation?.state !== "ready" || !observation.target || target.provider !== input.presentation.provider.id) return false;
+  if (!validTarget(target) || observation?.state !== "ready" || !validTarget(observation.target) || target.provider !== input.presentation.provider.id) return false;
   if (!Array.isArray(observation.grantedScopes) || !observation.grantedScopes.every((scope) => typeof scope === "string" && scope.trim())) return false;
-  return ["host", "subject", "workspace", "provider", "alias", "attempt"].every(
-    (k) => typeof target[k] === "string" && target[k].trim() !== "" && target[k] === observation.target[k]
-  );
+  return sameTarget(target, observation.target);
+}
+var display = (value, max) => typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(value);
+function selectionFor(input) {
+  if (input.selection === void 0) return void 0;
+  const { selection, target } = input;
+  if (typeof selection !== "object" || selection === null || Array.isArray(selection) || Object.keys(selection).some((key) => !["target", "site", "account"].includes(key)) || !Object.hasOwn(selection, "target") || !Object.hasOwn(selection, "site") || !Object.hasOwn(selection, "account") || !display(selection.site, 200) || !display(selection.account, 200) || !exactTarget(selection.target)) {
+    throw new Error("Invalid connection selection");
+  }
+  if (!validTarget(target) || !sameTarget(target, selection.target)) {
+    throw new Error("Connection selection does not match the original target");
+  }
+  return { site: selection.site, account: selection.account };
 }
 function connectionView(input) {
   const { connection, provider } = input.presentation;
@@ -27,6 +49,7 @@ function connectionView(input) {
   if (!Object.hasOwn(messages, stage)) throw new Error("Unknown connection stage");
   if (connection === void 0 && stage !== "ready" && stage !== "unavailable") throw new Error("Plugin has no account flow");
   if (connection && stage === "ready") throw new Error("An account requires verification");
+  const selection = selectionFor(input);
   if (stage === "connected" && !hasEvidence(input)) stage = input.observation ? "failed" : "verifying";
   const [title, body] = messages[stage];
   const matched = stage === input.stage;
@@ -38,6 +61,7 @@ function connectionView(input) {
     title: matched && input.title ? input.title : stage === "review" ? title + " " + provider.label : title,
     body: matched && input.body ? input.body : stage === "review" ? connection.instructions : body,
     ...input.account && matched && connection ? { accountLabel: connection.accountLabel, account: input.account } : {},
+    ...selection && connection && (stage === "review" || stage === "expired" || stage === "failed") ? { selection } : {},
     access: [...new Set(scopes)].map((scope) => ({
       scope,
       description: Object.hasOwn(labels, scope) ? labels[scope] : scope
@@ -83,7 +107,9 @@ var css = `
 .pc .info{margin-top:22px;border-radius:12px;background:var(--well);padding:0 16px}
 .pc .account,.pc details{font-size:14px;padding:13px 0}
 .pc .account{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 12px}
-.pc .account+details{border-top:1px solid var(--line)}
+.pc .account+details,.pc .selection .account+.account{border-top:1px solid var(--line)}
+.pc .selection{margin-top:22px;border:1px solid var(--line);border-radius:12px;padding:0 16px}
+.pc .selection+.info{margin-top:12px}
 .pc .account span{color:var(--quiet)}
 .pc summary{font-weight:570;cursor:pointer}
 .pc ul{padding-left:18px;margin:9px 0 0}.pc li+li{margin-top:8px}
@@ -108,6 +134,7 @@ function card(input, view, action) {
   const mark = png(brand?.icon);
   const plate = (input.providerBackground ?? input.presentation.artwork.find((a) => a.size)?.background) === "dark" ? "dark" : "light";
   const theme = input.theme === "light" || input.theme === "dark" ? input.theme : "auto";
+  const selection = view.selection ? `<div class="selection" data-selection="intended"><div class="account"><span>Intended site</span><b>${escape(view.selection.site)}</b></div><div class="account"><span>Intended account</span><b>${escape(view.selection.account)}</b></div></div>` : "";
   const account = view.account ? `<div class="account"><span>${escape(view.accountLabel)}</span><b>${escape(view.account)}</b></div>` : "";
   const list = view.access.map(({ description, scope }) => `<li>${escape(description)}${scope === description ? "" : `<code>${escape(scope)}</code>`}</li>`).join("");
   const access = list ? `<details open><summary>${view.stage === "connected" ? "Granted" : "Requested"} access (${view.access.length})</summary><ul>${list}</ul></details>` : "";
@@ -117,7 +144,7 @@ function card(input, view, action) {
   ${brand ? `<span class="brand">${mark ? image(mark) : ""}${escape(brand.name)}</span>` : ""}</header>
   <div class="point">${escape(view.provider)}</div>
   <div role="status"><h1>${escape(view.title)}</h1><p>${escape(view.body)}</p></div>
-  ${account || access ? `<div class="info">${account}${access}</div>` : ""}
+  ${selection}${account || access ? `<div class="info">${account}${access}</div>` : ""}
   ${action && view.stage === input.stage ? `<button type="button" class="act" part="action">${escape(action)}</button>` : ""}
   </div></section>`;
 }

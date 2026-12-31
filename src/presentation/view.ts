@@ -12,6 +12,17 @@ export interface ConnectionTarget {
 
 export type ConnectionStage = "review" | "waiting" | "received" | "verifying" | "connected" | "cancelled" | "expired" | "failed" | "unavailable" | "ready"
 
+/** Human-facing labels for the original target, supplied by the trusted host. */
+export interface ConnectionSelection {
+  readonly site: string
+  readonly account: string
+}
+
+/** A selection is opt-in and bound to the original target, not to a later observation. */
+export interface ConnectionSelectionInput extends ConnectionSelection {
+  readonly target: ConnectionTarget
+}
+
 export interface ConnectionBrand {
   readonly name: string
   /** A six-digit CSS hex colour. */
@@ -32,6 +43,8 @@ export interface ConnectionInput {
   readonly title?: string
   readonly body?: string
   readonly account?: string
+  /** Trusted host display labels for the intended site and account, tied to the original target. */
+  readonly selection?: ConnectionSelectionInput
   /** Requested at review time. Replace with the actual grant after a fresh probe. */
   readonly scopes?: readonly string[]
   readonly target?: ConnectionTarget
@@ -49,6 +62,7 @@ export interface ConnectionView {
   readonly provider: string
   readonly accountLabel?: string
   readonly account?: string
+  readonly selection?: ConnectionSelection
   readonly access: readonly { readonly scope: string; readonly description: string }[]
 }
 
@@ -65,14 +79,48 @@ const messages = {
   ready: ["Ready", "This plugin needs no separate sign-in."],
 } as const
 
+const targetKeys = ["host", "subject", "workspace", "provider", "alias", "attempt"] as const
+
+function validTarget(target: unknown): target is ConnectionTarget {
+  if (typeof target !== "object" || target === null || Array.isArray(target)) return false
+  const value = target as Record<string, unknown>
+  return targetKeys.every(k => Object.hasOwn(target, k) && typeof value[k] === "string" && value[k].trim() !== "")
+}
+
+function exactTarget(target: unknown): target is ConnectionTarget {
+  return validTarget(target) && Object.keys(target).length === targetKeys.length
+}
+
+function sameTarget(left: ConnectionTarget, right: ConnectionTarget): boolean {
+  return targetKeys.every(k => left[k] === right[k])
+}
+
 function hasEvidence(input: ConnectionInput): boolean {
   const { target, observation } = input
-  if (!target || observation?.state !== "ready" || !observation.target || target.provider !== input.presentation.provider.id) return false
+  if (!validTarget(target) || observation?.state !== "ready" || !validTarget(observation.target) ||
+      target.provider !== input.presentation.provider.id) return false
   if (!Array.isArray(observation.grantedScopes) ||
       !observation.grantedScopes.every(scope => typeof scope === "string" && scope.trim())) return false
-  return (["host", "subject", "workspace", "provider", "alias", "attempt"] as const).every(
-    k => typeof target[k] === "string" && target[k].trim() !== "" && target[k] === observation.target[k],
-  )
+  return sameTarget(target, observation.target)
+}
+
+const display = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value &&
+  !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(value)
+
+function selectionFor(input: ConnectionInput): ConnectionSelection | undefined {
+  if (input.selection === undefined) return undefined
+  const { selection, target } = input
+  if (typeof selection !== "object" || selection === null || Array.isArray(selection) ||
+      Object.keys(selection).some(key => !["target", "site", "account"].includes(key)) ||
+      !Object.hasOwn(selection, "target") || !Object.hasOwn(selection, "site") || !Object.hasOwn(selection, "account") ||
+      !display(selection.site, 200) || !display(selection.account, 200) || !exactTarget(selection.target)) {
+    throw new Error("Invalid connection selection")
+  }
+  if (!validTarget(target) || !sameTarget(target, selection.target)) {
+    throw new Error("Connection selection does not match the original target")
+  }
+  return { site: selection.site, account: selection.account }
 }
 
 /** A pure model for a native or browser client. A callback alone never confirms a connection. */
@@ -82,6 +130,7 @@ export function connectionView(input: ConnectionInput): ConnectionView {
   if (!Object.hasOwn(messages, stage)) throw new Error("Unknown connection stage")
   if (connection === undefined && stage !== "ready" && stage !== "unavailable") throw new Error("Plugin has no account flow")
   if (connection && stage === "ready") throw new Error("An account requires verification")
+  const selection = selectionFor(input)
   if (stage === "connected" && !hasEvidence(input)) stage = input.observation ? "failed" : "verifying"
   const [title, body] = messages[stage]
   const matched = stage === input.stage
@@ -93,6 +142,7 @@ export function connectionView(input: ConnectionInput): ConnectionView {
     title: matched && input.title ? input.title : stage === "review" ? title + " " + provider.label : title,
     body: matched && input.body ? input.body : stage === "review" ? connection!.instructions : body,
     ...(input.account && matched && connection ? { accountLabel: connection.accountLabel, account: input.account } : {}),
+    ...(selection && connection && (stage === "review" || stage === "expired" || stage === "failed") ? { selection } : {}),
     access: [...new Set(scopes)].map(scope => ({
       scope,
       description: Object.hasOwn(labels, scope) ? labels[scope]! : scope,

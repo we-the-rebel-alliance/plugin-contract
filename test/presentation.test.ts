@@ -295,3 +295,146 @@ test("the kit checks opt-in exports, bytes, dimensions, digests and symlinks", (
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("an opt-in selection shows the intended site and account separately on review, expiry and both mismatches", () => {
+  const parts = {
+    target: { ...target, host: "opaque-host-id", subject: "opaque-subject-id", workspace: "opaque-workspace-id", alias: "opaque-alias-id", attempt: "opaque-attempt-id" },
+    site: "Intended site",
+    account: "Design",
+  }
+  const chosen = { target: parts.target, site: parts.site, account: parts.account }
+  const opaque = ["opaque-host-id", "opaque-subject-id", "opaque-workspace-id", "opaque-alias-id", "opaque-attempt-id"]
+
+  const plainReview = connectionView({ ...input, account: "Design" })
+  assert.equal("selection" in plainReview, false)
+  assert.deepEqual(connectionView({ ...input, account: "Design" }), plainReview)
+
+  const variants = [
+    { label: "neutral", brand: undefined },
+    { label: "branded", brand: { name: "Sample host", accent: "#3454bc" } },
+  ]
+  for (const { label, brand } of variants) {
+    const base: ConnectionInput = { ...input, target: parts.target, account: "Design", selection: chosen, ...(brand ? { brand } : {}) }
+    const review = connectionView({ ...base, stage: "review", scopes: ["read"] })
+    assert.equal(review.stage, "review", label)
+    assert.deepEqual(review.selection, { site: "Intended site", account: "Design" }, label)
+    assert.deepEqual(review.access, [{ scope: "read", description: "Read messages." }], label)
+    assert.equal(review.account, "Design", label)
+
+    const expired = connectionView({ ...base, stage: "expired" })
+    assert.equal(expired.stage, "expired", label)
+    assert.deepEqual(expired.selection, { site: "Intended site", account: "Design" }, label)
+    assert.deepEqual(expired.access, [], label)
+    assert.equal(expired.account, "Design", label)
+
+    const mismatchTargets = [
+      { ...parts.target, subject: "opaque-other-subject" },
+      { ...parts.target, workspace: "opaque-other-workspace" },
+      { ...parts.target, host: "opaque-other-host" },
+    ]
+    for (const observedTarget of mismatchTargets) {
+      const mismatchInput: ConnectionInput = {
+        ...base,
+        stage: "connected",
+        observation: { target: observedTarget, state: "ready", grantedScopes: ["read", "write"] },
+      }
+      const mismatch = connectionView(mismatchInput)
+      assert.equal(mismatch.stage, "failed", label)
+      assert.equal(mismatch.account, undefined, label)
+      assert.deepEqual(mismatch.selection, { site: "Intended site", account: "Design" }, label)
+      assert.deepEqual(mismatch.access, [], label)
+      assert.doesNotMatch(mismatch.title, /connected|approved/i, label)
+      assert.doesNotMatch(mismatch.body, /granted|ready/i, label)
+
+      const page = connectionPage(mismatchInput)
+      const card = connectionCard(mismatchInput, "Continue")
+      for (const surface of [page, card]) {
+        assert.match(surface, /Intended site/, label)
+        assert.match(surface, /Intended account/, label)
+        assert.ok(surface.includes("Intended site"), label)
+        assert.ok(surface.includes("Design"), label)
+        assert.ok(surface.includes("Connection failed"), label)
+        assert.ok(surface.includes('data-stage="failed"'), label)
+        assert.doesNotMatch(surface, /Read messages\.|Send messages\.|Granted access|Connected|>Continue</, label)
+        assert.equal(surface.includes("opaque-other-"), false, label)
+        assert.equal(surface.includes("Sample host"), brand !== undefined, label)
+        for (const value of opaque) assert.equal(surface.includes(value), false, `${label} ${value}`)
+      }
+      assert.doesNotMatch(page, /<button/, label)
+      assert.doesNotMatch(card, /<button/, label)
+    }
+
+    const reviewPage = connectionPage({ ...base, stage: "review", scopes: ["read"] })
+    const reviewCard = connectionCard({ ...base, stage: "review", scopes: ["read"] }, "Continue")
+    const expiredPage = connectionPage({ ...base, stage: "expired" })
+    const expiredCard = connectionCard({ ...base, stage: "expired" }, "Try again")
+    for (const surface of [reviewPage, reviewCard, expiredPage, expiredCard]) {
+      assert.match(surface, /data-selection="intended"/, label)
+      assert.ok(surface.includes("Intended site"), label)
+      assert.ok(surface.includes("Intended account"), label)
+      assert.equal(surface.includes("Sample host"), brand !== undefined, label)
+      for (const value of opaque) assert.equal(surface.includes(value), false, `${label} ${value}`)
+    }
+    assert.ok(reviewPage.includes("Read messages."), label)
+    assert.ok(expiredPage.includes("start a new request"), label)
+    assert.doesNotMatch(expiredPage, /<button/, label)
+    assert.match(expiredCard, />Try again</, label)
+  }
+})
+
+test("the same display name on a mismatched observation never becomes confirmed", () => {
+  const target = { host: "opaque-host", subject: "subject-a", workspace: "opaque-workspace", provider: "demo", alias: "work", attempt: "opaque-attempt" }
+  const selection = { target, site: "Work site", account: "Ana Silva" }
+  const mismatch = connectionView({
+    presentation, stage: "connected", target, account: "Ana Silva", selection,
+    observation: { target: { ...target, subject: "subject-b" }, state: "ready", grantedScopes: ["write"] },
+  })
+  assert.equal(mismatch.stage, "failed")
+  assert.equal(mismatch.account, undefined)
+  assert.equal(mismatch.accountLabel, undefined)
+  assert.deepEqual(mismatch.selection, { site: "Work site", account: "Ana Silva" })
+  assert.deepEqual(mismatch.access, [])
+  const card = connectionCard({ presentation, stage: "connected", target, account: "Ana Silva", selection,
+    observation: { target: { ...target, subject: "subject-b" }, state: "ready", grantedScopes: ["write"] } }, "Continue")
+  assert.match(card, /Intended account<\/span><b>Ana Silva<\/b>/)
+  assert.doesNotMatch(card, /Send messages\.|>write<|Granted access|Continue/)
+})
+
+test("malformed or untied selections are refused and selection labels are escaped", () => {
+  const good = { target, site: "Work site", account: "Design" }
+  const bad = [
+    null, "site", [], {},
+    { ...good, target: undefined },
+    { ...good, target: null },
+    { ...good, target: { ...target, extra: "nope" } },
+    { ...good, target: { ...target, subject: " " } },
+    { ...good, target: { ...target, workspace: "other" } },
+    { ...good, target: { ...target, subject: "other" } },
+    { ...good, site: "" }, { ...good, site: " Work" }, { ...good, site: "Work\nsite" },
+    { ...good, account: "Design\r" }, { ...good, account: "x".repeat(201) },
+    { ...good, site: "\u202eWork" }, { ...good, account: "\u2066Design" },
+    { ...good, site: 42 }, { ...good, account: null },
+    { ...good, extra: "nope" },
+    { target: good.target, site: "Work site" },
+    { target: good.target, account: "Design" },
+  ]
+  for (const selection of bad) {
+    assert.throws(() => connectionView({ ...input, selection: selection as never }), /selection/i, JSON.stringify(selection))
+    assert.throws(() => connectionCard({ ...input, selection: selection as never }), /selection/i)
+    assert.throws(() => connectionPage({ ...input, selection: selection as never }), /selection/i)
+  }
+  assert.throws(() => connectionView({ ...input, target: undefined as never, selection: good }), /selection/i)
+  const text = '</style><script>alert("x")</script> & "quote"'
+  const inputWithText: ConnectionInput = {
+    ...input,
+    selection: { target, site: text, account: text },
+    brand: { name: "Sample", icon: pixel },
+  }
+  for (const surface of [connectionCard(inputWithText, text), connectionPage(inputWithText)]) {
+    assert.match(surface, /&lt;\/style&gt;&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt; &amp; &quot;quote&quot;/)
+    assert.doesNotMatch(surface, /<script|<style><\/style>alert|>quote<\/b>/)
+  }
+  const stored = connectionView(inputWithText)
+  assert.deepEqual(stored.selection, { site: text, account: text })
+  assert.equal(JSON.stringify(stored).includes("subject"), false)
+})

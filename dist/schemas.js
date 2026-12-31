@@ -1,5 +1,5 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
-import "./chunks/chunk-TKANTUAU.js";
+import "./chunks/chunk-MRVLBXVR.js";
 import {
   HINT_SCHEMA
 } from "./chunks/chunk-NDS3NX2Y.js";
