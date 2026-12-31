@@ -220,6 +220,8 @@ export interface MethodItem {
     readonly plans?: true | undefined;
     /** The planning method this method commits: it then takes only `{ planId }`. */
     readonly commits?: string | undefined;
+    /** The optional input field carrying a stable caller operation id for a grantless direct write; requires a bounded non-empty string property in the input schema. */
+    readonly operationIdField?: string | undefined;
     /** A narrowing of the `access` setting. */
     readonly effect?: MethodEffect | undefined;
     /** True for the one method Code Mode may send on every turn. None by default, at most one. */

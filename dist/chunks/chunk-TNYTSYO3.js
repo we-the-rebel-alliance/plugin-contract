@@ -1,12 +1,12 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-6IW6MCE7.js";
+} from "./chunk-YAPO7MHI.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-D2G3UR3D.js";
+} from "./chunk-ZARLUM6S.js";
 import {
   surrogateProblem
 } from "./chunk-APLWWAYC.js";
@@ -19,7 +19,7 @@ import {
   dailyLimitSchema,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-LIVEREO5.js";
+} from "./chunk-3VQQKPX6.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -53,10 +53,10 @@ import {
 import {
   canonicalJson,
   manifestHash
-} from "./chunk-CNJQ3PVG.js";
+} from "./chunk-2UEXZGA7.js";
 import {
   fromJSONSchema
-} from "./chunk-X56YRRWL.js";
+} from "./chunk-6ZZINBRL.js";
 import {
   _enum,
   array,
@@ -71,7 +71,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-2UPJXCU7.js";
+} from "./chunk-NJKXUFTB.js";
 
 // src/manifest/category.ts
 function resolveSourceCategory(source2) {
@@ -93,7 +93,38 @@ function identityServiceOf(source2) {
 // src/manifest/schema.ts
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+// src/internal/operation-id.ts
+var FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+var OPERATION_ID_FIELD_MAX = 64;
+var OPERATION_ID_VALUE_MAX = 320;
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function operationIdFieldNameProblem(value) {
+  if (typeof value !== "string" || !FIELD_NAME.test(value)) {
+    return `must be a field name of letters, digits or underscores, at most ${OPERATION_ID_FIELD_MAX} characters`;
+  }
+  if (value === "account" || value === "intent") return `must not name the register's ${value} selector`;
+  return void 0;
+}
+function operationIdFieldSchemaProblem(schema, field) {
+  if (!plain(schema)) return "the input schema must be an object";
+  const properties = schema["properties"];
+  if (!plain(properties) || !Object.hasOwn(properties, field)) return `the input schema must declare the property "${field}"`;
+  const property = properties[field];
+  if (!plain(property)) return `the input property "${field}" must be a JSON Schema object`;
+  if (property["writeOnly"] === true) return `the input property "${field}" cannot be writeOnly: a stable operation id is stored durably`;
+  if (property["type"] !== "string") return `the input property "${field}" must have type "string"`;
+  const min = property["minLength"];
+  const max = property["maxLength"];
+  if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return `the input property "${field}" must declare minLength at least 1`;
+  if (!(typeof max === "number" && Number.isInteger(max) && max >= min && max <= OPERATION_ID_VALUE_MAX)) {
+    return `the input property "${field}" must declare maxLength from ${min} to ${OPERATION_ID_VALUE_MAX}`;
+  }
+  return void 0;
+}
+
+// src/manifest/schema.ts
+var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
 var SOURCE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
@@ -115,7 +146,7 @@ function emptyJsonValueProblem(value, where) {
     }
     return void 0;
   }
-  if (plain(value)) {
+  if (plain2(value)) {
     const keys = Object.keys(value);
     if (keys.length === 0) return `${where} must not be empty`;
     for (const key of keys) {
@@ -200,6 +231,7 @@ var methodItem = strictObject({
   operations: array(string().regex(OPERATION, { error: "must be a provider operation of letters, digits, dots, underscores or hyphens" })).min(1).optional(),
   plans: literal(true).optional().describe("The method dry-runs a change and answers { planId, method }."),
   commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
+  operationIdField: string().optional().describe("The optional input field that carries a stable caller operation id for a grantless direct write."),
   effect: _enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
   pinned: literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
   intent: literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string.")
@@ -211,6 +243,20 @@ var methodItem = strictObject({
   }
   if (value.operations !== void 0 && new Set(value.operations).size !== value.operations.length) {
     context.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" });
+  }
+  if (value.operationIdField !== void 0) {
+    const fieldProblem = operationIdFieldNameProblem(value.operationIdField);
+    if (fieldProblem !== void 0) context.addIssue({ code: "custom", path: ["operationIdField"], message: fieldProblem });
+    if (value.class !== "write") {
+      context.addIssue({ code: "custom", path: ["operationIdField"], message: "only a write method may declare operationIdField" });
+    }
+    if (value.plans === true || value.commits !== void 0) {
+      context.addIssue({ code: "custom", path: ["operationIdField"], message: "a direct write without plans or commits is required for operationIdField" });
+    }
+    if (fieldProblem === void 0 && value.input !== void 0) {
+      const schemaProblem = operationIdFieldSchemaProblem(value.input, value.operationIdField);
+      if (schemaProblem !== void 0) context.addIssue({ code: "custom", path: ["input"], message: schemaProblem });
+    }
   }
 }).describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.");
 var serviceProduct = strictObject({
@@ -487,16 +533,16 @@ function inlineProblems(schema) {
   return inline.check === void 0 ? [inline.problem ?? "must be a JSON Schema object"] : [];
 }
 function optionProblems(schema) {
-  if (!plain(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];
+  if (!plain2(schema)) return [{ path: [], message: "options must be a JSON Schema object" }];
   if (schema["type"] !== "object") return [{ path: ["type"], message: 'options must be a JSON Schema object, with "type": "object"' }];
   const properties = schema["properties"];
-  if (!plain(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }];
+  if (!plain2(properties)) return [{ path: ["properties"], message: "must be a JSON Schema object with properties, including access" }];
   const problems = [];
   if (!Object.hasOwn(properties, "access")) problems.push({ path: ["properties", "access"], message: "the options schema must include access" });
-  else if (!plain(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" });
+  else if (!plain2(properties["access"]) && typeof properties["access"] !== "boolean") problems.push({ path: ["properties", "access"], message: "must be a JSON Schema object" });
   for (const key of ["access", "accounts", "allowUntestedHost"]) {
     const property = properties[key];
-    if (property !== void 0 && !plain(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" });
+    if (property !== void 0 && !plain2(property) && typeof property !== "boolean") problems.push({ path: ["properties", key], message: "must be a JSON Schema object" });
   }
   if (problems.length > 0) return problems;
   try {
@@ -606,9 +652,9 @@ var top = looseObject({
   events: eventsField,
   errors: errorsField.optional()
 });
-var asObject = (value) => plain(value) ? value : void 0;
+var asObject = (value) => plain2(value) ? value : void 0;
 var objectRecord = (value) => asObject(value) ?? {};
-var objectList = (value) => Array.isArray(value) ? value.filter(plain) : [];
+var objectList = (value) => Array.isArray(value) ? value.filter(plain2) : [];
 var declaredMethod = (methods, name) => METHOD_NAME.test(name) && Object.hasOwn(methods, name) ? asObject(methods[name]) : void 0;
 function crossProblems(value, parsed) {
   const problems = [];
@@ -635,7 +681,7 @@ function crossProblems(value, parsed) {
     else if (!Object.hasOwn(properties, "accounts")) issue(["options", "properties", "accounts"], "an account-taking plugin declares accounts in its options schema");
     else {
       const accountSchema = asObject(properties["accounts"]);
-      if (accountSchema === void 0 || !plain(accountSchema["additionalProperties"])) {
+      if (accountSchema === void 0 || !plain2(accountSchema["additionalProperties"])) {
         issue(["options", "properties", "accounts", "additionalProperties"], "must define the profile schema every alias is checked against");
       }
     }
@@ -649,6 +695,7 @@ function crossProblems(value, parsed) {
     if (methodNameValue.startsWith("mcp:")) {
       if (record2["plans"] === true) issue(["methods", methodNameValue, "plans"], "a pass-through MCP declaration cannot be a plugin plan");
       if (record2["commits"] !== void 0) issue(["methods", methodNameValue, "commits"], "a pass-through MCP declaration cannot commit a plugin plan");
+      if (record2["operationIdField"] !== void 0) issue(["methods", methodNameValue, "operationIdField"], "a pass-through MCP declaration cannot declare operationIdField");
     }
     if (record2["pinned"] === true) pinned++;
     if (record2["input"] !== void 0) for (const problem of jsonSchemaProblems(record2["input"], "input")) issue(["methods", methodNameValue, "input"], problem.replace(/^input: /, ""));
@@ -749,7 +796,7 @@ function crossProblems(value, parsed) {
   const actionCommits = /* @__PURE__ */ new Map();
   const actions = objectList(value["actions"]);
   function form(schema, path, seen = /* @__PURE__ */ new Set()) {
-    if (!plain(schema) || seen.has(schema)) return;
+    if (!plain2(schema) || seen.has(schema)) return;
     seen.add(schema);
     for (const [key, field] of Object.entries(objectRecord(schema["properties"]))) {
       const child = [...path, "properties", key];
@@ -966,7 +1013,7 @@ function problemsOf(error) {
   return problems;
 }
 function checkManifest(value) {
-  if (!plain(value)) return { ok: false, problems: ["capabilities: must be an object"] };
+  if (!plain2(value)) return { ok: false, problems: ["capabilities: must be an object"] };
   let rawProblems;
   try {
     rawProblems = rawValueProblems(value);
@@ -1041,7 +1088,7 @@ function readInstalledManifest(directory, options = {}) {
     const reason = error.code === "ENOENT" ? "there is no package.json there" : "its package.json is not JSON";
     return { ok: false, problems: [`no manifest at ${directory}: ${reason}`] };
   }
-  if (!plain(pkg)) return { ok: false, problems: [`no manifest at ${directory}: its package.json is not an object`] };
+  if (!plain2(pkg)) return { ok: false, problems: [`no manifest at ${directory}: its package.json is not an object`] };
   const { name, version, capabilities } = pkg;
   if (typeof name !== "string" || typeof version !== "string") return { ok: false, problems: [`no manifest at ${directory}: its package.json has no name and version`] };
   if (options.version !== void 0 && options.version !== version) {
@@ -1112,6 +1159,7 @@ export {
   sourceCategoryOf,
   productOf,
   identityServiceOf,
+  operationIdFieldSchemaProblem,
   checkManifest,
   manifestProblems,
   MANIFEST_SCHEMA,

@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-XLRFMW2E.js";
+} from "./chunk-P2F7OZZU.js";
 import {
   verifyGrantProof
 } from "./chunk-YY7HMINI.js";
@@ -15,22 +15,22 @@ import {
   RECONCILIATION_NEXT,
   failure,
   shortfallOf
-} from "./chunk-S4DTOV2O.js";
+} from "./chunk-PBJ66YTX.js";
 import {
   redactReason
-} from "./chunk-NZSHD274.js";
+} from "./chunk-SIS5YGBK.js";
 import {
   findAction
-} from "./chunk-CABVFN7D.js";
+} from "./chunk-TNYTSYO3.js";
 import {
   errorCodeOf
-} from "./chunk-LIVEREO5.js";
+} from "./chunk-3VQQKPX6.js";
 import {
   MAX_BYTES_DEFAULT
 } from "./chunk-IGIPZYRA.js";
 import {
   canonicalJson
-} from "./chunk-CNJQ3PVG.js";
+} from "./chunk-2UEXZGA7.js";
 
 // src/internal/execution/journal.ts
 import { execFileSync } from "node:child_process";
@@ -324,6 +324,14 @@ function inputDigestOf(value) {
     return refuse("INPUT_INVALID", "the execution input is not JSON", "Pass a JSON input to the plan.");
   }
 }
+function bindingContextDigestOf(value) {
+  if (value === void 0) return { ok: true, digest: null };
+  try {
+    return { ok: true, digest: `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}` };
+  } catch {
+    return refuse("SCHEMA_VIOLATION", "the direct binding context is not JSON", "Pass a plain JSON binding context.");
+  }
+}
 function jsonText(value, what) {
   try {
     return { ok: true, text: canonicalJson(value ?? null) };
@@ -495,6 +503,7 @@ CREATE TABLE IF NOT EXISTS executions (
   cost_bound_micros INTEGER,
   input_digest TEXT NOT NULL,
   preview_digest TEXT NOT NULL,
+  context_digest TEXT,
   plan_json TEXT,
   plan_bytes INTEGER NOT NULL DEFAULT 0,
   has_secret INTEGER NOT NULL DEFAULT 0,
@@ -891,6 +900,7 @@ function openExecutionJournal(options) {
     "owner_instance",
     "authority_source",
     "operation_id",
+    "context_digest",
     "has_secret"
   ];
   const columnsOf = () => new Set(db.prepare("PRAGMA table_info(executions)").all().map((column) => column.name));
@@ -908,6 +918,7 @@ function openExecutionJournal(options) {
       }
       if (!columns.has("authority_source")) db.exec("ALTER TABLE executions ADD COLUMN authority_source TEXT");
       if (!columns.has("operation_id")) db.exec("ALTER TABLE executions ADD COLUMN operation_id TEXT");
+      if (!columns.has("context_digest")) db.exec("ALTER TABLE executions ADD COLUMN context_digest TEXT");
       if (!columns.has("has_secret")) db.exec("ALTER TABLE executions ADD COLUMN has_secret INTEGER NOT NULL DEFAULT 0");
       db.exec("COMMIT");
     } catch (error) {
@@ -1029,6 +1040,49 @@ function openExecutionJournal(options) {
     };
     const changed = Number(db.prepare("INSERT OR IGNORE INTO grant_uses (jti, plan_id, kind, claims_json, first_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").run(claims.jti, planId, kind, canonicalJson(receipt), at, claims.exp * 1e3).changes);
     return changed === 1;
+  };
+  const insertDirectRow = (planId, binding, operationId, grantJti, inputDigest, contextDigest, claimant, intent, at, expiresAt) => {
+    db.prepare(
+      `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, context_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      planId,
+      process.pid,
+      CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
+      journalInstance,
+      binding.authoritySource,
+      operationId,
+      binding.package,
+      binding.plugin,
+      binding.manifest,
+      binding.action,
+      binding.capability,
+      binding.previewMethod,
+      binding.commitMethod,
+      binding.consumer,
+      binding.account,
+      binding.principalText,
+      binding.tenant,
+      binding.credential,
+      binding.policyVersion,
+      binding.authorityText,
+      binding.targetsText,
+      JSON.stringify(binding.effects),
+      binding.maxCostUsdMicros,
+      null,
+      inputDigest,
+      inputDigest,
+      contextDigest,
+      claimant,
+      intent,
+      grantJti,
+      at,
+      at,
+      expiresAt,
+      binding.actorExpiresAt,
+      binding.credentialExpiresAt,
+      binding.authorityExpiresAt
+    );
   };
   const checkGrantForRow = (row, claims, at) => {
     if (claims.aud !== row.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
@@ -1494,6 +1548,8 @@ function openExecutionJournal(options) {
       const digestableInput = record.inputSchema !== void 0 ? redactWriteOnly(record.input, record.inputSchema, writeOnlyKey) : record.input;
       const input = inputDigestOf(digestableInput);
       if (!input.ok) return input;
+      const context = bindingContextDigestOf(record.bindingContext);
+      if (!context.ok) return context;
       const grant = record.grant;
       const grantless = grant === void 0;
       if (grantless && binding.authoritySource === null) {
@@ -1505,88 +1561,55 @@ function openExecutionJournal(options) {
       if (!grantless && binding.operationId === grant.jti) {
         return refuse("GRANT_INVALID", "the operation id must be distinct from the grant", "Have the host issue a stable operation id that is not the grant jti.");
       }
-      const operationId = grantless ? null : binding.operationId;
-      const planId = grantless ? `direct:${randomUUID()}` : directPlanIdOf(binding);
-      const existingOfOperation = (operationId2) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(operationId2);
+      const retryableGrantless = grantless && binding.operationId !== null;
+      const operationId = grantless ? retryableGrantless ? binding.operationId : null : binding.operationId;
+      const planId = grantless && !retryableGrantless ? `direct:${randomUUID()}` : directPlanIdOf(binding);
+      const existingOfOperation = (heldOperationId) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(heldOperationId);
       return transaction(() => {
         const at = now();
-        if (grantless) {
+        if (grantless && !retryableGrantless) {
           const boundExpiry2 = earliestBindingExpiry(binding);
           const expiresAt2 = boundExpiry2 === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry2, at + PLAN_TTL_MS);
           if (expiresAt2 <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
           const claimant2 = randomUUID();
           const intent2 = canonicalJson({
             at,
-            operation_id: operationId,
+            operation_id: null,
             method: binding.commitMethod,
             capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
             action: binding.action ?? null,
             input_digest: input.digest,
+            context_digest: context.digest,
             grant_jti: null,
             authority_source: binding.authoritySource,
             effects: binding.effects
           });
-          db.prepare(
-            `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
-             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, NULL, ?, ?, ?, ?, ?, ?)`
-          ).run(
-            planId,
-            process.pid,
-            CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
-            journalInstance,
-            binding.authoritySource,
-            binding.package,
-            binding.plugin,
-            binding.manifest,
-            binding.action,
-            binding.capability,
-            binding.previewMethod,
-            binding.commitMethod,
-            binding.consumer,
-            binding.account,
-            binding.principalText,
-            binding.tenant,
-            binding.credential,
-            binding.policyVersion,
-            binding.authorityText,
-            binding.targetsText,
-            JSON.stringify(binding.effects),
-            binding.maxCostUsdMicros,
-            null,
-            input.digest,
-            input.digest,
-            claimant2,
-            intent2,
-            at,
-            at,
-            expiresAt2,
-            binding.actorExpiresAt,
-            binding.credentialExpiresAt,
-            binding.authorityExpiresAt
-          );
+          insertDirectRow(planId, binding, null, null, input.digest, context.digest, claimant2, intent2, at, expiresAt2);
           return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId)) };
         }
         const boundExpiry = earliestBindingExpiry(binding);
         const expiresAt = boundExpiry === void 0 ? at + PLAN_TTL_MS : Math.min(boundExpiry, at + PLAN_TTL_MS);
         if (expiresAt <= at || boundExpiry !== void 0 && boundExpiry <= at) return refuse("PLAN_INVALID", "the bound authority or credential expires before execution", "Ask the host for fresh authority.");
-        if (grant.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh single-use grant.");
-        if (grant.aud !== binding.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
-        if (grant.consumer !== binding.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
-        if (grant.account !== binding.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account", "Issue the grant for the confirmed account.");
-        if (grant.manifest !== binding.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Issue a fresh grant for the installed manifest.");
-        const capability = binding.capability ?? binding.commitMethod;
-        if (grant.capability !== capability) return refuse("GRANT_INVALID", "the grant is for another capability", "Issue a fresh grant for this method.");
-        const expectedAct = binding.action ?? capability;
-        if (grant.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Issue a fresh grant for this action.");
-        let digest;
-        try {
-          digest = digestInput(record.input);
-        } catch {
-          return refuse("GRANT_INVALID", "the input cannot be canonicalised", "Use a JSON input this grant can cover.");
-        }
-        if (grant.digest !== digest) return refuse("GRANT_INVALID", "the grant is not for this input", "Issue a fresh grant for the exact input.");
-        if (!(binding.effects.length === 1 && binding.effects[0] === "local") && grant.cfm !== true) {
-          return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+        if (grant !== void 0) {
+          if (grant.exp * 1e3 <= at) return refuse("GRANT_INVALID", "the grant has expired", "Ask the host to issue a fresh single-use grant.");
+          if (grant.aud !== binding.package) return refuse("GRANT_INVALID", "the grant is for another audience", "Issue a grant for the installed package.");
+          if (grant.consumer !== binding.consumer) return refuse("PERMISSION_DENIED", "the grant is for another consumer", "Use the grant issued to this consumer.");
+          if (grant.account !== binding.account) return refuse("ACCOUNT_MISMATCH", "the grant is for another account", "Issue the grant for the confirmed account.");
+          if (grant.manifest !== binding.manifest) return refuse("GRANT_INVALID", "the grant is for another manifest", "Issue a fresh grant for the installed manifest.");
+          const capability = binding.capability ?? binding.commitMethod;
+          if (grant.capability !== capability) return refuse("GRANT_INVALID", "the grant is for another capability", "Issue a fresh grant for this method.");
+          const expectedAct = binding.action ?? capability;
+          if (grant.act !== expectedAct) return refuse("GRANT_INVALID", "the grant is for another action", "Issue a fresh grant for this action.");
+          let digest;
+          try {
+            digest = digestInput(record.input);
+          } catch {
+            return refuse("GRANT_INVALID", "the input cannot be canonicalised", "Use a JSON input this grant can cover.");
+          }
+          if (grant.digest !== digest) return refuse("GRANT_INVALID", "the grant is not for this input", "Issue a fresh grant for the exact input.");
+          if (!(binding.effects.length === 1 && binding.effects[0] === "local") && grant.cfm !== true) {
+            return refuse("GRANT_INVALID", "the grant carries no person's confirmation", "Ask the host to issue a fresh confirmed grant for this action.");
+          }
         }
         const legacyCandidates = db.prepare("SELECT * FROM executions WHERE operation_id IS NULL AND authority_source IS NULL AND plan_id LIKE 'direct:%' AND state IN ('executing','uncertain','succeeded') AND input_digest = ?").all(input.digest);
         if (legacyCandidates.some((row) => matchesLegacyDirectRequest(row, binding, input.digest))) {
@@ -1598,8 +1621,8 @@ function openExecutionJournal(options) {
         }
         const existing = existingOfOperation(operationId);
         if (existing !== void 0) {
-          const context = contextOfNormalized(binding);
-          if (existing.plan_id !== planId || !sameIdentity(existing, context)) {
+          const claimContext = contextOfNormalized(binding);
+          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
           if (digestableInput !== record.input && existing.input_digest !== input.digest && existing.owner_instance !== journalInstance) {
@@ -1608,15 +1631,17 @@ function openExecutionJournal(options) {
             }
             return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}, and its writeOnly input cannot be compared in this process; nothing ran again`, RECONCILIATION_NEXT);
           }
-          if ((context.policyVersion ?? void 0) !== (existing.policy_version ?? void 0) || (context.maxCostUsdMicros ?? void 0) !== (existing.max_cost_usd_micros ?? void 0) || !sameJson(context.authority ?? {}, parseJson(existing.authority_json)) || !sameJson(context.targets ?? {}, parseJson(existing.targets_json)) || context.effects !== void 0 && !sameJson([...context.effects], JSON.parse(existing.effects_json)) || existing.input_digest !== input.digest) {
-            return refuse("PLAN_INVALID", "this operation id is already bound to a different input, target, policy or authority", "Use the original approved input and immutable targets, or obtain a distinct operation id for a new operation.");
+          if ((claimContext.policyVersion ?? void 0) !== (existing.policy_version ?? void 0) || (claimContext.maxCostUsdMicros ?? void 0) !== (existing.max_cost_usd_micros ?? void 0) || (existing.context_digest ?? null) !== context.digest || !sameJson(claimContext.authority ?? {}, parseJson(existing.authority_json)) || !sameJson(claimContext.targets ?? {}, parseJson(existing.targets_json)) || claimContext.effects !== void 0 && !sameJson([...claimContext.effects], JSON.parse(existing.effects_json)) || existing.input_digest !== input.digest) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to a different input, target, policy, authority or context", "Use the original approved input, context and immutable targets, or obtain a distinct operation id for a new operation.");
           }
           if (!renewalCompatible(existing.actor_expires_at, binding.actorExpiresAt) || !renewalCompatible(existing.credential_expires_at, binding.credentialExpiresAt) || !renewalCompatible(existing.authority_expires_at, binding.authorityExpiresAt)) {
             return refuse("PLAN_INVALID", "this operation id's bound expiry was removed or shortened instead of renewed", "Renew each bound expiry or obtain a distinct operation id for a new operation.");
           }
           if (existing.state === "succeeded") {
-            if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
-            if (!insertGrant(grant, existing.plan_id, "replay", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            if (grant !== void 0) {
+              if (existing.grant_jti === grant.jti) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+              if (!insertGrant(grant, existing.plan_id, "replay", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+            }
             if (existing.result_json === null) {
               return refuse("PLAN_USED", "the execution already succeeded, but its result was too large to keep for replay; nothing ran again", "Read or reconcile the result from the provider; do not repeat the change.");
             }
@@ -1634,7 +1659,9 @@ function openExecutionJournal(options) {
           }
           return refuse("PLAN_USED", `the direct operation '${binding.operationId}' is already ${existing.state}; do not retry it automatically`, RECONCILIATION_NEXT);
         }
-        if (!insertGrant(grant, planId, "direct", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        if (grant !== void 0) {
+          if (!insertGrant(grant, planId, "direct", at, input.digest)) return refuse("GRANT_INVALID", "the grant has already been used", "Ask the host to issue a fresh single-use grant.");
+        }
         const claimant = randomUUID();
         const intent = canonicalJson({
           at,
@@ -1643,50 +1670,13 @@ function openExecutionJournal(options) {
           capability: binding.capability ?? `${binding.plugin ?? ""}.${binding.commitMethod}`,
           action: binding.action ?? null,
           input_digest: input.digest,
-          grant_jti: grant.jti,
+          context_digest: context.digest,
+          grant_jti: grant?.jti ?? null,
+          authority_source: binding.authoritySource,
           effects: binding.effects
         });
-        db.prepare(
-          `INSERT INTO executions (plan_id, owner_pid, owner_start, owner_instance, authority_source, operation_id, package, plugin, manifest, action, capability, preview_method, commit_method, consumer, account, principal_json, tenant, credential, policy_version, authority_json, targets_json, effects_json, max_cost_usd_micros, cost_bound_micros, input_digest, preview_digest, plan_json, plan_bytes, state, claimant, claim_epoch, dispatched, intent_json, grant_jti, created_at, updated_at, expires_at, actor_expires_at, credential_expires_at, authority_expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'executing', ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          planId,
-          process.pid,
-          CURRENT_PROCESS_START === "" ? null : CURRENT_PROCESS_START,
-          journalInstance,
-          binding.authoritySource,
-          binding.operationId,
-          binding.package,
-          binding.plugin,
-          binding.manifest,
-          binding.action,
-          binding.capability,
-          binding.previewMethod,
-          binding.commitMethod,
-          binding.consumer,
-          binding.account,
-          binding.principalText,
-          binding.tenant,
-          binding.credential,
-          binding.policyVersion,
-          binding.authorityText,
-          binding.targetsText,
-          JSON.stringify(binding.effects),
-          binding.maxCostUsdMicros,
-          null,
-          input.digest,
-          input.digest,
-          claimant,
-          intent,
-          grant.jti,
-          at,
-          at,
-          expiresAt,
-          binding.actorExpiresAt,
-          binding.credentialExpiresAt,
-          binding.authorityExpiresAt
-        );
-        return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId), grant.jti) };
+        insertDirectRow(planId, binding, binding.operationId, grant?.jti ?? null, input.digest, context.digest, claimant, intent, at, expiresAt);
+        return { ok: true, kind: "executing", claim: claimOfRow(rowOf(planId), grant?.jti) };
       });
     },
     consumeGrant(claims) {

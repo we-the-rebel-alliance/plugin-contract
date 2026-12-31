@@ -2,11 +2,11 @@
 import {
   createEvent,
   createEventLog
-} from "./chunk-2HYOMBZT.js";
+} from "./chunk-6BAQWN4N.js";
 import {
   checkManifest,
   findMethod
-} from "./chunk-CABVFN7D.js";
+} from "./chunk-TNYTSYO3.js";
 import {
   ALIAS_PATTERN,
   DEFAULT_ALIAS,
@@ -32,7 +32,7 @@ import {
 } from "./chunk-C5BCA6AI.js";
 import {
   fromJSONSchema
-} from "./chunk-X56YRRWL.js";
+} from "./chunk-6ZZINBRL.js";
 
 // src/accounts/sign-in-page.ts
 var HTML_ESCAPES = {

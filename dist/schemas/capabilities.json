@@ -337,6 +337,10 @@
             "description": "The planning method this method commits. It then takes only { planId }.",
             "type": "string"
           },
+          "operationIdField": {
+            "description": "The optional input field that carries a stable caller operation id for a grantless direct write.",
+            "type": "string"
+          },
           "effect": {
             "description": "A narrowing of the access setting: ask or deny, never allow.",
             "type": "string",

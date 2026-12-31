@@ -4,7 +4,7 @@
 export { createHostRegistration, register } from "./register/register.js";
 export { createMcpActionAllowance } from "./register/mcp-guard.js";
 export type { McpActionAllowance, McpActionAllowanceOptions, McpActionRoute, McpActionRouteInput, McpCallClassification, McpCallClassifier, McpGuardWiring } from "./register/mcp-guard.js";
-export type { ExecutionWiring, HostCapability, HostInvocationMetadata, HostInvocationRequest, HostRegistration, RegisterContext, RegisterWiring, Registration } from "./register/register.js";
+export type { DirectBindingContext, DirectBindingContextCall, ExecutionWiring, HostCapability, HostInvocationMetadata, HostInvocationRequest, HostRegistration, RegisterContext, RegisterWiring, Registration } from "./register/register.js";
 export type { HostPrincipalSource } from "./register/invoke.js";
 export type { AllowedBy, CallTrace, TelemetryFailClosed, TelemetryWiring } from "./register/telemetry.js";
 export { assertHost, hostTestStatus, hostInRange, missingHostApis } from "./register/host.js";

@@ -216,6 +216,8 @@ export type NewDirectExecution = Omit<ExecutionBinding, "operationId"> & {
     readonly input: unknown;
     /** Optional JSON Schema for `input`; if it marks any field `writeOnly: true`, the whole input enters `input_digest` only under the journal's key. */
     readonly inputSchema?: unknown;
+    /** Optional canonical JSON binding context for a direct write; only its digest is stored, never the raw value. */
+    readonly bindingContext?: unknown;
     readonly grant?: GrantClaims | undefined;
 };
 /** The durable execution journal. All methods are synchronous transactions over SQLite. */

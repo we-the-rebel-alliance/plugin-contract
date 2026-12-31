@@ -9,6 +9,7 @@ import {
   checkHostMeasurementAvailable,
   confirmationRule,
   declined,
+  digestValue,
   effectsForMethod,
   hostPrincipalBinding,
   immutableHostInput,
@@ -23,11 +24,11 @@ import {
   refusalOf,
   refuse,
   withFrictionNudge
-} from "./chunks/chunk-LG3V4DKH.js";
+} from "./chunks/chunk-EBS4EEYG.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
-} from "./chunks/chunk-XLRFMW2E.js";
+} from "./chunks/chunk-P2F7OZZU.js";
 import {
   BUS_EVENTS,
   assertPluginName,
@@ -35,18 +36,18 @@ import {
   checkBusData,
   holdsSecret,
   serialise
-} from "./chunks/chunk-WPYB3MRD.js";
+} from "./chunks/chunk-76A3XA4Z.js";
 import {
   verifyGrantProof
 } from "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-RQEXPAYK.js";
-import "./chunks/chunk-5E4HDGAO.js";
+import "./chunks/chunk-7RZJOZ5U.js";
+import "./chunks/chunk-FMLGSUWP.js";
 import {
   RECONCILIATION_NEXT,
   shortfallOf
-} from "./chunks/chunk-S4DTOV2O.js";
-import "./chunks/chunk-GROS6JRZ.js";
+} from "./chunks/chunk-PBJ66YTX.js";
+import "./chunks/chunk-6CUQEJGT.js";
 import {
   SHORTFALL_FIXES,
   accountProblem,
@@ -68,16 +69,17 @@ import {
   serverOf,
   toolAction,
   unguardedAgents
-} from "./chunks/chunk-NZSHD274.js";
+} from "./chunks/chunk-SIS5YGBK.js";
 import {
   createEvent,
   createEventLog
-} from "./chunks/chunk-2HYOMBZT.js";
+} from "./chunks/chunk-6BAQWN4N.js";
 import {
-  MANIFEST_SCHEMA
-} from "./chunks/chunk-CABVFN7D.js";
-import "./chunks/chunk-6IW6MCE7.js";
-import "./chunks/chunk-D2G3UR3D.js";
+  MANIFEST_SCHEMA,
+  operationIdFieldSchemaProblem
+} from "./chunks/chunk-TNYTSYO3.js";
+import "./chunks/chunk-YAPO7MHI.js";
+import "./chunks/chunk-ZARLUM6S.js";
 import {
   DEFAULT_ALIAS,
   PROJECT_ROLES,
@@ -92,7 +94,7 @@ import {
   startTraceparent
 } from "./chunks/chunk-L5LIVR7G.js";
 import "./chunks/chunk-APLWWAYC.js";
-import "./chunks/chunk-LIVEREO5.js";
+import "./chunks/chunk-3VQQKPX6.js";
 import {
   METHOD_CLASSES,
   hostInRange
@@ -110,10 +112,10 @@ import {
   jsonSchemaSupportProblems,
   manifestHash,
   problemsOf
-} from "./chunks/chunk-CNJQ3PVG.js";
+} from "./chunks/chunk-2UEXZGA7.js";
 import {
   fromJSONSchema
-} from "./chunks/chunk-X56YRRWL.js";
+} from "./chunks/chunk-6ZZINBRL.js";
 import {
   array,
   literal,
@@ -121,7 +123,7 @@ import {
   strictObject,
   string,
   unknown
-} from "./chunks/chunk-2UPJXCU7.js";
+} from "./chunks/chunk-NJKXUFTB.js";
 import "./chunks/chunk-YDSBVU62.js";
 
 // src/register/register.ts
@@ -844,6 +846,22 @@ function shapes(name, method, item, handler) {
   if (inputProblems.length > 0) {
     refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems.join("; ")}`, "Give the handler a JSON Schema object for its input.");
   }
+  if (handler.bindingContext !== void 0 && typeof handler.bindingContext !== "function") {
+    const held = handler.bindingContext;
+    if (typeof held !== "object" || held === null || Array.isArray(held)) {
+      refuse("OPTIONS_INVALID", `${name}.${method}'s bindingContext must be a JSON object or a function returning one`, "Pass a plain JSON object or a reader function for the direct binding context.");
+    }
+  }
+  if (item.operationIdField !== void 0) {
+    const operationIdProblem = operationIdFieldSchemaProblem(handler.input, item.operationIdField);
+    if (operationIdProblem !== void 0) {
+      refuse(
+        "OPTIONS_INVALID",
+        `${name}.${method} declares operationIdField "${item.operationIdField}", but ${operationIdProblem}`,
+        "Declare an optional bounded non-empty string input property for the operation id field."
+      );
+    }
+  }
   const outputProblems = outputSchemaProblems(handler.output);
   if (outputProblems.length > 0) {
     refuse("OPTIONS_INVALID", `${name}.${method}'s output schema is not usable: ${outputProblems.join("; ")}`, "Give the handler a JSON Schema object for its answer.");
@@ -1057,7 +1075,7 @@ function replaceSecretsInValue(value, secrets, mark = "[redacted]") {
   }
   return changed ? copy : value;
 }
-function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map(), getAccounts) {
+function prepare(manifest, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map(), getAccounts, bindingContext) {
   return {
     name: manifest.plugin.name,
     manifest,
@@ -1077,6 +1095,7 @@ function prepare(manifest, handlers, accounts, access, agents, telemetry, teleme
     localMachine,
     integration,
     principal,
+    ...bindingContext === void 0 ? {} : { bindingContext },
     hostTools,
     consecutiveFrictionRefusals: /* @__PURE__ */ new Map(),
     freshAsks: /* @__PURE__ */ new Set(),
@@ -1607,6 +1626,38 @@ function credentialRefusal(problem) {
   const next = nextMatch?.[1] ?? "Supply the account credential and try again.";
   return refusal("NEEDS_SIGN_IN", what, next);
 }
+function directOperationIdFor(environment, entry, prepared, binding) {
+  const field = entry.item.operationIdField;
+  if (field === void 0 || !Object.hasOwn(prepared.input, field)) return void 0;
+  const value = prepared.input[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be a non-empty operation id`, `Pass a non-empty string in ${field}.`));
+  }
+  if (binding.authoritySource === "plugin-local") return value;
+  if (binding.operationId === void 0) {
+    throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
+  }
+  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`;
+}
+function directBindingContextFor(environment, entry, prepared, authorization) {
+  const source = entry.handler.bindingContext ?? environment.bindingContext;
+  if (source === void 0) return void 0;
+  if (typeof source !== "function") return source;
+  try {
+    return source({
+      method: entry.name,
+      input: prepared.input,
+      account: prepared.account,
+      consumer: authorization.consumer,
+      sessionID: authorization.sessionID,
+      agent: authorization.agent,
+      messageID: authorization.messageID,
+      door: authorization.door
+    });
+  } catch {
+    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} could not read its direct binding context`, "Fix the plugin's binding context reader and retry."));
+  }
+}
 async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims, options) {
   if (prepared.executionBinding !== void 0 && prepared.executionBinding.authoritySource !== "plugin-local") {
     try {
@@ -1688,7 +1739,15 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."));
     if (binding.operationId === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
-    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input, grant: grantClaims });
+    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization);
+    const begun = environment.execution.beginDirect({
+      ...binding,
+      operationId: binding.operationId,
+      input: prepared.executionInput ?? prepared.input,
+      inputSchema: entry.input,
+      ...bindingContext === void 0 ? {} : { bindingContext },
+      grant: grantClaims
+    });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
@@ -1698,7 +1757,15 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
   } else if (entry.item.commits === void 0 && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
-    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input });
+    const operationId = directOperationIdFor(environment, entry, prepared, binding);
+    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization);
+    const begun = environment.execution.beginDirect({
+      ...binding,
+      operationId,
+      input: prepared.executionInput ?? prepared.input,
+      inputSchema: entry.input,
+      ...bindingContext === void 0 ? {} : { bindingContext }
+    });
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun));
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId };
@@ -3696,6 +3763,12 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   const name = manifest.plugin.name;
   assertPluginName(name);
   assertNoSpoofedPrincipal(name, wiring);
+  if (wiring.bindingContext !== void 0 && typeof wiring.bindingContext !== "function") {
+    const held = wiring.bindingContext;
+    if (typeof held !== "object" || held === null || Array.isArray(held)) {
+      throw new Error(`OPTIONS_INVALID: ${name} bindingContext must be a JSON object or a function returning one. Next step: pass a plain JSON object or a reader function for the direct binding context.`);
+    }
+  }
   const options = context.options ?? {};
   const accounts = accountsFor(manifest, options);
   const localMachine = localMachineOf(manifest, wiring);
@@ -3813,7 +3886,8 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
       hostCapability?.authenticateInvocation,
       localMachine,
       planSecrets,
-      wiring.getAccounts
+      wiring.getAccounts,
+      wiring.bindingContext
     );
     let bus;
     const writer = () => bus;
