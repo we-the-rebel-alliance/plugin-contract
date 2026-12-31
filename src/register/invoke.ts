@@ -25,6 +25,8 @@ import { parseHostCostCeiling, type UsdMicros } from "../internal/execution/cost
 import { checkHostMeasurementAvailable, measureHostExecution } from "../internal/execution/measurement.ts"
 import type { ErrorCode } from "../internal/events.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
+import { bindingContextProblem } from "../internal/plain-json.ts"
+import { writeOnlyInputValues } from "../internal/execution/write-only.ts"
 import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
 import { attachInputProblem, FRICTION_NUDGE_CODES, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
@@ -223,6 +225,23 @@ function secretsContainMatch(value: unknown, secrets: readonly string[]): boolea
   return secrets.some((secret) => secret !== "" && text.includes(secret))
 }
 
+function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[]): boolean {
+  if (privateValues.length === 0 || value === null || value === undefined) return false
+  if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues))
+  if (plain(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues))
+  if (typeof value === "string") {
+    return privateValues.some((secret) => {
+      if (typeof secret === "string") return secret.length >= 8 ? value.includes(secret) : value === secret
+      if (typeof secret === "number" || typeof secret === "boolean") return value === String(secret)
+      return false
+    })
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value))
+  }
+  return false
+}
+
 function previewFieldsWithoutContractWords(value: unknown): unknown {
   if (!plain(value)) return value
   const copy: Record<string, unknown> = {}
@@ -285,7 +304,7 @@ export interface DirectBindingContextCall {
  */
 export type DirectBindingContext =
   | Readonly<Record<string, unknown>>
-  | ((call: DirectBindingContextCall) => Readonly<Record<string, unknown>> | undefined)
+  | ((call: DirectBindingContextCall) => Readonly<Record<string, unknown>> | undefined | Promise<Readonly<Record<string, unknown>> | undefined>)
 
 /** The handler table and account set, validated once at setup. */
 export function prepare(
@@ -1007,24 +1026,34 @@ function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, 
 }
 
 /** Resolve the plugin's canonical JSON binding context for a direct write, if it declares one. */
-function directBindingContextFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, authorization: CallAuthorization): unknown {
+async function directBindingContextFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, authorization: CallAuthorization): Promise<unknown> {
   const source = entry.handler.bindingContext ?? environment.bindingContext
   if (source === undefined) return undefined
-  if (typeof source !== "function") return source
-  try {
-    return source({
-      method: entry.name,
-      input: prepared.input,
-      account: prepared.account,
-      consumer: authorization.consumer,
-      sessionID: authorization.sessionID,
-      agent: authorization.agent,
-      messageID: authorization.messageID,
-      door: authorization.door,
-    })
-  } catch {
-    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} could not read its direct binding context`, "Fix the plugin's binding context reader and retry."))
+  let value: unknown
+  if (typeof source === "function") {
+    try {
+      value = await source({
+        method: entry.name,
+        input: prepared.input,
+        account: prepared.account,
+        consumer: authorization.consumer,
+        sessionID: authorization.sessionID,
+        agent: authorization.agent,
+        messageID: authorization.messageID,
+        door: authorization.door,
+      })
+    } catch {
+      throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} could not read its direct binding context`, "Fix the plugin's binding context reader and retry."))
+    }
+  } else {
+    value = source
   }
+  if (value === undefined) return undefined
+  const problem = bindingContextProblem(value)
+  if (problem !== undefined) {
+    throw new RegisterError(refusal("OPTIONS_INVALID", `${environment.name}.${entry.name} bindingContext ${problem}`, "Return a plain JSON object without cycles, undefined values or non-finite numbers."))
+  }
+  return value
 }
 
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
@@ -1129,7 +1158,7 @@ export async function execute(
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."))
     if (binding.operationId === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
-    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization)
+    const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization)
     const begun = environment.execution.beginDirect({
       ...binding,
       operationId: binding.operationId,
@@ -1148,7 +1177,7 @@ export async function execute(
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."))
     const operationId = directOperationIdFor(environment, entry, prepared, binding)
-    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization)
+    const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization)
     const begun = environment.execution.beginDirect({
       ...binding,
       operationId,
@@ -1260,6 +1289,10 @@ export async function execute(
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
           }),
     }
+    const privateInputValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
+    for (const privateValue of privateInputValues) {
+      if (typeof privateValue === "string") secretStrings.push(privateValue)
+    }
     // The handler's approved method scope covers the vendor calls it makes, so they run without a second question.
     const rawResult = await runWithMethodAllowance(
       {
@@ -1296,6 +1329,9 @@ export async function execute(
     }
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`)
+    }
+    if (containsWriteOnlyValue(rawPublic, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`)
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings)
     // The commit method and the trust of a preview are the contract's own words, never a secret.

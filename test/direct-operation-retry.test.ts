@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describe, test } from "node:test"
+import { digestInput, type GrantClaims } from "../src/grant.ts"
 import { checkManifest, type Manifest } from "../src/manifest.ts"
 import { openExecutionJournal, type ExecutionBinding } from "../src/execution.ts"
 import { methodEntries, type HandlerTable, type MethodHandler } from "../src/register.ts"
@@ -122,20 +123,52 @@ describe("direct write operation identity opt-in", () => {
     bad((m) => {
       m.methods.send_message = { class: "send", commits: "plan_send", accounts: "none", operationIdField: "operation_id", input: DIRECT_INPUT }
     }, "only a write method|direct write")
-    const fieldCases: readonly [string, Record<string, unknown>][] = [
-      ["missing field", { type: "object", properties: { target: { type: "string" } } }],
-      ["wrong type", { type: "object", properties: { operation_id: { type: "number" } } }],
-      ["unbounded min", { type: "object", properties: { operation_id: { type: "string", maxLength: 20 } } }],
-      ["unbounded max", { type: "object", properties: { operation_id: { type: "string", minLength: 1 } } }],
-      ["over 320", { type: "object", properties: { operation_id: { type: "string", minLength: 1, maxLength: 321 } } }],
-      ["writeOnly", { type: "object", properties: { operation_id: { type: "string", minLength: 1, maxLength: 20, writeOnly: true } } }],
+    const OP = { type: "string", minLength: 1, maxLength: 20 }
+    const fieldCases: readonly [string, Record<string, unknown>, string][] = [
+      ["missing field", { type: "object", properties: { target: { type: "string" } } }, "declare the property"],
+      ["wrong type", { type: "object", properties: { operation_id: { type: "number" } } }, 'type "string"'],
+      ["unbounded min", { type: "object", properties: { operation_id: { type: "string", maxLength: 20 } } }, "minLength"],
+      ["unbounded max", { type: "object", properties: { operation_id: { type: "string", minLength: 1 } } }, "maxLength"],
+      ["over 320", { type: "object", properties: { operation_id: { type: "string", minLength: 1, maxLength: 321 } } }, "maxLength"],
+      ["writeOnly", { type: "object", properties: { operation_id: { ...OP, writeOnly: true } } }, "writeOnly"],
+      ["allOf writeOnly", { type: "object", properties: { operation_id: { ...OP, allOf: [{ writeOnly: true }] } } }, "writeOnly"],
+      ["root writeOnly", { type: "object", writeOnly: true, properties: { operation_id: OP } }, "writeOnly"],
+      ["root allOf writeOnly", { type: "object", allOf: [{ writeOnly: true }], properties: { operation_id: OP } }, "writeOnly"],
+      ["anyOf private variant", { type: "object", properties: { operation_id: { anyOf: [OP, { ...OP, writeOnly: true }] } } }, "writeOnly"],
+      ["oneOf private variant", { type: "object", properties: { operation_id: { oneOf: [OP, { ...OP, writeOnly: true }] } } }, "writeOnly"],
+      [
+        "referenced private property",
+        { $defs: { Op: { ...OP, writeOnly: true } }, type: "object", properties: { operation_id: { $ref: "#/$defs/Op" } } },
+        "writeOnly",
+      ],
+      [
+        "referenced private root",
+        { $defs: { Root: { type: "object", writeOnly: true, properties: { operation_id: OP } } }, $ref: "#/$defs/Root" },
+        "writeOnly",
+      ],
+      ["required root", { type: "object", properties: { operation_id: OP }, required: ["operation_id"] }, "must be optional"],
+      ["required allOf wrapper", { type: "object", properties: { operation_id: OP }, allOf: [{ required: ["operation_id"] }] }, "must be optional"],
+      ["required anyOf wrapper", { type: "object", properties: { operation_id: OP }, anyOf: [{ required: ["operation_id"] }] }, "must be optional"],
+      [
+        "required referenced wrapper",
+        { $defs: { Required: { required: ["operation_id"] } }, type: "object", allOf: [{ $ref: "#/$defs/Required" }], properties: { operation_id: OP } },
+        "must be optional",
+      ],
     ]
-    for (const [label, input] of fieldCases) {
+    for (const [, input, needle] of fieldCases) {
       bad((m) => {
         m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input }
-      }, "operation_id")
-      assert.ok(label.length > 0)
+      }, needle)
     }
+    const referenced = manifest((m) => {
+      m.methods.direct_write = {
+        class: "write",
+        accounts: "none",
+        operationIdField: "operation_id",
+        input: { $defs: { Op: OP }, type: "object", properties: { operation_id: { $ref: "#/$defs/Op" } } },
+      }
+    })
+    assert.equal(checkManifest(referenced).ok, true, "a referenced bounded optional schema is accepted")
     bad((m) => {
       m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "account", input: { type: "object", properties: { account: { type: "string", minLength: 1, maxLength: 20 } } } }
     }, "must not name the register's account selector")
@@ -144,16 +177,25 @@ describe("direct write operation identity opt-in", () => {
     }, "pass-through MCP declaration cannot declare operationIdField")
   })
 
-  test("register refuses a handler input schema that does not declare the bounded operation id field", () => {
+  test("register refuses a handler input schema that does not declare an optional bounded non-private operation id field", () => {
     const own = directManifest()
-    assert.throws(
-      () => methodEntries(own, baseHandlers({ input: { type: "object", properties: { target: { type: "string" } } } })),
-      /OPTIONS_INVALID: .*operation_id/,
-    )
-    assert.throws(
-      () => methodEntries(own, baseHandlers({ input: { type: "object", properties: { operation_id: { type: "string", minLength: 1 } } } })),
-      /OPTIONS_INVALID: .*maxLength/,
-    )
+    const OP = { type: "string", minLength: 1, maxLength: 20 }
+    for (const [input, needle] of [
+      [{ type: "object", properties: { target: { type: "string" } } }, /declare the property/],
+      [{ type: "object", properties: { operation_id: { type: "string", minLength: 1 } } }, /maxLength/],
+      [{ type: "object", properties: { operation_id: { ...OP, writeOnly: true } } }, /writeOnly/],
+      [{ type: "object", properties: { operation_id: { ...OP, allOf: [{ writeOnly: true }] } } }, /writeOnly/],
+      [{ type: "object", writeOnly: true, properties: { operation_id: OP } }, /writeOnly/],
+      [{ $defs: { Op: { ...OP, writeOnly: true } }, type: "object", properties: { operation_id: { $ref: "#/$defs/Op" } } }, /writeOnly/],
+      [{ type: "object", properties: { operation_id: OP }, required: ["operation_id"] }, /must be optional/],
+      [{ type: "object", properties: { operation_id: OP }, allOf: [{ required: ["operation_id"] }] }, /must be optional/],
+      [{ $defs: { Req: { required: ["operation_id"] } }, type: "object", allOf: [{ $ref: "#/$defs/Req" }], properties: { operation_id: OP } }, /must be optional/],
+    ] as const) {
+      assert.throws(
+        () => methodEntries(own, baseHandlers({ input: input as Record<string, unknown> })),
+        (error: unknown) => error instanceof Error && error.message.startsWith("OPTIONS_INVALID:") && needle.test(error.message),
+      )
+    }
   })
 
   test("grantless journal retries replay, refuse changed input/context/authority and keep keyless and distinct operations separate", async () => {
@@ -312,6 +354,79 @@ describe("direct write operation identity opt-in", () => {
     })
   })
 })
+
+  test("mismatched authority source and grant-required mode refuse in both directions without replay or grant expansion", async () => {
+    await withTempJournal(async (path) => {
+      const now = 1_800_000_000_000
+      const journal = openExecutionJournal({ path, now: () => now })
+      try {
+        const input = { operation_id: "op-mode-local", target: "button" }
+        const local = localBinding({ operationId: "op-mode-local" })
+        const localFirst = journal.beginDirect({ ...local, input })
+        assert.ok(localFirst.ok && localFirst.kind === "executing")
+        if (!localFirst.ok || localFirst.kind !== "executing") return
+        assert.equal(journal.beginDispatch(localFirst.claim).ok, true)
+        assert.equal(journal.complete(localFirst.claim, { done: "local" }).ok, true)
+        const hostReplay = journal.beginDirect({ ...local, authoritySource: "host", input })
+        assert.equal(hostReplay.ok, false, "a plugin-local success is not replayed under host authority")
+        if (!hostReplay.ok) {
+          assert.equal(hostReplay.code, "PLAN_INVALID")
+          assert.equal(hostReplay.what.includes("local"), false)
+        }
+
+        const signedInput = { operation_id: "op-mode-signed", target: "button" }
+        const signed: ExecutionBinding = localBinding({ authoritySource: "host", operationId: "op-mode-signed", targets: { window: "one" }, authority: { grantRev: 1 }, policyVersion: "policy:1" })
+        const grantFor = (jti: string): GrantClaims => ({
+          aud: signed.package,
+          consumer: signed.consumer,
+          capability: "demo.direct_write",
+          account: signed.account,
+          scope: {},
+          act: "demo.direct_write",
+          digest: digestInput(signedInput),
+          manifest: signed.manifest,
+          iat: now / 1000,
+          exp: now / 1000 + 60,
+          jti,
+          cfm: true,
+        })
+        const signedFirst = journal.beginDirect({ ...signed, input: signedInput, grant: grantFor("grant-signed-1") })
+        assert.ok(signedFirst.ok && signedFirst.kind === "executing")
+        if (!signedFirst.ok || signedFirst.kind !== "executing") return
+        assert.equal(journal.beginDispatch(signedFirst.claim).ok, true)
+        assert.equal(journal.complete(signedFirst.claim, { done: "signed" }).ok, true)
+
+        const grantlessReplay = journal.beginDirect({ ...signed, input: signedInput })
+        assert.equal(grantlessReplay.ok, false, "a signed success is not replayed without a fresh grant")
+        if (!grantlessReplay.ok) assert.equal(grantlessReplay.code, "PLAN_INVALID")
+        const freshGrant = grantFor("grant-signed-2")
+        const signedReplay = journal.beginDirect({ ...signed, input: signedInput, grant: freshGrant })
+        assert.ok(signedReplay.ok && signedReplay.kind === "replayed")
+        if (signedReplay.ok && signedReplay.kind === "replayed") assert.deepEqual(signedReplay.result, { done: "signed" })
+        assert.equal(await journal.grantStore.consume(freshGrant), false, "the fresh replay grant was consumed exactly once")
+
+        const grantless = localBinding({ authoritySource: "plugin-local", operationId: "op-mode-grantless" })
+        const grantlessInput = { operation_id: "op-mode-grantless", target: "button" }
+        const grantlessFirst = journal.beginDirect({ ...grantless, input: grantlessInput })
+        assert.ok(grantlessFirst.ok && grantlessFirst.kind === "executing")
+        if (grantlessFirst.ok && grantlessFirst.kind === "executing") {
+          assert.equal(journal.beginDispatch(grantlessFirst.claim).ok, true)
+          assert.equal(journal.complete(grantlessFirst.claim, { done: "grantless" }).ok, true)
+        }
+        const unusedGrant: GrantClaims = {
+          ...grantFor("grant-unused"),
+          capability: "demo.direct_write",
+          digest: digestInput(grantlessInput),
+        }
+        const signedAgainstGrantless = journal.beginDirect({ ...grantless, authoritySource: "host", input: grantlessInput, grant: unusedGrant })
+        assert.equal(signedAgainstGrantless.ok, false, "a signed call does not take over a grantless operation")
+        if (!signedAgainstGrantless.ok) assert.equal(signedAgainstGrantless.code, "PLAN_INVALID")
+        assert.equal(await journal.grantStore.consume(unusedGrant), true, "the refused grant was not spent")
+      } finally {
+        journal.close()
+      }
+    })
+  })
 
 describe("register direct write retry identity", () => {
   test("plugin-local retries replay, changed input or context refuses, keyless and distinct keys dispatch separately, and deny still wins", async () => {
@@ -592,6 +707,154 @@ describe("register direct write retry identity", () => {
         secondJournal.close()
       }
     })
+  })
+
+  test("a handler answer echoing a writeOnly input is refused before it can be stored or replayed", async () => {
+    await withTempJournal(async (path) => {
+      const secretInput = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+          secret: { type: "string", maxLength: 200, writeOnly: true },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: secretInput }
+      })
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({
+          input: secretInput,
+          output: OBJECT,
+          run: async (input) => {
+            runs += 1
+            return { ok: true, echoed: input["secret"] }
+          },
+        }),
+        { execution: { journal } },
+      )
+      try {
+        const input = { operation_id: "op-echo", target: "button", secret: "echo-private-value-5911" }
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute(input, context()),
+          (error: unknown) => error instanceof Error && /SCHEMA_VIOLATION/.test(error.message) && !error.message.includes("echo-private-value-5911"),
+        )
+        assert.equal(runs, 1)
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute(input, context()), /PLAN_USED/)
+        assert.equal(runs, 1, "the refused answer is not replayed")
+        const db = new DatabaseSync(path)
+        try {
+          const rows = JSON.stringify([db.prepare("SELECT * FROM executions").all(), db.prepare("SELECT * FROM grant_uses").all()])
+          assert.equal(rows.includes("echo-private-value-5911"), false)
+          assert.equal(rows.includes("[redacted]"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
+
+  test("async binding contexts are awaited and invalid plain JSON context values refuse before dispatch", async () => {
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let phase = "A"
+      let dispatches = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        directManifest(),
+        baseHandlers({
+          input: DIRECT_INPUT,
+          output: OBJECT,
+          run: async (input) => {
+            dispatches += 1
+            return { ok: true, count: dispatches, target: input["target"] }
+          },
+        }),
+        { execution: { journal }, bindingContext: async () => ({ display: "screen-1", phase }) },
+      )
+      try {
+        const input = { operation_id: "op-async", target: "button" }
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1, target: "button" })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1, target: "button" })
+        assert.equal(dispatches, 1)
+        phase = "B"
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute(input, context()), /PLAN_INVALID/)
+        assert.equal(dispatches, 1, "a different async context refuses on the same operation id")
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ ...input, operation_id: "op-async-b" }, context())).output, { ok: true, count: 2, target: "button" })
+        assert.equal(dispatches, 2)
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let invalid: unknown = new Date(0)
+      let dispatches = 0
+      let reads = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        directManifest(),
+        baseHandlers({
+          input: DIRECT_INPUT,
+          output: OBJECT,
+          run: async () => ((dispatches += 1), { ok: true }),
+        }),
+        { execution: { journal }, bindingContext: () => ((reads += 1), Promise.resolve(invalid as Readonly<Record<string, unknown>>)) },
+      )
+      const cyclic: Record<string, unknown> = { display: "screen-1" }
+      cyclic["self"] = cyclic
+      try {
+        for (const value of [
+          new Date(0),
+          { display: new Date(0) },
+          cyclic,
+          { display: undefined },
+          { number: Number.NaN },
+          { number: Number.POSITIVE_INFINITY },
+          [1, 2],
+          null,
+        ]) {
+          invalid = value
+          await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-invalid", target: "button" }, context()), /OPTIONS_INVALID/)
+        }
+        assert.ok(reads >= 8)
+        assert.equal(dispatches, 0)
+        const db = new DatabaseSync(path)
+        try {
+          const count = (db.prepare("SELECT COUNT(*) AS count FROM executions").get() as { readonly count: number }).count
+          assert.equal(count, 0, "an invalid binding context creates no direct record")
+        } finally {
+          db.close()
+        }
+        invalid = { display: "screen-valid" }
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-invalid", target: "button" }, context())).output, { ok: true })
+        assert.equal(dispatches, 1, "the awaited Promise context works after invalid values were refused")
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+
+    const h = makeHarness({ hostExecution: null, authenticateInvocation: null })
+    const cyclic: Record<string, unknown> = { display: "screen-1" }
+    cyclic["self"] = cyclic
+    for (const bad of [{ at: new Date(0) }, cyclic, { missing: undefined }, { nan: Number.NaN }]) {
+      await assert.rejects(
+        h.register(directManifest(), baseHandlers(), { execution: { journal: h.journal }, bindingContext: bad as never }),
+        /OPTIONS_INVALID/,
+      )
+    }
   })
 
   test("fresh permission asks still run before a retry replay and a denial stops it", async () => {

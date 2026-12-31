@@ -11,6 +11,7 @@ import type { Bus } from "../bus.ts"
 import type { AccountCredentialValue, ConnectorTokenCallOptions, ConnectorTokenResult, HostPrincipal, ResourceTokenCallOptions, ResourceTokenResult } from "../credentials.ts"
 import type { JsonSchema, Manifest, MethodItem } from "../manifest.ts"
 import { operationIdFieldSchemaProblem } from "../internal/operation-id.ts"
+import { bindingContextProblem } from "../internal/plain-json.ts"
 import { refuse } from "./errors.ts"
 import type { DirectBindingContext } from "./invoke.ts"
 import { inputSchemaProblems, outputSchemaProblems, PLAN_OUTPUT, toolInputSchema } from "./validate.ts"
@@ -160,9 +161,9 @@ function shapes(name: string, method: string, item: MethodItem, handler: MethodH
     refuse("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems.join("; ")}`, "Give the handler a JSON Schema object for its input.")
   }
   if (handler.bindingContext !== undefined && typeof handler.bindingContext !== "function") {
-    const held = handler.bindingContext as unknown
-    if (typeof held !== "object" || held === null || Array.isArray(held)) {
-      refuse("OPTIONS_INVALID", `${name}.${method}'s bindingContext must be a JSON object or a function returning one`, "Pass a plain JSON object or a reader function for the direct binding context.")
+    const problem = bindingContextProblem(handler.bindingContext)
+    if (problem !== undefined) {
+      refuse("OPTIONS_INVALID", `${name}.${method}'s bindingContext ${problem}`, "Pass a plain JSON object or a reader function for the direct binding context.")
     }
   }
   if (item.operationIdField !== undefined) {

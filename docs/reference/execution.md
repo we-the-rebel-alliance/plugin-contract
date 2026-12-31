@@ -29,12 +29,15 @@ expiries follow one clock. When `reserve` or `claim` sees a plan that expired an
 `PLAN_INVALID` saying the plan expired; other failed plans answer `PLAN_USED`. Write transactions sample the current clock only
 after acquiring SQLite's `BEGIN IMMEDIATE` write lock, so a lock acquired after an expiry cannot dispatch an expired
 plan or grant. `beginDirect` refuses a grantless execution with no authority source and, with a grant, requires a host-authenticated stable
-operation id distinct from the grant jti and session/message ids. A grantless call that carries a non-null operation id
+operation id distinct from the grant jti and session/message ids. Reusing an operation id with another authority source
+or grant-required mode refuses in both directions without replay, disclosure or grant consumption, and a fresh grant
+still replays a signed success only after consuming that grant. A grantless call that carries a non-null operation id
 opts into the same durable retry path with a deterministic direct plan id and a stored non-null `operation_id`; a
 grantless call with no operation id stays keyless and receives a fresh random record. Its durable lookup is keyed by
 that operation id plus immutable caller/request identity (never mutable expiry or just the input), and validates exact
 input, targets, policy, authority, credential, caller identity and the optional `bindingContext` digest against the
-stored binding; raw binding context is never stored. Changed bindings, input or context and duplicate uncertain outcomes
+stored binding; raw binding context is never stored and must be a plain JSON object before canonicalisation, never a
+Promise, Date, cycle, undefined or non-finite value. Changed bindings, input or context and duplicate uncertain outcomes
 are refused, while an executing or uncertain grantless retry returns `PLAN_USED` with reconciliation guidance and
 dispatches nothing. A repeated direct claim for an unresolved dispatched operation (executing or uncertain), even with
 the original grant, returns `PLAN_USED` with non-retry reconciliation guidance rather than fresh-grant advice; current
@@ -97,7 +100,7 @@ same holds for the receipt of a direct grant. A mark inside `default`, `examples
 
 - Set it in the method's `input` and in the `input` of the action that uses the method. If only one of them has it, a host
   that runs the action refuses the preview. For host-signed previews, update the host first, then the plugin.
-- It covers the digest only. What the preview handler answers is stored, so do not repeat the value there: use `secret`.
+- It covers the digest only. The existing output contract stores and replays ordinary handler answers; do not repeat a writeOnly input value in an answer. `register` refuses an answer that repeats a writeOnly input value with `SCHEMA_VIOLATION` before it is returned, stored or replayed, and preview secrets pass only through the in-memory `secret` field.
 - The key is new after each restart. A host that then repeats a direct call with the same operation id gets `PLAN_USED`
   and the advice to look up the outcome at the provider, and nothing runs again. The same happens in another window.
 

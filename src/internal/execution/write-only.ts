@@ -42,3 +42,88 @@ export function redactWriteOnly(value: unknown, schema: unknown, key: Uint8Array
   if (value === undefined || !isRecord(schema) || !marksWriteOnly(schema, new Set())) return value
   return hmacMarker(value, key)
 }
+
+function resolveRef(root: Record<string, unknown>, ref: string): Record<string, unknown> | undefined {
+  if (!ref.startsWith("#/")) return undefined
+  let current: unknown = root
+  for (const part of ref.slice(2).split("/")) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~")
+    if (!isRecord(current) || !Object.hasOwn(current, decoded)) return undefined
+    current = current[decoded]
+  }
+  return isRecord(current) ? current : undefined
+}
+
+function collectLeaves(value: unknown, out: Set<unknown>, seen = new Set<object>()): void {
+  if (value === null) return
+  if (typeof value === "string") {
+    if (value !== "") out.add(value)
+    return
+  }
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.add(value)
+    return
+  }
+  if (typeof value === "boolean") {
+    out.add(value)
+    return
+  }
+  if (typeof value !== "object") return
+  if (seen.has(value)) return
+  seen.add(value)
+  if (Array.isArray(value)) for (const item of value) collectLeaves(item, out, seen)
+  else for (const held of Object.values(value as Record<string, unknown>)) collectLeaves(held, out, seen)
+}
+
+/**
+ * The scalar values at input paths whose schema marks them `writeOnly: true`, following local refs and value variants.
+ * The register uses this to refuse a handler answer that repeats a private input value before it can be stored or replayed.
+ */
+export function writeOnlyInputValues(value: unknown, schema: unknown): unknown[] {
+  if (!isRecord(schema) || !marksWriteOnly(schema, new Set())) return []
+  const root = schema
+  const out = new Set<unknown>()
+  const activeValues = new Set<object>()
+  const walk = (current: unknown, node: Record<string, unknown>, refs: Set<string>): void => {
+    if (node["writeOnly"] === true) {
+      collectLeaves(current, out)
+      return
+    }
+    if (typeof node["$ref"] === "string") {
+      const target = resolveRef(root, node["$ref"])
+      if (target !== undefined && !refs.has(node["$ref"])) {
+        const next = new Set(refs)
+        next.add(node["$ref"])
+        walk(current, target, next)
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"] as const) {
+      const branches = node[key]
+      if (!Array.isArray(branches)) continue
+      for (const branch of branches) if (isRecord(branch)) walk(current, branch, refs)
+    }
+    if (typeof current !== "object" || current === null) return
+    if (activeValues.has(current)) return
+    activeValues.add(current)
+    try {
+      if (Array.isArray(current)) {
+        const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : []
+        for (let index = 0; index < current.length; index += 1) {
+          const itemSchema = isRecord(prefix[index]) ? (prefix[index] as Record<string, unknown>) : isRecord(node["items"]) ? (node["items"] as Record<string, unknown>) : undefined
+          if (itemSchema !== undefined) walk(current[index], itemSchema, refs)
+        }
+      } else {
+        const properties = isRecord(node["properties"]) ? (node["properties"] as Record<string, unknown>) : {}
+        const additional = isRecord(node["additionalProperties"]) ? (node["additionalProperties"] as Record<string, unknown>) : undefined
+        for (const [key, held] of Object.entries(current as Record<string, unknown>)) {
+          const child = Object.hasOwn(properties, key) ? properties[key] : additional
+          if (isRecord(child)) walk(held, child, refs)
+        }
+      }
+    } finally {
+      activeValues.delete(current)
+    }
+  }
+  walk(value, root, new Set())
+  return [...out]
+}

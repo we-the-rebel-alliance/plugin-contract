@@ -5,7 +5,7 @@ import {
 } from "./chunks/chunk-SCMDOZ45.js";
 import {
   parsePresentation
-} from "./chunks/chunk-6EFIVOB4.js";
+} from "./chunks/chunk-BAER5QII.js";
 import "./chunks/chunk-5MUHJSGO.js";
 import {
   DOC_FILES,
@@ -22,34 +22,34 @@ import {
   runAutomation,
   syntheticProviderFixture,
   waitForActivation
-} from "./chunks/chunk-7ASPCKXC.js";
+} from "./chunks/chunk-HRS34OHE.js";
 import "./chunks/chunk-TG33T56H.js";
 import "./chunks/chunk-5AR5FGK4.js";
 import "./chunks/chunk-YY7HMINI.js";
 import "./chunks/chunk-VQQMBJLM.js";
-import "./chunks/chunk-7RZJOZ5U.js";
-import "./chunks/chunk-FMLGSUWP.js";
-import "./chunks/chunk-PBJ66YTX.js";
-import "./chunks/chunk-6CUQEJGT.js";
-import "./chunks/chunk-SIS5YGBK.js";
+import "./chunks/chunk-EOJQINCM.js";
+import "./chunks/chunk-5E4HDGAO.js";
+import "./chunks/chunk-C4RND3NX.js";
+import "./chunks/chunk-GROS6JRZ.js";
+import "./chunks/chunk-MXFHE4HD.js";
 import {
   TELEMETRY_EVENT_SCHEMA,
   toOtlpExportRequest,
   toOtlpLogRecord,
   validateCollectorAddress
-} from "./chunks/chunk-6BAQWN4N.js";
+} from "./chunks/chunk-2HYOMBZT.js";
 import {
   checkManifest,
   readInstalledManifest
-} from "./chunks/chunk-TNYTSYO3.js";
-import "./chunks/chunk-YAPO7MHI.js";
-import "./chunks/chunk-ZARLUM6S.js";
+} from "./chunks/chunk-ASWD4VGY.js";
+import "./chunks/chunk-6IW6MCE7.js";
+import "./chunks/chunk-D2G3UR3D.js";
 import "./chunks/chunk-OEGEIO4J.js";
 import "./chunks/chunk-L5LIVR7G.js";
 import "./chunks/chunk-APLWWAYC.js";
 import {
   eventHash
-} from "./chunks/chunk-3VQQKPX6.js";
+} from "./chunks/chunk-LIVEREO5.js";
 import {
   TESTED_OPENCODE
 } from "./chunks/chunk-IGIPZYRA.js";
@@ -60,9 +60,9 @@ import {
 import "./chunks/chunk-6KQAGICJ.js";
 import {
   manifestHash
-} from "./chunks/chunk-2UEXZGA7.js";
-import "./chunks/chunk-6ZZINBRL.js";
-import "./chunks/chunk-NJKXUFTB.js";
+} from "./chunks/chunk-CNJQ3PVG.js";
+import "./chunks/chunk-X56YRRWL.js";
+import "./chunks/chunk-2UPJXCU7.js";
 import "./chunks/chunk-YDSBVU62.js";
 
 // src/kit/cli.ts

@@ -11,7 +11,7 @@ import {
 } from "./chunk-C5BCA6AI.js";
 import {
   validator
-} from "./chunk-2UEXZGA7.js";
+} from "./chunk-CNJQ3PVG.js";
 import {
   _enum,
   array,
@@ -22,7 +22,7 @@ import {
   record,
   strictObject,
   string
-} from "./chunk-NJKXUFTB.js";
+} from "./chunk-2UPJXCU7.js";
 
 // src/telemetry/canonical.ts
 function canonicalJson(value) {

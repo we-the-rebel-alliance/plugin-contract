@@ -4,7 +4,7 @@ import {
   parseHostCostCeiling,
   parseMeasuredAmountMicros,
   parseSpendCostBound
-} from "./chunk-P2F7OZZU.js";
+} from "./chunk-WHRNZOAZ.js";
 import {
   verifyGrantProof
 } from "./chunk-YY7HMINI.js";
@@ -15,22 +15,22 @@ import {
   RECONCILIATION_NEXT,
   failure,
   shortfallOf
-} from "./chunk-PBJ66YTX.js";
+} from "./chunk-C4RND3NX.js";
 import {
   redactReason
-} from "./chunk-SIS5YGBK.js";
+} from "./chunk-MXFHE4HD.js";
 import {
   findAction
-} from "./chunk-TNYTSYO3.js";
+} from "./chunk-ASWD4VGY.js";
 import {
   errorCodeOf
-} from "./chunk-3VQQKPX6.js";
+} from "./chunk-LIVEREO5.js";
 import {
   MAX_BYTES_DEFAULT
 } from "./chunk-IGIPZYRA.js";
 import {
   canonicalJson
-} from "./chunk-2UEXZGA7.js";
+} from "./chunk-CNJQ3PVG.js";
 
 // src/internal/execution/journal.ts
 import { execFileSync } from "node:child_process";
@@ -38,6 +38,56 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+
+// src/internal/plain-json.ts
+function isPlainObject(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function jsonValueProblem(value, seen) {
+  if (value === null) return void 0;
+  if (typeof value === "string" || typeof value === "boolean") return void 0;
+  if (typeof value === "number") return Number.isFinite(value) ? void 0 : "must not contain a non-finite number";
+  if (typeof value === "undefined") return "must not contain undefined values";
+  if (typeof value !== "object") return `must contain only JSON values, not ${typeof value}`;
+  if (seen.has(value)) return "must not contain a cycle";
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) return "must contain only plain arrays";
+    if (Object.getOwnPropertySymbols(value).length > 0) return "must not contain symbol keys";
+    seen.add(value);
+    try {
+      for (let index = 0; index < value.length; index += 1) {
+        if (!Object.hasOwn(value, index)) return "must not contain sparse arrays";
+        const problem = jsonValueProblem(value[index], seen);
+        if (problem !== void 0) return problem;
+      }
+    } finally {
+      seen.delete(value);
+    }
+    return void 0;
+  }
+  if (!isPlainObject(value)) return "must contain only plain JSON objects and arrays";
+  if (Object.getOwnPropertySymbols(value).length > 0) return "must not contain symbol keys";
+  seen.add(value);
+  try {
+    for (const held of Object.values(value)) {
+      const problem = jsonValueProblem(held, seen);
+      if (problem !== void 0) return problem;
+    }
+  } finally {
+    seen.delete(value);
+  }
+  return void 0;
+}
+function bindingContextProblem(value) {
+  if (!isPlainObject(value)) return "must be a plain JSON object";
+  try {
+    return jsonValueProblem(value, /* @__PURE__ */ new Set());
+  } catch {
+    return "must be readable plain JSON";
+  }
+}
 
 // src/internal/execution/measurement.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -211,6 +261,84 @@ function redactWriteOnly(value, schema, key) {
   if (value === void 0 || !isRecord(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return value;
   return hmacMarker(value, key);
 }
+function resolveRef(root, ref) {
+  if (!ref.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of ref.slice(2).split("/")) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!isRecord(current) || !Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return isRecord(current) ? current : void 0;
+}
+function collectLeaves(value, out, seen = /* @__PURE__ */ new Set()) {
+  if (value === null) return;
+  if (typeof value === "string") {
+    if (value !== "") out.add(value);
+    return;
+  }
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.add(value);
+    return;
+  }
+  if (typeof value === "boolean") {
+    out.add(value);
+    return;
+  }
+  if (typeof value !== "object") return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) for (const item of value) collectLeaves(item, out, seen);
+  else for (const held of Object.values(value)) collectLeaves(held, out, seen);
+}
+function writeOnlyInputValues(value, schema) {
+  if (!isRecord(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return [];
+  const root = schema;
+  const out = /* @__PURE__ */ new Set();
+  const activeValues = /* @__PURE__ */ new Set();
+  const walk = (current, node, refs) => {
+    if (node["writeOnly"] === true) {
+      collectLeaves(current, out);
+      return;
+    }
+    if (typeof node["$ref"] === "string") {
+      const target = resolveRef(root, node["$ref"]);
+      if (target !== void 0 && !refs.has(node["$ref"])) {
+        const next = new Set(refs);
+        next.add(node["$ref"]);
+        walk(current, target, next);
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = node[key];
+      if (!Array.isArray(branches)) continue;
+      for (const branch of branches) if (isRecord(branch)) walk(current, branch, refs);
+    }
+    if (typeof current !== "object" || current === null) return;
+    if (activeValues.has(current)) return;
+    activeValues.add(current);
+    try {
+      if (Array.isArray(current)) {
+        const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : [];
+        for (let index = 0; index < current.length; index += 1) {
+          const itemSchema = isRecord(prefix[index]) ? prefix[index] : isRecord(node["items"]) ? node["items"] : void 0;
+          if (itemSchema !== void 0) walk(current[index], itemSchema, refs);
+        }
+      } else {
+        const properties = isRecord(node["properties"]) ? node["properties"] : {};
+        const additional = isRecord(node["additionalProperties"]) ? node["additionalProperties"] : void 0;
+        for (const [key, held] of Object.entries(current)) {
+          const child = Object.hasOwn(properties, key) ? properties[key] : additional;
+          if (isRecord(child)) walk(held, child, refs);
+        }
+      }
+    } finally {
+      activeValues.delete(current);
+    }
+  };
+  walk(value, root, /* @__PURE__ */ new Set());
+  return [...out];
+}
 
 // src/internal/execution/journal.ts
 var PLAN_TTL_MS = 15 * 6e4;
@@ -326,6 +454,8 @@ function inputDigestOf(value) {
 }
 function bindingContextDigestOf(value) {
   if (value === void 0) return { ok: true, digest: null };
+  const problem = bindingContextProblem(value);
+  if (problem !== void 0) return refuse("SCHEMA_VIOLATION", `the direct binding context ${problem}`, "Pass a plain JSON binding context object.");
   try {
     return { ok: true, digest: `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}` };
   } catch {
@@ -1625,6 +1755,17 @@ function openExecutionJournal(options) {
           if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
+          if ((existing.authority_source ?? null) !== binding.authoritySource) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.");
+          }
+          const existingNeedsGrant = existing.grant_jti !== null;
+          if (existingNeedsGrant !== (grant !== void 0)) {
+            return refuse(
+              "PLAN_INVALID",
+              existingNeedsGrant ? "this operation id was recorded with a single-use grant and cannot be replayed without a fresh grant" : "this operation id was recorded without a single-use grant",
+              "Use the original confirmation mode, or obtain a distinct operation id for a new operation."
+            );
+          }
           if (digestableInput !== record.input && existing.input_digest !== input.digest && existing.owner_instance !== journalInstance) {
             if (existing.state === "failed") {
               return refuse("PLAN_USED", `the direct operation '${binding.operationId}' already failed before anything was sent, and its writeOnly input cannot be compared in this process`, "Use a distinct authenticated operation id for a new approved operation.");
@@ -2652,8 +2793,10 @@ async function executionStatus(host, request) {
 }
 
 export {
+  bindingContextProblem,
   checkHostMeasurementAvailable,
   measureHostExecution,
+  writeOnlyInputValues,
   PLAN_TTL_MS,
   PLAN_ID_BYTES,
   PLAN_MAX_BYTES,

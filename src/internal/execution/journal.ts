@@ -18,6 +18,7 @@ import type { GrantClaims, GrantStore } from "../../grant.ts"
 import { digestInput } from "../../grant/input.ts"
 import { canonicalJson, MAX_BYTES_DEFAULT, type Manifest } from "../../manifest.ts"
 import { failure, RECONCILIATION_NEXT, type ReadFailure } from "../failure.ts"
+import { bindingContextProblem } from "../plain-json.ts"
 import { parseHostCostCeiling, parseSpendCostBound, type UnknownCost, type UsdMicros } from "./cost.ts"
 import { validateHostMeasurement, type HostMeasurementRequest } from "./measurement.ts"
 import { redactWriteOnly } from "./write-only.ts"
@@ -187,6 +188,8 @@ function inputDigestOf(value: unknown): { ok: true; digest: string; text: string
 /** The digest of a direct binding context, or null when none was passed. The raw context is never stored. */
 function bindingContextDigestOf(value: unknown): { ok: true; digest: string | null } | ExecutionRefusal {
   if (value === undefined) return { ok: true, digest: null }
+  const problem = bindingContextProblem(value)
+  if (problem !== undefined) return refuse("SCHEMA_VIOLATION", `the direct binding context ${problem}`, "Pass a plain JSON binding context object.")
   try {
     return { ok: true, digest: `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}` }
   } catch {
@@ -1885,6 +1888,19 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
           const claimContext = contextOfNormalized(binding)
           if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.")
+          }
+          if ((existing.authority_source ?? null) !== binding.authoritySource) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.")
+          }
+          const existingNeedsGrant = existing.grant_jti !== null
+          if (existingNeedsGrant !== (grant !== undefined)) {
+            return refuse(
+              "PLAN_INVALID",
+              existingNeedsGrant
+                ? "this operation id was recorded with a single-use grant and cannot be replayed without a fresh grant"
+                : "this operation id was recorded without a single-use grant",
+              "Use the original confirmation mode, or obtain a distinct operation id for a new operation.",
+            )
           }
           if (digestableInput !== record.input && existing.input_digest !== input.digest && existing.owner_instance !== journalInstance) {
             // The digest key lives as long as the journal object, so an input recorded by another one cannot be compared.

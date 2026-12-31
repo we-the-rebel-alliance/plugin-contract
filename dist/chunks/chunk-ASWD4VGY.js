@@ -1,12 +1,12 @@
 // @we-the-rebel-alliance/plugin-contract 0.8.4. Built by scripts/build.mjs; do not edit.
 import {
   paramSchemaProblems
-} from "./chunk-YAPO7MHI.js";
+} from "./chunk-6IW6MCE7.js";
 import {
   inlineOutputSchema,
   isExtensionOutput,
   isOutputName
-} from "./chunk-ZARLUM6S.js";
+} from "./chunk-D2G3UR3D.js";
 import {
   surrogateProblem
 } from "./chunk-APLWWAYC.js";
@@ -19,7 +19,7 @@ import {
   dailyLimitSchema,
   isEventKindIn,
   urlSchemeProblem
-} from "./chunk-3VQQKPX6.js";
+} from "./chunk-LIVEREO5.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -53,10 +53,10 @@ import {
 import {
   canonicalJson,
   manifestHash
-} from "./chunk-2UEXZGA7.js";
+} from "./chunk-CNJQ3PVG.js";
 import {
   fromJSONSchema
-} from "./chunk-6ZZINBRL.js";
+} from "./chunk-X56YRRWL.js";
 import {
   _enum,
   array,
@@ -71,7 +71,7 @@ import {
   toJSONSchema,
   union,
   unknown
-} from "./chunk-NJKXUFTB.js";
+} from "./chunk-2UPJXCU7.js";
 
 // src/manifest/category.ts
 function resolveSourceCategory(source2) {
@@ -106,20 +106,144 @@ function operationIdFieldNameProblem(value) {
   if (value === "account" || value === "intent") return `must not name the register's ${value} selector`;
   return void 0;
 }
+function resolveRef(root, ref) {
+  if (!ref.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of ref.slice(2).split("/")) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!plain(current) || !Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return plain(current) ? current : void 0;
+}
+function schemaChildren(node) {
+  const out = [];
+  for (const key of ["allOf", "anyOf", "oneOf"]) {
+    const branches = node[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) if (plain(branch)) out.push(branch);
+  }
+  for (const key of ["if", "then", "else"]) {
+    const branch = node[key];
+    if (plain(branch)) out.push(branch);
+  }
+  const dependent = node["dependentSchemas"];
+  if (plain(dependent)) {
+    for (const branch of Object.values(dependent)) if (plain(branch)) out.push(branch);
+  }
+  return out;
+}
+function rootSchemas(root, node = root, seen = /* @__PURE__ */ new Set()) {
+  const out = [];
+  const visit = (current) => {
+    out.push(current);
+    if (typeof current["$ref"] === "string") {
+      const target = resolveRef(root, current["$ref"]);
+      if (target !== void 0 && !seen.has(current["$ref"])) {
+        seen.add(current["$ref"]);
+        visit(target);
+      }
+    }
+    for (const child of schemaChildren(current)) visit(child);
+  };
+  visit(node);
+  return out;
+}
+function propertySchemas(root, node, seen = /* @__PURE__ */ new Set()) {
+  const out = [];
+  const visit = (current) => {
+    out.push(current);
+    if (typeof current["$ref"] === "string") {
+      const target = resolveRef(root, current["$ref"]);
+      if (target !== void 0 && !seen.has(current["$ref"])) {
+        seen.add(current["$ref"]);
+        visit(target);
+      }
+    }
+    for (const child of schemaChildren(current)) visit(child);
+  };
+  visit(node);
+  return out;
+}
+function schemaMarksPrivate(root, node, seenObjects = /* @__PURE__ */ new Set(), seenRefs = /* @__PURE__ */ new Set()) {
+  if (typeof node !== "object" || node === null) return false;
+  if (Array.isArray(node)) {
+    if (seenObjects.has(node)) return false;
+    seenObjects.add(node);
+    return node.some((item) => schemaMarksPrivate(root, item, seenObjects, seenRefs));
+  }
+  if (!plain(node)) return false;
+  if (node["writeOnly"] === true) return true;
+  if (seenObjects.has(node)) return false;
+  seenObjects.add(node);
+  if (typeof node["$ref"] === "string") {
+    const target = resolveRef(root, node["$ref"]);
+    if (target !== void 0 && !seenRefs.has(node["$ref"])) {
+      seenRefs.add(node["$ref"]);
+      if (schemaMarksPrivate(root, target, seenObjects, seenRefs)) return true;
+    }
+  }
+  for (const held of Object.values(node)) {
+    if (schemaMarksPrivate(root, held, seenObjects, seenRefs)) return true;
+  }
+  return false;
+}
+function requiredField(node, field) {
+  if (Array.isArray(node["required"]) && node["required"].includes(field)) return true;
+  const dependent = node["dependentRequired"];
+  if (plain(dependent) && Object.values(dependent).some((held) => Array.isArray(held) && held.includes(field))) return true;
+  const legacy = node["dependencies"];
+  if (plain(legacy) && Object.values(legacy).some((held) => Array.isArray(held) && held.includes(field))) return true;
+  return false;
+}
 function operationIdFieldSchemaProblem(schema, field) {
   if (!plain(schema)) return "the input schema must be an object";
-  const properties = schema["properties"];
-  if (!plain(properties) || !Object.hasOwn(properties, field)) return `the input schema must declare the property "${field}"`;
-  const property = properties[field];
-  if (!plain(property)) return `the input property "${field}" must be a JSON Schema object`;
-  if (property["writeOnly"] === true) return `the input property "${field}" cannot be writeOnly: a stable operation id is stored durably`;
-  if (property["type"] !== "string") return `the input property "${field}" must have type "string"`;
-  const min = property["minLength"];
-  const max = property["maxLength"];
-  if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return `the input property "${field}" must declare minLength at least 1`;
-  if (!(typeof max === "number" && Number.isInteger(max) && max >= min && max <= OPERATION_ID_VALUE_MAX)) {
-    return `the input property "${field}" must declare maxLength from ${min} to ${OPERATION_ID_VALUE_MAX}`;
+  const roots = rootSchemas(schema);
+  for (const node of roots) {
+    if (node["writeOnly"] === true) return "the input schema cannot be writeOnly while carrying a durable operation id";
+    if (requiredField(node, field)) return `the input property "${field}" must be optional; remove it from required`;
   }
+  const properties = [];
+  for (const node of roots) {
+    const declared = node["properties"];
+    if (!plain(declared) || !Object.hasOwn(declared, field)) continue;
+    const property = declared[field];
+    if (!plain(property)) return `the input property "${field}" must be a JSON Schema object`;
+    properties.push(property);
+  }
+  if (properties.length === 0) return `the input schema must declare the property "${field}"`;
+  for (const property of properties) {
+    if (schemaMarksPrivate(schema, property)) return `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably`;
+  }
+  const nodes = properties.flatMap((property) => propertySchemas(schema, property));
+  let sawString = false;
+  let minLength = 0;
+  let maxLength = Number.POSITIVE_INFINITY;
+  for (const node of nodes) {
+    if (node["writeOnly"] === true) return `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably`;
+    const type = node["type"];
+    if (type !== void 0) {
+      const allowed = Array.isArray(type) ? type : [type];
+      if (allowed.length !== 1 || allowed[0] !== "string") return `the input property "${field}" must have type "string"`;
+      sawString = true;
+    }
+    const min = node["minLength"];
+    if (min !== void 0) {
+      if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return `the input property "${field}" must declare minLength at least 1`;
+      minLength = Math.max(minLength, min);
+    }
+    const max = node["maxLength"];
+    if (max !== void 0) {
+      if (!(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= OPERATION_ID_VALUE_MAX)) {
+        return `the input property "${field}" must declare maxLength from 1 to ${OPERATION_ID_VALUE_MAX}`;
+      }
+      maxLength = Math.min(maxLength, max);
+    }
+  }
+  if (!sawString) return `the input property "${field}" must have type "string"`;
+  if (minLength < 1) return `the input property "${field}" must declare minLength at least 1`;
+  if (!Number.isFinite(maxLength)) return `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}`;
+  if (maxLength < minLength) return `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}`;
   return void 0;
 }
 

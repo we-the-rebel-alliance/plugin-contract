@@ -16,9 +16,9 @@ import {
   readInstalledManifest,
   resolveSourceCategory,
   sourceCategoryOf
-} from "./chunks/chunk-TNYTSYO3.js";
-import "./chunks/chunk-YAPO7MHI.js";
-import "./chunks/chunk-ZARLUM6S.js";
+} from "./chunks/chunk-ASWD4VGY.js";
+import "./chunks/chunk-6IW6MCE7.js";
+import "./chunks/chunk-D2G3UR3D.js";
 import "./chunks/chunk-APLWWAYC.js";
 import {
   FORBIDDEN_URL_SCHEMES,
@@ -32,7 +32,7 @@ import {
   thumbnailUrlProblems,
   urlSchemeOf,
   urlSchemeProblem
-} from "./chunks/chunk-3VQQKPX6.js";
+} from "./chunks/chunk-LIVEREO5.js";
 import {
   ACCOUNT_MECHANISMS,
   ACTION_EFFECTS,
@@ -74,9 +74,9 @@ import "./chunks/chunk-6KQAGICJ.js";
 import {
   canonicalJson,
   manifestHash
-} from "./chunks/chunk-2UEXZGA7.js";
-import "./chunks/chunk-6ZZINBRL.js";
-import "./chunks/chunk-NJKXUFTB.js";
+} from "./chunks/chunk-CNJQ3PVG.js";
+import "./chunks/chunk-X56YRRWL.js";
+import "./chunks/chunk-2UPJXCU7.js";
 import "./chunks/chunk-YDSBVU62.js";
 export {
   ACCOUNT_MECHANISMS,

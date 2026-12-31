@@ -33,6 +33,7 @@ import type { HandlerTable } from "./handlers.ts"
 import { createRegisterTelemetry, type TelemetryWiring } from "./telemetry.ts"
 import { defaultExecutionPath, openExecutionJournal, type ExecutionJournal } from "../execution.ts"
 import { openUnavailableExecutionJournal } from "../internal/execution/journal.ts"
+import { bindingContextProblem } from "../internal/plain-json.ts"
 import type { HostCapability, HostExecutionProvider, HostInvocationMetadata, HostInvocationRequest } from "../internal/execution/host.ts"
 import { assertPluginName, type Bus } from "../bus.ts"
 import { createBus } from "../bus/writer.ts"
@@ -325,9 +326,9 @@ async function registerWithCapability(
   assertPluginName(name)
   assertNoSpoofedPrincipal(name, wiring)
   if (wiring.bindingContext !== undefined && typeof wiring.bindingContext !== "function") {
-    const held = wiring.bindingContext as unknown
-    if (typeof held !== "object" || held === null || Array.isArray(held)) {
-      throw new Error(`OPTIONS_INVALID: ${name} bindingContext must be a JSON object or a function returning one. Next step: pass a plain JSON object or a reader function for the direct binding context.`)
+    const problem = bindingContextProblem(wiring.bindingContext)
+    if (problem !== undefined) {
+      throw new Error(`OPTIONS_INVALID: ${name} bindingContext ${problem}. Next step: pass a plain JSON object or a reader function for the direct binding context.`)
     }
   }
   const options = context.options ?? {}

@@ -533,7 +533,7 @@ var init_url_schemes = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/util.js
+// node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -1279,7 +1279,7 @@ function constantCatch(value) {
 }
 var Cached, EVALUATING, captureStackTrace, allowsEval, getParsedType, propertyKeyTypes, primitiveTypes, NUMBER_FORMAT_RANGES, BIGINT_FORMAT_RANGES, highSurrogate, Class, installing, broke, breaker, CONSTANT_CATCH;
 var init_util = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/util.js"() {
+  "node_modules/zod/v4/core/util.js"() {
     init_core();
     Cached = class {
       constructor(getter) {
@@ -1394,7 +1394,7 @@ var init_util = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 function newError(Definition) {
   const E = _E;
   if (E) {
@@ -1497,7 +1497,7 @@ function config(newConfig) {
 }
 var _a, _zodDesc, _E, $ZodAsyncError, $ZodEncodeError, globalConfig;
 var init_core = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/core.js"() {
+  "node_modules/zod/v4/core/core.js"() {
     init_util();
     _zodDesc = { value: void 0, enumerable: false };
     _E = "captureStackTrace" in Error ? Error : null;
@@ -1517,7 +1517,7 @@ var init_core = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -1598,7 +1598,7 @@ function formatError(error2, mapper = (issue2) => issue2.message) {
 }
 var _messageDesc, _issuesDesc, _installedToString, initializer, $ZodError, $ZodRealError;
 var init_errors = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/errors.js"() {
+  "node_modules/zod/v4/core/errors.js"() {
     init_core();
     init_util();
     _messageDesc = {
@@ -1639,7 +1639,7 @@ var init_errors = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -1679,7 +1679,7 @@ function validateFallback(schema, value, _ctx) {
 }
 var _parse, parse, _parseAsync, parseAsync, _safeParse, _safeParseAsync, COMPILE_INVALID, COMPILE_FALLBACK, validate, validateAsync, _encode, _decode, _encodeAsync, _decodeAsync, _safeEncode, _safeDecode, _safeEncodeAsync, _safeDecodeAsync;
 var init_parse = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/parse.js"() {
+  "node_modules/zod/v4/core/parse.js"() {
     init_core();
     init_errors();
     init_util();
@@ -1797,7 +1797,7 @@ var init_parse = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 var regexes_exports = {};
 __export(regexes_exports, {
   anyString: () => anyString,
@@ -1898,7 +1898,7 @@ function fixedBase64url(length) {
 }
 var cuid, cuid2, ulid, xid, ksuid, nanoid, duration, extendedDuration, guid, uuid, uuid4, uuid6, uuid7, email, html5Email, rfc5322Email, unicodeEmail, idnEmail, browserEmail, _emoji, ipv4, ipv6, mac, cidrv4, cidrv6, base64, base64url, hostname, domain, httpProtocol, e164, creditCard, currencyCode, iban, dateSource, date, anyString, string, bigint, integer, number, boolean, _null, _undefined, lowercase, uppercase, hex, md5_hex, md5_base64, md5_base64url, sha1_hex, sha1_base64, sha1_base64url, sha256_hex, sha256_base64, sha256_base64url, sha384_hex, sha384_base64, sha384_base64url, sha512_hex, sha512_base64, sha512_base64url;
 var init_regexes = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/regexes.js"() {
+  "node_modules/zod/v4/core/regexes.js"() {
     init_util();
     cuid = /^[cC][0-9a-z]{6,}$/;
     cuid2 = /^[0-9a-z]+$/;
@@ -1975,7 +1975,7 @@ var init_regexes = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 function handleCheckPropertyResult(result, payload, property) {
   if (result.issues.length) {
     payload.issues.push(...prefixIssues(property, result.issues));
@@ -1983,7 +1983,7 @@ function handleCheckPropertyResult(result, payload, property) {
 }
 var $ZodCheck, _whenHasSize, _whenHasLength, numericOriginMap, $ZodCheckLessThan, $ZodCheckGreaterThan, $ZodCheckMultipleOf, $ZodCheckNumberFormat, $ZodCheckBigIntFormat, $ZodCheckMaxSize, $ZodCheckMinSize, $ZodCheckSizeEquals, $ZodCheckMaxLength, $ZodCheckMinLength, $ZodCheckLengthEquals, $ZodCheckStringFormat, $ZodCheckRegex, $ZodCheckLowerCase, $ZodCheckUpperCase, $ZodCheckIncludes, $ZodCheckStartsWith, $ZodCheckEndsWith, $ZodCheckProperty, $ZodCheckProperties, $ZodCheckMimeType, $ZodCheckOverwrite;
 var init_checks = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/checks.js"() {
+  "node_modules/zod/v4/core/checks.js"() {
     init_core();
     init_regexes();
     init_util();
@@ -2459,10 +2459,10 @@ var init_checks = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 var Doc;
 var init_doc = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/doc.js"() {
+  "node_modules/zod/v4/core/doc.js"() {
     Doc = class {
       constructor(args = [], closed = {}) {
         this.content = [];
@@ -2505,10 +2505,10 @@ ${content.join("\n")}
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 var version;
 var init_versions = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/versions.js"() {
+  "node_modules/zod/v4/core/versions.js"() {
     version = {
       major: 4,
       minor: 6,
@@ -2517,7 +2517,7 @@ var init_versions = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 async function validateAsync2(inst, value) {
   const ctx = { async: true };
   return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
@@ -3186,7 +3186,7 @@ function handleRefineResult(result, payload, input, inst) {
 }
 var $ZodType, toStandardResult, $ZodString, $ZodStringFormat, $ZodGUID, $ZodUUID, $ZodEmail, URL_BAD_FORMAT, URL_UNPARSEABLE, asciiTabOrNewline, $ZodURL, $ZodEmoji, $ZodNanoID, $ZodCUID, $ZodCUID2, $ZodULID, $ZodXID, $ZodKSUID, $ZodISODateTime, $ZodISODate, $ZodISOTime, $ZodISODuration, $ZodIPv4, ipv6Alphabet, $ZodIPv6, $ZodMAC, $ZodCIDRv4, $ZodCIDRv6, base64Charset, $ZodBase64, base64urlCharset, $ZodBase64URL, $ZodE164, CC_SANITIZE, $ZodCreditCard, $ZodIBAN, $ZodJWT, $ZodCustomStringFormat, $ZodNumber, $ZodNumberFormat, $ZodBoolean, $ZodBigInt, $ZodBigIntFormat, $ZodSymbol, $ZodUndefined, $ZodNull, $ZodAny, $ZodUnknown, $ZodNever, $ZodVoid, $ZodDate, arraySize, mapSize, setSize, $ZodArray, NO_SYMBOL_KEYS, $ZodObject, $ZodObjectJIT, $ZodUnion, $ZodXor, $ZodDiscriminatedUnion, $ZodIntersection, $ZodTuple, $ZodRecord, $ZodMap, $ZodSet, $ZodEnum, $ZodLiteral, $ZodFile, $ZodTransform, $ZodOptional, $ZodExactOptional, $ZodNullable, $ZodDefault, $ZodPrefault, $ZodNonOptional, $ZodSuccess, $ZodCatch, $ZodNaN, $ZodPipe, $ZodCodec, $ZodPreprocess, $ZodReadonly, $ZodTemplateLiteral, $ZodFunction, $ZodPromise, $ZodLazy, $ZodCustom;
 var init_schemas = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/schemas.js"() {
+  "node_modules/zod/v4/core/schemas.js"() {
     init_checks();
     init_core();
     init_doc();
@@ -4960,7 +4960,7 @@ var init_schemas = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/memoizer.js
+// node_modules/zod/v4/core/memoizer.js
 function isRef(value) {
   return value !== null && typeof value === "object";
 }
@@ -5121,7 +5121,7 @@ function isBackEdge(ctx, value) {
 }
 var $ZodCyclicError, STATE, NO_ISSUES, recursive, NONE, ASSUMED, PROVEN, handoff, open, memo;
 var init_memoizer = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/memoizer.js"() {
+  "node_modules/zod/v4/core/memoizer.js"() {
     init_util();
     $ZodCyclicError = class extends Error {
       constructor() {
@@ -5239,7 +5239,7 @@ var init_memoizer = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/locales/en.js
+// node_modules/zod/v4/locales/en.js
 function en_default() {
   return {
     localeError: error()
@@ -5247,7 +5247,7 @@ function en_default() {
 }
 var error;
 var init_en = __esm({
-  "../contract-jira-70/node_modules/zod/v4/locales/en.js"() {
+  "node_modules/zod/v4/locales/en.js"() {
     init_util();
     error = () => {
       const Sizable = {
@@ -5370,19 +5370,19 @@ var init_en = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/locales/index.js
+// node_modules/zod/v4/locales/index.js
 var init_locales = __esm({
-  "../contract-jira-70/node_modules/zod/v4/locales/index.js"() {
+  "node_modules/zod/v4/locales/index.js"() {
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 function registry() {
   return new $ZodRegistry();
 }
 var _a2, $ZodRegistry, globalRegistry;
 var init_registries = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/registries.js"() {
+  "node_modules/zod/v4/core/registries.js"() {
     $ZodRegistry = class {
       constructor() {
         this._map = /* @__PURE__ */ new WeakMap();
@@ -5428,13 +5428,13 @@ var init_registries = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/compile.js
+// node_modules/zod/v4/core/compile.js
 var init_compile = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/compile.js"() {
+  "node_modules/zod/v4/core/compile.js"() {
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -6267,7 +6267,7 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
   return inst;
 }
 var init_api = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/api.js"() {
+  "node_modules/zod/v4/core/api.js"() {
     init_checks();
     init_registries();
     init_schemas();
@@ -6275,7 +6275,7 @@ var init_api = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/to-json-schema.js
+// node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source2 of sources) {
     for (const key of Reflect.ownKeys(source2)) {
@@ -6791,7 +6791,7 @@ function isTransforming(_schema, _ctx) {
 }
 var FOLDABLE_KEYS, UNION_KEYS, createToJSONSchemaMethod, createStandardJSONSchemaMethod;
 var init_to_json_schema = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/to-json-schema.js"() {
+  "node_modules/zod/v4/core/to-json-schema.js"() {
     init_registries();
     init_util();
     FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
@@ -6812,7 +6812,7 @@ var init_to_json_schema = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/zod/v4/core/json-schema-processors.js
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
@@ -6962,7 +6962,7 @@ function toJSONSchema(input, params) {
 }
 var narrowMin, narrowMax, narrowBoth, addDivisor, addPattern, intersectMime, setFormat, minContributor, maxContributor, formatContributor, contributors, formatMap, exactPatterns, exactPattern, stringProcessor, numberProcessor, booleanProcessor, bigintProcessor, symbolProcessor, nullProcessor, undefinedProcessor, voidProcessor, neverProcessor, anyProcessor, unknownProcessor, dateProcessor, enumProcessor, literalProcessor, nanProcessor, templateLiteralProcessor, fileProcessor, successProcessor, customProcessor, functionProcessor, transformProcessor, mapProcessor, setProcessor, arrayProcessor, objectProcessor, unionProcessor, intersectionProcessor, tupleProcessor, pendingRecords, recordProcessor, nullableProcessor, nonoptionalProcessor, UNREPRESENTABLE_DEFAULT, defaultProcessor, prefaultProcessor, catchProcessor, pipeProcessor, readonlyProcessor, promiseProcessor, optionalProcessor, lazyProcessor, allProcessors;
 var init_json_schema_processors = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/json-schema-processors.js"() {
+  "node_modules/zod/v4/core/json-schema-processors.js"() {
     init_regexes();
     init_schemas();
     init_to_json_schema();
@@ -7569,15 +7569,15 @@ var init_json_schema_processors = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/json-schema.js
+// node_modules/zod/v4/core/json-schema.js
 var init_json_schema = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/json-schema.js"() {
+  "node_modules/zod/v4/core/json-schema.js"() {
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/core/index.js
+// node_modules/zod/v4/core/index.js
 var init_core2 = __esm({
-  "../contract-jira-70/node_modules/zod/v4/core/index.js"() {
+  "node_modules/zod/v4/core/index.js"() {
     init_core();
     init_parse();
     init_errors();
@@ -7597,7 +7597,7 @@ var init_core2 = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/checks.js
+// node_modules/zod/v4/classic/checks.js
 var checks_exports2 = {};
 __export(checks_exports2, {
   endsWith: () => _endsWith,
@@ -7632,12 +7632,12 @@ __export(checks_exports2, {
   uppercase: () => _uppercase
 });
 var init_checks2 = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/checks.js"() {
+  "node_modules/zod/v4/classic/checks.js"() {
     init_core2();
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 function _lazyMethod(proto, key, make) {
   Object.defineProperty(proto, key, {
     configurable: true,
@@ -7654,7 +7654,7 @@ function _lazyMethod(proto, key, make) {
 }
 var _installedErrorProtos, initializer2, ZodRealError;
 var init_errors2 = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/errors.js"() {
+  "node_modules/zod/v4/classic/errors.js"() {
     init_core2();
     init_core2();
     init_util();
@@ -7690,10 +7690,10 @@ var init_errors2 = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 var parse2, parseAsync2, safeParse, safeParseAsync, encode, decode, encodeAsync, decodeAsync, safeEncode, safeDecode, safeEncodeAsync, safeDecodeAsync;
 var init_parse2 = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/parse.js"() {
+  "node_modules/zod/v4/classic/parse.js"() {
     init_core2();
     init_errors2();
     init_core2();
@@ -7712,7 +7712,7 @@ var init_parse2 = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
 __export(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -8386,7 +8386,7 @@ function preprocess(fn, schema) {
 }
 var ZodType, _ZodString, ZodString, ZodStringFormat, ZodISODateTime, ZodISODate, ZodISOTime, ZodISODuration, ZodEmail, ZodGUID, ZodUUID, ZodURL, ZodEmoji, ZodNanoID, ZodCUID, ZodCUID2, ZodULID, ZodXID, ZodKSUID, ZodIPv4, ZodMAC, ZodIPv6, ZodCIDRv4, ZodCIDRv6, ZodBase64, ZodBase64URL, ZodE164, ZodCreditCard, ZodIBAN, ZodJWT, ZodCustomStringFormat, ZodNumber, ZodNumberFormat, ZodBoolean, ZodBigInt, ZodBigIntFormat, ZodSymbol, ZodUndefined, ZodNull, ZodAny, ZodUnknown, ZodNever, ZodVoid, ZodDate, ZodArray, ZodObject, ZodUnion, ZodXor, ZodDiscriminatedUnion, ZodIntersection, ZodTuple, ZodRecord, ZodMap, ZodSet, ZodEnum, ZodLiteral, ZodFile, ZodTransform, ZodOptional, ZodExactOptional, ZodNullable, ZodDefault, ZodPrefault, ZodNonOptional, ZodSuccess, ZodCatch, ZodNaN, ZodPipe, ZodCodec, ZodPreprocess, ZodReadonly, ZodTemplateLiteral, ZodLazy, ZodPromise, ZodFunction, ZodCustom, describe2, meta2, ZodInstanceOf, stringbool;
 var init_schemas2 = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/schemas.js"() {
+  "node_modules/zod/v4/classic/schemas.js"() {
     init_core2();
     init_core2();
     init_json_schema_processors();
@@ -9369,16 +9369,16 @@ var init_schemas2 = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/compat.js
+// node_modules/zod/v4/classic/compat.js
 var ZodFirstPartyTypeKind;
 var init_compat = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/compat.js"() {
+  "node_modules/zod/v4/classic/compat.js"() {
     /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
     })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/iso.js
+// node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -9403,14 +9403,14 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 var init_iso = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/iso.js"() {
+  "node_modules/zod/v4/classic/iso.js"() {
     init_core2();
     init_schemas2();
     init_schemas2();
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/from-json-schema.js
+// node_modules/zod/v4/classic/from-json-schema.js
 function detectVersion(schema, defaultTarget) {
   const $schema = schema.$schema;
   if ($schema === "https://json-schema.org/draft/2020-12/schema") {
@@ -10041,7 +10041,7 @@ function fromJSONSchema(schema, params) {
 }
 var z, RECOGNIZED_KEYS, SCHEMA_KEYWORDS, SCHEMA_MAP_KEYWORDS, fullTime;
 var init_from_json_schema = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/from-json-schema.js"() {
+  "node_modules/zod/v4/classic/from-json-schema.js"() {
     init_registries();
     init_util();
     init_checks2();
@@ -10153,15 +10153,15 @@ var init_from_json_schema = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/coerce.js
+// node_modules/zod/v4/classic/coerce.js
 var init_coerce = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/coerce.js"() {
+  "node_modules/zod/v4/classic/coerce.js"() {
   }
 });
 
-// ../contract-jira-70/node_modules/zod/v4/classic/external.js
+// node_modules/zod/v4/classic/external.js
 var init_external = __esm({
-  "../contract-jira-70/node_modules/zod/v4/classic/external.js"() {
+  "node_modules/zod/v4/classic/external.js"() {
     init_core2();
     init_schemas2();
     init_checks2();
@@ -10176,9 +10176,9 @@ var init_external = __esm({
   }
 });
 
-// ../contract-jira-70/node_modules/zod/index.js
+// node_modules/zod/index.js
 var init_zod = __esm({
-  "../contract-jira-70/node_modules/zod/index.js"() {
+  "node_modules/zod/index.js"() {
     init_external();
   }
 });
@@ -11545,20 +11545,144 @@ function operationIdFieldNameProblem(value) {
   if (value === "account" || value === "intent") return `must not name the register's ${value} selector`;
   return void 0;
 }
+function resolveRef3(root, ref) {
+  if (!ref.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of ref.slice(2).split("/")) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!plain2(current) || !Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return plain2(current) ? current : void 0;
+}
+function schemaChildren2(node2) {
+  const out = [];
+  for (const key of ["allOf", "anyOf", "oneOf"]) {
+    const branches = node2[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) if (plain2(branch)) out.push(branch);
+  }
+  for (const key of ["if", "then", "else"]) {
+    const branch = node2[key];
+    if (plain2(branch)) out.push(branch);
+  }
+  const dependent = node2["dependentSchemas"];
+  if (plain2(dependent)) {
+    for (const branch of Object.values(dependent)) if (plain2(branch)) out.push(branch);
+  }
+  return out;
+}
+function rootSchemas(root, node2 = root, seen = /* @__PURE__ */ new Set()) {
+  const out = [];
+  const visit = (current) => {
+    out.push(current);
+    if (typeof current["$ref"] === "string") {
+      const target = resolveRef3(root, current["$ref"]);
+      if (target !== void 0 && !seen.has(current["$ref"])) {
+        seen.add(current["$ref"]);
+        visit(target);
+      }
+    }
+    for (const child of schemaChildren2(current)) visit(child);
+  };
+  visit(node2);
+  return out;
+}
+function propertySchemas(root, node2, seen = /* @__PURE__ */ new Set()) {
+  const out = [];
+  const visit = (current) => {
+    out.push(current);
+    if (typeof current["$ref"] === "string") {
+      const target = resolveRef3(root, current["$ref"]);
+      if (target !== void 0 && !seen.has(current["$ref"])) {
+        seen.add(current["$ref"]);
+        visit(target);
+      }
+    }
+    for (const child of schemaChildren2(current)) visit(child);
+  };
+  visit(node2);
+  return out;
+}
+function schemaMarksPrivate(root, node2, seenObjects = /* @__PURE__ */ new Set(), seenRefs = /* @__PURE__ */ new Set()) {
+  if (typeof node2 !== "object" || node2 === null) return false;
+  if (Array.isArray(node2)) {
+    if (seenObjects.has(node2)) return false;
+    seenObjects.add(node2);
+    return node2.some((item2) => schemaMarksPrivate(root, item2, seenObjects, seenRefs));
+  }
+  if (!plain2(node2)) return false;
+  if (node2["writeOnly"] === true) return true;
+  if (seenObjects.has(node2)) return false;
+  seenObjects.add(node2);
+  if (typeof node2["$ref"] === "string") {
+    const target = resolveRef3(root, node2["$ref"]);
+    if (target !== void 0 && !seenRefs.has(node2["$ref"])) {
+      seenRefs.add(node2["$ref"]);
+      if (schemaMarksPrivate(root, target, seenObjects, seenRefs)) return true;
+    }
+  }
+  for (const held of Object.values(node2)) {
+    if (schemaMarksPrivate(root, held, seenObjects, seenRefs)) return true;
+  }
+  return false;
+}
+function requiredField(node2, field) {
+  if (Array.isArray(node2["required"]) && node2["required"].includes(field)) return true;
+  const dependent = node2["dependentRequired"];
+  if (plain2(dependent) && Object.values(dependent).some((held) => Array.isArray(held) && held.includes(field))) return true;
+  const legacy = node2["dependencies"];
+  if (plain2(legacy) && Object.values(legacy).some((held) => Array.isArray(held) && held.includes(field))) return true;
+  return false;
+}
 function operationIdFieldSchemaProblem(schema, field) {
   if (!plain2(schema)) return "the input schema must be an object";
-  const properties = schema["properties"];
-  if (!plain2(properties) || !Object.hasOwn(properties, field)) return `the input schema must declare the property "${field}"`;
-  const property = properties[field];
-  if (!plain2(property)) return `the input property "${field}" must be a JSON Schema object`;
-  if (property["writeOnly"] === true) return `the input property "${field}" cannot be writeOnly: a stable operation id is stored durably`;
-  if (property["type"] !== "string") return `the input property "${field}" must have type "string"`;
-  const min = property["minLength"];
-  const max = property["maxLength"];
-  if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return `the input property "${field}" must declare minLength at least 1`;
-  if (!(typeof max === "number" && Number.isInteger(max) && max >= min && max <= OPERATION_ID_VALUE_MAX)) {
-    return `the input property "${field}" must declare maxLength from ${min} to ${OPERATION_ID_VALUE_MAX}`;
+  const roots = rootSchemas(schema);
+  for (const node2 of roots) {
+    if (node2["writeOnly"] === true) return "the input schema cannot be writeOnly while carrying a durable operation id";
+    if (requiredField(node2, field)) return `the input property "${field}" must be optional; remove it from required`;
   }
+  const properties = [];
+  for (const node2 of roots) {
+    const declared = node2["properties"];
+    if (!plain2(declared) || !Object.hasOwn(declared, field)) continue;
+    const property = declared[field];
+    if (!plain2(property)) return `the input property "${field}" must be a JSON Schema object`;
+    properties.push(property);
+  }
+  if (properties.length === 0) return `the input schema must declare the property "${field}"`;
+  for (const property of properties) {
+    if (schemaMarksPrivate(schema, property)) return `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably`;
+  }
+  const nodes = properties.flatMap((property) => propertySchemas(schema, property));
+  let sawString = false;
+  let minLength = 0;
+  let maxLength = Number.POSITIVE_INFINITY;
+  for (const node2 of nodes) {
+    if (node2["writeOnly"] === true) return `the input property "${field}" cannot be private or writeOnly: a stable operation id is stored durably`;
+    const type = node2["type"];
+    if (type !== void 0) {
+      const allowed = Array.isArray(type) ? type : [type];
+      if (allowed.length !== 1 || allowed[0] !== "string") return `the input property "${field}" must have type "string"`;
+      sawString = true;
+    }
+    const min = node2["minLength"];
+    if (min !== void 0) {
+      if (!(typeof min === "number" && Number.isInteger(min) && min >= 1)) return `the input property "${field}" must declare minLength at least 1`;
+      minLength = Math.max(minLength, min);
+    }
+    const max = node2["maxLength"];
+    if (max !== void 0) {
+      if (!(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= OPERATION_ID_VALUE_MAX)) {
+        return `the input property "${field}" must declare maxLength from 1 to ${OPERATION_ID_VALUE_MAX}`;
+      }
+      maxLength = Math.min(maxLength, max);
+    }
+  }
+  if (!sawString) return `the input property "${field}" must have type "string"`;
+  if (minLength < 1) return `the input property "${field}" must declare minLength at least 1`;
+  if (!Number.isFinite(maxLength)) return `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}`;
+  if (maxLength < minLength) return `the input property "${field}" must declare maxLength from ${minLength} to ${OPERATION_ID_VALUE_MAX}`;
   return void 0;
 }
 var FIELD_NAME, OPERATION_ID_FIELD_MAX, OPERATION_ID_VALUE_MAX, plain2;
@@ -16269,6 +16393,61 @@ var init_failure = __esm({
   }
 });
 
+// src/internal/plain-json.ts
+function isPlainObject3(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function jsonValueProblem(value, seen) {
+  if (value === null) return void 0;
+  if (typeof value === "string" || typeof value === "boolean") return void 0;
+  if (typeof value === "number") return Number.isFinite(value) ? void 0 : "must not contain a non-finite number";
+  if (typeof value === "undefined") return "must not contain undefined values";
+  if (typeof value !== "object") return `must contain only JSON values, not ${typeof value}`;
+  if (seen.has(value)) return "must not contain a cycle";
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) return "must contain only plain arrays";
+    if (Object.getOwnPropertySymbols(value).length > 0) return "must not contain symbol keys";
+    seen.add(value);
+    try {
+      for (let index = 0; index < value.length; index += 1) {
+        if (!Object.hasOwn(value, index)) return "must not contain sparse arrays";
+        const problem = jsonValueProblem(value[index], seen);
+        if (problem !== void 0) return problem;
+      }
+    } finally {
+      seen.delete(value);
+    }
+    return void 0;
+  }
+  if (!isPlainObject3(value)) return "must contain only plain JSON objects and arrays";
+  if (Object.getOwnPropertySymbols(value).length > 0) return "must not contain symbol keys";
+  seen.add(value);
+  try {
+    for (const held of Object.values(value)) {
+      const problem = jsonValueProblem(held, seen);
+      if (problem !== void 0) return problem;
+    }
+  } finally {
+    seen.delete(value);
+  }
+  return void 0;
+}
+function bindingContextProblem(value) {
+  if (!isPlainObject3(value)) return "must be a plain JSON object";
+  try {
+    return jsonValueProblem(value, /* @__PURE__ */ new Set());
+  } catch {
+    return "must be readable plain JSON";
+  }
+}
+var init_plain_json = __esm({
+  "src/internal/plain-json.ts"() {
+    "use strict";
+  }
+});
+
 // src/internal/execution/measurement.ts
 function reject2(code, what, next) {
   return { ok: false, code, what, next };
@@ -16447,6 +16626,84 @@ function redactWriteOnly(value, schema, key) {
   if (value === void 0 || !isRecord2(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return value;
   return hmacMarker(value, key);
 }
+function resolveRef4(root, ref) {
+  if (!ref.startsWith("#/")) return void 0;
+  let current = root;
+  for (const part of ref.slice(2).split("/")) {
+    const decoded = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!isRecord2(current) || !Object.hasOwn(current, decoded)) return void 0;
+    current = current[decoded];
+  }
+  return isRecord2(current) ? current : void 0;
+}
+function collectLeaves(value, out, seen = /* @__PURE__ */ new Set()) {
+  if (value === null) return;
+  if (typeof value === "string") {
+    if (value !== "") out.add(value);
+    return;
+  }
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.add(value);
+    return;
+  }
+  if (typeof value === "boolean") {
+    out.add(value);
+    return;
+  }
+  if (typeof value !== "object") return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) for (const item2 of value) collectLeaves(item2, out, seen);
+  else for (const held of Object.values(value)) collectLeaves(held, out, seen);
+}
+function writeOnlyInputValues(value, schema) {
+  if (!isRecord2(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return [];
+  const root = schema;
+  const out = /* @__PURE__ */ new Set();
+  const activeValues = /* @__PURE__ */ new Set();
+  const walk = (current, node2, refs) => {
+    if (node2["writeOnly"] === true) {
+      collectLeaves(current, out);
+      return;
+    }
+    if (typeof node2["$ref"] === "string") {
+      const target = resolveRef4(root, node2["$ref"]);
+      if (target !== void 0 && !refs.has(node2["$ref"])) {
+        const next = new Set(refs);
+        next.add(node2["$ref"]);
+        walk(current, target, next);
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = node2[key];
+      if (!Array.isArray(branches)) continue;
+      for (const branch of branches) if (isRecord2(branch)) walk(current, branch, refs);
+    }
+    if (typeof current !== "object" || current === null) return;
+    if (activeValues.has(current)) return;
+    activeValues.add(current);
+    try {
+      if (Array.isArray(current)) {
+        const prefix = Array.isArray(node2["prefixItems"]) ? node2["prefixItems"] : [];
+        for (let index = 0; index < current.length; index += 1) {
+          const itemSchema = isRecord2(prefix[index]) ? prefix[index] : isRecord2(node2["items"]) ? node2["items"] : void 0;
+          if (itemSchema !== void 0) walk(current[index], itemSchema, refs);
+        }
+      } else {
+        const properties = isRecord2(node2["properties"]) ? node2["properties"] : {};
+        const additional = isRecord2(node2["additionalProperties"]) ? node2["additionalProperties"] : void 0;
+        for (const [key, held] of Object.entries(current)) {
+          const child = Object.hasOwn(properties, key) ? properties[key] : additional;
+          if (isRecord2(child)) walk(held, child, refs);
+        }
+      }
+    } finally {
+      activeValues.delete(current);
+    }
+  };
+  walk(value, root, /* @__PURE__ */ new Set());
+  return [...out];
+}
 var WRITE_ONLY_MARKER_PREFIX;
 var init_write_only = __esm({
   "src/internal/execution/write-only.ts"() {
@@ -16565,6 +16822,8 @@ function inputDigestOf(value) {
 }
 function bindingContextDigestOf(value) {
   if (value === void 0) return { ok: true, digest: null };
+  const problem = bindingContextProblem(value);
+  if (problem !== void 0) return refuse("SCHEMA_VIOLATION", `the direct binding context ${problem}`, "Pass a plain JSON binding context object.");
   try {
     return { ok: true, digest: `sha256:${createHash4("sha256").update(canonicalJson(value)).digest("hex")}` };
   } catch {
@@ -17803,6 +18062,17 @@ function openExecutionJournal(options) {
           if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
           }
+          if ((existing.authority_source ?? null) !== binding.authoritySource) {
+            return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.");
+          }
+          const existingNeedsGrant = existing.grant_jti !== null;
+          if (existingNeedsGrant !== (grant !== void 0)) {
+            return refuse(
+              "PLAN_INVALID",
+              existingNeedsGrant ? "this operation id was recorded with a single-use grant and cannot be replayed without a fresh grant" : "this operation id was recorded without a single-use grant",
+              "Use the original confirmation mode, or obtain a distinct operation id for a new operation."
+            );
+          }
           if (digestableInput !== record3.input && existing.input_digest !== input.digest && existing.owner_instance !== journalInstance) {
             if (existing.state === "failed") {
               return refuse("PLAN_USED", `the direct operation '${binding.operationId}' already failed before anything was sent, and its writeOnly input cannot be compared in this process`, "Use a distinct authenticated operation id for a new approved operation.");
@@ -17966,6 +18236,7 @@ var init_journal = __esm({
     init_input();
     init_manifest();
     init_failure();
+    init_plain_json();
     init_cost2();
     init_measurement();
     init_write_only();
@@ -20658,9 +20929,9 @@ function shapes(name, method, item2, handler) {
     refuse2("OPTIONS_INVALID", `${name}.${method}'s input schema is not usable: ${inputProblems2.join("; ")}`, "Give the handler a JSON Schema object for its input.");
   }
   if (handler.bindingContext !== void 0 && typeof handler.bindingContext !== "function") {
-    const held = handler.bindingContext;
-    if (typeof held !== "object" || held === null || Array.isArray(held)) {
-      refuse2("OPTIONS_INVALID", `${name}.${method}'s bindingContext must be a JSON object or a function returning one`, "Pass a plain JSON object or a reader function for the direct binding context.");
+    const problem = bindingContextProblem(handler.bindingContext);
+    if (problem !== void 0) {
+      refuse2("OPTIONS_INVALID", `${name}.${method}'s bindingContext ${problem}`, "Pass a plain JSON object or a reader function for the direct binding context.");
     }
   }
   if (item2.operationIdField !== void 0) {
@@ -20687,6 +20958,7 @@ var init_handlers = __esm({
   "src/register/handlers.ts"() {
     "use strict";
     init_operation_id();
+    init_plain_json();
     init_errors3();
     init_validate2();
   }
@@ -20856,6 +21128,22 @@ function secretsContainMatch(value, secrets) {
   if (plain15(value)) return Object.entries(value).some(([key, held]) => secretsContainMatch(key, secrets) || secretsContainMatch(held, secrets));
   const text3 = String(value);
   return secrets.some((secret) => secret !== "" && text3.includes(secret));
+}
+function containsWriteOnlyValue(value, privateValues) {
+  if (privateValues.length === 0 || value === null || value === void 0) return false;
+  if (Array.isArray(value)) return value.some((item2) => containsWriteOnlyValue(item2, privateValues));
+  if (plain15(value)) return Object.entries(value).some(([key, held]) => containsWriteOnlyValue(key, privateValues) || containsWriteOnlyValue(held, privateValues));
+  if (typeof value === "string") {
+    return privateValues.some((secret) => {
+      if (typeof secret === "string") return secret.length >= 8 ? value.includes(secret) : value === secret;
+      if (typeof secret === "number" || typeof secret === "boolean") return value === String(secret);
+      return false;
+    });
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
+  }
+  return false;
 }
 function previewFieldsWithoutContractWords(value) {
   if (!plain15(value)) return value;
@@ -21457,24 +21745,34 @@ function directOperationIdFor(environment, entry, prepared, binding) {
   }
   return `direct-op:${digestValue({ host: binding.operationId, key: value })}`;
 }
-function directBindingContextFor(environment, entry, prepared, authorization) {
+async function directBindingContextFor(environment, entry, prepared, authorization) {
   const source2 = entry.handler.bindingContext ?? environment.bindingContext;
   if (source2 === void 0) return void 0;
-  if (typeof source2 !== "function") return source2;
-  try {
-    return source2({
-      method: entry.name,
-      input: prepared.input,
-      account: prepared.account,
-      consumer: authorization.consumer,
-      sessionID: authorization.sessionID,
-      agent: authorization.agent,
-      messageID: authorization.messageID,
-      door: authorization.door
-    });
-  } catch {
-    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} could not read its direct binding context`, "Fix the plugin's binding context reader and retry."));
+  let value;
+  if (typeof source2 === "function") {
+    try {
+      value = await source2({
+        method: entry.name,
+        input: prepared.input,
+        account: prepared.account,
+        consumer: authorization.consumer,
+        sessionID: authorization.sessionID,
+        agent: authorization.agent,
+        messageID: authorization.messageID,
+        door: authorization.door
+      });
+    } catch {
+      throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} could not read its direct binding context`, "Fix the plugin's binding context reader and retry."));
+    }
+  } else {
+    value = source2;
   }
+  if (value === void 0) return void 0;
+  const problem = bindingContextProblem(value);
+  if (problem !== void 0) {
+    throw new RegisterError(refusal("OPTIONS_INVALID", `${environment.name}.${entry.name} bindingContext ${problem}`, "Return a plain JSON object without cycles, undefined values or non-finite numbers."));
+  }
+  return value;
 }
 async function execute(environment, entry, prepared, call, bus, hostPrincipal, authorization, grantClaims, options) {
   if (prepared.executionBinding !== void 0 && prepared.executionBinding.authoritySource !== "plugin-local") {
@@ -21557,7 +21855,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."));
     if (binding.operationId === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."));
-    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization);
+    const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization);
     const begun = environment.execution.beginDirect({
       ...binding,
       operationId: binding.operationId,
@@ -21576,7 +21874,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     const binding = prepared.executionBinding;
     if (binding === void 0) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."));
     const operationId = directOperationIdFor(environment, entry, prepared, binding);
-    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization);
+    const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization);
     const begun = environment.execution.beginDirect({
       ...binding,
       operationId,
@@ -21684,6 +21982,10 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         ...tokenOptions?.signal === void 0 ? {} : { signal: tokenOptions.signal }
       })
     };
+    const privateInputValues = writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input);
+    for (const privateValue of privateInputValues) {
+      if (typeof privateValue === "string") secretStrings.push(privateValue);
+    }
     const rawResult = await runWithMethodAllowance(
       {
         plugin: environment.name,
@@ -21718,6 +22020,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     }
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
+    }
+    if (containsWriteOnlyValue(rawPublic, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);
     const value = entry.item.plans === true && plain15(rawPublic) && plain15(redacted) ? { ...redacted, method: rawPublic["method"], ...rawPublic["trust"] === void 0 ? {} : { trust: rawPublic["trust"] } } : redacted;
@@ -21836,6 +22141,8 @@ var init_invoke = __esm({
     init_cost2();
     init_measurement();
     init_failure();
+    init_plain_json();
+    init_write_only();
     init_shortfall();
     init_errors3();
     init_handlers();
@@ -22388,7 +22695,7 @@ async function rulesOf(context, sessionID) {
   const sessionRules2 = [...info.permissions ?? []];
   return { agent: info.agent, rules: [...agent.data.permissions, ...sessionRules2], sessionRules: sessionRules2 };
 }
-function isPlainObject3(value) {
+function isPlainObject4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function matchSourceForCall(manifest, methodName2, input) {
@@ -22478,8 +22785,8 @@ function isConfiguredLimitValue(value) {
 function missingUserDailyLimitFields(options, account, limit) {
   const fields = limit.fields;
   if (fields === void 0 || fields.length === 0) return [];
-  const accountsOpt = isPlainObject3(options?.["accounts"]) ? options["accounts"] : void 0;
-  const acctOpt = accountsOpt !== void 0 && Object.hasOwn(accountsOpt, account) && isPlainObject3(accountsOpt[account]) ? accountsOpt[account] : void 0;
+  const accountsOpt = isPlainObject4(options?.["accounts"]) ? options["accounts"] : void 0;
+  const acctOpt = accountsOpt !== void 0 && Object.hasOwn(accountsOpt, account) && isPlainObject4(accountsOpt[account]) ? accountsOpt[account] : void 0;
   const missing = [];
   for (const field of fields) {
     if (acctOpt !== void 0 && Object.hasOwn(acctOpt, field)) {
@@ -23649,9 +23956,9 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
   assertPluginName(name);
   assertNoSpoofedPrincipal(name, wiring);
   if (wiring.bindingContext !== void 0 && typeof wiring.bindingContext !== "function") {
-    const held = wiring.bindingContext;
-    if (typeof held !== "object" || held === null || Array.isArray(held)) {
-      throw new Error(`OPTIONS_INVALID: ${name} bindingContext must be a JSON object or a function returning one. Next step: pass a plain JSON object or a reader function for the direct binding context.`);
+    const problem = bindingContextProblem(wiring.bindingContext);
+    if (problem !== void 0) {
+      throw new Error(`OPTIONS_INVALID: ${name} bindingContext ${problem}. Next step: pass a plain JSON object or a reader function for the direct binding context.`);
     }
   }
   const options = context.options ?? {};
@@ -23823,6 +24130,7 @@ var init_register2 = __esm({
     init_telemetry3();
     init_execution();
     init_journal();
+    init_plain_json();
     init_bus();
     init_writer();
     SPOOFED_PRINCIPAL_KEYS = [

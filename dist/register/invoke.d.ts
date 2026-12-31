@@ -100,7 +100,7 @@ export interface DirectBindingContextCall {
  * Canonical JSON binding context for a direct write, either declared once or read per call from the plugin's own
  * display/screen/control state. The contract folds only its digest into the journal and never stores the raw value.
  */
-export type DirectBindingContext = Readonly<Record<string, unknown>> | ((call: DirectBindingContextCall) => Readonly<Record<string, unknown>> | undefined);
+export type DirectBindingContext = Readonly<Record<string, unknown>> | ((call: DirectBindingContextCall) => Readonly<Record<string, unknown>> | undefined | Promise<Readonly<Record<string, unknown>> | undefined>);
 /** The handler table and account set, validated once at setup. */
 export declare function prepare(manifest: Manifest, handlers: HandlerTable, accounts: readonly AccountProfile[], access: AccessRegistration, agents: () => Promise<readonly AgentLike[]>, telemetry: RegisterTelemetry, telemetryWiring: import("./telemetry.js").TelemetryWiring | undefined, options: Readonly<Record<string, unknown>> | undefined, integration: ResourceTokenIntegrationContext | undefined, principal: HostPrincipalSource | undefined, hostTools: HostToolList | undefined, execution: ExecutionJournal, executionPackage: string, hostExecution?: HostExecutionProvider | undefined, authenticateInvocation?: CallEnvironment["authenticateInvocation"], localMachine?: boolean, planSecrets?: Map<string, {
     readonly value: unknown;
