@@ -1529,6 +1529,214 @@ describe("register direct write retry identity", () => {
     })
   })
 
+  test("inactive anyOf variants do not exempt private invariants or declared keys, while the matching fixed variant still works", async () => {
+    await withTempJournal(async (path) => {
+      const inputSchema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+          text: { type: "string", writeOnly: true },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const variantOutput = {
+        type: "object",
+        anyOf: [
+          {
+            type: "object",
+            properties: {
+              kind: { const: "fixed" },
+              message: { type: "string", enum: ["pending"] },
+              pending: { type: "boolean" },
+            },
+            required: ["kind", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: {
+              kind: { const: "free" },
+              message: { type: "string" },
+            },
+            required: ["kind"],
+            additionalProperties: true,
+          },
+        ],
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: inputSchema }
+      })
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({
+          input: inputSchema,
+          output: variantOutput,
+          run: async (input) => {
+            runs += 1
+            if (input["operation_id"] === "op-fixed") return { kind: "fixed", message: "pending", pending: false }
+            if (input["operation_id"] === "op-free-message") return { kind: "free", message: "pending" }
+            return { kind: "free", pending: true }
+          },
+        }),
+        { execution: { journal } },
+      )
+      try {
+        assert.deepEqual(
+          (await h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-fixed", target: "button", text: "pending" }, context())).output,
+          { kind: "fixed", message: "pending", pending: false },
+        )
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-free-message", target: "button", text: "pending" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-free-key", target: "button", text: "pending" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        assert.equal(runs, 3)
+        const db = new DatabaseSync(path)
+        try {
+          const fixed = db.prepare("SELECT state, result_json FROM executions WHERE operation_id = ?").get("op-fixed") as { readonly state: string; readonly result_json: string }
+          assert.equal(fixed.state, "succeeded")
+          for (const op of ["op-free-message", "op-free-key"]) {
+            const row = db.prepare("SELECT state, result_json FROM executions WHERE operation_id = ?").get(op) as { readonly state: string; readonly result_json: string | null }
+            assert.equal(row.state, "uncertain")
+            assert.equal(row.result_json, null, `${op} persisted no leaked result`)
+          }
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+      const reopenedJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let reopenedRuns = 0
+      const reopened = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: reopenedJournal })
+      const reopenedRegistration = await reopened.register(
+        own,
+        baseHandlers({
+          input: inputSchema,
+          output: variantOutput,
+          run: async () => {
+            reopenedRuns += 1
+            return { kind: "free", message: "pending" }
+          },
+        }),
+        { execution: { journal: reopenedJournal } },
+      )
+      try {
+        await assert.rejects(
+          reopened.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-free-message", target: "button", text: "pending" }, context()),
+          /PLAN_USED/,
+        )
+        assert.equal(reopenedRuns, 0)
+        const db = new DatabaseSync(path, { readOnly: true })
+        try {
+          const row = db.prepare("SELECT state, result_json FROM executions WHERE operation_id = ?").get("op-free-message") as { readonly state: string; readonly result_json: string | null }
+          assert.equal(row.state, "uncertain")
+          assert.equal(row.result_json, null)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await reopenedRegistration.dispose()
+        reopenedJournal.close()
+      }
+    })
+  })
+
+  test("a writeOnly object private key is collected and cannot be echoed as an output value or persisted across reopen", async () => {
+    await withTempJournal(async (path) => {
+      const inputSchema = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+          meta: { type: "object", writeOnly: true, additionalProperties: true },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const outputSchema = {
+        type: "object",
+        properties: { ok: { type: "boolean" }, value: { type: "string" } },
+        required: ["ok"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: inputSchema }
+      })
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        own,
+        baseHandlers({
+          input: inputSchema,
+          output: outputSchema,
+          run: async (input) => {
+            runs += 1
+            const meta = input["meta"] as Record<string, unknown>
+            return { ok: true, value: Object.keys(meta)[0] }
+          },
+        }),
+        { execution: { journal } },
+      )
+      try {
+        await assert.rejects(
+          h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-meta", target: "button", meta: { "synth-marker-417": true } }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        assert.equal(runs, 1)
+        const db = new DatabaseSync(path)
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          assert.equal(rows.includes("synth-marker-417"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+      const reopenedJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let reopenedRuns = 0
+      const reopened = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: reopenedJournal })
+      const reopenedRegistration = await reopened.register(
+        own,
+        baseHandlers({
+          input: inputSchema,
+          output: outputSchema,
+          run: async () => ((reopenedRuns += 1), { ok: true, value: "synth-marker-417" }),
+        }),
+        { execution: { journal: reopenedJournal } },
+      )
+      try {
+        await assert.rejects(
+          reopened.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-meta", target: "button", meta: { "synth-marker-417": true } }, context()),
+          /PLAN_USED/,
+        )
+        assert.equal(reopenedRuns, 0)
+        const db = new DatabaseSync(path, { readOnly: true })
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          assert.equal(rows.includes("synth-marker-417"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await reopenedRegistration.dispose()
+        reopenedJournal.close()
+      }
+    })
+  })
+
   test("fresh permission asks still run before a retry replay and a denial stops it", async () => {
     await withTempJournal(async (path) => {
       const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })

@@ -16749,7 +16749,12 @@ function collectLeaves(value, out, seen = /* @__PURE__ */ new Set()) {
   if (seen.has(value)) return;
   seen.add(value);
   if (Array.isArray(value)) for (const item2 of value) collectLeaves(item2, out, seen);
-  else for (const held of Object.values(value)) collectLeaves(held, out, seen);
+  else {
+    for (const [key, held] of Object.entries(value)) {
+      if (key !== "") out.add(key);
+      collectLeaves(held, out, seen);
+    }
+  }
 }
 function writeOnlyInputValues(value, schema) {
   if (!isRecord2(schema) || !marksWriteOnly(schema, /* @__PURE__ */ new Set())) return [];
@@ -16830,7 +16835,99 @@ function stringContainsPrivate(value, privateValues) {
 function scalarMatchesPrivate(value, privateValues) {
   return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
 }
-function schemaNodesFor(root, schema, refs = /* @__PURE__ */ new Set()) {
+function typeMatches(type, value) {
+  const allowed = Array.isArray(type) ? type : [type];
+  return allowed.some((entry) => {
+    if (entry === "null") return value === null;
+    if (entry === "array") return Array.isArray(value);
+    if (entry === "object") return isRecord2(value);
+    if (entry === "integer") return typeof value === "number" && Number.isInteger(value);
+    if (entry === "number") return typeof value === "number" && Number.isFinite(value);
+    return typeof value === entry;
+  });
+}
+function branchState(root, schema, value, active = /* @__PURE__ */ new Set()) {
+  if (!isRecord2(schema)) return "unknown";
+  let state = "yes";
+  const merge2 = (next) => {
+    if (next === "no") state = "no";
+    else if (next === "unknown" && state !== "no") state = "unknown";
+  };
+  if (typeof schema["$ref"] === "string") {
+    if (active.has(schema["$ref"])) return "unknown";
+    const target = resolveRef4(root, schema["$ref"]);
+    if (target === void 0) return "unknown";
+    const next = new Set(active);
+    next.add(schema["$ref"]);
+    merge2(branchState(root, target, value, next));
+  }
+  if (schema["type"] !== void 0 && !typeMatches(schema["type"], value)) return "no";
+  if (schema["const"] !== void 0 && !Object.is(schema["const"], value)) return "no";
+  if (Array.isArray(schema["enum"]) && !schema["enum"].some((item2) => Object.is(item2, value))) return "no";
+  for (const key of ["allOf"]) {
+    const branches = schema[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) merge2(branchState(root, branch, value, new Set(active)));
+  }
+  for (const key of ["anyOf", "oneOf"]) {
+    const branches = schema[key];
+    if (!Array.isArray(branches)) continue;
+    const states = branches.map((branch) => branchState(root, branch, value, new Set(active)));
+    if (states.includes("no") && states.every((entry) => entry === "no")) return "no";
+    if (key === "anyOf") {
+      if (states.includes("yes")) {
+      } else if (states.includes("unknown")) merge2("unknown");
+      else return "no";
+    } else {
+      const yes = states.filter((entry) => entry === "yes").length;
+      const unknown2 = states.includes("unknown");
+      if (yes === 1 && !unknown2) {
+      } else if (yes > 1) return "no";
+      else merge2("unknown");
+    }
+  }
+  if (isRecord2(value)) {
+    if (Array.isArray(schema["required"])) {
+      for (const key of schema["required"]) if (typeof key === "string" && !Object.hasOwn(value, key)) return "no";
+    }
+    const minProperties = schema["minProperties"];
+    if (typeof minProperties === "number" && Object.keys(value).length < minProperties) return "no";
+    const maxProperties = schema["maxProperties"];
+    if (typeof maxProperties === "number" && Object.keys(value).length > maxProperties) return "no";
+    const properties = isRecord2(schema["properties"]) ? schema["properties"] : {};
+    const patterns = isRecord2(schema["patternProperties"]) ? schema["patternProperties"] : {};
+    const matchedPatternKeys = /* @__PURE__ */ new Map();
+    for (const [pattern, patternSchema] of Object.entries(patterns)) {
+      if (!isRecord2(patternSchema)) continue;
+      for (const key of Object.keys(value)) {
+        try {
+          if (new RegExp(pattern, "u").test(key)) {
+            const list2 = matchedPatternKeys.get(key) ?? [];
+            list2.push(patternSchema);
+            matchedPatternKeys.set(key, list2);
+          }
+        } catch {
+        }
+      }
+    }
+    for (const [key, held] of Object.entries(value)) {
+      if (isRecord2(properties) && Object.hasOwn(properties, key)) merge2(branchState(root, properties[key], held, new Set(active)));
+      for (const patternSchema of matchedPatternKeys.get(key) ?? []) merge2(branchState(root, patternSchema, held, new Set(active)));
+      const covered = Object.hasOwn(properties, key) || matchedPatternKeys.has(key);
+      if (!covered) {
+        const additional = schema["additionalProperties"];
+        if (additional === false) return "no";
+        if (isRecord2(additional)) merge2(branchState(root, additional, held, new Set(active)));
+      }
+    }
+  }
+  for (const key of Object.keys(schema)) {
+    if (KNOWN_BRANCH_KEYS.has(key) || ANNOTATION_KEYS.has(key)) continue;
+    merge2("unknown");
+  }
+  return state;
+}
+function selectNodesForValue(root, schema, value, refs = /* @__PURE__ */ new Set()) {
   if (!isRecord2(schema)) return [];
   const out = [];
   const visit = (node2, active) => {
@@ -16843,14 +16940,21 @@ function schemaNodesFor(root, schema, refs = /* @__PURE__ */ new Set()) {
         visit(target, next);
       }
     }
-    for (const key of ["allOf", "anyOf", "oneOf"]) {
+    const allOf = node2["allOf"];
+    if (Array.isArray(allOf)) {
+      for (const branch of allOf) if (isRecord2(branch)) visit(branch, new Set(active));
+    }
+    for (const key of ["anyOf", "oneOf"]) {
       const branches = node2[key];
       if (!Array.isArray(branches)) continue;
-      for (const branch of branches) if (isRecord2(branch)) visit(branch, new Set(active));
+      const records = branches.filter(isRecord2);
+      const possible = records.filter((branch) => branchState(root, branch, value) !== "no");
+      if (possible.length === 1) visit(possible[0], new Set(active));
     }
-    for (const key of ["if", "then", "else"]) {
-      const branch = node2[key];
-      if (isRecord2(branch)) visit(branch, new Set(active));
+    if (isRecord2(node2["if"])) {
+      const condition = branchState(root, node2["if"], value);
+      if (condition === "yes" && isRecord2(node2["then"])) visit(node2["then"], new Set(active));
+      else if (condition === "no" && isRecord2(node2["else"])) visit(node2["else"], new Set(active));
     }
   };
   visit(schema, refs);
@@ -16863,16 +16967,16 @@ function schemaConstrainsScalar(nodes, value) {
   }
   return false;
 }
-function childSchemaNodes(root, nodes, key) {
+function childSchemaNodes(root, nodes, key, value) {
   const child = [];
   for (const node2 of nodes) {
     const properties = node2["properties"];
-    if (isRecord2(properties) && Object.hasOwn(properties, key)) child.push(...schemaNodesFor(root, properties[key]));
+    if (isRecord2(properties) && Object.hasOwn(properties, key)) child.push(...selectNodesForValue(root, properties[key], value));
     const patterns = node2["patternProperties"];
     if (isRecord2(patterns)) {
       for (const [pattern, schema] of Object.entries(patterns)) {
         try {
-          if (new RegExp(pattern, "u").test(key)) child.push(...schemaNodesFor(root, schema));
+          if (new RegExp(pattern, "u").test(key)) child.push(...selectNodesForValue(root, schema, value));
         } catch {
         }
       }
@@ -16881,24 +16985,24 @@ function childSchemaNodes(root, nodes, key) {
   if (child.length === 0) {
     for (const node2 of nodes) {
       const additional = node2["additionalProperties"];
-      if (isRecord2(additional)) child.push(...schemaNodesFor(root, additional));
+      if (isRecord2(additional)) child.push(...selectNodesForValue(root, additional, value));
     }
   }
   return child;
 }
-function arrayItemSchemaNodes(root, nodes, index) {
+function arrayItemSchemaNodes(root, nodes, index, value) {
   const child = [];
   for (const node2 of nodes) {
     const prefix = Array.isArray(node2["prefixItems"]) ? node2["prefixItems"] : [];
-    if (isRecord2(prefix[index])) child.push(...schemaNodesFor(root, prefix[index]));
+    if (isRecord2(prefix[index])) child.push(...selectNodesForValue(root, prefix[index], value));
     const items = node2["items"];
     if (Array.isArray(items)) {
       const tuple2 = index < items.length ? items[index] : node2["additionalItems"];
-      if (isRecord2(tuple2)) child.push(...schemaNodesFor(root, tuple2));
+      if (isRecord2(tuple2)) child.push(...selectNodesForValue(root, tuple2, value));
     } else if (isRecord2(items)) {
-      child.push(...schemaNodesFor(root, items));
+      child.push(...selectNodesForValue(root, items, value));
     }
-    if (isRecord2(node2["contains"])) child.push(...schemaNodesFor(root, node2["contains"]));
+    if (isRecord2(node2["contains"])) child.push(...selectNodesForValue(root, node2["contains"], value));
   }
   return child;
 }
@@ -16910,7 +17014,7 @@ function declaredKeys(nodes) {
   }
   return keys;
 }
-function privateEchoAt(root, value, schema, privateValues, nodes = schemaNodesFor(root, schema)) {
+function privateEchoAt(root, value, schema, privateValues, nodes = selectNodesForValue(root, schema, value)) {
   if (privateValues.length === 0 || value === null || value === void 0) return false;
   if (typeof value === "string") {
     if (schemaConstrainsScalar(nodes, value)) return false;
@@ -16921,13 +17025,13 @@ function privateEchoAt(root, value, schema, privateValues, nodes = schemaNodesFo
     return scalarMatchesPrivate(value, privateValues);
   }
   if (Array.isArray(value)) {
-    return value.some((item2, index) => privateEchoAt(root, item2, void 0, privateValues, arrayItemSchemaNodes(root, nodes, index)));
+    return value.some((item2, index) => privateEchoAt(root, item2, void 0, privateValues, arrayItemSchemaNodes(root, nodes, index, item2)));
   }
   if (!isRecord2(value)) return false;
   const declared = declaredKeys(nodes);
   for (const [key, held] of Object.entries(value)) {
     if (!declared.has(key) && stringContainsPrivate(key, privateValues)) return true;
-    if (privateEchoAt(root, held, void 0, privateValues, childSchemaNodes(root, nodes, key))) return true;
+    if (privateEchoAt(root, held, void 0, privateValues, childSchemaNodes(root, nodes, key, held))) return true;
   }
   return false;
 }
@@ -16936,11 +17040,27 @@ function privateEchoInOutput(value, schema, privateValues) {
   const root = isRecord2(schema) ? schema : {};
   return privateEchoAt(root, value, schema, privateValues);
 }
-var WRITE_ONLY_MARKER_PREFIX;
+var WRITE_ONLY_MARKER_PREFIX, ANNOTATION_KEYS, KNOWN_BRANCH_KEYS;
 var init_write_only = __esm({
   "src/internal/execution/write-only.ts"() {
     "use strict";
     WRITE_ONLY_MARKER_PREFIX = "[writeOnly:hmac:";
+    ANNOTATION_KEYS = /* @__PURE__ */ new Set(["$schema", "$id", "$comment", "title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly", "$defs", "definitions"]);
+    KNOWN_BRANCH_KEYS = /* @__PURE__ */ new Set([
+      "$ref",
+      "type",
+      "const",
+      "enum",
+      "allOf",
+      "anyOf",
+      "oneOf",
+      "properties",
+      "required",
+      "additionalProperties",
+      "patternProperties",
+      "minProperties",
+      "maxProperties"
+    ]);
   }
 });
 

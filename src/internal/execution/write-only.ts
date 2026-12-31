@@ -72,7 +72,12 @@ function collectLeaves(value: unknown, out: Set<unknown>, seen = new Set<object>
   if (seen.has(value)) return
   seen.add(value)
   if (Array.isArray(value)) for (const item of value) collectLeaves(item, out, seen)
-  else for (const held of Object.values(value as Record<string, unknown>)) collectLeaves(held, out, seen)
+  else {
+    for (const [key, held] of Object.entries(value as Record<string, unknown>)) {
+      if (key !== "") out.add(key)
+      collectLeaves(held, out, seen)
+    }
+  }
 }
 
 /**
@@ -162,7 +167,123 @@ function scalarMatchesPrivate(value: unknown, privateValues: readonly unknown[])
   return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value))
 }
 
-function schemaNodesFor(root: Record<string, unknown>, schema: unknown, refs = new Set<string>()): Record<string, unknown>[] {
+const ANNOTATION_KEYS = new Set(["$schema", "$id", "$comment", "title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly", "$defs", "definitions"])
+const KNOWN_BRANCH_KEYS = new Set([
+  "$ref",
+  "type",
+  "const",
+  "enum",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "properties",
+  "required",
+  "additionalProperties",
+  "patternProperties",
+  "minProperties",
+  "maxProperties",
+])
+
+function typeMatches(type: unknown, value: unknown): boolean {
+  const allowed = Array.isArray(type) ? type : [type]
+  return allowed.some((entry) => {
+    if (entry === "null") return value === null
+    if (entry === "array") return Array.isArray(value)
+    if (entry === "object") return isRecord(value)
+    if (entry === "integer") return typeof value === "number" && Number.isInteger(value)
+    if (entry === "number") return typeof value === "number" && Number.isFinite(value)
+    return typeof value === entry
+  })
+}
+
+type BranchState = "no" | "yes" | "unknown"
+
+function branchState(root: Record<string, unknown>, schema: unknown, value: unknown, active = new Set<string>()): BranchState {
+  if (!isRecord(schema)) return "unknown"
+  let state: BranchState = "yes"
+  const merge = (next: BranchState): void => {
+    if (next === "no") state = "no"
+    else if (next === "unknown" && state !== "no") state = "unknown"
+  }
+  if (typeof schema["$ref"] === "string") {
+    if (active.has(schema["$ref"])) return "unknown"
+    const target = resolveRef(root, schema["$ref"])
+    if (target === undefined) return "unknown"
+    const next = new Set(active)
+    next.add(schema["$ref"])
+    merge(branchState(root, target, value, next))
+  }
+  if (schema["type"] !== undefined && !typeMatches(schema["type"], value)) return "no"
+  if (schema["const"] !== undefined && !Object.is(schema["const"], value)) return "no"
+  if (Array.isArray(schema["enum"]) && !schema["enum"].some((item) => Object.is(item, value))) return "no"
+  for (const key of ["allOf"] as const) {
+    const branches = schema[key]
+    if (!Array.isArray(branches)) continue
+    for (const branch of branches) merge(branchState(root, branch, value, new Set(active)))
+  }
+  for (const key of ["anyOf", "oneOf"] as const) {
+    const branches = schema[key]
+    if (!Array.isArray(branches)) continue
+    const states = branches.map((branch) => branchState(root, branch, value, new Set(active)))
+    if (states.includes("no") && states.every((entry) => entry === "no")) return "no"
+    if (key === "anyOf") {
+      if (states.includes("yes")) {
+        // At least one fully evaluated branch matched.
+      } else if (states.includes("unknown")) merge("unknown")
+      else return "no"
+    } else {
+      const yes = states.filter((entry) => entry === "yes").length
+      const unknown = states.includes("unknown")
+      if (yes === 1 && !unknown) {
+        // Exactly one fully evaluated branch matched.
+      } else if (yes > 1) return "no"
+      else merge("unknown")
+    }
+  }
+  if (isRecord(value)) {
+    if (Array.isArray(schema["required"])) {
+      for (const key of schema["required"]) if (typeof key === "string" && !Object.hasOwn(value, key)) return "no"
+    }
+    const minProperties = schema["minProperties"]
+    if (typeof minProperties === "number" && Object.keys(value).length < minProperties) return "no"
+    const maxProperties = schema["maxProperties"]
+    if (typeof maxProperties === "number" && Object.keys(value).length > maxProperties) return "no"
+    const properties = isRecord(schema["properties"]) ? schema["properties"] : {}
+    const patterns = isRecord(schema["patternProperties"]) ? schema["patternProperties"] : {}
+    const matchedPatternKeys = new Map<string, Record<string, unknown>[]>()
+    for (const [pattern, patternSchema] of Object.entries(patterns)) {
+      if (!isRecord(patternSchema)) continue
+      for (const key of Object.keys(value)) {
+        try {
+          if (new RegExp(pattern, "u").test(key)) {
+            const list = matchedPatternKeys.get(key) ?? []
+            list.push(patternSchema)
+            matchedPatternKeys.set(key, list)
+          }
+        } catch {
+          // Invalid patterns cannot match a key.
+        }
+      }
+    }
+    for (const [key, held] of Object.entries(value)) {
+      if (isRecord(properties) && Object.hasOwn(properties, key)) merge(branchState(root, properties[key], held, new Set(active)))
+      for (const patternSchema of matchedPatternKeys.get(key) ?? []) merge(branchState(root, patternSchema, held, new Set(active)))
+      const covered = Object.hasOwn(properties, key) || matchedPatternKeys.has(key)
+      if (!covered) {
+        const additional = schema["additionalProperties"]
+        if (additional === false) return "no"
+        if (isRecord(additional)) merge(branchState(root, additional, held, new Set(active)))
+      }
+    }
+  }
+  for (const key of Object.keys(schema)) {
+    if (KNOWN_BRANCH_KEYS.has(key) || ANNOTATION_KEYS.has(key)) continue
+    merge("unknown")
+  }
+  return state
+}
+
+function selectNodesForValue(root: Record<string, unknown>, schema: unknown, value: unknown, refs = new Set<string>()): Record<string, unknown>[] {
   if (!isRecord(schema)) return []
   const out: Record<string, unknown>[] = []
   const visit = (node: Record<string, unknown>, active: Set<string>): void => {
@@ -175,14 +296,21 @@ function schemaNodesFor(root: Record<string, unknown>, schema: unknown, refs = n
         visit(target, next)
       }
     }
-    for (const key of ["allOf", "anyOf", "oneOf"] as const) {
+    const allOf = node["allOf"]
+    if (Array.isArray(allOf)) for (const branch of allOf) if (isRecord(branch)) visit(branch, new Set(active))
+    for (const key of ["anyOf", "oneOf"] as const) {
       const branches = node[key]
       if (!Array.isArray(branches)) continue
-      for (const branch of branches) if (isRecord(branch)) visit(branch, new Set(active))
+      const records = branches.filter(isRecord)
+      const possible = records.filter((branch) => branchState(root, branch, value) !== "no")
+      // Only one non-contradicted branch is applicable; ambiguous branches are handled conservatively by
+      // keeping only constraints outside the alternatives.
+      if (possible.length === 1) visit(possible[0] as Record<string, unknown>, new Set(active))
     }
-    for (const key of ["if", "then", "else"] as const) {
-      const branch = node[key]
-      if (isRecord(branch)) visit(branch, new Set(active))
+    if (isRecord(node["if"])) {
+      const condition = branchState(root, node["if"], value)
+      if (condition === "yes" && isRecord(node["then"])) visit(node["then"], new Set(active))
+      else if (condition === "no" && isRecord(node["else"])) visit(node["else"], new Set(active))
     }
   }
   visit(schema, refs)
@@ -197,16 +325,16 @@ function schemaConstrainsScalar(nodes: readonly Record<string, unknown>[], value
   return false
 }
 
-function childSchemaNodes(root: Record<string, unknown>, nodes: readonly Record<string, unknown>[], key: string): Record<string, unknown>[] {
+function childSchemaNodes(root: Record<string, unknown>, nodes: readonly Record<string, unknown>[], key: string, value: unknown): Record<string, unknown>[] {
   const child: Record<string, unknown>[] = []
   for (const node of nodes) {
     const properties = node["properties"]
-    if (isRecord(properties) && Object.hasOwn(properties, key)) child.push(...schemaNodesFor(root, properties[key]))
+    if (isRecord(properties) && Object.hasOwn(properties, key)) child.push(...selectNodesForValue(root, properties[key], value))
     const patterns = node["patternProperties"]
     if (isRecord(patterns)) {
       for (const [pattern, schema] of Object.entries(patterns)) {
         try {
-          if (new RegExp(pattern, "u").test(key)) child.push(...schemaNodesFor(root, schema))
+          if (new RegExp(pattern, "u").test(key)) child.push(...selectNodesForValue(root, schema, value))
         } catch {
           // Invalid patterns cannot match a key.
         }
@@ -216,25 +344,25 @@ function childSchemaNodes(root: Record<string, unknown>, nodes: readonly Record<
   if (child.length === 0) {
     for (const node of nodes) {
       const additional = node["additionalProperties"]
-      if (isRecord(additional)) child.push(...schemaNodesFor(root, additional))
+      if (isRecord(additional)) child.push(...selectNodesForValue(root, additional, value))
     }
   }
   return child
 }
 
-function arrayItemSchemaNodes(root: Record<string, unknown>, nodes: readonly Record<string, unknown>[], index: number): Record<string, unknown>[] {
+function arrayItemSchemaNodes(root: Record<string, unknown>, nodes: readonly Record<string, unknown>[], index: number, value: unknown): Record<string, unknown>[] {
   const child: Record<string, unknown>[] = []
   for (const node of nodes) {
     const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : []
-    if (isRecord(prefix[index])) child.push(...schemaNodesFor(root, prefix[index]))
+    if (isRecord(prefix[index])) child.push(...selectNodesForValue(root, prefix[index], value))
     const items = node["items"]
     if (Array.isArray(items)) {
       const tuple = index < items.length ? items[index] : node["additionalItems"]
-      if (isRecord(tuple)) child.push(...schemaNodesFor(root, tuple))
+      if (isRecord(tuple)) child.push(...selectNodesForValue(root, tuple, value))
     } else if (isRecord(items)) {
-      child.push(...schemaNodesFor(root, items))
+      child.push(...selectNodesForValue(root, items, value))
     }
-    if (isRecord(node["contains"])) child.push(...schemaNodesFor(root, node["contains"]))
+    if (isRecord(node["contains"])) child.push(...selectNodesForValue(root, node["contains"], value))
   }
   return child
 }
@@ -248,7 +376,7 @@ function declaredKeys(nodes: readonly Record<string, unknown>[]): Set<string> {
   return keys
 }
 
-function privateEchoAt(root: Record<string, unknown>, value: unknown, schema: unknown, privateValues: readonly unknown[], nodes = schemaNodesFor(root, schema)): boolean {
+function privateEchoAt(root: Record<string, unknown>, value: unknown, schema: unknown, privateValues: readonly unknown[], nodes = selectNodesForValue(root, schema, value)): boolean {
   if (privateValues.length === 0 || value === null || value === undefined) return false
   if (typeof value === "string") {
     if (schemaConstrainsScalar(nodes, value)) return false
@@ -259,13 +387,13 @@ function privateEchoAt(root: Record<string, unknown>, value: unknown, schema: un
     return scalarMatchesPrivate(value, privateValues)
   }
   if (Array.isArray(value)) {
-    return value.some((item, index) => privateEchoAt(root, item, undefined, privateValues, arrayItemSchemaNodes(root, nodes, index)))
+    return value.some((item, index) => privateEchoAt(root, item, undefined, privateValues, arrayItemSchemaNodes(root, nodes, index, item)))
   }
   if (!isRecord(value)) return false
   const declared = declaredKeys(nodes)
   for (const [key, held] of Object.entries(value)) {
     if (!declared.has(key) && stringContainsPrivate(key, privateValues)) return true
-    if (privateEchoAt(root, held, undefined, privateValues, childSchemaNodes(root, nodes, key))) return true
+    if (privateEchoAt(root, held, undefined, privateValues, childSchemaNodes(root, nodes, key, held))) return true
   }
   return false
 }
