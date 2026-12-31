@@ -1303,6 +1303,167 @@ describe("register direct write retry identity", () => {
     })
   })
 
+  test("a generic typed-write fixture accepts schema-constrained invariants and declared keys while rejecting free-form strings and computed keys", async () => {
+    const typeInput = {
+      type: "object",
+      properties: {
+        operation_id: { type: "string", minLength: 1, maxLength: 200 },
+        text: { title: "Text to type", type: "string", minLength: 1, maxLength: 10_000, writeOnly: true },
+        delayMs: { type: "integer", minimum: 0, maximum: 250 },
+        sensitive: { type: "boolean" },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    } as const
+    const typeResult = {
+      type: "object",
+      properties: {
+        typed: { type: "boolean" },
+        redacted: { type: "boolean" },
+        characterCount: { type: "integer", minimum: 0 },
+      },
+      required: ["redacted"],
+      additionalProperties: false,
+    } as const
+    const typeOutput = {
+      type: "object",
+      properties: {
+        output: typeResult,
+        trust: { type: "string", enum: ["untrusted"] },
+      },
+      required: ["output", "trust"],
+      additionalProperties: false,
+    } as const
+    const freeFormOutput = {
+      type: "object",
+      properties: {
+        ok: { type: "boolean" },
+        note: { type: "string" },
+        node: { type: "object", additionalProperties: true },
+      },
+      required: ["ok"],
+      additionalProperties: true,
+    } as const
+    const own = value((m) => {
+      m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: typeInput }
+      m.methods.direct_note = { class: "write", accounts: "none", operationIdField: "operation_id", input: typeInput }
+    })
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let typeRuns = 0
+      let noteRuns = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const handlers = {
+        ...baseHandlers({
+          input: typeInput,
+          output: typeOutput,
+          run: async (input) => {
+            typeRuns += 1
+            const text = String(input["text"])
+            return {
+              output: { typed: true, redacted: false, characterCount: [...text].length },
+              trust: "untrusted",
+            }
+          },
+        }),
+      }
+      delete (handlers as Record<string, unknown>)["direct_write"]
+      handlers.direct_write = handler({
+        description: "Direct write.",
+        input: typeInput,
+        output: typeOutput,
+        run: async (input) => {
+          typeRuns += 1
+          const text = String(input["text"])
+          return {
+            output: { typed: true, redacted: false, characterCount: [...text].length },
+            trust: "untrusted",
+          }
+        },
+      })
+      ;(handlers as Record<string, unknown>)["direct_note"] = handler({
+        description: "Direct note.",
+        input: typeInput,
+        output: freeFormOutput,
+        run: async (input) => {
+          noteRuns += 1
+          const text = String(input["text"])
+          const operation = input["operation_id"]
+          if (operation === "op-dynamic") return { ok: true, [`copy-${text}`]: true }
+          if (operation === "op-dynamic-nested") return { ok: true, node: { [`copy-${text}`]: true } }
+          if (operation === "op-freeform") return { ok: true, note: `before-${text}-after` }
+          return { ok: true }
+        },
+      })
+      const registration = await h.register(own, handlers, { execution: { journal } })
+      try {
+        const typed = await h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-type-e", text: "e" }, context())
+        assert.deepEqual(typed.output, { output: { typed: true, redacted: false, characterCount: 1 }, trust: "untrusted" })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-type-e", text: "e" }, context())).output, typed.output)
+        assert.equal(typeRuns, 1)
+
+        assert.deepEqual((await h.tools.get("demo_direct_note")!.tool.execute({ operation_id: "op-ok", text: "ok" }, context())).output, { ok: true })
+        assert.equal(noteRuns, 1)
+
+        await assert.rejects(
+          h.tools.get("demo_direct_note")!.tool.execute({ operation_id: "op-dynamic", text: "z7q" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        await assert.rejects(
+          h.tools.get("demo_direct_note")!.tool.execute({ operation_id: "op-dynamic-nested", text: "m4p" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        await assert.rejects(
+          h.tools.get("demo_direct_note")!.tool.execute({ operation_id: "op-freeform", text: "e" }, context()),
+          /SCHEMA_VIOLATION/,
+        )
+        assert.equal(noteRuns, 4)
+        const db = new DatabaseSync(path)
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          for (const secret of ["copy-z7q", "copy-m4p", "before-e-after"]) assert.equal(rows.includes(secret), false)
+          const typedRow = db.prepare("SELECT state, result_json FROM executions WHERE operation_id = ?").get("op-type-e") as { readonly state: string; readonly result_json: string }
+          assert.equal(typedRow.state, "succeeded")
+          assert.equal(typedRow.result_json, JSON.stringify({ output: { typed: true, redacted: false, characterCount: 1 }, trust: "untrusted" }))
+          const okRow = db.prepare("SELECT state, result_json FROM executions WHERE operation_id = ?").get("op-ok") as { readonly state: string; readonly result_json: string }
+          assert.equal(okRow.state, "succeeded")
+          assert.equal(okRow.result_json, '{"ok":true}')
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+      const reopenedJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let reopenedRuns = 0
+      const reopened = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: reopenedJournal })
+      const reopenedHandlers = { ...handlers }
+      reopenedHandlers.direct_write = handler({
+        description: "Direct write.",
+        input: typeInput,
+        output: typeOutput,
+        run: async () => ((reopenedRuns += 1), { output: { typed: true, redacted: false, characterCount: 1 }, trust: "untrusted" }),
+      })
+      const reopenedRegistration = await reopened.register(own, reopenedHandlers, { execution: { journal: reopenedJournal } })
+      try {
+        await assert.rejects(reopened.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-type-e", text: "e" }, context()), /PLAN_USED/)
+        await assert.rejects(reopened.tools.get("demo_direct_note")!.tool.execute({ operation_id: "op-dynamic", text: "z7q" }, context()), /PLAN_USED/)
+        assert.equal(reopenedRuns, 0)
+        const db = new DatabaseSync(path, { readOnly: true })
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          for (const secret of ["copy-z7q", "copy-m4p", "before-e-after"]) assert.equal(rows.includes(secret), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await reopenedRegistration.dispose()
+        reopenedJournal.close()
+      }
+    })
+  })
+
   test("fresh permission asks still run before a retry replay and a denial stops it", async () => {
     await withTempJournal(async (path) => {
       const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })

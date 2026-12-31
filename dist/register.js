@@ -20,13 +20,14 @@ import {
   openExecutionJournal,
   openUnavailableExecutionJournal,
   permissionRefusal,
+  privateEchoInOutput,
   reasonOf,
   refusal,
   refusalOf,
   refuse,
   withFrictionNudge,
   writeOnlyInputValues
-} from "./chunks/chunk-2RFNKF3B.js";
+} from "./chunks/chunk-42MGF5GM.js";
 import {
   parseHostCostCeiling,
   spendCostSummary
@@ -1984,7 +1985,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
     }
-    if (entry.item.operationIdField !== void 0 && containsWriteOnlyValue(rawPublic, privateInputValues)) {
+    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);

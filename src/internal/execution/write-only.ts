@@ -149,3 +149,137 @@ export function writeOnlyInputValues(value: unknown, schema: unknown): unknown[]
   walk(value, root, new Set())
   return [...out]
 }
+
+function stringContainsPrivate(value: string, privateValues: readonly unknown[]): boolean {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret)
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret))
+    return false
+  })
+}
+
+function scalarMatchesPrivate(value: unknown, privateValues: readonly unknown[]): boolean {
+  return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value))
+}
+
+function schemaNodesFor(root: Record<string, unknown>, schema: unknown, refs = new Set<string>()): Record<string, unknown>[] {
+  if (!isRecord(schema)) return []
+  const out: Record<string, unknown>[] = []
+  const visit = (node: Record<string, unknown>, active: Set<string>): void => {
+    out.push(node)
+    if (typeof node["$ref"] === "string" && !active.has(node["$ref"])) {
+      const target = resolveRef(root, node["$ref"])
+      if (target !== undefined) {
+        const next = new Set(active)
+        next.add(node["$ref"])
+        visit(target, next)
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"] as const) {
+      const branches = node[key]
+      if (!Array.isArray(branches)) continue
+      for (const branch of branches) if (isRecord(branch)) visit(branch, new Set(active))
+    }
+    for (const key of ["if", "then", "else"] as const) {
+      const branch = node[key]
+      if (isRecord(branch)) visit(branch, new Set(active))
+    }
+  }
+  visit(schema, refs)
+  return out
+}
+
+function schemaConstrainsScalar(nodes: readonly Record<string, unknown>[], value: unknown): boolean {
+  for (const node of nodes) {
+    if (node["const"] !== undefined && Object.is(node["const"], value)) return true
+    if (Array.isArray(node["enum"]) && node["enum"].some((item) => Object.is(item, value))) return true
+    const type = node["type"]
+    if (typeof value === "boolean" && (type === "boolean" || (Array.isArray(type) && type.includes("boolean")))) return true
+    if (typeof value === "number" && (type === "number" || type === "integer" || (Array.isArray(type) && (type.includes("number") || type.includes("integer"))))) return true
+  }
+  return false
+}
+
+function childSchemaNodes(root: Record<string, unknown>, nodes: readonly Record<string, unknown>[], key: string): Record<string, unknown>[] {
+  const child: Record<string, unknown>[] = []
+  for (const node of nodes) {
+    const properties = node["properties"]
+    if (isRecord(properties) && Object.hasOwn(properties, key)) child.push(...schemaNodesFor(root, properties[key]))
+    const patterns = node["patternProperties"]
+    if (isRecord(patterns)) {
+      for (const [pattern, schema] of Object.entries(patterns)) {
+        try {
+          if (new RegExp(pattern, "u").test(key)) child.push(...schemaNodesFor(root, schema))
+        } catch {
+          // Invalid patterns cannot match a key.
+        }
+      }
+    }
+  }
+  if (child.length === 0) {
+    for (const node of nodes) {
+      const additional = node["additionalProperties"]
+      if (isRecord(additional)) child.push(...schemaNodesFor(root, additional))
+    }
+  }
+  return child
+}
+
+function arrayItemSchemaNodes(root: Record<string, unknown>, nodes: readonly Record<string, unknown>[], index: number): Record<string, unknown>[] {
+  const child: Record<string, unknown>[] = []
+  for (const node of nodes) {
+    const prefix = Array.isArray(node["prefixItems"]) ? node["prefixItems"] : []
+    if (isRecord(prefix[index])) child.push(...schemaNodesFor(root, prefix[index]))
+    const items = node["items"]
+    if (Array.isArray(items)) {
+      const tuple = index < items.length ? items[index] : node["additionalItems"]
+      if (isRecord(tuple)) child.push(...schemaNodesFor(root, tuple))
+    } else if (isRecord(items)) {
+      child.push(...schemaNodesFor(root, items))
+    }
+    if (isRecord(node["contains"])) child.push(...schemaNodesFor(root, node["contains"]))
+  }
+  return child
+}
+
+function declaredKeys(nodes: readonly Record<string, unknown>[]): Set<string> {
+  const keys = new Set<string>()
+  for (const node of nodes) {
+    const properties = node["properties"]
+    if (isRecord(properties)) for (const key of Object.keys(properties)) keys.add(key)
+  }
+  return keys
+}
+
+function privateEchoAt(root: Record<string, unknown>, value: unknown, schema: unknown, privateValues: readonly unknown[], nodes = schemaNodesFor(root, schema)): boolean {
+  if (privateValues.length === 0 || value === null || value === undefined) return false
+  if (typeof value === "string") {
+    if (schemaConstrainsScalar(nodes, value)) return false
+    return stringContainsPrivate(value, privateValues)
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    if (nodes.length > 0 && schemaConstrainsScalar(nodes, value)) return false
+    return scalarMatchesPrivate(value, privateValues)
+  }
+  if (Array.isArray(value)) {
+    return value.some((item, index) => privateEchoAt(root, item, undefined, privateValues, arrayItemSchemaNodes(root, nodes, index)))
+  }
+  if (!isRecord(value)) return false
+  const declared = declaredKeys(nodes)
+  for (const [key, held] of Object.entries(value)) {
+    if (!declared.has(key) && stringContainsPrivate(key, privateValues)) return true
+    if (privateEchoAt(root, held, undefined, privateValues, childSchemaNodes(root, nodes, key))) return true
+  }
+  return false
+}
+
+/**
+ * Whether a handler output leaks a private input value through an untrusted free-form string or computed key. Structural
+ * keys declared by the output schema and scalar values constrained by the schema (enum, const or declared primitive
+ * type) are not treated as echoes; nested objects and arrays are followed structurally.
+ */
+export function privateEchoInOutput(value: unknown, schema: unknown, privateValues: readonly unknown[]): boolean {
+  if (privateValues.length === 0) return false
+  const root = isRecord(schema) ? schema : {}
+  return privateEchoAt(root, value, schema, privateValues)
+}

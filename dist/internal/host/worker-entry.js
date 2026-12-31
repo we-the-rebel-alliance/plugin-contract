@@ -16820,6 +16820,125 @@ function writeOnlyInputValues(value, schema) {
   walk(value, root, /* @__PURE__ */ new Set());
   return [...out];
 }
+function stringContainsPrivate(value, privateValues) {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret);
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret));
+    return false;
+  });
+}
+function scalarMatchesPrivate(value, privateValues) {
+  return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value));
+}
+function schemaNodesFor(root, schema, refs = /* @__PURE__ */ new Set()) {
+  if (!isRecord2(schema)) return [];
+  const out = [];
+  const visit = (node2, active) => {
+    out.push(node2);
+    if (typeof node2["$ref"] === "string" && !active.has(node2["$ref"])) {
+      const target = resolveRef4(root, node2["$ref"]);
+      if (target !== void 0) {
+        const next = new Set(active);
+        next.add(node2["$ref"]);
+        visit(target, next);
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = node2[key];
+      if (!Array.isArray(branches)) continue;
+      for (const branch of branches) if (isRecord2(branch)) visit(branch, new Set(active));
+    }
+    for (const key of ["if", "then", "else"]) {
+      const branch = node2[key];
+      if (isRecord2(branch)) visit(branch, new Set(active));
+    }
+  };
+  visit(schema, refs);
+  return out;
+}
+function schemaConstrainsScalar(nodes, value) {
+  for (const node2 of nodes) {
+    if (node2["const"] !== void 0 && Object.is(node2["const"], value)) return true;
+    if (Array.isArray(node2["enum"]) && node2["enum"].some((item2) => Object.is(item2, value))) return true;
+    const type = node2["type"];
+    if (typeof value === "boolean" && (type === "boolean" || Array.isArray(type) && type.includes("boolean"))) return true;
+    if (typeof value === "number" && (type === "number" || type === "integer" || Array.isArray(type) && (type.includes("number") || type.includes("integer")))) return true;
+  }
+  return false;
+}
+function childSchemaNodes(root, nodes, key) {
+  const child = [];
+  for (const node2 of nodes) {
+    const properties = node2["properties"];
+    if (isRecord2(properties) && Object.hasOwn(properties, key)) child.push(...schemaNodesFor(root, properties[key]));
+    const patterns = node2["patternProperties"];
+    if (isRecord2(patterns)) {
+      for (const [pattern, schema] of Object.entries(patterns)) {
+        try {
+          if (new RegExp(pattern, "u").test(key)) child.push(...schemaNodesFor(root, schema));
+        } catch {
+        }
+      }
+    }
+  }
+  if (child.length === 0) {
+    for (const node2 of nodes) {
+      const additional = node2["additionalProperties"];
+      if (isRecord2(additional)) child.push(...schemaNodesFor(root, additional));
+    }
+  }
+  return child;
+}
+function arrayItemSchemaNodes(root, nodes, index) {
+  const child = [];
+  for (const node2 of nodes) {
+    const prefix = Array.isArray(node2["prefixItems"]) ? node2["prefixItems"] : [];
+    if (isRecord2(prefix[index])) child.push(...schemaNodesFor(root, prefix[index]));
+    const items = node2["items"];
+    if (Array.isArray(items)) {
+      const tuple2 = index < items.length ? items[index] : node2["additionalItems"];
+      if (isRecord2(tuple2)) child.push(...schemaNodesFor(root, tuple2));
+    } else if (isRecord2(items)) {
+      child.push(...schemaNodesFor(root, items));
+    }
+    if (isRecord2(node2["contains"])) child.push(...schemaNodesFor(root, node2["contains"]));
+  }
+  return child;
+}
+function declaredKeys(nodes) {
+  const keys = /* @__PURE__ */ new Set();
+  for (const node2 of nodes) {
+    const properties = node2["properties"];
+    if (isRecord2(properties)) for (const key of Object.keys(properties)) keys.add(key);
+  }
+  return keys;
+}
+function privateEchoAt(root, value, schema, privateValues, nodes = schemaNodesFor(root, schema)) {
+  if (privateValues.length === 0 || value === null || value === void 0) return false;
+  if (typeof value === "string") {
+    if (schemaConstrainsScalar(nodes, value)) return false;
+    return stringContainsPrivate(value, privateValues);
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    if (nodes.length > 0 && schemaConstrainsScalar(nodes, value)) return false;
+    return scalarMatchesPrivate(value, privateValues);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item2, index) => privateEchoAt(root, item2, void 0, privateValues, arrayItemSchemaNodes(root, nodes, index)));
+  }
+  if (!isRecord2(value)) return false;
+  const declared = declaredKeys(nodes);
+  for (const [key, held] of Object.entries(value)) {
+    if (!declared.has(key) && stringContainsPrivate(key, privateValues)) return true;
+    if (privateEchoAt(root, held, void 0, privateValues, childSchemaNodes(root, nodes, key))) return true;
+  }
+  return false;
+}
+function privateEchoInOutput(value, schema, privateValues) {
+  if (privateValues.length === 0) return false;
+  const root = isRecord2(schema) ? schema : {};
+  return privateEchoAt(root, value, schema, privateValues);
+}
 var WRITE_ONLY_MARKER_PREFIX;
 var init_write_only = __esm({
   "src/internal/execution/write-only.ts"() {
@@ -22185,7 +22304,7 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`);
     }
-    if (entry.item.operationIdField !== void 0 && containsWriteOnlyValue(rawPublic, privateInputValues)) {
+    if (entry.item.operationIdField !== void 0 && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`);
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings);

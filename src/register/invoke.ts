@@ -27,7 +27,7 @@ import type { ErrorCode } from "../internal/events.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
 import { bindingContextProblem } from "../internal/plain-json.ts"
 import { operationIdFieldBounds } from "../internal/operation-id.ts"
-import { writeOnlyInputValues } from "../internal/execution/write-only.ts"
+import { privateEchoInOutput, writeOnlyInputValues } from "../internal/execution/write-only.ts"
 import { shortfallOf } from "../internal/shortfall.ts"
 import type { GrantClaims } from "../grant.ts"
 import { attachInputProblem, DECLINED_NEXT_STEP, FRICTION_NUDGE_CODES, isNothingWritten, refusal, refusalOf, RegisterError, reasonOf, withFrictionNudge, type Refusal } from "./errors.ts"
@@ -1385,7 +1385,7 @@ export async function execute(
     if (previewSecret.hasSecret && secretsContainMatch(entry.item.plans === true ? previewFieldsWithoutContractWords(rawPublic) : rawPublic, planSecretStrings)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`)
     }
-    if (entry.item.operationIdField !== undefined && containsWriteOnlyValue(rawPublic, privateInputValues)) {
+    if (entry.item.operationIdField !== undefined && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`)
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings)
