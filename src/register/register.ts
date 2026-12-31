@@ -28,7 +28,7 @@ import type { ResourceTokenIntegrationContext } from "../credentials.ts"
 import { installRpc, type GrantWiring, type RpcContext } from "./rpc.ts"
 import { installTools, type ToolContext } from "./tools.ts"
 import { classifyMcpCallOf, installMcpGuard, localMachineOf, type McpActionAllowance, type McpCallClassifier, type McpGuardWiring } from "./mcp-guard.ts"
-import { clearPlanSecrets, prepare, type BusReader, type CallEnvironment, type HostPrincipalSource } from "./invoke.ts"
+import { clearPlanSecrets, prepare, type BusReader, type CallEnvironment, type DirectBindingContext, type HostPrincipalSource } from "./invoke.ts"
 import type { HandlerTable } from "./handlers.ts"
 import { createRegisterTelemetry, type TelemetryWiring } from "./telemetry.ts"
 import { defaultExecutionPath, openExecutionJournal, type ExecutionJournal } from "../execution.ts"
@@ -38,6 +38,7 @@ import { assertPluginName, type Bus } from "../bus.ts"
 import { createBus } from "../bus/writer.ts"
 
 export type { HostCapability, HostInvocationMetadata, HostInvocationRequest } from "../internal/execution/host.ts"
+export type { DirectBindingContext, DirectBindingContextCall } from "./invoke.ts"
 
 /**
  * A private host-side registrar closure created at construction. It carries the host-controlled capability in its
@@ -145,6 +146,8 @@ export interface RegisterWiring {
   readonly classifyMcpCall?: McpCallClassifier | undefined
   /** Optional live account list reader so runtime-added or removed dynamic accounts apply without a restart. */
   readonly getAccounts?: (() => readonly AccountProfile[]) | undefined
+  /** Canonical JSON binding context for direct writes, or a per-call reader; only its digest enters the journal. */
+  readonly bindingContext?: DirectBindingContext | undefined
   /**
    * When false, `register` skips tool and Code Mode namespace registration until `registration.setConnected(true)`
    * is called. Defaults to true for backwards compatibility.
@@ -321,6 +324,12 @@ async function registerWithCapability(
   const name = manifest.plugin.name
   assertPluginName(name)
   assertNoSpoofedPrincipal(name, wiring)
+  if (wiring.bindingContext !== undefined && typeof wiring.bindingContext !== "function") {
+    const held = wiring.bindingContext as unknown
+    if (typeof held !== "object" || held === null || Array.isArray(held)) {
+      throw new Error(`OPTIONS_INVALID: ${name} bindingContext must be a JSON object or a function returning one. Next step: pass a plain JSON object or a reader function for the direct binding context.`)
+    }
+  }
   const options = context.options ?? {}
   const accounts = accountsFor(manifest, options)
   const localMachine = localMachineOf(manifest, wiring)
@@ -441,6 +450,7 @@ async function registerWithCapability(
       localMachine,
       planSecrets,
       wiring.getAccounts,
+      wiring.bindingContext,
     )
     // The RPC registration comes first: the bus wraps its events emitter, and every door reads the one writer. The
     // reader is filled before `register` returns, and no door can run before `setup` returns.

@@ -9,6 +9,7 @@ import { connectorToken, resolveCredential, resourceToken, type AccountCredentia
 import type { Bus } from "../bus.ts"
 import { manifestHash, canonicalJson, type Manifest } from "../manifest.ts"
 import {
+  digestValue,
   effectsForMethod,
   type ExecutionBinding,
   type ExecutionClaim,
@@ -115,6 +116,8 @@ export interface CallEnvironment {
   readonly integration?: ResourceTokenIntegrationContext | undefined
   /** Host-asserted principal source from `RegisterContext`, never settable by a plugin. */
   readonly principal?: HostPrincipalSource | undefined
+  /** Canonical JSON binding context for a direct write, folded into the durable record only as a digest. */
+  readonly bindingContext?: DirectBindingContext | undefined
   /** Host tool list reader, when the host exposes one, for host-gated friction wording (#207). */
   readonly hostTools?: HostToolList | undefined
   /** Consecutive eligible refusal count per `(session, method)` for second-error friction nudges (decision 0060). */
@@ -264,6 +267,26 @@ function replaceSecretsInValue(value: unknown, secrets: readonly string[], mark 
 
 export type BusReader = () => Bus
 
+/** What a plugin's direct binding context reader sees for one call. */
+export interface DirectBindingContextCall {
+  readonly method: string
+  readonly input: Readonly<Record<string, unknown>>
+  readonly account: string
+  readonly consumer: string
+  readonly sessionID: string
+  readonly agent: string
+  readonly messageID: string
+  readonly door: Door
+}
+
+/**
+ * Canonical JSON binding context for a direct write, either declared once or read per call from the plugin's own
+ * display/screen/control state. The contract folds only its digest into the journal and never stores the raw value.
+ */
+export type DirectBindingContext =
+  | Readonly<Record<string, unknown>>
+  | ((call: DirectBindingContextCall) => Readonly<Record<string, unknown>> | undefined)
+
 /** The handler table and account set, validated once at setup. */
 export function prepare(
   manifest: Manifest,
@@ -284,6 +307,7 @@ export function prepare(
   localMachine = false,
   planSecrets: Map<string, { readonly value: unknown; readonly expiresAt: number; readonly timer?: ReturnType<typeof setTimeout> | undefined }> = new Map(),
   getAccounts?: CallEnvironment["getAccounts"],
+  bindingContext?: CallEnvironment["bindingContext"],
 ): CallEnvironment {
   return {
     name: manifest.plugin.name,
@@ -304,6 +328,7 @@ export function prepare(
     localMachine,
     integration,
     principal,
+    ...(bindingContext === undefined ? {} : { bindingContext }),
     hostTools,
     consecutiveFrictionRefusals: new Map(),
     freshAsks: new Set(),
@@ -966,6 +991,42 @@ export interface ExecuteResult {
   readonly statusHandle?: string | undefined
 }
 
+/** Resolve a direct write's opt-in operation id from its declared input field, bound to trusted authority. */
+function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, binding: ExecutionBinding): string | undefined {
+  const field = entry.item.operationIdField
+  if (field === undefined || !Object.hasOwn(prepared.input, field)) return undefined
+  const value = prepared.input[field]
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be a non-empty operation id`, `Pass a non-empty string in ${field}.`))
+  }
+  if (binding.authoritySource === "plugin-local") return value
+  if (binding.operationId === undefined) {
+    throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
+  }
+  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`
+}
+
+/** Resolve the plugin's canonical JSON binding context for a direct write, if it declares one. */
+function directBindingContextFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, authorization: CallAuthorization): unknown {
+  const source = entry.handler.bindingContext ?? environment.bindingContext
+  if (source === undefined) return undefined
+  if (typeof source !== "function") return source
+  try {
+    return source({
+      method: entry.name,
+      input: prepared.input,
+      account: prepared.account,
+      consumer: authorization.consumer,
+      sessionID: authorization.sessionID,
+      agent: authorization.agent,
+      messageID: authorization.messageID,
+      door: authorization.door,
+    })
+  } catch {
+    throw new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} could not read its direct binding context`, "Fix the plugin's binding context reader and retry."))
+  }
+}
+
 /** Run a prepared call's handler, checking its answer and mapping its failure. */
 export async function execute(
   environment: CallEnvironment,
@@ -1068,7 +1129,15 @@ export async function execute(
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no host execution binding`, "Install the host execution provider before running actions."))
     if (binding.operationId === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
-    const begun = environment.execution.beginDirect({ ...binding, operationId: binding.operationId, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input, grant: grantClaims })
+    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization)
+    const begun = environment.execution.beginDirect({
+      ...binding,
+      operationId: binding.operationId,
+      input: prepared.executionInput ?? prepared.input,
+      inputSchema: entry.input,
+      ...(bindingContext === undefined ? {} : { bindingContext }),
+      grant: grantClaims,
+    })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
@@ -1078,7 +1147,15 @@ export async function execute(
   } else if (entry.item.commits === undefined && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."))
-    const begun = environment.execution.beginDirect({ ...binding, input: prepared.executionInput ?? prepared.input, inputSchema: entry.input })
+    const operationId = directOperationIdFor(environment, entry, prepared, binding)
+    const bindingContext = directBindingContextFor(environment, entry, prepared, authorization)
+    const begun = environment.execution.beginDirect({
+      ...binding,
+      operationId,
+      input: prepared.executionInput ?? prepared.input,
+      inputSchema: entry.input,
+      ...(bindingContext === undefined ? {} : { bindingContext }),
+    })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
       return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }

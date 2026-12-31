@@ -12,7 +12,7 @@ import { openExecutionJournal, executeAct, executionStatus } from "@we-the-rebel
 `openExecutionJournal({ path })` opens one SQLite file through Node's built-in `node:sqlite`. The path is required and
 must not be `:memory:`: there is no process-local fallback. The file holds the execution records and the single-use grant
 ledger, survives process restart and is shared by concurrent connections through SQLite transactions. Opening an older
-journal migrates missing columns (including nullable `operation_id`) before it creates the unique
+journal migrates missing columns (including nullable `operation_id` and `context_digest`) before it creates the unique
 `executions_operation_id` index, so existing records survive an upgrade. Existing plan records remain usable; a legacy
 direct record with no `operation_id` cannot be matched to an authenticated operation id, so a matching unresolved or
 completed legacy attempt refuses a new dispatch instead of duplicating it, while `recover()` honestly fences old
@@ -28,11 +28,15 @@ records `uncertain`, and never clears it. `openExecutionJournal` exposes its clo
 expiries follow one clock. When `reserve` or `claim` sees a plan that expired and was marked `failed`, both answer
 `PLAN_INVALID` saying the plan expired; other failed plans answer `PLAN_USED`. Write transactions sample the current clock only
 after acquiring SQLite's `BEGIN IMMEDIATE` write lock, so a lock acquired after an expiry cannot dispatch an expired
-plan or grant. `beginDirect` refuses an execution without a single-use grant and requires a host-authenticated stable
-operation id distinct from the grant jti and session/message ids. Its durable lookup is keyed by that operation id
-plus immutable caller/request identity (never mutable expiry or just the input), and validates exact input, targets,
-policy, authority, credential and caller identity against the stored binding; changed bindings and duplicate uncertain
-outcomes are refused. A repeated direct claim for an unresolved dispatched operation (executing or uncertain), even with
+plan or grant. `beginDirect` refuses a grantless execution with no authority source and, with a grant, requires a host-authenticated stable
+operation id distinct from the grant jti and session/message ids. A grantless call that carries a non-null operation id
+opts into the same durable retry path with a deterministic direct plan id and a stored non-null `operation_id`; a
+grantless call with no operation id stays keyless and receives a fresh random record. Its durable lookup is keyed by
+that operation id plus immutable caller/request identity (never mutable expiry or just the input), and validates exact
+input, targets, policy, authority, credential, caller identity and the optional `bindingContext` digest against the
+stored binding; raw binding context is never stored. Changed bindings, input or context and duplicate uncertain outcomes
+are refused, while an executing or uncertain grantless retry returns `PLAN_USED` with reconciliation guidance and
+dispatches nothing. A repeated direct claim for an unresolved dispatched operation (executing or uncertain), even with
 the original grant, returns `PLAN_USED` with non-retry reconciliation guidance rather than fresh-grant advice; current
 caller, authority, target, credential, expiry and revoked checks still run first, and another principal receives
 `PERMISSION_DENIED` without the operation state or evidence. Executing and uncertain planned commits carry the same

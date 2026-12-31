@@ -14,6 +14,7 @@ import { ERROR_CODES, EVENT_KINDS, FACT_TYPES, isEventKindIn } from "../internal
 import { inlineOutputSchema, isExtensionOutput, isOutputName } from "../outputs.ts"
 import type { Checked, Validator } from "../internal/checked.ts"
 import { costSchema, dailyLimitSchema } from "../internal/cost.ts"
+import { operationIdFieldNameProblem, operationIdFieldSchemaProblem } from "../internal/operation-id.ts"
 import { paramSchemaProblems } from "../internal/param-schema.ts"
 import { surrogateProblem } from "../grant/text.ts"
 import { canonicalJson, manifestHash } from "./canonical.ts"
@@ -226,6 +227,7 @@ const methodItem = z
     operations: z.array(z.string().regex(OPERATION, { error: "must be a provider operation of letters, digits, dots, underscores or hyphens" })).min(1).optional(),
     plans: z.literal(true).optional().describe("The method dry-runs a change and answers { planId, method }."),
     commits: methodName.optional().describe("The planning method this method commits. It then takes only { planId }."),
+    operationIdField: z.string().optional().describe("The optional input field that carries a stable caller operation id for a grantless direct write."),
     effect: z.enum(METHOD_EFFECTS).optional().describe("A narrowing of the access setting: ask or deny, never allow."),
     pinned: z.literal(true).optional().describe("The one method Code Mode sends on every turn. None by default."),
     intent: z.literal(true).optional().describe("True for an evidence-gated escape-hatch method that accepts a short intent string."),
@@ -238,6 +240,20 @@ const methodItem = z
     }
     if (value.operations !== undefined && new Set(value.operations).size !== value.operations.length) {
       context.addIssue({ code: "custom", path: ["operations"], message: "must not repeat an operation" })
+    }
+    if (value.operationIdField !== undefined) {
+      const fieldProblem = operationIdFieldNameProblem(value.operationIdField)
+      if (fieldProblem !== undefined) context.addIssue({ code: "custom", path: ["operationIdField"], message: fieldProblem })
+      if (value.class !== "write") {
+        context.addIssue({ code: "custom", path: ["operationIdField"], message: "only a write method may declare operationIdField" })
+      }
+      if (value.plans === true || value.commits !== undefined) {
+        context.addIssue({ code: "custom", path: ["operationIdField"], message: "a direct write without plans or commits is required for operationIdField" })
+      }
+      if (fieldProblem === undefined && value.input !== undefined) {
+        const schemaProblem = operationIdFieldSchemaProblem(value.input, value.operationIdField)
+        if (schemaProblem !== undefined) context.addIssue({ code: "custom", path: ["input"], message: schemaProblem })
+      }
     }
   })
   .describe("One callable: a contract method, a plugin tool or a pass-through MCP tool.")
@@ -880,6 +896,7 @@ function crossProblems(value: Record<string, unknown>, parsed: Record<string, un
     if (methodNameValue.startsWith("mcp:")) {
       if (record["plans"] === true) issue(["methods", methodNameValue, "plans"], "a pass-through MCP declaration cannot be a plugin plan")
       if (record["commits"] !== undefined) issue(["methods", methodNameValue, "commits"], "a pass-through MCP declaration cannot commit a plugin plan")
+      if (record["operationIdField"] !== undefined) issue(["methods", methodNameValue, "operationIdField"], "a pass-through MCP declaration cannot declare operationIdField")
     }
     if (record["pinned"] === true) pinned++
     if (record["input"] !== undefined) for (const problem of jsonSchemaProblems(record["input"], "input")) issue(["methods", methodNameValue, "input"], problem.replace(/^input: /, ""))

@@ -1,0 +1,629 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { describe, test } from "node:test"
+import { checkManifest, type Manifest } from "../src/manifest.ts"
+import { openExecutionJournal, type ExecutionBinding } from "../src/execution.ts"
+import { methodEntries, type HandlerTable, type MethodHandler } from "../src/register.ts"
+import { makeHarness } from "./support/register-context.ts"
+import { manifest } from "./support/manifest.ts"
+
+const value = (change: (m: any) => void): Manifest => {
+  const checked = checkManifest(manifest(change))
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("\n"))
+  if (!checked.ok) throw new Error("fixture")
+  return checked.value
+}
+
+const EMPTY = { type: "object", properties: {}, additionalProperties: false } as const
+const OBJECT = { type: "object", additionalProperties: true } as const
+const OK = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false } as const
+const SENT = { type: "object", properties: { sent: { type: "boolean" } }, required: ["sent"], additionalProperties: false } as const
+const DIRECT_INPUT = {
+  type: "object",
+  properties: {
+    operation_id: { title: "Operation id", type: "string", minLength: 1, maxLength: 200 },
+    observation_id: { title: "Observation id", type: "string", minLength: 1, maxLength: 200 },
+    target: { title: "Target", type: "string", minLength: 1, maxLength: 100 },
+    text: { title: "Text", type: "string", maxLength: 200 },
+  },
+  required: ["target"],
+  additionalProperties: false,
+} as const
+
+const directManifest = (change: (m: any) => void = () => {}) =>
+  value((m) => {
+    m.methods.direct_write = {
+      class: "write",
+      accounts: "none",
+      operationIdField: "operation_id",
+      input: DIRECT_INPUT,
+    }
+    change(m)
+  })
+
+const handler = (over: Partial<MethodHandler> = {}): MethodHandler => ({
+  description: "A method.",
+  input: EMPTY,
+  output: OBJECT,
+  run: async () => ({}),
+  ...over,
+})
+
+function baseHandlers(direct: Partial<MethodHandler> = {}): HandlerTable {
+  return {
+    status: handler({ description: "Read the plugin's status.", output: OK, run: async () => ({ ok: true }) }),
+    probe: handler({ description: "Read the owner.", run: async () => ({ owner: "owner" }) }),
+    events_list: handler({ description: "List events." }),
+    events_detail: handler({ description: "Read detail." }),
+    list_channels: handler({ description: "List channels." }),
+    plan_send: handler({ description: "Dry-run a send.", run: async () => ({ method: "send_message" }) }),
+    send_message: handler({ description: "Send a message.", output: SENT, run: async () => ({ sent: true }) }),
+    direct_write: handler({
+      description: "Direct write.",
+      input: DIRECT_INPUT,
+      output: OBJECT,
+      run: async () => ({ ok: true }),
+      ...direct,
+    }),
+  }
+}
+
+const context = (over: Record<string, unknown> = {}) => ({
+  sessionID: "s1",
+  agent: "build",
+  messageID: "msg_1",
+  id: "call_1",
+  signal: new AbortController().signal,
+  progress: async () => {},
+  ...over,
+})
+
+const localBinding = (over: Partial<ExecutionBinding> = {}): ExecutionBinding => ({
+  authoritySource: "plugin-local",
+  package: "demo",
+  plugin: "demo",
+  manifest: `sha256:${"2".repeat(64)}`,
+  previewMethod: "direct_write",
+  commitMethod: "direct_write",
+  capability: "demo.direct_write",
+  consumer: "build",
+  account: "default",
+  principal: null,
+  effects: ["irreversible"],
+  ...over,
+})
+
+const withTempJournal = async (run: (path: string, directory: string) => Promise<void> | void): Promise<void> => {
+  const directory = await mkdtemp(join(tmpdir(), "plugin-contract-direct-retry-"))
+  try {
+    await run(join(directory, "execution.sqlite"), directory)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+describe("direct write operation identity opt-in", () => {
+  test("the manifest accepts operationIdField only on a direct write with a bounded non-empty string input property", () => {
+    assert.equal(checkManifest(directManifest()).ok, true)
+    const bad = (change: (m: any) => void, needle: string): void => {
+      const checked = checkManifest(manifest(change))
+      assert.equal(checked.ok, false, needle)
+      assert.match(checked.ok ? "" : checked.problems.join("\n"), new RegExp(needle))
+    }
+    bad((m) => {
+      m.methods.read_direct = { class: "read", accounts: "none", operationIdField: "operation_id", input: DIRECT_INPUT }
+    }, "only a write method")
+    bad((m) => {
+      m.methods.plan_send = { class: "read", accounts: "none", plans: true, operationIdField: "operation_id", input: DIRECT_INPUT }
+    }, "direct write without plans or commits")
+    bad((m) => {
+      m.methods.send_message = { class: "send", commits: "plan_send", accounts: "none", operationIdField: "operation_id", input: DIRECT_INPUT }
+    }, "only a write method|direct write")
+    const fieldCases: readonly [string, Record<string, unknown>][] = [
+      ["missing field", { type: "object", properties: { target: { type: "string" } } }],
+      ["wrong type", { type: "object", properties: { operation_id: { type: "number" } } }],
+      ["unbounded min", { type: "object", properties: { operation_id: { type: "string", maxLength: 20 } } }],
+      ["unbounded max", { type: "object", properties: { operation_id: { type: "string", minLength: 1 } } }],
+      ["over 320", { type: "object", properties: { operation_id: { type: "string", minLength: 1, maxLength: 321 } } }],
+      ["writeOnly", { type: "object", properties: { operation_id: { type: "string", minLength: 1, maxLength: 20, writeOnly: true } } }],
+    ]
+    for (const [label, input] of fieldCases) {
+      bad((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input }
+      }, "operation_id")
+      assert.ok(label.length > 0)
+    }
+    bad((m) => {
+      m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "account", input: { type: "object", properties: { account: { type: "string", minLength: 1, maxLength: 20 } } } }
+    }, "must not name the register's account selector")
+    bad((m) => {
+      m.methods["mcp:write_tool"] = { class: "write", operationIdField: "operation_id", input: DIRECT_INPUT }
+    }, "pass-through MCP declaration cannot declare operationIdField")
+  })
+
+  test("register refuses a handler input schema that does not declare the bounded operation id field", () => {
+    const own = directManifest()
+    assert.throws(
+      () => methodEntries(own, baseHandlers({ input: { type: "object", properties: { target: { type: "string" } } } })),
+      /OPTIONS_INVALID: .*operation_id/,
+    )
+    assert.throws(
+      () => methodEntries(own, baseHandlers({ input: { type: "object", properties: { operation_id: { type: "string", minLength: 1 } } } })),
+      /OPTIONS_INVALID: .*maxLength/,
+    )
+  })
+
+  test("grantless journal retries replay, refuse changed input/context/authority and keep keyless and distinct operations separate", async () => {
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      try {
+        const binding = localBinding({ operationId: "op-local-1" })
+        const input = { operation_id: "op-local-1", target: "button" }
+        const bindingContext = { display: "display-secret-value", screenId: "screen-left", controlMode: "wait" }
+        const first = journal.beginDirect({ ...binding, input, bindingContext })
+        assert.ok(first.ok && first.kind === "executing")
+        if (!first.ok || first.kind !== "executing") return
+        const planId = first.claim.planId
+        assert.match(planId, /^direct:[A-Za-z0-9_-]{43}$/)
+        assert.equal(journal.beginDispatch(first.claim).ok, true)
+        assert.equal(journal.complete(first.claim, { done: 1 }).ok, true)
+
+        const replay = journal.beginDirect({ ...binding, input, bindingContext })
+        assert.ok(replay.ok && replay.kind === "replayed")
+        if (replay.ok && replay.kind === "replayed") {
+          assert.equal(replay.planId, planId)
+          assert.deepEqual(replay.result, { done: 1 })
+        }
+        const changedInput = journal.beginDirect({ ...binding, input: { ...input, target: "other" }, bindingContext })
+        assert.equal(changedInput.ok, false)
+        if (!changedInput.ok) assert.equal(changedInput.code, "PLAN_INVALID")
+        const changedObservation = journal.beginDirect({ ...binding, input: { ...input, observation_id: "obs-2" }, bindingContext })
+        assert.equal(changedObservation.ok, false)
+        if (!changedObservation.ok) assert.equal(changedObservation.code, "PLAN_INVALID")
+        const changedContext = journal.beginDirect({ ...binding, input, bindingContext: { ...bindingContext, controlMode: "hold" } })
+        assert.equal(changedContext.ok, false)
+        if (!changedContext.ok) assert.equal(changedContext.code, "PLAN_INVALID")
+        const changedTargets = journal.beginDirect({ ...binding, targets: { screen: "other" }, input, bindingContext })
+        assert.equal(changedTargets.ok, false)
+        if (!changedTargets.ok) assert.equal(changedTargets.code, "PLAN_INVALID")
+        const changedAuthority = journal.beginDirect({ ...binding, authority: { policy: "new" }, input, bindingContext })
+        assert.equal(changedAuthority.ok, false)
+        if (!changedAuthority.ok) assert.equal(changedAuthority.code, "PLAN_INVALID")
+        for (const changed of [
+          localBinding({ operationId: "op-local-1", consumer: "other" }),
+          localBinding({ operationId: "op-local-1", account: "other" }),
+          localBinding({ operationId: "op-local-1", principal: { actor: { kind: "person", id: "other" } } }),
+        ]) {
+          const refused = journal.beginDirect({ ...changed, input, bindingContext })
+          assert.equal(refused.ok, false)
+          if (!refused.ok) assert.equal(refused.code, "PERMISSION_DENIED")
+        }
+
+        const second = journal.beginDirect({ ...localBinding({ operationId: "op-local-2" }), input, bindingContext })
+        assert.ok(second.ok && second.kind === "executing")
+        if (second.ok && second.kind === "executing") assert.notEqual(second.claim.planId, planId)
+
+        const keyless1 = journal.beginDirect({ ...localBinding(), input })
+        const keyless2 = journal.beginDirect({ ...localBinding(), input })
+        assert.ok(keyless1.ok && keyless1.kind === "executing" && keyless2.ok && keyless2.kind === "executing")
+        if (keyless1.ok && keyless1.kind === "executing" && keyless2.ok && keyless2.kind === "executing") {
+          assert.notEqual(keyless1.claim.planId, keyless2.claim.planId)
+          assert.match(keyless1.claim.planId, /^direct:/)
+        }
+
+        const db = new DatabaseSync(path)
+        try {
+          const rows = db.prepare("SELECT operation_id, context_digest, input_digest, intent_json, state FROM executions ORDER BY created_at").all() as Record<string, unknown>[]
+          const stored = rows.find((row) => row["operation_id"] === "op-local-1")
+          assert.ok(stored)
+          assert.ok(typeof stored["context_digest"] === "string" && stored["context_digest"].startsWith("sha256:"))
+          assert.equal(JSON.stringify(rows).includes("display-secret-value"), false, "the raw binding context is never stored")
+          assert.equal(rows.filter((row) => row["operation_id"] === null).length, 2, "keyless calls record a null operation id")
+        } finally {
+          db.close()
+        }
+      } finally {
+        journal.close()
+      }
+    })
+  })
+
+  test("a writeOnly input is never persisted, replays within the process and refuses conservatively after reopen", async () => {
+    await withTempJournal(async (path) => {
+      const schema = { type: "object", properties: { operation_id: { type: "string", minLength: 1, maxLength: 200 }, secret: { type: "string", writeOnly: true } } }
+      const binding = localBinding({ operationId: "op-secret" })
+      const input = { operation_id: "op-secret", secret: "synthetic-secret-value-4711" }
+      const bindingContext = { display: "raw-display-name", observation: "raw-observation" }
+      const first = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      try {
+        const begun = first.beginDirect({ ...binding, input, inputSchema: schema, bindingContext })
+        assert.ok(begun.ok && begun.kind === "executing")
+        if (!begun.ok || begun.kind !== "executing") return
+        assert.equal(first.beginDispatch(begun.claim).ok, true)
+        assert.equal(first.complete(begun.claim, { ok: true }).ok, true)
+        const db = new DatabaseSync(path)
+        try {
+          const rows = JSON.stringify([db.prepare("SELECT * FROM executions").all(), db.prepare("SELECT * FROM grant_uses").all()])
+          assert.equal(rows.includes("synthetic-secret-value-4711"), false)
+          assert.equal(rows.includes("raw-display-name"), false)
+        } finally {
+          db.close()
+        }
+        const replay = first.beginDirect({ ...binding, input, inputSchema: schema, bindingContext })
+        assert.ok(replay.ok && replay.kind === "replayed")
+        const changedInput = first.beginDirect({ ...binding, input: { ...input, secret: "synthetic-secret-other" }, inputSchema: schema, bindingContext })
+        assert.equal(changedInput.ok, false)
+        if (!changedInput.ok) assert.equal(changedInput.code, "PLAN_INVALID")
+      } finally {
+        first.close()
+      }
+      const second = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      try {
+        const again = second.beginDirect({ ...binding, input, inputSchema: schema, bindingContext })
+        assert.equal(again.ok, false)
+        if (!again.ok) assert.equal(again.code, "PLAN_USED")
+        const db = new DatabaseSync(path, { readOnly: true })
+        try {
+          const count = (db.prepare("SELECT COUNT(*) AS count FROM executions").get() as { readonly count: number }).count
+          assert.equal(count, 1, "the reopened attempt did not insert a second operation")
+        } finally {
+          db.close()
+        }
+      } finally {
+        second.close()
+      }
+    })
+  })
+
+  test("an unresolved grantless operation stays blocked across recovery", async () => {
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      try {
+        const binding = localBinding({ operationId: "op-uncertain" })
+        const input = { operation_id: "op-uncertain", target: "button" }
+        const begun = journal.beginDirect({ ...binding, input })
+        assert.ok(begun.ok && begun.kind === "executing")
+        if (!begun.ok || begun.kind !== "executing") return
+        const planId = begun.claim.planId
+        assert.equal(journal.beginDispatch(begun.claim).ok, true)
+        const db = new DatabaseSync(path)
+        try {
+          db.prepare("UPDATE executions SET owner_pid = ?, owner_start = ?, owner_instance = ? WHERE plan_id = ?").run(2_147_483_646, "dead:process", "dead-instance", planId)
+        } finally {
+          db.close()
+        }
+        const recovered = journal.recover()
+        assert.equal(recovered.uncertain, 1)
+        const retry = journal.beginDirect({ ...binding, input })
+        assert.equal(retry.ok, false)
+        if (!retry.ok) {
+          assert.equal(retry.code, "PLAN_USED")
+          assert.match(retry.next, /Reconcile the outcome from the provider/)
+        }
+        const status = journal.status(planId, { ...binding, effects: ["irreversible"] })
+        assert.ok(status.ok && status.status.state === "uncertain")
+        assert.equal(journal.beginDirect({ ...binding, input }).ok, false)
+      } finally {
+        journal.close()
+      }
+    })
+  })
+})
+
+describe("register direct write retry identity", () => {
+  test("plugin-local retries replay, changed input or context refuses, keyless and distinct keys dispatch separately, and deny still wins", async () => {
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      const state = { display: "display-private-value", screenId: "screen-1", controlMode: "wait" }
+      let dispatches = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal })
+      const registration = await h.register(
+        directManifest(),
+        baseHandlers({
+          run: async (input) => {
+            dispatches += 1
+            return { ok: true, count: dispatches, target: input["target"] }
+          },
+        }),
+        { execution: { journal }, bindingContext: () => ({ ...state }) },
+      )
+      try {
+        const input = { operation_id: "op-1", target: "button", observation_id: "obs-1" }
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1, target: "button" })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1, target: "button" })
+        assert.equal(dispatches, 1)
+
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ target: "button" }, context())).output, { ok: true, count: 2, target: "button" })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ target: "button" }, context())).output, { ok: true, count: 3, target: "button" })
+        assert.equal(dispatches, 3, "keyless calls stay separate operations")
+
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ ...input, operation_id: "op-2" }, context())).output, { ok: true, count: 4, target: "button" })
+        assert.equal(dispatches, 4, "a distinct operation id is a new deliberate operation")
+
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute({ ...input, target: "other" }, context()), /PLAN_INVALID/)
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute({ ...input, observation_id: "obs-2" }, context()), /PLAN_INVALID/)
+        state.controlMode = "hold"
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute(input, context()), /PLAN_INVALID/)
+        assert.equal(dispatches, 4, "changed input, observation or context dispatches nothing")
+        state.controlMode = "wait"
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1, target: "button" })
+
+        h.sessions.get("s1")!.permissions = [{ action: "demo.direct_write", resource: "*", effect: "deny" }]
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute(input, context()), /PERMISSION_DENIED/)
+        assert.equal(dispatches, 4, "a denied retry never replays the stored result")
+        h.sessions.get("s1")!.permissions = []
+
+        const db = new DatabaseSync(path)
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          assert.equal(rows.includes("display-private-value"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
+
+  test("concurrent retries dispatch once, a lost reply replays after reopen, and an uncertain outcome stays blocked", async () => {
+    await withTempJournal(async (path) => {
+      const firstJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let dispatches = 0
+      const first = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: firstJournal })
+      const firstRegistration = await first.register(
+        directManifest(),
+        baseHandlers({
+          input: DIRECT_INPUT,
+          output: OBJECT,
+          run: async () => {
+            dispatches += 1
+            return { ok: true, count: dispatches }
+          },
+        }),
+        { execution: { journal: firstJournal }, bindingContext: { display: "screen-1", controlMode: "wait" } },
+      )
+      let storedOutput: unknown
+      try {
+        const input = { operation_id: "op-concurrent", target: "button" }
+        const [left, right] = await Promise.allSettled([
+          first.tools.get("demo_direct_write")!.tool.execute(input, context({ id: "call_left" })),
+          first.tools.get("demo_direct_write")!.tool.execute(input, context({ id: "call_right" })),
+        ])
+        assert.equal(dispatches, 1, "concurrent retries dispatch exactly once")
+        const fulfilled = [left, right].filter((result): result is PromiseFulfilledResult<{ output?: unknown }> => result.status === "fulfilled")
+        const rejected = [left, right].filter((result): result is PromiseRejectedResult => result.status === "rejected")
+        assert.equal(fulfilled.length + rejected.length, 2)
+        assert.ok(fulfilled.length >= 1)
+        storedOutput = fulfilled[0]!.value.output
+        assert.deepEqual(storedOutput, { ok: true, count: 1 })
+        for (const failed of rejected) assert.match(String(failed.reason), /PLAN_USED/)
+
+        await firstRegistration.dispose()
+        let failing = 0
+        let uncertainRuns = 0
+        const uncertainRegistration = await first.register(
+          directManifest(),
+          baseHandlers({
+            input: DIRECT_INPUT,
+            output: OBJECT,
+            run: async (raw) => {
+              if (raw["operation_id"] === "op-uncertain") {
+                uncertainRuns += 1
+                throw new Error("provider reply lost after accepting the write")
+              }
+              failing += 1
+              return { ok: true }
+            },
+          }),
+          { execution: { journal: firstJournal }, bindingContext: { display: "screen-1", controlMode: "wait" } },
+        )
+        try {
+          await assert.rejects(first.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-uncertain", target: "button" }, context()), /Reconcile the outcome from the provider/)
+          assert.equal(uncertainRuns, 1)
+          await assert.rejects(first.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-uncertain", target: "button" }, context()), /PLAN_USED/)
+          assert.equal(uncertainRuns, 1, "an uncertain outcome stays blocked")
+          assert.equal(failing, 0)
+        } finally {
+          await uncertainRegistration.dispose()
+        }
+      } finally {
+        await firstRegistration.dispose()
+        firstJournal.close()
+      }
+
+      const secondJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let secondDispatches = 0
+      const second = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: secondJournal })
+      const secondRegistration = await second.register(
+        directManifest(),
+        baseHandlers({
+          input: DIRECT_INPUT,
+          output: OBJECT,
+          run: async () => {
+            secondDispatches += 1
+            return { ok: true, count: secondDispatches }
+          },
+        }),
+        { execution: { journal: secondJournal }, bindingContext: { display: "screen-1", controlMode: "wait" } },
+      )
+      try {
+        const replay = await second.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-concurrent", target: "button" }, context())
+        assert.deepEqual(replay.output, storedOutput, "a reopened journal replays the stored result")
+        assert.equal(secondDispatches, 0, "a replayed reply never runs the handler again")
+        const fresh = await second.tools.get("demo_direct_write")!.tool.execute({ operation_id: "op-new", target: "button" }, context())
+        assert.deepEqual(fresh.output, { ok: true, count: 1 })
+        assert.equal(secondDispatches, 1)
+      } finally {
+        await secondRegistration.dispose()
+        secondJournal.close()
+      }
+    })
+  })
+
+  test("host authority derives the identity from its stable operation id and caller key, while keyless stays keyless and changed authority refuses", async () => {
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      const authority = { targets: { window: "one", revision: "r1" }, policy: "p1" }
+      let dispatches = 0
+      const h = makeHarness({
+        journal,
+        authorize: () => ({
+          operationId: "op:host-stable",
+          package: "demo",
+          principal: { actor: { kind: "person", id: "person:test" } },
+          credential: "credential:default",
+          policyVersion: "policy:host:1",
+          authority: { policy: authority.policy },
+          authorityExpiresAt: 4_102_444_800_000,
+          targets: { ...authority.targets },
+        }),
+      })
+      const registration = await h.register(
+        directManifest(),
+        baseHandlers({
+          input: DIRECT_INPUT,
+          output: OBJECT,
+          run: async (input) => {
+            dispatches += 1
+            return { ok: true, count: dispatches, target: input["target"] }
+          },
+        }),
+        { bindingContext: { display: "screen-1" } },
+      )
+      try {
+        const input = { operation_id: "click-a", target: "button" }
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1, target: "button" })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1, target: "button" })
+        assert.equal(dispatches, 1)
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ ...input, operation_id: "click-b" }, context())).output, { ok: true, count: 2, target: "button" })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ target: "button" }, context())).output, { ok: true, count: 3, target: "button" })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute({ target: "button" }, context())).output, { ok: true, count: 4, target: "button" })
+        assert.equal(dispatches, 4, "keyless host calls stay fresh even with one stable host operation id")
+
+        authority.targets = { window: "two", revision: "r2" }
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute(input, context()), /PLAN_INVALID/)
+        authority.targets = { window: "one", revision: "r1" }
+        authority.policy = "p2"
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute(input, context()), /PLAN_INVALID/)
+        assert.equal(dispatches, 4)
+
+        const db = new DatabaseSync(path)
+        try {
+          const rows = db.prepare("SELECT operation_id, context_digest FROM executions ORDER BY created_at").all() as Record<string, unknown>[]
+          assert.equal(rows.filter((row) => typeof row["operation_id"] === "string" && (row["operation_id"] as string).startsWith("direct-op:")).length, 2)
+          assert.equal(rows.filter((row) => row["operation_id"] === null).length, 2)
+          assert.ok(rows.every((row) => typeof row["context_digest"] === "string"))
+          assert.equal(JSON.stringify(rows).includes("screen-1"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
+
+  test("a register writeOnly direct input is never persisted and refuses conservatively after reopen", async () => {
+    await withTempJournal(async (path) => {
+      const secretInput = {
+        type: "object",
+        properties: {
+          operation_id: { type: "string", minLength: 1, maxLength: 200 },
+          target: { type: "string", minLength: 1, maxLength: 100 },
+          text: { type: "string", maxLength: 200, writeOnly: true },
+        },
+        required: ["target"],
+        additionalProperties: false,
+      } as const
+      const own = value((m) => {
+        m.methods.direct_write = { class: "write", accounts: "none", operationIdField: "operation_id", input: secretInput }
+      })
+      const input = { operation_id: "op-secret-register", target: "button", text: "typed-secret-value-9311" }
+      const firstJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let runs = 0
+      const first = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: firstJournal })
+      const registration = await first.register(
+        own,
+        baseHandlers({ input: secretInput, output: OBJECT, run: async () => ((runs += 1), { ok: true }) }),
+        { execution: { journal: firstJournal }, bindingContext: { display: "raw-display-9311" } },
+      )
+      try {
+        assert.deepEqual((await first.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true })
+        assert.deepEqual((await first.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true })
+        assert.equal(runs, 1)
+        const db = new DatabaseSync(path)
+        try {
+          const rows = JSON.stringify(db.prepare("SELECT * FROM executions").all())
+          assert.equal(rows.includes("typed-secret-value-9311"), false)
+          assert.equal(rows.includes("raw-display-9311"), false)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await registration.dispose()
+        firstJournal.close()
+      }
+      const secondJournal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let secondRuns = 0
+      const second = makeHarness({ hostExecution: null, authenticateInvocation: null, journal: secondJournal })
+      const reopened = await second.register(
+        own,
+        baseHandlers({ input: secretInput, output: OBJECT, run: async () => ((secondRuns += 1), { ok: true }) }),
+        { execution: { journal: secondJournal }, bindingContext: { display: "raw-display-9311" } },
+      )
+      try {
+        await assert.rejects(second.tools.get("demo_direct_write")!.tool.execute(input, context()), /PLAN_USED/)
+        assert.equal(secondRuns, 0)
+        const db = new DatabaseSync(path, { readOnly: true })
+        try {
+          const count = (db.prepare("SELECT COUNT(*) AS count FROM executions").get() as { readonly count: number }).count
+          assert.equal(count, 1)
+        } finally {
+          db.close()
+        }
+      } finally {
+        await reopened.dispose()
+        secondJournal.close()
+      }
+    })
+  })
+
+  test("fresh permission asks still run before a retry replay and a denial stops it", async () => {
+    await withTempJournal(async (path) => {
+      const journal = openExecutionJournal({ path, now: () => 1_800_000_000_000 })
+      let dispatches = 0
+      const h = makeHarness({ hostExecution: null, authenticateInvocation: null, journal, options: { access: "ask-changes" } })
+      const registration = await h.register(
+        directManifest(),
+        baseHandlers({
+          input: DIRECT_INPUT,
+          output: OBJECT,
+          run: async () => {
+            dispatches += 1
+            return { ok: true, count: dispatches }
+          },
+        }),
+        { execution: { journal } },
+      )
+      try {
+        const input = { operation_id: "op-ask", target: "button" }
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1 })
+        assert.deepEqual((await h.tools.get("demo_direct_write")!.tool.execute(input, context())).output, { ok: true, count: 1 })
+        assert.equal(dispatches, 1)
+        assert.equal(h.assertions.filter((assertion) => assertion.action === "demo.direct_write").length, 2, "both the first call and its replay asked freshly")
+        h.setAnswerAsks(false)
+        await assert.rejects(h.tools.get("demo_direct_write")!.tool.execute(input, context()), /PERMISSION_DENIED/)
+        assert.equal(dispatches, 1)
+      } finally {
+        await registration.dispose()
+        journal.close()
+      }
+    })
+  })
+})
