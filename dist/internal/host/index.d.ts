@@ -2,7 +2,7 @@ import { type PermissionRule } from "../../access.js";
 import type { HostPrincipal } from "../../credentials.js";
 import { type Manifest } from "../../manifest.js";
 import type { HostRegistration } from "../../register.js";
-import { SyntheticRuntime, type SyntheticAccountSpec, type SyntheticAskProbe, type SyntheticEffect, type SyntheticExpectedEffect, type SyntheticMcpCallRecord, type SyntheticMcpTool, type SyntheticPromptRecord, type SyntheticProviderFixture, type SyntheticRequestRecord, type SyntheticRuntimeView, type SyntheticSerializedFixture } from "../synthetic.js";
+import { SyntheticRuntime, type SyntheticAccountSpec, type SyntheticAskProbe, type SyntheticEffect, type SyntheticExpectedEffect, type SyntheticMcpCallRecord, type SyntheticMcpStatus, type SyntheticMcpTool, type SyntheticPromptRecord, type SyntheticProviderFixture, type SyntheticRequestRecord, type SyntheticRuntimeView, type SyntheticSerializedFixture } from "../synthetic.js";
 export { waitForActivation, type ActivationOptions } from "./activation.js";
 export { createCodeMode, type CodeModeHarness, type CodeModeSession, type ToolCall, type ToolCallInput, type ToolCallLike } from "./codemode.js";
 export { connectMcpServer, mcpAddress, type McpConnection, type McpProtocol, type McpServerConfig, type McpTransport } from "./mcp.js";
@@ -195,8 +195,10 @@ export declare function createHostCore(options: HostOptions, synthetic?: Synthet
 export interface SyntheticWorkerSnapshot {
     readonly plugin: string;
     readonly accounts: readonly SyntheticAccountSpec[];
+    readonly options: Readonly<Record<string, unknown>>;
     readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     readonly expectedEffects: Readonly<Record<string, SyntheticExpectedEffect>>;
+    readonly mcpStatus: Readonly<Record<string, SyntheticMcpStatus>>;
     readonly state: Record<string, unknown>;
     readonly effects: readonly SyntheticEffect[];
     readonly requests: readonly SyntheticRequestRecord[];

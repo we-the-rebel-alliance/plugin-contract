@@ -3,6 +3,8 @@ import { type Manifest } from "../../manifest.js";
 import { type ReadFailure } from "../failure.js";
 import { type UsdMicros } from "./cost.js";
 import { type HostMeasurementRequest } from "./measurement.js";
+/** Internal in-memory hint for a plugin-local caller operation id recorded before opaque identity derivation. Never persisted. */
+export declare const PRIOR_DIRECT_OPERATION_ID: unique symbol;
 /** The plan limit: fifteen minutes, the longest an unanswered preview stays committable. */
 export declare const PLAN_TTL_MS: number;
 /** The bytes in every minted plan id: 128 random bits, so consent binds to a value nobody can guess. */

@@ -33,7 +33,29 @@ operation id distinct from the grant jti and session/message ids. Reusing an ope
 or grant-required mode refuses in both directions without replay, disclosure or grant consumption, and a fresh grant
 still replays a signed success only after consuming that grant. A grantless call that carries a non-null operation id
 opts into the same durable retry path with a deterministic direct plan id and a stored non-null `operation_id`; a
-grantless call with no operation id stays keyless and receives a fresh random record. Its durable lookup is keyed by
+grantless call with no operation id stays keyless and receives a fresh random record. A plugin-local opt-in call stores
+only an opaque, domain-separated derived identity rather than the raw caller key, including when a `writeOnly` input
+equals that key. Prior plugin-local direct rows recorded with a raw key are matched during migration inside the direct transaction by
+both old and current deterministic plan identities and by raw or opaque operation matches in the operation column and
+`intent_json.operation_id`, with normal plan/operation lookup staying indexed and a partial boolean suspect-row index
+triggering a safe fallback scan only for legacy or corrupt rows; its canonical SQL representation detects identifier
+mismatch and any noncanonical intent representation (duplicate or null-first keys, decoded alternate spellings, arbitrary
+whitespace, reordered or missing fields), and invalid intent rows join the suspect index so a tolerant root scanner can
+recover a surviving operation identity without accepting malformed non-identity numbers (such as `1e999`), raw control
+or invalid escape strings, malformed keys/separators, prefix or root corruption, extra commas, invalid or deep
+non-identity data, trailing text, malformed scalar boundaries or a missing final brace. Root traversal requires
+matching delimiter kinds, strict scalar grammar and token boundaries, complete root consumption, and complete strict
+JSON syntax validation before treating readable suspect text as root-only. Any other corrupt suspect text may use the
+bounded quote-token fallback, so early/missing/wrong delimiters, adjacent scalar/key damage and trailing corruption
+recover surviving identities while valid JSON with unrelated nested `operation_id` metadata never blocks independent
+replay or fresh invocation. Healthy rows and nested
+unrelated field names are never treated as suspect identity evidence. Healthy rows stay out of the index and opening a journal
+never copies a raw caller key into a new durable index. Normal completed successes replay without redispatch; executing, uncertain and
+failed rows stay refused; changed input, method or scope conflicts refuse without exposing the old key. Durable plan,
+operation and intent identities must agree canonically with all redundant intent fields, explicit grant marker presence
+and the creation timestamp; duplicate, escaped, contradictory, invalid or malformed plan/operation/intent/authority/grant
+evidence, or ambiguous multiple matching records, refuse without dispatch or disclosure, while unrelated records remain
+independent. Its durable lookup is keyed by
 that operation id plus immutable caller/request identity (never mutable expiry or just the input), and validates exact
 input, targets, policy, authority, credential, caller identity and the optional `bindingContext` digest against the
 stored binding; raw binding context is never stored and must be a plain JSON object before canonicalisation, never a
@@ -80,8 +102,10 @@ then emptied at a later deletion, or when the last window closes.
 
 ### Hand a secret from the preview to the commit
 
-A preview handler may answer a field `secret`, with any JSON value. The kit takes it out of the answer and gives it to the
-commit handler as `call.secret`. It is kept in memory only, for as long as the plan is valid.
+A preview handler may answer a field `secret`, with any JSON value. The kit takes the protected own property out of the
+answer before normalising it, including a non-enumerable secret or custom `toJSON()`, and gives it to the commit handler
+as `call.secret`. It is kept in memory only, for as long as the plan is valid. A preview that repeats the secret publicly,
+including through `toJSON()`, is refused before any plan is recorded or persisted; validation diagnostics scrub it.
 
 - **Commit in the same OpenCode window.** After a restart, or in another window, the commit is refused with `PLAN_INVALID`
   and the next step `Preview again.`

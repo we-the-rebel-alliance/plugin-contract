@@ -606,6 +606,7 @@ function privateEchoInOutput(value, schema, privateValues) {
 }
 
 // src/internal/execution/journal.ts
+var PRIOR_DIRECT_OPERATION_ID = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/prior-direct-operation-id");
 var PLAN_TTL_MS = 15 * 6e4;
 var PLAN_ID_BYTES = 16;
 var PLAN_MAX_BYTES = MAX_BYTES_DEFAULT;
@@ -1185,6 +1186,388 @@ function matchesLegacyDirectRequest(row, binding, inputDigest) {
   if ((context.maxCostUsdMicros ?? void 0) !== (row.max_cost_usd_micros ?? void 0)) return false;
   return sameJson([...context.effects ?? []], JSON.parse(row.effects_json));
 }
+function parseIntentJsonText(text) {
+  let index = 0;
+  let duplicate = false;
+  const rootOperationIds = [];
+  const fail = () => {
+    throw new Error("invalid JSON");
+  };
+  const skip = () => {
+    while (index < text.length && /\s/.test(text[index])) index += 1;
+  };
+  const parseString = () => {
+    if (text[index] !== '"') fail();
+    const start = index;
+    index += 1;
+    while (index < text.length) {
+      const char = text[index];
+      if (char === '"') {
+        index += 1;
+        try {
+          return JSON.parse(text.slice(start, index));
+        } catch {
+          return fail();
+        }
+      }
+      if (char === "\\") {
+        index += 1;
+        if (index >= text.length) fail();
+        const escape = text[index];
+        if (escape === "u") {
+          index += 1;
+          for (let step = 0; step < 4; step += 1) {
+            if (!/[0-9a-fA-F]/.test(text[index] ?? "")) fail();
+            index += 1;
+          }
+        } else if ('"\\/bfnrt'.includes(escape)) {
+          index += 1;
+        } else {
+          fail();
+        }
+        continue;
+      }
+      if (char.charCodeAt(0) < 32) fail();
+      index += 1;
+    }
+    return fail();
+  };
+  const parseNumber = () => {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(index));
+    if (match === null) return fail();
+    index += match[0].length;
+    const held = Number(match[0]);
+    if (!Number.isFinite(held)) return fail();
+    return held;
+  };
+  const parseValue = (root) => {
+    skip();
+    const char = text[index];
+    if (char === '"') return parseString();
+    if (char === "{") {
+      index += 1;
+      skip();
+      const value = {};
+      const seen = /* @__PURE__ */ new Set();
+      if (text[index] === "}") {
+        index += 1;
+        return value;
+      }
+      for (; ; ) {
+        skip();
+        if (text[index] !== '"') fail();
+        const key = parseString();
+        if (seen.has(key)) duplicate = true;
+        seen.add(key);
+        skip();
+        if (text[index] !== ":") fail();
+        index += 1;
+        const held = parseValue(false);
+        if (root && key === "operation_id" && typeof held === "string") rootOperationIds.push(held);
+        Object.defineProperty(value, key, { value: held, enumerable: true, configurable: true, writable: true });
+        skip();
+        if (text[index] === ",") {
+          index += 1;
+          continue;
+        }
+        if (text[index] === "}") {
+          index += 1;
+          break;
+        }
+        fail();
+      }
+      return value;
+    }
+    if (char === "[") {
+      index += 1;
+      skip();
+      const value = [];
+      if (text[index] === "]") {
+        index += 1;
+        return value;
+      }
+      for (; ; ) {
+        value.push(parseValue(false));
+        skip();
+        if (text[index] === ",") {
+          index += 1;
+          continue;
+        }
+        if (text[index] === "]") {
+          index += 1;
+          break;
+        }
+        fail();
+      }
+      return value;
+    }
+    for (const [token, held] of [["true", true], ["false", false], ["null", null]]) {
+      if (text.startsWith(token, index)) {
+        index += token.length;
+        return held;
+      }
+    }
+    if (char === "-" || char !== void 0 && char >= "0" && char <= "9") return parseNumber();
+    return fail();
+  };
+  try {
+    const value = parseValue(true);
+    skip();
+    if (index !== text.length) return { ok: false };
+    return { ok: true, value, duplicate, rootOperationIds };
+  } catch {
+    return { ok: false };
+  }
+}
+var FALLBACK_KEY_SCAN_LIMIT = 512;
+var FALLBACK_VALUE_SCAN_LIMIT = 4096;
+function fallbackOperationIds(text) {
+  const ids = [];
+  let quote = text.indexOf('"');
+  while (quote !== -1) {
+    const next = text[quote + 1];
+    if (next === "o" || next === "\\") {
+      const keyEnd = scanIntentStringEnd(text, quote, quote + FALLBACK_KEY_SCAN_LIMIT);
+      if (keyEnd !== void 0) {
+        let key;
+        try {
+          key = JSON.parse(text.slice(quote, keyEnd));
+        } catch {
+          key = void 0;
+        }
+        if (key === "operation_id") {
+          let index = skipIntentWhitespace(text, keyEnd);
+          if (text[index] === ":") {
+            index = skipIntentWhitespace(text, index + 1);
+            if (text[index] === '"') {
+              const valueEnd = scanIntentStringEnd(text, index, index + FALLBACK_VALUE_SCAN_LIMIT);
+              if (valueEnd !== void 0) {
+                try {
+                  const held = JSON.parse(text.slice(index, valueEnd));
+                  if (typeof held === "string") ids.push(held);
+                } catch {
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    quote = text.indexOf('"', quote + 1);
+  }
+  return ids;
+}
+var DIRECT_INTENT_KEYS = ["at", "operation_id", "method", "capability", "action", "input_digest", "context_digest", "grant_jti", "authority_source", "effects"];
+function skipIntentWhitespace(text, index) {
+  let held = index;
+  while (held < text.length && /\s/.test(text[held])) held += 1;
+  return held;
+}
+function parseIntentStringAt(text, start) {
+  if (text[start] !== '"') return { ok: false };
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === '"') {
+      index += 1;
+      try {
+        return { ok: true, value: JSON.parse(text.slice(start, index)), end: index };
+      } catch {
+        return { ok: false };
+      }
+    }
+    if (char === "\\") {
+      index += 1;
+      if (index >= text.length) return { ok: false };
+      const escape = text[index];
+      if (escape === "u") {
+        index += 1;
+        for (let step = 0; step < 4; step += 1) {
+          if (!/[0-9a-fA-F]/.test(text[index] ?? "")) return { ok: false };
+          index += 1;
+        }
+      } else if ('"\\/bfnrt'.includes(escape)) {
+        index += 1;
+      } else {
+        return { ok: false };
+      }
+      continue;
+    }
+    if (char.charCodeAt(0) < 32) return { ok: false };
+    index += 1;
+  }
+  return { ok: false };
+}
+function scanIntentStringEnd(text, start, limit = text.length) {
+  if (text[start] !== '"') return void 0;
+  let index = start + 1;
+  const cap = Math.min(text.length, limit);
+  while (index < cap) {
+    const char = text[index];
+    if (char === '"') return index + 1;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    index += 1;
+  }
+  return void 0;
+}
+function scanIntentScalar(text, start) {
+  let end;
+  for (const literal of ["true", "false", "null"]) {
+    if (text.startsWith(literal, start)) {
+      end = start + literal.length;
+      break;
+    }
+  }
+  if (end === void 0) {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(start));
+    if (match !== null) end = start + match[0].length;
+  }
+  if (end === void 0) return void 0;
+  const next = text[end];
+  if (next !== void 0 && !/[\s,}\]]/.test(next)) return void 0;
+  return end;
+}
+function skipIntentValue(text, start) {
+  let index = skipIntentWhitespace(text, start);
+  if (index >= text.length) return { end: index, complete: false };
+  const first = text[index];
+  if (first === '"') {
+    const stringEnd = scanIntentStringEnd(text, index);
+    return stringEnd === void 0 ? { end: text.length, complete: false } : { end: stringEnd, complete: true };
+  }
+  if (first === "{" || first === "[") {
+    const stack = [];
+    while (index < text.length) {
+      const char = text[index];
+      if (char === '"') {
+        const stringEnd = scanIntentStringEnd(text, index);
+        if (stringEnd === void 0) return { end: text.length, complete: false };
+        index = stringEnd;
+        continue;
+      }
+      if (char === "{" || char === "[") {
+        stack.push(char === "{" ? "}" : "]");
+      } else if (char === "}" || char === "]") {
+        if (stack.pop() !== char) return { end: text.length, complete: false };
+        if (stack.length === 0) return { end: index + 1, complete: true };
+      }
+      index += 1;
+    }
+    return { end: text.length, complete: false };
+  }
+  const scalarEnd = scanIntentScalar(text, index);
+  return scalarEnd === void 0 ? { end: index, complete: false } : { end: scalarEnd, complete: true };
+}
+function rootOperationIdsTolerant(text) {
+  const ids = [];
+  let index = skipIntentWhitespace(text, 0);
+  if (text[index] !== "{") return { ids, traversable: false };
+  index += 1;
+  let traversable = false;
+  while (index <= text.length) {
+    index = skipIntentWhitespace(text, index);
+    if (index >= text.length) break;
+    if (text[index] === "}") {
+      index += 1;
+      traversable = skipIntentWhitespace(text, index) === text.length;
+      break;
+    }
+    if (text[index] !== '"') break;
+    const key = parseIntentStringAt(text, index);
+    if (!key.ok) break;
+    index = skipIntentWhitespace(text, key.end);
+    if (text[index] !== ":") break;
+    index = skipIntentWhitespace(text, index + 1);
+    if (key.value === "operation_id" && text[index] === '"') {
+      const held = parseIntentStringAt(text, index);
+      if (held.ok) {
+        ids.push(held.value);
+        index = held.end;
+      } else {
+        const skipped = skipIntentValue(text, index);
+        index = skipped.end;
+        if (!skipped.complete) break;
+      }
+    } else {
+      const skipped = skipIntentValue(text, index);
+      index = skipped.end;
+      if (!skipped.complete) break;
+    }
+    index = skipIntentWhitespace(text, index);
+    if (text[index] === ",") {
+      index += 1;
+      const next = skipIntentWhitespace(text, index);
+      if (next >= text.length || text[next] === "}") break;
+      continue;
+    }
+    if (text[index] === "}") {
+      index += 1;
+      traversable = skipIntentWhitespace(text, index) === text.length;
+      break;
+    }
+    break;
+  }
+  return { ids, traversable };
+}
+function isStrictJson(text) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var DIRECT_INTENT_CANONICAL_SQL = `json_object(
+  'action', json_extract(intent_json, '$.action'),
+  'at', json_extract(intent_json, '$.at'),
+  'authority_source', json_extract(intent_json, '$.authority_source'),
+  'capability', json_extract(intent_json, '$.capability'),
+  'context_digest', json_extract(intent_json, '$.context_digest'),
+  'effects', json_extract(intent_json, '$.effects'),
+  'grant_jti', json_extract(intent_json, '$.grant_jti'),
+  'input_digest', json_extract(intent_json, '$.input_digest'),
+  'method', json_extract(intent_json, '$.method'),
+  'operation_id', json_extract(intent_json, '$.operation_id')
+)`;
+var SUSPECT_INTENT_WHERE = "intent_json IS NOT NULL";
+var SUSPECT_INTENT_SCOPE = `(json_extract(intent_json, '$.authority_source') IS NOT NULL OR json_extract(intent_json, '$.operation_id') IS NOT NULL OR instr(intent_json, '"operation_id"') > 0 OR instr(intent_json, 'authority_source') > 0 OR instr(intent_json, '\\u') > 0)`;
+var SUSPECT_INTENT_EXPRESSION = `CASE WHEN json_valid(intent_json) = 0 THEN 1 WHEN ${SUSPECT_INTENT_SCOPE} AND (operation_id IS NOT json_extract(intent_json, '$.operation_id') OR intent_json != ${DIRECT_INTENT_CANONICAL_SQL}) THEN 1 END`;
+var SUSPECT_INTENT_PREDICATE = `${SUSPECT_INTENT_WHERE} AND (${SUSPECT_INTENT_EXPRESSION}) = 1`;
+var SUSPECT_INTENT_INDEX_SQL = `CREATE INDEX executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
+var SUSPECT_INTENT_INDEX_CREATE = `CREATE INDEX IF NOT EXISTS executions_suspect_intent ON executions(${SUSPECT_INTENT_EXPRESSION}) WHERE ${SUSPECT_INTENT_PREDICATE}`;
+function directIntentMatchesRow(row) {
+  if (row.intent_json === null) return false;
+  const parsed = parseIntentJsonText(row.intent_json);
+  if (!parsed.ok || parsed.duplicate) return false;
+  if (parsed.value === null || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return false;
+  try {
+    if (canonicalJson(parsed.value) !== row.intent_json) return false;
+  } catch {
+    return false;
+  }
+  const intent = parsed.value;
+  if (Object.keys(intent).length !== DIRECT_INTENT_KEYS.length) return false;
+  for (const key of DIRECT_INTENT_KEYS) if (!Object.hasOwn(intent, key)) return false;
+  if (typeof intent["operation_id"] !== "string" || intent["operation_id"] !== row.operation_id) return false;
+  if (typeof intent["method"] !== "string" || intent["method"] !== row.commit_method) return false;
+  if (typeof intent["capability"] !== "string" || intent["capability"] !== (row.capability ?? `${row.plugin ?? ""}.${row.commit_method}`)) return false;
+  if (intent["action"] !== row.action) return false;
+  if (typeof intent["input_digest"] !== "string" || intent["input_digest"] !== row.input_digest) return false;
+  if (intent["context_digest"] !== row.context_digest) return false;
+  if (intent["grant_jti"] !== row.grant_jti) return false;
+  if (intent["authority_source"] !== row.authority_source) return false;
+  if (typeof intent["at"] !== "number" || !Number.isFinite(intent["at"]) || intent["at"] !== row.created_at) return false;
+  let effects;
+  try {
+    effects = JSON.parse(row.effects_json);
+  } catch {
+    return false;
+  }
+  return Array.isArray(intent["effects"]) && sameJson(intent["effects"], effects);
+}
 function hardenJournalPermissions(path, hardenDir) {
   if (process.platform === "win32") return;
   if (hardenDir) {
@@ -1325,7 +1708,13 @@ function openExecutionJournal(options) {
       throw error;
     }
   }
+  db.exec("DROP INDEX IF EXISTS executions_intent_operation_id");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS executions_operation_id ON executions(operation_id) WHERE operation_id IS NOT NULL");
+  const existingSuspectIndex = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'executions_suspect_intent'").get();
+  if (existingSuspectIndex !== void 0 && existingSuspectIndex.sql !== SUSPECT_INTENT_INDEX_SQL) {
+    db.exec("DROP INDEX executions_suspect_intent");
+  }
+  db.exec(SUSPECT_INTENT_INDEX_CREATE);
   const checkpointTruncate = () => {
     try {
       db.exec("PRAGMA busy_timeout = 0");
@@ -1945,6 +2334,8 @@ function openExecutionJournal(options) {
       if (!input.ok) return input;
       const context = bindingContextDigestOf(record.bindingContext);
       if (!context.ok) return context;
+      const priorCandidate = record[PRIOR_DIRECT_OPERATION_ID];
+      const priorOperationId = nonEmptyText(priorCandidate) ? priorCandidate : void 0;
       const grant = record.grant;
       const grantless = grant === void 0;
       if (grantless && binding.authoritySource === null) {
@@ -1959,7 +2350,6 @@ function openExecutionJournal(options) {
       const retryableGrantless = grantless && binding.operationId !== null;
       const operationId = grantless ? retryableGrantless ? binding.operationId : null : binding.operationId;
       const planId = grantless && !retryableGrantless ? `direct:${randomUUID()}` : directPlanIdOf(binding);
-      const existingOfOperation = (heldOperationId) => db.prepare("SELECT * FROM executions WHERE operation_id = ?").get(heldOperationId);
       return transaction(() => {
         const at = now();
         if (grantless && !retryableGrantless) {
@@ -2014,11 +2404,69 @@ function openExecutionJournal(options) {
             "Reconcile or inspect the earlier direct record with its original plan id; do not retry it under a new operation id."
           );
         }
-        const existing = existingOfOperation(operationId);
+        const legacyPlanId = priorOperationId === void 0 ? void 0 : directPlanIdOf({ ...binding, operationId: priorOperationId });
+        const expectedPlanIds = /* @__PURE__ */ new Set([planId]);
+        if (legacyPlanId !== void 0) expectedPlanIds.add(legacyPlanId);
+        const expectedOperationIds = /* @__PURE__ */ new Set([operationId]);
+        if (priorOperationId !== void 0) expectedOperationIds.add(priorOperationId);
+        const candidateClauses = [];
+        const candidateParams = [];
+        for (const expectedPlanId of expectedPlanIds) {
+          candidateClauses.push("plan_id = ?");
+          candidateParams.push(expectedPlanId);
+        }
+        for (const expectedOperationId of expectedOperationIds) {
+          candidateClauses.push("operation_id = ?");
+          candidateParams.push(expectedOperationId);
+        }
+        const candidateMap = /* @__PURE__ */ new Map();
+        for (const row of db.prepare(`SELECT * FROM executions WHERE ${candidateClauses.join(" OR ")}`).all(...candidateParams)) {
+          candidateMap.set(row.plan_id, row);
+        }
+        if (priorOperationId !== void 0) {
+          const hasSuspect = db.prepare(`SELECT 1 FROM executions WHERE ${SUSPECT_INTENT_PREDICATE} LIMIT 1`).get();
+          if (hasSuspect !== void 0) {
+            const suspectRows = db.prepare(`SELECT * FROM executions WHERE ${SUSPECT_INTENT_PREDICATE}`).all();
+            for (const row of suspectRows) {
+              if (row.intent_json === null) continue;
+              const recovered = rootOperationIdsTolerant(row.intent_json);
+              const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held));
+              const rootOnly = isStrictJson(row.intent_json);
+              const matches = recoveredMatch || !rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
+              if (matches) candidateMap.set(row.plan_id, row);
+            }
+          }
+        }
+        const candidates = [...candidateMap.values()];
+        if (candidates.length > 1) {
+          return refuse(
+            "PLAN_USED",
+            "earlier direct records for this operation are ambiguous and cannot be matched safely; nothing ran again",
+            "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+          );
+        }
+        const existing = candidates[0];
         if (existing !== void 0) {
           const claimContext = contextOfNormalized(binding);
-          if (existing.plan_id !== planId || !sameIdentity(existing, claimContext)) {
+          if (!sameIdentity(existing, claimContext)) {
             return refuse("PERMISSION_DENIED", "this operation id is already bound to another authenticated caller or request identity", "Use the original caller identity, or obtain a distinct operation id for a new operation.");
+          }
+          const intentConsistent = directIntentMatchesRow(existing);
+          const currentEvidence = intentConsistent && existing.plan_id === planId && existing.operation_id === operationId;
+          const legacyEvidence = intentConsistent && priorOperationId !== void 0 && legacyPlanId !== void 0 && existing.plan_id === legacyPlanId && existing.operation_id === priorOperationId;
+          if (!currentEvidence && !legacyEvidence) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+            );
+          }
+          if (legacyEvidence && (existing.authority_source !== "plugin-local" || existing.grant_jti !== null || grant !== void 0)) {
+            return refuse(
+              "PLAN_USED",
+              "earlier direct records for this operation have inconsistent evidence and cannot be matched safely; nothing ran again",
+              "Reconcile or inspect the earlier direct records with their original plan ids; do not retry this operation under a new id."
+            );
           }
           if ((existing.authority_source ?? null) !== binding.authoritySource) {
             return refuse("PLAN_INVALID", "this operation id is already bound to another execution authority source", "Use the original authority source, or obtain a distinct operation id for a new operation.");
@@ -3063,6 +3511,7 @@ export {
   measureHostExecution,
   writeOnlyInputValues,
   privateEchoInOutput,
+  PRIOR_DIRECT_OPERATION_ID,
   PLAN_TTL_MS,
   PLAN_ID_BYTES,
   PLAN_MAX_BYTES,

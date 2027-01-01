@@ -2984,6 +2984,68 @@ function cloneJson(value, what) {
     invalid(`${what} must be JSON-serializable`);
   }
 }
+var RESERVED_OPTION_KEYS = /* @__PURE__ */ new Set(["access", "accounts", "allowUntestedHost", "execution"]);
+var DANGEROUS_JSON_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+function validateJsonData(value, where, seen = /* @__PURE__ */ new WeakSet()) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) invalid(`${where} must not contain non-finite numbers`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) invalid(`${where} must not contain a cycle`);
+    seen.add(value);
+    value.forEach((item, index) => validateJsonData(item, `${where}[${index}]`, seen));
+    seen.delete(value);
+    return;
+  }
+  if (!plain(value)) invalid(`${where} must contain only JSON values`);
+  if (seen.has(value)) invalid(`${where} must not contain a cycle`);
+  seen.add(value);
+  for (const [key, item] of Object.entries(value)) {
+    if (DANGEROUS_JSON_KEYS.has(key)) invalid(`${where} must not contain the prototype key ${JSON.stringify(key)}`);
+    validateJsonData(item, `${where}.${key}`, seen);
+  }
+  seen.delete(value);
+}
+function checkOptions(value) {
+  if (!plain(value)) invalid("options must be an object of plugin-specific JSON options");
+  validateJsonData(value, "options");
+  for (const key of Object.keys(value)) {
+    if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`);
+  }
+  const options = cloneJson(value, "options");
+  checkNoRealCredentials(options, "options");
+  return deepFreeze(options);
+}
+function checkMcpStatus(value) {
+  if (!plain(value)) invalid("mcpStatus must be a map of server name to MCP status");
+  validateJsonData(value, "mcpStatus");
+  const statuses = {};
+  for (const [name, raw] of Object.entries(value)) {
+    if (name.trim() === "" || /[\x00-\x1f\x7f]/.test(name)) invalid("mcpStatus keys must be non-empty one-line server names");
+    if (!plain(raw)) invalid(`mcpStatus.${name} must be an object with status`);
+    const keys = Object.keys(raw);
+    const status = raw["status"];
+    if (status === "connected" || status === "pending" || status === "disabled") {
+      if (keys.length !== 1) invalid(`mcpStatus.${name} with status ${status} must not carry other fields`);
+      statuses[name] = { status };
+      continue;
+    }
+    if (status === "failed" || status === "needs_auth") {
+      const error2 = raw["error"];
+      if (keys.length !== 2 || !keys.includes("error")) invalid(`mcpStatus.${name} with status ${status} must carry only status and error`);
+      if (typeof error2 !== "string" || error2.trim() === "" || error2.length > 300 || /[\x00-\x1f\x7f]/.test(error2)) {
+        invalid(`mcpStatus.${name}.error must be one non-empty line of at most 300 characters`);
+      }
+      statuses[name] = { status, error: error2 };
+      continue;
+    }
+    invalid(`mcpStatus.${name}.status must be connected, pending, disabled, failed or needs_auth`);
+  }
+  checkNoRealCredentials(statuses, "mcpStatus");
+  return deepFreeze(statuses);
+}
 function checkSyntheticCredential(value, where) {
   if (value === void 0) return void 0;
   if (typeof value !== "string" || !value.startsWith("synthetic-") || value.length <= "synthetic-".length) {
@@ -3108,6 +3170,8 @@ function syntheticProviderFixture(spec) {
       ...credential === void 0 ? {} : { credential }
     });
   }
+  const options = spec.options === void 0 ? deepFreeze({}) : checkOptions(spec.options);
+  const mcpStatus = spec.mcpStatus === void 0 ? deepFreeze({}) : checkMcpStatus(spec.mcpStatus);
   const rawState = spec.state ?? {};
   if (!plain(rawState)) invalid("state must be an object");
   const state = cloneJson(rawState, "state");
@@ -3167,9 +3231,11 @@ function syntheticProviderFixture(spec) {
   const canonical = {
     plugin: spec.plugin,
     accounts,
+    options,
     state,
     inputs,
     expectedEffects,
+    mcpStatus,
     ...spec.fetch === void 0 ? {} : { fetch: spec.fetch },
     ...mcp === void 0 ? {} : { mcp },
     ...spec.answerAsk === void 0 ? {} : { answerAsk: spec.answerAsk },
@@ -3179,9 +3245,11 @@ function syntheticProviderFixture(spec) {
     kind: "synthetic-provider-fixture",
     plugin: spec.plugin,
     accounts: deepFreeze(accounts),
+    options,
     state: deepFreeze(cloneJson(state, "state")),
     inputs: deepFreeze(cloneJson(inputs, "inputs")),
     expectedEffects: deepFreeze(cloneJson(expectedEffects, "expectedEffects")),
+    mcpStatus,
     ...uncertain === void 0 ? {} : { uncertain }
   });
   trusted.set(fixture, canonical);
@@ -3199,9 +3267,11 @@ function serializeSyntheticFixture(fixture) {
   const serialized = {
     plugin: spec.plugin,
     accounts: cloneJson(spec.accounts ?? [], "accounts"),
+    options: cloneJson(spec.options ?? {}, "options"),
     state: cloneJson(spec.state ?? {}, "state"),
     inputs: cloneJson(spec.inputs ?? {}, "inputs"),
     expectedEffects: cloneJson(spec.expectedEffects ?? {}, "expectedEffects"),
+    mcpStatus: cloneJson(spec.mcpStatus ?? {}, "mcpStatus"),
     ...spec.uncertain === void 0 ? {} : { uncertain: spec.uncertain },
     mcpTools: cloneJson(spec.mcp?.tools ?? [], "mcp.tools"),
     hasFetch: spec.fetch !== void 0,
@@ -3572,11 +3642,17 @@ var RemoteSyntheticView = class {
   get accounts() {
     return this.read().accounts;
   }
+  get options() {
+    return this.read().options;
+  }
   get inputs() {
     return this.read().inputs;
   }
   get expectedEffects() {
     return this.read().expectedEffects;
+  }
+  get mcpStatus() {
+    return this.read().mcpStatus;
   }
   get state() {
     return this.read().state;
@@ -18842,7 +18918,7 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
   const aliases = fixture !== void 0 ? (spec?.accounts ?? []).map((account) => account.alias) : options.accounts ?? [];
   const profiles = fixture !== void 0 ? Object.fromEntries((spec?.accounts ?? []).map((account) => [account.alias, account.profile ?? {}])) : Object.fromEntries(aliases.map((alias) => [alias, {}]));
-  const pluginOptions = { access: "all", ...aliases.length === 0 ? {} : { accounts: profiles } };
+  const pluginOptions = { ...spec?.options ?? {}, access: "all", ...aliases.length === 0 ? {} : { accounts: profiles } };
   const inputs = fixture !== void 0 ? spec?.inputs ?? {} : options.inputs ?? {};
   const dependency = providerDependency(manifest);
   const hasFixture = fixture !== void 0;

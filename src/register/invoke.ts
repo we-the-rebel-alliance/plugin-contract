@@ -25,6 +25,7 @@ import { parseHostCostCeiling, type UsdMicros } from "../internal/execution/cost
 import { checkHostMeasurementAvailable, measureHostExecution } from "../internal/execution/measurement.ts"
 import type { ErrorCode } from "../internal/events.ts"
 import { RECONCILIATION_NEXT } from "../internal/failure.ts"
+import { PRIOR_DIRECT_OPERATION_ID } from "../internal/execution/journal.ts"
 import { bindingContextProblem } from "../internal/plain-json.ts"
 import { operationIdFieldBounds } from "../internal/operation-id.ts"
 import { privateEchoInOutput, writeOnlyInputValues } from "../internal/execution/write-only.ts"
@@ -226,26 +227,32 @@ function secretsContainMatch(value: unknown, secrets: readonly string[]): boolea
   return secrets.some((secret) => secret !== "" && text.includes(secret))
 }
 
+function stringContainsPrivate(value: string, privateValues: readonly unknown[]): boolean {
+  return privateValues.some((secret) => {
+    if (typeof secret === "string") return secret !== "" && value.includes(secret)
+    if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret))
+    return false
+  })
+}
+
 function containsWriteOnlyValue(value: unknown, privateValues: readonly unknown[]): boolean {
   if (privateValues.length === 0 || value === null || value === undefined) return false
   if (Array.isArray(value)) return value.some((item) => containsWriteOnlyValue(item, privateValues))
   if (plain(value)) {
-    return Object.entries(value).some(([key, held]) => {
-      const privateKey = privateValues.some((secret) => typeof secret === "string" && secret !== "" && key === secret)
-      return privateKey || containsWriteOnlyValue(held, privateValues)
-    })
+    return Object.entries(value).some(([key, held]) => stringContainsPrivate(key, privateValues) || containsWriteOnlyValue(held, privateValues))
   }
-  if (typeof value === "string") {
-    return privateValues.some((secret) => {
-      if (typeof secret === "string") return secret !== "" && value.includes(secret)
-      if (typeof secret === "number" || typeof secret === "boolean") return value.includes(String(secret))
-      return false
-    })
-  }
+  if (typeof value === "string") return stringContainsPrivate(value, privateValues)
   if (typeof value === "number" || typeof value === "boolean") {
     return privateValues.some((secret) => typeof secret === typeof value && Object.is(secret, value))
   }
   return false
+}
+
+function shortfallContainsPrivate(value: unknown, privateValues: readonly unknown[]): boolean {
+  if (!plain(value)) return containsWriteOnlyValue(value, privateValues)
+  if (typeof value["what"] === "string" && stringContainsPrivate(value["what"], privateValues)) return true
+  const signIn = value["signIn"]
+  return signIn !== undefined && containsWriteOnlyValue(signIn, privateValues)
 }
 
 const SAFE_LIBRARY_NEXT = new Set([DECLINED_NEXT_STEP, RECONCILIATION_NEXT])
@@ -258,12 +265,12 @@ function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unk
     const unsafeWhat = containsWriteOnlyValue(own.what, privateValues)
     const unsafeNext = !SAFE_LIBRARY_NEXT.has(own.next) && containsWriteOnlyValue(own.next, privateValues)
     const unsafeAccount = own.account !== undefined && containsWriteOnlyValue(own.account, privateValues)
-    const unsafeShortfall = own.shortfall !== undefined && containsWriteOnlyValue(own.shortfall, privateValues)
+    const unsafeShortfall = own.shortfall !== undefined && shortfallContainsPrivate(own.shortfall, privateValues)
     if (!unsafeWhat && !unsafeNext && !unsafeAccount && !unsafeShortfall) return error
     return new RegisterError(
       refusal(
         own.code,
-        unsafeWhat ? `${entry.name} failed with an error containing a writeOnly input value` : own.what,
+        unsafeWhat ? `${entry.name} failed with an error containing a private input value` : own.what,
         unsafeNext ? SAFE_PRIVATE_NEXT : own.next,
         {
           ...(unsafeAccount || own.account === undefined ? {} : { account: own.account }),
@@ -275,15 +282,15 @@ function sanitizePrivateHandlerError(error: unknown, privateValues: readonly unk
     )
   }
   if (typeof error === "string" && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT))
   }
   if (error instanceof Error) {
     return containsWriteOnlyValue(error.message, privateValues)
-      ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+      ? new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT))
       : error
   }
   if (typeof error === "object" && error !== null && containsWriteOnlyValue(error, privateValues)) {
-    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a writeOnly input value`, RECONCILIATION_NEXT))
+    return new RegisterError(refusal("UNAVAILABLE", `${environment.name}.${entry.name} failed with an error containing a private input value`, RECONCILIATION_NEXT))
   }
   return error
 }
@@ -904,8 +911,7 @@ function schemaViolationRefusal(what: string): RegisterError {
   return error
 }
 
-export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
-  const normalized = normalizeOutput(entry, value)
+function checkedNormalizedOutput(entry: MethodEntry, normalized: unknown): unknown {
   if (entry.item.plans === true) {
     const plan = validatePlanAnswer(normalized)
     if (!plan.ok) {
@@ -922,6 +928,10 @@ export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
   const checked = validate(entry.output, normalized)
   if (!checked.ok) throw schemaViolationRefusal(`${entry.name} answered something its schema does not describe: ${checked.problems.join("; ")}`)
   return checked.value
+}
+
+export function checkedOutput(entry: MethodEntry, value: unknown): unknown {
+  return checkedNormalizedOutput(entry, normalizeOutput(entry, value))
 }
 
 const PLAN_FIELDS = ["output", "reaches", "changes", "cost", "trust"] as const
@@ -1056,8 +1066,14 @@ export interface ExecuteResult {
   readonly statusHandle?: string | undefined
 }
 
+interface DirectOperationIdentity {
+  readonly operationId: string
+  /** Prior raw plugin-local key only for in-memory migration lookup; never persisted. */
+  readonly priorOperationId?: string | undefined
+}
+
 /** Resolve a direct write's opt-in operation id from its declared input field, bound to trusted authority. */
-function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, binding: ExecutionBinding): string | undefined {
+function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, prepared: PreparedCall, binding: ExecutionBinding): DirectOperationIdentity | undefined {
   const field = entry.item.operationIdField
   if (field === undefined || !Object.hasOwn(prepared.input, field)) return undefined
   const value = prepared.input[field]
@@ -1068,11 +1084,16 @@ function directOperationIdFor(environment: CallEnvironment, entry: MethodEntry, 
   if (value.length < bounds.min || value.length > bounds.max) {
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name}'s ${field} must be from ${bounds.min} to ${bounds.max} characters`, `Pass an operation id within the declared length.`))
   }
-  if (binding.authoritySource === "plugin-local") return value
+  if (binding.authoritySource === "plugin-local") {
+    return {
+      operationId: `direct-op:local:${digestValue({ domain: "plugin-local", key: value })}`,
+      priorOperationId: value,
+    }
+  }
   if (binding.operationId === undefined) {
     throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no authenticated stable operation id`, "Have the trusted host return an operation id distinct from the grant and session."))
   }
-  return `direct-op:${digestValue({ host: binding.operationId, key: value })}`
+  return { operationId: `direct-op:${digestValue({ host: binding.operationId, key: value })}` }
 }
 
 /** Resolve the plugin's canonical JSON binding context for a direct write, if it declares one. */
@@ -1197,6 +1218,23 @@ export async function execute(
     )
   }
 
+  const privateInputValues = entry.item.operationIdField === undefined ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
+  if (entry.item.operationIdField !== undefined && prepared.executionBinding?.authoritySource === "plugin-local") {
+    const localKey = prepared.input[entry.item.operationIdField]
+    if (typeof localKey === "string" && localKey !== "" && !privateInputValues.includes(localKey)) privateInputValues.push(localKey)
+  }
+  const replayPrivateRefusal = (binding: ExecutionBinding | undefined, result: unknown): void => {
+    if (entry.item.operationIdField === undefined || binding?.authoritySource !== "plugin-local" || privateInputValues.length === 0) return
+    if (privateEchoInOutput(result, entry.output, privateInputValues)) {
+      throw new RegisterError(
+        refusal(
+          "PLAN_USED",
+          `the stored result for ${environment.name}.${entry.name} contains a private input value; nothing was replayed`,
+          RECONCILIATION_NEXT,
+        ),
+      )
+    }
+  }
   let claim: ExecutionClaim | undefined
   let statusHandle: string | undefined = prepared.planId
   const publicResult = (candidate: unknown): unknown => (entry.item.plans === true ? candidate : stripReportedUsage(candidate))
@@ -1222,25 +1260,33 @@ export async function execute(
     })
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)))
+      replayPrivateRefusal(binding, replayed)
+      return { value: replayed, replayed: true, statusHandle: begun.planId }
     }
     claim = begun.claim
     statusHandle = begun.claim.planId
   } else if (entry.item.commits === undefined && entry.item.plans !== true && entry.item.class !== "read") {
     const binding = prepared.executionBinding
     if (binding === undefined) throw new RegisterError(refusal("PERMISSION_DENIED", `${environment.name}.${entry.name} has no execution binding`, "Run the call through the plugin's registered door."))
-    const operationId = directOperationIdFor(environment, entry, prepared, binding)
+    const identity = directOperationIdFor(environment, entry, prepared, binding)
     const bindingContext = await directBindingContextFor(environment, entry, prepared, authorization)
-    const begun = environment.execution.beginDirect({
+    const directRecord = {
       ...binding,
-      operationId,
+      operationId: identity?.operationId,
       input: prepared.executionInput ?? prepared.input,
       inputSchema: entry.input,
       ...(bindingContext === undefined ? {} : { bindingContext }),
-    })
+    }
+    if (identity?.priorOperationId !== undefined) {
+      Object.defineProperty(directRecord, PRIOR_DIRECT_OPERATION_ID, { value: identity.priorOperationId, enumerable: true, configurable: true })
+    }
+    const begun = environment.execution.beginDirect(directRecord)
     if (!begun.ok) throw new RegisterError(refusedFromExecution(begun))
     if (begun.kind === "replayed") {
-      return { value: publicResult(normalizeOutput(entry, structuredClone(begun.result))), replayed: true, statusHandle: begun.planId }
+      const replayed = publicResult(normalizeOutput(entry, structuredClone(begun.result)))
+      replayPrivateRefusal(binding, replayed)
+      return { value: replayed, replayed: true, statusHandle: begun.planId }
     }
     claim = begun.claim
     statusHandle = begun.claim.planId
@@ -1342,7 +1388,6 @@ export async function execute(
             ...(tokenOptions?.signal === undefined ? {} : { signal: tokenOptions.signal }),
           }),
     }
-    const privateInputValues = entry.item.operationIdField === undefined ? [] : writeOnlyInputValues(prepared.executionInput ?? prepared.input, entry.input)
     // The handler's approved method scope covers the vendor calls it makes, so they run without a second question.
     let rawResult: unknown
     try {
@@ -1365,7 +1410,8 @@ export async function execute(
     } catch (error) {
       throw entry.item.operationIdField === undefined ? error : sanitizePrivateHandlerError(error, privateInputValues, environment, entry)
     }
-    // Take the secret out before validation, so that no validation error names it, and copy it before recordPlan.
+    // Take a planned answer's secret out before normalising or validation, so a non-enumerable secret or a custom
+    // toJSON() cannot hide it from the commit or expose it publicly; copy it before recordPlan.
     let previewSecret: { readonly hasSecret: boolean; readonly value: unknown } = { hasSecret: false, value: undefined }
     let resultToValidate: unknown = rawResult
     if (entry.item.plans === true && plain(rawResult)) {
@@ -1377,7 +1423,15 @@ export async function execute(
         previewSecret = { hasSecret: true, value: structuredClone(normalizeOutput(entry, extracted.secret)) }
       }
     }
-    const checkedValue = checkedOutput(entry, resultToValidate)
+    // Materialise the full handler answer once for validation. Direct responses normalise the raw answer before the
+    // privacy check so getters/toJSON run once and the privacy check and schema validation inspect the same value;
+    // planned answers normalise the already secret-stripped answer.
+    const normalizedResult = normalizeOutput(entry, entry.item.plans === true ? resultToValidate : rawResult)
+    resultToValidate = normalizedResult
+    if (entry.item.operationIdField !== undefined && privateEchoInOutput(resultToValidate, entry.output, privateInputValues)) {
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`)
+    }
+    const checkedValue = checkedNormalizedOutput(entry, resultToValidate)
     const rawPublic = publicResult(checkedValue)
     if (resolvedCredential !== undefined && secretsContainMatch(rawPublic, [resolvedCredential.secret])) {
       throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing an account credential`)
@@ -1386,7 +1440,7 @@ export async function execute(
       throw schemaViolationRefusal(`${environment.name}.${entry.name} repeats its secret in another field of the preview`)
     }
     if (entry.item.operationIdField !== undefined && privateEchoInOutput(rawPublic, entry.output, privateInputValues)) {
-      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a writeOnly input value`)
+      throw schemaViolationRefusal(`${environment.name}.${entry.name} returned an answer containing a private input value`)
     }
     const redacted = replaceSecretsInValue(rawPublic, planSecretStrings)
     // The commit method and the trust of a preview are the contract's own words, never a secret.
