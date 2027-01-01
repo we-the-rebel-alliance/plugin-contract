@@ -3284,6 +3284,87 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     }
   })
 
+  test("compiled createHost validates installed manifest identity and schema before plugin import or setup", { skip: skipHost, timeout: 120_000 }, async () => {
+    const compiledKit = (await import(pathToFileURL(join(root, "dist", "kit.js")).href)) as typeof import("../src/kit.ts")
+    const directory = copyOf(providerDirectory)
+    const packageFile = join(directory, "package.json")
+    const entry = join(directory, "index.js")
+    const loadedMarker = join(directory, "loaded.marker")
+    const setupMarker = join(directory, "setup.marker")
+    const installed = JSON.parse(readFileSync(packageFile, "utf8")) as { capabilities: Manifest }
+    const original = readFileSync(entry, "utf8")
+    const hook = "    assertHost(context, manifest)\n"
+    assert.ok(original.includes(hook))
+    writeFileSync(entry, `import { writeFileSync as mark } from "node:fs"\nmark(${JSON.stringify(loadedMarker)}, "loaded")\n` + original.replace(hook, `    mark(${JSON.stringify(setupMarker)}, "setup")\n${hook}`))
+    const installedOptions = installed.capabilities.options as unknown as { properties: Record<string, unknown> }
+    installedOptions.properties["zone"] = { type: "string", enum: ["west"], description: "The synthetic region." }
+    const baseAccounts = [
+      { alias: "work", profile: { region: "north" } },
+      { alias: "personal", profile: { region: "south" } },
+    ]
+    const cases: readonly (readonly [string, string])[] = [
+      ["omitted", "valid"],
+      ["omitted", "undeclared"],
+      ["omitted", "invalid-type"],
+      ["omitted", "invalid-enum"],
+      ["omitted", "account-profile"],
+      ["omitted", "host-option"],
+      ["stale", "undeclared"],
+      ["stale", "invalid-enum"],
+      ["stale", "host-option"],
+      ["wrong-identity", "valid"],
+      ["incomplete", "valid"],
+    ]
+    for (const [hint, field] of cases) {
+      rmSync(loadedMarker, { force: true })
+      rmSync(setupMarker, { force: true })
+      writeFileSync(packageFile, JSON.stringify(installed))
+      const hintManifest = structuredClone(installed.capabilities) as unknown as {
+        plugin: { name: string }
+        options: { additionalProperties?: boolean; properties: { zone: unknown; accounts?: { additionalProperties?: { additionalProperties?: boolean } } } }
+      }
+      if (hint === "stale") {
+        const options = hintManifest.options
+        options.additionalProperties = true
+        options.properties.zone = {}
+        if (options.properties.accounts?.additionalProperties !== undefined) options.properties.accounts.additionalProperties.additionalProperties = true
+      }
+      if (hint === "wrong-identity") hintManifest.plugin.name = "other"
+      const fixtureOptions: Record<string, unknown> = field === "undeclared" ? { undeclaredField: true } : field === "invalid-type" ? { zone: 9 } : field === "invalid-enum" ? { zone: "east" } : { zone: "west" }
+      const profiles = structuredClone(baseAccounts)
+      if (field === "account-profile") profiles[1]!.profile = { region: "south", undeclaredField: true } as never
+      const fixture = compiledKit.syntheticProviderFixture({ plugin: "fixture", accounts: profiles, options: fixtureOptions })
+      const manifest: Manifest | undefined = hint === "incomplete" ? ({ plugin: { name: "fixture" } } as unknown as Manifest) : hint === "omitted" ? undefined : (hintManifest as unknown as Manifest)
+      const run = await compiledKit.createHost({
+        version: "2.6.7",
+        directory,
+        pluginId: "fixture",
+        fixture,
+        ...(manifest === undefined ? {} : { manifest }),
+        ...(field === "host-option" ? { options: { undeclaredField: true } } : {}),
+      })
+      try {
+        const valid = field === "valid" && hint !== "wrong-identity"
+        const refused = run.failure !== undefined || run.refusal !== undefined
+        const loaded = existsSync(loadedMarker)
+        const started = existsSync(setupMarker)
+        if (valid) {
+          assert.equal(refused, false, `${hint}/${field}: ${run.failure ?? run.refusal ?? ""}`)
+          assert.equal(loaded, true, `${hint}/${field}: plugin imported`)
+          assert.equal(started, true, `${hint}/${field}: setup started`)
+          const answer = await run.call("status", {}, { rules: [{ action: "*", resource: "*", effect: "allow" }] })
+          assert.equal(answer.ok, true, `${hint}/${field}: status ready`)
+        } else {
+          assert.equal(refused, true, `${hint}/${field}: invalid options are refused`)
+          assert.equal(loaded, false, `${hint}/${field}: plugin never imported`)
+          assert.equal(started, false, `${hint}/${field}: setup never started`)
+        }
+      } finally {
+        await run.close()
+      }
+    }
+  })
+
   test("an unprotected raw MCP mutation is reported by conformance and host dispatch uses real permission rules", { skip: skipHost, timeout: 120_000 }, async () => {
     const manifest = manifestOf(providerDirectory)
     const fixture = providerFixture({ mutatingListFiles: true })

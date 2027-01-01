@@ -12169,6 +12169,8 @@ var init_text = __esm({
 });
 
 // src/manifest/schema.ts
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 function emptyJsonValueProblem(value, where) {
   if (typeof value === "string") return value.length === 0 ? `${where} must not be empty` : void 0;
   if (Array.isArray(value)) {
@@ -12618,6 +12620,37 @@ function checkManifest(value) {
     }
   }
   return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
+}
+function readInstalledManifest(directory, options = {}) {
+  const file2 = join(directory, "package.json");
+  let pkg;
+  try {
+    pkg = JSON.parse(readFileSync(file2, "utf8"));
+  } catch (error2) {
+    const reason = error2.code === "ENOENT" ? "there is no package.json there" : "its package.json is not JSON";
+    return { ok: false, problems: [`no manifest at ${directory}: ${reason}`] };
+  }
+  if (!plain5(pkg)) return { ok: false, problems: [`no manifest at ${directory}: its package.json is not an object`] };
+  const { name, version: version2, capabilities } = pkg;
+  if (typeof name !== "string" || typeof version2 !== "string") return { ok: false, problems: [`no manifest at ${directory}: its package.json has no name and version`] };
+  if (options.version !== void 0 && options.version !== version2) {
+    return { ok: false, problems: [`${name} at ${directory} is version ${version2}, not the ${options.version} the install names`] };
+  }
+  if (capabilities === void 0) return { ok: false, problems: [`${name} ${version2} declares no manifest (no top-level "capabilities" key)`] };
+  const checked = checkManifest(capabilities);
+  if (!checked.ok) return { ok: false, problems: checked.problems.map((problem) => `${name} ${version2}: ${problem}`) };
+  let hash2;
+  try {
+    const rawHash = manifestHash(capabilities);
+    if (rawHash !== manifestHash(checked.value)) {
+      return { ok: false, problems: [`${name} ${version2}: capabilities changed when validated, so the installed hash would not match the manifest`] };
+    }
+    hash2 = rawHash;
+  } catch (error2) {
+    const reason = error2 instanceof Error ? error2.message : "it cannot be hashed";
+    return { ok: false, problems: [`${name} ${version2}: capabilities cannot be hashed: ${reason}`] };
+  }
+  return { ok: true, value: { package: name, version: version2, directory, manifest: checked.value, hash: hash2 } };
 }
 function findAction(manifest, id) {
   return manifest.actions.find((action2) => action2.id === id);
@@ -13508,14 +13541,14 @@ var init_status = __esm({
 
 // src/internal/data-path.ts
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join as join2 } from "node:path";
 function defaultEventLogPath(name) {
-  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share");
-  return join(data, "opencode", "plugin-data", name, "events.jsonl");
+  const data = process.env["XDG_DATA_HOME"] || join2(homedir(), ".local", "share");
+  return join2(data, "opencode", "plugin-data", name, "events.jsonl");
 }
 function defaultExecutionPath(name) {
-  const data = process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share");
-  return join(data, "opencode", "plugin-data", name, "execution.sqlite");
+  const data = process.env["XDG_DATA_HOME"] || join2(homedir(), ".local", "share");
+  return join2(data, "opencode", "plugin-data", name, "execution.sqlite");
 }
 var init_data_path = __esm({
   "src/internal/data-path.ts"() {
@@ -14772,8 +14805,8 @@ var init_envelope = __esm({
 
 // src/telemetry/log.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { closeSync, existsSync as existsSync2, fchmodSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync as readFileSync2, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { dirname as dirname2, resolve } from "node:path";
 function syncDirectory(directory) {
   let fd;
   try {
@@ -14829,7 +14862,7 @@ function createEventLog(options) {
   let chainsLoaded = false;
   function readAll() {
     try {
-      const text3 = readFileSync(path, "utf8");
+      const text3 = readFileSync2(path, "utf8");
       const lines = text3.split("\n");
       if (lines.at(-1) === "") lines.pop();
       const events2 = [];
@@ -14895,7 +14928,7 @@ function createEventLog(options) {
     const tmpPath = `${path}.tmp.${process.pid}.${randomUUID2()}`;
     let fd;
     try {
-      const existed = existsSync(path);
+      const existed = existsSync2(path);
       fd = openSync(tmpPath, "w", 384);
       try {
         fchmodSync(fd, 384);
@@ -14908,7 +14941,7 @@ function createEventLog(options) {
       closeSync(fd);
       fd = void 0;
       renameSync(tmpPath, path);
-      if (!existed) syncDirectory(dirname(path));
+      if (!existed) syncDirectory(dirname2(path));
       return true;
     } catch {
       if (fd !== void 0) {
@@ -14925,7 +14958,7 @@ function createEventLog(options) {
     }
   }
   function appendLineDirect(line) {
-    const created = !existsSync(path);
+    const created = !existsSync2(path);
     const fd = openSync(path, "a", 384);
     try {
       try {
@@ -14939,16 +14972,16 @@ function createEventLog(options) {
     } finally {
       closeSync(fd);
     }
-    if (created) syncDirectory(dirname(path));
+    if (created) syncDirectory(dirname2(path));
     return true;
   }
   function writeBounded(event, line) {
     try {
-      mkdirSync(dirname(path), { recursive: true, mode: 448 });
+      mkdirSync(dirname2(path), { recursive: true, mode: 448 });
       repairTornTail(path);
       const maxBytes = resolveMaxBytes();
       const lineBytes = Buffer.byteLength(line, "utf8");
-      const currentSize = existsSync(path) ? statSync(path).size : 0;
+      const currentSize = existsSync2(path) ? statSync(path).size : 0;
       if (currentSize + lineBytes <= maxBytes) {
         return appendLineDirect(line);
       }
@@ -15026,7 +15059,7 @@ function createEventLog(options) {
     path,
     checkWritable() {
       try {
-        mkdirSync(dirname(path), { recursive: true, mode: 448 });
+        mkdirSync(dirname2(path), { recursive: true, mode: 448 });
         const fd = openSync(path, "a", 384);
         closeSync(fd);
         return true;
@@ -15152,7 +15185,7 @@ var init_telemetry2 = __esm({
 });
 
 // src/credentials.ts
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { resolve as resolve2 } from "node:path";
 function sameOriginBrokerToken(env, urlEnvKey, authEnvKey, targetUrl, explicitBrokerToken, isExplicitOverride) {
@@ -15488,7 +15521,7 @@ async function resolveFromBridge(bridge, audience, account, options, source2) {
 function readTokenFile(filePath) {
   const expanded = filePath.startsWith("~/") ? resolve2(homedir2(), filePath.slice(2)) : filePath;
   try {
-    const raw = readFileSync2(expanded, "utf8").trim();
+    const raw = readFileSync3(expanded, "utf8").trim();
     return raw === "" ? void 0 : raw;
   } catch {
     return void 0;
@@ -17366,8 +17399,8 @@ var init_write_only = __esm({
 // src/internal/execution/journal.ts
 import { execFileSync } from "node:child_process";
 import { createHash as createHash4, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
-import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
-import { dirname as dirname2 } from "node:path";
+import { chmodSync, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync4 } from "node:fs";
+import { dirname as dirname3 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 function parseDarwinBootTime(output) {
   const sec = /\bsec\s*=\s*(\d+)/.exec(output)?.[1];
@@ -17417,13 +17450,13 @@ function processStartIdentity(pid) {
     }
   }
   try {
-    const stat = readFileSync3(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync4(`/proc/${pid}/stat`, "utf8");
     const close = stat.lastIndexOf(")");
     if (close === -1) return void 0;
     const fields = stat.slice(close + 1).trim().split(/\s+/);
     const starttime = fields[19];
     if (starttime === void 0 || starttime === "") return void 0;
-    const boot = readFileSync3("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const boot = readFileSync4("/proc/sys/kernel/random/boot_id", "utf8").trim();
     return `${boot}:${starttime}`;
   } catch {
     return void 0;
@@ -18243,7 +18276,7 @@ function directIntentMatchesRow(row) {
 function hardenJournalPermissions(path, hardenDir) {
   if (process.platform === "win32") return;
   if (hardenDir) {
-    const dir = dirname2(path);
+    const dir = dirname3(path);
     try {
       chmodSync(dir, 448);
     } catch (error2) {
@@ -18307,8 +18340,8 @@ function openExecutionJournal(options) {
   if (path === ":memory:" || path.startsWith("file::memory:")) {
     throw new Error("OPTIONS_INVALID: the execution journal cannot be an in-memory database. Next step: pass a durable file path so grants and plans survive a restart.");
   }
-  const dir = dirname2(path);
-  const createdDir = !existsSync2(dir);
+  const dir = dirname3(path);
+  const createdDir = !existsSync3(dir);
   mkdirSync2(dir, { recursive: true, mode: 448 });
   const hardenDir = createdDir || options.hardenDir === true;
   hardenJournalPermissions(path, hardenDir);
@@ -24709,7 +24742,7 @@ var init_writer = __esm({
 
 // src/register/register.ts
 import { randomUUID as randomUUID7 } from "node:crypto";
-import { existsSync as existsSync3 } from "node:fs";
+import { existsSync as existsSync4 } from "node:fs";
 function createHostRegistration(capability) {
   if (typeof capability !== "object" || capability === null || Array.isArray(capability)) {
     throw new Error("OPTIONS_INVALID: createHostRegistration needs a host-controlled capability object. Next step: pass { execution, authenticateInvocation } from the trusted loader.");
@@ -24926,7 +24959,7 @@ async function registerWithCapability(context, manifest, handlers, wiring, hostC
           );
         }
       };
-      if (wiring.execution?.recover === true || existsSync3(executionPath)) {
+      if (wiring.execution?.recover === true || existsSync4(executionPath)) {
         journal = openDefaultJournal();
         ownsJournal = true;
       } else {
@@ -25750,9 +25783,9 @@ function bodyText(body) {
 }
 
 // src/internal/host/index.ts
-import { existsSync as existsSync4, mkdirSync as mkdirSync3, mkdtempSync, realpathSync, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3, mkdtempSync, realpathSync, rmSync as rmSync2, statSync as statSync2 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname as dirname3, isAbsolute, join as join2, relative, resolve as resolve3, sep } from "node:path";
+import { dirname as dirname4, isAbsolute, join as join3, relative, resolve as resolve3, sep } from "node:path";
 init_access();
 init_manifest();
 init_secrets();
@@ -25915,6 +25948,18 @@ async function createHostCore(options, synthetic) {
   } catch (error2) {
     return emptyRun(options, void 0, error2 instanceof Error ? error2.message : String(error2));
   }
+  let installedManifest;
+  if (synthetic !== void 0 || safeHostOptions !== void 0) {
+    const installed = installedManifestForHostOptions(options);
+    if (!installed.ok) return emptyRun(options, void 0, installed.failure);
+    installedManifest = installed.manifest;
+    const effective = effectivePluginOptions(synthetic, safeHostOptions, installedManifest);
+    const optionProblems2 = fixtureOptionsProblems(installedManifest, effective);
+    if (optionProblems2.length > 0) {
+      return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems2.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
+    }
+  }
+  const hostManifest = installedManifest ?? options.manifest;
   if (synthetic !== void 0) {
     for (const account of synthetic.accounts) {
       if (account.credential === void 0 || account.profile === void 0) continue;
@@ -25960,16 +26005,6 @@ async function createHostCore(options, synthetic) {
     restoreHostState();
     return emptyRun(options, entry, failure5);
   };
-  if (synthetic !== void 0 && options.manifest !== void 0) {
-    const effective = { ...synthetic.options, ...safeHostOptions ?? {} };
-    if (options.manifest.accounts !== void 0 && synthetic.accounts.length > 0) {
-      effective["accounts"] = Object.fromEntries(synthetic.accounts.map((account) => [account.alias, account.profile ?? {}]));
-    }
-    const optionProblems2 = fixtureOptionsProblems(options.manifest, effective);
-    if (optionProblems2.length > 0) {
-      return failRun(void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems2.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
-    }
-  }
   let loaded;
   try {
     loaded = await pluginEntry(options.directory, options.entry);
@@ -25995,7 +26030,7 @@ async function createHostCore(options, synthetic) {
   let setupError;
   let setupDone = false;
   let pluginOptions = { ...synthetic?.options ?? {}, ...safeHostOptions ?? {} };
-  if (synthetic !== void 0 && synthetic.accounts.length > 0 && options.manifest?.accounts !== void 0) {
+  if (synthetic !== void 0 && synthetic.accounts.length > 0 && hostManifest?.accounts !== void 0) {
     pluginOptions = {
       ...pluginOptions,
       accounts: Object.fromEntries(synthetic.accounts.map((account) => [account.alias, account.profile ?? {}]))
@@ -26009,8 +26044,8 @@ async function createHostCore(options, synthetic) {
     Promise.resolve().then(() => (init_execution(), execution_exports)),
     Promise.resolve().then(() => (init_register3(), register_exports))
   ]);
-  const executionDirectory = mkdtempSync(join2(tmpdir(), "plugin-contract-host-execution-"));
-  const executionJournal = openExecutionJournal2({ path: join2(executionDirectory, "execution.sqlite") });
+  const executionDirectory = mkdtempSync(join3(tmpdir(), "plugin-contract-host-execution-"));
+  const executionJournal = openExecutionJournal2({ path: join3(executionDirectory, "execution.sqlite") });
   const hostExecution = createHostExecution2({
     journal: executionJournal,
     authorize(request) {
@@ -26446,6 +26481,30 @@ async function createHostCore(options, synthetic) {
       }
     }
   };
+}
+function installedManifestForHostOptions(options) {
+  const installed = readInstalledManifest(options.directory);
+  if (!installed.ok) {
+    return { ok: false, failure: `HOST_MANIFEST_INVALID: the installed plugin manifest could not be read: ${installed.problems.join("; ")}. Next step: install a valid plugin package manifest.` };
+  }
+  const manifest = installed.value.manifest;
+  if (manifest.plugin.name !== options.pluginId) {
+    return { ok: false, failure: `SYNTHETIC_FIXTURE_MISMATCH: the installed plugin manifest is for ${manifest.plugin.name}, not ${options.pluginId}. Next step: pass the installed plugin's id.` };
+  }
+  if (options.manifest !== void 0) {
+    const hinted = options.manifest?.plugin?.name;
+    if (hinted !== manifest.plugin.name) {
+      return { ok: false, failure: `HOST_MANIFEST_INVALID: the supplied manifest does not match the installed plugin ${manifest.plugin.name}. Next step: use the installed capabilities manifest or omit manifest.` };
+    }
+  }
+  return { ok: true, manifest };
+}
+function effectivePluginOptions(spec, safeHostOptions, manifest) {
+  const effective = { ...spec?.options ?? {}, ...safeHostOptions ?? {} };
+  if (spec !== void 0 && manifest.accounts !== void 0 && (spec.accounts ?? []).length > 0) {
+    effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
+  }
+  return effective;
 }
 function emptyRun(options, entry, failure4) {
   return {

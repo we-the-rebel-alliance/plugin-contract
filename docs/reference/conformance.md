@@ -265,7 +265,9 @@ const report = await runConformance(pluginDir, {
   descriptor and must stay a plain object on success and errors, with effects absorbed independently when state is
   invalid; unsafe provider state credentials are rejected without echoing values while valid recorded effects stay
   visible. Host and fixture options are descriptor-validated, including nested account profiles, before merging, IPC or
-  schema validation. Omitted
+  schema validation. Synthetic fixture options, host options and account profiles are validated against the installed
+  plugin package manifest identity and closed capabilities.options schema before any worker import or setup, even when
+  the caller omits or supplies stale metadata. Omitted
   response fields default normally, while explicit malformed statuses, non-object or non-string response headers,
   invalid header names or values, bodies supplied with 204/205/304, and failed response construction stay failures;
   malformed status metadata is checked by its own descriptor before traversing provider data and never echoes its

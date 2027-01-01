@@ -4057,6 +4057,30 @@ var RemoteSyntheticView = class {
     void this.control("clearUncertain", []).catch(() => void 0);
   }
 };
+function installedManifestForHostOptions(options) {
+  const installed = readInstalledManifest(options.directory);
+  if (!installed.ok) {
+    return { ok: false, failure: `HOST_MANIFEST_INVALID: the installed plugin manifest could not be read: ${installed.problems.join("; ")}. Next step: install a valid plugin package manifest.` };
+  }
+  const manifest = installed.value.manifest;
+  if (manifest.plugin.name !== options.pluginId) {
+    return { ok: false, failure: `SYNTHETIC_FIXTURE_MISMATCH: the installed plugin manifest is for ${manifest.plugin.name}, not ${options.pluginId}. Next step: pass the installed plugin's id.` };
+  }
+  if (options.manifest !== void 0) {
+    const hinted = options.manifest?.plugin?.name;
+    if (hinted !== manifest.plugin.name) {
+      return { ok: false, failure: `HOST_MANIFEST_INVALID: the supplied manifest does not match the installed plugin ${manifest.plugin.name}. Next step: use the installed capabilities manifest or omit manifest.` };
+    }
+  }
+  return { ok: true, manifest };
+}
+function effectivePluginOptions(spec, safeHostOptions, manifest) {
+  const effective = { ...spec?.options ?? {}, ...safeHostOptions ?? {} };
+  if (spec !== void 0 && manifest.accounts !== void 0 && (spec.accounts ?? []).length > 0) {
+    effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
+  }
+  return effective;
+}
 function workerHostOptionsWithoutFixture(options) {
   const result = {};
   for (const key of Reflect.ownKeys(options)) {
@@ -4090,19 +4114,21 @@ async function createHost(options) {
     if (spec.plugin !== options.pluginId) {
       return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_MISMATCH: the synthetic provider fixture was built for ${spec.plugin}, not ${options.pluginId}. Next step: build it for this plugin.`);
     }
-    if (options.manifest !== void 0) {
-      const effective = { ...spec.options ?? {}, ...safeHostOptions ?? {} };
-      if (options.manifest.accounts !== void 0 && (spec.accounts ?? []).length > 0) {
-        effective["accounts"] = Object.fromEntries((spec.accounts ?? []).map((account) => [account.alias, account.profile ?? {}]));
-      }
-      const optionProblems = fixtureOptionsProblems(options.manifest, effective);
-      if (optionProblems.length > 0) {
-        return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
-      }
-    }
     const bundle = serializeSyntheticFixture(fixture);
     serialized = bundle.serialized;
     adapters = bundle.adapters;
+  }
+  let installedManifest;
+  if (fixture !== void 0 || safeHostOptions !== void 0) {
+    const installed = installedManifestForHostOptions(options);
+    if (!installed.ok) return emptyRun(options, void 0, installed.failure);
+    installedManifest = installed.manifest;
+    const spec = fixture === void 0 ? void 0 : syntheticFixtureSpec(fixture);
+    const effective = effectivePluginOptions(spec, safeHostOptions, installedManifest);
+    const optionProblems = fixtureOptionsProblems(installedManifest, effective);
+    if (optionProblems.length > 0) {
+      return emptyRun(options, void 0, `SYNTHETIC_FIXTURE_INVALID: the synthetic fixture's effective plugin options do not match capabilities.options: ${optionProblems.join("; ")}. Next step: pass fixture options that satisfy the plugin's options schema.`);
+    }
   }
   let entryPath;
   try {
@@ -4111,7 +4137,11 @@ async function createHost(options) {
     return emptyRun(options, void 0, error2 instanceof Error ? error2.message : String(error2));
   }
   const restWorkerOptions = workerHostOptionsWithoutFixture(options);
-  const workerOptions = safeHostOptions === void 0 ? restWorkerOptions : { ...restWorkerOptions, options: safeHostOptions };
+  const workerOptions = {
+    ...restWorkerOptions,
+    ...installedManifest === void 0 ? {} : { manifest: installedManifest },
+    ...safeHostOptions === void 0 ? {} : { options: safeHostOptions }
+  };
   const init = { options: workerOptions, ...serialized === void 0 ? {} : { synthetic: serialized } };
   let workspace;
   try {
