@@ -1268,6 +1268,25 @@ interface SkippedIntentValue {
   readonly complete: boolean
 }
 
+/** Scan one JSON scalar token with strict JSON grammar and boundary; undefined if malformed or adjacent to another token. */
+function scanIntentScalar(text: string, start: number): number | undefined {
+  let end: number | undefined
+  for (const literal of ["true", "false", "null"] as const) {
+    if (text.startsWith(literal, start)) {
+      end = start + literal.length
+      break
+    }
+  }
+  if (end === undefined) {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(start))
+    if (match !== null) end = start + match[0].length
+  }
+  if (end === undefined) return undefined
+  const next = text[end]
+  if (next !== undefined && !/[\s,}\]]/.test(next)) return undefined
+  return end
+}
+
 /** Skip one JSON value tolerantly, without recursion, finite-number limits or valid-string requirements; used only to find surviving identities. */
 function skipIntentValue(text: string, start: number): SkippedIntentValue {
   let index = skipIntentWhitespace(text, start)
@@ -1297,12 +1316,8 @@ function skipIntentValue(text: string, start: number): SkippedIntentValue {
     }
     return { end: text.length, complete: false }
   }
-  while (index < text.length) {
-    const char = text[index]!
-    if (char === "," || char === "}" || /\s/.test(char)) break
-    index += 1
-  }
-  return { end: index, complete: true }
+  const scalarEnd = scanIntentScalar(text, index)
+  return scalarEnd === undefined ? { end: index, complete: false } : { end: scalarEnd, complete: true }
 }
 
 interface RootIntentScan {
@@ -2341,7 +2356,7 @@ export function openExecutionJournal(options: ExecutionJournalOptions): Executio
               if (row.intent_json === null) continue
               const recovered = rootOperationIdsTolerant(row.intent_json)
               const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held))
-              const rootOnly = isStrictJson(row.intent_json) || recovered.traversable
+              const rootOnly = isStrictJson(row.intent_json)
               const matches =
                 recoveredMatch ||
                 (!rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held)))

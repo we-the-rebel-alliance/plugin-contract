@@ -3579,6 +3579,13 @@ describe("canonical suspect fallback and single normalised output privacy", () =
         "wrong-effects-brace",
         "wrong-root-delimiter",
         "trailing-brace",
+        "scalar-null-adjacent-op",
+        "scalar-question-adjacent-op",
+        "scalar-true-adjacent-op",
+        "scalar-number-adjacent-op",
+        "scalar-invalid-number-adjacent-op",
+        "scalar-garbage-adjacent-op",
+        "missing-comma-before-op",
       ] as const
       const rows = variants.flatMap((variant, index) =>
         [false, true].map((current) => ({
@@ -3694,6 +3701,27 @@ describe("canonical suspect fallback and single normalised output privacy", () =
               break
             case "trailing-brace":
               intent = `${stored.intent_json}}`
+              break
+            case "scalar-null-adjacent-op":
+              intent = stored.intent_json.replace('"method":"direct_write","operation_id":', '"method":null"operation_id":')
+              break
+            case "scalar-question-adjacent-op":
+              intent = stored.intent_json.replace('"method":"direct_write","operation_id":', '"method":?"operation_id":')
+              break
+            case "scalar-true-adjacent-op":
+              intent = stored.intent_json.replace('"method":"direct_write","operation_id":', '"method":true"operation_id":')
+              break
+            case "scalar-number-adjacent-op":
+              intent = stored.intent_json.replace('"method":"direct_write","operation_id":', '"method":123"operation_id":')
+              break
+            case "scalar-invalid-number-adjacent-op":
+              intent = stored.intent_json.replace('"method":"direct_write","operation_id":', '"method":1.2.3"operation_id":')
+              break
+            case "scalar-garbage-adjacent-op":
+              intent = stored.intent_json.replace('"method":"direct_write","operation_id":', '"method":nullx"operation_id":')
+              break
+            case "missing-comma-before-op":
+              intent = stored.intent_json.replace('"method":"direct_write","operation_id":', '"method":"direct_write""operation_id":')
               break
           }
           if (row.current) {

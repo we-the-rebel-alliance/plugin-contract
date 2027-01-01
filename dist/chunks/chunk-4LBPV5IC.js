@@ -1413,6 +1413,23 @@ function scanIntentStringEnd(text, start, limit = text.length) {
   }
   return void 0;
 }
+function scanIntentScalar(text, start) {
+  let end;
+  for (const literal of ["true", "false", "null"]) {
+    if (text.startsWith(literal, start)) {
+      end = start + literal.length;
+      break;
+    }
+  }
+  if (end === void 0) {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(start));
+    if (match !== null) end = start + match[0].length;
+  }
+  if (end === void 0) return void 0;
+  const next = text[end];
+  if (next !== void 0 && !/[\s,}\]]/.test(next)) return void 0;
+  return end;
+}
 function skipIntentValue(text, start) {
   let index = skipIntentWhitespace(text, start);
   if (index >= text.length) return { end: index, complete: false };
@@ -1441,12 +1458,8 @@ function skipIntentValue(text, start) {
     }
     return { end: text.length, complete: false };
   }
-  while (index < text.length) {
-    const char = text[index];
-    if (char === "," || char === "}" || /\s/.test(char)) break;
-    index += 1;
-  }
-  return { end: index, complete: true };
+  const scalarEnd = scanIntentScalar(text, index);
+  return scalarEnd === void 0 ? { end: index, complete: false } : { end: scalarEnd, complete: true };
 }
 function rootOperationIdsTolerant(text) {
   const ids = [];
@@ -2418,7 +2431,7 @@ function openExecutionJournal(options) {
               if (row.intent_json === null) continue;
               const recovered = rootOperationIdsTolerant(row.intent_json);
               const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held));
-              const rootOnly = isStrictJson(row.intent_json) || recovered.traversable;
+              const rootOnly = isStrictJson(row.intent_json);
               const matches = recoveredMatch || !rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
               if (matches) candidateMap.set(row.plan_id, row);
             }

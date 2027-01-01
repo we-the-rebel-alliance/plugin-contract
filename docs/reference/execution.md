@@ -43,10 +43,12 @@ mismatch and any noncanonical intent representation (duplicate or null-first key
 whitespace, reordered or missing fields), and invalid intent rows join the suspect index so a tolerant root scanner can
 recover a surviving operation identity without accepting malformed non-identity numbers (such as `1e999`), raw control
 or invalid escape strings, malformed keys/separators, prefix or root corruption, extra commas, invalid or deep
-non-identity data, trailing text or a missing final brace. Root traversal requires matching delimiter kinds and complete root consumption, and a bounded quote-token fallback is
-used only when the suspect text is neither complete syntactically valid JSON nor structurally traversed end to end, so
-early/missing/wrong delimiters and trailing corruption still recover surviving identities while readable JSON with
-unrelated nested `operation_id` metadata never blocks independent replay or fresh invocation. Healthy rows and nested
+non-identity data, trailing text, malformed scalar boundaries or a missing final brace. Root traversal requires
+matching delimiter kinds, strict scalar grammar and token boundaries, complete root consumption, and complete strict
+JSON syntax validation before treating readable suspect text as root-only. Any other corrupt suspect text may use the
+bounded quote-token fallback, so early/missing/wrong delimiters, adjacent scalar/key damage and trailing corruption
+recover surviving identities while valid JSON with unrelated nested `operation_id` metadata never blocks independent
+replay or fresh invocation. Healthy rows and nested
 unrelated field names are never treated as suspect identity evidence. Healthy rows stay out of the index and opening a journal
 never copies a raw caller key into a new durable index. Normal completed successes replay without redispatch; executing, uncertain and
 failed rows stay refused; changed input, method or scope conflicts refuse without exposing the old key. Durable plan,

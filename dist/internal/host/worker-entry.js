@@ -17812,6 +17812,23 @@ function scanIntentStringEnd(text3, start, limit = text3.length) {
   }
   return void 0;
 }
+function scanIntentScalar(text3, start) {
+  let end;
+  for (const literal2 of ["true", "false", "null"]) {
+    if (text3.startsWith(literal2, start)) {
+      end = start + literal2.length;
+      break;
+    }
+  }
+  if (end === void 0) {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text3.slice(start));
+    if (match !== null) end = start + match[0].length;
+  }
+  if (end === void 0) return void 0;
+  const next = text3[end];
+  if (next !== void 0 && !/[\s,}\]]/.test(next)) return void 0;
+  return end;
+}
 function skipIntentValue(text3, start) {
   let index = skipIntentWhitespace(text3, start);
   if (index >= text3.length) return { end: index, complete: false };
@@ -17840,12 +17857,8 @@ function skipIntentValue(text3, start) {
     }
     return { end: text3.length, complete: false };
   }
-  while (index < text3.length) {
-    const char = text3[index];
-    if (char === "," || char === "}" || /\s/.test(char)) break;
-    index += 1;
-  }
-  return { end: index, complete: true };
+  const scalarEnd = scanIntentScalar(text3, index);
+  return scalarEnd === void 0 ? { end: index, complete: false } : { end: scalarEnd, complete: true };
 }
 function rootOperationIdsTolerant(text3) {
   const ids = [];
@@ -18798,7 +18811,7 @@ function openExecutionJournal(options) {
               if (row.intent_json === null) continue;
               const recovered = rootOperationIdsTolerant(row.intent_json);
               const recoveredMatch = recovered.ids.some((held) => expectedOperationIds.has(held));
-              const rootOnly = isStrictJson(row.intent_json) || recovered.traversable;
+              const rootOnly = isStrictJson(row.intent_json);
               const matches2 = recoveredMatch || !rootOnly && fallbackOperationIds(row.intent_json).some((held) => expectedOperationIds.has(held));
               if (matches2) candidateMap.set(row.plan_id, row);
             }
