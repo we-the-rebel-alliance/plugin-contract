@@ -77,6 +77,7 @@ Legend:
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | baku | `baku-plugin` | v0.0.12 | none | none | write, delete, export, admin | none | none | C | supported |
+| bleed | `bleed-plugin` | v0.0.1 | none | none | write | none | none | none | supported |
 | bloodshot | `bloodshot-plugin` | v0.0.2 | none | none | write | none | none | none | supported |
 | bloodsound | `bloodsound-plugin` | v0.0.1 | none | none | write | none | none | none | supported |
 | browse | `browse-plugin` | v0.0.15 | none | none | write, export, admin | none | none | C | supported |
@@ -137,6 +138,7 @@ Plugins merged on `master` at `plugin-contract` **v0.8.3** whose repository tag-
 | computer | none (ours) | none | **no server to build on**: our own code |
 | model | none (ours) | none | **no server to build on**: our own code |
 | baku | [Baku](https://github.com/anomalyco/baku) | `ba mcp` (local stdio) | **built on it**: the plugin starts the local server with a configured session and no account |
+| bleed | [Bleed](https://github.com/anomalyco/bleed) | `bleed mcp` (local stdio) | **built on it**: the plugin starts the [local server](https://github.com/anomalyco/bleed/blob/v0.1.0-alpha.14/apps/server/cli_mcp.blood) on a private document copy without an account |
 | bloodshot | [Bloodshot](https://github.com/anomalyco/bloodshot) | none | **no server to build on**: the [standalone release](https://github.com/anomalyco/bloodshot/blob/v0.1.1/src/cli/bloodshot.blood) exposes local film and media commands through its CLI |
 | bloodsound | [Blood Sound](https://github.com/anomalyco/blood-sound) | none | **no server to build on**: an offline bridge to the [released sound library](https://github.com/anomalyco/blood-sound/tree/v0.2.0/pkg/sounds) renders and measures local WAV audio |
 | nova | none (ours) | none | **no server to build on**: our own code |
