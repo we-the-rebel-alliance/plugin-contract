@@ -23,7 +23,7 @@ const ROWS: Record<string, string[]> = {
   artifacts: ["artifacts","`artifacts-plugin`","v0.0.11","integration (profile per alias)","artifacts.files (snapshot: table), artifacts.folders (snapshot: table), artifacts.versions (snapshot: table), artifacts.change-requests (snapshot: table), artifacts.quota (snapshot: table), artifacts.documents (events: doc)","write, send, share, delete, export","bus","15 min","core","supported"],
   ashby: ["ashby","`ashby-plugin`","v0.0.13","mcp (profile per alias)","ashby.interviews (events: meeting), ashby.tasks (snapshot: list), ashby.pipeline (snapshot: table), ashby.candidates (snapshot: table), ashby.jobs (snapshot: table), ashby.feedback-forms (snapshot: list)","write, send, admin","bus","2 min","A","supported"],
   baku: ["baku","`baku-plugin`","v0.0.12","none","none","write, delete, export, admin","none","none","C","supported"],
-  bleed: ["bleed","`bleed-plugin`","v0.0.1","none","none","write","none","none","none","supported"],
+  bleed: ["bleed","`bleed-plugin`","v0.0.2","none","none","write","none","none","none","supported"],
   bloodshot: ["bloodshot","`bloodshot-plugin`","v0.0.2","none","none","write","none","none","none","supported"],
   bloodsound: ["bloodsound","`bloodsound-plugin`","v0.0.1","none","none","write","none","none","none","supported"],
   bigquery: ["bigquery","`bigquery-plugin`","v0.0.10","integration (profile per alias)","bigquery.jobs (events: x-bigquery/job), bigquery.datasets (snapshot: list), bigquery.tables (snapshot: list), bigquery.routines (snapshot: list), bigquery.saved (snapshot: table), bigquery.query (snapshot: table)","write, share, delete, export, admin","bus","5 min","B","supported"],

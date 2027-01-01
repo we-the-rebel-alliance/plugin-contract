@@ -77,7 +77,7 @@ Legend:
 | Plugin | Repository | Tag | Accounts | Sources (kind: reads/output) | Write classes | Signals | Suggested cadence | Wave | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | baku | `baku-plugin` | v0.0.12 | none | none | write, delete, export, admin | none | none | C | supported |
-| bleed | `bleed-plugin` | v0.0.1 | none | none | write | none | none | none | supported |
+| bleed | `bleed-plugin` | v0.0.2 | none | none | write | none | none | none | supported |
 | bloodshot | `bloodshot-plugin` | v0.0.2 | none | none | write | none | none | none | supported |
 | bloodsound | `bloodsound-plugin` | v0.0.1 | none | none | write | none | none | none | supported |
 | browse | `browse-plugin` | v0.0.15 | none | none | write, export, admin | none | none | C | supported |
