@@ -25558,10 +25558,14 @@ ${body}`;
       this.providerErrors.push(`invalid synthetic fetch response for ${url2}`);
       return fail2(invalidResponse);
     }
-    const status = typeof raw.status === "number" ? raw.status : 200;
-    if (!Number.isInteger(status) || status < 200 || status > 599) {
-      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${String(status)} for ${url2}. Next step: return an HTTP 200-599 status.`);
-      this.providerErrors.push(`invalid synthetic fetch status ${String(status)}`);
+    const statusDescriptor = Object.getOwnPropertyDescriptor(raw, "status");
+    const statusAccessor = statusDescriptor !== void 0 && !Object.prototype.hasOwnProperty.call(statusDescriptor, "value");
+    const suppliedStatus = statusDescriptor !== void 0 && !statusAccessor ? statusDescriptor.value : void 0;
+    const status = suppliedStatus === void 0 ? 200 : suppliedStatus;
+    if (statusAccessor || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599) {
+      const shown = statusAccessor ? "accessor" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status;
+      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${shown} for ${url2}. Next step: return an HTTP 200-599 status.`);
+      this.providerErrors.push(`invalid synthetic fetch status ${shown}`);
       return fail2(invalidStatus);
     }
     const responseHeaders = {};

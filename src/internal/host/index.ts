@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isPromise } from "node:util/types"
 import { toolAction, type PermissionRule } from "../../access.ts"
 import type { HostPrincipal } from "../../credentials.ts"
 import { canonicalJson, type Manifest } from "../../manifest.ts"
@@ -1082,7 +1083,7 @@ async function handleAdapterRequest(
       error: serializeAdapterError(error),
     }
   }
-  const finish = (extra: Partial<SyntheticAdapterOutcome>): SyntheticAdapterOutcome => {
+  const finish = (extra: { readonly response?: unknown; readonly output?: unknown }): SyntheticAdapterOutcome => {
     try {
       const outcomeState = cloneSyntheticJson(context.state, "provider state") as Record<string, unknown>
       const outcomeEffects = cloneSyntheticJson(effects, "provider effects") as SyntheticEffect[]
@@ -1094,7 +1095,7 @@ async function handleAdapterRequest(
         ...(uncertainFired ? { uncertainFired: true } : {}),
         ...(response === undefined ? {} : { response }),
         ...(output === undefined ? {} : { output }),
-      }
+      } as SyntheticAdapterOutcome
     } catch (error) {
       return errorOutcome(error)
     }
@@ -1103,12 +1104,16 @@ async function handleAdapterRequest(
     if (kind === "fetch") {
       const request = payload["request"] as SyntheticFetchRequest
       if (adapters.fetch === undefined) throw new Error("UNAVAILABLE: the synthetic provider fixture has no fetch handler. Next step: supply fetch in syntheticProviderFixture.")
-      return finish({ response: await adapters.fetch(request, context) })
+      const returned = adapters.fetch(request, context)
+      if (isPromise(returned)) return finish({ response: await returned })
+      return finish({ response: returned })
     }
     if (kind === "mcp-call") {
       const call = payload["call"] as SyntheticMcpCall
       if (adapters.mcpCall === undefined) throw new Error("UNAVAILABLE: the synthetic provider fixture has no mcp.call handler. Next step: supply mcp.call in syntheticProviderFixture.")
-      return finish({ output: await adapters.mcpCall(call, context) })
+      const returned = adapters.mcpCall(call, context)
+      if (isPromise(returned)) return finish({ output: await returned })
+      return finish({ output: returned })
     }
     throw new Error(`the worker sent an unknown adapter control ${kind}`)
   } catch (error) {
@@ -1120,16 +1125,54 @@ function plainPayload(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+type SafeErrorField = { readonly found: boolean; readonly readable: boolean; readonly value?: unknown }
+
+function safeErrorDataField(error: object, key: string): SafeErrorField {
+  const seen = new Set<object>()
+  let current: object | null = error
+  while (current !== null && !seen.has(current)) {
+    seen.add(current)
+    const descriptor = Object.getOwnPropertyDescriptor(current, key)
+    if (descriptor !== undefined) {
+      if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) return { found: true, readable: false }
+      return { found: true, readable: true, value: descriptor.value }
+    }
+    current = Object.getPrototypeOf(current)
+  }
+  return { found: false, readable: false }
+}
+
+function safeErrorString(value: unknown): string | undefined {
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value)
+  return undefined
+}
+
 function serializeAdapterError(error: unknown): { readonly name: string; readonly message: string; readonly code?: string | undefined; readonly uncertain?: boolean | undefined } {
-  const name = error instanceof Error ? error.name : "Error"
-  const message = error instanceof Error ? error.message : String(error)
-  const code = typeof error === "object" && error !== null && typeof (error as { readonly code?: unknown }).code === "string" ? (error as { readonly code: string }).code : undefined
-  const uncertain = error instanceof SyntheticUncertainError || name === "SyntheticUncertainError"
-  return {
-    name,
-    message: message.slice(0, 500),
-    ...(code === undefined ? {} : { code }),
-    ...(uncertain ? { uncertain: true } : {}),
+  try {
+    const object = typeof error === "object" && error !== null
+    const nameField = object ? safeErrorDataField(error, "name") : { found: false, readable: false }
+    const messageField = object ? safeErrorDataField(error, "message") : { found: false, readable: false }
+    const codeField = object ? safeErrorDataField(error, "code") : { found: false, readable: false }
+    const name = nameField.readable && typeof nameField.value === "string" && nameField.value !== "" ? nameField.value : "Error"
+    let message = messageField.readable ? safeErrorString(messageField.value) : undefined
+    if (message === undefined && !object) {
+      if (error === null) message = "null"
+      else if (error === undefined) message = "undefined"
+      else if (typeof error === "symbol") message = String(error)
+      else message = safeErrorString(error)
+    }
+    if (message === undefined) message = "the synthetic provider adapter threw an error that could not be read safely"
+    const code = codeField.readable && typeof codeField.value === "string" ? codeField.value : undefined
+    const uncertain = (object && error instanceof SyntheticUncertainError) || name === "SyntheticUncertainError"
+    return {
+      name,
+      message: message.slice(0, 500),
+      ...(code === undefined ? {} : { code }),
+      ...(uncertain ? { uncertain: true } : {}),
+    }
+  } catch {
+    return { name: "Error", message: "the synthetic provider adapter threw an error that could not be read safely" }
   }
 }
 

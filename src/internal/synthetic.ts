@@ -393,14 +393,23 @@ export function cloneSyntheticJson<T>(value: T, what: string): T {
   return cloneJson(value, what, false, true)
 }
 
+function checkReservedOptionKeys(value: unknown, where: string): void {
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) checkReservedOptionKeys(value[index], `${where}[${index}]`)
+    return
+  }
+  if (!plain(value)) return
+  for (const key of Object.keys(value)) {
+    if (RESERVED_OPTION_KEYS.has(key)) invalid(`${where}.${key} is reserved and cannot be supplied by a synthetic fixture`)
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    checkReservedOptionKeys(descriptor?.value, childPath(where, key))
+  }
+}
+
 function checkOptions(value: unknown): Record<string, unknown> {
   if (!plain(value)) invalid("options must be an object of plugin-specific JSON options")
   validateJsonData(value, "options", new WeakSet<object>(), true)
-  const ownKeys = Reflect.ownKeys(value)
-  for (const key of ownKeys) {
-    if (typeof key !== "string") invalid("options must not contain symbol fields")
-    if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`)
-  }
+  checkReservedOptionKeys(value, "options")
   const options = cloneJson(value, "options", true)
   checkNoRealCredentials(options, "options")
   return deepFreeze(options)
@@ -1073,10 +1082,14 @@ export class SyntheticRuntime implements SyntheticRuntimeView {
       this.providerErrors.push(`invalid synthetic fetch response for ${url}`)
       return fail(invalidResponse)
     }
-    const status = typeof raw.status === "number" ? raw.status : 200
-    if (!Number.isInteger(status) || status < 200 || status > 599) {
-      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${String(status)} for ${url}. Next step: return an HTTP 200-599 status.`)
-      this.providerErrors.push(`invalid synthetic fetch status ${String(status)}`)
+    const statusDescriptor = Object.getOwnPropertyDescriptor(raw, "status")
+    const statusAccessor = statusDescriptor !== undefined && !Object.prototype.hasOwnProperty.call(statusDescriptor, "value")
+    const suppliedStatus = statusDescriptor !== undefined && !statusAccessor ? statusDescriptor.value : undefined
+    const status = suppliedStatus === undefined ? 200 : suppliedStatus
+    if (statusAccessor || typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599) {
+      const shown = statusAccessor ? "accessor" : typeof status === "string" || typeof status === "number" || typeof status === "boolean" || status === null ? String(status) : Array.isArray(status) ? "array" : typeof status
+      const invalidStatus = new SyntheticFetchError(`UNAVAILABLE: the synthetic provider fetch handler answered invalid status ${shown} for ${url}. Next step: return an HTTP 200-599 status.`)
+      this.providerErrors.push(`invalid synthetic fetch status ${shown}`)
       return fail(invalidStatus)
     }
     const responseHeaders: Record<string, string> = {}

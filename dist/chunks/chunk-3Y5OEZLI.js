@@ -2970,6 +2970,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isPromise } from "node:util/types";
 
 // src/internal/synthetic.ts
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -3066,14 +3067,22 @@ function cloneJson(value, what, strictPrototypeKeys = false, allowUndefined = fa
 function cloneSyntheticJson(value, what) {
   return cloneJson(value, what, false, true);
 }
+function checkReservedOptionKeys(value, where) {
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) checkReservedOptionKeys(value[index], `${where}[${index}]`);
+    return;
+  }
+  if (!plain(value)) return;
+  for (const key of Object.keys(value)) {
+    if (RESERVED_OPTION_KEYS.has(key)) invalid(`${where}.${key} is reserved and cannot be supplied by a synthetic fixture`);
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    checkReservedOptionKeys(descriptor?.value, childPath(where, key));
+  }
+}
 function checkOptions(value) {
   if (!plain(value)) invalid("options must be an object of plugin-specific JSON options");
   validateJsonData(value, "options", /* @__PURE__ */ new WeakSet(), true);
-  const ownKeys = Reflect.ownKeys(value);
-  for (const key of ownKeys) {
-    if (typeof key !== "string") invalid("options must not contain symbol fields");
-    if (RESERVED_OPTION_KEYS.has(key)) invalid(`options.${key} is reserved and cannot be supplied by a synthetic fixture`);
-  }
+  checkReservedOptionKeys(value, "options");
   const options = cloneJson(value, "options", true);
   checkNoRealCredentials(options, "options");
   return deepFreeze(options);
@@ -3724,12 +3733,16 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
     if (kind === "fetch") {
       const request = payload["request"];
       if (adapters.fetch === void 0) throw new Error("UNAVAILABLE: the synthetic provider fixture has no fetch handler. Next step: supply fetch in syntheticProviderFixture.");
-      return finish({ response: await adapters.fetch(request, context) });
+      const returned = adapters.fetch(request, context);
+      if (isPromise(returned)) return finish({ response: await returned });
+      return finish({ response: returned });
     }
     if (kind === "mcp-call") {
       const call = payload["call"];
       if (adapters.mcpCall === void 0) throw new Error("UNAVAILABLE: the synthetic provider fixture has no mcp.call handler. Next step: supply mcp.call in syntheticProviderFixture.");
-      return finish({ output: await adapters.mcpCall(call, context) });
+      const returned = adapters.mcpCall(call, context);
+      if (isPromise(returned)) return finish({ output: await returned });
+      return finish({ output: returned });
     }
     throw new Error(`the worker sent an unknown adapter control ${kind}`);
   } catch (error2) {
@@ -3739,17 +3752,51 @@ async function handleAdapterRequest(kind, payload, adapters, accounts) {
 function plainPayload(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function safeErrorDataField(error2, key) {
+  const seen = /* @__PURE__ */ new Set();
+  let current = error2;
+  while (current !== null && !seen.has(current)) {
+    seen.add(current);
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor !== void 0) {
+      if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) return { found: true, readable: false };
+      return { found: true, readable: true, value: descriptor.value };
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  return { found: false, readable: false };
+}
+function safeErrorString(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
+  return void 0;
+}
 function serializeAdapterError(error2) {
-  const name = error2 instanceof Error ? error2.name : "Error";
-  const message = error2 instanceof Error ? error2.message : String(error2);
-  const code = typeof error2 === "object" && error2 !== null && typeof error2.code === "string" ? error2.code : void 0;
-  const uncertain = error2 instanceof SyntheticUncertainError || name === "SyntheticUncertainError";
-  return {
-    name,
-    message: message.slice(0, 500),
-    ...code === void 0 ? {} : { code },
-    ...uncertain ? { uncertain: true } : {}
-  };
+  try {
+    const object = typeof error2 === "object" && error2 !== null;
+    const nameField = object ? safeErrorDataField(error2, "name") : { found: false, readable: false };
+    const messageField = object ? safeErrorDataField(error2, "message") : { found: false, readable: false };
+    const codeField = object ? safeErrorDataField(error2, "code") : { found: false, readable: false };
+    const name = nameField.readable && typeof nameField.value === "string" && nameField.value !== "" ? nameField.value : "Error";
+    let message = messageField.readable ? safeErrorString(messageField.value) : void 0;
+    if (message === void 0 && !object) {
+      if (error2 === null) message = "null";
+      else if (error2 === void 0) message = "undefined";
+      else if (typeof error2 === "symbol") message = String(error2);
+      else message = safeErrorString(error2);
+    }
+    if (message === void 0) message = "the synthetic provider adapter threw an error that could not be read safely";
+    const code = codeField.readable && typeof codeField.value === "string" ? codeField.value : void 0;
+    const uncertain = object && error2 instanceof SyntheticUncertainError || name === "SyntheticUncertainError";
+    return {
+      name,
+      message: message.slice(0, 500),
+      ...code === void 0 ? {} : { code },
+      ...uncertain ? { uncertain: true } : {}
+    };
+  } catch {
+    return { name: "Error", message: "the synthetic provider adapter threw an error that could not be read safely" };
+  }
 }
 function frozenSnapshotValue(value) {
   if (typeof value !== "object" || value === null) return value;

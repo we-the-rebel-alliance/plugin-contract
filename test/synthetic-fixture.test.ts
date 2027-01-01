@@ -664,6 +664,25 @@ describe("the trusted synthetic provider fixture", () => {
     assert.deepEqual(badSerializerRuntime.state["projects"], [{ id: "P1", toJSON: false }], "invalid adapter state is not absorbed")
   })
 
+  test("nested reserved option keys are refused while opaque provider data keeps them", () => {
+    for (const key of ["access", "accounts", "allowUntestedHost", "execution"]) {
+      assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { [key]: "synthetic-example" } }), /is reserved and cannot be supplied/)
+      assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { preferences: { theme: { [key]: "synthetic-example" } } } }), /is reserved and cannot be supplied/)
+      assert.throws(() => syntheticProviderFixture({ plugin: "fixture", options: { preferences: [{}, [{ [key]: "synthetic-example" }]] } }), /is reserved and cannot be supplied/)
+    }
+    const opaque = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts: [{ alias: "work", credential: "synthetic-work", profile: { records: [{ access: "example", accounts: {}, allowUntestedHost: true, execution: "example" }] } }],
+      state: { records: [{ access: "example", accounts: {}, allowUntestedHost: true, execution: "example", toJSON: false }] },
+      inputs: { probe: { records: [{ access: "example", accounts: {}, allowUntestedHost: true, execution: "example", toJSON: false }] } },
+      mcp: { tools: [{ name: "read_file", arguments: { access: "example", execution: "example" } }] },
+    })
+    assert.deepEqual((opaque.accounts[0]?.profile as { records: unknown[] }).records, [{ access: "example", accounts: {}, allowUntestedHost: true, execution: "example" }])
+    assert.deepEqual(opaque.state["records"], [{ access: "example", accounts: {}, allowUntestedHost: true, execution: "example", toJSON: false }])
+    assert.deepEqual(opaque.inputs["probe"], { records: [{ access: "example", accounts: {}, allowUntestedHost: true, execution: "example", toJSON: false }] })
+    assert.deepEqual((opaque as unknown as { options: Record<string, unknown> }).options, {})
+  })
+
   test("a provider-dependent plugin without the trusted adapter records an unproven warning, and the CLI never imports a path", { timeout: 240_000 }, async () => {
     const findings = await t1(providerDirectory, "2.6.7")
     const missing = findings.find((finding) => finding.id === "T1.synthetic-fixture")
@@ -2116,6 +2135,106 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       const badStatus = await run.call("probe", { account: "work" }, { rules })
       assert.equal(badStatus.ok, false, "an invalid fetch status still fails")
       assert.equal(touched, 0, "optional and wrong-answer probes never invoke getters or serializers")
+    } finally {
+      await run.close()
+    }
+  })
+
+  test("public createHost preserves state and effects across safe adapter errors, sync thenables and malformed statuses", { skip: skipHost, timeout: 120_000 }, async () => {
+    const manifest = manifestOf(providerDirectory)
+    const rules = [{ action: "*", resource: "*", effect: "allow" as const }]
+    const accounts = [
+      { alias: "work", credential: "synthetic-work-test", profile: {} },
+      { alias: "personal", credential: "synthetic-personal-test", profile: {} },
+    ]
+    let mode = "normal"
+    let calls = 0
+    let touched = 0
+    const invalid = (): never => {
+      touched += 1
+      throw new Error("not data")
+    }
+    const answer = (ctx: SyntheticProviderContext, path: "fetch" | "mcp"): unknown => {
+      calls += 1
+      ctx.state["applied"] = { attempt: calls, id: "P1", execution: "example", toJSON: false }
+      ctx.recordEffect({ operation: "probe.write", account: "work", target: "P1", detail: { accounts: [1] } })
+      const body: Record<string, unknown> = { id: "P1", toJSON: false, access: "example" }
+      const result: Record<string, unknown> = path === "fetch" ? { body } : body
+      if (mode.startsWith("throw-")) {
+        const slot = mode.slice(6)
+        if (slot === "string") throw "lost acknowledgement"
+        if (slot === "coerce") throw { [Symbol.toPrimitive]: invalid }
+        if (slot === "ordinary") throw new Error("ordinary")
+        if (slot === "async") return Promise.reject(new Error("asynchronous failure"))
+        const error = new Error()
+        const define = (obj: object, key: PropertyKey): object => Object.defineProperty(obj, key, { enumerable: true, get: invalid })
+        if (slot === "inherited") Object.setPrototypeOf(error, define(Object.create(Error.prototype), "code"))
+        else define(error, slot)
+        throw error
+      }
+      if (mode === "getter") Object.defineProperty(result, "then", { enumerable: true, get: invalid })
+      if (mode === "thenable") result["then"] = invalid
+      if (mode === "data-then") result["then"] = false
+      if (mode === "promise") return Promise.resolve(result)
+      if (mode.startsWith("status-")) result["status"] = JSON.parse(mode.slice(7)) as unknown
+      return result
+    }
+    const fixture = syntheticProviderFixture({
+      plugin: "fixture",
+      accounts,
+      state: { applied: null },
+      fetch(_request, ctx) {
+        return answer(ctx, "fetch") as never
+      },
+      mcp: {
+        tools: [{ name: "send_file", mutating: true }],
+        call(_call, ctx) {
+          return answer(ctx, "mcp")
+        },
+      },
+      answerAsk: () => "approve",
+    })
+    const run = await createPublicHost({ version: "2.6.7", directory: providerDirectory, pluginId: "fixture", manifest, fixture })
+    try {
+      assert.equal(run.failure, undefined, run.failure ?? "")
+      const synthetic = run.synthetic
+      assert.ok(synthetic)
+      const status = await run.call("status", {}, { rules })
+      assert.equal(status.ok, true, status.ok ? "" : status.message)
+      const runtimeModes = ["normal", "getter", "thenable", "data-then", "promise", ...["ordinary", "string", "async", "code", "name", "message", "inherited", "coerce"].map((slot) => `throw-${slot}`)]
+      const statusModes = [200, 201, "200", false, "invalid", null, [], {}, 199, 600, 200.5].map((value) => `status-${JSON.stringify(value)}`)
+      for (const currentPath of ["fetch", "mcp"] as const) {
+        const modes = currentPath === "fetch" ? [...runtimeModes, ...statusModes] : runtimeModes
+        for (const currentMode of modes) {
+          mode = currentMode
+          await synthetic!.resetState()
+          calls = 0
+          touched = 0
+          const effectsBefore = synthetic!.effects.length
+          const reply = currentPath === "mcp"
+            ? await run.invokeMcp!({ server: "fixture-work", tool: "send_file", arguments: {}, account: "work", rules })
+            : await run.call("ask_read", { account: "work" }, { rules })
+          const delta = synthetic!.effects.slice(effectsBefore)
+          const expectOK = ["normal", "data-then", "promise", "status-200", "status-201"].includes(currentMode)
+          assert.equal(calls, 1, `${currentPath}/${currentMode}: adapter called once`)
+          assert.equal(touched, 0, `${currentPath}/${currentMode}: no getter or serializer ran`)
+          assert.equal(delta.length, 1, `${currentPath}/${currentMode}: recorded effect survives`)
+          assert.equal(delta[0]?.operation, "probe.write", `${currentPath}/${currentMode}: effect operation`)
+          assert.equal(delta[0]?.account, "work", `${currentPath}/${currentMode}: effect account`)
+          assert.equal(delta[0]?.target, "P1", `${currentPath}/${currentMode}: effect target`)
+          assert.equal(delta[0]?.method, currentPath === "mcp" ? "mcp:send_file" : "ask_read", `${currentPath}/${currentMode}: effect method`)
+          assert.deepEqual(delta[0]?.detail, { accounts: [1] }, `${currentPath}/${currentMode}: effect detail keeps provider keys`)
+          assert.deepEqual(synthetic!.state["applied"], { attempt: 1, id: "P1", execution: "example", toJSON: false }, `${currentPath}/${currentMode}: mutated state survives`)
+          assert.equal(reply.ok, expectOK, `${currentPath}/${currentMode}: expected ok=${String(expectOK)}, got ${JSON.stringify(reply)}`)
+          if (expectOK) {
+            const output = reply.ok ? (reply.output as Record<string, unknown>) : undefined
+            assert.equal(output?.["id"], "P1", `${currentPath}/${currentMode}: output id`)
+            assert.equal(output?.["toJSON"], false, `${currentPath}/${currentMode}: non-callable toJSON preserved`)
+            assert.equal(output?.["access"], "example", `${currentPath}/${currentMode}: opaque provider key preserved`)
+            if (currentMode === "data-then" && currentPath === "mcp") assert.equal(output?.["then"], false, `${currentPath}/${currentMode}: data then:false preserved`)
+          }
+        }
+      }
     } finally {
       await run.close()
     }

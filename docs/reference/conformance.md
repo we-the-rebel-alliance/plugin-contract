@@ -238,10 +238,11 @@ const report = await runConformance(pluginDir, {
   Ordinary data-only structures are checked by descriptors before serialization or getters: dates, class instances,
   maps, callable `toJSON` serializers, getters/setters, sparse arrays, extra array keys, non-enumerable fields, symbol
   fields and real-looking string leaves or keys are refused without echoing secrets. Valid data is cloned and frozen,
-  and included in the fixture digest. Reserved authority, execution and prototype keys (`access`, `accounts`,
-  `allowUntestedHost`, `execution`, `__proto__`, `constructor`, `prototype`) and any `toJSON` key are refused for fixture
-  options and MCP status, while ordinary JSON provider state, inputs and adapter results keep own keys such as
-  `prototype` and non-callable `toJSON` data as data without mutating prototypes or running serializers or getters.
+  and included in the fixture digest. Reserved authority and execution keys (`access`, `accounts`, `allowUntestedHost`,
+  `execution`) are refused at every depth in fixture options, and prototype keys (`__proto__`, `constructor`, `prototype`)
+  and any `toJSON` key are refused for fixture options and MCP status, while ordinary JSON provider state, inputs,
+  profiles and adapter results keep own keys such as these as data without mutating prototypes or running serializers
+  or getters.
 - `mcpStatus` controls the connection status of each configured synthetic MCP server in `ctx.mcp.list()` using the
   OpenCode 2.6.7 status union: `{ status: "connected" }`, `{ status: "pending" }`, `{ status: "disabled" }`,
   `{ status: "failed", error }` or `{ status: "needs_auth", error }`. Every configured server with no entry reports
@@ -251,10 +252,13 @@ const report = await runConformance(pluginDir, {
 - `inputs` are the trusted method inputs for the probes, not recorded JSON. `state` is cloned and exposed to the
   adapter's `fetch`/`mcp` handlers in the parent; every adapter response returns the state and recorded effects to the
   child. The parent bridge descriptor-validates and clones returned state, effects, response body and output to plain
-  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Adapter errors and
-  uncertainty still carry the mutated state and recorded effects as evidence; omitted response fields and output keep
-  their normal defaults, and wrong-answer failures stay failures. A mutation must declare `expectedEffects.<method>` or
-  `expectedEffects.mcp:<tool>` with an exact `operation`, `account`, `target` and independent `state` transition: `path` reaches either the value itself or the collection,
+  JSON before IPC serialization, so getters and callable `toJSON` never run in the bridge. Only native Promises are
+  awaited; sync adapter returns, custom thenables and `then` accessors are descriptor-checked without invocation.
+  Adapter error `name`, `message` and `code` fields are read descriptor-only through the prototype chain with a safe
+  fallback, and adapter errors and uncertainty still carry the mutated state and recorded effects as evidence. Omitted
+  response fields default normally, while explicit malformed statuses or responses stay failures. A mutation must
+  declare `expectedEffects.<method>` or `expectedEffects.mcp:<tool>` with an exact `operation`, `account`, `target` and
+  independent `state` transition: `path` reaches either the value itself or the collection,
   optional `identity` selects the target-bearing entity, and `before`/`after` are exact expected values with an omitted
   side meaning absent. Direct paths compare ordered values exactly; identity paths require exactly one matching entity
   before/after and no unrelated collection changes, and state outside `path` must be restored. State snapshots are
