@@ -269,8 +269,11 @@ const report = await runConformance(pluginDir, {
   plugin package manifest identity and closed capabilities.options schema before any worker import or setup, even when
   the caller omits or supplies stale metadata. Bare no-fixture probing preserves recorded aliases only when empty
   placeholder profiles satisfy the installed schema; otherwise startup and cursor restart use the default account and
-  mark alias/account probes unproven instead of hard failures. Supplied host account profiles are validated before
-  fixture profiles replace them, and fixture profiles and user options remain strictly validated. Omitted
+  mark alias/account probes unproven instead of hard failures, with one canonical unproven evidence record per host.
+  Fixture-supplied values and host-supplied values are each validated independently against the installed schema so
+  neither can mask an invalid value from the other, while valid partial values merge; supplied host account profiles
+  are validated before fixture profiles replace them, and fixture profiles and user options remain strictly
+  validated. Omitted
   response fields default normally, while explicit malformed statuses, non-object or non-string response headers,
   invalid header names or values, bodies supplied with 204/205/304, and failed response construction stay failures;
   malformed status metadata is checked by its own descriptor before traversing provider data and never echoes its

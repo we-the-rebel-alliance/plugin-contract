@@ -26507,8 +26507,12 @@ function effectivePluginOptions(spec, safeHostOptions, manifest) {
 }
 function installedOptionProblems(manifest, spec, safeHostOptions) {
   if (safeHostOptions !== void 0) {
-    const suppliedProblems = fixtureOptionsProblems(manifest, { ...spec?.options ?? {}, ...safeHostOptions });
-    if (suppliedProblems.length > 0) return suppliedProblems;
+    const hostSuppliedProblems = fixtureOptionsProblems(manifest, { ...spec?.options ?? {}, ...safeHostOptions });
+    if (hostSuppliedProblems.length > 0) return hostSuppliedProblems;
+  }
+  if (spec?.options !== void 0) {
+    const fixtureSuppliedProblems = fixtureOptionsProblems(manifest, { ...safeHostOptions ?? {}, ...spec.options });
+    if (fixtureSuppliedProblems.length > 0) return fixtureSuppliedProblems;
   }
   return fixtureOptionsProblems(manifest, effectivePluginOptions(spec, safeHostOptions, manifest));
 }

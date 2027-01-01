@@ -1334,15 +1334,19 @@ function effectivePluginOptions(
   return effective
 }
 
-/** Validate supplied host options before fixture account profiles replace them, then validate the final effective options. */
+/** Validate supplied fixture and host values independently before either replaces the other, then validate final effective options. */
 function installedOptionProblems(
   manifest: Manifest,
   spec: { readonly accounts?: readonly SyntheticAccountSpec[] | undefined; readonly options?: Readonly<Record<string, unknown>> | undefined } | undefined,
   safeHostOptions: Record<string, unknown> | undefined,
 ): string[] {
   if (safeHostOptions !== undefined) {
-    const suppliedProblems = fixtureOptionsProblems(manifest, { ...(spec?.options ?? {}), ...safeHostOptions })
-    if (suppliedProblems.length > 0) return suppliedProblems
+    const hostSuppliedProblems = fixtureOptionsProblems(manifest, { ...(spec?.options ?? {}), ...safeHostOptions })
+    if (hostSuppliedProblems.length > 0) return hostSuppliedProblems
+  }
+  if (spec?.options !== undefined) {
+    const fixtureSuppliedProblems = fixtureOptionsProblems(manifest, { ...(safeHostOptions ?? {}), ...spec.options })
+    if (fixtureSuppliedProblems.length > 0) return fixtureSuppliedProblems
   }
   return fixtureOptionsProblems(manifest, effectivePluginOptions(spec, safeHostOptions, manifest))
 }

@@ -141,10 +141,11 @@ export async function inspectHost(directory: string, manifest: Manifest, host: s
   const supported = hostInRange(host)
   let missingFixtureRecorded = false
   if (bareProfilesUnavailable) {
+    const accountsPath = "capabilities.options.properties.accounts"
     const message = `${manifest.plugin.name} bare aliases ${recordedAliases.join(", ")} need schema-valid account profiles without a trusted syntheticProviderFixture; account and auth probes stay unproven`
-    recordUnproven(unproven, { id: "T1.accounts", path: "capabilities.options.properties.accounts", probe: "profiles", cause: "unconfigured-options", reason: message })
-    preFindings.push(warning("T1.accounts", message, { path: "capabilities.options.properties.accounts", fix: "Pass a trusted syntheticProviderFixture supplying each alias's valid profile and credential." }))
-    evidence?.record({ check: "T1.accounts", path: "capabilities.accounts", probe: "profiles", status: "unproven", cause: "unconfigured-options", reason: message, host })
+    recordUnproven(unproven, { id: "T1.accounts", path: accountsPath, probe: "profiles", cause: "unconfigured-options", reason: message })
+    preFindings.push(warning("T1.accounts", message, { path: accountsPath, fix: "Pass a trusted syntheticProviderFixture supplying each alias's valid profile and credential." }))
+    evidence?.record({ check: "T1.accounts", path: accountsPath, probe: "profiles", status: "unproven", cause: "unconfigured-options", reason: message, host })
   }
   if (fixtureProblem !== undefined) {
     evidence?.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: fixtureProblem.message, host })

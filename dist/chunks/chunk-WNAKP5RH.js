@@ -4083,8 +4083,12 @@ function effectivePluginOptions(spec, safeHostOptions, manifest) {
 }
 function installedOptionProblems(manifest, spec, safeHostOptions) {
   if (safeHostOptions !== void 0) {
-    const suppliedProblems = fixtureOptionsProblems(manifest, { ...spec?.options ?? {}, ...safeHostOptions });
-    if (suppliedProblems.length > 0) return suppliedProblems;
+    const hostSuppliedProblems = fixtureOptionsProblems(manifest, { ...spec?.options ?? {}, ...safeHostOptions });
+    if (hostSuppliedProblems.length > 0) return hostSuppliedProblems;
+  }
+  if (spec?.options !== void 0) {
+    const fixtureSuppliedProblems = fixtureOptionsProblems(manifest, { ...safeHostOptions ?? {}, ...spec.options });
+    if (fixtureSuppliedProblems.length > 0) return fixtureSuppliedProblems;
   }
   return fixtureOptionsProblems(manifest, effectivePluginOptions(spec, safeHostOptions, manifest));
 }
@@ -19386,10 +19390,11 @@ async function inspectHost(directory, manifest, host, options = {}) {
   const supported = hostInRange(host);
   let missingFixtureRecorded = false;
   if (bareProfilesUnavailable) {
+    const accountsPath = "capabilities.options.properties.accounts";
     const message = `${manifest.plugin.name} bare aliases ${recordedAliases.join(", ")} need schema-valid account profiles without a trusted syntheticProviderFixture; account and auth probes stay unproven`;
-    recordUnproven(unproven, { id: "T1.accounts", path: "capabilities.options.properties.accounts", probe: "profiles", cause: "unconfigured-options", reason: message });
-    preFindings.push(warning("T1.accounts", message, { path: "capabilities.options.properties.accounts", fix: "Pass a trusted syntheticProviderFixture supplying each alias's valid profile and credential." }));
-    evidence2?.record({ check: "T1.accounts", path: "capabilities.accounts", probe: "profiles", status: "unproven", cause: "unconfigured-options", reason: message, host });
+    recordUnproven(unproven, { id: "T1.accounts", path: accountsPath, probe: "profiles", cause: "unconfigured-options", reason: message });
+    preFindings.push(warning("T1.accounts", message, { path: accountsPath, fix: "Pass a trusted syntheticProviderFixture supplying each alias's valid profile and credential." }));
+    evidence2?.record({ check: "T1.accounts", path: accountsPath, probe: "profiles", status: "unproven", cause: "unconfigured-options", reason: message, host });
   }
   if (fixtureProblem !== void 0) {
     evidence2?.record({ check: "T1.synthetic-fixture", path: "fixtures/conformance.json", probe: "validation", status: "failed", cause: "fixture-invalid", reason: fixtureProblem.message, host });

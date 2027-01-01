@@ -3296,8 +3296,9 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     const hook = "    assertHost(context, manifest)\n"
     assert.ok(original.includes(hook))
     writeFileSync(entry, `import { writeFileSync as mark } from "node:fs"\nmark(${JSON.stringify(loadedMarker)}, "loaded")\n` + original.replace(hook, `    mark(${JSON.stringify(setupMarker)}, "setup")\n${hook}`))
-    const installedOptions = installed.capabilities.options as unknown as { properties: Record<string, unknown> }
+    const installedOptions = installed.capabilities.options as unknown as { properties: Record<string, unknown>; required?: string[] }
     installedOptions.properties["zone"] = { type: "string", enum: ["west"], description: "The synthetic region." }
+    installedOptions.required = ["zone"]
     const baseAccounts = [
       { alias: "work", profile: { region: "north" } },
       { alias: "personal", profile: { region: "south" } },
@@ -3314,6 +3315,11 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
       ["stale", "host-option"],
       ["wrong-identity", "valid"],
       ["incomplete", "valid"],
+      ["current", "fixture-conflict"],
+      ["omitted", "fixture-conflict"],
+      ["stale", "fixture-conflict"],
+      ["current", "partial-fixture"],
+      ["omitted", "partial-fixture"],
     ]
     for (const [hint, field] of cases) {
       rmSync(loadedMarker, { force: true })
@@ -3330,7 +3336,24 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
         if (options.properties.accounts?.additionalProperties !== undefined) options.properties.accounts.additionalProperties.additionalProperties = true
       }
       if (hint === "wrong-identity") hintManifest.plugin.name = "other"
-      const fixtureOptions: Record<string, unknown> = field === "undeclared" ? { undeclaredField: true } : field === "invalid-type" ? { zone: 9 } : field === "invalid-enum" ? { zone: "east" } : { zone: "west" }
+      const fixtureOptions: Record<string, unknown> =
+        field === "undeclared"
+          ? { undeclaredField: true }
+          : field === "invalid-type"
+            ? { zone: 9 }
+            : field === "invalid-enum"
+              ? { zone: "east" }
+              : field === "fixture-conflict"
+                ? { zone: 9 }
+                : field === "partial-fixture"
+                  ? {}
+                  : { zone: "west" }
+      const hostOptions =
+        field === "host-option"
+          ? { undeclaredField: true }
+          : field === "fixture-conflict" || field === "partial-fixture"
+            ? { zone: "west" }
+            : undefined
       const profiles = structuredClone(baseAccounts)
       if (field === "account-profile") profiles[1]!.profile = { region: "south", undeclaredField: true } as never
       const fixture = compiledKit.syntheticProviderFixture({ plugin: "fixture", accounts: profiles, options: fixtureOptions })
@@ -3341,10 +3364,10 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
         pluginId: "fixture",
         fixture,
         ...(manifest === undefined ? {} : { manifest }),
-        ...(field === "host-option" ? { options: { undeclaredField: true } } : {}),
+        ...(hostOptions === undefined ? {} : { options: hostOptions }),
       })
       try {
-        const valid = field === "valid" && hint !== "wrong-identity"
+        const valid = (field === "valid" || field === "partial-fixture") && hint !== "wrong-identity"
         const refused = run.failure !== undefined || run.refusal !== undefined
         const loaded = existsSync(loadedMarker)
         const started = existsSync(setupMarker)
@@ -3463,7 +3486,10 @@ describe("provider-dependent conformance with the synthetic fixture adapter", ()
     assert.equal(requiredReport.findings.some((finding) => finding.id === "T1.synthetic-fixture" && finding.level !== "error"), true)
     assert.deepEqual(invalidErrors(errorsOf(requiredReport.findings)), [])
     assert.ok(requiredReport.unproven?.some((entry) => entry.id === "T1.accounts" && entry.probe === "profiles" && entry.cause === "unconfigured-options"))
-    assert.equal(requiredReport.evidence?.some((entry) => entry.check === "T1.accounts" && entry.probe === "profiles" && entry.status === "measured"), false)
+    const profileEvidence = (requiredReport.evidence ?? []).filter((entry) => entry.check === "T1.accounts" && entry.probe === "profiles")
+    assert.equal(profileEvidence.every((entry) => entry.host !== undefined && entry.path === "capabilities.options.properties.accounts" && entry.status === "unproven"), true)
+    assert.equal(new Set(profileEvidence.map((entry) => entry.host)).size, profileEvidence.length, "exactly one profile unproven record per applicable host")
+    assert.equal(requiredReport.unproven?.find((entry) => entry.id === "T1.accounts" && entry.probe === "profiles")?.path, "capabilities.options.properties.accounts")
     const requiredEvents = readFileSync(aliasMarker, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { phase: string; aliases?: string[]; resumed?: boolean })
     const requiredSetups = requiredEvents.filter((event) => event.phase === "setup")
     assert.ok(requiredSetups.length >= 2, "required-profile startup and cursor restart both run")
